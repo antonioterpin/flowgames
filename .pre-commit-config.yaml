@@ -1,0 +1,67 @@
+repos:
+  - repo: https://github.com/psf/black
+    rev: 25.9.0
+    hooks:
+      - id: black
+        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.14.1
+    hooks:
+      - id: ruff
+        stages: [pre-commit, pre-push]
+        # Use hook-level exclude so it actually skips in pre-commit
+        exclude: ^(examples/|src/experiments/common/agents/dreamer/(dreamerv3|embodied)/)
+        args:
+          [
+            "--fix",
+            "--line-length=80",
+            "--config=lint.pycodestyle.max-doc-length=80",
+            # Docstring & pandas rules; D includes D419 so this is enough.
+            # W505 enforces 80-col limit on docstrings/comments too.
+            "--select=D,PD,W505",
+            # Keep D211 (no-blank-line-before-class) by ignoring conflicts:
+          ]
+      - id: ruff
+        name: ruff-typing-modernizer
+        stages: [pre-commit, pre-push]
+        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        args:
+          [
+            "--fix",
+            "--select=UP,F401,F811,I",  # UP = pyupgrade rules for modern typing, F401 = unused imports, F811 = redefined unused, I = isort
+            "--line-length=80",
+          ]
+
+  - repo: https://github.com/asottile/pyupgrade
+    rev: v3.19.0
+    hooks:
+      - id: pyupgrade
+        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        args: [--py310-plus]  # Enforce Python 3.10+ syntax
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: end-of-file-fixer
+        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+      - id: trailing-whitespace
+        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+
+  - repo: local
+    hooks:
+      - id: pytest
+        name: pytest
+        entry: uv run pytest
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-push]
+      - id: basedpyright
+        name: basedpyright
+        entry: uv run basedpyright
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-push]
