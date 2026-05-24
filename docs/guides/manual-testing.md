@@ -216,6 +216,18 @@ GOGGLES_PORT=9564 uv run python -m \
 > The hardware is not working at the moment; its checks (and the §2 integrated
 > v0 demo, which drives the Maxon) are expected to fail until it is repaired.
 
+There are **two** Maxon diagnostics, testing different things — run both:
+
+- **`actuation_maxon`** (*functional*): drives the motor at a constant/sinusoid
+  speed and prints `target` vs `feedback` RPM each loop. Verifies the motor
+  **spins and feedback tracks the command** (encoder + serial link).
+- **`actuation_maxon_benchmark`** (*latency*): measures `apply()` time
+  (`command_delay`) and the apply→feedback round-trip (`feedback_delay`), and
+  logs per-measurement **delay spikes to W&B**. Verifies timing stays under the
+  ~33 ms control period.
+
+**a. Functional — sinusoid tracking**
+
 ```bash
 # Zero command (safe start--should spin up then hold)
 GOGGLES_PORT=4724 uv run python -m \

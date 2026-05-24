@@ -16,6 +16,7 @@ from flowgames.actuation.actuator import (
     get_actuator_config_from_dict,
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.settings import WANDB_PROJECT
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_maxon_diagnostics_merged",
@@ -216,7 +217,7 @@ def setup_wandb(args: argparse.Namespace) -> None:
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     gg.attach(
         gg.WandBHandler(
-            project="flowgames",
+            project=WANDB_PROJECT,
             config={
                 "experiment": "actuation_maxon_diagnostics_merged",
                 "mode": args.mode,
