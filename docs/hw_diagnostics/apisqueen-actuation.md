@@ -30,7 +30,7 @@ a fallback.
 ### Constant speed (no oscillation)
 
 ```bash
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
     --freq 0.0 --ampl 0.0 --bias 0.235
 ```
@@ -38,7 +38,7 @@ GOGGLES_PORT=8344 uv run python -m \
 ### Sinusoidal at 1.0 Hz
 
 ```bash
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
     --freq 1.0 --ampl 0.01 --bias 0.235
 ```
@@ -46,7 +46,7 @@ GOGGLES_PORT=8344 uv run python -m \
 ### Sinusoidal at 0.5 Hz
 
 ```bash
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
     --freq 0.5 --ampl 0.005 --bias 0.235
 ```
@@ -54,7 +54,7 @@ GOGGLES_PORT=8344 uv run python -m \
 ### Auto-detect serial port
 
 ```bash
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
     --freq 0.0 --ampl 0.0 --bias 0.235 --detect-port
 ```

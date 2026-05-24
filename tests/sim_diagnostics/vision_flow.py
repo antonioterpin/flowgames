@@ -18,7 +18,7 @@ feat-canbus ``visualize_flow`` / ``flow_magnitude_heatmap`` helpers, rendered
 to arrays via ``flowgames.utils.figure_to_numpy`` and saved with OpenCV.
 
 Example:
-    GOGGLES_PORT=8300 uv run python -m tests.sim_diagnostics.vision_flow \
+    GOGGLES_SOCKET=/run/user/$UID/gg-8300.sock uv run python -m tests.sim_diagnostics.vision_flow \
         --config tests/sim_diagnostics/configs/vision_sim.yaml
 """
 

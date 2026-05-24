@@ -8,11 +8,16 @@
 
 ---
 
-## Goggles port isolation
+## Goggles logging isolation
 
-- Every separate process started by an agent must use a unique `GOGGLES_PORT`.
-- Do not reuse the same `GOGGLES_PORT` across concurrent agent-started processes on the same machine.
-- Prefer assigning a random free port per process start, for example:
+goggles routes a user's logs through a single shared per-user socket, so
+concurrent processes that don't isolate will cross-talk (and one drops with a
+broken-pipe warning when another exits). There is no `GOGGLES_PORT` knob — only
+`GOGGLES_SOCKET` isolates.
+
+- Every separate process started by an agent must use a unique `GOGGLES_SOCKET`.
+- Do not reuse the same `GOGGLES_SOCKET` across concurrent agent-started processes on the same machine.
+- Prefer assigning a unique socket path per process start, for example:
   ```bash
-  GOGGLES_PORT="$(uv run python -c 'import socket; s=socket.socket(); s.bind((\"\", 0)); print(s.getsockname()[1]); s.close()')" uv run pytest
+  GOGGLES_SOCKET="$(mktemp -u --tmpdir gg-XXXXXX.sock)" uv run pytest
   ```

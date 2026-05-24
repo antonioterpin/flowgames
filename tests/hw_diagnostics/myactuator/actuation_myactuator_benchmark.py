@@ -23,7 +23,7 @@ being benchmarked; the timed quantities are only the ``apply()`` /
 
 Example (cylinders 1-3, +-150 RPM, a different frequency each):
 
-    GOGGLES_PORT=9374 uv run python -m \
+    GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
         tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
         --motor 1=0:150:0.5 --motor 2=0:150:1.0 --motor 3=0:150:2.0 \
         --seconds 30 --detect-channel

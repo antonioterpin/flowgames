@@ -80,7 +80,7 @@ Outputs:
 ### Fixed-rate replay of every configured motor at 30 Hz
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.replay.run \
     spec.trajectory_path=trajectories/run.csv spec.rate_hz=30.0
 ```
@@ -88,7 +88,7 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Per-event replay (timestamps per motor inside the file)
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.replay.run \
     spec.trajectory_path=trajectories/run_events.csv spec.rate_hz=null
 ```
@@ -96,7 +96,7 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Drive only the cylinder (override `spec.motors` to a single entry)
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.replay.run \
     'spec.motors=[{id: 1, name: cyl_0, max_rpm: 150.0}]' \
     spec.trajectory_path=trajectories/cyl_only.csv spec.rate_hz=30.0

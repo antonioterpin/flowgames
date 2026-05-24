@@ -4,7 +4,7 @@ Direct hardware test for MyActuator motors on the shared CAN bus (1 Mbit/s). Com
 
 ## Driver setup
 
-The Python `canlib` package is already declared in `pyproject.toml`, but it requires Kvaser's native drivers to be installed on the host. The shell-quoting examples below show how to set the `GOGGLES_PORT` env var on each platform — everything after `uv run` is identical across OSes.
+The Python `canlib` package is already declared in `pyproject.toml`, but it requires Kvaser's native drivers to be installed on the host. The shell-quoting examples below show how to set the `GOGGLES_SOCKET` env var on each platform — everything after `uv run` is identical across OSes.
 
 ### Windows
 
@@ -21,14 +21,14 @@ The Python `canlib` package is already declared in `pyproject.toml`, but it requ
 4. **Sanity-check the bus** with the auto-detect flag — it enumerates channels and tries each until a motor replies:
 
     ```powershell
-    $env:GOGGLES_PORT = "9374"
+    $env:GOGGLES_SOCKET = "$env:TEMP\gg-9374.sock"
     uv run python -m tests.hw_diagnostics.myactuator.actuation_myactuator `
         --motor 1=60 --detect-channel --seconds 5
     ```
 
     If you hit `ImportError: canlib` or `canERR_NOTFOUND`, the Kvaser drivers are missing or the device isn't enumerated — reinstall and re-plug before re-running.
 
-In the examples below, replace `GOGGLES_PORT=9374 uv run ...` with `$env:GOGGLES_PORT="9374"; uv run ...` (PowerShell) or `set GOGGLES_PORT=9374 && uv run ...` (cmd).
+In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run ...` prefix with `$env:GOGGLES_SOCKET="$env:TEMP\gg-9374.sock"; uv run ...` (PowerShell) or `set GOGGLES_SOCKET=%TEMP%\gg-9374.sock && uv run ...` (cmd).
 
 ### Linux
 
@@ -66,7 +66,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 
     ```bash
     uv sync
-    GOGGLES_PORT=9374 uv run python -m \
+    GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
         tests.hw_diagnostics.myactuator.actuation_myactuator \
         --motor 1=60 --detect-channel --seconds 5
     ```
@@ -105,7 +105,7 @@ Where:
 ### Multiple motors at constant speeds for 10 seconds
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10
 ```
@@ -113,7 +113,7 @@ GOGGLES_PORT=9374 uv run python -m \
 ### Two motors: forward and reverse
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 1=60 --motor 2=-60
 ```
@@ -122,7 +122,7 @@ GOGGLES_PORT=9374 uv run python -m \
 
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 1=0:80:1.0 --seconds 20
 ```
@@ -130,7 +130,7 @@ GOGGLES_PORT=9374 uv run python -m \
 ### Three motors with different sinusoids
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30
 ```
@@ -138,7 +138,7 @@ GOGGLES_PORT=9374 uv run python -m \
 ### Run indefinitely (Ctrl+C to stop)
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 1=60 --seconds 0
 ```
@@ -146,7 +146,7 @@ GOGGLES_PORT=9374 uv run python -m \
 ### Auto-detect Kvaser CAN channel
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
     --motor 1=60 --detect-channel
 ```
@@ -170,7 +170,7 @@ Lower-level CLI for direct motor control, CAN ID configuration, and debugging. C
 Reads the CAN ID of the only motor powered on the bus.
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli read-id
 ```
 
@@ -180,11 +180,11 @@ Sets the CAN ID of the only powered motor on the bus. **Warning: only one motor 
 
 ```bash
 # Set motor CAN ID to 11
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
 
 # Set and verify
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli set-id 11 --verify
 ```
 
@@ -194,17 +194,17 @@ Send speed commands to one or more motors for a fixed duration.
 
 ```bash
 # Run two motors for 10 seconds, then stop
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli \
     speed --motor 31=200 --motor 32=500 --seconds 10
 
 # Monitor motor replies while running
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli \
     speed --motor 31=200 --motor 32=500 --seconds 10 --monitor
 
 # Send once and keep running (no automatic stop)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli \
     speed --motor 31=200 --motor 32=500 --seconds 0 --no-stop --send-rate-hz 0
 ```
@@ -214,7 +214,7 @@ GOGGLES_PORT=9374 uv run python -m \
 Send stop command to one or more motors.
 
 ```bash
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli \
     stop --motor-id 31 --motor-id 32
 ```

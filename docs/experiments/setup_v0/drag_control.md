@@ -73,21 +73,21 @@ Outputs:
 ### PPO with flow field (defaults)
 
 ```bash
-GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
     src.experiments.setup_v0.drag_control.run agent=ppo
 ```
 
 ### Dreamer without flow field
 
 ```bash
-GOGGLES_PORT=9473 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     src.experiments.setup_v0.drag_control.run agent=dreamer
 ```
 
 ### Multirun over reward modes
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.drag_control.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 ```

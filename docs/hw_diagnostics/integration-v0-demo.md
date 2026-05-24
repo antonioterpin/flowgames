@@ -16,14 +16,14 @@ Complete hardware integration tests for V0 components. Two variants are availabl
 Default: Maxon at 2 Hz sinusoid (150 RPM amplitude, 0 RPM bias); Apisqueen at 0.235 steady speed.
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo
 ```
 
 #### Customize Maxon frequency and amplitude
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo \
     --maxon-freq 1.5 --maxon-ampl 200
 ```
@@ -31,7 +31,7 @@ GOGGLES_PORT=8274 uv run python -m \
 #### Customize all parameters
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo \
     --maxon-freq 0.5 --maxon-ampl 100 --maxon-bias 50 --apisqueen-speed 0.3
 ```
@@ -52,7 +52,7 @@ GOGGLES_PORT=8274 uv run python -m \
 #### Run the full pipeline with default parameters
 
 ```bash
-GOGGLES_PORT=8874 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8874.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo_with_remote.run
 ```
 
@@ -61,7 +61,7 @@ Then open http://127.0.0.1:9925/ to view the dashboard.
 #### Customize all parameters
 
 ```bash
-GOGGLES_PORT=8874 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8874.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo_with_remote.run \
     --maxon-freq 0.5 --maxon-ampl 100 --maxon-bias 50 --apisqueen-speed 0.3
 ```

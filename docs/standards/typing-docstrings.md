@@ -55,9 +55,9 @@ Usage:
 
 .. code-block:: console
 
-    $ GOGGLES_PORT=8374 uv run python -m <mod> \
+    $ GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m <mod> \
        --propeller 0.25 --freq 1.0 --ampl 150
-    $ GOGGLES_PORT=8374 uv run python -m <mod> \
+    $ GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m <mod> \
        --propeller 0.25 --freq 1.0 --ampl 150 --torque
 """
 ```

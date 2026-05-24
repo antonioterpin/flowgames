@@ -75,7 +75,7 @@ path is configured by `epos_library_path` in `tests/hw_diagnostics/configs/maxon
 ### Constant speed (no oscillation)
 
 ```bash
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 0.0 --ampl 100
 ```
@@ -83,7 +83,7 @@ GOGGLES_PORT=4724 uv run python -m \
 ### Sinusoidal actuation at 1.0 Hz, 150 RPM amplitude
 
 ```bash
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 1.0 --ampl 150
 ```
@@ -91,7 +91,7 @@ GOGGLES_PORT=4724 uv run python -m \
 ### Higher frequency, larger amplitude
 
 ```bash
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 3.0 --ampl 200
 ```
@@ -121,7 +121,7 @@ The `actuation_maxon_benchmark` tool measures command-loop and feedback-read lat
 ### Measure command delay (constant value)
 
 ```bash
-GOGGLES_PORT=9566 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
     --mode command_delay
 ```
@@ -129,7 +129,7 @@ GOGGLES_PORT=9566 uv run python -m \
 ### Measure command delay with sinusoidal drive
 
 ```bash
-GOGGLES_PORT=9566 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
     --mode command_delay \
     --actuation-mode speed \
@@ -140,7 +140,7 @@ GOGGLES_PORT=9566 uv run python -m \
 ### Measure feedback delay
 
 ```bash
-GOGGLES_PORT=9565 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
     --mode feedback_delay \
     --rpm 150
@@ -149,7 +149,7 @@ GOGGLES_PORT=9565 uv run python -m \
 ### Measure feedback latency (no commanding)
 
 ```bash
-GOGGLES_PORT=9565 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
     --mode measurement
 ```

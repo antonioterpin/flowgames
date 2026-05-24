@@ -71,11 +71,11 @@ never leak between points.
 
 ```bash
 # Motor-only sweep (replaces legacy open_loop_grid)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.open_loop_optimization.run teams=motor_only
 
 # Two-agent sweep (replaces legacy open_loop_grid_two_agents)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.open_loop_optimization.run teams=motor_and_prop \
     solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
 ```

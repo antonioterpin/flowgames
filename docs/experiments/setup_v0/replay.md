@@ -77,7 +77,7 @@ Outputs:
 ### Replay only the cylinder motor at 30 Hz
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
 ```
@@ -85,7 +85,7 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Replay only the propellers with per-event timestamps
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props_events.csv \
     props.rate_hz=null
@@ -94,7 +94,7 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Replay both groups from dense .npz files
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
     motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0

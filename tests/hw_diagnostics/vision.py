@@ -4,8 +4,8 @@ When visualization is enabled, it's normal to occasionally receive None images.
 This occurs due to buffering delays as the image buffer fills up.
 
 Example Usage:
-    >>>  GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision --visualize
-    >>>  GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision --store-viz 10
+    >>>  GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision --visualize
+    >>>  GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision --store-viz 10
 """
 
 import argparse

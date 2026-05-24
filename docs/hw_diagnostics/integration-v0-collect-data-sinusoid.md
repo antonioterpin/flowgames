@@ -17,7 +17,7 @@ threads without disrupting the main control loop.
 ### Basic: command only (no feedback, no latency)
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
     --propeller 0.25 --freq 1.0 --ampl 150
 ```
@@ -25,7 +25,7 @@ GOGGLES_PORT=8374 uv run python -m \
 ### With torque feedback
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
     --propeller 0.25 --freq 1.0 --ampl 150 --torque
 ```
@@ -33,7 +33,7 @@ GOGGLES_PORT=8374 uv run python -m \
 ### With latency measurement
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
     --propeller 0.25 --freq 1.0 --ampl 150 --latency
 ```
@@ -41,7 +41,7 @@ GOGGLES_PORT=8374 uv run python -m \
 ### All three
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
     --propeller 0.25 --freq 1.0 --ampl 150 --torque --latency
 ```

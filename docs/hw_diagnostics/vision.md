@@ -60,28 +60,28 @@ When visualization is enabled, it's normal to occasionally see `None` images due
 ### Start the system with real-time visualization
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --visualize
 ```
 
 ### Capture and store 10 frames to disk
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --store-viz 10
 ```
 
 ### Auto-detect laser port
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --detect-port
 ```
 
 ### Stop the laser
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --stop
 ```
 
@@ -114,14 +114,14 @@ or file-based remote viewing.
 #### Real-time GUI visualization
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.vision.vision_flow_debug
 ```
 
 #### File-based remote viewing (no GUI)
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.vision.vision_flow_debug --save-files
 ```
 

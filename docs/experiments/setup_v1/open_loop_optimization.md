@@ -127,12 +127,12 @@ strategy:
 
 ## Modes of operation
 
-All commands assume `GOGGLES_PORT=9472` and run via `uv run`.
+All commands assume `GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock` and run via `uv run`.
 
 ### Single-team baseline (dense grid)
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl1_solo solver=grid
 ```
@@ -152,7 +152,7 @@ Cylinders 1-3 optimise `drag_reduction`, cylinders 4-6 optimise
 W&B; run a grid over both teams' params for offline NE analysis:
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl3_vs_cyl3 solver=grid \
     solver.params='{teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
@@ -161,7 +161,7 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Cylinders vs propellers (external adversary)
 
 ```bash
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl3_vs_prop3 solver=grid
 ```
