@@ -1,0 +1,223 @@
+"""Launcher for the TorquePublisher node."""
+
+import time
+from typing import Any
+
+import goggles as gg
+from tinyros import TinyNetworkConfig
+
+from flowgames.agents.types import AgentsConfig
+from flowgames.logging import (
+    create_component_loggers,
+    log_value,
+    set_loggers,
+)
+from flowgames.torque.publisher import TorquePublisher
+from flowgames.torque.torque_sensor import TorqueSensorConfig
+from flowgames.utils import POLLING_TIME_S
+
+
+def _init_loggers(
+    name: str, config: dict[str, Any]
+) -> tuple[gg.GogglesLogger, gg.GogglesLogger]:
+    """Create and register the general/episodic loggers for the node."""
+    general_logger, episodic_logger = create_component_loggers(
+        name=name,
+        first_episode_number=config["first_episode_number"],
+        run_start_time=config.get("run_start_time"),
+    )
+    set_loggers(general_logger, episodic_logger)
+    return general_logger, episodic_logger
+
+
+def _resolve_rates(
+    config: dict[str, Any], should_publish: bool, should_log: bool
+) -> tuple[float, float]:
+    """Validate and return ``(sampling_hz, measure_hz)``.
+
+    Raises:
+        ValueError: If neither publishing nor logging is enabled, or if a
+            required rate is non-positive.
+    """
+    if not should_publish and not should_log:
+        raise ValueError(
+            "Invalid torque config: both publish_torque and log_torque are "
+            "disabled. Enable at least one to avoid a no-op node."
+        )
+
+    sampling_hz = float(config.get("sampling_hz", 0.0))
+    if (should_publish or should_log) and sampling_hz <= 0.0:
+        raise ValueError(
+            "sampling_hz must be > 0.0 when publish_torque or log_torque "
+            "is enabled."
+        )
+
+    measure_hz = float(config.get("measure_hz", sampling_hz))
+    if measure_hz <= 0.0:
+        raise ValueError("measure_hz must be > 0.0")
+
+    return sampling_hz, measure_hz
+
+
+def _resolve_publish_topic(
+    network_config: TinyNetworkConfig, name: str, info_topic: str
+) -> str:
+    """Return the single data publisher topic for ``name``.
+
+    Raises:
+        ValueError: If the node has no data topic, or more than one.
+    """
+    pub = network_config.get_publishers_for_node(name)
+    topics = [t for t in pub.keys() if t != info_topic]
+
+    if not topics:
+        raise ValueError(
+            f"Torque node '{name}' must publish, but no publisher topic is "
+            "configured for this node."
+        )
+    if len(topics) != 1:
+        raise ValueError(
+            f"Torque node '{name}' must publish on exactly one topic, other "
+            f"than the info topic '{info_topic}', but {len(topics)} publisher "
+            "topics are configured."
+        )
+    return next(iter(topics))
+
+
+def _publish_loop(
+    publisher: TorquePublisher,
+    name: str,
+    topic: str,
+    sampling_hz: float,
+    run_start_time: float | None,
+    should_publish: bool,
+    should_log: bool,
+) -> int:
+    """Sample, optionally log and publish, until shutdown.
+
+    Returns:
+        The number of published messages.
+    """
+    period = 1.0 / sampling_hz
+    publish_counter = 0
+
+    now = time.monotonic()
+    last_publish_time = run_start_time if run_start_time is not None else now
+    while last_publish_time < now:
+        last_publish_time += period
+    next_sample = last_publish_time + period
+
+    with gg.GracefulShutdown() as g:
+        while not publisher.is_stopping and not g.stop:
+            now = time.monotonic()
+            if now >= next_sample:
+                torque = publisher.get_torque()
+
+                if should_log:
+                    log_value(
+                        value=torque,
+                        prefix=f"{name}/torque_filtered",
+                        logger_type="episodic",
+                    )
+
+                if should_publish:
+                    if should_log:
+                        log_value(
+                            value=now - last_publish_time,
+                            prefix=f"timing/{name}/time_since_last_publish_s",
+                            logger_type="episodic",
+                        )
+                    last_publish_time = now
+                    publisher.publish(topic, torque)
+                    publish_counter += 1
+
+                next_sample += period
+
+            time.sleep(POLLING_TIME_S)  # avoid busy waiting
+
+    return publish_counter
+
+
+def launch_torque_sensor(
+    config: dict[str, Any],
+    _: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Launch the TorquePublisher node.
+
+    Args:
+        config: User config dict (name, torque sensor params, etc).
+        _: AgentsConfig (unused).
+        network_config: TinyROS network config.
+    """
+    torque_config = TorqueSensorConfig.from_config(config)
+    name = torque_config.name
+    info_topic = torque_config.info_topic
+    run_start_time = config.get("run_start_time")
+
+    general_logger, _episodic_logger = _init_loggers(name, config)
+    if run_start_time is None:
+        general_logger.warning(
+            f"Missing 'run_start_time' in config for node '{name}'. "
+            "Defaulting to current time.monotonic()."
+        )
+
+    should_publish = bool(config.get("publish_torque", True))
+    should_log = bool(config.get("log_torque", True))
+    sampling_hz, measure_hz = _resolve_rates(config, should_publish, should_log)
+
+    topic = ""
+    if should_publish:
+        topic = _resolve_publish_topic(network_config, name, info_topic)
+        general_logger.info(
+            f"Launching TorquePublisher node '{name}' with publishing "
+            f"enabled on topic '{topic}', sampling_hz={sampling_hz}, "
+            f"log_torque={should_log}."
+        )
+    else:
+        general_logger.info(
+            f"Launching TorquePublisher node '{name}' in logging-only mode, "
+            f"sampling_hz={sampling_hz}."
+        )
+
+    torque_publisher = TorquePublisher(
+        torque_sensor_config=torque_config,
+        network_config=network_config,
+    )
+
+    # Start the torque publisher (internal acquisition rate).
+    torque_publisher.startup(measure_hz)
+    torque_publisher.wait_for_first_measurement()
+    torque_publisher.ready()
+
+    publish_counter = 0
+    try:
+        publish_counter = _publish_loop(
+            torque_publisher,
+            name,
+            topic,
+            sampling_hz,
+            run_start_time,
+            should_publish,
+            should_log,
+        )
+    except Exception as e:
+        general_logger.error(f"Exception in torque sensor launcher: {e}")
+        torque_publisher.fatal(str(e))
+    finally:
+        try:
+            if not torque_publisher.is_stopping:
+                torque_publisher.stop()
+        except Exception as e:
+            general_logger.error(
+                f"Error while stopping torque node "
+                f"'{torque_publisher.name}': error:{e}"
+            )
+        torque_publisher.terminated()
+        log_value(
+            publish_counter,
+            f"{name}/total_torque_published",
+            logger_type="general",
+        )
+        general_logger.info("Torque node has been stopped.")
+        gg.finish()
