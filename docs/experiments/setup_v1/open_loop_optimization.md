@@ -1,0 +1,223 @@
+# Experiment: open loop optimization (setup v1)
+
+Open-loop sinusoidal control for 1-6 cylinders and 1-3 propellers on a
+shared MyActuator CAN bus, with a pluggable solver layer for sweeping
+or optimising the sinusoid parameters. Supports single-team baselines,
+adversarial inflow perturbation, and team-vs-team games--all from one
+entry point.
+
+## Hardware setup
+
+| Component        | Model / Type                     | Qty |
+| ---------------- | -------------------------------- | --- |
+| Cylinders        | MyActuator CAN motors (IDs 1-6)  | 1-6 |
+| Propellers       | MyActuator CAN motors (IDs 30-32)| 1-3 |
+| Torque sensor    | Transmetra TD50 + GSV3 amplifier | 1   |
+
+All motors share a single CAN node (channel 0, 1 Mbit/s).
+
+## Core concepts
+
+### Teams
+
+A **team** is a group of motors that share a reward function. Every
+motor in the team runs its own sinusoid--the per-motor `amp`,
+`bias`, `freq_hz`, and `max_rpm` are independent, so a team can have
+one motor at 1 Hz and another at 3 Hz, or all motors synced, or any
+mix. The team-level `sine:` block is a broadcast default that each
+motor entry may override.
+
+Each team becomes one FlowBench agent publishing a CAN-ID-keyed
+subset command to the shared motors action topic; the MyActuator
+driver applies subset updates natively so no muxer is needed.
+Per-team rewards come for free because the env computes each agent's
+reward function on every observation.
+
+Fixed motors--propellers held at a constant speed, for example --
+are just a team whose motors all have `amp=0`, `freq_hz=0` and whose
+reward is `zero_reward`.
+
+Each motor's realized speed is
+
+```
+speed(t) = (bias + amp * sin(2 * pi * freq_hz * t)) * max_rpm
+```
+
+Team presets use this schema:
+
+```yaml
+teams:
+  <team_name>:
+    reward: drag_reduction | drag_increase | zero_reward
+    sine: {amp, bias, freq_hz, max_rpm}   # broadcast defaults
+    motors:
+      - {id: <can_id>, amp?, bias?, freq_hz?, max_rpm?}
+```
+
+Use the team-level `sine:` block when every motor in the team should
+run the same policy. Use per-motor overrides when motors need distinct
+parameters; for cylinder teams, it is common to keep shared values
+such as `amp` and `bias` in `sine:` while overriding `freq_hz` and
+`max_rpm` per motor.
+
+Solvers address either level via dotted paths.
+`teams.cyl.sine.freq_hz` broadcasts one sweep value to every motor in
+`cyl`, while `teams.cyl.motors.0.freq_hz` addresses one motor.
+
+`teams_from_config` fails fast on empty `teams`, empty `motors` lists,
+duplicate motor IDs across teams, missing sine parameters after
+broadcast / override resolution, and `abs(bias) + abs(amp) > 1.0` on
+any resolved motor.
+
+Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowbench-sw/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/teams/):
+
+- `cyl1_solo.yaml`: one cylinder (id 1) against three fixed propellers.
+  Baseline single-agent OLO.
+- `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
+  4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
+- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 30-32 as the
+  adversary.
+- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 30-32.
+
+### Solvers
+
+A **solver** orchestrates the search over the sweep space and
+delegates each point's evaluation to an `Evaluator`, which shells out
+to `run_one` in an isolated subprocess for CAN / W&B / FlowBench
+lifecycle hygiene. Every trial logs per-team scores to W&B. Solvers
+address team parameters via OmegaConf dotted paths
+(`teams.cyl.sine.freq_hz`) so per-team broadcasts and per-motor
+overrides are both sweepable.
+
+Registered solvers:
+
+| Solver          | Purpose |
+| --------------- | ------- |
+| `grid`          | Dense Cartesian product over all params. Writes `trials.jsonl`. Good for NE analysis (builds the full payoff matrix). |
+| `optuna`        | Single-level Optuna optimisation of the objective team. |
+| `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
+| `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
+
+All solvers share the same `Evaluator` interface
+(`dict[team, score]`), so swapping solvers never touches `run_one` or
+the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/experiments/common/open_loop_optimization/solvers/base.py).
+
+## Configuration
+
+Hydra composes the trial config from three groups:
+
+```yaml
+# configs/config.yaml
+defaults:
+  - teams: cyl1_solo     # which team preset
+  - solver: grid         # which solver to dispatch to
+  - _self_
+```
+
+Override either group at the CLI to change the matchup or the search
+strategy:
+
+```bash
+# Intra-cylinder adversarial, grid sweep
+... solver=grid teams=cyl3_vs_cyl3
+
+# Propellers as adversary, all six cylinders defending
+... solver=grid teams=cyl6_vs_prop3
+```
+
+## Modes of operation
+
+All commands assume `GOGGLES_PORT=9472` and run via `uv run`.
+
+### Single-team baseline (dense grid)
+
+```bash
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl1_solo solver=grid
+```
+
+The default [`configs/solver/grid.yaml`](../../../src/experiments/setup_v1/open_loop_optimization/configs/solver/grid.yaml) sweeps
+`teams.cyl.sine.freq_hz` and `teams.cyl.sine.max_rpm`. Override the
+grid with a CLI dict literal:
+
+```bash
+... solver.params='{teams.cyl.sine.freq_hz:[0,1,3,5],teams.cyl.sine.max_rpm:[50,100,150]}'
+```
+
+### Cylinders vs cylinders (intra-cylinder adversarial)
+
+Cylinders 1-3 optimise `drag_reduction`, cylinders 4-6 optimise
+`drag_increase`, propellers fixed. Both teams log per-step rewards to
+W&B; run a grid over both teams' params for offline NE analysis:
+
+```bash
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl3_vs_cyl3 solver=grid \
+    solver.params='{teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
+```
+
+### Cylinders vs propellers (external adversary)
+
+```bash
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl3_vs_prop3 solver=grid
+```
+
+### Optuna / bilevel modes
+
+The `optuna`, `nested_optuna`, and `grid_x_optuna` solvers are
+registered but their `run` methods currently raise
+`NotImplementedError`. The scaffolding (config schemas, sweep-space
+declarations, `artifacts_dir` plumbing) is in place--implement each
+solver's `.run` against its config and you're live.
+
+## How a trial flows
+
+1. `run.py` composes the Hydra config (`teams` x `solver`), picks a
+   solver from `SOLVERS`, builds an `Evaluator` closure.
+2. The solver enumerates its search space and calls the evaluator on
+   each point. Each call:
+   - Deep-copies the base config.
+   - Applies the point's dotted-path overrides via
+     `OmegaConf.update`.
+   - Dumps the resolved config to a scratch YAML.
+   - Runs `run_one <cfg.yaml>` as a subprocess with
+     `capture_output=True`.
+3. `run_one` loads the YAML, resolves the team definitions
+   (`teams_from_config`), builds the base configs, installs per-team
+   wrapped reward functions that accumulate every step's reward into
+   a local bucket, assembles `AgentsConfig` with one agent per team,
+   and runs the env to completion.
+4. After shutdown, `run_one` averages each team's bucket and prints
+   one marker line:
+   `__FLOWBENCH_TEAM_SCORES__ {"team_cyl": 0.42, ...}`.
+5. The evaluator parses the marker from captured stdout and returns
+   `dict[team_agent_id, score]` to the solver. Everything else --
+   per-step rewards, per-episode scores, timing--streams to W&B as
+   normal. No result JSON is written to disk.
+
+## Logged signals
+
+- Per-motor commanded and measured speed (RPM).
+- Filtered torque.
+- Per-team reward (per step, per episode, cumulative).
+- Per-trial W&B run, tagged with `solver`, `trial_id`, and the
+  team preset name.
+- Grid solver also writes `trials.jsonl` under the Hydra run dir
+  with `{trial_id, params, scores}` per line for offline NE /
+  bimatrix analysis.
+
+## Relevant files
+
+- [`run.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/run.py)--Hydra entry point + solver dispatcher.
+- [`run_one.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/run_one.py)--atomic trial: env lifecycle,
+  per-team reward accumulation, stdout marker.
+- [`base_configs.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/base_configs.py)--`TeamSpec` /
+  `MotorSpec` + `build_base_configs(teams)`.
+- [`evaluator.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/common/open_loop_optimization/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
+- [`solvers/`](https://github.com/antonioterpin/flowbench-sw/tree/feat-canbus/src/experiments/common/open_loop_optimization/solvers/)--`Solver` protocol and implementations.
+- [`configs/teams/`](https://github.com/antonioterpin/flowbench-sw/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/teams/)--team presets.
+- [`configs/solver/`](https://github.com/antonioterpin/flowbench-sw/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/solver/)--solver presets.

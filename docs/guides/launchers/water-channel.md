@@ -1,0 +1,84 @@
+# Water channel simulator launcher
+
+## Tutorial: how to configure the channel
+
+This launcher runs the water channel simulator and publishes sensor data at fixed rates based on the configuration.
+
+### Important design notes
+
+- **Actuator topics**: inferred as all subscribers EXCEPT cmd_topic.
+- **Sensor topics**: inferred as all publishers EXCEPT info_topic.
+- This implicit inference keeps config minimal, but assumes the node only subscribes to actuators + cmd, and publishes sensors + info.
+- If your node has other topics, this assumption will break.
+
+### Publishing and logging behavior
+
+- Sensor data is published at rates configured in `sensor_publish_hz`.
+- Each topic is published independently at its own rate.
+- Actuator values start as None and are populated as callbacks arrive.
+- The `update_state_fn` MUST be robust to None actuator values.
+- State updates happen both periodically (timer) and event-driven (actuator callbacks).
+
+### Important notes
+
+- The simulation loop starts immediately without waiting for actuators.
+- The `update_state_fn` should handle None values gracefully:
+  - Initialize state logic to bootstrap with None inputs
+  - Return valid sensor values even when actuators are None
+- Actuators populate their values via TinyROS callbacks once messages arrive.
+- **Thread-safe**: locks protect all state during concurrent callback execution.
+
+### Config keys
+
+#### Required
+- `name` (str): Component name for logging AND TinyROS node name. Used for logger setup and to look up publisher/subscriber topics.
+- `cmd_topic` (str): Topic for receiving commands (subtracted from actuators).
+- `info_topic` (str): Topic for publishing lifecycle messages (ready/terminated).
+- `sensor_publish_hz` (dict[str, float]): Per-sensor publish frequencies (topic -> Hz).
+
+#### Optional
+- `state_update_config` (dict[str, Any]): Configuration parameters passed to update_state_fn (e.g., physics coefficients).
+- `first_episode_number` (int): Starting episode number for logging (default: 0).
+
+### Example configuration
+
+```python
+config = {
+    "name": "flowbench.channel",
+    "cmd_topic": "cmd",
+    "info_topic": "system.info",
+    "sensor_publish_hz": {
+        "flow_field": 50.0,
+        "pressure": 50.0,
+    },
+    "first_episode_number": 0,
+    "state_update_config": {
+        "param_1": 0.5,
+        "param_2": 1.0,
+    },
+}
+```
+
+### Example `update_state_fn` Implementation
+
+```python
+def update_state_fn(sim_params, actuator_values, sensor_values, state_values):
+    # sim_params is the state_update_config
+    # actuator_values is a dict mapping topic -> latest message (or None if not received yet)
+    propeller_cmd = actuator_values["propeller"]
+    if propeller_cmd is None:
+        propeller_cmd = 0.0
+
+    # Extract parameters from sim_params
+    flow_field = propeller_cmd * sim_params["flow_coefficient"]
+    pressure = flow_field * sim_params["pressure_coefficient"]
+
+    return {
+        "flow_field": flow_field,
+        "pressure": pressure,
+    }, {}
+```
+
+## Source
+
+[`src/flowbench/sim_water_channel/channel_launcher.py`](https://github.com/antonioterpin/flowbench-sw/blob/feat-canbus/src/flowbench/sim_water_channel/channel_launcher.py)

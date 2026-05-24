@@ -1,0 +1,267 @@
+# 🔄 Environment lifecycle
+
+This document describes how the FlowBench environment initializes, operates, and shuts down. It covers design choices that are relevant when extending or modifying the environment code.
+
+**Related:** [overview](overview.md) | [communication](communication.md) (sync semantics) | [wrappers](wrappers.md)
+
+> [!NOTE]
+> **Scalability**: The current architecture is designed to work efficiently for a number of agents on the order of tens.
+
+---
+
+## 1. 🔧 Initialization
+
+Initialization constructs the environment object and wires together all static components. No hardware processes are started at this stage.
+
+All configuration elements are provided explicitly as inputs to the environment, rather than being hardcoded or imported globally. This keeps the environment fully self-contained, simplifies testing by allowing dependencies to be injected or mocked, and enables running multiple environments in parallel on different setups.
+
+What happens during initialization (in order):
+
+**Configuration & Validation:**
+- `config_validation` validates inputs.
+- Configuration paths are resolved and loaded (config files converted to dictionaries).
+- All environment metadata is stored: name, agents_config, network_config, process_configs, reward_fns.
+
+**Automatic simulation setup** (if applicable): If `simulation` config is provided and `FLOWBENCH_SIM=true`:
+  - Water channel node is injected into process_configs
+  - `update_state_fn` is bound using `functools.partial`
+  - Network config is rebuilt with simulator connections automatically wired
+
+**Topic Filters & Logging:**
+- Environment topic filters are loaded and compiled for data transformation.
+- Logger infrastructure is initialized for general and episodic logging.
+- Video logging buffers are initialized for optional video capture.
+
+**FSM & Callbacks:**
+- Instantiates a finite state machine (`FlowBenchFSM`) and interacts with it only through event handlers (never mutates FSM internals).
+- Topic subscription callbacks are dynamically created from callback names specified in the TinyROS network configuration.
+
+**Node & Server Initialization:**
+- Initializes the TinyROS node for network communication.
+- Starts a dedicated Portal server for agent-environment RPC, decoupled from TinyROS topics/messages.
+- Binds `perform_action` and `get_obs` methods as RPC endpoints.
+
+**State & Action Validation:**
+- Initializes `FlowBenchEnvironmentState` to track agent phases and measurements.
+- Computes `allowed_action_topics` from topics it publishes (excluding command topics) and stores for validation.
+
+**Concurrency Infrastructure (critical):**
+- Creates shutdown coordination: `_closing` flag, `_rpc_calls_active` counter, `_rpc_calls_drained` condition for graceful RPC draining.
+- Creates episode transition coordination: `_episode_transition` flag to block RPC during component reset.
+- Creates done flag tracking: sets to ensure agents observe `episode_done` / `run_done`.
+- Initializes WandB handler reference for cleanup.
+
+**Background Workers:**
+- Starts `_new_episode_worker` thread to handle episode transitions.
+- Starts `_shutdown_worker` thread to coordinate graceful shutdown.
+- Both run as daemon threads, meaning they won’t prevent the program from exiting; when the main thread ends, they may be stopped automatically and forcefully.
+
+**Conventions:**
+
+> [!WARNING]
+> **FSM state mutations**: FSM state can only be modified through FSM event handlers; the environment must not mutate it directly. Invalid actions targeting topics outside `allowed_action_topics` raise a `ValueError` and terminate the run.
+
+---
+
+## 2. 🚀 Setup phase
+
+The setup phase starts external processes defined in `process_configs`.
+
+### process_configs convention
+
+`process_configs` is a dictionary mapping a **process identifier** (agent ID or TinyROS node name) to a configuration dictionary containing:
+
+- `type` *(str)*: Descriptive label.
+- `launch_fn_name` *(str)*: Name of the launcher function in `launcher_fns`.
+- `config` *(dict)*: Configuration passed to the launcher function (including startup parameters such as initial actuator commands).
+
+All launcher functions use the same call signature: `(config, agents_config, network_config)`.
+
+### Startup sequence
+
+1. Any invalid process configuration causes setup to fail immediately.
+2. During setup, the environment rejects RPC calls.
+3. Non-agent processes are started first.
+4. Setup waits until every started component reports `ready` (via `info_topic`) or fails with an explicit error.
+5. If a component crashes or reports `fatal` during startup, setup fails immediately.
+6. After all components are ready, agent processes are started.
+7. After agents start, `reset()` is executed to initialize all components to their initial state.
+8. A `start_episode` command is sent to all components to start the episodic logging.
+9. RPC calls are enabled only after setup is fully complete.
+
+---
+
+## 3. ➡️ Action submission
+
+Agents submit actions using `FlowBenchAction`, which contains an `agent_id` and a dictionary mapping topics to action values. An action may contain any subset of the environment's allowed topics, and not all fields need to be populated at once--agents may command different topics at different times.
+
+Key semantics:
+
+- There is no binding between an agent and a fixed set of action topics.
+- The environment does not interpret the semantic meaning of actions; it only routes them by topic name.
+- Validation is limited to checking that target topics belong to `allowed_action_topics`.
+- Submitting an action stores it in the environment state and generates an FSM event. The FSM may respond with `APPLY_ACTION` outcomes, which trigger per-agent action application.
+
+---
+
+## 4. 🔀 Finite state machine
+
+The environment relies on an explicit event-driven FSM to enforce correct ordering of agent-environment interactions.
+
+### Role and scope
+
+- The environment reports events to the FSM, which replies with what is valid to do next.
+- The FSM is the single source of truth for agent progress.
+- It encodes logical permissions, not environment logic.
+- It does not store the values of actions or observations--only tracks which have been received.
+- The environment interacts with the FSM only through event handlers returning `FSMOutcome` instructions.
+
+### Agent phases
+
+Per-agent phases define what an agent is allowed to do:
+
+| Phase | Meaning |
+|---|---|
+| `WAITING_FOR_OBS` | Agent is waiting for the environment to produce a new observation |
+| `OBS_AVAILABLE` | Observation is ready; agent may call `get_obs` |
+| `COMPUTING_ACTION` | Agent has consumed the observation and is computing |
+| `ACTION_SUBMITTED` | Agent submitted an action; waiting for application |
+
+Phases are stable until an explicit FSM event triggers a transition.
+
+**Special case (agents with empty `obs_spec`):** Agents that do not require observations may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `sync_obs = false`, or when `sync_obs = true` and all agents have empty `obs_spec`.
+
+### State diagram
+
+```{mermaid}
+stateDiagram-v2
+    state "Sync actions and observations" as block1 {
+    state3  : WAITING_FOR_OBS
+    state4: OBS_AVAILABLE
+    state1: COMPUTING_ACTION
+    state2: ACTION_SUBMITTED
+    state1 --> state2 : The agent submits an action
+    state2 --> state3 : The action is applied <br/>(after all agents have submitted)
+    state3 --> state4 : The observation is ready <br/>(after all agents' observations are ready)
+    state4 --> state1 : The agent gets the observation
+    }
+
+    state "Async actions and observations" as block2 {
+    state7: WAITING_FOR_OBS
+    state8: OBS_AVAILABLE
+    state5: COMPUTING_ACTION
+    state6: ACTION_SUBMITTED
+    state5 --> state6 : The agent submits an action
+    state6 --> state7 : The action is applied (immediately after submission)
+    state7 --> state8 : The observation is ready (immediately after observation arrives)
+    state8 --> state5 : The agent gets the observation
+    }
+```
+
+The mixed configurations (sync actions + async observations, or vice versa) follow the same state structure; only the triggering conditions differ and can be inferred from the two extremes above.
+
+### Sync / async semantics
+
+The semantics of synchronous and asynchronous actions and observations are defined at the workflow level in [communication.md](communication.md). At the environment level, they are enforced exclusively through FSM transitions and permissions.
+
+### Thread safety
+
+> [!NOTE]
+> **Thread-safe FSM**: The FSM is thread-safe with all event handlers protected by `FlowBenchLockManager`, guaranteeing:
+> - Concurrent calls cannot corrupt FSM internal state
+> - Sync barriers cannot be released twice due to races
+> - Event ordering is enforced even when agents call concurrently
+> - Lock manager can use either single global lock or per-agent locks
+> Thread safety is validated by stress tests that force real concurrency and amplify unlucky interleavings.
+
+### Error semantics
+
+- `DENY` outcomes indicate invalid ordering and are treated as logic errors, except for normal polling via `get_obs`.
+- A `DENY` during `on_action_applied` or `on_obs_consumed` indicates a bug in environment-FSM integration.
+
+---
+
+## 5. 👁️ Observation and reward generation
+
+The environment implements only minimal, instantaneous logic:
+
+- Any computation that derives new quantities from observations (e.g. filter banks) is performed by external nodes.
+- The environment does not keep a history of observations or rewards. Temporal accumulation is delegated to agents or dedicated external nodes.
+- Post-processing of rewards (normalization, scaling, clipping) is delegated to agents.
+
+### Observations
+
+- Observations are produced only from incoming TinyROS topics.
+- When the FSM approves, the environment constructs the observation dict from `state.latest_measurements`.
+- If any required topic is missing when the FSM approves, the environment raises an error.
+
+### Rewards
+
+- Rewards are computed only when the FSM approves observation consumption.
+- Reward functions operate on the full global environment state, not agent-local state.
+- Reward functions must explicitly reference topic names--this coupling is intentional to make dependencies visible.
+- New reward functions must be registered in `reward_fns`.
+
+### History
+
+The environment does not store past observations. If an agent needs a history (e.g. last K images), the recommended approach is agent-local storage (e.g. recurrent networks). Alternatives include a dedicated external node publishing a "history" topic or an environment wrapper, but agent-local storage is preferred.
+
+---
+
+## 6. 🔄 Reset
+
+The environment reset procedure is defined by `reset_spec`, a list of reset steps. Each step is a list of `(node_name, FlowBenchCmd)` pairs.
+
+### Step semantics
+
+- A step is complete only after all addressed nodes report `ready`.
+- The next step does not start until the current step has fully completed.
+
+Within a step:
+- **Parallel across nodes**: commands targeting different nodes are dispatched without waiting for each other.
+- **Sequential per node**: if a node appears multiple times in the same step, the environment waits for `ready` between consecutive commands to that node.
+
+### Logging lifecycle during reset
+
+- Run-level logging uses `run_start_time` from component config.
+- Episodic logging is enabled on `start_episode` and disabled on `stop_episode` (and on final `stop`).
+- Components keep publishing topics even when episodic logging is off.
+
+> [!WARNING]
+> **Logging boundary mismatch**: Communication delay can cause component-side logging boundaries to not exactly match the true episode boundaries.
+
+### Available commands by component type
+
+Valid commands for each component type are listed in `VALID_CMDS` in the corresponding source file:
+
+- **Actuators**: `src/flowbench/actuation/controller.py`
+- **Torque sensors**: `src/flowbench/torque/publisher.py`
+- **Camera / Vision**: `src/flowbench/vision/publisher.py`
+- **Environment**: `src/flowbench/environment/env.py`
+- **Filter bank**: `src/flowbench/aux_nodes/filter_bank/publisher.py`
+- **Shared commands**: `src/flowbench/component.py`
+
+---
+
+## 7. 🛑 Shutdown
+
+Shutdown is performed via `close()` and follows a fixed sequence:
+
+1. **Stop accepting new RPC calls and drain active calls**: Sets `_closing` flag to reject new `perform_action` and `get_obs` calls. Waits (with 0.5s timeout checks) for all in-flight RPC calls to complete.
+
+2. **Ensure agents observed run_done**: Waits (bounded by timeout) for all agents to observe `run_done=True` via at least one `get_obs` call, ensuring graceful agent termination.
+
+3. **Publish stop command**: Sends `stop` command to all components with command topics that are currently running and not in error/fatal/terminated state. Skips failed components gracefully. Waits up to 5.0s per future for all stop publishes to complete.
+
+4. **Terminate agent processes**: Joins all agent processes with a 120.0s timeout each. Force-kills any remaining agent processes that don't terminate in time.
+
+5. **Log final scores (if enabled)**: If `_log_final_score` flag is set, logs final episode scores.
+
+6. **Terminate component processes**: Joins all non-agent component processes with a 120.0s timeout each. Force-kills any remaining component processes that don't terminate in time.
+
+7. **Shut down servers**: Closes the agent RPC server and shuts down the TinyROS node, which closes all network connections.
+
+Graceful shutdown of hardware resources is delegated to the corresponding external nodes.
+
+> [!WARNING]
+> **No guarantees under `SIGKILL`**: If the process is killed with `SIGKILL`, no cleanup code runs. External processes may remain alive, and hardware may stay in its last commanded state. Use `SIGKILL` only as a last resort.

@@ -1,0 +1,100 @@
+# Experiment: drag control (setup v0)
+
+## Goal
+
+Train a closed-loop RL policy that actuates the cylinder motor to either
+**reduce** or **increase** the measured drag, while the propellers hold
+the inflow at a fixed baseline. The agent (PPO or Dreamer) is selected
+from the command line; the hardware layout is fixed.
+
+## Hardware setup
+
+| Component         | Model / Type                          | Qty |
+| ----------------- | ------------------------------------- | --- |
+| Cylinder actuator | Maxon EPOS2 (serial, single motor)    | 1   |
+| Propellers        | Apisqueen ESC (serial, 3 propellers)  | 3   |
+| Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
+| Camera            | Used when `agent.flow=true`           | 1   |
+
+The cylinder motor uses the Maxon EPOS serial protocol on
+`/dev/ttyUSB0` and the propellers use Apisqueen on `/dev/ttyACM0`.
+
+## Control
+
+- **Agent**: one of `ppo` or `dreamer`, selected via `agent=<name>`.
+- **Observation**: torque (always) + motor speed + previous action, plus
+  optional flow field from the camera / flow estimator when
+  `agent.flow=true`.
+- **Action**: normalized cylinder command in `[-1, 1]`, scaled by
+  `max_actuation_speed` (RPM) from `common/configs/maxon.yaml`.
+- **Reward**: drag-based, sign flipped by `mode`:
+  - `drag_reduction`--reward increases as |drag| decreases.
+  - `drag_increase`--reward increases as |drag| increases.
+
+## Configuration (Hydra)
+
+```yaml
+# configs/config.yaml
+defaults:
+  - agent: ppo
+  - _self_
+
+mode: drag_reduction  # drag_reduction | drag_increase
+```
+
+Per-agent overrides live under `configs/agent/`:
+
+```yaml
+# configs/agent/ppo.yaml
+type: ppo
+max_episodes: 60
+flow: true
+estimator: dis_jax
+```
+
+```yaml
+# configs/agent/dreamer.yaml
+type: dreamer
+max_episodes: 10
+flow: false
+estimator: dis_jax
+```
+
+Flow estimator configs are in `configs/flow_estimators/`. Hardware
+configs (`apisqueen.yaml`, `maxon.yaml`, `torque_sensor.yaml`) live in
+`src/experiments/common/configs/` and are shared across experiments.
+
+Outputs:
+- Single runs -> `results/experiments/drag_control_v0/<timestamp>`
+- Multirun   -> `results/experiments/drag_control_v0/multirun_<timestamp>/<job>`
+
+## Modes of operation
+
+### PPO with flow field (defaults)
+
+```bash
+GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+    src.experiments.setup_v0.drag_control.run agent=ppo
+```
+
+### Dreamer without flow field
+
+```bash
+GOGGLES_PORT=9473 uv run python -m \
+    src.experiments.setup_v0.drag_control.run agent=dreamer
+```
+
+### Multirun over reward modes
+
+```bash
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.drag_control.run --multirun \
+    agent=ppo mode=drag_reduction,drag_increase
+```
+
+## Logged signals
+
+- Cylinder command & measured speed (RPM)
+- Torque (filtered)
+- Flow-field estimates when `agent.flow=true`
+- Per-episode reward and score via Goggles / W&B
