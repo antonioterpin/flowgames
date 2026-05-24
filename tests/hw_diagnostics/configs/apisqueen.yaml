@@ -1,0 +1,8 @@
+actuator_model: Apisqueen
+name: flowgames.actuator
+port: /dev/ttyACM0
+baud_rate: 115200
+# Maximum actuation value (+/-)
+max_actuation_speed: 1
+n_actuators: 3
+max_attempts: 10
