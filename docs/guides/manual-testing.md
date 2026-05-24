@@ -1,0 +1,610 @@
+# 🔧 Manual testing procedure
+
+End-to-end smoke checklist for verifying that the full FlowGames software stack is healthy against a physical rig. Run these from the repo root, in the listed order--early steps have smaller blast radius, later steps assume the earlier ones passed.
+
+> [!NOTE]
+> For **manual testing of individual components** (actuators, sensors, cameras, etc.), see [Hardware Diagnostics](../hw_diagnostics/index.md). Those scripts let you test each subsystem in isolation without running a full experiment. There are also integrated demos available and remote streaming features.
+
+```{toctree}
+:maxdepth: 2
+:hidden:
+
+../hw_diagnostics/index
+```
+
+Each command is tagged with the setup(s) it applies to:
+
+- **[v0]**--legacy serial rig (Maxon EPOS2 cylinder + Apisqueen ESC)
+- **[v1]**--CAN rig (MyActuator motors on Kvaser)
+
+Sections that carry both tags apply identically to either rig.
+
+> [!NOTE]
+> **Port numbers**: In `GOGGLES_PORT=<N>`, port numbers only need to be unique per running process on the same host; the exact value does not matter. If a command complains that the port is busy, pick a different one.
+
+---
+
+## Resource management and cleanup
+
+> [!WARNING]
+> **Critical cleanup required**: After running any multiprocess code, you must verify that all resources have been released before starting the next test. Orphaned processes can:
+> - Exhaust GPU memory and block subsequent runs
+> - Hold serial ports / CAN channels and cause device-in-use errors
+> - Occupy ports and create `Address already in use` failures
+> - Leave hardware in an unsafe state (e.g., motors spinning, laser armed)
+
+### Check resource status
+
+To check the status of these resources, run:
+
+```bash
+# GPU memory and process list
+nvidia-smi
+
+# All python processes running
+ps aux | grep python
+
+# All processes using /dev/ttyUSB* (serial ports)
+lsof /dev/ttyUSB* 2>/dev/null || echo "No serial ports in use"
+
+# Network sockets in TIME_WAIT or LISTEN state (occupied ports)
+ss -tuln | grep -E ':(89|90|91|92|93|94)[0-9]{2}|:(8274|8344|8374|4724|9374|9564|9566|9565)'
+```
+
+### Manual cleanup
+
+If processes or resources linger:
+
+```bash
+# Kill all python processes in the current user's session
+pkill -u $USER python
+
+# Kill specific process by PID (from ps aux output)
+kill -9 <PID>
+
+# Force-close a serial port connection (if it shows in lsof)
+# Note: only do this if no process is actively using it
+# First identify the PID holding it, then kill that process
+```
+
+**Best practice:** Always Ctrl-C cleanly to stop experiments. If a process hangs
+or crashes, check `nvidia-smi` and `ps aux` immediately, then clean up with `pkill`
+or `kill -9` before moving to the next test. Run the check commands again to confirm
+the rig is idle before proceeding.
+
+---
+
+## 0. Prerequisites **[v0][v1]**
+
+Before touching any hardware, make sure the purely-software checks pass.
+If these fail, do not move on--hardware checks will be noisy and
+misleading.
+
+```bash
+# 1. Provision env (dev + CUDA where available)
+uv sync --extra dev --extra cuda
+
+# 2. Full automated test suite (unit + integrations + sim end-to-end)
+uv run pytest
+
+# 3. Quality gates
+uv run pre-commit run --all-files
+uv run pre-commit run --hook-stage push --all-files
+```
+
+**Expected:** all three commands exit `0`. `pytest` should pick up
+`tests/units/` and `tests/integrations/{environment,fsm,sim}/`--but
+*not* `tests/hw_diagnostics/` (those are manual and live outside pytest
+ discovery). If pytest fails before you touch the rig, fix that first.
+
+### 0.1 Simulation smoke run **[v0][v1]**
+
+Before plugging in anything, confirm the full pipeline runs end-to-end in
+simulation using the same entry points you will use on hardware:
+
+> [!NOTE]
+> **`agent=ppo` requires the `stable-baselines3` extra**, which is not part of
+> the §0 provisioning command. Install it with
+> `uv sync --extra dev --extra stable-baselines3` (pulls `torch`). Other agents
+> (e.g. `agent=dreamer`) do not need it — agent dependencies are imported
+> lazily, so each agent only pulls its own.
+>
+> [!WARNING]
+> **Sim camera is not fully wired yet.** The simulated camera (`CameraSim`,
+> synthpix) requires a `sim_config` under `camera_config` and a flow-field
+> source feeding it; the `drag_control` vision configs currently provide
+> neither, so this smoke run fails at `CameraSim requires a valid sim_config`.
+> Tracked as simulation-backend work (see issue #95). The simulated laser,
+> actuators, and torque sensor do swap in correctly.
+
+```bash
+# v0
+FLOWGAMES_SIM=true GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.drag_control.run agent=ppo
+
+# v1
+FLOWGAMES_SIM=true GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.drag_control.run agent=ppo
+```
+
+**Expected:** process boots, Hydra resolves the config, FlowGames spins up
+the simulated environment, PPO starts training, per-episode reward / score
+prints stream to the console and to W&B. Ctrl-C to stop. This confirms
+the Hydra composition and the env lifecycle before any hardware is at
+risk.
+
+---
+
+## 1. Per-component hardware checks
+
+Work component by component with **no other actuator powered**. Each
+check owns one subsystem so the blame surface is small when something
+misbehaves.
+
+> **When you pass `--detect-port` / `--detect-channel`**, the script
+> logs the auto-discovered port (or Kvaser channel) on startup--look
+> for a line like `Detected ... on port: /dev/ttyUSBN`. Note it down
+> and update the matching field in the shared hardware config so the
+> experiment entry points in §3 pick up the same device without
+> relying on auto-detect (the experiment `run.py` scripts load the
+> config verbatim and do not re-scan). Relevant fields are called out
+> per component below.
+
+### 1.1 Torque sensor **[v0][v1]**
+
+Bring up the GSV3 amplifier and sanity-check the signal chain.
+
+```bash
+# a. Raw stream
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor raw --detect-port
+
+# b. Filtered stream (exercises the filter pipeline the env uses)
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor filtered --detect-port
+
+# c. Side-by-side raw vs filtered
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor raw-filtered --detect-port
+
+# d. Read-latency distribution (do this before trusting any training run)
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor delay \
+    --total-measurements 20000 --verbose
+
+# e. Absolute-threshold outlier scan (resting rig)
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor outliers-threshold --threshold 0.15
+
+# f. Rolling-sigma outlier scan
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor outliers-statistics \
+    --buffer-size 1000 --total-measurements 15000
+```
+
+**Update config:** copy the detected port into
+[`src/experiments/common/configs/torque_sensor.yaml`](../../src/experiments/common/configs/torque_sensor.yaml)
+under `port:`.
+
+**What to check:**
+- `raw`/`filtered`: values drift around zero when the rig is still, and
+  the filtered signal is visibly smoother than the raw stream.
+- `delay`: the reported histogram should concentrate under the first
+  `DELAY_RANGES` bucket (< 0.3 ms). A long tail above 10 ms means the
+  serial port is contended or the sensor is being starved--fix before
+  running experiments.
+- `outliers-threshold` and `outliers-statistics`: with the rig idle,
+  outliers beyond +/- 0.15 Nm (or >= 3 sigma) should be a tiny fraction of
+  samples. Large counts indicate grounding, shielding, or amplifier
+  issues.
+
+Optional long soak (run overnight before important experiments):
+
+```bash
+GOGGLES_PORT=9564 uv run python -m \
+    tests.hw_diagnostics.torque_sensor reset-cycle \
+    --hours 12 --period 3600 --sample-seconds 60 --datarate 1000
+```
+
+**Expected:** every cycle reports `stop_ok=True close_ok=True err=None`,
+`effective_hz` near the target datarate, and `meas_nan` near zero.
+
+### 1.2 Cylinder actuator--Maxon EPOS2 **[v0]**
+
+> [!WARNING]
+> **Maxon EPOS2 is currently not operational on the rig — skip this section.**
+> The hardware is not working at the moment; its checks (and the §2 integrated
+> v0 demo, which drives the Maxon) are expected to fail until it is repaired.
+
+```bash
+# Zero command (safe start--should spin up then hold)
+GOGGLES_PORT=4724 uv run python -m \
+    tests.hw_diagnostics.maxon.actuation_maxon \
+    --freq 0.0 --ampl 0.0 --detect-port
+
+# Slow sinusoid
+GOGGLES_PORT=4724 uv run python -m \
+    tests.hw_diagnostics.maxon.actuation_maxon \
+    --freq 1.0 --ampl 150 --detect-port
+
+# Faster sinusoid
+GOGGLES_PORT=4724 uv run python -m \
+    tests.hw_diagnostics.maxon.actuation_maxon \
+    --freq 3.0 --ampl 200 --detect-port
+```
+
+**Update config:** copy the detected port into
+[`src/experiments/common/configs/maxon.yaml`](../../src/experiments/common/configs/maxon.yaml)
+under `port:`.
+
+**What to check:**
+- `cmd_freq` holds around 30 Hz (the script's control loop rate).
+- `feedback` RPM tracks `target` RPM closely--small lag is fine, a
+  persistent offset or zero feedback means the encoder or serial link is
+  wrong.
+- No `SerialException` messages.
+
+Latency benchmarks (run before shipping changes to actuation code):
+
+```bash
+GOGGLES_PORT=9566 uv run python -m \
+    tests.hw_diagnostics.maxon.actuation_maxon_benchmark --mode command_delay
+
+GOGGLES_PORT=9565 uv run python -m \
+    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+    --mode feedback_delay --rpm 150
+```
+
+**Expected:** command and feedback delays stay well under the 33 ms
+control period. Regressions in these numbers should block merges to the
+actuation stack.
+
+### 1.3 Propellers--Apisqueen **[v0]**
+
+```bash
+# a. Dead bias (idle thrust, no oscillation)
+GOGGLES_PORT=8344 uv run python -m \
+    tests.hw_diagnostics.actuation_apisqueen \
+   --freq 0.0 --ampl 0.0 --bias 0.235 --detect-port
+
+# b. Slow oscillation around the idle bias
+GOGGLES_PORT=8344 uv run python -m \
+    tests.hw_diagnostics.actuation_apisqueen \
+   --freq 0.5 --ampl 0.005 --bias 0.235 --detect-port
+
+# c. Faster oscillation
+GOGGLES_PORT=8344 uv run python -m \
+    tests.hw_diagnostics.actuation_apisqueen \
+   --freq 1.0 --ampl 0.01 --bias 0.235 --detect-port
+```
+
+**Update config:** copy the detected port into
+[`src/experiments/common/configs/apisqueen.yaml`](../../src/experiments/common/configs/apisqueen.yaml)
+under `port:`.
+
+**What to check:**
+- All three propellers spin, at visibly the same speed.
+- `cmd_freq` holds near 30 Hz.
+- `target` stays within `[0, MAX_SPEED=0.25]`. The script's safety clip
+  will refuse anything larger.
+
+### 1.4 MyActuator CAN motors **[v1]**
+
+Low-level CAN connectivity and CAN-ID management:
+
+```bash
+# a. Read the CAN ID of the only motor on the bus
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli read-id
+
+# b. Re-address a motor (use only when a single motor is on the bus)
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
+
+# c. Emergency stop (two motors shown, extend as needed)
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli \
+    stop --motor-id 31 --motor-id 32
+```
+
+Actuation via the production driver (same path the experiments use):
+
+```bash
+# d. Single motor at constant 60 RPM for 10 s
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+   --motor 1=60 --seconds 10 --detect-channel
+
+# e. Two cylinders, opposite directions
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+   --motor 1=60 --motor 2=-60 --seconds 10 --detect-channel
+
+# f. Sinusoidal: one motor constant, another at 1 Hz, another at 0.5 Hz
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+   --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30 \
+   --detect-channel
+
+# g. Typical propeller idle + slow cylinder sweep
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+   --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10 \
+   --detect-channel
+```
+
+**Update config:** copy the detected Kvaser channel into
+[`src/experiments/common/configs/myactuator.yaml`](../../src/experiments/common/configs/myactuator.yaml)
+under `channel:`.
+
+**What to check:**
+- The CLI prints per-motor `target -> feedback` columns with the
+  feedback tracking target for every addressed motor.
+- `loop_freq_hz` stays close to `--rate-hz` (default 30 Hz).
+- The script's startup guard refuses peaks above each motor's
+  `max_actuation_speed`--this confirms the config-driven safety limit
+  is live.
+- No motor on the bus that was *not* listed in `--motor` should move
+  (catches CAN-ID collisions early).
+
+### 1.5 Vision--camera + laser **[v0][v1]**
+
+```bash
+# a. Live preview with laser on (sanity-checks laser + camera + display)
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.vision.vision --visualize --detect-port
+
+# b. Store 10 raw frame pairs (for offline inspection, headless rigs)
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.vision.vision --store-viz 10 --detect-port
+
+# c. Always turn the laser back off when done
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.vision.vision --stop
+
+# d. Flow-estimator pipeline debug (image + flow + seeding overlay)
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.vision.vision_flow_debug
+
+# e. Headless variant that writes labeled debug PNGs
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.vision.vision_flow_debug --save-files
+```
+
+**Update config:** copy the detected laser port into the `laser_port:`
+field of both
+[`src/experiments/setup_v0/drag_control/configs/vision.yaml`](../../src/experiments/setup_v0/drag_control/configs/vision.yaml)
+and
+[`src/experiments/setup_v1/drag_control/configs/vision.yaml`](../../src/experiments/setup_v1/drag_control/configs/vision.yaml)
+(whichever setup you are running).
+
+**What to check:**
+- `FPS` printed every second should be close to the configured camera
+  rate.
+- `None image` warnings are OK occasionally (camera buffering) but must
+  not dominate the stream.
+- For (b), PNG pairs land under `results/viz/debug_vision/`.
+- For (d)/(e), the flow overlay reacts when you agitate the channel by
+  hand (or with the propellers from §1.3 / §1.4 running in another
+  terminal)--a static flow field is a bug.
+
+> [!WARNING]
+> **Laser safety requirement**: Always re-run (c) (or let the script exit cleanly) before walking away. Laser must not remain armed when nobody is watching.
+
+---
+
+## 2. Integrated hardware check **[v0]**
+
+Only run this after §1 is clean--it drives every v0 actuator and the
+laser at the same time, against the real rig.
+
+```bash
+# Default settings (sinusoidal Maxon + constant Apisqueen + laser on)
+GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.integration_v0.demo
+
+# Custom cylinder drive
+GOGGLES_PORT=8274 uv run python -m \
+    tests.hw_diagnostics.integration_v0.demo \
+   --maxon-freq 1.5 --maxon-ampl 200
+```
+
+Optional open-loop data collection, which additionally reads the torque
+sensor and measures command-loop latency:
+
+```bash
+# Command only
+GOGGLES_PORT=8374 uv run python -m \
+    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
+   --propeller 0.25 --freq 1.0 --ampl 150
+
+# Command + torque feedback
+GOGGLES_PORT=8374 uv run python -m \
+    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
+   --propeller 0.25 --freq 1.0 --ampl 150 --torque
+
+# Command + latency profile (print stats on shutdown)
+GOGGLES_PORT=8374 uv run python -m \
+    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
+   --propeller 0.25 --freq 1.0 --ampl 150 --latency
+```
+
+**What to check:**
+- All actuators running in harmony and the laser on.
+- With `--torque`, the filtered torque signal should clearly respond to
+  the Maxon sinusoid (a few percent of full scale is enough).
+- With `--latency`, the reported command-loop period statistics stay
+  tight around the 30 Hz target. A wide tail means the torque-read
+  thread is bleeding into the command loop.
+
+---
+
+## 3. End-to-end experiments
+
+Finally, run the actual experiment entry points against hardware. If you
+are unsure, run each of them first in simulation--just prepend
+`FLOWGAMES_SIM=true` (see §0.1). The commands below assume real
+hardware.
+
+### 3.1 Replay (open-loop, safest)--run first
+
+The replay experiments only play back a trajectory, so they isolate
+"does the env lifecycle work on hardware?" from "does the agent
+behave?".
+
+```bash
+# [v0] replay only the cylinder
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.replay.run \
+    motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
+
+# [v0] replay only the propellers (per-event timestamps)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.replay.run \
+    props.trajectory_path=trajectories/props_events.csv \
+    props.rate_hz=null
+
+# [v0] replay both groups
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.replay.run \
+    props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
+    motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0
+
+# [v1] replay the default v1 motor set at 30 Hz
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.replay.run \
+    spec.trajectory_path=trajectories/run.csv spec.rate_hz=30.0
+
+# [v1] drive only the cylinder (CAN id 1)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.replay.run \
+    'spec.motors=[{id: 1, name: cyl_0, max_rpm: 150.0}]' \
+    spec.trajectory_path=trajectories/cyl_only.csv spec.rate_hz=30.0
+```
+
+**What to check:**
+- Hydra creates `results/experiments/replay_v0/<timestamp>/` (or
+  `replay_v1/...`). The run dir contains the resolved config and the
+  goggles/W&B logs.
+- W&B run config records `has_prop`/`has_motor` (v0) or motor count and
+  ids (v1), plus `rate_hz` and `on_exhausted`.
+- Motors stop when the trajectory is exhausted (`on_exhausted=stop` is
+  the default). Use `on_exhausted=hold` or `loop` to confirm those
+  branches too if you touched the replay agent.
+
+### 3.2 Open-loop optimization (sine sweeps)
+
+> [!NOTE]
+> Verified on the v1 CAN rig (1-cyl, 3-cyl, and adversarial all produce
+> per-team scores). Three issues were fixed to get here: a struct-config crash
+> on `_trial_id`; the torque port (use the FT2232 `.0` data interface, e.g.
+> `/dev/ttyUSB0`, not `.1`); and integer-keyed reset commands failing msgpack
+> over the wire (#117). The torque serial port needs `dialout` access — prefix
+> with `sg dialout -c '…'` if your user isn't in the group yet.
+>
+> **Overriding the grid for a non-`cyl` team preset:** `solver=grid` ships a
+> `solver.params` keyed for the `cyl` team, so a plain `solver.params={…}`
+> override fails (`Key 'cyl' is not in struct` / merge). Delete then re-add it,
+> and point `objective_team` at the team you optimize:
+> `~solver.params '+solver.params={…}' solver.objective_team=team_reducer`.
+
+```bash
+# [v0] motor-only grid (replaces legacy open_loop_grid)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.open_loop_optimization.run teams=motor_only
+
+# [v0] motor + propeller grid with explicit frequency list
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.open_loop_optimization.run teams=motor_and_prop \
+    solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
+
+# [v1] single cylinder team, dense grid
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl1_solo solver=grid
+
+# [v1] intra-cylinder adversarial (bimatrix NE payoff)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl3_vs_cyl3 solver=grid solver.objective_team=team_reducer \
+    '~solver.params' \
+    '+solver.params={teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
+
+# [v1] cylinders vs propellers (external adversary)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.open_loop_optimization.run \
+    teams=cyl3_vs_prop3 solver=grid
+```
+
+**What to check:**
+- Each trial runs in an isolated subprocess. A trial crash must not
+  leave motors spinning or W&B runs open.
+- Every trial prints a
+  `__FLOWGAMES_TEAM_SCORES__ {"team_*": ..., ...}` marker on stdout.
+- The grid solver writes `trials.jsonl` under the Hydra run dir with
+  one `{trial_id, params, scores}` line per point.
+- Each trial appears in W&B tagged with `experiment`, `trial_id`, and
+  the team preset name.
+
+### 3.3 Closed-loop drag control (run last--uses RL)
+
+```bash
+# [v0] PPO with flow-field observations
+GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+    src.experiments.setup_v0.drag_control.run agent=ppo
+
+# [v0] Dreamer without flow field
+GOGGLES_PORT=9473 uv run python -m \
+    src.experiments.setup_v0.drag_control.run agent=dreamer
+
+# [v0] Multirun over reward modes
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.drag_control.run --multirun \
+    agent=ppo mode=drag_reduction,drag_increase
+
+# [v1] PPO, default 1 cylinder + 3 propellers
+GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+    src.experiments.setup_v1.drag_control.run agent=ppo
+
+# [v1] Dreamer + flow field, 3 cylinders
+GOGGLES_PORT=9473 uv run python -m \
+    src.experiments.setup_v1.drag_control.run \
+    agent=dreamer cylinders=three agent.flow=true
+
+# [v1] Multirun over reward modes
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v1.drag_control.run --multirun \
+    agent=ppo mode=drag_reduction,drag_increase
+```
+
+**What to check:**
+- `nvidia-smi` before launching--pick a free GPU and export
+  `CUDA_VISIBLE_DEVICES` accordingly (project rule).
+- Results land in `results/experiments/drag_control_v0/<timestamp>/` or
+  `results/experiments/drag_control/<timestamp>/` (v1). Multirun adds a
+  `multirun_<timestamp>/<job>` layer.
+- Logged signals stream to W&B and goggles: per-episode reward and
+  score, per-cylinder command and measured speed (RPM), filtered
+  torque, and flow-field estimates when `agent.flow=true`.
+- In `drag_reduction` mode, rewards should trend upward as |drag|
+  shrinks; `drag_increase` flips the sign. If the reward is flat, the
+  reward function is not reading the topic you think it is--check
+  `reward_fns.py`.
+
+---
+
+## 4. When something fails
+
+1. Check `results/experiments/.../<timestamp>/` for the resolved Hydra
+   config and logs--most issues are configuration drift.
+2. Re-run the smallest per-component check from §1 that exercises the
+   failing subsystem in isolation.
+3. If the env lifecycle is suspect, drop to `FLOWGAMES_SIM=true` and
+   confirm the same command passes in simulation--that isolates
+   software from hardware.
+4. Consult the per-experiment documentation for deeper context:
+  [`setup_v0/drag_control.md`](../experiments/setup_v0/drag_control.md),
+  [`setup_v1/drag_control.md`](../experiments/setup_v1/drag_control.md),
+  [`setup_v0/open_loop_optimization.md`](../experiments/setup_v0/open_loop_optimization.md),
+  [`setup_v1/open_loop_optimization.md`](../experiments/setup_v1/open_loop_optimization.md),
+  [`setup_v0/replay.md`](../experiments/setup_v0/replay.md),
+  [`setup_v1/replay.md`](../experiments/setup_v1/replay.md).

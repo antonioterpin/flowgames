@@ -1,0 +1,88 @@
+# Experiment: open loop optimization (setup v0)
+
+## Goal
+
+Sweep sinusoidal actuation parameters on the v0 rig (Maxon cylinder
+motor + Apisqueen propellers, both on serial buses) and evaluate the
+resulting drag response. Merges the legacy ``open_loop_grid`` and
+``open_loop_grid_two_agents`` experiments into one Hydra-driven entry
+point with a grid solver and a ``teams=`` group for selecting which
+actuator(s) run a sine agent.
+
+## Hardware setup
+
+| Component         | Model / Type                          | Qty |
+| ----------------- | ------------------------------------- | --- |
+| Cylinder actuator | Maxon EPOS2 (serial, single motor)    | 1   |
+| Propellers        | Apisqueen ESC (serial, 3 propellers)  | 3   |
+| Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
+
+The cylinder is a single serial motor (no per-ID addressing) and the
+propellers are on a separate serial ESC. Only grid sweeps are supported.
+
+## Teams
+
+A team is one sine agent bound to a fixed hardware node. Two team
+names are available:
+
+- ``motor``--sine on the Maxon cylinder. Supports
+  ``max_actuation_speed`` (RPM) to override ``common/configs/maxon.yaml``
+  on a per-trial basis.
+- ``prop``--sine on the 3 Apisqueen propellers. Commands are normalised
+  in ``[-1, 1]``.
+
+Team presets live under ``configs/teams/``:
+
+- ``motor_only.yaml``--single sine on the cylinder (legacy
+  ``open_loop_grid``).
+- ``prop_only.yaml``--single sine on the propellers.
+- ``motor_and_prop.yaml``--both, matching legacy
+  ``open_loop_grid_two_agents``.
+
+## Control
+
+Each sine agent outputs
+
+$u(t) = \text{bias} + \text{amp} \cdot \sin(2\pi \cdot \text{freq\_hz} \cdot t)$
+
+with the constraint $|\text{bias}| + |\text{amp}| \le 1$ (the actuator
+clips to its normalised range). The motor team additionally scales the
+normalised output by ``max_actuation_speed`` (RPM).
+
+## Grid solver
+
+``configs/solver/grid.yaml`` declares a Cartesian product over dotted-
+path parameters--for example
+
+```yaml
+params:
+  teams.motor.sine.freq_hz: [0.0, 3.0]
+  teams.motor.max_actuation_speed: [150.0]
+```
+
+The solver runs every point, writes a ``trials.jsonl`` into the Hydra
+output directory, and returns the best scalar objective from the team
+named in ``objective_team``.
+
+Each trial runs in an isolated subprocess so hardware / W&B state can
+never leak between points.
+
+## Usage
+
+```bash
+# Motor-only sweep (replaces legacy open_loop_grid)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.open_loop_optimization.run teams=motor_only
+
+# Two-agent sweep (replaces legacy open_loop_grid_two_agents)
+GOGGLES_PORT=9472 uv run python -m \
+    src.experiments.setup_v0.open_loop_optimization.run teams=motor_and_prop \
+    solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
+```
+
+## Outputs
+
+- Per-run Hydra directory: `results/experiments/open_loop_optimization_v0/<timestamp>/`
+- Grid log: `trials.jsonl` (one JSON line per trial with params + team scores)
+- W&B runs: one per subprocess trial, tagged with ``experiment`` and
+  ``trial_id``.

@@ -1,0 +1,237 @@
+# MyActuator CAN bus motors
+
+Direct hardware test for MyActuator motors on the shared CAN bus (1 Mbit/s). Commands one or more motors independently with constant or sinusoidal speed profiles, useful for verifying CAN communication, motor responses, and identifying hardware issues.
+
+## Driver setup
+
+The Python `canlib` package is already declared in `pyproject.toml`, but it requires Kvaser's native drivers to be installed on the host. The shell-quoting examples below show how to set the `GOGGLES_PORT` env var on each platform — everything after `uv run` is identical across OSes.
+
+### Windows
+
+1. **Install the Kvaser drivers and SDK** from <https://kvaser.com/download/>:
+    - *Kvaser Drivers for Windows* (required — provides `canlib32.dll`).
+    - *Kvaser CANlib SDK* (recommended — ships diagnostic tools like `canMonitor`).
+2. **Plug in the Kvaser interface** (e.g. Leaf Light, USBcan) and verify it appears in *Kvaser Hardware* (Start menu) with a non-negative channel index.
+3. **Sync the Python environment** from the repo root:
+
+    ```powershell
+    uv sync
+    ```
+
+4. **Sanity-check the bus** with the auto-detect flag — it enumerates channels and tries each until a motor replies:
+
+    ```powershell
+    $env:GOGGLES_PORT = "9374"
+    uv run python -m tests.hw_diagnostics.myactuator.actuation_myactuator `
+        --motor 1=60 --detect-channel --seconds 5
+    ```
+
+    If you hit `ImportError: canlib` or `canERR_NOTFOUND`, the Kvaser drivers are missing or the device isn't enumerated — reinstall and re-plug before re-running.
+
+In the examples below, replace `GOGGLES_PORT=9374 uv run ...` with `$env:GOGGLES_PORT="9374"; uv run ...` (PowerShell) or `set GOGGLES_PORT=9374 && uv run ...` (cmd).
+
+### Linux
+
+Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `canlib` shared library that the Python `canlib` package binds to.
+
+1. **Install build prerequisites** (Debian/Ubuntu):
+
+    ```bash
+    sudo apt-get install build-essential linux-headers-$(uname -r) pkg-config
+    ```
+
+2. **Install Kvaser's Linux driver + CANlib SDK** from <https://kvaser.com/linux-drivers-and-sdk/>:
+
+    ```bash
+    tar xzf linuxcan.tar.gz && cd linuxcan
+    make
+    sudo make install
+
+    tar xzf canlib.tar.gz && cd canlib
+    make
+    sudo make install
+    sudo ldconfig
+    ```
+
+    This installs the `kvaser_usb` kernel module and `libcanlib.so` under `/usr/lib`.
+
+3. **Plug in the Kvaser interface** and verify it enumerates:
+
+    ```bash
+    lsusb | grep -i kvaser
+    /usr/sbin/listChannels   # ships with the SDK
+    ```
+
+4. **Sync the Python environment and sanity-check the bus**:
+
+    ```bash
+    uv sync
+    GOGGLES_PORT=9374 uv run python -m \
+        tests.hw_diagnostics.myactuator.actuation_myactuator \
+        --motor 1=60 --detect-channel --seconds 5
+    ```
+
+    If `listChannels` shows the device but the Python script raises a permissions error, your user isn't in the group that owns `/dev/kvaser_usb*` — add yourself (typically `dialout` or `plugdev`) and log out/in.
+
+### macOS
+
+> **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that mock the bus (`test_myactuator_actuator.py`, `test_myactuator_protocol.py`, `test_myactuator_config.py`) still run on macOS — `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
+
+## What this tests
+
+- CAN bus communication on channel 0 at 1 Mbit/s
+- Individual motor speed commands and feedback (RPM)
+- Per-motor sinusoidal or constant speed profiles
+- Multiple motors operating simultaneously
+
+---
+
+## Motor specification format
+
+Each `--motor` argument follows:
+
+```
+--motor ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]
+```
+
+Where:
+- `ID`: CAN motor ID
+- `BIAS_RPM`: Constant speed, or mean of sinusoid (RPM)
+- `AMPL_RPM`: Half-amplitude of sinusoid (RPM, default 0.0 → constant speed)
+- `FREQ_HZ`: Sinusoid frequency in Hz (default 0.0 → constant speed)
+
+## Usage examples
+
+### Multiple motors at constant speeds for 10 seconds
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10
+```
+
+### Two motors: forward and reverse
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 1=60 --motor 2=-60
+```
+
+### Single motor with sinusoidal command
+
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 1=0:80:1.0 --seconds 20
+```
+
+### Three motors with different sinusoids
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30
+```
+
+### Run indefinitely (Ctrl+C to stop)
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 1=60 --seconds 0
+```
+
+### Auto-detect Kvaser CAN channel
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+    --motor 1=60 --detect-channel
+```
+
+## Parameters
+
+- `--motor ID=SPEC`: Motor specification (repeatable; can specify multiple motors)
+- `--seconds N`: Duration in seconds (0 = run indefinitely until Ctrl+C)
+- `--detect-channel`: Auto-detect the Kvaser CAN channel
+
+---
+
+## MyActuator CAN CLI
+
+Lower-level CLI for direct motor control, CAN ID configuration, and debugging. Conservative multi-motor strategy: refreshes setpoints periodically, repeats initial commands, inserts delays between writes, and flushes TX after each write.
+
+### Commands
+
+#### Read CAN ID of connected motor
+
+Reads the CAN ID of the only motor powered on the bus.
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli read-id
+```
+
+#### Set CAN ID
+
+Sets the CAN ID of the only powered motor on the bus. **Warning: only one motor should be powered**.
+
+```bash
+# Set motor CAN ID to 11
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
+
+# Set and verify
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11 --verify
+```
+
+#### Run motors at constant speed
+
+Send speed commands to one or more motors for a fixed duration.
+
+```bash
+# Run two motors for 10 seconds, then stop
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli \
+    speed --motor 31=200 --motor 32=500 --seconds 10
+
+# Monitor motor replies while running
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli \
+    speed --motor 31=200 --motor 32=500 --seconds 10 --monitor
+
+# Send once and keep running (no automatic stop)
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli \
+    speed --motor 31=200 --motor 32=500 --seconds 0 --no-stop --send-rate-hz 0
+```
+
+#### Stop motors
+
+Send stop command to one or more motors.
+
+```bash
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.myactuator_cli \
+    stop --motor-id 31 --motor-id 32
+```
+
+### CLI Parameters
+
+**Common options:**
+- `--channel N`: Kvaser channel index (default: 0)
+- `--bitrate RATE`: CAN bitrate (1M, 500K, 250K, 125K, etc.; default: 1M)
+
+**speed command:**
+- `--motor ID=SPEED_RPM`: Motor ID and target speed in RPM (repeatable)
+- `--seconds N`: Duration before stopping (0 = send-once mode)
+- `--send-rate-hz N`: Re-send commands at this rate (0 = send-once)
+- `--startup-burst N`: Repeat initial command batch N times (default: 3)
+- `--inter-frame-delay-ms N`: Delay between writes to different motors (default: 2.0 ms)
+- `--monitor`: Print motor replies while running
+- `--no-stop`: Do not send stop command at the end
+- `--read-timeout-ms N`: CAN read timeout (default: 50 ms)
+- `--stop-ack-timeout N`: Wait time for stop acknowledgements (default: 1.0 s)

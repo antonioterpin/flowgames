@@ -1,0 +1,157 @@
+# ⚙️ Subsystems and nodes
+
+This guide covers all the hardware components, utility nodes, and simulation subsystems that plug into FlowGames. They all share the same architecture: an abstract interface, concrete implementations, and a TinyROS node that integrates everything into the communication bus.
+
+**What you'll find here**: Actuation, vision, torque sensing, filter banks, remote streaming, and the physics simulator. These are the building blocks you'll encounter when extending FlowGames or debugging experiments.
+
+**Related:** [overview](overview.md) | [environment](environment.md) | [experiments](../../experiments/index.md)
+
+---
+
+## 🎯 The pattern (hardware components)
+
+Hardware components follow this standard structure:
+
+```text
+<subsystem>/
+  <abstract>.py        # Abstract base class + config + factory (get_<subsystem>)
+  publisher.py         # or controller.py--ComponentNode wrapping the driver
+  <launcher>.py        # Process launcher function
+  hw/
+    <model>/           # One directory per hardware models
+  sim/
+    <sim_impl>.py      # Simulation counterparts
+```
+
+**Key ideas**:
+
+- **Factory pattern**: Functions like `get_actuator()` check `settings.RUN_ON_HARDWARE` and return either a hardware driver or simulation stand-in
+- **Normalization**: Commands stay in `[-1, 1]` at the interface; drivers handle conversion to physical units
+- **TinyROS integration**: Every subsystem runs as a separate process and communicates via RPC
+
+> [!NOTE]
+> **No import-time hardware dependency**: The factory function (`get_actuator`, `get_camera`, `get_torque_sensor`) checks `settings.RUN_ON_HARDWARE` and either dynamically imports the hardware driver or returns the simulation implementation.
+
+> [!WARNING]
+> **Normalization invariant for actuation**: All commands must be in `[-1, 1]`. `Actuator.apply()` enforces this. Rescaling to physical units is done inside the hardware driver.
+
+---
+
+## ⚡ Hardware components
+
+These are the real physical subsystems that interact with the water channel.
+
+### 🔌 Actuation
+
+Controls motors, propellers, and cylinder drives.
+
+**Interface** (`actuator.py`):
+
+| Method | What it does |
+|---|---|
+| `apply(command)` | Send normalized commands in `[-1, 1]` as `dict[motor_id, value]`; unlisted motors are unchanged |
+| `get_feedback()` | Read current state (speed / current / position) |
+| `detect_port()` | Scan for available serial/CAN ports |
+| `stop()` | Safe shutdown and cleanup |
+| `set_mode(mode)` | Switch between `"speed"`, `"current"`, `"position"` |
+
+**Hardware drivers** (`hw/`):
+
+| Driver | Protocol | Modes | Use case |
+|---|---|---|---|
+| `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
+| `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
+| `myactuator/` | CAN bus (`python-can`) | Speed | CAN-bus actuators for cylinder control |
+
+**In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
+
+---
+
+### 📷 Vision
+
+Captures images and publishes camera frames, seeding density, and flow-field estimates. Also manages laser illumination.
+
++ **Abstract interface** (`camera.py`): `grab_image()`, `close()` (returns `np.ndarray | None`). Initialization and lifecycle control handled via `__init__()` and `close()`.
+
+**Configuration**: `CameraConfig` (model, buffer size, frame rate, resolution, ROI, homography matrix, pixel format, trigger mode, sim config path).
+
+**Hardware drivers** (`hw/`):
+
+| Driver | Description |
+|---|---|
+| `optolution.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
+| `econcamera.py` | USB eCon camera (secondary / diagnostic) |
+| `laser.py` | GPIO-based laser sheet control (on/off, safety interlock) |
+| `calibration/` | AprilTag-based calibration (via OpenCV aruco module): captures calibration images, computes camera intrinsics and a top-down homography |
+
+**Simulation** (`sim/synthpix.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
+
+**Flow field & seeding estimation**: Vision also handles seeding density estimation and flow-field estimation pipelines, including GPU selection and memory allocation for optimal inference performance.
+
+---
+
+### 🔩 Torque sensing
+
+Reads and publishes torque/drag measurements from the cylinders.
+
+**Interface** (`torque_sensor.py`): `read_measurement()` → float, `set_zero()` (tare), `set_datarate(hz)`, `stop()`.
+
+**Hardware** (`hw/gsv3.py`): GSV-3 strain-gauge amplifier over RS-232 at 38400 baud, continuous streaming mode.
+
+**In simulation** (`sim/sinusoid.py`): Configurable sinusoidal signals for testing.
+
+---
+
+## 🛠️ Utility nodes
+
+These aren't tied to physical hardware—they transform data, manage filtering, or enable remote monitoring.
+
+### 📊 Filter bank
+
+**What it does**: Subscribes to an agent's actions, applies a stateful filter, and publishes the result back. Agents observe their own action after it has passed through the configured filter.
+
+**Use cases**: Return action unchanged, integrate over actions, apply transformations.
+
+**Location**: `aux_nodes/filter_bank/`
+
+---
+
+### 📡 Remote streaming
+
+**What it does**: Subscribes to experiment topics and keeps the latest frame per named stream. Great for live dashboards and remote monitoring.
+
+**Location**: `remote/`
+
+**Key class**: `TopicStreamBuffer` — manages multiple named streams, each mapping to a topic with optional transformations.
+
+---
+
+## 🌊 Physics simulator
+
+**What it does**: `SimWaterChannel` is a TinyNode that subscribes to actuator outputs and publishes simulated physical quantities. In simulation mode, the environment can launch it automatically and wire it to the configured components.
+
+**Architecture role**:
+
+- **Pluggable physics**: The water channel calls an experiment-provided `update_state_fn` every cycle, so the simulator can use analytical models, lookup tables, or learned surrogates.
+- **Component wiring**: Components declare `sim_connections`; the environment uses those declarations to build the TinyROS topology between simulated actuators, sensors, and the water channel.
+- **Hardware parity**: Simulated components use the same process/node pattern as hardware components, so agents and experiments can stay mostly unchanged between hardware and simulation runs.
+
+**Location**: `src/flowgames/sim_water_channel/`
+
+For setup, configuration examples, connection fields, launch instructions, and troubleshooting, see the [simulation guide](../simulation.md).
+
+---
+
+## 🚀 Adding a new driver
+
+Follow this checklist:
+
+1. Create `src/flowgames/<subsystem>/hw/<model>/`
+2. Add `config.py` (frozen dataclass extending base config)
+3. Add the driver module (implement the abstract interface)
+4. Add `__init__.py` (export class + config)
+5. Register in the `*_MODELS` dict in the subsystem's abstract module
+6. Add diagnostic scripts under `tests/hw_diagnostics/<model>/`
+7. Add unit tests under `tests/units/hw/`
+
+The factory function (`get_actuator`, `get_camera`, etc.) picks up the new model automatically via the registry.
