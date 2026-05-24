@@ -1,0 +1,15 @@
+# Fallback port only. Prefer --detect-port (auto-resolves each amplifier's
+# data interface, which is FT2232 channel 0) or --port to target a device.
+# Port numbering is not stable across replug, so do not rely on this value.
+port: /dev/ttyUSB0
+name: GSV3
+measure_hz: 1000
+baud_rate: 38400
+timeout: 1
+filter_configs:
+  - type: ScaleFilter
+    parameters:
+      scale: -1.0
+  - type: AverageFilter
+    parameters:
+      window_size: 1000
