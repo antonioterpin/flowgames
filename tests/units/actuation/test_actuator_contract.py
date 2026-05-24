@@ -1,0 +1,135 @@
+"""Actuator API-contract tests shared across backends.
+
+Covers the normalized-range guard (NaN/inf), the empty-dict contract,
+ActuatorSim's key-aligned feedback, the unknown-config-key warning, and
+the public re-exports.
+"""
+
+from unittest.mock import MagicMock
+
+import goggles as gg
+import numpy as np
+import pytest
+
+import flowgames.actuation as fa
+from flowgames.actuation.actuator import (
+    ActuatorConfig,
+    get_actuator_config_from_dict,
+)
+from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.actuation.sim.ideal import ActuatorSim
+
+
+@pytest.fixture
+def sim() -> ActuatorSim:
+    """An ActuatorSim with a minimal Apisqueen config."""
+    return ActuatorSim(ActuatorConfig(name="sim", actuator_model="Apisqueen"))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_apply_rejects_non_finite_command(sim: ActuatorSim, bad: float) -> None:
+    """NaN/inf must be rejected by the normalized-range guard.
+
+    abs(nan) > 1.0 is False, so the old check let them through.
+    """
+    with pytest.raises(ValueError):
+        sim.apply({0: bad})
+
+
+@pytest.mark.parametrize("good", [0.0, 1.0, -1.0, 0.5])
+def test_apply_accepts_in_range_command(sim: ActuatorSim, good: float) -> None:
+    """Finite values within [-1, 1] still pass."""
+    sim.apply({0: good})
+    assert sim.get_feedback()[0] == pytest.approx(good)
+
+
+def test_sim_feedback_is_key_aligned_not_insertion_order(
+    sim: ActuatorSim,
+) -> None:
+    """Sparse/out-of-order keys scatter into feedback[k], deterministically.
+
+    {2: 0.1, 0: 0.3} must yield [0.3, 0.0, 0.1], not the insertion-order
+    [0.1, 0.3] the old list(values()) produced.
+    """
+    sim._apply_command({2: 0.1, 0: 0.3})
+    assert np.allclose(sim.get_feedback(), [0.3, 0.0, 0.1])
+
+
+def test_sim_empty_command_yields_empty_feedback(
+    sim: ActuatorSim,
+) -> None:
+    """An empty dict is valid and produces empty feedback (base contract)."""
+    sim._apply_command({})
+    assert sim.get_feedback().shape == (0,)
+
+
+def test_sim_dense_command_unchanged(sim: ActuatorSim) -> None:
+    """The common dense {0,1,2} case is preserved (no regression)."""
+    sim._apply_command({0: 0.1, 1: 0.0, 2: -0.1})
+    assert np.allclose(sim.get_feedback(), [0.1, 0.0, -0.1])
+
+
+def test_maxon_apply_command_handles_empty_dict() -> None:
+    """Maxon._apply_command({}) returns {} instead of StopIteration.
+
+    The controller's retry loop would otherwise treat StopIteration as a
+    transient failure and burn through max_attempts before fatal().
+    """
+    maxon = object.__new__(ActuatorMaxon)
+    maxon.mode = "speed"
+    assert maxon._apply_command({}) == {}
+
+
+def test_get_actuator_config_warns_on_unknown_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unknown keys are dropped silently by PrettyConfig.
+
+    get_actuator_config_from_dict must warn so a typo is not invisible.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    cfg = get_actuator_config_from_dict(
+        {
+            "actuator_model": "Maxon",
+            "name": "m",
+            "max_actuaton_current": 100.0,  # deliberate typo
+        }
+    )
+    assert cfg.actuator_model == "Maxon"
+    assert log.warning.called
+    assert "max_actuaton_current" in log.warning.call_args[0][0]
+
+
+def test_get_actuator_config_no_warning_for_launcher_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Launcher-level keys in the same YAML block are not flagged."""
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    get_actuator_config_from_dict(
+        {
+            "actuator_model": "Maxon",
+            "name": "m",
+            "publish_feedback": True,
+            "sampling_hz": 30,
+            "log_feedback": False,
+        }
+    )
+    assert not log.warning.called
+
+
+def test_typed_configs_and_aliases_are_publicly_exported() -> None:
+    """Typed configs + command aliases are importable from the package.
+
+    Callers must not have to reach into flowgames.actuation.hw internals.
+    """
+    for name in (
+        "ActuatorConfigApisqueen",
+        "ActuatorConfigMaxon",
+        "ActuatorConfigMyActuator",
+        "ActuationCommand",
+        "ActuationMode",
+    ):
+        assert hasattr(fa, name), name
+        assert name in fa.__all__, name

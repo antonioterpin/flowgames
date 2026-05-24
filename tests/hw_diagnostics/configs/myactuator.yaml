@@ -1,0 +1,10 @@
+name: flowgames.actuation
+actuator_model: MyActuator
+actuation_mode: speed
+channel: 0
+bitrate: "1M"
+motor_ids: [1]          # overridden at runtime by--motor CLI arguments
+max_actuation_speed: 350.0  # RPM
+inter_frame_delay_s: 0.002
+read_timeout_ms: 10
+max_attempts: 10

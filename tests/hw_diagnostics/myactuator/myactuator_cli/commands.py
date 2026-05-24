@@ -1,0 +1,397 @@
+"""Command implementations for MyActuator CLI."""
+
+from __future__ import annotations
+
+import sys
+import time
+
+from canlib.canlib import MessageFlag
+
+from flowgames.actuation.hw.myactuator.protocol import (
+    CANID_CONFIG_ARB_ID,
+    MyActuatorFeedback,
+    MyActuatorReadIdCommand,
+    MyActuatorSetIdCommand,
+    MyActuatorSpeedCommand,
+    MyActuatorStopCommand,
+    decode_can_id_reply,
+    rx_id,
+    tx_id,
+)
+
+from .bus import MyActuatorBus, monotonic_time
+from .helpers import (
+    _DEG_S_PER_RPM,
+    format_can_status,
+    print_motor_status,
+)
+
+
+def send_speed_batch(
+    bus: MyActuatorBus,
+    motor_speeds_rpm: dict[int, float],
+    announce: bool = False,
+    inter_frame_delay_s: float = 0.002,
+    repeats: int = 1,
+) -> None:
+    """Send all motor setpoints (in RPM), optionally repeating the whole batch.
+
+    The order is preserved from the CLI arguments.
+    A small gap between writes helps with some firmware / bus combinations.
+    """
+    items = list(motor_speeds_rpm.items())
+
+    for rep in range(repeats):
+        for motor_id, target_rpm in items:
+            speed_dps = target_rpm * _DEG_S_PER_RPM
+            bus.write_motor(
+                motor_id,
+                bytes(
+                    MyActuatorSpeedCommand(
+                        motor_id=motor_id, speed_dps=speed_dps
+                    ).to_bytes()
+                ),
+            )
+            bus.flush_tx()
+
+            if announce and rep == 0:
+                print(
+                    f"sent A2 to motor {motor_id} "
+                    f"on 0x{tx_id(motor_id):X} "
+                    f"target={target_rpm:.1f} RPM"
+                )
+
+            if inter_frame_delay_s > 0:
+                time.sleep(inter_frame_delay_s)
+
+
+def cmd_read_id(args) -> int:
+    """Read and display the CAN ID of the only motor on the bus."""
+    with MyActuatorBus(args.channel, args.bitrate) as bus:
+        print("Bus status:", format_can_status(bus.read_status()))
+        bus.drain()
+
+        payload = MyActuatorReadIdCommand().to_bytes()
+        bus.write(CANID_CONFIG_ARB_ID, bytes(payload))
+        bus.flush_tx()
+        print(
+            f"sent read-id on 0x{CANID_CONFIG_ARB_ID:X}: {bytes(payload).hex(' ')}"
+        )
+
+        def is_reply(f):
+            return (
+                f.id == CANID_CONFIG_ARB_ID
+                and f.dlc == 8
+                and len(f.data) >= 8
+                and f.data[0] == 0x79
+                and f.data[2] == 0x01
+            )
+
+        reply = bus.wait_for(is_reply, timeout_s=args.timeout)
+        if reply is None:
+            print("No CAN-ID reply received.")
+            return 1
+
+        raw, decoded = decode_can_id_reply(bytes(reply.data))
+        print(f"reply data: {bytes(reply.data[:8]).hex(' ')}")
+        print(f"raw value: 0x{raw:04X}")
+        print(f"decoded CAN ID: {decoded}")
+        print(f"motor command ID: 0x{tx_id(decoded):03X}")
+        print(f"motor reply   ID: 0x{rx_id(decoded):03X}")
+        print("Bus status:", format_can_status(bus.read_status()))
+        return 0
+
+
+def cmd_set_id(args) -> int:
+    """Set the CAN ID of the only motor on the bus and optionally verify."""
+    if not (1 <= args.new_id <= 32):
+        print("Error: new CAN ID must be in 1..32", file=sys.stderr)
+        return 2
+
+    with MyActuatorBus(args.channel, args.bitrate) as bus:
+        print("Bus status:", format_can_status(bus.read_status()))
+        print(
+            "WARNING: only one motor should be powered on the bus for set-id."
+        )
+        bus.drain()
+
+        payload = MyActuatorSetIdCommand(new_id=args.new_id).to_bytes()
+        bus.write(CANID_CONFIG_ARB_ID, bytes(payload))
+        bus.flush_tx()
+        print(
+            f"sent set-id on 0x{CANID_CONFIG_ARB_ID:X}: {bytes(payload).hex(' ')}"
+        )
+
+        def is_ack(f):
+            return (
+                f.id == CANID_CONFIG_ARB_ID
+                and f.dlc == 8
+                and bytes(f.data[:8]) == bytes(payload)
+            )
+
+        ack = bus.wait_for(is_ack, timeout_s=args.timeout)
+        if ack is None:
+            print("No set-id acknowledgement received.")
+            return 1
+
+        print(f"set-id acknowledged: {bytes(ack.data[:8]).hex(' ')}")
+
+        if args.verify:
+            time.sleep(0.1)
+            bus.drain(duration_ms=50)
+            read_payload = MyActuatorReadIdCommand().to_bytes()
+            bus.write(CANID_CONFIG_ARB_ID, bytes(read_payload))
+            bus.flush_tx()
+
+            def is_read_reply(f):
+                return (
+                    f.id == CANID_CONFIG_ARB_ID
+                    and f.dlc == 8
+                    and len(f.data) >= 8
+                    and f.data[0] == 0x79
+                    and f.data[2] == 0x01
+                )
+
+            reply = bus.wait_for(is_read_reply, timeout_s=args.timeout)
+            if reply is None:
+                print("Set acknowledged, but no readback reply received.")
+                return 1
+
+            raw, decoded = decode_can_id_reply(bytes(reply.data))
+            print(f"verify reply: {bytes(reply.data[:8]).hex(' ')}")
+            print(f"raw value: 0x{raw:04X}")
+            print(f"decoded CAN ID: {decoded}")
+            if decoded != args.new_id:
+                print(f"WARNING: requested {args.new_id}, read back {decoded}")
+                return 1
+
+        print("Bus status:", format_can_status(bus.read_status()))
+        return 0
+
+
+def cmd_speed(args) -> int:
+    """Run motors at specified speeds with periodic resend and monitoring."""
+    motor_speeds = dict(args.motor)
+    if not motor_speeds:
+        print(
+            "Error: at least one--motor ID=SPEED is required", file=sys.stderr
+        )
+        return 2
+
+    if args.send_rate_hz < 0:
+        print("Error:--send-rate-hz must be >= 0", file=sys.stderr)
+        return 2
+
+    if args.inter_frame_delay_ms < 0:
+        print("Error:--inter-frame-delay-ms must be >= 0", file=sys.stderr)
+        return 2
+
+    if args.startup_burst < 1:
+        print("Error:--startup-burst must be >= 1", file=sys.stderr)
+        return 2
+
+    resend_period = (
+        None if args.send_rate_hz == 0 else (1.0 / args.send_rate_hz)
+    )
+    inter_frame_delay_s = args.inter_frame_delay_ms / 1000.0
+
+    with MyActuatorBus(args.channel, args.bitrate) as bus:
+        print("Bus status:", format_can_status(bus.read_status()))
+        bus.drain()
+
+        print("\nSending speed commands...")
+        send_speed_batch(
+            bus,
+            motor_speeds,
+            announce=True,
+            inter_frame_delay_s=inter_frame_delay_s,
+            repeats=args.startup_burst,
+        )
+
+        start_time = monotonic_time()
+        end_time = start_time + max(0.0, args.seconds)
+        next_send_time = (
+            None if resend_period is None else (start_time + resend_period)
+        )
+
+        while monotonic_time() < end_time:
+            now = monotonic_time()
+
+            if next_send_time is not None and now >= next_send_time:
+                send_speed_batch(
+                    bus,
+                    motor_speeds,
+                    announce=False,
+                    inter_frame_delay_s=inter_frame_delay_s,
+                    repeats=1,
+                )
+
+                while next_send_time <= now:
+                    next_send_time += resend_period
+
+            if args.monitor:
+                next_deadline = end_time
+                if next_send_time is not None:
+                    next_deadline = min(next_deadline, next_send_time)
+
+                timeout_s = max(0.0, next_deadline - monotonic_time())
+                timeout_ms = min(
+                    args.read_timeout_ms, max(0, int(timeout_s * 1000))
+                )
+                f = bus.read_frame(timeout_ms=timeout_ms)
+
+                if f is None:
+                    continue
+
+                if f.flags & MessageFlag.ERROR_FRAME:
+                    print(
+                        f"error-frame data={list(f.data)} flags=0x{int(f.flags):X}"
+                    )
+                    continue
+
+                for motor_id in motor_speeds:
+                    if (
+                        f.id == rx_id(motor_id)
+                        and f.dlc == 8
+                        and f.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+                    ):
+                        feedback = MyActuatorFeedback.from_bytes(
+                            motor_id=motor_id, data=bytes(f.data)
+                        )
+                        print_motor_status(feedback)
+                        break
+            else:
+                time.sleep(0.001)
+
+        if args.no_stop:
+            print("\nLeaving motors running (--no-stop set).")
+            print("Bus status:", format_can_status(bus.read_status()))
+            return 0
+
+        print("\nStopping motors...")
+        for motor_id in motor_speeds:
+            bus.write_motor(
+                motor_id,
+                bytes(MyActuatorStopCommand(motor_id=motor_id).to_bytes()),
+            )
+            bus.flush_tx()
+            print(
+                f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
+            )
+            if inter_frame_delay_s > 0:
+                time.sleep(inter_frame_delay_s)
+
+        stop_deadline = monotonic_time() + args.stop_ack_timeout
+        acknowledged = set()
+
+        while monotonic_time() < stop_deadline and len(acknowledged) < len(
+            motor_speeds
+        ):
+            remaining_ms = max(
+                0, int((stop_deadline - monotonic_time()) * 1000)
+            )
+            f = bus.read_frame(
+                timeout_ms=min(args.read_timeout_ms, remaining_ms)
+            )
+            if f is None:
+                continue
+            if f.flags & MessageFlag.ERROR_FRAME:
+                continue
+
+            for motor_id in motor_speeds:
+                if (
+                    motor_id not in acknowledged
+                    and f.id == rx_id(motor_id)
+                    and f.dlc == 8
+                    and f.data[0] == MyActuatorStopCommand.COMMAND_BYTE
+                ):
+                    acknowledged.add(motor_id)
+                    print(f"motor {motor_id} stop acknowledged")
+                    break
+
+        missing = sorted(set(motor_speeds) - acknowledged)
+        if missing:
+            print(f"stop ack missing from motors: {missing}")
+
+        print("Bus status:", format_can_status(bus.read_status()))
+        return 0
+
+
+def cmd_stop(args) -> int:
+    """Send stop command to one or more motors."""
+    motor_ids = list(dict.fromkeys(args.motor_id))
+    if not motor_ids:
+        print("Error: at least one--motor-id is required", file=sys.stderr)
+        return 2
+
+    out_of_range = [m for m in motor_ids if not (1 <= m <= 32)]
+    if out_of_range:
+        print(
+            f"Error: motor ids must be in range 1..32, got {out_of_range}",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.inter_frame_delay_ms < 0:
+        print("Error:--inter-frame-delay-ms must be >= 0", file=sys.stderr)
+        return 2
+
+    inter_frame_delay_s = args.inter_frame_delay_ms / 1000.0
+
+    with MyActuatorBus(args.channel, args.bitrate) as bus:
+        print("Bus status:", format_can_status(bus.read_status()))
+        bus.drain()
+
+        for motor_id in motor_ids:
+            bus.write_motor(
+                motor_id,
+                bytes(MyActuatorStopCommand(motor_id=motor_id).to_bytes()),
+            )
+            bus.flush_tx()
+            print(
+                f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
+            )
+            if inter_frame_delay_s > 0:
+                time.sleep(inter_frame_delay_s)
+
+        deadline = monotonic_time() + args.stop_ack_timeout
+        acknowledged = set()
+
+        while monotonic_time() < deadline and len(acknowledged) < len(
+            motor_ids
+        ):
+            remaining_ms = max(0, int((deadline - monotonic_time()) * 1000))
+            f = bus.read_frame(
+                timeout_ms=min(args.read_timeout_ms, remaining_ms)
+            )
+            if f is None:
+                continue
+            if f.flags & MessageFlag.ERROR_FRAME:
+                continue
+
+            for motor_id in motor_ids:
+                if (
+                    motor_id not in acknowledged
+                    and f.id == rx_id(motor_id)
+                    and f.dlc == 8
+                    and f.data[0] == MyActuatorStopCommand.COMMAND_BYTE
+                ):
+                    acknowledged.add(motor_id)
+                    print(f"motor {motor_id} stop acknowledged")
+                    break
+
+        missing = sorted(set(motor_ids) - acknowledged)
+        if missing:
+            print(f"stop ack missing from motors: {missing}")
+
+        print("Bus status:", format_can_status(bus.read_status()))
+        return 0
+
+
+__all__ = [
+    "cmd_read_id",
+    "cmd_set_id",
+    "cmd_speed",
+    "cmd_stop",
+    "send_speed_batch",
+]

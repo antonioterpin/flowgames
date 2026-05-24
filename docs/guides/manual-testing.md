@@ -315,27 +315,32 @@ GOGGLES_PORT=9374 uv run python -m \
 Actuation via the production driver (same path the experiments use):
 
 ```bash
-# d. Single motor at constant 60 RPM for 10 s
+# d. Single cylinder at constant 150 RPM for 10 s
 GOGGLES_PORT=9374 uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 1=60 --seconds 10 --detect-channel
+   --motor 1=150 --seconds 10 --detect-channel
 
 # e. Two cylinders, opposite directions
 GOGGLES_PORT=9374 uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 1=60 --motor 2=-60 --seconds 10 --detect-channel
+   --motor 1=150 --motor 2=-150 --seconds 10 --detect-channel
 
-# f. Sinusoidal: one motor constant, another at 1 Hz, another at 0.5 Hz
+# f. Sinusoid tracking: cylinders 1-3 oscillating +-150 RPM
+#    (mean 0, amplitude 150), a different frequency per motor (0.5 / 1 / 2 Hz)
 GOGGLES_PORT=9374 uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30 \
-   --detect-channel
+   --motor 1=0:150:0.5 --motor 2=0:150:1.0 --motor 3=0:150:2.0 \
+   --seconds 30 --detect-channel
 
-# g. Typical propeller idle + slow cylinder sweep
+# g. Propellers 30-32 at 200 RPM (constant, and sinusoid 0-200 @ 0.5 Hz)
 GOGGLES_PORT=9374 uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10 \
+   --motor 30=200 --motor 31=200 --motor 32=200 --seconds 10 \
    --detect-channel
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator \
+   --motor 30=100:100:0.5 --motor 31=100:100:0.5 --motor 32=100:100:0.5 \
+   --seconds 30 --detect-channel
 ```
 
 **Update config:** copy the detected Kvaser channel into
@@ -351,6 +356,28 @@ under `channel:`.
   is live.
 - No motor on the bus that was *not* listed in `--motor` should move
   (catches CAN-ID collisions early).
+
+Latency benchmark (all motors on the bus) — like the Maxon benchmark (§1.2),
+but measures per-motor latencies across every motor sharing the CAN channel
+and logs per-measurement delay spikes to W&B:
+
+- `command_delay` — time for `apply()` to write all motors' command frames.
+- `feedback_delay` — per-motor command→reply round-trip (one W&B series per
+  motor; motors silent past `--feedback-timeout-ms` are counted as misses).
+
+```bash
+# command-write latency for the cylinders (motors 1-3 at 150 RPM)
+GOGGLES_PORT=9374 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
+    --mode command_delay --rpm 150 \
+    --motor-id 1 --motor-id 2 --motor-id 3 --detect-channel
+
+# per-motor feedback round-trip for the propellers (motors 30-32 at 200 RPM)
+GOGGLES_PORT=9365 uv run python -m \
+    tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
+    --mode feedback_delay --rpm 200 \
+    --motor-id 30 --motor-id 31 --motor-id 32 --detect-channel
+```
 
 ### 1.5 Vision--camera + laser **[v0][v1]**
 

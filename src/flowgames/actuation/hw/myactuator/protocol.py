@@ -1,0 +1,297 @@
+"""CAN protocol types and constants for MyActuator L-series motors.
+
+Defines the message structures for the A2 closed-loop speed command and its
+reply, plus the 0x81 emergency stop command, following the MyActuator
+L-series CAN protocol specification.
+
+TX arbitration IDs: 0x140 + motor_id
+RX arbitration IDs: 0x240 + motor_id
+
+Speed encoding in A2 commands: signed int32, little-endian, 0.01 deg/s per LSB.
+The public actuator interface uses RPM; conversion factor is 6 deg/s per RPM.
+"""
+
+import struct
+from dataclasses import dataclass
+from enum import Enum
+
+# canlib imports the Kvaser driver (libcanlib) at import time. Guard it so
+# pure-protocol code (and its tests) work on machines without the driver;
+# only to_canlib_bitrate actually needs it.
+# NOTE: canlib's dll loader calls ``exit(1)`` (raising SystemExit, *not*
+# Exception) when libcanlib is absent, so the guard must catch
+# BaseException.
+try:
+    from canlib import canlib as _canlib
+except BaseException:  # pragma: no cover - driver-absent path
+    _canlib = None
+
+
+class CanBitrate(str, Enum):
+    """Supported CAN bus bitrates for Kvaser interfaces.
+
+    Values match the string identifiers accepted by the actuator config so
+    that YAML configuration and Python code share the same vocabulary.
+    """
+
+    RATE_1M = "1M"
+    RATE_500K = "500K"
+    RATE_250K = "250K"
+    RATE_125K = "125K"
+    RATE_100K = "100K"
+    RATE_83K = "83K"
+    RATE_62K = "62K"
+    RATE_50K = "50K"
+    RATE_10K = "10K"
+
+
+def to_canlib_bitrate(bitrate: CanBitrate) -> int:
+    """Resolve a CanBitrate to the corresponding Kvaser canlib integer constant.
+
+    The mapping lives next to the enum so there is a single place to update
+    if Kvaser ever adds or renames a rate.
+
+    Args:
+        bitrate: The desired CAN bus bitrate.
+
+    Returns:
+        canlib integer constant (e.g. ``_canlib.canBITRATE_1M``).
+
+    Raises:
+        ImportError: If the canlib package / Kvaser driver is unavailable.
+    """
+    if _canlib is None:
+        raise ImportError(
+            "canlib (Kvaser driver) is required to resolve a CAN bitrate "
+            "but is not available on this machine."
+        )
+    return {
+        CanBitrate.RATE_1M: _canlib.canBITRATE_1M,
+        CanBitrate.RATE_500K: _canlib.canBITRATE_500K,
+        CanBitrate.RATE_250K: _canlib.canBITRATE_250K,
+        CanBitrate.RATE_125K: _canlib.canBITRATE_125K,
+        CanBitrate.RATE_100K: _canlib.canBITRATE_100K,
+        CanBitrate.RATE_83K: _canlib.canBITRATE_83K,
+        CanBitrate.RATE_62K: _canlib.canBITRATE_62K,
+        CanBitrate.RATE_50K: _canlib.canBITRATE_50K,
+        CanBitrate.RATE_10K: _canlib.canBITRATE_10K,
+    }[bitrate]
+
+
+def tx_id(motor_id: int) -> int:
+    """Return the CAN arbitration ID for sending to a motor.
+
+    Args:
+        motor_id: CAN ID of the motor (1..32).
+
+    Returns:
+        TX arbitration ID (0x140 + motor_id).
+    """
+    return 0x140 + motor_id
+
+
+def rx_id(motor_id: int) -> int:
+    """Return the CAN arbitration ID for receiving from a motor.
+
+    Args:
+        motor_id: CAN ID of the motor (1..32).
+
+    Returns:
+        RX arbitration ID (0x240 + motor_id).
+    """
+    return 0x240 + motor_id
+
+
+@dataclass(frozen=True)
+class MyActuatorSpeedCommand:
+    """Closed-loop speed command (0xA2) for a MyActuator L-series motor.
+
+    The command sets a target speed using the A2 closed-loop speed control
+    protocol. Speed is encoded as a signed 32-bit little-endian integer at
+    payload bytes 4..7, with 0.01 deg/s per LSB.
+
+    Attributes:
+        motor_id: CAN ID of the target motor (1..32).
+        speed_dps: Target speed in degrees per second (wire unit).
+    """
+
+    motor_id: int
+    speed_dps: float
+
+    COMMAND_BYTE = 0xA2
+
+    def to_bytes(self) -> bytearray:
+        """Serialize to the 8-byte CAN payload.
+
+        Returns:
+            8-byte bytearray encoding the A2 speed command.
+        """
+        payload = bytearray(8)
+        payload[0] = self.COMMAND_BYTE
+        payload[1] = 0x00
+        payload[2] = 0x00
+        payload[3] = 0x00
+        speed_control = int(round(self.speed_dps * 100.0))
+        speed_control = max(-(2**31), min(2**31 - 1, speed_control))
+        payload[4:8] = struct.pack("<i", speed_control)
+        return payload
+
+
+@dataclass(frozen=True)
+class MyActuatorStopCommand:
+    """Emergency stop command (0x81) for a MyActuator L-series motor.
+
+    Attributes:
+        motor_id: CAN ID of the target motor (1..32).
+    """
+
+    motor_id: int
+
+    COMMAND_BYTE = 0x81
+
+    def to_bytes(self) -> bytearray:
+        """Serialize to the 8-byte CAN payload.
+
+        Returns:
+            8-byte bytearray encoding the 0x81 stop command.
+        """
+        return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
+
+
+# CAN arbitration ID used for motor configuration commands (read/set CAN ID).
+CANID_CONFIG_ARB_ID: int = 0x300
+
+
+@dataclass(frozen=True)
+class MyActuatorReadIdCommand:
+    """Command to read the CAN ID of a motor (0x79, sub-command 0x01).
+
+    Sent on CANID_CONFIG_ARB_ID (0x300). Only one motor should be powered on
+    the bus when issuing this command.
+    """
+
+    COMMAND_BYTE = 0x79
+
+    def to_bytes(self) -> bytearray:
+        """Serialize to the 8-byte CAN payload.
+
+        Returns:
+            8-byte bytearray encoding the read-ID command.
+        """
+        return bytearray(
+            [self.COMMAND_BYTE, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]
+        )
+
+
+@dataclass(frozen=True)
+class MyActuatorSetIdCommand:
+    """Command to set the CAN ID of a motor (0x79, sub-command 0x00).
+
+    Sent on CANID_CONFIG_ARB_ID (0x300). Only one motor should be powered on
+    the bus when issuing this command.
+
+    Attributes:
+        new_id: New CAN ID to assign to the motor (1..32).
+    """
+
+    new_id: int
+
+    COMMAND_BYTE = 0x79
+
+    def to_bytes(self) -> bytearray:
+        """Serialize to the 8-byte CAN payload.
+
+        Returns:
+            8-byte bytearray encoding the set-ID command.
+        """
+        return bytearray(
+            [self.COMMAND_BYTE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, self.new_id]
+        )
+
+
+def decode_can_id_reply(data: bytes) -> tuple[int, int]:
+    """Decode a CAN-ID read reply from a MyActuator L-series motor.
+
+    The reply is sent on CANID_CONFIG_ARB_ID (0x300) with DATA[0]=0x79 and
+    DATA[2]=0x01. DATA[6:8] contains a raw 16-bit value that encodes the
+    motor CAN ID (sometimes as the full reply arbitration ID 0x240+id).
+
+    Args:
+        data: Raw 8-byte CAN payload from the motor.
+
+    Returns:
+        Tuple of (raw_value, decoded_can_id).
+
+    Raises:
+        ValueError: If the data does not match the expected reply format.
+    """
+    if len(data) < 8 or data[0] != 0x79 or data[2] != 0x01:
+        raise ValueError("Not a CAN-ID read reply")
+
+    raw = struct.unpack("<H", bytes(data[6:8]))[0]
+    can_id = raw - 0x240 if 0x241 <= raw <= 0x260 else raw
+    return raw, can_id
+
+
+@dataclass(frozen=True)
+class MyActuatorFeedback:
+    """Decoded A2 reply from a MyActuator L-series motor.
+
+    Reply layout: [cmd, temp, iq_lo, iq_hi, speed_lo, speed_hi, angle_lo,
+    angle_hi]
+
+    Attributes:
+        motor_id: CAN ID of the responding motor (1..32).
+        temp_c: Motor temperature in degrees Celsius.
+        iq_a: Phase current (IQ) in Amperes (raw / 100.0).
+        speed_dps: Current speed in degrees per second (wire unit).
+        angle_deg: Current angle in degrees.
+    """
+
+    motor_id: int
+    temp_c: int
+    iq_a: float
+    speed_dps: int
+    angle_deg: int
+
+    REPLY_COMMAND_BYTE = 0xA2
+
+    @classmethod
+    def from_bytes(cls, motor_id: int, data: bytes) -> "MyActuatorFeedback":
+        """Deserialize from an 8-byte CAN reply payload.
+
+        Args:
+            motor_id: CAN ID of the responding motor.
+            data: Raw 8-byte CAN payload from the motor.
+
+        Returns:
+            Decoded MyActuatorFeedback.
+
+        Raises:
+            ValueError: If ``data`` is shorter than 8 bytes or does not
+                start with the A2 reply command byte. This is a public
+                protocol-decoding API, so it is defensive against
+                malformed input rather than raising a bare ``IndexError``.
+        """
+        if len(data) < 8:
+            raise ValueError(
+                f"A2 reply must be at least 8 bytes, got {len(data)}"
+            )
+        if data[0] != cls.REPLY_COMMAND_BYTE:
+            raise ValueError(
+                f"Not an A2 reply: command byte 0x{data[0]:02X} != "
+                f"0x{cls.REPLY_COMMAND_BYTE:02X}"
+            )
+        temp_c = struct.unpack("b", bytes([data[1]]))[0]
+        iq_a = struct.unpack("<h", bytes(data[2:4]))[0] / 100.0
+        speed_dps = struct.unpack("<h", bytes(data[4:6]))[0]
+        # Encoder position is an unsigned 16-bit field on L-series motors;
+        # decoding as signed would sign-flip the upper half of the range.
+        angle_deg = struct.unpack("<H", bytes(data[6:8]))[0]
+        return cls(
+            motor_id=motor_id,
+            temp_c=temp_c,
+            iq_a=iq_a,
+            speed_dps=speed_dps,
+            angle_deg=angle_deg,
+        )

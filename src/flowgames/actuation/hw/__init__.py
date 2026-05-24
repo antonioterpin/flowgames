@@ -6,10 +6,13 @@ they are added; the base ships with none.
 
 from .apisqueen import ActuatorApisqueen, ActuatorConfigApisqueen
 from .maxon import ActuatorConfigMaxon, ActuatorMaxon
+from .myactuator import ActuatorConfigMyActuator, ActuatorMyActuator
 
 __all__ = [
     "ActuatorApisqueen",
     "ActuatorConfigApisqueen",
     "ActuatorMaxon",
     "ActuatorConfigMaxon",
+    "ActuatorMyActuator",
+    "ActuatorConfigMyActuator",
 ]
