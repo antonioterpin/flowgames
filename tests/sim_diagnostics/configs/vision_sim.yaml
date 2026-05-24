@@ -1,0 +1,29 @@
+# Sim-mode PIV verification config (image size + flow shape are read here).
+camera:
+  image_shape: [512, 512]          # generated image size (H, W)
+  img_offset: [0, 0]               # no crop margin -> output is 512x512
+  position_bounds: [512, 512]
+  seeding_density_range: [0.02, 0.04]
+  diameter_ranges: [[2, 4]]
+  intensity_ranges: [[120, 255]]
+  seed: 0
+
+# Known flow injected into the simulated camera.
+known_flow:
+  kind: vortex                     # "uniform" or "vortex"
+  shift: 4.0                       # px
+
+# flowgym estimator; the flow output shape is derived from this config
+# (resize_flow postprocess target, else full image resolution).
+ff_estimator_config:
+  estimator: dis_jax
+  estimate_type: flow
+  config:
+    jit: true
+    preset: 1
+    levels: 3
+    output_full_res: true
+    postprocess:
+      - name: resize_flow
+        target_height: 64
+        target_width: 64

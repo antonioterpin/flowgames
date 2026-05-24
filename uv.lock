@@ -889,6 +889,7 @@ cuda13 = [
 ]
 dev = [
     { name = "basedpyright" },
+    { name = "matplotlib" },
     { name = "myst-parser" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -921,6 +922,7 @@ requires-dist = [
     { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda12'" },
     { name = "jax", extras = ["cuda13"], marker = "extra == 'cuda13'", specifier = ">=0.10.1" },
     { name = "jaxtyping", specifier = ">=0.3.7" },
+    { name = "matplotlib", marker = "extra == 'dev'", specifier = ">=3.8" },
     { name = "myst-parser", marker = "extra == 'dev'", specifier = ">=4.0.1" },
     { name = "ninjax", specifier = ">=3.6.2" },
     { name = "numpy", specifier = ">=2.2.6" },

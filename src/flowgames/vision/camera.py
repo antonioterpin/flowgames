@@ -1,0 +1,219 @@
+"""Camera base class."""
+
+import importlib
+from abc import abstractmethod
+from dataclasses import dataclass
+
+import goggles as gg
+import numpy as np
+
+from flowgames.component import Component
+from flowgames.logging import (
+    get_loggers,
+)
+from flowgames.settings import RUN_ON_HARDWARE
+from flowgames.vision.utils import is_int
+
+general_logger: gg.GogglesLogger | None = None
+episodic_logger: gg.GogglesLogger | None = None
+
+CAMERA_MODELS = {
+    "optolution": (
+        "flowgames.vision.hw.optolution",
+        "OptolutionCamera",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class CameraConfig(gg.PrettyConfig):
+    """Configuration for the Camera."""
+
+    camera_model: str = "optolution"
+    buffer_size: int = 10
+    frame_rate: int = 100
+    image_width: int = 256
+    image_height: int = 256
+    offset_x: int = 0
+    offset_y: int = 0
+    homography: list | np.ndarray | None = None
+    pixel_format: str = "Mono8"
+    triggered_mode: bool = True
+    device: str = "/dev/video0"
+    rotate: int = 0
+    sim_config: str = ""
+
+    def __post_init__(self) -> None:
+        """Validate the CameraConfig fields."""
+        if self.camera_model not in CAMERA_MODELS:
+            raise ValueError(
+                f"Unsupported camera model: {self.camera_model}. "
+                f"Supported models are: {list(CAMERA_MODELS.keys())}"
+            )
+        if not is_int(self.buffer_size) or self.buffer_size <= 0:
+            raise ValueError("Invalid buffer size.")
+        if (
+            not is_int(self.image_width)
+            or self.image_width <= 0
+            or self.image_width % 4 != 0
+        ):
+            raise ValueError("Invalid image width.")
+        if not is_int(self.image_height) or self.image_height <= 0:
+            raise ValueError("Invalid image height.")
+        if not is_int(self.offset_x) or self.offset_x < 0:
+            raise ValueError("Invalid offset x.")
+        if not is_int(self.offset_y) or self.offset_y < 0:
+            raise ValueError("Invalid offset y.")
+        if not isinstance(self.pixel_format, str):
+            raise ValueError("Invalid pixel format.")
+        if not isinstance(self.triggered_mode, bool):
+            raise ValueError("Invalid triggered mode flag.")
+        if not isinstance(self.rotate, int) or self.rotate not in [
+            0,
+            90,
+            180,
+            270,
+        ]:
+            raise ValueError("Invalid rotation angle.")
+
+
+class Camera(Component):
+    """Base class for camera objects."""
+
+    hw: bool = RUN_ON_HARDWARE
+
+    def __init__(self, config: CameraConfig) -> None:
+        """Initializes the camera.
+
+        Args:
+            config: The configuration for the camera.
+        """
+        self.set_loggers()
+        assert (
+            general_logger is not None
+        ), "general_logger is None in Camera __init__"
+        general_logger.info(f"Initializing camera with config: {config}")
+
+    @abstractmethod
+    def grab_image(self) -> np.ndarray | None:
+        """Grabs an image from the camera.
+
+        Returns:
+            np.ndarray | None: The grabbed image or None if it failed.
+        """
+        pass
+
+    @property
+    def width(self) -> int:
+        """Returns the width of the image.
+
+        Returns:
+            int: The width of the image.
+        """
+        return self._width()
+
+    @abstractmethod
+    def _width(self) -> int:
+        """Returns the width of the image.
+
+        Returns:
+            int: The width of the image.
+        """
+        pass
+
+    @property
+    def height(self) -> int:
+        """Returns the height of the image.
+
+        Returns:
+            int: The height of the image.
+        """
+        return self._height()
+
+    @abstractmethod
+    def _height(self) -> int:
+        """Returns the height of the image.
+
+        Returns:
+            int: The height of the image.
+        """
+        pass
+
+    @abstractmethod
+    def close(self) -> None:
+        """Closes the camera connection."""
+        pass
+
+    @abstractmethod
+    def _set_loggers(self) -> None:
+        """Set the loggers for the camera."""
+        pass
+
+    def set_loggers(
+        self,
+    ) -> None:
+        """Set the loggers for the camera."""
+        global general_logger, episodic_logger
+        _general_logger, _episodic_logger = get_loggers()
+        if _general_logger is not None and _episodic_logger is not None:
+            general_logger = _general_logger
+            episodic_logger = _episodic_logger
+        else:
+            general_logger = gg.get_logger(
+                "flowgames.vision.camera",
+                scope="flowgames.vision.camera",
+                with_metrics=True,
+            )
+            episodic_logger = general_logger
+        self._set_loggers()
+
+    def get_loggers(
+        self,
+    ) -> tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
+        """Get the loggers for the camera.
+
+        Returns:
+            tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
+                The general and episodic loggers.
+        """
+        return general_logger, episodic_logger
+
+
+__camera: Camera | None = None
+
+
+def get_camera(camera_config: CameraConfig) -> Camera:
+    """Gets the singleton camera instance.
+
+    Args:
+        camera_config:
+            The configuration for the camera.
+
+    Returns:
+        Camera: The singleton camera instance.
+    """
+    global __camera
+    if __camera is None:
+        if RUN_ON_HARDWARE:
+            module_path, class_name = CAMERA_MODELS[camera_config.camera_model]
+            camera_module = importlib.import_module(module_path)
+            CameraClass = getattr(camera_module, class_name)
+            __camera = CameraClass(camera_config)
+            assert __camera is not None
+            assert (
+                general_logger is not None
+            ), "general_logger is None in get_camera when initializing hardware camera"
+
+            general_logger.debug(
+                f"Running on hardware: using {camera_config.camera_model}."
+            )
+        else:
+            from flowgames.vision.sim.synthpix import CameraSim
+
+            __camera = CameraSim(camera_config)
+            assert (
+                general_logger is not None
+            ), "general_logger is None in get_camera when initializing simulated camera"
+
+            general_logger.debug("Running in simulation: using CameraSim.")
+    return __camera  # type: ignore

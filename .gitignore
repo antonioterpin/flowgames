@@ -218,11 +218,8 @@ wandb/
 # zip
 *.zip
 
-# checkpoints
-results/models/
-
-# experiment outputs (Hydra)
-results/experiments/
+# results: experiment outputs, diagnostics artifacts, viz, etc. (never commit)
+results/
 
 # Hydra default outputs (kept to cover any mis-routed runs)
 outputs/

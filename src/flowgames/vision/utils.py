@@ -1,0 +1,551 @@
+"""Utility functions for the vision module."""
+
+import time
+
+import cv2
+import numpy as np
+from tinyros import TinyNetworkConfig
+
+from flowgames.logging import log_value
+from flowgames.utils import EPS
+
+REQUIRED_CONFIG_KEYS: list[str] = [
+    "name",
+    "command_topic",
+    "info_topic",
+    "sampling_hz",
+    "laser_port",
+    "laser_name",
+    "laser_baud_rate",
+    "laser_freq",
+    "laser_ener_percent",
+    "laser_interf",
+    "camera_config",
+]
+
+STREAM_KEYS = ("image", "flow", "seeding_density")
+
+
+def resolve_stream_controls(
+    config: dict,
+) -> tuple[
+    dict[str, bool],
+    dict[str, bool],
+    dict[str, float | None],
+    dict[str, bool],
+]:
+    """Resolve publish/log controls for camera streams."""
+    image_topic = config.get("image_topic") or None
+    flow_topic = config.get("flow_topic") or None
+    seeding_density_topic = config.get("seeding_density_topic") or None
+    publish_cfg = config.get("publish", {})
+    log_cfg = config.get("log", {})
+    log_full_cfg = config.get("log_full_s", {})
+
+    # Determine which topics are configured based on the presence of topic names in the config
+    topics_configured = {
+        "image": image_topic is not None,
+        "flow": flow_topic is not None,
+        "seeding_density": seeding_density_topic is not None,
+    }
+
+    # If a topic is configured by default publish/log is enabled for that topic
+    publish_enabled = {
+        "image": bool(publish_cfg.get("image", topics_configured["image"])),
+        "flow": bool(publish_cfg.get("flow", topics_configured["flow"])),
+        "seeding_density": bool(
+            publish_cfg.get(
+                "seeding_density", topics_configured["seeding_density"]
+            )
+        ),
+    }
+
+    # If a topic is published by default logging is also enabled for that topic
+    log_enabled = {
+        "image": bool(log_cfg.get("image", publish_enabled["image"])),
+        "flow": bool(log_cfg.get("flow", publish_enabled["flow"])),
+        "seeding_density": bool(
+            log_cfg.get("seeding_density", publish_enabled["seeding_density"])
+        ),
+    }
+    log_full_s = {
+        "image": (
+            float(log_full_cfg["image"])
+            if log_full_cfg.get("image", None) is not None
+            else None
+        ),
+        "flow": (
+            float(log_full_cfg["flow"])
+            if log_full_cfg.get("flow", None) is not None
+            else None
+        ),
+    }
+    stream_active = {
+        "image": (
+            publish_enabled["image"]
+            or log_enabled["image"]
+            or log_full_s["image"] is not None
+        ),
+        "flow": (
+            publish_enabled["flow"]
+            or log_enabled["flow"]
+            or log_full_s["flow"] is not None
+        ),
+        "seeding_density": publish_enabled["seeding_density"]
+        or log_enabled["seeding_density"],
+    }
+    return publish_enabled, log_enabled, log_full_s, stream_active
+
+
+def log_array_stats(
+    *,
+    array: np.ndarray,
+    prefix: str,
+    timing_prefix: str,
+    channel_names: tuple[str, ...] | None = None,
+) -> None:
+    """Log min/mean/max stats for 2D or 3D arrays and the stats computation time.
+
+    Supported shapes:
+    - (H, W)
+    - (H, W, C) with C in {1, 2}
+
+    Args:
+        array: The input array to log stats for.
+        prefix:
+            The prefix for the stat names
+            (e.g. "flow" -> logs "flow_mean", "flow_min", "flow_max").
+        timing_prefix:
+            The prefix for the timing stat name
+            (e.g. "flow_stats_time" -> logs "flow_stats_time").
+        channel_names:
+            Optional tuple of channel names to use for 3D arrays.
+            If provided, its length must match ``C``.
+            If None and C=2, defaults to ("c0", "c1").
+
+    Raises:
+        ValueError: If the input array has an unsupported shape.
+        ValueError: If ``channel_names`` is provided and its length is different from ``C``.
+    """
+    start_stats = time.monotonic()
+
+    if array.ndim == 2:
+        _log_min_mean_max(array=array, prefix=prefix)
+    elif array.ndim == 3:
+        channels = array.shape[-1]
+        if channels not in (1, 2):
+            raise ValueError(
+                f"Stats logging supports only C=1 or C=2 for 3D arrays, got C={channels}."
+            )
+        if channel_names is not None and len(channel_names) != channels:
+            raise ValueError(
+                f"channel_names must contain exactly {channels} names for C={channels} arrays."
+            )
+        if channels == 1:
+            array2d = array[..., 0]
+            _log_min_mean_max(array=array2d, prefix=prefix)
+        else:
+            names = channel_names if channel_names is not None else ("c0", "c1")
+            for channel_idx, channel_name in enumerate(names):
+                ch = array[..., channel_idx]
+                _log_min_mean_max(
+                    array=ch,
+                    prefix=f"{prefix}_{channel_name}",
+                )
+    else:
+        raise ValueError(
+            f"Stats logging supports only 2D/3D arrays, got shape {array.shape}."
+        )
+
+    log_value(
+        value=float(time.monotonic() - start_stats),
+        prefix=timing_prefix,
+        logger_type="episodic",
+    )
+
+
+def _log_min_mean_max(*, array: np.ndarray, prefix: str) -> None:
+    """Log min/mean/max for a single 2D numeric array."""
+    log_value(
+        value=float(np.mean(array)),
+        prefix=f"{prefix}_mean",
+        logger_type="episodic",
+    )
+    log_value(
+        value=float(np.min(array)),
+        prefix=f"{prefix}_min",
+        logger_type="episodic",
+    )
+    log_value(
+        value=float(np.max(array)),
+        prefix=f"{prefix}_max",
+        logger_type="episodic",
+    )
+
+
+def round_up_to_multiple(number: int, multiple: int) -> int:
+    """Round up a number to the nearest multiple.
+
+    Args:
+        number: The number to round up.
+        multiple: The multiple to round up to.
+
+    Returns:
+        int: The rounded up number.
+    """
+    if number % multiple == 0:
+        return number
+    return (number + multiple - 1) // multiple * multiple
+
+
+def is_int(val: int | float) -> bool:
+    """Check if a value is an integer.
+
+    Args:
+        val: The value to check.
+
+    Returns:
+        bool: True if the value is an integer, False otherwise.
+    """
+    if isinstance(val, int):
+        return True
+    if isinstance(val, float):
+        if abs(val - int(val)) < EPS:
+            return True
+    return False
+
+
+def rectify_image(
+    image: np.ndarray, H: np.ndarray, output_size: tuple
+) -> np.ndarray:
+    """Applies perspective transformation to rectify the image.
+
+    Args:
+        image: The image to rectify.
+        H: The homography matrix.
+        output_size: The size of the output image.
+
+    Returns:
+        np.ndarray: The rectified image.
+    """
+    return cv2.warpPerspective(image, H, output_size)
+
+
+def ensure_shape(
+    image: np.ndarray,
+    *,
+    target_height: int,
+    target_width: int,
+) -> np.ndarray:
+    """Wrapper around ``cv2.resize`` with a no-op fast path.
+
+    Args:
+        image: Input image as numpy array.
+        target_height: Desired output height.
+        target_width: Desired output width.
+
+    Returns:
+        The original image when already at target shape, otherwise a resized copy.
+    """
+    if image.shape[0] == target_height and image.shape[1] == target_width:
+        return image
+
+    return cv2.resize(
+        image,
+        (target_width, target_height),
+        interpolation=cv2.INTER_LINEAR,
+    )
+
+
+def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
+    """Perform input checks for camera launcher.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        network_config: TinyROS network config.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("config must be a dict[str, Any].")
+
+    if not isinstance(network_config, TinyNetworkConfig):
+        raise ValueError("network_config must be a TinyNetworkConfig instance.")
+
+    missing = [k for k in REQUIRED_CONFIG_KEYS if k not in config]
+    if missing:
+        raise ValueError(f"config is missing required keys: {missing}")
+
+    name = config["name"]
+    info_topic = config["info_topic"]
+    command_topic = config["command_topic"]
+    sampling_hz = config["sampling_hz"]
+    laser_port = config["laser_port"]
+    laser_name = config["laser_name"]
+    laser_baud_rate = config["laser_baud_rate"]
+    laser_freq = config["laser_freq"]
+    laser_ener_percent = config["laser_ener_percent"]
+    laser_interf = config["laser_interf"]
+    camera_config = config["camera_config"]
+    image_topic = config.get("image_topic", None)
+    flow_topic = config.get("flow_topic", None)
+    seeding_density_topic = config.get("seeding_density_topic", None)
+    publish_cfg = config.get("publish", {})
+    log_cfg = config.get("log", {})
+    log_full_cfg = config.get("log_full_s", {})
+    image_width = config.get("image_width", None)
+    image_height = config.get("image_height", None)
+    flow_width = config.get("flow_width", None)
+    flow_height = config.get("flow_height", None)
+    flow_input_width = config.get("flow_input_width", None)
+    flow_input_height = config.get("flow_input_height", None)
+    ff_estimator_config = config.get("ff_estimator_config", None)
+    seeding_input_width = config.get("seeding_input_width", None)
+    seeding_input_height = config.get("seeding_input_height", None)
+    seeding_estimator_config = config.get("seeding_estimator_config", None)
+    warmup_iters = config.get("warmup_iters", 5)
+    seed = config.get("seed", 0)
+    camera_width = None
+    camera_height = None
+    if isinstance(camera_config, dict):
+        camera_width = camera_config.get("image_width", None)
+        camera_height = camera_config.get("image_height", None)
+
+    # Check name
+    if name not in network_config.nodes:
+        raise ValueError(f"'name' '{name}' not found in network_config nodes.")
+
+    # Validate topics exist in network_config for this node
+    subs = network_config.get_subscribers_for_node(name)
+    pubs = network_config.get_publishers_for_node(name)
+
+    # Check command_topic and info_topic
+    if command_topic not in subs:
+        raise ValueError(
+            f"'command_topic' '{command_topic}' not found in network_config subscribers for node '{name}'."
+        )
+    if info_topic not in pubs:
+        raise ValueError(
+            f"'info_topic' '{info_topic}' not found in network_config publishers for node '{name}'."
+        )
+
+    if not isinstance(seed, int):
+        raise ValueError("'seed' must be an integer.")
+    if not isinstance(warmup_iters, int) or warmup_iters <= 0:
+        raise ValueError("'warmup_iters' must be a positive integer.")
+    if not isinstance(sampling_hz, dict) or len(sampling_hz) == 0:
+        raise ValueError(
+            "'sampling_hz' must be specified in the config as a non-empty dictionary."
+        )
+
+    if not isinstance(publish_cfg, dict):
+        raise ValueError("'publish' must be a dict when specified.")
+    if not isinstance(log_cfg, dict):
+        raise ValueError("'log' must be a dict when specified.")
+    if not isinstance(log_full_cfg, dict):
+        raise ValueError("'log_full_s' must be a dict when specified.")
+
+    for key in publish_cfg:
+        if key not in STREAM_KEYS:
+            raise ValueError(
+                f"Invalid key '{key}' in 'publish'. Must be one of {STREAM_KEYS}."
+            )
+    for key in log_cfg:
+        if key not in STREAM_KEYS:
+            raise ValueError(
+                f"Invalid key '{key}' in 'log'. Must be one of {STREAM_KEYS}."
+            )
+    for key in log_full_cfg:
+        if key not in ("image", "flow"):
+            raise ValueError(
+                "Invalid key in 'log_full_s'. Allowed keys are 'image' and 'flow'."
+            )
+
+    for key, value in publish_cfg.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"'publish.{key}' must be a boolean.")
+    for key, value in log_cfg.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"'log.{key}' must be a boolean.")
+    for key, value in log_full_cfg.items():
+        if value is not None:
+            if not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(
+                    f"'log_full_s.{key}' must be null or a positive number (seconds)."
+                )
+
+    if not isinstance(image_topic, (str, type(None))):
+        raise ValueError("'image_topic' must be a string or None.")
+    if not isinstance(flow_topic, (str, type(None))):
+        raise ValueError("'flow_topic' must be a string or None.")
+    if not isinstance(seeding_density_topic, (str, type(None))):
+        raise ValueError("'seeding_density_topic' must be a string or None.")
+
+    image_topic = image_topic if image_topic else None
+    flow_topic = flow_topic if flow_topic else None
+    seeding_density_topic = (
+        seeding_density_topic if seeding_density_topic else None
+    )
+
+    publish_enabled, _, _, stream_active = resolve_stream_controls(config)
+
+    if not any(stream_active.values()):
+        raise ValueError(
+            "No active camera streams. Enable at least one stream in 'publish', 'log', or 'log_full_s'."
+        )
+
+    if publish_enabled["image"] and image_topic is None:
+        raise ValueError(
+            "Image publishing is enabled but 'image_topic' is missing."
+        )
+    if publish_enabled["flow"] and flow_topic is None:
+        raise ValueError(
+            "Flow publishing is enabled but 'flow_topic' is missing."
+        )
+    if publish_enabled["seeding_density"] and seeding_density_topic is None:
+        raise ValueError(
+            "Seeding density publishing is enabled but 'seeding_density_topic' is missing."
+        )
+
+    if image_topic is not None and image_topic not in pubs:
+        raise ValueError(
+            f"'image_topic' '{image_topic}' not found in network_config publishers for node '{name}'."
+        )
+    if flow_topic is not None and flow_topic not in pubs:
+        raise ValueError(
+            f"'flow_topic' '{flow_topic}' not found in network_config publishers for node '{name}'."
+        )
+    if seeding_density_topic is not None and seeding_density_topic not in pubs:
+        raise ValueError(
+            f"'seeding_density_topic' '{seeding_density_topic}' not found in network_config publishers for node '{name}'."
+        )
+
+    for topic, hz in sampling_hz.items():
+        if not isinstance(hz, (int, float)) or hz <= 0:
+            raise ValueError(
+                f"Invalid sampling rate for topic '{topic}': {hz}. Must be a positive number."
+            )
+        if topic not in ["image", "flow", "seeding_density"]:
+            raise ValueError(
+                f"Invalid topic '{topic}' in 'sampling_hz'. Must be 'image', 'flow', or 'seeding_density'."
+            )
+
+    for stream in STREAM_KEYS:
+        if stream_active[stream] and stream not in sampling_hz:
+            raise ValueError(
+                f"Stream '{stream}' is active but no rate is provided in 'sampling_hz'."
+            )
+    # Check that if there is a flow topic there is also a flow field estimator config
+    if stream_active["flow"]:
+        if ff_estimator_config is None or not isinstance(
+            ff_estimator_config, (dict, str)
+        ):
+            raise ValueError(
+                "'ff_estimator_config' must be specified as a dictionary or string when 'flow_topic' is provided."
+            )
+        if flow_width is None or flow_height is None:
+            raise ValueError(
+                "'flow_width' and 'flow_height' must be specified when 'flow_topic' is provided."
+            )
+        if not isinstance(flow_width, int) or flow_width <= 0:
+            raise ValueError("'flow_width' must be a positive integer.")
+        if not isinstance(flow_height, int) or flow_height <= 0:
+            raise ValueError("'flow_height' must be a positive integer.")
+        if (flow_input_width is None) != (flow_input_height is None):
+            raise ValueError(
+                "'flow_input_width' and 'flow_input_height' must be both specified or both omitted."
+            )
+        if flow_input_width is not None and (
+            not isinstance(flow_input_width, int) or flow_input_width <= 0
+        ):
+            raise ValueError("'flow_input_width' must be a positive integer.")
+        if flow_input_height is not None and (
+            not isinstance(flow_input_height, int) or flow_input_height <= 0
+        ):
+            raise ValueError("'flow_input_height' must be a positive integer.")
+        if flow_input_width is None or flow_input_height is None:
+            if camera_width is None or camera_height is None:
+                raise ValueError(
+                    "Flow input shape missing. Set 'flow_input_width'/'flow_input_height' or camera_config image size."
+                )
+
+    # Check that if there is a seeding density topic there is also a seeding density estimator config
+    if stream_active["seeding_density"]:
+        if seeding_estimator_config is None or not isinstance(
+            seeding_estimator_config, (dict, str)
+        ):
+            raise ValueError(
+                "'seeding_estimator_config' must be specified as a dictionary or string when 'seeding_density_topic' is provided."
+            )
+        if (seeding_input_width is None) != (seeding_input_height is None):
+            raise ValueError(
+                "'seeding_input_width' and 'seeding_input_height' must be both specified or both omitted."
+            )
+        if seeding_input_width is not None and (
+            not isinstance(seeding_input_width, int) or seeding_input_width <= 0
+        ):
+            raise ValueError(
+                "'seeding_input_width' must be a positive integer."
+            )
+        if seeding_input_height is not None and (
+            not isinstance(seeding_input_height, int)
+            or seeding_input_height <= 0
+        ):
+            raise ValueError(
+                "'seeding_input_height' must be a positive integer."
+            )
+        if seeding_input_width is None or seeding_input_height is None:
+            if camera_width is None or camera_height is None:
+                raise ValueError(
+                    "Seeding input shape missing. Set 'seeding_input_width'/'seeding_input_height' or camera_config image size."
+                )
+
+    # Check that if there is an image topic the image dimensions are valid
+    if stream_active["image"]:
+        if image_width is None or image_height is None:
+            raise ValueError(
+                "'image_width' and 'image_height' must be specified when 'image_topic' is provided."
+            )
+        if not isinstance(image_width, int) or image_width <= 0:
+            raise ValueError("'image_width' must be a positive integer.")
+        if not isinstance(image_height, int) or image_height <= 0:
+            raise ValueError("'image_height' must be a positive integer.")
+
+    # Validate other config parameters
+    if not isinstance(laser_port, str) or laser_port == "":
+        raise ValueError("'laser_port' must be a non-empty string.")
+    if not isinstance(laser_name, str) or laser_name == "":
+        raise ValueError("'laser_name' must be a non-empty string.")
+    if not isinstance(laser_baud_rate, int) or laser_baud_rate <= 0:
+        raise ValueError("'laser_baud_rate' must be a positive integer.")
+    if not isinstance(laser_freq, (int, float)) or laser_freq <= 0:
+        raise ValueError("'laser_freq' must be a positive number.")
+    if not isinstance(laser_ener_percent, (int, float)) or not (
+        0 < laser_ener_percent <= 100
+    ):
+        raise ValueError("'laser_ener_percent' must be a number in (0, 100].")
+    if not isinstance(laser_interf, (int, float)):
+        raise ValueError("'laser_interf' must be a number.")
+    if not isinstance(camera_config, dict):
+        raise ValueError("'camera_config' must be a dictionary.")
+
+    # Validate jax configuration parameters
+    preallocate = config.get("preallocate", True)
+    preallocate_fraction = config.get("preallocate_fraction", None)
+    gpu = config.get("gpu", 0)
+
+    if not isinstance(preallocate, bool):
+        raise ValueError("'preallocate' must be a boolean (True or False).")
+    if preallocate_fraction is not None:
+        if not isinstance(preallocate_fraction, (int, float)):
+            raise ValueError(
+                "'preallocate_fraction' must be a number between 0.0 and 1.0."
+            )
+        if not (0.0 <= preallocate_fraction <= 1.0):
+            raise ValueError(
+                "'preallocate_fraction' must be between 0.0 and 1.0."
+            )
+    if not isinstance(gpu, int):
+        raise ValueError("'gpu' must be an integer.")
+    if gpu < -1:
+        raise ValueError(
+            "'gpu' must be -1 (CPU) or a non-negative GPU device number."
+        )

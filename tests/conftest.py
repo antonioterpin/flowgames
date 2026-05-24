@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
+# Disable jax GPU memory pre-allocation before any test imports jax (directly
+# or via goggles), so GPU-backed tests can share the device instead of jax
+# grabbing ~75% of VRAM on first use.
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
 import socket
 import time
 from collections.abc import Callable
@@ -60,6 +67,8 @@ def wait_file_exists() -> Callable[[str | Path, float, float], None]:
             if p.exists():
                 return
             time.sleep(poll_s)
-        raise AssertionError(f"Expected file to exist but it never appeared: {p}")
+        raise AssertionError(
+            f"Expected file to exist but it never appeared: {p}"
+        )
 
     return _wait
