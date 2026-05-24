@@ -26,7 +26,7 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 
 #### Hardware-only (TorqueSensorGSV)
 - `port` (str): Serial port device (e.g. "/dev/ttyUSB1").
-- `baud_rate` (int): Serial baud rate (now only 38400 is supported).
+- `baud_rate` (int): Serial baud rate (only 38400 is supported).
 
 #### Simulation-only (TorqueSensorSim)
 - `sim_config` (dict): Parameters controlling simulated disturbances:
@@ -64,4 +64,4 @@ config = {
 
 ## Source
 
-[`src/flowgames/torque/torque_sensor_launcher.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/flowgames/torque/torque_sensor_launcher.py)
+[`src/flowgames/torque/torque_sensor_launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/torque/torque_sensor_launcher.py)

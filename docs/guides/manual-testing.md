@@ -20,7 +20,7 @@ Each command is tagged with the setup(s) it applies to:
 Sections that carry both tags apply identically to either rig.
 
 > [!NOTE]
-> **Port numbers**: In `GOGGLES_PORT=<N>`, port numbers only need to be unique per running process on the same host; the exact value does not matter. If a command complains that the port is busy, pick a different one.
+> **Logging isolation**: goggles routes a user's logs through a single shared per-user socket, so running two of these commands at once makes their logs cross-talk (and one drops with a broken-pipe warning when the other exits). Give each concurrent process its own socket with `GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock`; the path only needs to be unique per running process. There is no `GOGGLES_PORT` knob — only `GOGGLES_SOCKET` isolates.
 
 ---
 
@@ -117,11 +117,11 @@ simulation using the same entry points you will use on hardware:
 
 ```bash
 # v0
-FLOWGAMES_SIM=true GOGGLES_PORT=9472 uv run python -m \
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.drag_control.run agent=ppo
 
 # v1
-FLOWGAMES_SIM=true GOGGLES_PORT=9472 uv run python -m \
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.drag_control.run agent=ppo
 ```
 
@@ -153,29 +153,30 @@ misbehaves.
 Bring up the GSV3 amplifier and sanity-check the signal chain.
 
 ```bash
-# a. Raw stream
-GOGGLES_PORT=9564 uv run python -m \
+# a. Raw stream (add --datarate {1,10,50,100,500,1000} to pick the rate,
+#    e.g. --datarate 50 for a human-readable stream)
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor raw --detect-port
 
 # b. Filtered stream (exercises the filter pipeline the env uses)
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor filtered --detect-port
 
 # c. Side-by-side raw vs filtered
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor raw-filtered --detect-port
 
 # d. Read-latency distribution (do this before trusting any training run)
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor delay \
     --total-measurements 20000 --verbose
 
 # e. Absolute-threshold outlier scan (resting rig)
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor outliers-threshold --threshold 0.15
 
 # f. Rolling-sigma outlier scan
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor outliers-statistics \
     --buffer-size 1000 --total-measurements 15000
 ```
@@ -187,10 +188,15 @@ under `port:`.
 **What to check:**
 - `raw`/`filtered`: values drift around zero when the rig is still, and
   the filtered signal is visibly smoother than the raw stream.
-- `delay`: the reported histogram should concentrate under the first
-  `DELAY_RANGES` bucket (< 0.3 ms). A long tail above 10 ms means the
-  serial port is contended or the sensor is being starved--fix before
-  running experiments.
+- `delay`: most reads return in microseconds (they drain bytes already
+  buffered by the FTDI driver), so the histogram concentrates in the
+  `< 0.3 ms` bucket. Expect a periodic tail near the FTDI `latency_timer`
+  (16 ms by default), so a few percent of reads land in the `>= 10 ms`
+  bucket even on a healthy, idle sensor -- that tail is the USB latency
+  timer, not contention. For lower worst-case latency (e.g. closed-loop
+  control), drop the timer per device and re-measure:
+  `echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSBN/latency_timer`.
+  A tail that *grows under load* does point to contention or starvation.
 - `outliers-threshold` and `outliers-statistics`: with the rig idle,
   outliers beyond +/- 0.15 Nm (or >= 3 sigma) should be a tiny fraction of
   samples. Large counts indicate grounding, shielding, or amplifier
@@ -199,13 +205,50 @@ under `port:`.
 Optional long soak (run overnight before important experiments):
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000
 ```
 
 **Expected:** every cycle reports `stop_ok=True close_ok=True err=None`,
 `effective_hz` near the target datarate, and `meas_nan` near zero.
+
+#### Two torque sensors
+
+Each GSV-3USB amplifier is one physical device with two serial
+interfaces; `detect_port` returns the data interface of each, one per
+amplifier (deduplicated by USB serial number), so two sensors resolve
+to two ports. Each runs independently on its own serial connection.
+
+```bash
+# a. Identify which port belongs to which sensor (read-only; no port is
+#    opened). Note the serial-number -> data-port mapping; /dev/ttyUSBN
+#    numbering is NOT stable across replug, so map by serial number.
+GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock uv run python -c \
+    "from flowgames.usb import list_usb_serial_ports, group_by_device; \
+     [print(sn, '->', [p.device for p in g]) for sn, g in \
+      group_by_device(list_usb_serial_ports( \
+        vid=0x0403, pid=0x6010, description_contains='GSV')).items()]"
+
+# b. Both sensors live in one process (liveness): load one and confirm
+#    only its column moves.
+GOGGLES_SOCKET=/run/user/$UID/gg-all.sock uv run python -m \
+    tests.hw_diagnostics.torque_sensor raw --all
+
+# c. Parallel throughput (mirrors deployment: one node/process per
+#    sensor). Run in TWO terminals, each with its OWN GOGGLES_SOCKET.
+GOGGLES_SOCKET=/run/user/$UID/gg-a.sock uv run python -m \
+    tests.hw_diagnostics.torque_sensor delay --port /dev/ttyUSB0   # terminal A
+GOGGLES_SOCKET=/run/user/$UID/gg-b.sock uv run python -m \
+    tests.hw_diagnostics.torque_sensor delay --port /dev/ttyUSB4   # terminal B
+```
+
+**What to check:**
+- `raw --all`: both ports stream simultaneously, and loading one sensor
+  moves only its column.
+- parallel `delay`: each process holds its expected rate with a latency
+  profile no worse than the single-sensor run -- running both in
+  parallel should not degrade either.
 
 ### 1.2 Cylinder actuator--Maxon EPOS2 **[v0]**
 
@@ -223,17 +266,17 @@ There are **two** Maxon diagnostics, testing different things — run both:
 
 ```bash
 # Zero command (safe start--should spin up then hold)
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 0.0 --ampl 0.0 --detect-port
 
 # Slow sinusoid
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 1.0 --ampl 150 --detect-port
 
 # Faster sinusoid
-GOGGLES_PORT=4724 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon \
     --freq 3.0 --ampl 200 --detect-port
 ```
@@ -252,10 +295,10 @@ under `port:`.
 Latency benchmarks (run before shipping changes to actuation code):
 
 ```bash
-GOGGLES_PORT=9566 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark --mode command_delay
 
-GOGGLES_PORT=9565 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
     tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
     --mode feedback_delay --rpm 150
 ```
@@ -268,17 +311,17 @@ actuation stack.
 
 ```bash
 # a. Dead bias (idle thrust, no oscillation)
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
    --freq 0.0 --ampl 0.0 --bias 0.235 --detect-port
 
 # b. Slow oscillation around the idle bias
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
    --freq 0.5 --ampl 0.005 --bias 0.235 --detect-port
 
 # c. Faster oscillation
-GOGGLES_PORT=8344 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
     tests.hw_diagnostics.actuation_apisqueen \
    --freq 1.0 --ampl 0.01 --bias 0.235 --detect-port
 ```
@@ -299,15 +342,15 @@ Low-level CAN connectivity and CAN-ID management:
 
 ```bash
 # a. Read the CAN ID of the only motor on the bus
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli read-id
 
 # b. Re-address a motor (use only when a single motor is on the bus)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
 
 # c. Emergency stop (two motors shown, extend as needed)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.myactuator_cli \
     stop --motor-id 31 --motor-id 32
 ```
@@ -316,28 +359,28 @@ Actuation via the production driver (same path the experiments use):
 
 ```bash
 # d. Single cylinder at constant 150 RPM for 10 s
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
    --motor 1=150 --seconds 10 --detect-channel
 
 # e. Two cylinders, opposite directions
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
    --motor 1=150 --motor 2=-150 --seconds 10 --detect-channel
 
 # f. Sinusoid tracking: cylinders 1-3 oscillating +-150 RPM
 #    (mean 0, amplitude 150), a different frequency per motor (0.5 / 1 / 2 Hz)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
    --motor 1=0:150:0.5 --motor 2=0:150:1.0 --motor 3=0:150:2.0 \
    --seconds 30 --detect-channel
 
 # g. Propellers 30-32 at 200 RPM (constant, and sinusoid 0-200 @ 0.5 Hz)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
    --motor 30=200 --motor 31=200 --motor 32=200 --seconds 10 \
    --detect-channel
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
    --motor 30=100:100:0.5 --motor 31=100:100:0.5 --motor 32=100:100:0.5 \
    --seconds 30 --detect-channel
@@ -367,13 +410,13 @@ and logs per-measurement delay spikes to W&B:
 
 ```bash
 # command-write latency for the cylinders (motors 1-3 at 150 RPM)
-GOGGLES_PORT=9374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
     --mode command_delay --rpm 150 \
     --motor-id 1 --motor-id 2 --motor-id 3 --detect-channel
 
 # per-motor feedback round-trip for the propellers (motors 30-32 at 200 RPM)
-GOGGLES_PORT=9365 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9365.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
     --mode feedback_delay --rpm 200 \
     --motor-id 30 --motor-id 31 --motor-id 32 --detect-channel
@@ -383,23 +426,23 @@ GOGGLES_PORT=9365 uv run python -m \
 
 ```bash
 # a. Live preview with laser on (sanity-checks laser + camera + display)
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --visualize --detect-port
 
 # b. Store 10 raw frame pairs (for offline inspection, headless rigs)
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --store-viz 10 --detect-port
 
 # c. Always turn the laser back off when done
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision --stop
 
 # d. Flow-estimator pipeline debug (image + flow + seeding overlay)
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision_flow_debug
 
 # e. Headless variant that writes labeled debug PNGs
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.vision.vision_flow_debug --save-files
 ```
 
@@ -432,10 +475,10 @@ laser at the same time, against the real rig.
 
 ```bash
 # Default settings (sinusoidal Maxon + constant Apisqueen + laser on)
-GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.integration_v0.demo
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.integration_v0.demo
 
 # Custom cylinder drive
-GOGGLES_PORT=8274 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.demo \
    --maxon-freq 1.5 --maxon-ampl 200
 ```
@@ -445,17 +488,17 @@ sensor and measures command-loop latency:
 
 ```bash
 # Command only
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
    --propeller 0.25 --freq 1.0 --ampl 150
 
 # Command + torque feedback
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
    --propeller 0.25 --freq 1.0 --ampl 150 --torque
 
 # Command + latency profile (print stats on shutdown)
-GOGGLES_PORT=8374 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
     tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
    --propeller 0.25 --freq 1.0 --ampl 150 --latency
 ```
@@ -485,29 +528,29 @@ behave?".
 
 ```bash
 # [v0] replay only the cylinder
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
 
 # [v0] replay only the propellers (per-event timestamps)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props_events.csv \
     props.rate_hz=null
 
 # [v0] replay both groups
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
     motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0
 
 # [v1] replay the default v1 motor set at 30 Hz
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.replay.run \
     spec.trajectory_path=trajectories/run.csv spec.rate_hz=30.0
 
 # [v1] drive only the cylinder (CAN id 1)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.replay.run \
     'spec.motors=[{id: 1, name: cyl_0, max_rpm: 150.0}]' \
     spec.trajectory_path=trajectories/cyl_only.csv spec.rate_hz=30.0
@@ -538,28 +581,28 @@ GOGGLES_PORT=9472 uv run python -m \
 
 ```bash
 # [v0] motor-only grid (replaces legacy open_loop_grid)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.open_loop_optimization.run teams=motor_only
 
 # [v0] motor + propeller grid with explicit frequency list
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.open_loop_optimization.run teams=motor_and_prop \
     solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
 
 # [v1] single cylinder team, dense grid
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl1_solo solver=grid
 
 # [v1] intra-cylinder adversarial (bimatrix NE payoff)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl3_vs_cyl3 solver=grid solver.objective_team=team_reducer \
     '~solver.params' \
     '+solver.params={teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
 
 # [v1] cylinders vs propellers (external adversary)
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.open_loop_optimization.run \
     teams=cyl3_vs_prop3 solver=grid
 ```
@@ -578,29 +621,29 @@ GOGGLES_PORT=9472 uv run python -m \
 
 ```bash
 # [v0] PPO with flow-field observations
-GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
     src.experiments.setup_v0.drag_control.run agent=ppo
 
 # [v0] Dreamer without flow field
-GOGGLES_PORT=9473 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     src.experiments.setup_v0.drag_control.run agent=dreamer
 
 # [v0] Multirun over reward modes
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v0.drag_control.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 
 # [v1] PPO, default 1 cylinder + 3 propellers
-GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
     src.experiments.setup_v1.drag_control.run agent=ppo
 
 # [v1] Dreamer + flow field, 3 cylinders
-GOGGLES_PORT=9473 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     src.experiments.setup_v1.drag_control.run \
     agent=dreamer cylinders=three agent.flow=true
 
 # [v1] Multirun over reward modes
-GOGGLES_PORT=9472 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     src.experiments.setup_v1.drag_control.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 ```

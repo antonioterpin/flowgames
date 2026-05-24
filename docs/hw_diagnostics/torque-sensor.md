@@ -40,7 +40,7 @@ this for you:
   way to confirm which physical sensors are actually streaming:
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor raw --all
 ```
 
@@ -50,19 +50,28 @@ The `port` in `configs/torque_sensor.yaml` is only a fallback used when neither
 ## Basic usage
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor <mode> [options]
 ```
+
+> [!NOTE]
+> goggles routes a user's logs through a single shared per-user socket.
+> When running more than one instance at once (e.g. one per sensor), give
+> each its own `GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock` to avoid
+> log cross-talk. There is no `GOGGLES_PORT` knob — only `GOGGLES_SOCKET`
+> isolates.
 
 ## Modes
 
 ### raw
 
-Stream raw torque measurements continuously (no filtering)
+Stream raw torque measurements continuously (no filtering). Add
+`--datarate {1,10,50,100,500,1000}` to set the sensor rate (overriding the
+config `measure_hz`); this flag also works for `filtered` and `raw-filtered`.
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
+    tests.hw_diagnostics.torque_sensor raw --datarate 50
 ```
 
 ### filtered
@@ -70,7 +79,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Stream filtered torque measurements
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor filtered
 ```
 
@@ -79,7 +88,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Print both raw and filtered values side-by-side
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor raw-filtered
 ```
 
@@ -88,7 +97,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Measure read latency statistics and classify into histogram ranges to identify timing issues.
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor delay \
     --total-measurements 20000 --verbose
 ```
@@ -98,7 +107,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Detect measurements exceeding an absolute threshold.
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor outliers-threshold \
     --threshold 0.15
 ```
@@ -108,7 +117,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Rolling-buffer sigma-based outlier analysis.
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor outliers-statistics \
     --buffer-size 1000 --total-measurements 15000
 ```
@@ -118,7 +127,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Long-duration soak test: Repeatedly connect → configure → start → sample → stop → close for stress testing.
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000
 ```
@@ -126,7 +135,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Disable W&B logging:
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000 --no-wandb
 ```
@@ -136,7 +145,7 @@ GOGGLES_PORT=9564 uv run python -m \
 Record measurements to CSV (raw and/or filtered).
 
 ```bash
-GOGGLES_PORT=9564 uv run python -m \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor record \
     --store --verbose --show-filtered --store-filtered
 ```
