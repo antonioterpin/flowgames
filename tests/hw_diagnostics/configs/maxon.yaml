@@ -1,0 +1,13 @@
+
+name: flowgames.actuator
+
+actuator_model: Maxon
+actuation_mode: "speed"
+device_name: "EPOS2"
+node_id: 1
+protocol_stack_name: "MAXON SERIAL V2"
+port: /dev/ttyUSB0
+epos_library_path: "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
+max_actuation_speed: 500.0
+counts_per_rev: 2560 # 640 * 4
+n_actuators: 1

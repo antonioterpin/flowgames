@@ -1,0 +1,824 @@
+"""Implementation of Maxon motor control using the Epos2 controller."""
+
+import os
+import re
+import time
+from ctypes import (
+    CDLL,
+    byref,
+    c_int,
+    c_int32,
+    c_uint,
+    c_ushort,
+    cdll,
+)
+
+import goggles as gg
+import numpy as np
+import serial
+import serial.tools.list_ports
+
+from flowgames.actuation.actuator import ActuationCommand, Actuator
+from flowgames.utils import POLLING_TIME_S, synchronized, timeout
+
+from .config import ActuatorConfigMaxon
+
+# PID of the GSV-3USB torque amplifier (also an FTDI device), excluded from
+# Maxon port detection so the two FTDI-based subsystems do not collide.
+_GSV_FTDI_PID = 0x6010
+
+general_logger: gg.GogglesLogger | None = None
+episodic_logger: gg.GogglesLogger | None = None
+
+
+class ActuatorMaxon(Actuator):
+    """Class to control Maxon motors using the Epos2 controller."""
+
+    hw: bool = True
+    manufacturer_name: str = "FTDI"
+
+    def __init__(
+        self,
+        config: ActuatorConfigMaxon,
+    ):
+        """Initializes the Maxon class.
+
+        Args:
+            config: Configuration for the Maxon motor.
+        """
+        super().__init__(config)
+
+        # Validate configuration
+        if self.mode not in ["speed", "position", "current"]:
+            raise ValueError(
+                f"Unsupported actuation mode '{self.mode}' for Maxon actuator. "
+                f"Supported modes are 'speed', 'position', and 'current'."
+            )
+        if not (0 <= config.position_min <= 1 and 0 <= config.position_max <= 1):
+            raise ValueError(
+                "position_min and position_max must be in the range [0, 1] for Maxon motor."
+            )
+
+        # Set up loggers
+        global general_logger, episodic_logger
+        general_logger, episodic_logger = self.get_loggers()
+        assert (
+            general_logger is not None
+        ), "general_logger is None in ActuatorMaxon __init__"
+        general_logger.info("Initializing Maxon motor...")
+
+        # Store configuration parameters
+        self.max_actuation_speed = config.max_actuation_speed
+        self.max_actuation_current = config.max_actuation_current
+        self.position_min = config.position_min
+        self.position_max = config.position_max
+        self.NodeID = config.node_id
+        self.keyhandle = None
+        self.device_name = config.device_name
+        self.protocol_stack_name = config.protocol_stack_name
+        self.timeout = config.timeout
+        self.wait_timeout_s = config.wait_timeout_s
+        self.use_real_position_mode = config.use_real_position_mode
+
+        # return variable from library functions
+        self.error_code = c_uint(0)
+        self.device_error_code = c_uint(0)
+        self.velocity = c_int(0)
+        self.position = c_int(0)
+        self.current = c_int32(0)
+
+        # Load EPOS2 library
+        self.epos_library_path = config.epos_library_path
+        general_logger.info(f"Loading EPOS2 library from {self.epos_library_path}")
+        if not os.path.exists(self.epos_library_path):
+            raise FileNotFoundError(
+                f"EPOS2 library not found at {self.epos_library_path}."
+            )
+        cdll.LoadLibrary(self.epos_library_path)
+        self.epos = CDLL(self.epos_library_path)
+        general_logger.debug("EPOS2 library loaded successfully.")
+
+        # extract interface name from port (e.g., "/dev/ttyUSB0" -> "USB") and
+        # port number (e.g., "/dev/ttyUSB0" -> "0")
+        m = re.search(r"/dev/tty([A-Za-z]+)(\d+)$", config.port)
+        if not m:
+            raise ValueError(f"Not a tty device: {config.port}")
+        self.interface_name = m.group(1)
+        port_index = m.group(2)
+        self.interface_id = f"{self.interface_name}{port_index}"  # e.g., "USB0"
+
+        # --- Minimal velocity filter settings ---
+        self._last_good_velocity = 0
+        self._vel_outlier_factor = (
+            2.0  # treat |v| > 2 * max_actuation_speed as implausible
+        )
+
+        # Setup the device
+        self.setup()
+        self.counts_per_rev = config.counts_per_rev
+
+    def handle_maxon_returns(
+        self, ret: int, error_code: c_uint, error_msg: str, success_message: str
+    ) -> None:
+        """Handle the return values from the Maxon motor.
+
+        Args:
+            ret:
+                The return value from the library function.
+            error_code:
+                The error code from the library function.
+            error_msg:
+                The error message to log in case of failure.
+            success_message:
+                The success message to log in case of success.
+        """
+        assert (
+            general_logger is not None
+        ), "general_logger is None in handle_maxon_returns"
+        if ret == 0:
+            general_logger.error(error_msg)
+            general_logger.error(f"Error Code: 0x{int(error_code.value):08x}")
+            raise serial.SerialException()
+        else:
+            general_logger.debug(success_message)
+
+    @synchronized
+    def setup(self) -> None:
+        """Set up the Maxon device: put it in the right mode and enable it."""
+        assert (
+            general_logger is not None
+        ), "general_logger is None in ActuatorMaxon setup"
+
+        # Open the device
+        self.keyhandle = self.epos.VCS_OpenDevice(
+            self.device_name.encode("utf-8"),
+            self.protocol_stack_name.encode("utf-8"),
+            self.interface_name.encode("utf-8"),
+            self.interface_id.encode("utf-8"),
+            byref(self.error_code),
+        )
+        if not self.keyhandle:
+            general_logger.error("Failed to open the device.")
+            general_logger.error(f"Error Code: {self.error_code.value}")
+            raise serial.SerialException(
+                f"Failed to open the device. Error Code: {self.error_code.value}"
+            )
+        general_logger.debug("Device opened successfully.")
+
+        # Clear any existing faults before starting normal operation.
+        self.clear_faults()
+
+        # Read and log any existing device errors before proceeding with setup.
+        ret = self.epos.VCS_GetDeviceErrorCode(
+            self.keyhandle,
+            self.NodeID,
+            c_ushort(1),
+            byref(self.device_error_code),
+            byref(self.error_code),
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.device_error_code,
+            error_msg="Error getting device error code.",
+            success_message=f"Device error code: {self.device_error_code.value}.",
+        )
+
+        # Set the actuation mode and enable the device
+        self.set_mode(self.mode)
+        self.set_enable_state()
+
+        general_logger.info("Device setup completed successfully.")
+
+    @synchronized
+    def clear_faults(self) -> None:
+        """Clear any fault on the device and return it to 'disabled' state."""
+        ret = self.epos.VCS_ClearFault(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Error clearing fault.",
+            success_message="Fault cleared successfully.",
+        )
+
+    def set_mode(self, mode: str) -> None:
+        """Set the actuation mode of the motor.
+
+        Args:
+            mode: The actuation mode to set (e.g., "velocity", "current",
+            "position").
+        """
+        if mode == "speed":
+            self.activate_velocity_mode()
+        elif mode == "current":
+            self.activate_current_mode()
+        elif mode == "position":
+            if self.use_real_position_mode:
+                self.activate_position_mode()
+            else:
+                self.activate_velocity_mode()
+        else:
+            raise ValueError(f"Unsupported actuation mode: {mode}")
+        # Update the mode attribute to reflect the current hardware state
+        self.mode = mode
+
+    def handle_hardware_error(self, _: Exception) -> None:
+        """Handle hardware errors of the Maxon motor."""
+        self.clear_faults()
+
+    def set_position_using_velocity_mode(
+        self, target_position: float, tolerance: float = 0.01
+    ) -> None:
+        """Move to the target position using velocity-mode commands.
+
+        Uses a control loop to check the position and stop when close enough.
+
+        Args:
+            target_position: Target position in range
+                [position_min, position_max].
+            tolerance: Tolerance for reaching the target position (in the
+                same units as target_position).
+        """
+        assert (
+            general_logger is not None
+        ), "general_logger is None in set_position_using_velocity_mode"
+        assert (
+            episodic_logger is not None
+        ), "episodic_logger is None in set_position_using_velocity_mode"
+
+        # Control loop
+        while True:
+            # Get current position (in range [0, 1])
+
+            # To avoid stopping at the wrong position due to a delayed
+            # measurement,
+            # if a measurement takes too long, we ignore it and keep applying
+            # the velocity command.
+            delay = float("inf")
+            while delay > 0.005:  # 5 ms is an empirically chosen threshold
+                t = time.time()
+                current_position = self._get_position()[0]
+                delay = time.time() - t
+
+            error = target_position - current_position
+
+            # Check if close enough
+            if abs(error) < tolerance:
+                general_logger.debug(
+                    f"Target position reached. Current: {current_position:.4f}, Target: {target_position:.4f}"
+                )
+                self._apply_velocity(0.0)  # Stop the motor
+                break
+
+            sign = np.sign(error)
+            self._apply_velocity(
+                sign * 1.0, normalized=False
+            )  # low speed to avoid overshooting.
+
+            # Wait briefly before checking again
+            time.sleep(POLLING_TIME_S)
+
+    # Set position is an advanced method of the EPOS library.
+    # It can take a long time to execute, for this reason and the fact that we
+    # use it only ones per episode during the reset,
+    # we don't put a timeout on it.
+    @synchronized
+    def set_position(
+        self,
+        position: int,
+        absolute: bool = True,
+        immediately: bool = True,
+    ) -> None:
+        """Sets the position of the motor.
+
+        Args:
+            position: Position in encoder counts. (from 0 to counts_per_rev)
+            absolute: If True, sets the position as absolute.
+            immediately: If True, sets the position immediately.
+        """
+        # To set the position, we need to account for full revolutions.
+        position_counts = self._get_position_counts()
+        rounds = position_counts // self.counts_per_rev
+        target_position = position + rounds * self.counts_per_rev
+
+        ret = self.epos.VCS_MoveToPosition(
+            self.keyhandle,
+            self.NodeID,
+            c_int(target_position),
+            c_int(absolute),
+            c_int(immediately),
+            byref(self.error_code),
+        )
+
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set position.",
+            success_message="Position set successfully.",
+        )
+
+    @timeout(milliseconds=lambda self: self.timeout, strategy="thread")
+    @synchronized
+    def set_velocity(self, velocity: int) -> None:
+        """Sets the velocity of the motor.
+
+        Args:
+            velocity: Velocity in rpm.
+        """
+        ret = self.epos.VCS_SetVelocityMust(
+            self.keyhandle, self.NodeID, c_int(velocity), byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set velocity.",
+            success_message="Velocity set successfully.",
+        )
+
+    @timeout(milliseconds=lambda self: self.timeout, strategy="thread")
+    @synchronized
+    def set_current(self, current: int) -> None:
+        """Sets the current of the motor.
+
+        Args:
+            current: Current in mA.
+        """
+        ret = self.epos.VCS_SetCurrentMust(
+            self.keyhandle, self.NodeID, c_int(current), byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set current.",
+            success_message="Current set successfully.",
+        )
+
+    def _apply_command(
+        self,
+        command: ActuationCommand,
+        wait: bool = False,
+        tolerance: float = 0.01,
+    ) -> dict:
+        """Applies the actuation command to the motor.
+
+        Args:
+            command: Motor ID -> normalized value in [-1, 1].  The key is
+                ignored; the first value in the dict is used.
+            wait: Whether to wait for the actuator to reach the commanded state
+            before returning.
+            tolerance: Tolerance for reaching the target state (in the same
+            units as the feedback).
+
+        Raises:
+            TimeoutError: If ``wait`` is True and the motor does not reach
+                the commanded state within ``config.wait_timeout_s``.
+        """
+        if not command:
+            # Base contract: an empty dict is valid and produces no output.
+            return {}
+        u = float(next(iter(command.values())))
+        if self.mode == "speed":
+            self._apply_velocity(u)
+        elif self.mode == "current":
+            self._apply_current(u)
+        elif self.mode == "position":
+            self._apply_position(u)
+        else:
+            raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
+
+        if wait:
+            # Wait for the motor to reach the commanded state, bounded by
+            # a wall-clock deadline so a mechanical block / encoder fault
+            # / too-tight tolerance can't wedge the TinyROS callback
+            # forever. On timeout we raise so the controller's
+            # retry/fatal path takes over.
+            deadline = time.monotonic() + self.wait_timeout_s
+            while True:
+                feedback = self.get_feedback()[0]
+                if self.mode == "speed":
+                    if (
+                        abs(feedback - u * self.max_actuation_speed)
+                        < tolerance * self.max_actuation_speed
+                    ):
+                        break
+                elif self.mode == "current":
+                    if (
+                        abs(feedback - u * self.max_actuation_current)
+                        < tolerance * self.max_actuation_current
+                    ):
+                        break
+                elif self.mode == "position":
+                    target_position = self.position_min + (u + 1) / 2 * (
+                        self.position_max - self.position_min
+                    )
+                    if abs(feedback - target_position) < tolerance * (
+                        self.position_max - self.position_min
+                    ):
+                        break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "Maxon did not reach the commanded "
+                        f"{self.mode} state within "
+                        f"{self.wait_timeout_s:.2f}s (wait=True)."
+                    )
+                time.sleep(POLLING_TIME_S)  # sleep briefly before checking again
+        return {}
+
+    def _apply_velocity(self, command_norm: float, normalized: bool = True) -> None:
+        """Applies the actuation command to the motor.
+
+        Args:
+            command_norm: Speed normalized in [-1, 1].
+            normalized: If True, command_norm is normalized in [-1, 1]. If
+            False, command_norm is in rpm.
+        """
+        if normalized:
+            max_rpm = int(self.max_actuation_speed)
+            rpm = int(round(command_norm * max_rpm))
+            rpm = int(np.clip(rpm, -max_rpm, max_rpm))
+        else:
+            rpm = int(command_norm)
+        try:
+            self.set_velocity(rpm)
+        except Exception as e:
+            assert (
+                general_logger is not None
+            ), "general_logger is None in _apply_velocity exception handler"
+            general_logger.warning(f"Error in set_velocity: {e}")
+
+    def _apply_current(self, command_norm: float) -> None:
+        """Apply current command.
+
+        Args:
+            command_norm: Current normalized in [-1, 1].
+        """
+        # Map normalized command to current in mA
+        current_mA = round(command_norm * float(self.max_actuation_current))
+        self.set_current(current_mA)
+
+    def _apply_position(self, command_norm: float) -> None:
+        """Apply position command.
+
+        Args:
+            command_norm: Position command normalized in [-1, 1].
+        """
+        # Rescale command from [-1, 1] to [position_min, position_max]
+        alpha = (command_norm + 1) / 2.0
+        target_position = self.position_min + alpha * (
+            self.position_max - self.position_min
+        )
+
+        if self.use_real_position_mode:
+            # Convert normalized position to encoder counts
+            # target_position is in range [position_min, position_max]
+            # We need to convert it to counts for set_position()
+            position_count = int(target_position * self.counts_per_rev)
+            self.set_position(position_count)
+        else:
+            self.set_position_using_velocity_mode(target_position)
+
+    def _get_feedback(self) -> np.ndarray:
+        if self.mode == "speed":
+            return self._get_velocity_filtered()
+        elif self.mode == "current":
+            return self._get_current()
+        elif self.mode == "position":
+            return self._get_position()
+        else:
+            raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
+
+    @timeout(milliseconds=lambda self: self.timeout, strategy="thread")
+    @synchronized
+    def _get_velocity(self) -> int:
+        """Gets the current speed of the motor."""
+        ret = self.epos.VCS_GetVelocityIs(
+            self.keyhandle,
+            self.NodeID,
+            byref(self.velocity),
+            byref(self.error_code),
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to get feedback from motor.",
+            success_message="Feedback retrieved successfully.",
+        )
+        return int(self.velocity.value)  # in rpm
+
+    def _get_velocity_filtered(self) -> np.ndarray:
+        """Gets the current speed of the motor.
+
+        Returns:
+            np.ndarray: Current speed in rpm (unnormalized).
+        """
+        assert (
+            episodic_logger is not None
+        ), "episodic_logger is None in ActuatorMaxon _get_velocity"
+        # Read once
+        v = self._get_velocity()
+
+        # --- Minimal outlier filter (re-read once, then fall back to last good)
+        # ---
+        threshold = int(self._vel_outlier_factor * self.max_actuation_speed)
+        if abs(v) > threshold:
+            episodic_logger.warning(
+                f"Implausible velocity sample {v} rpm (> {threshold}); re-reading once."
+            )
+            # re-read once
+            v = self._get_velocity()
+            if abs(v) > threshold:
+                episodic_logger.warning(
+                    f"Dropping velocity outlier {v} rpm; using last good {self._last_good_velocity} rpm."
+                )
+                v = int(self._last_good_velocity)
+
+        self._last_good_velocity = v
+        return np.array([float(v)], dtype=float)
+
+    @timeout(milliseconds=lambda self: self.timeout, strategy="thread")
+    @synchronized
+    def _get_current(self) -> np.ndarray:
+        """Read motor current.
+
+        Returns:
+            np.ndarray: Current in mA (unnormalized).
+        """
+        ret = self.epos.VCS_GetCurrentIs(
+            self.keyhandle,
+            self.NodeID,
+            byref(self.current),
+            byref(self.error_code),
+        )
+
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to read motor current.",
+            success_message="Current feedback retrieved successfully.",
+        )
+
+        current_mA = int(self.current.value)
+
+        return np.array([float(current_mA)], dtype=float)
+
+    # Get position is used only to verify that the motor arrived at the target
+    # position during reset,
+    # no real need for a timeout on it.
+    @synchronized
+    def _get_position_counts(self) -> int:
+        """Read motor position in encoder counts.
+
+        Returns:
+            int: Position in encoder counts.
+        """
+        ret = self.epos.VCS_GetPositionIs(
+            self.keyhandle,
+            self.NodeID,
+            byref(self.position),
+            byref(self.error_code),
+        )
+
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to read motor position.",
+            success_message="Position feedback retrieved successfully.",
+        )
+        position_counts = int(self.position.value)
+        return position_counts
+
+    def _get_position(self) -> np.ndarray:
+        """Read motor position.
+
+        Returns:
+            np.ndarray: Position normalized in range [0, 1].
+        """
+        position_counts = self._get_position_counts()
+
+        # Normalize absolute encoder value to [0, 1]
+        normalized_0_1 = float(
+            (position_counts % self.counts_per_rev) / float(self.counts_per_rev)
+        )
+
+        return np.array([normalized_0_1], dtype=float)
+
+    @classmethod
+    def detect_port(cls) -> list[str]:
+        """Detect the port for the motor.
+
+        Returns:
+            List[str]: List of detected ports. (e.g., ['/dev/ttyUSB0',
+            '/dev/ttyUSB1'])
+        """
+        ports = serial.tools.list_ports.comports()
+
+        candidate_ports = []
+
+        manufacturer = cls.manufacturer_name
+
+        for port in ports:
+            if port.manufacturer != manufacturer:
+                continue
+            # The GSV-3USB torque amplifier is also an FTDI device; exclude it
+            # so Maxon detection never grabs the torque sensor's ports.
+            if port.pid == _GSV_FTDI_PID and "GSV" in (port.description or ""):
+                continue
+            candidate_ports.append(port.device)  # e.g., '/dev/ttyUSB0'
+        return candidate_ports
+
+    def stop(self) -> None:
+        """Stop the motor."""
+        self.apply({self.NodeID: 0.0})
+
+    def close(self) -> None:
+        """Close the connection to the device and put it into a safe state.
+
+        Shutdown must never block on the per-instance synchronization lock. A
+        control call that overran its timeout under ``strategy="thread"`` leaks
+        that lock (the worker thread keeps running and never releases it), and a
+        lock-blocked ``close()`` would leave the motor spinning at its last
+        EPOS setpoint — the controller holds the last velocity until it is
+        explicitly told otherwise. We therefore take the lock with a bounded
+        wait and, whether or not we get it, issue a best-effort
+        zero-velocity + disable + close using the raw EPOS calls (bypassing the
+        ``@synchronized`` / ``@timeout`` wrappers) so the power stage is always
+        commanded off.
+        """
+        if not getattr(self, "keyhandle", None):
+            return
+
+        lock = getattr(self, "_synchronization_lock", None)
+        acquired = (
+            lock.acquire(timeout=self.wait_timeout_s) if lock is not None else False
+        )
+        try:
+            # Raw, best-effort EPOS calls: each is guarded so that a failure
+            # (or a hung worker still touching the handle) cannot prevent the
+            # subsequent, more important, safety steps from running.
+            for call in (
+                lambda: self.epos.VCS_SetVelocityMust(
+                    self.keyhandle, self.NodeID, c_int(0), byref(self.error_code)
+                ),
+                lambda: self.epos.VCS_SetDisableState(
+                    self.keyhandle, self.NodeID, byref(self.error_code)
+                ),
+                lambda: self.epos.VCS_CloseDevice(
+                    self.keyhandle, byref(self.error_code)
+                ),
+            ):
+                try:
+                    call()
+                except Exception:  # noqa: BLE001 - best-effort shutdown
+                    pass
+            self.keyhandle = None
+        finally:
+            if acquired and lock is not None:
+                lock.release()
+
+    def __del__(self) -> None:
+        """Destructor method for the actuators."""
+        # Best-effort cleanup; ignore all exceptions in destructor.
+        try:
+            self.close()
+        except Exception:
+            # Best-effort cleanup; ignore all exceptions in destructor.
+            pass
+
+    @synchronized
+    def activate_current_mode(self) -> None:
+        """Activates 'Current Mode'."""
+        ret = self.epos.VCS_ActivateCurrentMode(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to activate current mode.",
+            success_message="Current mode activated successfully.",
+        )
+
+    @synchronized
+    def activate_velocity_mode(self) -> None:
+        """Activates 'Velocity Mode'."""
+        ret = self.epos.VCS_ActivateVelocityMode(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to activate velocity mode.",
+            success_message="Velocity mode activated successfully.",
+        )
+
+    @synchronized
+    def activate_position_mode(self) -> None:
+        """Activates 'Position Mode'."""
+        ret = self.epos.VCS_ActivateProfilePositionMode(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to activate position mode.",
+            success_message="Position mode activated successfully.",
+        )
+
+        ret = self.epos.VCS_SetPositionProfile(
+            self.keyhandle,
+            self.NodeID,
+            c_int(
+                300
+            ),  # velocity in rpm at which the motor will approach the target position
+            c_int(
+                600
+            ),  # acceleration in rpm/s at which the motor will approach the target position
+            c_int(
+                600
+            ),  # deceleration in rpm/s at which the motor will approach the target position
+            byref(self.error_code),
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set position profile.",
+            success_message="Position profile set successfully.",
+        )
+
+    @synchronized
+    def set_enable_state(self) -> None:
+        """Sets the enable state of the motor."""
+        ret = self.epos.VCS_SetEnableState(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set enable state.",
+            success_message="Enable state set successfully.",
+        )
+
+    @synchronized
+    def set_disable_state(self) -> None:
+        """Sets the disable state of the motor."""
+        ret = self.epos.VCS_SetDisableState(
+            self.keyhandle, self.NodeID, byref(self.error_code)
+        )
+        self.handle_maxon_returns(
+            ret=ret,
+            error_code=self.error_code,
+            error_msg="Failed to set disable state.",
+            success_message="Disable state set successfully.",
+        )
+
+    @synchronized
+    def read_device_errors(self, tag: str = "") -> None:
+        """Read (without clearing) EPOS device error history."""
+        assert (
+            general_logger is not None
+        ), "general_logger is None in ActuatorMaxon read_device_errors"
+
+        nb = c_ushort(0)
+        device_error = c_uint(0)
+
+        ret = self.epos.VCS_GetNbOfDeviceError(
+            self.keyhandle,
+            self.NodeID,
+            byref(nb),
+            byref(self.error_code),
+        )
+
+        if ret == 0:
+            general_logger.error("Failed to get number of device errors.")
+            return
+
+        if nb.value == 0:
+            general_logger.debug(f"[{tag}] No device errors.")
+            return
+
+        general_logger.warning(f"[{tag}] EPOS reports {nb.value} error(s):")
+
+        for i in range(1, nb.value + 1):
+            ret = self.epos.VCS_GetDeviceErrorCode(
+                self.keyhandle,
+                self.NodeID,
+                c_ushort(i),
+                byref(device_error),
+                byref(self.error_code),
+            )
+
+            if ret:
+                general_logger.warning(
+                    f"[{tag}] Error[{i}] = 0x{device_error.value:08X}"
+                )
+
+    def _set_loggers(self) -> None:
+        """Set up the general and episodic loggers for the actuator."""
+        global general_logger, episodic_logger
+        general_logger, episodic_logger = self.get_loggers()
+        assert (
+            general_logger is not None
+        ), "general_logger is None in ActuatorMaxon _set_loggers"
+        assert (
+            episodic_logger is not None
+        ), "episodic_logger is None in ActuatorMaxon _set_loggers"

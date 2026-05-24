@@ -13,10 +13,12 @@ from .actuator import (
     get_actuator_config_from_dict,
 )
 from .actuator_launcher import launch_actuator
+from .hw import ActuatorConfigMaxon
 
 __all__ = [
     "Actuator",
     "ActuatorConfig",
+    "ActuatorConfigMaxon",
     # Command/mode aliases are part of the public actuation contract.
     "ActuationCommand",
     "ActuationMode",
