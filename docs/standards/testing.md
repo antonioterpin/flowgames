@@ -1,0 +1,53 @@
+# Testing policy
+
+## Test framework
+
+- **Always use `pytest`** for testing.
+
+---
+
+## Test structure
+
+- Test directories **mirror `src/flowgames/`** so you can find tests by module path.
+- **Each test folder has documentation** explaining what the tests inside cover.
+  See [docs/tests/](../tests/index.md) for the full directory structure and organization.
+- **Each `__init__.py`** in test folders has a module docstring summarizing
+  the folder's scope.
+- **Keep test files small and focused.** One file per concern or layer--e.g.,
+  `test_myactuator_protocol.py`, `test_myactuator_config.py`,
+  `test_myactuator_actuator.py`, `test_myactuator_hardware.py`.
+- Each test file has a **module-level docstring** explaining what behavior it verifies.
+
+---
+
+## Test design
+
+- **Functionality-driven tests only.** Test behavior and contracts, not
+  implementation details. Drop tests that just verify a constructor sets an
+  attribute or that a type check fires.
+- Use **multiple small unit tests** rather than one large test.
+- Add **integration tests** when behavior spans multiple components.
+
+---
+
+## Docs-first workflow
+
+When adding tests to a new area:
+
+1. **Document in [docs/tests/](../tests/index.md)** what will be tested.
+2. **Write the test file** with a module docstring explaining the tested behavior.
+3. Each test function gets a **one-line docstring** saying what contract it verifies.
+4. Implement the tests, run them, iterate.
+
+---
+
+## Testing best practices
+
+- Prefer `pytest.mark.parametrize` over repeated tests.
+- **Always check `tests/conftest.py`** for existing fixtures before adding new ones.
+- **Always include a descriptive message in `assert` statements** to explain
+  what exactly failed and why (e.g., `assert x == y, f"Expected {y}, got {x}"`).
+- Use `pytest.mark.skip(reason=...)` for tests that need adaptation, with a
+  clear reason explaining what changed.
+- Hardware-dependent tests use session-scoped fixtures that call `detect_port()`
+  and skip when no device is found.

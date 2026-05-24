@@ -86,10 +86,10 @@ exclude-dependencies = [
 ]
 
 [tool.uv.sources]
-# Temporary: pin flow-gym-suite and synthpix to their dev branches until a
-# release carrying the cuda13 extra is published to PyPI, then drop these.
+# Temporary: pin flow-gym-suite to its dev branch until a release with jax 0.10
+# / cuda13 support is published to PyPI, then drop this. synthpix resolves from
+# its public PyPI release.
 flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", branch = "dev" }
-synthpix = { git = "https://github.com/antonioterpin/synthpix.git", branch = "dev" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]
