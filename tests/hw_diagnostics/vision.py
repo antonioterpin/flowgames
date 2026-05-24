@@ -182,7 +182,11 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
         while not g.stop:
             img, img2 = camera.grab_image(), camera.grab_image()
             if img is None or img2 is None:
-                logger.warning("Received None image from camera.")
+                logger.warning(
+                    "Received None image -- the camera could not deliver a "
+                    "frame in time (USB3 cable bandwidth or the loop is too "
+                    "slow). This should not happen."
+                )
                 continue
 
             frame_count += 1
@@ -288,7 +292,10 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
                 loop_start = time.monotonic()
                 image1, image2 = publisher.get_images()
                 if image1 is None or image2 is None:
-                    logger.warning("Received None image, skipping loop.")
+                    logger.warning(
+                        "Received None image (USB3 cable or processing too "
+                        "slow); skipping loop -- this should not happen."
+                    )
                     time.sleep(LOOP_PERIOD_S)
                     continue
 

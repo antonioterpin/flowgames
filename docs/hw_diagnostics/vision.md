@@ -1,6 +1,8 @@
 # Vision system (PIV)
 
-Direct hardware test for the OptolutionCamera PIV system with laser illumination. Controls the laser, captures flow images, and optionally visualizes or stores the data.
+Hardware diagnostics for the Basler (`OptolutionCamera`) PIV system with laser
+illumination: drive the laser, grab image pairs, run a live flow + seeding
+dashboard, and calibrate the crop/homography.
 
 ---
 
@@ -43,104 +45,73 @@ fallback; the port number is not stable across replug.
 
 ---
 
-## What this tests
+## Diagnostic: `tests.hw_diagnostics.vision`
 
-- Laser on/off control and status
-- Camera frame capture and buffering
-- Image quality and timing
-- Real-time visualization (optional)
-- Image persistence to disk (optional)
+One tool drives the camera + laser. Every mode accepts `--detect-port`.
 
-## Notes
-
-When visualization is enabled, it's normal to occasionally see `None` images due to buffering delays as the camera buffer fills up. This is expected behavior.
-
-## Usage examples
-
-### Start the system with real-time visualization
+### Grab mode (default) — capture pairs / focus
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --visualize
+GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision \
+    --store-viz 10 --detect-port
 ```
 
-### Capture and store 10 frames to disk
+Drives the laser and stores `N` image pairs to `results/viz/debug_vision/`.
+Lightweight (cv2 only, no jax/matplotlib) — good for checking focus.
+
+### Flow mode — live flow + seeding dashboard
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --store-viz 10
+GOGGLES_PORT=8274 uv run --extra dev python -m tests.hw_diagnostics.vision \
+    --flow --save-files --detect-port
 ```
 
-### Auto-detect laser port
-
-```bash
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --detect-port
-```
+Runs the `ImagePublisher` (flow + seeding on the GPU) and overwrites a labeled
+composite each loop in `results/viz/hw_vision_flow_debug/`: `image_latest.png`
+and `dashboard_latest.png` (image | flow heatmap | vorticity + quiver). Needs
+the `dev` extra (matplotlib); GPU is used for the flow estimator.
 
 ### Stop the laser
 
 ```bash
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --stop
+GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision \
+    --stop --detect-port
 ```
 
+| Flag | Effect |
+|---|---|
+| `--detect-port` | resolve the laser by USB identity; never fires it |
+| `--store-viz N` | grab mode: store N image pairs to `results/` |
+| `--flow` | live flow + seeding dashboard |
+| `--save-files` | flow mode: overwrite the composite dashboard (headless) |
+| `--stop` | stop the laser and exit |
 
-## Parameters
-
-- `--visualize`: Enable real-time matplotlib visualization
-- `--store-viz N`: Capture and store N frames to disk
-- `--detect-port`: Auto-detect the laser serial port by USB identity (CP2104 `10c4:ea60`); does not open or fire the laser while detecting
-- `--stop`: Stop the laser and exit
+A `None` image is a **fault**, not normal buffering: the camera could not
+deliver a frame in time, which means the USB3 cable bandwidth or the
+processing loop is too slow. It should not happen -- investigate (cable,
+bandwidth, loop rate) rather than ignore it.
 
 ---
 
-## Flow debugging
+## Calibration
 
-Computes optical flow between consecutive camera images, visualizes flow fields with
-vorticity overlays, and measures seeding density. Runs at ~2 Hz with real-time GUI
-or file-based remote viewing.
-
-### What this tests
-
-- Optical flow estimation between consecutive frames
-- Flow field visualization (vorticity + quiver overlay)
-- Seeding density computation
-- Image preprocessing pipeline
-- Real-time flow diagnostics at low latency
-
-### Usage examples
-
-#### Real-time GUI visualization
+`flowgames.vision.hw.calibration.calibration` finds the crop and rectifying
+homography from a printed AprilTag board — one tag per corner, family
+`tag36h11` (print `apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
+(prebuilt wheels).
 
 ```bash
-GOGGLES_PORT=8374 uv run python -m \
-    tests.hw_diagnostics.vision.vision_flow_debug
+uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
+    --store-viz
 ```
 
-#### File-based remote viewing (no GUI)
-
-```bash
-GOGGLES_PORT=8374 uv run python -m \
-    tests.hw_diagnostics.vision.vision_flow_debug --save-files
-```
-
-### Parameters
-
-- `--save-files`: Disable GUI and continuously overwrite diagnostic files in `results/viz/hw_vision_flow_debug/`
-
-### Output files (when using --save-files)
-
-- `image_latest_1.png` / `image_latest_2.png`: Raw camera frames (t and t+1)
-- `preprocessed_latest_1.png` / `preprocessed_latest_2.png`: Preprocessed frames
-- `flow_latest.png`: Optical flow magnitude as heatmap (blue=low, red=high)
-- `viz_latest.png`: Flow visualization with vorticity background and quiver overlay
-- `dashboard_latest.png`: Combined dashboard with all panels and metrics
-
-### Flow debugging notes
-
-- **Loop frequency**: Runs at ~2 Hz to allow image capture, preprocessing, and flow estimation without blocking.
-- **Vorticity visualization**: The quiver overlay shows local flow velocity; the heatmap background shows computed vorticity (curl of flow field).
-- **Flow magnitude limits**: Flow values exceeding a maximum radius (2.5 by default) trigger a warning to check flow estimator output.
-- **GUI mode**: Interactively visualizes 5 panels: raw images, preprocessed frames, flow heatmap, and flow visualization.
-- **Seeding density**: Indicates the density of tracked features; lower values may indicate poor image quality or insufficient texture.
+- Captures the **full sensor** at a long exposure (calibration config has
+  `image_width/height: null`, `frame_rate: 1`) so the whole board is visible.
+- Crops to each tag's **innermost** corner (the inner rectangle bounded by the
+  four tags).
+- Writes `offset_x/y`, `image_width/height`, and `homography` to the
+  calibration `vision.yaml`, and saves a 5-panel result to
+  `results/calibration/`.
+- All four tags, with their white borders, must be fully inside the frame, or
+  detection fails with "Could not detect exactly 4 AprilTags" (check the
+  `results/calibration/error*.png` it saves).

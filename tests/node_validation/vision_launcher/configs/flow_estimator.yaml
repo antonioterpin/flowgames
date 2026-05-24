@@ -1,0 +1,34 @@
+estimator: dis_jax
+estimate_type: flow
+config:
+  jit: true
+  preset: 1
+  patch_size: 19
+  patch_stride: 3
+  grad_desc_iters: 16
+  var_refine_iters: 0 # WIP
+  use_mean_normalization: false #not yet implemented
+  use_spatial_propagation: false #not yet implemented
+  use_temporal_propagation: false #not yet implemented
+  start_level: 1
+  levels: 3
+  level_steps: 1
+  output_full_res: true
+  postprocess:
+    - name: resize_flow
+      target_height: 16
+      target_width: 16
+    # - name: universal_median_test
+    #   epsilon: 0.001
+    #   r_threshold: 2.0
+    #   radius: 1
+    # - name: laplace_interpolation
+    #   num_iter: 16
+    - name: temporal_smoothing_ema
+      alpha: 0.5
+  preprocess:
+    - name: resize_image
+      target_height: 256
+      target_width: 256
+    - name: intensity_capping
+      n: 1.1

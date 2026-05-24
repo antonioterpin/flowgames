@@ -381,44 +381,38 @@ GOGGLES_PORT=9365 uv run python -m \
 
 ### 1.5 Vision--camera + laser **[v0][v1]**
 
-```bash
-# a. Live preview with laser on (sanity-checks laser + camera + display)
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --visualize --detect-port
+One tool, `tests.hw_diagnostics.vision`; every mode resolves the laser with
+`--detect-port` (no manual `laser_port` editing needed).
 
-# b. Store 10 raw frame pairs (for offline inspection, headless rigs)
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --store-viz 10 --detect-port
+```bash
+# a. Grab + store 10 image pairs (laser on; lightweight, headless)
+GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision \
+    --store-viz 10 --detect-port
+
+# b. Live flow + seeding dashboard (GPU; overwrites a composite each loop)
+GOGGLES_PORT=8274 uv run --extra dev python -m tests.hw_diagnostics.vision \
+    --flow --save-files --detect-port
 
 # c. Always turn the laser back off when done
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision --stop
+GOGGLES_PORT=8274 uv run python -m tests.hw_diagnostics.vision \
+    --stop --detect-port
 
-# d. Flow-estimator pipeline debug (image + flow + seeding overlay)
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision_flow_debug
-
-# e. Headless variant that writes labeled debug PNGs
-GOGGLES_PORT=8274 uv run python -m \
-    tests.hw_diagnostics.vision.vision_flow_debug --save-files
+# d. Calibrate the crop + homography (print apriltags/AprilTag_13mm.pdf first)
+uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
+    --store-viz
 ```
 
-**Update config:** copy the detected laser port into the `laser_port:`
-field of both
-[`src/experiments/setup_v0/drag_control/configs/vision.yaml`](../../src/experiments/setup_v0/drag_control/configs/vision.yaml)
-and
-[`src/experiments/setup_v1/drag_control/configs/vision.yaml`](../../src/experiments/setup_v1/drag_control/configs/vision.yaml)
-(whichever setup you are running).
-
 **What to check:**
-- `FPS` printed every second should be close to the configured camera
-  rate.
-- `None image` warnings are OK occasionally (camera buffering) but must
-  not dominate the stream.
-- For (b), PNG pairs land under `results/viz/debug_vision/`.
-- For (d)/(e), the flow overlay reacts when you agitate the channel by
-  hand (or with the propellers from §1.3 / §1.4 running in another
-  terminal)--a static flow field is a bug.
+- (a) PNG pairs land under `results/viz/debug_vision/`; `FPS` stays near the
+  camera rate. `None image` warnings should **not** appear -- a `None` means
+  the USB3 cable or the code can't keep up; fix that rather than tolerate it.
+- (b) `results/viz/hw_vision_flow_debug/dashboard_latest.png` updates each
+  loop; the flow reacts when you agitate the channel (or run the propellers
+  from §1.3 / §1.4 in another terminal)--a static field is a bug. The console
+  logs `seeding_density` and `max_flow`.
+- (d) detects exactly 4 tags (all fully in frame, borders included) and writes
+  `offset_x/y`, `image_width/height`, `homography` into the calibration
+  `vision.yaml` plus a 5-panel image in `results/calibration/`.
 
 > [!WARNING]
 > **Laser safety requirement**: Always re-run (c) (or let the script exit cleanly) before walking away. Laser must not remain armed when nobody is watching.
