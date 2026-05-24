@@ -20,7 +20,7 @@ Each command is tagged with the setup(s) it applies to:
 Sections that carry both tags apply identically to either rig.
 
 > [!NOTE]
-> **Logging isolation**: goggles routes a user's logs through a single shared per-user socket, so running two of these commands at once makes their logs cross-talk (and one drops with a broken-pipe warning when the other exits). Give each concurrent process its own socket with `GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock`; the path only needs to be unique per running process. There is no `GOGGLES_PORT` knob — only `GOGGLES_SOCKET` isolates.
+> **Logging isolation**: goggles routes a user's logs through a single shared per-user socket, so running two of these commands at once makes their logs cross-talk (and one drops with a broken-pipe warning when the other exits). Give each concurrent process its own socket with `GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock`; the path only needs to be unique per running process.
 
 ---
 

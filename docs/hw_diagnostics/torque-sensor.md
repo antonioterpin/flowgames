@@ -58,8 +58,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 > goggles routes a user's logs through a single shared per-user socket.
 > When running more than one instance at once (e.g. one per sensor), give
 > each its own `GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock` to avoid
-> log cross-talk. There is no `GOGGLES_PORT` knob — only `GOGGLES_SOCKET`
-> isolates.
+> log cross-talk.
 
 ## Modes
 

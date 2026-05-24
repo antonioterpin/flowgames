@@ -6,8 +6,7 @@ Usage:
       --config path/to/config.yaml
 
 Give each concurrent goggles process its own socket to avoid cross-talk,
-e.g. ``GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock`` (there is no
-``GOGGLES_PORT`` knob; only ``GOGGLES_SOCKET`` isolates).
+e.g. ``GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock``.
 """
 
 from __future__ import annotations

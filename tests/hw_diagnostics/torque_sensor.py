@@ -13,7 +13,7 @@ through a single shared per-user socket, so give each process its own with
     GOGGLES_SOCKET=/run/user/$UID/gg-a.sock python -m \
         tests.hw_diagnostics.torque_sensor raw --port /dev/ttyUSB0
 
-(There is no ``GOGGLES_PORT`` knob; only ``GOGGLES_SOCKET`` isolates.)
+(Use ``GOGGLES_SOCKET`` to isolate concurrent runs.)
 """
 
 from __future__ import annotations

@@ -12,8 +12,8 @@
 
 goggles routes a user's logs through a single shared per-user socket, so
 concurrent processes that don't isolate will cross-talk (and one drops with a
-broken-pipe warning when another exits). There is no `GOGGLES_PORT` knob — only
-`GOGGLES_SOCKET` isolates.
+broken-pipe warning when another exits). Give each process its own
+`GOGGLES_SOCKET` to isolate them.
 
 - Every separate process started by an agent must use a unique `GOGGLES_SOCKET`.
 - Do not reuse the same `GOGGLES_SOCKET` across concurrent agent-started processes on the same machine.
