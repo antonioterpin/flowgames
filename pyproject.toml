@@ -1,0 +1,192 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flowgames"
+version = "0.1.0"
+authors = [
+    { name = "Antonio Terpin", email = "aterpin@ethz.ch" },
+]
+description = "Software framework for fluid control tasks."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+keywords = ["robotics", "active fluid control"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+# Core dependencies
+dependencies = [
+    "robo-goggles[wandb,jax]>=0.2.0",
+    "jax",
+    "tinyros>=0.2.1",
+    "portal>=3.7.3,<3.8",
+    "python-dotenv>=1.0.0",
+    "ruamel-yaml>=0.18.16",
+    "numpy>=2.2.6",
+    "fasteners>=0.20",
+    "opencv-python-headless>=4.13.0.90,<4.13.0.92",
+    "flow-gym-suite>=0.1.0",
+    "synthpix>=0.1.2",
+    "flask>=3.1.2",
+    "optax>=0.2.7",
+    "chex>=0.1.90",
+    "ninjax>=3.6.2",
+    "einops>=0.8.2",
+    "elements>=3.19.1",
+    "jaxtyping>=0.3.7",
+    "tqdm>=4.67.3",
+    "pypylon>=4.2.0",
+    "pyserial>=3.5",
+    "canlib>=1.32.256",
+    # Experiment orchestration and RL environment APIs (required to run experiments)
+    "hydra-core>=1.3.2",
+    "optuna>=4.8.0",
+    "gymnasium>=1.2.3",
+    "gym>=0.26.2",
+]
+
+[tool.basedpyright]
+# basedpyright defaults to its very strict "recommended" mode, which flags
+# thousands of reportUnknown*/reportAny diagnostics on this JAX/serial codebase
+# and made the pre-push type gate non-functional (hundreds of errors). Use
+# pyright's "standard" mode as the meaningful, enforceable baseline, applied to
+# both shipped code and the test suite so tests hold to the same type standard.
+typeCheckingMode = "standard"
+pythonVersion = "3.11"
+include = ["src", "tests"]
+# Exclude vendored third-party code (DreamerV3 / embodied) that ships untyped.
+exclude = [
+    "**/__pycache__",
+    ".venv",
+    "src/experiments/common/agents/dreamer",
+]
+# Downgraded to warning: high false-positive rate on this codebase's patterns --
+# possibly-unbound names in try/except blocks, and optional native dependencies
+# (Kvaser canlib, Maxon EPOS) that are imported behind guards and absent here.
+reportPossiblyUnboundVariable = "warning"
+reportMissingImports = "warning"
+
+[tool.uv]
+# Keep the full CUDA toolkit metapackages out of resolution; the cuda12 /
+# cuda13 extras pull the concrete jax CUDA plugins they need.
+exclude-dependencies = [
+    "cuda-toolkit",
+    "cuda-bindings",
+    "cuda-pathfinder",
+]
+
+[tool.uv.sources]
+# Temporary: pin flow-gym-suite and synthpix to their dev branches until a
+# release carrying the cuda13 extra is published to PyPI, then drop these.
+flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", branch = "dev" }
+synthpix = { git = "https://github.com/antonioterpin/synthpix.git", branch = "dev" }
+torch = { index = "pytorch-cpu"}
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[project.urls]
+Homepage = "https://github.com/antonioterpin/flowgames"
+Repository = "https://github.com/antonioterpin/flowgames"
+Documentation = "https://github.com/antonioterpin/flowgames#readme"
+Issues = "https://github.com/antonioterpin/flowgames/issues"
+
+# Optional dependencies
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "pre_commit==4.0.1",
+    "basedpyright>=1.37.1",
+    "sphinx>=8.1.3",
+    "sphinx-rtd-theme>=3.1.0",
+    "sphinxcontrib-mermaid>=2.0.1",
+    "myst-parser>=4.0.1",
+]
+stable-baselines3 = [
+    "stable-baselines3>=2.7.1",
+    "torch==2.3.1",
+]
+cuda12 = [
+    "jax[cuda12]",
+]
+cuda13 = [
+    "jax[cuda13]>=0.10.1",
+]
+# Pytest configuration
+[tool.pytest.ini_options]
+minversion = "7.0"
+addopts = [
+        "-ra",
+        "--strict-markers",
+        "--strict-config",
+        "--cov=flowgames",
+        "--cov-branch",
+        "--cov-report=term-missing",
+        "--cov-report=html",
+        "--cov-report=xml",
+]
+testpaths = ["tests"]
+markers = [
+        "integration: end-to-end tests that spawn the simulated environment (slow; opt in with FLOWGAMES_RUN_SIM_INTEGRATION=1 or select with -m integration)",
+]
+filterwarnings = [
+        "error",
+        "ignore::UserWarning",
+        "ignore::DeprecationWarning",
+]
+
+# Ruff configuration for linting and modern typing enforcement
+[tool.ruff]
+line-length = 80
+target-version = "py310"
+
+[tool.ruff.lint]
+# Enable comprehensive rule sets
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "W505",   # doc-line-too-long (opt-in, paired with max-doc-length)
+    "F",      # pyflakes (including unused imports F401)
+    "UP",     # pyupgrade (modern typing patterns)
+    "I",      # isort
+    "N",      # pep8-naming
+    "D",      # pydocstyle
+    "PL",     # pylint
+    "RUF",    # ruff-specific rules
+]
+
+ignore = [
+    "D100",   # Missing docstring in public module
+    "D104",   # Missing docstring in public package
+    "D105",   # Missing docstring in magic method
+    "PLR0913", # Too many arguments to function call
+    "PLR2004", # Magic value used in comparison
+]
+
+# Specific rules for modern typing enforcement
+[tool.ruff.lint.pyupgrade]
+# Keep this empty to use all pyupgrade rules
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["PLR2004"]  # Allow magic values in tests
+"examples/*" = ["D"]          # Ignore docstring rules in examples
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 80
+max-doc-length = 80
