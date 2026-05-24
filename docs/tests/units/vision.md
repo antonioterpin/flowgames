@@ -6,5 +6,5 @@
 
 ## Coverage notes
 
-- **Image publisher pipeline**: Currently out of scope for unit tests; tested in integration tests
-- **Hardware camera drivers**: Covered separately in `src/flowgames/vision/hw/` (EconCamera, Optolution, Laser) — unit tests not yet implemented
+- **Image publisher pipeline**: covered by integration tests rather than unit tests.
+- **Hardware camera drivers** (`EconCamera`, `Optolution`, `Laser`): live under `src/flowgames/vision/hw/` and are exercised through the hardware diagnostics rather than unit tests.

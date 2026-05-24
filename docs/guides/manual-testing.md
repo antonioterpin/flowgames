@@ -109,13 +109,11 @@ simulation using the same entry points you will use on hardware:
 > (e.g. `agent=dreamer`) do not need it — agent dependencies are imported
 > lazily, so each agent only pulls its own.
 >
-> [!WARNING]
-> **Sim camera is not fully wired yet.** The simulated camera (`CameraSim`,
-> synthpix) requires a `sim_config` under `camera_config` and a flow-field
-> source feeding it; the `drag_control` vision configs currently provide
-> neither, so this smoke run fails at `CameraSim requires a valid sim_config`.
-> Tracked as simulation-backend work (see issue #95). The simulated laser,
-> actuators, and torque sensor do swap in correctly.
+> [!NOTE]
+> **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
+> `camera_config` plus a flow-field source feeding it.** Supply both in the
+> vision config for any sim run that uses the camera. The laser, actuators, and
+> torque sensor have sim counterparts that swap in automatically.
 
 ```bash
 # v0
@@ -210,11 +208,6 @@ GOGGLES_PORT=9564 uv run python -m \
 `effective_hz` near the target datarate, and `meas_nan` near zero.
 
 ### 1.2 Cylinder actuator--Maxon EPOS2 **[v0]**
-
-> [!WARNING]
-> **Maxon EPOS2 is currently not operational on the rig — skip this section.**
-> The hardware is not working at the moment; its checks (and the §2 integrated
-> v0 demo, which drives the Maxon) are expected to fail until it is repaired.
 
 There are **two** Maxon diagnostics, testing different things — run both:
 
@@ -506,12 +499,9 @@ GOGGLES_PORT=9472 uv run python -m \
 ### 3.2 Open-loop optimization (sine sweeps)
 
 > [!NOTE]
-> Verified on the v1 CAN rig (1-cyl, 3-cyl, and adversarial all produce
-> per-team scores). Three issues were fixed to get here: a struct-config crash
-> on `_trial_id`; the torque port (use the FT2232 `.0` data interface, e.g.
-> `/dev/ttyUSB0`, not `.1`); and integer-keyed reset commands failing msgpack
-> over the wire (#117). The torque serial port needs `dialout` access — prefix
-> with `sg dialout -c '…'` if your user isn't in the group yet.
+> **Torque port:** use the FT2232 `.0` data interface (e.g. `/dev/ttyUSB0`),
+> not `.1`. The torque serial port needs `dialout` access — prefix with
+> `sg dialout -c '…'` if your user isn't in that group yet.
 >
 > **Overriding the grid for a non-`cyl` team preset:** `solver=grid` ships a
 > `solver.params` keyed for the `cyl` team, so a plain `solver.params={…}`

@@ -169,10 +169,10 @@ GOGGLES_PORT=9472 uv run python -m \
 ### Optuna / bilevel modes
 
 The `optuna`, `nested_optuna`, and `grid_x_optuna` solvers are
-registered but their `run` methods currently raise
-`NotImplementedError`. The scaffolding (config schemas, sweep-space
-declarations, `artifacts_dir` plumbing) is in place--implement each
-solver's `.run` against its config and you're live.
+registered as stubs: their `run` methods raise `NotImplementedError`.
+The scaffolding (config schemas, sweep-space declarations,
+`artifacts_dir` plumbing) is in place--implement each solver's `.run`
+against its config to enable it.
 
 ## How a trial flows
 
