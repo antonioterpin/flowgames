@@ -32,8 +32,8 @@ class CameraConfig(gg.PrettyConfig):
     camera_model: str = "optolution"
     buffer_size: int = 10
     frame_rate: int = 100
-    image_width: int = 256
-    image_height: int = 256
+    image_width: int | None = 256  # None -> full sensor width
+    image_height: int | None = 256  # None -> full sensor height
     offset_x: int = 0
     offset_y: int = 0
     homography: list | np.ndarray | None = None
@@ -52,13 +52,17 @@ class CameraConfig(gg.PrettyConfig):
             )
         if not is_int(self.buffer_size) or self.buffer_size <= 0:
             raise ValueError("Invalid buffer size.")
-        if (
+        # None means "use the full sensor" (the hw camera resolves it to the
+        # max width/height); calibration relies on this to find the crop.
+        if self.image_width is not None and (
             not is_int(self.image_width)
             or self.image_width <= 0
             or self.image_width % 4 != 0
         ):
             raise ValueError("Invalid image width.")
-        if not is_int(self.image_height) or self.image_height <= 0:
+        if self.image_height is not None and (
+            not is_int(self.image_height) or self.image_height <= 0
+        ):
             raise ValueError("Invalid image height.")
         if not is_int(self.offset_x) or self.offset_x < 0:
             raise ValueError("Invalid offset x.")

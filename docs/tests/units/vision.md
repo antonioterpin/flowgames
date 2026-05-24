@@ -1,10 +1,19 @@
 # Vision System Tests
 
-| File / Folder | What it tests |
+Located under `tests/units/vision/`.
+
+| File | What it tests |
 |---|---|
-| `sim/test_camera_base.py` | Camera model config validation, abstract base class pattern, factory/singleton pattern (get_camera), simulation mode with CameraSim |
+| `test_camera_base.py` | `CameraConfig` validation, the abstract `Camera` base, and the `get_camera` factory/singleton (sim mode via `CameraSim`). |
+| `test_image_publisher.py` | `ImagePublisher` wiring in isolation — image-pair handling, flow/seeding guards and shapes — with the camera, laser, estimators and TinyROS mocked. |
+| `test_flow_estimator_latency.py` | The flow estimate runs under the real-time threshold (3 ms/frame). GPU target; **skipped** on a CPU-only jax install (run with the `cuda13` extra). |
 
 ## Coverage notes
 
-- **Image publisher pipeline**: covered by integration tests rather than unit tests.
-- **Hardware camera drivers** (`EconCamera`, `Optolution`, `Laser`): live under `src/flowgames/vision/hw/` and are exercised through the hardware diagnostics rather than unit tests.
+- **Hardware drivers** (`OptolutionCamera`, `Laser`): live under
+  `src/flowgames/vision/hw/` and are exercised through the hardware
+  diagnostics (`tests/hw_diagnostics/vision.py`) rather than unit tests.
+- **End-to-end PIV** (camera node over TinyROS) is covered by the
+  node-validation test `tests/node_validation/vision_launcher/`.
+- A sim PIV reconstruction (simulated camera → flowgym estimator) is
+  exercised by `tests/sim_diagnostics/vision_flow.py`.

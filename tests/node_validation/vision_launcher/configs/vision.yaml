@@ -1,0 +1,67 @@
+first_episode_number: 0
+command_topic: /vision/command
+info_topic: /info
+sampling_hz:
+  image: 20
+  flow: 30
+  seeding_density: 10
+
+publish:
+  image: true
+  flow: true
+  seeding_density: true
+
+log:
+  image: true
+  flow: true
+  seeding_density: true
+
+log_full_s:
+  image: 5.0
+  flow: 5.0
+
+gpu: 0
+preallocate: true
+preallocate_fraction: 0.75
+
+image_topic: /vision/images
+flow_topic: /vision/flow
+seeding_density_topic: /vision/seeding_density
+ff_estimator_config: tests/node_validation/vision_launcher/configs/flow_estimator.yaml
+seeding_estimator_config: tests/node_validation/vision_launcher/configs/seeding_estimator.yaml
+warmup_iters: 5
+flow_width: 64
+flow_height: 64
+flow_input_width: 512
+flow_input_height: 512
+image_width: 128
+image_height: 128
+
+laser_port: /dev/ttyUSB0
+laser_name: LDPS_ETH1
+laser_baud_rate: 9600
+laser_freq: 60
+laser_ener_percent: 100
+laser_interf: 2500
+
+camera_config:
+  camera_model: optolution
+  seed: 42
+  buffer_size: 100
+  frame_rate: 160
+  image_width: 1156
+  image_height: 904
+  offset_x: 172
+  offset_y: 168
+  homography:
+    - - 1.0361021636946817
+      - 0.017423242663027156
+      - -15.663495154061414
+    - - 0.008712782563565141
+      - 1.0639275597064384
+      - -7.578184656398546
+    - - -1.2707175764812339e-05
+      - 5.6532226061059175e-05
+      - 1.0
+  pixel_format: Mono8
+  triggered_mode: true
