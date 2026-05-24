@@ -1,0 +1,430 @@
+"""Dataclasses for agents configuration in FlowGames.
+
+Defines AgentsConfig, AgentConfig, and VideoLogSpec for constructing per-agent
+configurations from declarative configuration files (YAML or dict).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import goggles as gg
+
+load_configuration = gg.load_configuration
+
+
+@dataclass(frozen=True)
+class VideoLogSpec:
+    """Specification for logging a video from a topic.
+
+    Attributes:
+        num_frames: Number of frames to accumulate before logging a video.
+        frame_shape:
+            Needed to reshape the raw topic value into frames. Should be a tuple
+            of ints,
+            the reshape is done after applying the optional transform, so it
+            should match the shape of the transformed value.
+        transform:
+            Optional callable applied to the raw topic value to produce
+            a frame suitable for logging (e.g. flow -> RGB heatmap).
+            If None, the raw topic value is used directly (after reshaping).
+        format: Video format, either "mp4" or "gif".
+        fps: Frames per second for the logged video.
+    """
+
+    num_frames: int
+    frame_shape: tuple[int, ...] | list[int]
+    transform: Callable[[Any], Any] | None = None
+    format: Literal["mp4", "gif"] = "mp4"
+    fps: int = 30
+
+    def __post_init__(self):
+        """Validate the VideoLogSpec fields."""
+        if not isinstance(self.num_frames, int) or self.num_frames <= 0:
+            raise ValueError(f"num_frames must be positive, got {self.num_frames}")
+        # Allow frame_shape to be provided as a list for convenience, but
+        # convert it to a tuple and validate it
+        if isinstance(self.frame_shape, list):
+            object.__setattr__(self, "frame_shape", tuple(self.frame_shape))
+
+        if not isinstance(self.frame_shape, tuple) or not all(
+            isinstance(dim, int) and dim > 0 for dim in self.frame_shape
+        ):
+            raise ValueError(
+                f"frame_shape must be a tuple of positive integers, got "
+                f"{self.frame_shape}"
+            )
+        if len(self.frame_shape) not in (2, 3):
+            raise ValueError(
+                f"frame_shape must be of length 2 (grayscale) or 3 (color), got "
+                f"length {len(self.frame_shape)}"
+            )
+        if self.transform is not None and not callable(self.transform):
+            raise ValueError(
+                f"transform must be a callable or None, got " f"{type(self.transform)}"
+            )
+        if not isinstance(self.format, str):
+            raise ValueError(f"format must be a string, got {type(self.format)}")
+
+        fmt = self.format.lower()
+        if fmt not in ("mp4", "gif"):
+            raise ValueError(f"format must be one of 'mp4' or 'gif', got {self.format}")
+
+        object.__setattr__(self, "format", fmt)
+        if not isinstance(self.fps, int) or self.fps <= 0:
+            raise ValueError(f"fps must be a positive integer, got {self.fps}")
+
+
+@dataclass(frozen=True)
+class AgentConfig:
+    """Configuration for a single agent in FlowGames.
+
+    Attributes:
+        obs_spec: The observation specification for the agent.
+        reward_fn: The reward function identifier for the agent.
+        obs_filters:
+            A mapping from topic name to a callable that takes the topic's value
+            and returns the transformed value.
+            The callable can be a concatenation of multiple filters.
+        action_filters:
+            A mapping from topic name to a callable that takes the topic's value
+            and returns the transformed value.
+            The callable can be a concatenation of multiple filters.
+        video_log:
+            A mapping from topic name to a VideoLogSpec, specifying that the
+            topic should be logged as a video.
+    """
+
+    obs_spec: list[str] = field(default_factory=list)
+    reward_fn: str = "zero_reward"
+    obs_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
+    action_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
+    video_log: dict[str, VideoLogSpec] = field(default_factory=dict)
+
+    def update(
+        self,
+        *,
+        obs_spec: list[str] | None = None,
+        reward_fn: str | None = None,
+        obs_filters: dict[str, Callable[[Any], Any]] | None = None,
+        action_filters: dict[str, Callable[[Any], Any]] | None = None,
+        video_log: dict[str, VideoLogSpec] | None = None,
+    ) -> AgentConfig:
+        """Update the AgentConfig with new values.
+
+        Args:
+            obs_spec: New observation specification.
+            reward_fn: New reward function identifier.
+            obs_filters: New observation filters.
+            action_filters: New action filters.
+            video_log: New video logging specifications.
+
+        Returns:
+            AgentConfig: A new instance of AgentConfig with updated values.
+        """
+        return AgentConfig(
+            obs_spec=obs_spec if obs_spec is not None else self.obs_spec,
+            reward_fn=reward_fn if reward_fn is not None else self.reward_fn,
+            obs_filters=obs_filters if obs_filters is not None else self.obs_filters,
+            action_filters=(
+                action_filters if action_filters is not None else self.action_filters
+            ),
+            video_log=(video_log if video_log is not None else self.video_log),
+        )
+
+
+@dataclass(frozen=True)
+class AgentsConfig:
+    """Configuration for the agents in FlowGames.
+
+    Manages the observation specifications and synchronization settings
+    for multiple agents.
+
+    Attributes:
+        sync_actions: Whether to synchronize actions across agents.
+        sync_obs: Whether to synchronize observations across agents.
+        env_agent_rpc_port: Port for agent-environment communication.
+        env_agent_server_name: Server name for agent-environment communication.
+        agents: Mapping of agent IDs to their configurations.
+    """
+
+    # --- Synchronization configuration ---
+    sync_actions: bool  # wait for all agents to act before applying
+    sync_obs: bool  # wait for all agents obs before marking obs ready
+
+    # --- Agents configuration ---
+    env_agent_rpc_port: int
+    env_agent_server_name: str
+    agents: dict[str, AgentConfig] = field(default_factory=dict)
+
+    def update(
+        self,
+        *,
+        sync_actions: bool | None = None,
+        sync_obs: bool | None = None,
+        env_agent_rpc_port: int | None = None,
+        env_agent_server_name: str | None = None,
+        agents: dict[str, AgentConfig] | None = None,
+    ) -> AgentsConfig:
+        """Update the AgentsConfig with new values.
+
+        Args:
+            sync_actions: New sync_actions value.
+            sync_obs: New sync_obs value.
+            env_agent_rpc_port: New communication port.
+            env_agent_server_name: New server name.
+            agents: New agents configuration.
+
+        Returns:
+            AgentsConfig: A new instance of AgentsConfig with updated values.
+        """
+        return AgentsConfig(
+            sync_actions=(
+                sync_actions if sync_actions is not None else self.sync_actions
+            ),
+            sync_obs=sync_obs if sync_obs is not None else self.sync_obs,
+            env_agent_rpc_port=(
+                env_agent_rpc_port
+                if env_agent_rpc_port is not None
+                else self.env_agent_rpc_port
+            ),
+            env_agent_server_name=(
+                env_agent_server_name
+                if env_agent_server_name is not None
+                else self.env_agent_server_name
+            ),
+            agents=agents if agents is not None else self.agents,
+        )
+
+    @classmethod
+    def make(
+        cls,
+        *,
+        sync_actions: bool,
+        sync_obs: bool,
+        env_agent_rpc_port: int,
+        env_agent_server_name: str,
+        game: str | dict[str, str],
+        obs_specs: dict[str, list[str]],
+        filters_config: dict | str | None = None,
+        video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
+    ) -> AgentsConfig:
+        """Create an AgentsConfig from the provided parameters.
+
+        Args:
+            sync_actions: Whether to synchronize actions across agents.
+            sync_obs: Whether to synchronize observations across agents.
+            env_agent_rpc_port: Port for agent-environment communication.
+            env_agent_server_name: Server name for agent-environment
+            communication.
+            game: Path to the reward functions configuration or a dictionary
+            mapping agent IDs to their respective reward functions.
+            obs_specs: Mapping of agent IDs to their observation specifications.
+            filters_config: Optional path to filters configuration or a
+            dictionary mapping agent IDs
+                to a dictionary containing "observation_filters" and
+                "action_filters" keys, that are
+                dictionaries mapping topic names to a list of filter
+                configurations.
+            video_logs: Optional mapping of agent IDs to a dictionary mapping
+            topic names to VideoLogSpecs, specifying that the topic should be
+            logged as a video.
+
+        Returns:
+            AgentsConfig: The loaded agents configuration.
+        """
+        # Validate input types
+        if not isinstance(sync_actions, bool):
+            raise ValueError(
+                f"sync_actions must be a boolean, got {type(sync_actions)}"
+            )
+        if not isinstance(sync_obs, bool):
+            raise ValueError(f"sync_obs must be a boolean, got {type(sync_obs)}")
+        if not isinstance(env_agent_rpc_port, int):
+            raise ValueError(
+                f"env_agent_rpc_port must be an integer, got "
+                f"{type(env_agent_rpc_port)}"
+            )
+        if not isinstance(env_agent_server_name, str):
+            raise ValueError(
+                f"env_agent_server_name must be a string, got "
+                f"{type(env_agent_server_name)}"
+            )
+        if not isinstance(game, (str, dict)):
+            raise ValueError(f"game must be a string or a dictionary, got {type(game)}")
+        if not isinstance(obs_specs, dict):
+            raise ValueError(f"obs_specs must be a dictionary, got {type(obs_specs)}")
+        if not all(isinstance(v, list) for v in obs_specs.values()):
+            raise ValueError("All values in obs_specs must be lists.")
+        if not all(isinstance(t, str) for v in obs_specs.values() for t in v):
+            raise ValueError("All observation topics in obs_specs must be strings.")
+        if filters_config is not None and not isinstance(filters_config, (str, dict)):
+            raise ValueError(
+                f"filters_config must be a string, a dictionary, or None, got "
+                f"{type(filters_config)}"
+            )
+        if video_logs is not None:
+            if not isinstance(video_logs, dict):
+                raise ValueError(
+                    f"video_logs must be a dictionary or None, got "
+                    f"{type(video_logs)}"
+                )
+
+            for agent_id, topic_dict in video_logs.items():
+                if not isinstance(topic_dict, dict):
+                    raise ValueError(
+                        f"Values in video_logs must be dictionaries, got "
+                        f"{type(topic_dict)} for agent {agent_id}"
+                    )
+                if not isinstance(agent_id, str):
+                    raise ValueError(
+                        f"Agent IDs in video_logs must be strings, got "
+                        f"{type(agent_id)}"
+                    )
+                if agent_id not in obs_specs:
+                    raise ValueError(
+                        f"Agent ID '{agent_id}' in video_logs not found in "
+                        f"obs_specs."
+                    )
+                obs_spec_agent = obs_specs[agent_id]
+                for topic_name in topic_dict.keys():
+                    if topic_name not in obs_spec_agent:
+                        raise ValueError(
+                            f"Topic name '{topic_name}' in video_logs for "
+                            f"agent '{agent_id}' not found in its obs_spec."
+                        )
+                if not isinstance(topic_dict, dict):
+                    raise ValueError(
+                        f"Values in video_logs must be dictionaries, got "
+                        f"{type(topic_dict)} for agent {agent_id}"
+                    )
+                for topic_name, spec in topic_dict.items():
+                    if not isinstance(topic_name, str):
+                        raise ValueError(
+                            f"Topic names in video_logs must be strings, got "
+                            f"{type(topic_name)} for agent {agent_id}"
+                        )
+                    if not isinstance(spec, VideoLogSpec):
+                        raise ValueError(
+                            f"Values in video_logs must be VideoLogSpecs, got "
+                            f"{type(spec)} for topic {topic_name} of agent {agent_id}"
+                        )
+
+        game_config: dict[str, str] = (
+            load_configuration(game) if isinstance(game, str) else game
+        )
+        filters_cfg: dict[str, dict] = {}
+        if filters_config is not None:
+            filters_cfg = (
+                load_configuration(filters_config)
+                if isinstance(filters_config, str)
+                else filters_config
+            )
+
+            # filters should map real agent IDs to filter configurations, if any
+            # of the IDs is not a known agent, raise an error
+            if any(agent_id not in obs_specs for agent_id in filters_cfg.keys()):
+                raise ValueError(
+                    f"Filters configuration contains unknown agent IDs: "
+                    f"{[agent_id for agent_id in filters_cfg.keys() if agent_id not in obs_specs]}"
+                )
+            # validate filter structure
+            for agent_id, filter_types in filters_cfg.items():
+                for filter_type in filter_types.keys():
+                    if filter_type not in [
+                        "observation_filters",
+                        "action_filters",
+                    ]:
+                        raise ValueError(
+                            f"Unknown filter type '{filter_type}' for agent "
+                            f"{agent_id} in filters configuration."
+                        )
+                    if not isinstance(filter_types[filter_type], dict):
+                        raise ValueError(
+                            f"Filter type '{filter_type}' for agent {agent_id} "
+                            f"must be a dictionary mapping topic names to "
+                            f"lists of filter configurations."
+                        )
+                    if not all(
+                        isinstance(v, list) for v in filter_types[filter_type].values()
+                    ):
+                        raise ValueError(
+                            f"All values in filter type '{filter_type}' for "
+                            f"agent {agent_id} must be lists of filter "
+                            f"configurations."
+                        )
+
+        agents: dict[str, AgentConfig] = {}
+        for agent_id, obs_spec in obs_specs.items():
+            try:
+                reward_fn: str = game_config[agent_id]
+            except KeyError as e:
+                raise ValueError(
+                    f"Reward function for agent {agent_id} not found in "
+                    f"game configuration."
+                ) from e
+
+            obs_filters: dict[str, Callable[[Any], Any]] = {}
+            action_filters: dict[str, Callable[[Any], Any]] = {}
+            agent_filters: dict[str, dict] = filters_cfg.get(agent_id, {})
+
+            # Compile observation filters
+            obs_configs: dict[str, list] = agent_filters.get("observation_filters", {})
+            for topic, configs in obs_configs.items():
+                if topic not in obs_spec:
+                    raise ValueError(
+                        f"Observation filters for unknown topic "
+                        f"'{topic}' for agent {agent_id}."
+                    )
+                step: Callable[[Any], Any] | None = cls._compile_filter_step(configs)
+                if step is not None:
+                    obs_filters[topic] = step
+
+            # Compile action filters
+            action_configs: dict[str, list] = agent_filters.get("action_filters", {})
+            for topic, configs in action_configs.items():
+                step = cls._compile_filter_step(configs)
+                if step is not None:
+                    action_filters[topic] = step
+
+            agents[agent_id] = AgentConfig(
+                obs_spec=obs_spec,
+                reward_fn=reward_fn,
+                obs_filters=obs_filters,
+                action_filters=action_filters,
+                video_log=(
+                    video_logs.get(agent_id, {}) if video_logs is not None else {}
+                ),
+            )
+
+        return cls(
+            sync_actions=sync_actions,
+            sync_obs=sync_obs,
+            env_agent_rpc_port=env_agent_rpc_port,
+            env_agent_server_name=env_agent_server_name,
+            agents=agents,
+        )
+
+    @staticmethod
+    def _compile_filter_step(
+        configs: list[dict[str, Any]],
+    ) -> Callable[[Any], Any] | None:
+        """Compile a list of filter configurations into a single filter step.
+
+        Args:
+            configs: List of filter configurations.
+
+        Returns:
+            A callable filter step or None if an empty list is provided.
+        """
+        # Import here to avoid circular imports
+        from flowgames.environment.filters import FLOWGAMES_FILTERS
+
+        if not configs:
+            return None
+        filters = [gg.filters.FilterConfig.from_config(c) for c in configs]
+        return gg.filters.create_concat_filter(
+            filters, available_filters=FLOWGAMES_FILTERS
+        ).step
