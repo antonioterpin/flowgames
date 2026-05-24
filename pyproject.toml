@@ -125,6 +125,7 @@ dev = [
     "sphinxcontrib-mermaid>=2.0.1",
     "myst-parser>=4.0.1",
     "matplotlib>=3.8",
+    "pupil-apriltags>=1.0.4",
 ]
 stable-baselines3 = [
     "stable-baselines3>=2.7.1",
