@@ -1,0 +1,85 @@
+"""Unit tests for the shared USB-serial discovery helper."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+
+from flowgames import usb
+
+
+@dataclass
+class FakePort:
+    """Minimal stand-in for serial.tools.list_ports.ListPortInfo."""
+
+    device: str
+    vid: int | None = None
+    pid: int | None = None
+    serial_number: str | None = None
+    location: str | None = None
+    description: str | None = None
+
+    def __lt__(self, other: FakePort) -> bool:
+        """Sort by device name, like ListPortInfo."""
+        return self.device < other.device
+
+
+# Two FTDI GSV amplifiers (each two interfaces) + one STM32 + one CP2104.
+_GSV_A0 = FakePort("/dev/ttyUSB0", 0x0403, 0x6010, "AAA", "1-11.1:1.0", "GSV-3USB")
+_GSV_A1 = FakePort("/dev/ttyUSB1", 0x0403, 0x6010, "AAA", "1-11.1:1.1", "GSV-3USB")
+_GSV_B0 = FakePort("/dev/ttyUSB4", 0x0403, 0x6010, "BBB", "3-2.4:1.0", "GSV-3USB")
+_GSV_B1 = FakePort("/dev/ttyUSB5", 0x0403, 0x6010, "BBB", "3-2.4:1.1", "GSV-3USB")
+_STM = FakePort("/dev/ttyACM1", 0x0483, 0x374B, "STSN", "3-2.3:1.2", "STM32 STLink")
+_ESP = FakePort("/dev/ttyACM0", 0x303A, 0x1001, "ESPSN", "1-9.2:1.0", "USB JTAG unit")
+
+_ALL = [_GSV_A0, _GSV_A1, _GSV_B0, _GSV_B1, _STM, _ESP]
+
+
+@pytest.fixture
+def fake_comports(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patch comports() to return the fixed device set above."""
+    monkeypatch.setattr(usb.serial.tools.list_ports, "comports", lambda: list(_ALL))
+
+
+def test_filter_by_vid_pid(fake_comports: None) -> None:
+    """Only ports matching both vid and pid are returned."""
+    ports = usb.list_usb_serial_ports(vid=0x0403, pid=0x6010)
+    devices = [p.device for p in ports]
+    assert devices == ["/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyUSB4", "/dev/ttyUSB5"]
+
+
+def test_filter_by_description(fake_comports: None) -> None:
+    """description_contains narrows to matching descriptions."""
+    ports = usb.list_usb_serial_ports(pid=0x374B, description_contains="STM32")
+    assert [p.device for p in ports] == ["/dev/ttyACM1"]
+
+
+def test_no_match_returns_empty(fake_comports: None) -> None:
+    """A vid/pid with no device yields an empty list."""
+    assert usb.list_usb_serial_ports(vid=0xDEAD, pid=0xBEEF) == []
+
+
+def test_group_by_device_uses_serial(fake_comports: None) -> None:
+    """Both interfaces of one amplifier group under one serial number."""
+    groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x0403, pid=0x6010))
+    assert list(groups.keys()) == ["AAA", "BBB"]
+    assert [p.device for p in groups["AAA"]] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+
+
+def test_find_devices_returns_interface_zero_per_device(fake_comports: None) -> None:
+    """find_devices yields one interface-0 port per physical device."""
+    found = usb.find_devices(vid=0x0403, pid=0x6010, description_contains="GSV")
+    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB4"]
+
+
+def test_group_by_device_falls_back_to_location(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ports without a serial number group by location prefix."""
+    a0 = FakePort("/dev/ttyUSB0", 0x0403, 0x6010, None, "1-1:1.0", "GSV-3USB")
+    a1 = FakePort("/dev/ttyUSB1", 0x0403, 0x6010, None, "1-1:1.1", "GSV-3USB")
+    monkeypatch.setattr(usb.serial.tools.list_ports, "comports", lambda: [a0, a1])
+    groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x0403))
+    assert list(groups.keys()) == ["1-1"]
+    assert len(groups["1-1"]) == 2

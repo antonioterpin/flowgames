@@ -1,0 +1,523 @@
+"""Dataclasses used in FlowGames environment.
+
+This module contains dataclasses that hold:
+- action definitions
+- observation definitions
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import jax
+import numpy as np
+from jax import Array as JaxArray
+from jax import tree_util
+
+from flowgames.types import ActionValue, ObservationValue
+
+# We use a sentinel (https://en.wikipedia.org/wiki/Sentinel_value) to mark
+# "error_message was not provided"
+# so that update() can distinguish from "error_message=None".
+# Unlike None, this explicitly means "do not change the existing value".
+# object() is unique (https://www.w3schools.com/python/ref_func_object.asp)
+UNSPECIFIED = object()
+
+
+def _leaf_to_numpy(x: Any) -> Any:
+    """Convert JAX device arrays to host NumPy arrays; pass others through.
+
+    Args:
+        x: Input value.
+
+    Returns:
+        Converted value.
+    """
+    if isinstance(x, jax.Array):
+        return jax.device_get(x)  # returns a NumPy array on host
+    return x
+
+
+def _leaf_to_jax(x: Any) -> Any:
+    """Convert NumPy arrays to JAX arrays via device_put; pass others through.
+
+    Args:
+        x: Input value.
+
+    Returns:
+        Converted value.
+    """
+    if isinstance(x, np.ndarray):
+        return jax.device_put(x)  # returns a JAX array on device
+    return x
+
+
+@tree_util.register_pytree_node_class
+@dataclass(frozen=True)
+class FlowGamesAction:
+    """Action container for a FlowGames agent.
+
+    Attributes:
+        agent_id: Identifier for the agent performing the action.
+        actions: A dictionary mapping actuator names to their corresponding
+        action values.
+
+    Note: Not all fields need to be populated at once.
+    """
+
+    # --- Agent ID ---
+    agent_id: str
+
+    # --- Actions ---
+    actions: dict[str, ActionValue] = field(default_factory=dict)
+
+    def __post_init__(self):
+        """Validate the types of the fields."""
+        if not isinstance(self.agent_id, str):
+            raise ValueError("agent_id must be a string")
+
+        if not isinstance(self.actions, dict):
+            raise ValueError("actions must be a dict")
+
+        for k in self.actions.keys():
+            if not isinstance(k, str):
+                raise ValueError("action keys must be strings")
+
+    def tree_flatten(self) -> tuple[tuple[Any, ...], Any]:
+        """Flatten the FlowGamesAction for JAX tree utilities."""
+        children = (self.actions,)
+        aux_data = self.agent_id
+        return children, aux_data
+
+    @classmethod
+    def tree_unflatten(
+        cls, aux_data: Any, children: tuple[Any, ...]
+    ) -> FlowGamesAction:
+        """Unflatten the FlowGamesAction from JAX tree utilities."""
+        (actions,) = children
+        agent_id = aux_data
+        return cls(agent_id=agent_id, actions=actions)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the FlowGamesAction to a dictionary.
+
+        Returns:
+            A dictionary representation of the FlowGamesAction.
+        """
+        return {
+            "agent_id": self.agent_id,
+            "actions": self.actions,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FlowGamesAction:
+        """Create a FlowGamesAction from a dictionary.
+
+        Args:
+            data: A dictionary representation of a FlowGamesAction.
+
+        Returns:
+            A FlowGamesAction instance.
+        """
+        return cls(
+            agent_id=data["agent_id"],
+            actions=data["actions"],
+        )
+
+    def update(
+        self,
+        *,
+        agent_id: str | None = None,
+        actions: dict[str, ActionValue] | None = None,
+    ) -> FlowGamesAction:
+        """Change the action fields in the current action.
+
+        Args:
+            agent_id: New agent ID (if any).
+            actions: New action commands (if any).
+
+        Returns:
+            A new FlowGamesAction with the new fields added.
+        """
+        return FlowGamesAction(
+            agent_id=agent_id if agent_id is not None else self.agent_id,
+            actions=actions if actions is not None else self.actions,
+        )
+
+    def as_numpy(self) -> FlowGamesAction:
+        """Convert all jax arrays in actions to numpy arrays."""
+        return self.update(actions=tree_util.tree_map(_leaf_to_numpy, self.actions))
+
+    def as_jax(self) -> FlowGamesAction:
+        """Convert all numpy arrays in actions to jax arrays."""
+        return self.update(actions=tree_util.tree_map(_leaf_to_jax, self.actions))
+
+
+@tree_util.register_pytree_node_class
+@dataclass(frozen=True)
+class FlowGamesFeedback:
+    """Feedback container from a FlowGames environment.
+
+    Attributes:
+        observation: A dictionary mapping observation topic names to their
+        values.
+        reward: The scalar reward for the agent at this step.
+        ready: Whether the observation is ready (True) or blocked (False).
+        episode_done: Whether the current episode has completed.
+        run_done: Whether the entire training run has completed.
+
+    Note: Not all fields need to be populated at once.
+    """
+
+    # --- Readiness flag ---
+    ready: bool
+
+    # --- Observation payload ---
+    observation: dict[str, ObservationValue] | None
+
+    # --- Reward ---
+    reward: float | None
+
+    # --- Episode and run completion flags ---
+    episode_done: bool = False
+    run_done: bool = False
+
+    def __post_init__(self):
+        """Validate the types of the fields."""
+        if not isinstance(
+            self.ready,
+            (bool, np.bool_, JaxArray),
+        ):
+            raise ValueError("ready must be bool-like or a JAX scalar")
+
+        if not isinstance(
+            self.episode_done,
+            (bool, np.bool_, JaxArray),
+        ):
+            raise ValueError("episode_done must be bool-like or a JAX scalar")
+
+        if not isinstance(
+            self.run_done,
+            (bool, np.bool_, JaxArray),
+        ):
+            raise ValueError("run_done must be bool-like or a JAX scalar")
+
+        if self.observation is not None:
+            if not isinstance(self.observation, dict):
+                raise ValueError("observation must be a dict or None")
+            for k, v in self.observation.items():
+                if not isinstance(k, str):
+                    raise ValueError("observation keys must be strings")
+                if not isinstance(
+                    v,
+                    (float, int, bool, np.generic, np.ndarray, jax.Array, type(None)),
+                ):
+                    raise ValueError(
+                        "observation values must be bool/scalar-like, array-like, or None"
+                    )
+
+        if self.reward is not None and not isinstance(
+            self.reward,
+            (float, int, np.floating, JaxArray),
+        ):
+            raise ValueError("reward must be float-like or a JAX scalar")
+
+    def tree_flatten(self) -> tuple[tuple[Any, ...], Any]:
+        """Flatten the FlowGamesFeedback for JAX tree utilities."""
+        children = (
+            self.observation,
+            self.reward,
+            self.ready,
+            self.episode_done,
+            self.run_done,
+        )
+        aux_data = None
+        return children, aux_data
+
+    @classmethod
+    def tree_unflatten(
+        cls, aux_data: Any, children: tuple[Any, ...]
+    ) -> FlowGamesFeedback:
+        """Unflatten the FlowGamesFeedback from JAX tree utilities."""
+        (observation, reward, ready, episode_done, run_done) = children
+        return cls(
+            observation=observation,
+            reward=reward,
+            ready=ready,
+            episode_done=episode_done,
+            run_done=run_done,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the FlowGamesFeedback to a dictionary.
+
+        Returns:
+            A dictionary representation of the FlowGamesFeedback.
+        """
+        return {
+            "observation": self.observation,
+            "reward": self.reward,
+            "ready": self.ready,
+            "episode_done": self.episode_done,
+            "run_done": self.run_done,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FlowGamesFeedback:
+        """Create a FlowGamesFeedback from a dictionary.
+
+        Args:
+            data: A dictionary representation of a FlowGamesFeedback.
+            It must contain a "ready" key with a bool-like value, and optional
+            "observation", "reward", "episode_done", and "run_done" keys.
+
+        Returns:
+            A FlowGamesFeedback instance.
+        """
+        return cls(
+            observation=data["observation"],
+            reward=(
+                float(np.asarray(data["reward"]).item())
+                if data["reward"] is not None
+                else None
+            ),
+            ready=bool(np.asarray(data["ready"]).item()),
+            episode_done=bool(np.asarray(data.get("episode_done", False)).item()),
+            run_done=bool(np.asarray(data.get("run_done", False)).item()),
+        )
+
+    def update(
+        self,
+        *,
+        observation: dict[str, ObservationValue] | None = None,
+        reward: float | None = None,
+        ready: bool | None = None,
+        episode_done: bool | None = None,
+        run_done: bool | None = None,
+    ) -> FlowGamesFeedback:
+        """Change the observation fields in the current observation.
+
+        Args:
+            observation: New observation payload (if any).
+            reward: New reward value (if any).
+            ready: New readiness flag (if any).
+            episode_done: New episode_done flag (if any).
+            run_done: New run_done flag (if any).
+
+        Returns:
+            A new FlowGamesFeedback with the new fields added.
+        """
+        return FlowGamesFeedback(
+            observation=observation if observation is not None else self.observation,
+            reward=reward if reward is not None else self.reward,
+            ready=ready if ready is not None else self.ready,
+            episode_done=(
+                episode_done if episode_done is not None else self.episode_done
+            ),
+            run_done=run_done if run_done is not None else self.run_done,
+        )
+
+    def as_numpy(self) -> FlowGamesFeedback:
+        """Convert all jax arrays in observation to numpy arrays."""
+        if self.observation is None:
+            return self
+        return self.update(
+            observation=tree_util.tree_map(_leaf_to_numpy, self.observation)
+        )
+
+    def as_jax(self) -> FlowGamesFeedback:
+        """Convert all numpy arrays in observation to jax arrays."""
+        if self.observation is None:
+            return self
+        return self.update(
+            observation=tree_util.tree_map(_leaf_to_jax, self.observation)
+        )
+
+
+@dataclass(frozen=True)
+class FlowGamesCmd:
+    """Command container for communicating with FlowGames components.
+
+    Encapsulates a command string and an optional data dictionary carrying
+    additional context needed by the command handler.
+
+    Attributes:
+        command: The command name (e.g., "stop", "reset_state", "new_episode").
+        data: A dictionary with additional information for the command.
+            Keys must be strings.  Defaults to an empty dict.
+    """
+
+    # --- Command name ---
+    command: str
+
+    # --- Additional command data ---
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Validate the types of the fields."""
+        if not isinstance(self.command, str):
+            raise ValueError("command must be a string")
+        if not self.command:
+            raise ValueError("command must be a non-empty string")
+        if not isinstance(self.data, dict):
+            raise ValueError("data must be a dict")
+        for k in self.data.keys():
+            if not isinstance(k, str):
+                raise ValueError("data keys must be strings")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the FlowGamesCmd to a dictionary.
+
+        Returns:
+            A dictionary representation of the FlowGamesCmd.
+        """
+        return {
+            "command": self.command,
+            "data": self.data,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FlowGamesCmd:
+        """Create a FlowGamesCmd from a dictionary.
+
+        Args:
+            data: A dictionary representation of a FlowGamesCmd.
+            It must contain a "command" key with a string value, and an optional
+            "data" key with a dict value.
+
+        Returns:
+            A FlowGamesCmd instance.
+        """
+        return cls(
+            command=data["command"],
+            data=data.get("data", {}),
+        )
+
+    def update(
+        self,
+        *,
+        command: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> FlowGamesCmd:
+        """Create a new FlowGamesCmd with updated fields.
+
+        Args:
+            command: New command name (if any).
+            data: New data dictionary (if any).
+
+        Returns:
+            A new FlowGamesCmd with the updated fields.
+        """
+        return FlowGamesCmd(
+            command=command if command is not None else self.command,
+            data=(data.copy() if data is not None else self.data.copy()),
+        )
+
+
+@dataclass(frozen=True)
+class FlowGamesInfo:
+    """Info container from a FlowGames environment.
+
+    Attributes:
+        node_id: Identifier for the component that generated this info.
+        state: The current state of the component (e.g., "ready", "terminated",
+        "error").
+        error_message: An optional error message if the state is "error" or
+        "fatal". Must be None otherwise.
+    """
+
+    # --- Component ID ---
+    node_id: str
+
+    # --- Component state ---
+    # Literal used instead of Enum because this field is serialized
+    # and strings are a simpler data type.
+    state: Literal["ready", "terminated", "error", "fatal", "processing"]
+
+    # --- Error message (only if state is "error") ---
+    error_message: str | None = None
+
+    def __post_init__(self):
+        """Validate the types and consistency of the fields."""
+        if not isinstance(self.error_message, (str, type(None))):
+            raise ValueError("error_message must be a string or None")
+        if self.state == "error" and self.error_message is None:
+            raise ValueError("error_message must be set when state='error'")
+        if self.state not in ["error", "fatal"] and self.error_message is not None:
+            raise ValueError(
+                "error_message must be None unless state is 'error' or 'fatal'"
+            )
+        if not isinstance(self.state, str) or self.state not in {
+            "ready",
+            "terminated",
+            "error",
+            "fatal",
+            "processing",
+        }:
+            raise ValueError(
+                "state must be one of 'ready', 'terminated', 'error', 'fatal', or 'processing'"
+            )
+        if not isinstance(self.node_id, str):
+            raise ValueError("node_id must be a string")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the FlowGamesInfo to a dictionary.
+
+        Returns:
+            A dictionary representation of the FlowGamesInfo.
+        """
+        return {
+            "node_id": self.node_id,
+            "state": self.state,
+            "error_message": self.error_message,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FlowGamesInfo:
+        """Create a FlowGamesInfo from a dictionary.
+
+        Args:
+            data: A dictionary representation of a FlowGamesInfo.
+            It must contain a "node_id" key with a string value, a "state" key
+            with a value in {"ready", "terminated", "error", "fatal",
+            "processing"}, and an optional "error_message" key with a string or
+            None value.
+
+        Returns:
+            A FlowGamesInfo instance.
+        """
+        return cls(
+            node_id=data["node_id"],
+            state=data["state"],
+            error_message=data.get("error_message"),
+        )
+
+    def update(
+        self,
+        *,
+        node_id: str | None = None,
+        state: (
+            Literal["ready", "terminated", "error", "fatal", "processing"] | None
+        ) = None,
+        error_message: str | None | Any = UNSPECIFIED,
+    ) -> FlowGamesInfo:
+        """Change the fields in the current info.
+
+        Args:
+            node_id: New component ID (if any).
+            state: New component state (if any).
+            error_message: New error message (if any).
+
+        Returns:
+            A new FlowGamesInfo with the new fields added.
+        """
+        return FlowGamesInfo(
+            node_id=node_id if node_id is not None else self.node_id,
+            state=state if state is not None else self.state,
+            error_message=(
+                error_message
+                if error_message is not UNSPECIFIED
+                else self.error_message
+            ),
+        )
