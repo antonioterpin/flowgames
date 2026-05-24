@@ -36,7 +36,9 @@ class ActuatorSimMaxon(ActuatorSim):
             f"Initialized simulated Maxon actuator on node {config.node_id}."
         )
 
-    def _apply_command(self, command: ActuationCommand, wait: bool = False) -> dict:
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
         """Apply the command to the actuators.
 
         Args:
@@ -53,7 +55,9 @@ class ActuatorSimMaxon(ActuatorSim):
             episodic_logger is not None
         ), "episodic_logger is None in ActuatorSimMaxon _apply_command"
         self._feedback[0] = next(iter(command.values()))
-        episodic_logger.debug(f"Set simulated Maxon actuator to: {self._feedback}")
+        episodic_logger.debug(
+            f"Set simulated Maxon actuator to: {self._feedback}"
+        )
 
         # Return publish data
         publish_data = {

@@ -10,7 +10,9 @@ class ActuatorConfigMaxon(ActuatorConfig):
     """Configuration for the Maxon motor."""
 
     port: str = "/dev/ttyUSB0"
-    epos_library_path: str = "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
+    epos_library_path: str = (
+        "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
+    )
     protocol_stack_name: str = "MAXON SERIAL V2"
     device_name: str = "EPOS2"
     max_actuation_current: float = 50.0  # Unnormalized max command in mA

@@ -131,7 +131,9 @@ def log_feedback_statistics(
     logger.info("\n\n")
     logger.info("=== Logging feedback values to WandB ===")
     for idx, feedback in enumerate(feedback_values):
-        value = feedback if actuation_mode != "position" else feedback * 2 * np.pi
+        value = (
+            feedback if actuation_mode != "position" else feedback * 2 * np.pi
+        )
         logger.scalar(name=f"feedback_value_{units}", value=value, step=idx)
 
 
@@ -167,7 +169,9 @@ def command_worker(
         try:
             actuator.apply({actuator.NodeID: value})
         except SerialException as exc:
-            logger.warning(f"Failed to send command in background thread: {exc}")
+            logger.warning(
+                f"Failed to send command in background thread: {exc}"
+            )
 
 
 def configure_actuator_limits(
@@ -201,7 +205,9 @@ def build_actuator(args: argparse.Namespace) -> tuple[ActuatorMaxon, str]:
         config["port"] = ports[0]
         logger.info(f"Detected Maxon device on port: {config['port']}")
 
-    units = configure_actuator_limits(config, args.actuation_mode, args.max_value)
+    units = configure_actuator_limits(
+        config, args.actuation_mode, args.max_value
+    )
 
     try:
         actuator = get_actuator(get_actuator_config_from_dict(config))
@@ -236,7 +242,9 @@ def setup_wandb(args: argparse.Namespace) -> None:
     )
 
 
-def run_command_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> None:
+def run_command_delay(
+    args: argparse.Namespace, actuator: ActuatorMaxon
+) -> None:
     """Measure and log the latency of actuator.apply() calls."""
     validate_ranges(COMMAND_DELAY_RANGES)
 
@@ -254,7 +262,9 @@ def run_command_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> None
     try:
         for idx in range(args.total_measurements):
             value = command_value(
-                args.command_profile, args.command_freq, time.time() - start_time
+                args.command_profile,
+                args.command_freq,
+                time.time() - start_time,
             )
             try:
                 t0 = time.time()
@@ -267,14 +277,20 @@ def run_command_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> None
             delays.append(delay)
 
             if args.verbose:
-                logger.info(f"Command value: {value:.6f}, Delay: {delay * 1000:.6f} ms")
+                logger.info(
+                    f"Command value: {value:.6f}, Delay: {delay * 1000:.6f} ms"
+                )
 
             if args.delay > 0:
                 time.sleep(args.delay)
 
-        logger.info(f"Reached {args.total_measurements} measurements, stopping.")
+        logger.info(
+            f"Reached {args.total_measurements} measurements, stopping."
+        )
     except KeyboardInterrupt:
-        logger.info("Stopping Maxon command delay measurement (KeyboardInterrupt).")
+        logger.info(
+            "Stopping Maxon command delay measurement (KeyboardInterrupt)."
+        )
     finally:
         try:
             actuator.apply({actuator.NodeID: 0.0})
@@ -290,7 +306,9 @@ def run_command_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> None
         )
 
 
-def run_feedback_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> None:
+def run_feedback_delay(
+    args: argparse.Namespace, actuator: ActuatorMaxon
+) -> None:
     """Measure and log the latency of actuator.get_feedback() calls."""
     validate_ranges(FEEDBACK_DELAY_RANGES)
 
@@ -334,11 +352,17 @@ def run_feedback_delay(args: argparse.Namespace, actuator: ActuatorMaxon) -> Non
                 feedback_values.append(feedback[0])
 
             if args.verbose:
-                logger.info(f"Feedback: {feedback}, Delay: {delay * 1000:.6f} ms")
+                logger.info(
+                    f"Feedback: {feedback}, Delay: {delay * 1000:.6f} ms"
+                )
 
-        logger.info(f"Reached {args.total_measurements} measurements, stopping.")
+        logger.info(
+            f"Reached {args.total_measurements} measurements, stopping."
+        )
     except KeyboardInterrupt:
-        logger.info("Stopping Maxon feedback delay measurement (KeyboardInterrupt).")
+        logger.info(
+            "Stopping Maxon feedback delay measurement (KeyboardInterrupt)."
+        )
     finally:
         try:
             actuator.apply({actuator.NodeID: 0.0})
@@ -420,7 +444,9 @@ def run_measurement(
             if args.delay > 0:
                 time.sleep(args.delay)
 
-        logger.info(f"Reached {args.total_measurements} measurements, stopping.")
+        logger.info(
+            f"Reached {args.total_measurements} measurements, stopping."
+        )
     except KeyboardInterrupt:
         logger.info("Stopping Maxon measurement (KeyboardInterrupt).")
     finally:
@@ -532,7 +558,9 @@ def parse_args() -> argparse.Namespace:
         and args.command_profile == "sinusoid"
         and args.command_freq == 0
     ):
-        raise ValueError("Use--command-profile constant instead of sinusoid with 0 Hz")
+        raise ValueError(
+            "Use--command-profile constant instead of sinusoid with 0 Hz"
+        )
     if args.mode == "command_delay" and args.command_profile == "none":
         args.command_profile = "sinusoid"
     if args.mode == "feedback_delay" and args.command_profile != "none":

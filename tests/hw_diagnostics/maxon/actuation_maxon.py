@@ -151,19 +151,15 @@ if __name__ == "__main__":
     except ValueError as e:
         logger.error(f"Invalid actuation value: {e}")
     except KeyError as e:
-        logger.error(
-            f"""Invalid key: {e}.
+        logger.error(f"""Invalid key: {e}.
 
 This is most likely because the actuator installed does not
-match the configuration file."""
-        )
+match the configuration file.""")
     except SerialException:
-        logger.error(
-            """Failed to establish serial connection.
+        logger.error("""Failed to establish serial connection.
 
 This is most likely because the actuator is not properly connected
 or the port in the configuration file is incorrect.
-"""
-        )
+""")
     finally:
         gg.finish()

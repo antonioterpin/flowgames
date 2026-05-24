@@ -54,7 +54,9 @@ class ActuatorMaxon(Actuator):
                 f"Unsupported actuation mode '{self.mode}' for Maxon actuator. "
                 f"Supported modes are 'speed', 'position', and 'current'."
             )
-        if not (0 <= config.position_min <= 1 and 0 <= config.position_max <= 1):
+        if not (
+            0 <= config.position_min <= 1 and 0 <= config.position_max <= 1
+        ):
             raise ValueError(
                 "position_min and position_max must be in the range [0, 1] for Maxon motor."
             )
@@ -89,7 +91,9 @@ class ActuatorMaxon(Actuator):
 
         # Load EPOS2 library
         self.epos_library_path = config.epos_library_path
-        general_logger.info(f"Loading EPOS2 library from {self.epos_library_path}")
+        general_logger.info(
+            f"Loading EPOS2 library from {self.epos_library_path}"
+        )
         if not os.path.exists(self.epos_library_path):
             raise FileNotFoundError(
                 f"EPOS2 library not found at {self.epos_library_path}."
@@ -422,10 +426,14 @@ class ActuatorMaxon(Actuator):
                         f"{self.mode} state within "
                         f"{self.wait_timeout_s:.2f}s (wait=True)."
                     )
-                time.sleep(POLLING_TIME_S)  # sleep briefly before checking again
+                time.sleep(
+                    POLLING_TIME_S
+                )  # sleep briefly before checking again
         return {}
 
-    def _apply_velocity(self, command_norm: float, normalized: bool = True) -> None:
+    def _apply_velocity(
+        self, command_norm: float, normalized: bool = True
+    ) -> None:
         """Applies the actuation command to the motor.
 
         Args:
@@ -650,7 +658,9 @@ class ActuatorMaxon(Actuator):
 
         lock = getattr(self, "_synchronization_lock", None)
         acquired = (
-            lock.acquire(timeout=self.wait_timeout_s) if lock is not None else False
+            lock.acquire(timeout=self.wait_timeout_s)
+            if lock is not None
+            else False
         )
         try:
             # Raw, best-effort EPOS calls: each is guarded so that a failure
@@ -658,7 +668,10 @@ class ActuatorMaxon(Actuator):
             # subsequent, more important, safety steps from running.
             for call in (
                 lambda: self.epos.VCS_SetVelocityMust(
-                    self.keyhandle, self.NodeID, c_int(0), byref(self.error_code)
+                    self.keyhandle,
+                    self.NodeID,
+                    c_int(0),
+                    byref(self.error_code),
                 ),
                 lambda: self.epos.VCS_SetDisableState(
                     self.keyhandle, self.NodeID, byref(self.error_code)
