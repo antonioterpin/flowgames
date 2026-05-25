@@ -60,7 +60,7 @@ actuators:
       - {id: 2, label: "propeller C"}
 
 camera:
-  enabled: false
+  enabled: true
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
