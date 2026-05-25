@@ -147,11 +147,15 @@ class FlowGamesAction:
 
     def as_numpy(self) -> FlowGamesAction:
         """Convert all jax arrays in actions to numpy arrays."""
-        return self.update(actions=tree_util.tree_map(_leaf_to_numpy, self.actions))
+        return self.update(
+            actions=tree_util.tree_map(_leaf_to_numpy, self.actions)
+        )
 
     def as_jax(self) -> FlowGamesAction:
         """Convert all numpy arrays in actions to jax arrays."""
-        return self.update(actions=tree_util.tree_map(_leaf_to_jax, self.actions))
+        return self.update(
+            actions=tree_util.tree_map(_leaf_to_jax, self.actions)
+        )
 
 
 @tree_util.register_pytree_node_class
@@ -211,10 +215,19 @@ class FlowGamesFeedback:
                     raise ValueError("observation keys must be strings")
                 if not isinstance(
                     v,
-                    (float, int, bool, np.generic, np.ndarray, jax.Array, type(None)),
+                    (
+                        float,
+                        int,
+                        bool,
+                        np.generic,
+                        np.ndarray,
+                        jax.Array,
+                        type(None),
+                    ),
                 ):
                     raise ValueError(
-                        "observation values must be bool/scalar-like, array-like, or None"
+                        "observation values must be bool/scalar-like, "
+                        "array-like, or None"
                     )
 
         if self.reward is not None and not isinstance(
@@ -240,7 +253,7 @@ class FlowGamesFeedback:
         cls, aux_data: Any, children: tuple[Any, ...]
     ) -> FlowGamesFeedback:
         """Unflatten the FlowGamesFeedback from JAX tree utilities."""
-        (observation, reward, ready, episode_done, run_done) = children
+        observation, reward, ready, episode_done, run_done = children
         return cls(
             observation=observation,
             reward=reward,
@@ -283,7 +296,9 @@ class FlowGamesFeedback:
                 else None
             ),
             ready=bool(np.asarray(data["ready"]).item()),
-            episode_done=bool(np.asarray(data.get("episode_done", False)).item()),
+            episode_done=bool(
+                np.asarray(data.get("episode_done", False)).item()
+            ),
             run_done=bool(np.asarray(data.get("run_done", False)).item()),
         )
 
@@ -309,7 +324,9 @@ class FlowGamesFeedback:
             A new FlowGamesFeedback with the new fields added.
         """
         return FlowGamesFeedback(
-            observation=observation if observation is not None else self.observation,
+            observation=(
+                observation if observation is not None else self.observation
+            ),
             reward=reward if reward is not None else self.reward,
             ready=ready if ready is not None else self.ready,
             episode_done=(
@@ -444,7 +461,10 @@ class FlowGamesInfo:
             raise ValueError("error_message must be a string or None")
         if self.state == "error" and self.error_message is None:
             raise ValueError("error_message must be set when state='error'")
-        if self.state not in ["error", "fatal"] and self.error_message is not None:
+        if (
+            self.state not in ["error", "fatal"]
+            and self.error_message is not None
+        ):
             raise ValueError(
                 "error_message must be None unless state is 'error' or 'fatal'"
             )
@@ -456,7 +476,8 @@ class FlowGamesInfo:
             "processing",
         }:
             raise ValueError(
-                "state must be one of 'ready', 'terminated', 'error', 'fatal', or 'processing'"
+                "state must be one of 'ready', 'terminated', 'error', "
+                "'fatal', or 'processing'"
             )
         if not isinstance(self.node_id, str):
             raise ValueError("node_id must be a string")
@@ -498,7 +519,8 @@ class FlowGamesInfo:
         *,
         node_id: str | None = None,
         state: (
-            Literal["ready", "terminated", "error", "fatal", "processing"] | None
+            Literal["ready", "terminated", "error", "fatal", "processing"]
+            | None
         ) = None,
         error_message: str | None | Any = UNSPECIFIED,
     ) -> FlowGamesInfo:

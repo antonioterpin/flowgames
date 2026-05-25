@@ -1,0 +1,2634 @@
+"""FlowGames environment entry point.
+
+Handles all the HW/SIM environment interactions, and provides
+a unified interface to the FlowGames.
+"""
+
+import _thread
+import concurrent.futures
+import functools
+import os
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, Literal, NamedTuple
+
+import goggles as gg
+import numpy as np
+import portal
+from tinyros import (
+    TinyNetworkConfig,
+    TinyNode,
+    TinyNodeDescription,
+    TinySubscription,
+)
+
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.finite_state_machine import (
+    FlowGamesFSM,
+    FSMOutcomeType,
+)
+from flowgames.environment.state import (
+    ComponentStatus,
+    FlowGamesEnvironmentState,
+)
+from flowgames.environment.types import (
+    FlowGamesAction,
+    FlowGamesCmd,
+    FlowGamesFeedback,
+    FlowGamesInfo,
+)
+from flowgames.environment.utils import (
+    compile_environment_filters,
+    config_validation,
+    convert_reset_spec_dicts_to_cmd,
+    prepare_video,
+)
+from flowgames.logging import LoggingState
+from flowgames.settings import DEBUG, RUN_ON_HARDWARE
+from flowgames.types import ObservationValue
+from flowgames.utils import POLLING_TIME_S, sleep_with_progress
+
+
+class Loggers(NamedTuple):
+    """Goggles loggers for an environment or agent."""
+
+    general: gg.GogglesLogger
+    episode: gg.GogglesLogger
+
+
+# general dictionary to store loggers for each environment and agent by their
+# IDs.
+# It's ok to have a general mutable variable here because multiple environments
+# are meant to run in separate processes,
+# so there is no shared memory concurrency to worry about.
+loggers: dict[str, Loggers] = {}
+
+# Time interval (in seconds) between logging messages while waiting for
+# components/data in the environment.
+# This controls how frequently status updates are printed during long-running
+# wait loops.
+LOGGING_INTERVAL_WHILE_WAITING_S = 5.0
+
+# Maximum time (in seconds) to wait for configured agents to observe done flags
+# (episode_done during transitions, run_done during shutdown).
+DONE_FLAG_DELIVERY_TIMEOUT_S = 2.0
+
+# Valid commands for the environment node
+VALID_CMDS = [
+    "sleep",  # Sleep for a specified duration
+    "data_collection",  # Data collection with custom function
+]
+
+
+class FlowGamesEnvironment(TinyNode):
+    """TinyROS node for the FlowGames environment.
+
+    See ENVIRONMENT.md for a description of the environment's design and
+    functionality.
+    """
+
+    def __init__(  # noqa: PLR0915
+        self,
+        config: dict | str,
+        agents_config: AgentsConfig,
+        network_config: TinyNetworkConfig,
+        process_configs: dict[str, dict],
+        launcher_fns: dict[str, Callable],
+        reward_fns: dict[str, Callable],
+    ) -> None:
+        """Initializes the FlowGamesEnvironment node.
+
+        Args:
+            config: Configuration dictionary or path to config file for the
+            environment node.
+            agents_config: Configuration for the agents.
+            network_config: The network configuration.
+            process_configs: Dictionary mapping node names to process
+            configuration
+                dictionaries or paths to configuration files. Each value
+                contains:
+                - type: The type of the component (e.g., "torque sensor",
+                "agent").
+                - launch_fn_name: The name of the launch function to use.
+                - config: The configuration dictionary or path to config file
+                for that process.
+            launcher_fns: Dictionary of launcher functions for processes.
+            reward_fns: Dictionary with all the possible reward functions.
+                It maps reward function names to the callable functions.
+        """
+        self._init_time = time.monotonic()
+        self._t0_general = self._init_time
+        self._t0_episode: float | None = None
+
+        # Convert config paths to dictionaries
+        if not isinstance(config, (dict, str)):
+            raise ValueError(
+                "config must be a dict or a path to a config file."
+            )
+        if not isinstance(process_configs, dict):
+            raise ValueError("process_configs must be a dict.")
+
+        config = (
+            gg.load_configuration(config) if isinstance(config, str) else config
+        )
+        process_configs = process_configs.copy()  # do not mutate input
+
+        for process_name, process_cfg in process_configs.items():
+            process_cfg = dict(process_cfg)  # noqa: PLW2901  (shallow copy)
+
+            cfg = process_cfg["config"]
+            if isinstance(cfg, str):
+                process_cfg["config"] = gg.load_configuration(cfg)
+
+            process_configs[process_name] = process_cfg
+
+        config, process_configs, launcher_fns, network_config = (
+            self._configure_simulation_if_needed(
+                config=config,
+                process_configs=process_configs,
+                launcher_fns=launcher_fns,
+                network_config=network_config,
+            )
+        )
+
+        # Validate inputs after automatic simulation wiring is applied. This
+        # lets simulation configs omit the sim channel from the base network.
+        config_validation(
+            config,
+            agents_config,
+            network_config,
+            process_configs,
+            launcher_fns,
+            reward_fns,
+        )
+
+        # Initialize instance variables from config
+        self.name: str = config["env_node_name"]
+        self.agents_config: AgentsConfig = agents_config
+        self.network_config: TinyNetworkConfig = network_config
+        self.process_configs: dict[str, dict] = process_configs
+        self.process_launcher_fns: dict[str, Callable] = launcher_fns
+        self.reward_fns: dict[str, Callable] = reward_fns
+        self.command_topics: dict[str, str] = config["command_topics"]
+        self.reset_spec: list[list[tuple[str, FlowGamesCmd]]] = (
+            convert_reset_spec_dicts_to_cmd(config["reset_spec"])
+        )
+        self.info_topic: str = config["info_topic"]
+        self.first_episode_number: int = config["first_episode_number"]
+        self.current_episode_number: int = config["first_episode_number"]
+        self.experiment: str = config["experiment"]
+        self.training_run_name: str = config["training_run_name"]
+        self.use_wandb: bool = config.get("use_wandb", True)
+        self.max_steps_per_episode: int | None = config.get(
+            "max_steps_per_episode", None
+        )
+        self.max_episodes: int | None = config.get("max_episodes", None)
+        self._log_final_score = False
+
+        # Load and compile environment filters
+        filters_config = config.get("filters_config", None)
+        if filters_config is not None and isinstance(filters_config, str):
+            filters_config = gg.load_configuration(filters_config)
+        self.topic_filters: dict[str, Callable[[Any], Any]] = (
+            compile_environment_filters(filters_config)
+        )
+
+        # Initialize loggers
+        self._init_loggers()
+        logger = loggers[self.name].general
+
+        # Initialize video logging buffers and counts
+        self._init_video_logging()
+
+        # Setup finite state machine
+        self.fsm = FlowGamesFSM(agents_config)
+
+        # Create callback functions for subscriptions
+        env_subs = self.network_config.get_subscribers_for_node(self.name)
+        # Exclude info_topic from subscriptions that need callbacks
+        subscribed_topics = {
+            t: cb for t, cb in env_subs.items() if t != self.info_topic
+        }
+        self._last_on_topic_time: dict[str, float | None] = {
+            topic: None for topic in subscribed_topics.keys()
+        }
+        self._last_on_topic_time_locks: dict[str, _thread.LockType] = {
+            topic: threading.Lock() for topic in self._last_on_topic_time.keys()
+        }
+        for topic, cb_name in subscribed_topics.items():
+            if hasattr(self, cb_name):
+                # Guard against accidental overwrite
+                # All callbacks should be unique
+                raise RuntimeError(f"Callback {cb_name} already exists")
+            cb_fn = functools.partial(self.on_topic, topic)
+            setattr(self, cb_name, cb_fn)
+            logger.info(f"Created callback '{cb_name}' for topic '{topic}'.")
+
+        # Node initialization
+        super().__init__(
+            name=self.name,
+            network_config=network_config,
+        )
+
+        logger.info(
+            f"FlowGamesEnvironment node '{self.name}' initialized on port "
+            f"{self.port}."
+        )
+
+        # Create agent server
+        self.agents_port = agents_config.env_agent_rpc_port
+        self.agent_server = portal.Server(
+            name=agents_config.env_agent_server_name + f"_{self.agents_port}",
+            port=self.agents_port,
+            logging=False,
+        )
+        self.agent_server.bind("perform_action", self.perform_action)
+        self.agent_server.bind("get_obs", self.get_obs)
+        self.agent_server.start(block=False)
+        logger.info(f"Agent server started on port {self.agents_port}.")
+
+        # Initialize environment state
+        self.state = FlowGamesEnvironmentState.initialize(agents_config)
+        self.state_lock: _thread.LockType = (
+            threading.Lock()
+        )  # Protects self.state during concurrent access
+
+        # Set allowed action topics
+        # For allowed action topics, we consider all topics that this
+        # environment node publishes to
+        # (e.g. actuators) EXCEPT command topics, which are for communicating
+        # with components.
+        # Only agent action topics should be included in allowed_action_topics.
+        published_topics = self.network_config.get_publishers_for_node(
+            self.name
+        ).keys()
+        self.allowed_action_topics = set(published_topics) - set(
+            self.command_topics.values()
+        )
+
+        # shutdown coordination (prevents close() deadlocks)
+        self._closing = (
+            threading.Event()
+        )  # do NOT accept new RPC work while shutting down
+        self._rpc_calls_active = (
+            0  # number of perform_action/get_obs currently executing
+        )
+        self._rpc_calls_lock: _thread.LockType = (
+            threading.Lock()
+        )  # protects _rpc_calls_active
+        self._rpc_calls_drained = threading.Condition(
+            self._rpc_calls_lock
+        )  # signaled when _rpc_calls_active reaches 0
+
+        # episode transition coordination (prevents RPC calls during component
+        # reset)
+        self._episode_transition = (
+            threading.Event()
+        )  # set during episode transitions
+
+        # shutdown request / completion signaling
+        self._shutdown_requested = threading.Event()
+        self._shutdown_completed = threading.Event()
+
+        # done-flag delivery tracking (ensures configured agents have observed
+        # episode_done/run_done at least once during transitions/shutdown)
+        self._episode_done_seen_agents: set[str] = set()
+        self._shutdown_done_seen_agents: set[str] = set()
+        self._done_flags_condition = threading.Condition()
+
+        # WandB handler for cleanup
+        self._wandb_handler_name: str | None = None
+
+        # new episode worker (prevents deadlock when calling new_episode from
+        # RPC handler)
+        self._new_episode_requested = threading.Event()
+        self._new_episode_thread = threading.Thread(
+            target=self._new_episode_worker,
+            name="flowgames-new-episode-worker",
+            daemon=True,
+        )
+        self._new_episode_thread.start()
+
+        # background shutdown worker
+        self._shutdown_thread = threading.Thread(
+            target=self._shutdown_worker,
+            name="flowgames-shutdown-worker",
+            daemon=True,
+        )
+        self._shutdown_thread.start()
+
+        log_dict = {"env_init_s": time.monotonic() - self._init_time}
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=log_dict,
+        )
+
+        logger.info("FlowGames environment initialization complete.")
+
+    @staticmethod
+    def _configure_simulation_if_needed(
+        *,
+        config: dict[str, Any],
+        process_configs: dict[str, dict],
+        launcher_fns: dict[str, Callable],
+        network_config: TinyNetworkConfig,
+    ) -> tuple[
+        dict[str, Any], dict[str, dict], dict[str, Callable], TinyNetworkConfig
+    ]:
+        """Inject the simulated water channel before full env validation."""
+        simulation_config = config.get("simulation", None)
+        if simulation_config is None or RUN_ON_HARDWARE:
+            return config, process_configs, launcher_fns, network_config
+        if not isinstance(simulation_config, dict):
+            raise ValueError("simulation config must be a dict.")
+
+        sim_channel_config = simulation_config.get("sim_channel_config")
+        update_state_fn = simulation_config.get("update_state_fn")
+
+        if sim_channel_config is None:
+            raise ValueError(
+                "simulation config must contain 'sim_channel_config' key"
+            )
+        if update_state_fn is None:
+            raise ValueError(
+                "simulation config must contain 'update_state_fn' key"
+            )
+
+        if isinstance(sim_channel_config, str):
+            sim_channel_config = gg.load_configuration(sim_channel_config)
+        if not isinstance(sim_channel_config, dict):
+            raise ValueError(
+                "simulation sim_channel_config must be a dict or path."
+            )
+
+        config = dict(config)
+        process_configs = process_configs.copy()
+
+        sim_channel_config = dict(sim_channel_config)
+        env_info_topic = config["info_topic"]
+        sim_info_topic = sim_channel_config.get("info_topic")
+        if sim_info_topic != env_info_topic:
+            raise ValueError(
+                "simulation sim_channel_config['info_topic'] must match the "
+                f"environment info_topic '{env_info_topic}', got "
+                f"'{sim_info_topic}'."
+            )
+
+        channel_name = sim_channel_config.get("name", "sim_water_channel")
+        cmd_topic = sim_channel_config.get("cmd_topic")
+        if not isinstance(channel_name, str) or not channel_name:
+            raise ValueError(
+                "simulation channel name must be a non-empty string."
+            )
+        if not isinstance(cmd_topic, str) or not cmd_topic:
+            raise ValueError(
+                "simulation sim_channel_config['cmd_topic'] is required."
+            )
+
+        command_topics = dict(config["command_topics"])
+        command_topics[channel_name] = cmd_topic
+        config["command_topics"] = command_topics
+
+        if channel_name not in process_configs:
+            process_configs[channel_name] = {
+                "type": "channel",
+                "launch_fn_name": "launch_sim_water_channel",
+                "config": sim_channel_config,
+            }
+
+        if "launch_sim_water_channel" not in launcher_fns:
+            from flowgames.sim_water_channel.channel_launcher import (  # noqa: PLC0415
+                launch_sim_water_channel,
+            )
+
+            launcher_fns = launcher_fns.copy()
+            launcher_fns["launch_sim_water_channel"] = functools.partial(
+                launch_sim_water_channel,
+                update_state_fn=update_state_fn,
+            )
+
+        network_config = FlowGamesEnvironment._update_network_for_sim(
+            config, process_configs, channel_name, network_config
+        )
+        return config, process_configs, launcher_fns, network_config
+
+    @staticmethod
+    def _update_network_for_sim(
+        config: dict[str, Any],
+        process_configs: dict[str, dict],
+        channel_name: str,
+        network_config: TinyNetworkConfig,
+    ) -> TinyNetworkConfig:
+        """Build water channel network connections from component declarations.
+
+        Handles both component-declared sim_connections and automatic
+        cmd_topic/info_topic connections from the water channel config.
+
+        Each process can declare sim_connections in its config:
+        - "to_sim": topic flows from component → water channel
+        - "from_sim": topic flows from water channel → component
+
+        Each sim_connection requires:
+        - "name": Topic name
+        - "direction": "to_sim" or "from_sim"
+        - "cb_name": Callback method name
+
+        Args:
+            config: Environment config dict with env_node_name and
+                command_topics.
+            process_configs: All process configurations.
+            channel_name: Name of the water channel node.
+            network_config: TinyNetworkConfig to extend.
+
+        Returns:
+            A new TinyNetworkConfig with water channel node and
+            connections added.
+        """
+        # Create a copy of nodes and connections dicts to avoid mutating input
+        nodes = dict(network_config.nodes)
+        connections = {
+            k: dict(v) for k, v in network_config.connections.items()
+        }
+
+        # Add water channel node to network if not present
+        if channel_name not in nodes:
+            port = int(
+                os.getenv(f"FLOWGAMES_{channel_name.upper()}_PORT", "6050")
+            )
+            nodes[channel_name] = TinyNodeDescription(
+                port=port, host="localhost"
+            )
+
+        env_name = config["env_node_name"]
+        sim_channel_config = process_configs.get(channel_name, {}).get(
+            "config", {}
+        )
+        cmd_topic = sim_channel_config.get("cmd_topic")
+        info_topic = sim_channel_config.get("info_topic")
+
+        # Add cmd_topic connection: environment → water channel with on_cmd
+        if cmd_topic is not None:
+            if env_name not in connections:
+                connections[env_name] = {}
+            connections[env_name][cmd_topic] = [
+                TinySubscription(actor=channel_name, cb_name="on_cmd")
+            ]
+
+        # Add info_topic connection: water channel → environment
+        # (for status publishing: ready, terminated, fatal)
+        if info_topic is not None:
+            if channel_name not in connections:
+                connections[channel_name] = {}
+            connections[channel_name][info_topic] = [
+                TinySubscription(actor=env_name, cb_name="on_info")
+            ]
+
+        # Traverse all process configs looking for sim_connections
+        for proc_name, proc_cfg in process_configs.items():
+            if proc_name == channel_name:
+                # Skip the water channel itself
+                continue
+
+            sim_conns = proc_cfg.get("config", {}).get("sim_connections", [])
+            for conn in sim_conns:
+                topic_name = conn["name"]
+                direction = conn["direction"]
+                cb_name = conn["cb_name"]
+
+                if direction == "to_sim":
+                    # Component publishes → water channel subscribes
+                    # Connection: component → channel
+                    if proc_name not in connections:
+                        connections[proc_name] = {}
+                    connections[proc_name][topic_name] = [
+                        TinySubscription(actor=channel_name, cb_name=cb_name)
+                    ]
+
+                elif direction == "from_sim":
+                    # Water channel publishes → component subscribes
+                    # Connection: channel → component
+                    if channel_name not in connections:
+                        connections[channel_name] = {}
+                    connections[channel_name][topic_name] = [
+                        TinySubscription(actor=proc_name, cb_name=cb_name)
+                    ]
+
+        # Return a new TinyNetworkConfig with updated nodes and connections
+        return TinyNetworkConfig(nodes=nodes, connections=connections)
+
+    def setup(self) -> None:  # noqa: PLR0915
+        """Sets up the environment with the given state."""
+        logger = loggers[self.name].general
+
+        self._log_lifecycle_banner(
+            f"EPISODE {self.current_episode_number} PREP",
+            border_char="-",
+        )
+        logger.info("Setting up the FlowGames environment.")
+        start_time_setup = time.monotonic()
+
+        # Prevent RPC calls during setup and wait for active RPC calls to
+        # drain.
+        # During setup, agents may not be started yet, so skip done-flag
+        # delivery
+        # verification here to avoid first-episode timeout.
+        self._prepare_episode_transition(wait_for_done_delivery=False)
+
+        # Start component processes
+        logger.info("Starting component processes.")
+        start_time_components = time.monotonic()
+        for process_name, process_cfg in self.process_configs.items():
+            if process_cfg["type"] == "agent":
+                # Agent processes are started after receiving the "ready" info
+                # from all components.
+                continue
+            process = self._create_process(process_name)
+            with self.state_lock:
+                # Only track status for processes with command topics
+                # (orchestrated components)
+                track_status = process_name in self.command_topics
+                self.state = self.state.add_process(
+                    process_name,
+                    process,
+                    process_type=process_cfg["type"],
+                    track_status=track_status,
+                )
+                # Only set starting status if tracking (i.e., has command
+                # topic)
+                if track_status:
+                    self.state = self.state.set_component_status(
+                        process_name, ComponentStatus(state="starting")
+                    )
+            process.start()
+
+            logger.info(
+                f"Started process '{process_name}' "
+                f"(type='{process_cfg['type']}', pid={process.pid})."
+            )
+        components_startup_time = time.monotonic() - start_time_components
+        logger.info("Component processes startup initiated.")
+
+        # Wait for all processes to report ready via info messages before
+        # proceeding with setup
+        # If one or more crash, raise a RuntimeError with the crash details if
+        # available.
+        logger.info("Waiting for all components to report ready.")
+        start_time_ready = time.monotonic()
+        last_log_time = start_time_ready
+        while any(
+            status.state not in ("ready", "terminated")
+            for name, status in self.state.component_status.items()
+            if name in self.state.processes  # process may have been killed
+        ):
+            # Check for any processes that reported a fatal in their status
+            for name, status in self.state.component_status.items():
+                if status.state == "fatal":
+                    raise RuntimeError(
+                        f"Process '{name}' encountered a fatal error at "
+                        f"startup: {status.error_message}"
+                    )
+
+            # Check that no processes crashed during startup
+            crashed = self.state.crashed_processes()
+            if crashed:
+                # Allow processes to terminate during normal startup
+                # (e.g., the sim water channel).
+                crashed_lines = [
+                    f"{name} (pid={self.state.processes[name].pid}): {reason}"
+                    for name, reason in crashed.items()
+                    if name not in self.state.component_status
+                    or self.state.component_status[name].state != "terminated"
+                ]
+                # Only raise for crashed processes that aren't terminated.
+                if crashed_lines:
+                    raise RuntimeError(
+                        "One or more processes crashed during startup without "
+                        "sending details:\n" + "\n".join(crashed_lines)
+                    )
+
+            now = time.monotonic()
+            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                not_ready = {
+                    name: status.state
+                    for name, status in self.state.component_status.items()
+                    if name in self.state.processes
+                    and status.state not in ("ready", "terminated")
+                }
+                if not_ready:
+                    logger.info(
+                        "Waiting for processes to become ready: "
+                        + ", ".join(
+                            f"{name}={state}"
+                            for name, state in not_ready.items()
+                        )
+                    )
+                last_log_time = now
+            time.sleep(POLLING_TIME_S)  # avoid busy waiting
+
+        components_ready_time = time.monotonic() - start_time_ready
+        logger.info("All components reported ready.")
+
+        # Now that all components are ready, start agent processes.
+        logger.info("All components are ready. Starting agent processes.")
+        start_time_agents = time.monotonic()
+        for process_name, process_cfg in self.process_configs.items():
+            if process_cfg["type"] != "agent":
+                # Non-agent processes are already started.
+                continue
+            process = self._create_process(process_name)
+            with self.state_lock:
+                self.state = self.state.add_process(
+                    process_name, process, process_type="agent"
+                )
+            process.start()
+
+            logger.info(
+                f"Started process '{process_name}' "
+                f"(type='{process_cfg['type']}', pid={process.pid})."
+            )
+        agents_startup_time = time.monotonic() - start_time_agents
+
+        # Reset all components to ensure they are in the right initial state
+        self.reset()
+
+        logger.info(
+            "Sending start_episode command to all components to begin episode."
+        )
+        episode_start_time = time.monotonic()
+        self._t0_episode = episode_start_time
+        start_episode_cmd = FlowGamesCmd(
+            command="start_episode",
+            data={"episode_start_time": episode_start_time},
+        )
+        start_episode_transition_start = time.monotonic()
+        self._dispatch_component_command(
+            cmd=start_episode_cmd, wait_for_ready=True
+        )
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values={
+                "start_ep_cmd_s": time.monotonic()
+                - start_episode_transition_start
+            },
+        )
+
+        # Environment setup complete
+        log_dict = {
+            "env_setup_s": time.monotonic() - start_time_setup,
+            "components_startup_s": components_startup_time,
+            "components_ready_s": components_ready_time,
+            "agents_startup_s": agents_startup_time,
+        }
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=log_dict,
+        )
+        logger.info("FlowGames environment setup complete.")
+        self._log_lifecycle_banner(
+            f"EPISODE {self.current_episode_number} START"
+        )
+
+        # Resume RPC calls after setup completes
+        # Start episodic custom_step right before enabling RPC calls.
+        self._resume_episode_transition()
+
+    def reset(self) -> None:
+        """Reset all component processes to their initial state.
+
+        This method guarantees:
+        - All components are sent the appropriate reset commands in the correct
+        order as specified by reset_spec.
+        - All components report ready before reset() returns, ensuring the
+        environment is fully reset.
+        - If any component reports a fatal error during reset, a RuntimeError
+        is
+        raised with the error details.
+        """
+        logger = loggers[self.name].general
+        logger.info("Resetting the FlowGames environment.")
+        start_time_reset = time.monotonic()
+
+        for step_idx, step in enumerate(self.reset_spec):
+            logger.info(
+                f"Reset step {step_idx}: dispatching {len(step)} command(s)."
+            )
+            nodes_dispatched_in_step: set[str] = set()
+
+            for node_name, cmd in step:
+                # If this node was already dispatched in this step,
+                # wait for it to become ready before sending another command.
+                if node_name in nodes_dispatched_in_step:
+                    logger.info(
+                        f"Node '{node_name}' already dispatched in step "
+                        f"{step_idx}; "
+                        "waiting for it to become ready before re-dispatching."
+                    )
+                    self._wait_for_component_ready(node_name)
+
+                if node_name == self.name:
+                    # Environment-local command (e.g. sleep)
+                    self._execute_local_command(cmd, step_idx)
+                else:
+                    # Component command, set status to processing and publish
+                    cmd_topic = self.command_topics[node_name]
+                    with self.state_lock:
+                        if self.state.component_status[node_name].state in (
+                            "fatal",
+                            "terminated",
+                        ):
+                            raise RuntimeError(
+                                f"Component '{node_name}' is in state "
+                                f"'{self.state.component_status[node_name].state}' "  # noqa: E501
+                                f"and cannot be reset."
+                            )
+                        self.state = self.state.set_component_status(
+                            node_name, ComponentStatus(state="processing")
+                        )
+                    logger.info(
+                        f"Publishing cmd '{cmd.command}' to '{node_name}' "
+                        f"on topic '{cmd_topic}'."
+                    )
+                    self.publish(cmd_topic, cmd.to_dict())
+                    nodes_dispatched_in_step.add(node_name)
+
+            # Wait for all components dispatched in this step to become ready
+            for node_name in nodes_dispatched_in_step:
+                self._wait_for_component_ready(node_name)
+            logger.info(f"Reset step {step_idx} complete.")
+
+        log_dict = {"env_reset_s": time.monotonic() - start_time_reset}
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=log_dict,
+        )
+        logger.info("FlowGames environment reset complete.")
+
+    def _wait_for_component_ready(self, node_name: str) -> None:
+        """Block until the component reports ``'ready'`` status.
+
+        Args:
+            node_name: Name of the component to wait for.
+
+        Raises:
+            RuntimeError: If the component enters a fatal or terminated state.
+        """
+        logger = loggers[self.name].general
+        logger.debug(
+            f"Waiting for component '{node_name}' to report ready status."
+        )
+        last_log_time = time.monotonic()
+        while True:
+            status = self.state.component_status[node_name]
+            running = self.state.processes[node_name].running
+            if status.state == "ready":
+                return
+            if status.state in ("fatal", "terminated"):
+                raise RuntimeError(
+                    f"Component '{node_name}' entered state '{status.state}' "
+                    f"while waiting for ready: {status.error_message}"
+                )
+            if not running:
+                raise RuntimeError(
+                    f"Component '{node_name}' process is not running while "
+                    f"waiting for ready."
+                )
+
+            now = time.monotonic()
+            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                logger.info(
+                    f"Waiting for component '{node_name}' to become ready "
+                    f"(current state: '{status.state}')."
+                )
+                last_log_time = now
+            time.sleep(POLLING_TIME_S)  # avoid busy waiting
+
+    def _dispatch_component_command(
+        self,
+        *,
+        cmd: FlowGamesCmd,
+        wait_for_ready: bool,
+    ) -> None:
+        """Dispatch a command to all command-topic components.
+
+        Args:
+            cmd: Command to publish to all components in
+            ``self.command_topics``.
+            wait_for_ready: If True, block until all dispatched components
+            report
+                ``ready``.
+
+        """
+        logger = loggers[self.name].general
+        dispatched: set[str] = set()
+
+        for process_name, cmd_topic in self.command_topics.items():
+            with self.state_lock:
+                self.state = self.state.set_component_status(
+                    process_name, ComponentStatus(state="processing")
+                )
+            logger.debug(
+                f"Publishing '{cmd.command}' to '{process_name}' on topic "
+                f"'{cmd_topic}'."
+            )
+            self.publish(cmd_topic, cmd.to_dict())
+            dispatched.add(process_name)
+
+        if wait_for_ready:
+            for process_name in dispatched:
+                self._wait_for_component_ready(process_name)
+
+    def _execute_local_command(self, cmd: FlowGamesCmd, step_idx: int) -> None:
+        """Execute an environment-local command during reset.
+
+        Args:
+            cmd: The command to execute.
+            step_idx: The reset step index (for error messages).
+
+        Raises:
+            ValueError: If the command is not recognized.
+        """
+        logger = loggers[self.name].general
+
+        if cmd.command not in VALID_CMDS:
+            raise ValueError(
+                f"Unknown environment command '{cmd.command}'. "
+                f"Valid commands are: {VALID_CMDS}. "
+                f"Error in reset_spec step {step_idx}."
+            )
+
+        if cmd.command == "data_collection":
+            self._execute_data_collection(cmd, step_idx)
+        elif cmd.command == "sleep":
+            duration = cmd.data.get("duration", 0)
+            logger.info(f"Environment sleeping for {duration}s.")
+            sleep_with_progress(duration, desc="Env reset sleep")
+
+    def _execute_data_collection(
+        self, cmd: FlowGamesCmd, step_idx: int
+    ) -> None:
+        """Execute data collection command during reset.
+
+        The function collects data by applying a user-provided function to
+        messages
+        on a specified topic. The function receives the environment state and
+        message,
+        modifies the extra dict in the state, and returns a tuple:
+        (updated_state, metric_dict).
+        Data collection continues until the function sets 'ready' in the extra
+        dict.
+
+        Args:
+            cmd: The command to execute. Must contain:
+                - topic: The topic to listen to for data collection.
+                - fn: A callable that takes (env_state, msg) and returns
+                  (updated_state, metric_dict).
+            step_idx: The reset step index (for error messages).
+        """
+        logger = loggers[self.name].general
+
+        topic = cmd.data["topic"]
+        collection_fn = cmd.data["fn"]
+        start_time_collection = time.monotonic()
+        last_metric_dict: dict[str, Any] = {}
+
+        logger.info(
+            f"Starting data collection on topic '{topic}' at reset step "
+            f"{step_idx}."
+        )
+
+        # Create a temporary callback to collect data
+        def _data_collection_callback(msg_data: Any) -> None:
+            """Apply the collection function to incoming data."""
+            nonlocal collection_fn
+            nonlocal last_metric_dict
+            try:
+                # Call the user function with state and message
+                # The function should return a tuple (modified_state,
+                # metric_dict).
+                # Use lock to ensure thread-safe read-modify-write
+                with self.state_lock:
+                    # Skip if we've already marked collection as ready
+                    if not self.state.extra.get("ready", False):
+                        result = collection_fn(self.state, msg_data)
+                        if (
+                            not isinstance(result, tuple)
+                            or len(result) != 2
+                            or not isinstance(
+                                result[0], FlowGamesEnvironmentState
+                            )
+                            or not isinstance(result[1], dict)
+                        ):
+                            raise TypeError(
+                                "data_collection fn must return "
+                                "(FlowGamesEnvironmentState, dict[str, Any])."
+                            )
+
+                        new_state, metric_dict = result
+                        self.state = new_state
+                        last_metric_dict = dict(metric_dict)
+            except Exception as e:
+                raise RuntimeError(
+                    f"Error in data collection function at reset step "
+                    f"{step_idx}: {e}"
+                ) from e
+
+        # Register the callback temporarily
+        if not hasattr(self, "_data_collection_callbacks"):
+            self._data_collection_callbacks = {}
+        self._data_collection_callbacks[topic] = _data_collection_callback
+
+        # Wait for 'ready' flag in extra dict
+        last_log_time = time.monotonic()
+        while not self.state.extra.get("ready", False):
+            now = time.monotonic()
+            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                logger.info(
+                    f"Waiting for data collection to complete on topic "
+                    f"'{topic}' at reset step {step_idx}. "
+                )
+                last_log_time = now
+            time.sleep(POLLING_TIME_S)  # avoid busy waiting
+
+        # Remove ready flag but keep other collected data
+        with self.state_lock:
+            self.state = self.state.remove_extra_keys(["ready"])
+
+        total_collection_s = time.monotonic() - start_time_collection
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values={"data_collection_s": total_collection_s},
+        )
+
+        if last_metric_dict:
+            self._log(
+                logger_id=self.name,
+                level="general",
+                prefix="data_collection",
+                values=last_metric_dict,
+            )
+
+        # Unregister the callback
+        self._data_collection_callbacks.pop(topic, None)
+
+        logger.info(
+            f"Data collection completed on topic '{topic}' at reset step "
+            f"{step_idx}."
+        )
+
+    def _prepare_episode_transition(
+        self, *, wait_for_done_delivery: bool = True
+    ) -> None:
+        """Prepare for episode transition by draining RPC calls.
+
+        This method:
+        - Sets the episode transition flag to reject new RPC calls
+        - Waits for all active RPC calls to complete
+        - Blocks new RPC calls until explicitly resumed
+
+        After calling this, you must call _resume_episode_transition() to
+        resume
+        RPC calls.
+
+        Args:
+            wait_for_done_delivery: If True, also waits until agents observe
+            the
+                episode done flag at least once (bounded by timeout). Set to
+                False for setup-time transitions before agents are started.
+        """
+        logger = loggers[self.name].general
+        start_prepare = time.monotonic()
+        logger.info("Preparing for episode transition: draining RPC calls.")
+
+        # Start a fresh delivery window for episode_done notifications.
+        with self._done_flags_condition:
+            self._episode_done_seen_agents.clear()
+
+        # Set episode transition flag to block RPC calls
+        # and on_topic callbacks
+        self._episode_transition.set()
+
+        # Reset per-topic timing trackers
+        for topic, topic_lock in self._last_on_topic_time_locks.items():
+            with topic_lock:
+                self._last_on_topic_time[topic] = None
+
+        start_rpc_drain = time.monotonic()
+        with self._rpc_calls_drained:
+            while self._rpc_calls_active > 0:
+                logger.info(
+                    f"Waiting for {self._rpc_calls_active} active RPC call(s) "
+                    f"to complete."
+                )
+                self._rpc_calls_drained.wait()
+        rpc_drain_time = time.monotonic() - start_rpc_drain
+        logger.info("All RPC calls drained, episode transition ready.")
+
+        done_delivery_wait_time = 0.0
+        if wait_for_done_delivery:
+            # Ensure agents observed episode_done=True.
+            start_done_delivery = time.monotonic()
+            self._wait_for_done_flag_delivery(done_flag="episode")
+            done_delivery_wait_time = time.monotonic() - start_done_delivery
+
+        log_dict = {
+            "episode_transition_rpc_drain_s": rpc_drain_time,
+            "episode_transition_done_delivery_wait_s": done_delivery_wait_time,
+            "episode_transition_prepare_s": time.monotonic() - start_prepare,
+        }
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=log_dict,
+        )
+
+    def _resume_episode_transition(self) -> None:
+        """Resume RPC calls after episode transition.
+
+        This should be called after new_episode() completes to allow
+        agents to resume sending actions and requesting observations.
+        """
+        logger = loggers[self.name].general
+        self._episode_transition.clear()
+        logger.info("Episode transition complete, RPC calls resumed.")
+
+    def _wait_for_done_flag_delivery(
+        self, *, done_flag: Literal["episode", "shutdown"]
+    ) -> None:
+        """Wait until configured agents have observed the requested done flag.
+
+        Args:
+            done_flag: Which done signal to wait for:
+                - "episode": wait for episode_done=True observations.
+                - "shutdown": wait for run_done=True observations.
+        """
+        logger = loggers[self.name].general
+        missing: set[str] = set()
+        wait_start = time.monotonic()
+        deadline = wait_start + DONE_FLAG_DELIVERY_TIMEOUT_S
+        last_log_time = wait_start - LOGGING_INTERVAL_WHILE_WAITING_S
+
+        with self._done_flags_condition:
+            expected_agents = set(self.agents_config.agents.keys())
+            if not expected_agents:
+                logger.info(
+                    f"No configured agents to verify {done_flag}_done delivery."
+                )
+                return
+
+            while True:
+                seen_agents = (
+                    self._episode_done_seen_agents
+                    if done_flag == "episode"
+                    else self._shutdown_done_seen_agents
+                )
+                missing = expected_agents - seen_agents
+                if not missing:
+                    break
+
+                now = time.monotonic()
+                wait_remaining = deadline - now
+                if wait_remaining <= 0:
+                    stale_agents = sorted(missing)
+                    logger.warning(
+                        f"Timed out after {DONE_FLAG_DELIVERY_TIMEOUT_S:.2f}s "
+                        f"waiting for {done_flag}_done delivery; proceeding "
+                        f"without agents: " + ", ".join(stale_agents)
+                    )
+                    return
+
+                if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                    logger.info(
+                        "Waiting for done-flag delivery to agents: "
+                        + ", ".join(sorted(missing))
+                    )
+                    last_log_time = now
+
+                self._done_flags_condition.wait(
+                    timeout=min(POLLING_TIME_S, wait_remaining)
+                )
+
+        logger.info(
+            f"All agents observed {done_flag}_done "
+            f"(waited {time.monotonic() - wait_start:.2f}s)."
+        )
+
+    def new_episode(self) -> None:
+        """Advance the environment and all components to a new episode.
+
+        This method guarantees:
+        - RPC calls are drained before component reset
+        - The reset procedure is executed and all components report ready.
+        - The episode number is incremented in all nodes inside
+        self.command_topics.
+        - If any component reports a fatal error during the reset, a
+        RuntimeError is raised with the error details.
+        - RPC calls are resumed after transition is complete
+        """
+        logger = loggers[self.name].general
+        start_time_new_episode = time.monotonic()
+        timing_log_dict: dict[str, float] = {}
+
+        # 0. Check if max_episodes has been reached before doing new episode
+        # work
+        if (
+            self.max_episodes is not None
+            and self.current_episode_number + 1
+            >= self.first_episode_number + self.max_episodes
+        ):
+            self._log_final_score = True
+            logger.info(
+                f"Maximum episodes ({self.max_episodes}) reached. Initiating "
+                f"shutdown instead of new episode."
+            )
+            self.request_shutdown(wait=False)
+            return
+
+        self._log_lifecycle_banner(
+            f"EPISODE {self.current_episode_number + 1} PREP",
+            border_char="-",
+        )
+
+        # 1. Drain RPC calls to prevent agent interference during reset
+        self._prepare_episode_transition(wait_for_done_delivery=True)
+
+        # 2. Stop episodic logging for components so reset
+        # work is not logged.
+        # Any accidental episodic logging for agents during transition will
+        # raise.
+        logger.info(
+            "Stopping episodic logging for components during episode "
+            "transition."
+        )
+        self._t0_episode = None
+        stop_episode_transition_start = time.monotonic()
+        stop_episode_cmd = FlowGamesCmd(
+            command="stop_episode",
+            data={},
+        )
+        self._dispatch_component_command(
+            cmd=stop_episode_cmd, wait_for_ready=True
+        )
+
+        timing_log_dict["stop_ep_cmd_s"] = (
+            time.monotonic() - stop_episode_transition_start
+        )
+
+        # 3. Log and reset agent state
+        self._reset_and_log_agents()
+
+        # 4. Clear latest measurements to start fresh collection
+        with self.state_lock:
+            self.state = self.state.update(latest_measurements={})
+
+        # 5. Reset components
+        self.reset()
+
+        # 6. Reset FSM to initial state for new episode
+        start_fsm = time.monotonic()
+        self.fsm.reset()
+        timing_log_dict["fsm_reset_s"] = time.monotonic() - start_fsm
+
+        # 7. Start episodic logging for components.
+        start_episode_time = time.monotonic()
+        # Episode custom-step origin is the exact start signal timestamp.
+        self._t0_episode = start_episode_time
+        start_episode_cmd = FlowGamesCmd(
+            command="start_episode",
+            data={"episode_start_time": start_episode_time},
+        )
+        start_episode_transition_start = time.monotonic()
+        self._dispatch_component_command(
+            cmd=start_episode_cmd, wait_for_ready=True
+        )
+
+        timing_log_dict["start_ep_cmd_s"] = (
+            time.monotonic() - start_episode_transition_start
+        )
+
+        # 9. Update episodic loggers for the new episode
+        self.current_episode_number += 1
+        self._update_episodic_loggers()
+
+        timing_log_dict["env_new_episode_s"] = (
+            time.monotonic() - start_time_new_episode
+        )
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=timing_log_dict,
+        )
+        logger.info("New episode started.")
+        self._log_lifecycle_banner(
+            f"EPISODE {self.current_episode_number} START"
+        )
+
+        # Resume RPC calls after transition completes
+        self._resume_episode_transition()
+
+    def _create_process(self, process_name: str) -> portal.Process:
+        """Starts a process and updates the environment state.
+
+        Args:
+            process_name: The name of the process to start, which must be a key
+            in self.process_configs.
+        """
+        logger = loggers[self.name].general
+        process_cfg = self.process_configs[process_name]
+        config = dict(process_cfg["config"])
+        component_type = process_cfg["type"]
+        launch_fn_name = process_cfg["launch_fn_name"]
+
+        # Add env name and command topic to config
+        config["env_node_name"] = self.name
+        config["command_topic"] = self.command_topics.get(process_name, "")
+        config["info_topic"] = self.info_topic
+        config["first_episode_number"] = self.first_episode_number
+        config["run_start_time"] = self._t0_general
+        config["name"] = process_name
+
+        launch_fn = self.process_launcher_fns[launch_fn_name]
+        logger.info(
+            f"Starting process '{process_name}' (type='{component_type}', "
+            f"launch_fn='{launch_fn_name}', env='{self.name}')."
+        )
+        process = portal.Process(
+            launch_fn,
+            config,
+            self.agents_config,
+            self.network_config,
+            name=process_name,
+            start=False,
+        )
+
+        return process
+
+    def close(self) -> None:  # noqa: PLR0912, PLR0915
+        """Shuts down the environment and its processes."""
+        logger = loggers[self.name].general
+        self._log_lifecycle_banner("SHUTDOWN START")
+        logger.info("Shutting down the FlowGames environment.")
+
+        start_time_close = time.monotonic()
+
+        # Stop accepting new RPCs and wait until current ones finish.
+        logger.info("Waiting for active RPC calls to finish before shutdown.")
+        with self._done_flags_condition:
+            self._shutdown_done_seen_agents.clear()
+        start_time_rpc_drain = time.monotonic()
+        with self._rpc_calls_drained:
+            self._closing.set()
+            while self._rpc_calls_active > 0:
+                self._rpc_calls_drained.wait(timeout=0.5)
+        rpc_drain_time = time.monotonic() - start_time_rpc_drain
+        logger.info("All active RPC calls have finished.")
+
+        # Ensure all agents observed run_done=True.
+        self._wait_for_done_flag_delivery(done_flag="shutdown")
+
+        # Send stop signal to eligible running processes.
+        start_time_stop_signal = time.monotonic()
+        logger.info("Publishing stop command.")
+        stop_cmd = FlowGamesCmd(command="stop")
+        futures: list[concurrent.futures.Future] = []
+        for process_name, cmd_topic in self.command_topics.items():
+            process = self.state.processes.get(process_name)
+            if process is None or not process.running:
+                continue
+
+            status = self.state.component_status.get(
+                process_name, ComponentStatus()
+            )
+            if status.state in ("error", "fatal", "terminated"):
+                logger.info(
+                    f"Skipping stop for process '{process_name}' in state "
+                    f"'{status.state}'."
+                )
+                continue
+
+            try:
+                futures.extend(self.publish(cmd_topic, stop_cmd.to_dict()))
+            except Exception as e:
+                logger.warning(
+                    f"Failed to publish stop command for process "
+                    f"'{process_name}': {e}"
+                )
+
+        # Wait for stop futures to complete
+        for future in futures:
+            try:
+                # Bound the wait time so env.close() cannot hang indefinitely
+                # if
+                # a
+                # subscriber crashes or hangs during stop processing.
+                future.result(timeout=5.0)
+                logger.debug("Stop future completed successfully.")
+            except TimeoutError:
+                logger.warning("Stop future timed out after 5.0s")
+            except Exception as e:
+                logger.warning(f"Stop future completed with exception: {e}")
+
+        stop_signal_time = time.monotonic() - start_time_stop_signal
+        logger.info("Stop signal processing completed.")
+
+        # Wait until all agent processes are terminated.
+        logger.info("Waiting for all agent processes to terminate.")
+        start_time_agents_termination = time.monotonic()
+        for process_name, process in self.state.processes.items():
+            if self.state.processes_types.get(process_name) != "agent":
+                continue
+            if not process.running:
+                continue
+            process.join(timeout=120.0)
+        agents_termination_time = (
+            time.monotonic() - start_time_agents_termination
+        )
+        not_terminated_agents = [
+            process_name
+            for process_name, process in self.state.processes.items()
+            if self.state.processes_types.get(process_name) == "agent"
+            and process.running
+        ]
+        if len(not_terminated_agents) == 0:
+            logger.info("All agent processes have terminated.")
+
+        # Kill agent processes that are still alive (e.g. hung) to allow
+        # environment shutdown to proceed.
+        for process_name in not_terminated_agents:
+            logger.warning(
+                f"Agent process '{process_name}' did not terminate in time; "
+                f"killing it."
+            )
+            self.kill_process(process_name)
+
+        # Log final episode scores before shutdown if the flag is set.
+        if self._log_final_score:
+            logger.info("Logging final episode scores before shutdown.")
+            try:
+                self._log_episode_scores()
+            except Exception as e:
+                logger.warning(f"Failed to log final episode scores: {e}")
+
+        # Wait for all processes to stop running.
+        logger.info("Waiting for all components to stop running.")
+        start_time_components_shutdown = time.monotonic()
+        for process_name, process in self.state.processes.items():
+            if not process.running:
+                continue
+            # NOTE: 120s is a temporary increase wait time to accommodate slow
+            # log flushing
+            # in the current Goggles version.
+            process.join(timeout=120.0)
+
+        # If a process is still alive, kill it to allow shutdown to proceed.
+        for process_name, process in self.state.processes.items():
+            if process.running:
+                logger.warning(
+                    f"Process '{process_name}' did not stop in time; killing "
+                    f"it."
+                )
+                self.kill_process(process_name)
+        components_shutdown_time = (
+            time.monotonic() - start_time_components_shutdown
+        )
+
+        # Log before shutdown because after shutdown loggers are closed
+        log_dict = {
+            "env_close_s": time.monotonic() - start_time_close,
+            "rpc_drain_time_s": rpc_drain_time,
+            "agents_termination_time_s": agents_termination_time,
+            "stop_cmd_s": stop_signal_time,
+            "components_shutdown_time_s": components_shutdown_time,
+            "env_total_lifetime_s": time.monotonic() - self._init_time,
+        }
+        self._log(
+            logger_id=self.name,
+            level="general",
+            prefix="timing",
+            values=log_dict,
+        )
+        logger.info("FlowGames environment shut down completed.")
+        self._log_lifecycle_banner("SHUTDOWN COMPLETE", border_char="-")
+
+        # Shutdown servers and clients
+        self.shutdown()
+
+    def kill_process(self, process_name: str) -> None:
+        """Kills a specific running process.
+
+        Args:
+            process_name: The name of the process to kill.
+        """
+        loggers[self.name].general.info(f"Killing process {process_name}.")
+        try:
+            with self.state_lock:
+                self.state = self.state.kill_process(process_name)
+        except AssertionError:
+            # portal.Process.kill asserts started; ignore non-started
+            # processes
+            loggers[self.name].general.warning(
+                f"Process {process_name} not started; cannot kill."
+            )
+        except Exception as e:
+            loggers[self.name].general.warning(
+                f"Failed to kill process {process_name}: {e}"
+            )
+
+    def shutdown(self) -> None:
+        """Idempotent shutdown of the FlowGamesEnvironment.
+
+        Shutdown the environment, closing all servers and clients.
+
+        Note: TinyNode registers shutdown() via atexit, so this must be safe to
+        call
+        multiple times (manual close + interpreter exit).
+        """
+        logger = loggers[self.name].general
+        # Close agent RPC server (perform_action/get_obs)
+        try:
+            if hasattr(self, "agent_server") and self.agent_server is not None:
+                self.agent_server.close()
+        except AssertionError:
+            # portal.Server.close() asserts running; ignore double-close
+            logger.debug("agent_server already closed; ignoring.")
+        except Exception as e:
+            logger.warning(f"Error closing agent_server: {e}")
+
+        # Close TinyROS server + clients
+        try:
+            super().shutdown()
+        except AssertionError:
+            logger.debug("TinyNode server already closed; ignoring.")
+        except Exception as e:
+            logger.warning(f"Error in TinyNode shutdown: {e}")
+
+    def _apply_filters(
+        self,
+        filters: dict[str, Callable],
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Apply filters to a generic dictionary of values.
+
+        Args:
+            filters: A dictionary mapping topic names to filter functions.
+            values: A dictionary of raw values to be filtered.
+
+        Returns:
+            The filtered values as a dictionary.
+        """
+        values = dict(values)  # work on a copy
+        for topic in values.keys():
+            if topic in filters:
+                filter_fn = filters[topic]
+                original_value = values[topic]
+                filtered_value = filter_fn(original_value)
+                values[topic] = filtered_value
+                loggers[self.name].episode.debug(
+                    f"Applied filters on topic '{topic}': "
+                    f"{original_value} -> {filtered_value}"
+                )
+        return values
+
+    def _sanitize_log_value(self, value: ObservationValue) -> Any:
+        """Return a compact logging representation for heavy payloads.
+
+        In particular, image-like numpy arrays are represented as lightweight
+        metadata instead of logging full content.
+
+        Raises:
+            TypeError: If a 2D+ numpy array is non-numeric. This case is not
+                supported for log sanitization.
+        """
+        if isinstance(value, np.ndarray):
+            if value.ndim <= 1:
+                return value
+
+            if np.issubdtype(value.dtype, np.number):
+                stats: dict[str, float] = {
+                    # numpy stub FP (value is np.number); reductions are safe.
+                    "mean": float(np.mean(value)),  # pyright: ignore
+                    "min": float(np.min(value)),
+                    "max": float(np.max(value)),
+                }
+
+                shape = value.shape
+                # Median/std are acceptable while they stay below 100us,
+                # so we gate them by shape.
+                # Policy:
+                # - 2D (H, W): check H/W.
+                # - 3D (H, W, C): check H/W, ignore C.
+                # - 4D (B, H, W, C): check H/W (2nd and 3rd dims).
+                median_allowed = (
+                    (value.ndim == 2 and shape[0] <= 128 and shape[1] <= 128)
+                    or (value.ndim == 3 and shape[0] <= 128 and shape[1] <= 128)
+                    or (value.ndim == 4 and shape[1] <= 128 and shape[2] <= 128)
+                )
+                if median_allowed:
+                    stats["median"] = float(np.median(value))  # pyright: ignore
+
+                std_allowed = (
+                    (value.ndim == 2 and shape[0] <= 256 and shape[1] <= 256)
+                    or (value.ndim == 3 and shape[0] <= 256 and shape[1] <= 256)
+                    or (value.ndim == 4 and shape[1] <= 256 and shape[2] <= 256)
+                )
+                if std_allowed:
+                    stats["std"] = float(np.std(value))  # pyright: ignore
+
+                return stats
+
+            raise TypeError(
+                "2D+ non-numeric numpy arrays are not supported in "
+                "observation logging"
+            )
+
+        return value
+
+    def _sanitize_log_dict(
+        self, values: dict[str, ObservationValue]
+    ) -> dict[str, Any]:
+        """Sanitize a dictionary before sending it to logging backends."""
+        sanitized: dict[str, Any] = {}
+        for key, value in values.items():
+            sanitized_value = self._sanitize_log_value(value)
+            if isinstance(sanitized_value, dict) and isinstance(
+                value, np.ndarray
+            ):
+                for stat_name, stat_value in sanitized_value.items():
+                    sanitized[f"{key}_{stat_name}"] = stat_value
+                continue
+            sanitized[key] = sanitized_value
+        return sanitized
+
+    def perform_action(self, action_dict: dict[str, Any]) -> bool:
+        """Method called by agents to send their actions.
+
+        Note: it's important that the action is stored before notifying
+        the FSM, otherwise another thread could try to access the action
+        before it is stored.
+        (e.g., if two agents submit actions at the same time, in sync_action
+        mode, the second
+        agent's thread could notify the FSM and cause both agents to be
+        processed before
+        the first agent's action is stored).
+
+        Args:
+            action_dict: A dictionary representation of the action.
+
+        Returns:
+            bool: Whether the action was accepted.
+        """
+        agent_id = action_dict["agent_id"]
+        loggers[self.name].episode.debug(
+            f"Received action from {agent_id}: {action_dict}"
+        )
+
+        # Track active RPC calls for shutdown coordination
+        with self._rpc_calls_drained:
+            if self._closing.is_set():
+                loggers[self.name].episode.warning(
+                    f"Rejecting action from {agent_id} during shutdown."
+                )
+                return False
+            if self._episode_transition.is_set():
+                loggers[self.name].episode.debug(
+                    f"Rejecting action from {agent_id} during episode "
+                    f"transition."
+                )
+                return False
+            self._rpc_calls_active += 1
+
+        try:
+            # Apply the filters to the action if any
+            agent_cfg = self.agents_config.agents[agent_id]
+            action_filters = agent_cfg.action_filters
+            total_time_action_filters = 0.0
+            if action_filters:
+                start_time_action_filters = time.monotonic()
+                action_dict["actions"] = self._apply_filters(
+                    action_filters, action_dict["actions"]
+                )
+                total_time_action_filters = (
+                    time.monotonic() - start_time_action_filters
+                )
+
+            log_dict = {
+                f"{agent_id}_action_filters_s": total_time_action_filters
+            }
+            self._log(
+                logger_id=agent_id,
+                level="episodic",
+                prefix="timing",
+                values=log_dict,
+            )
+
+            # Convert action dict to FlowGamesAction
+            action = FlowGamesAction.from_dict(action_dict)
+
+            # If action for that agent is already stored, reject new action
+            # and log error
+            agent_state = self.state.agents[action.agent_id]
+            if agent_state.pending_action is not None:
+                loggers[self.name].episode.error(
+                    f"Agent {agent_id} tried to submit a new action "
+                    "before the previous one was applied."
+                )
+                return False
+
+            # Update agent state with the new action
+            with self.state_lock:
+                self.state = self.state.update_agent(
+                    agent_id,
+                    pending_action=action,
+                )
+
+            # Notify FSM of received action
+            start_fsm = time.monotonic()
+            outcome = self.fsm.on_action_received(agent_id)
+            fsm_time = time.monotonic() - start_fsm
+            log_dict = {"fsm_on_action_received_s": fsm_time}
+            self._log(
+                logger_id=self.name,
+                level="episodic",
+                prefix="timing",
+                values=log_dict,
+            )
+
+            # Handle denied actions
+            if any(o.type == FSMOutcomeType.DENY for o in outcome):
+                deny = next(o for o in outcome if o.type == FSMOutcomeType.DENY)
+                loggers[self.name].episode.error(
+                    f"Action from agent {agent_id} denied in current state, "
+                    f"reason: {deny.reason}."
+                )
+
+                # Clear stored action
+                with self.state_lock:
+                    self.state = self.state.update_agent(
+                        agent_id,
+                        pending_action=None,
+                    )
+                return False
+
+            # If the finite state machine indicates to apply actions, do it
+            for o in outcome:
+                if (
+                    o.type == FSMOutcomeType.APPLY_ACTION
+                    and o.agent_id is not None
+                ):
+                    self._apply_action(o.agent_id)
+
+            return True
+
+        finally:
+            # Decrement active RPC calls and notify if drained
+            with self._rpc_calls_drained:
+                self._rpc_calls_active -= 1
+                if self._rpc_calls_active == 0 and (
+                    self._episode_transition.is_set() or self._closing.is_set()
+                ):
+                    self._rpc_calls_drained.notify_all()
+
+    def _apply_action(self, agent_id: str) -> None:
+        """Apply stored action to hardware/sim systems.
+
+        Args:
+            agent_id: The ID of the agent whose action is to be applied.
+        """
+        loggers[self.name].episode.debug(
+            f"Applying action for agent {agent_id}."
+        )
+
+        start_time_apply_action = time.monotonic()
+
+        # Apply stored action for the agent
+        agent_state = self.state.agents[agent_id]
+        action = agent_state.pending_action
+        if action is None:
+            loggers[self.name].episode.error(
+                f"No pending action for agent {agent_id} but _apply_action "
+                f"was called."
+            )
+            return
+
+        # Publish action topics and log metrics
+        for topic, value in action.actions.items():
+            if topic not in self.allowed_action_topics:
+                raise ValueError(
+                    f"Agent {agent_id} tried to publish to unauthorized topic "
+                    f"'{topic}'."
+                )
+            self.publish(topic, value)
+
+        log_dict = {}
+        for k, v in action.actions.items():
+            if v is None:
+                continue
+            # Convert dict action values to arrays for logging
+            if isinstance(v, dict):
+                log_dict[k] = np.array(list(v.values()))
+            else:
+                log_dict[k] = v
+
+        log_dict["n_steps"] = agent_state.n_steps + 1
+
+        # Log cycle time if cycle_start_time was recorded
+        cycle_time = None
+        if agent_state.cycle_start_time is not None:
+            cycle_time = time.monotonic() - agent_state.cycle_start_time
+
+        self._log(
+            logger_id=agent_id,
+            level="episodic",
+            prefix=f"{agent_id}",
+            values=log_dict,
+        )
+
+        # Clear action after applying and reset step timer for next cycle
+        with self.state_lock:
+            self.state = self.state.update_agent(
+                agent_id,
+                action=action,
+                pending_action=None,
+                n_steps=agent_state.n_steps + 1,
+                cycle_start_time=time.monotonic(),
+            )
+            agent_state = self.state.agents[agent_id]  # get updated state
+
+        # Notify FSM that this agent's action was applied
+        start_fsm = time.monotonic()
+        outcome = self.fsm.on_action_applied(agent_id)
+        log_dict = {"fsm_on_action_applied_s": time.monotonic() - start_fsm}
+        self._log(
+            logger_id=self.name,
+            level="episodic",
+            prefix="timing",
+            values=log_dict,
+        )
+        if outcome.type == FSMOutcomeType.DENY:
+            loggers[self.name].episode.error(
+                f"FSM denied on_action_applied({agent_id}): {outcome.reason}"
+            )
+
+        log_dict = {
+            f"{agent_id}_apply_action_s": time.monotonic()
+            - start_time_apply_action
+        }
+        if cycle_time is not None:
+            log_dict[f"{agent_id}_cycle_time_s"] = cycle_time
+        self._log(
+            logger_id=agent_id,
+            level="episodic",
+            prefix="timing",
+            values=log_dict,
+        )
+
+        # Check if max_steps_per_episode has been reached and trigger new
+        # episode if so
+        if (
+            self.max_steps_per_episode is not None
+            and agent_state.n_steps >= self.max_steps_per_episode
+        ):
+            loggers[self.name].episode.info(
+                f"Maximum steps per episode ({self.max_steps_per_episode}) "
+                f"reached for agent {agent_id}. Requesting new episode."
+            )
+            self._new_episode_requested.set()
+
+    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
+        """Method called by agents to get their observations & rewards.
+
+        Args:
+            agent_id: The ID of the requesting agent.
+
+        Returns:
+            A dictionary containing:
+                - ready (bool): Whether the observation is ready.
+                - observation (dict | None): The observation data, or None if
+                not ready.
+                - reward (float | None): The reward value, or None if not
+                ready.
+        """
+        loggers[self.name].episode.debug(
+            f"Agent {agent_id} requested observation."
+        )
+
+        # Track active RPC calls for shutdown coordination
+        with self._rpc_calls_drained:
+            if self._closing.is_set():
+                with self._done_flags_condition:
+                    if agent_id not in self._shutdown_done_seen_agents:
+                        self._shutdown_done_seen_agents.add(agent_id)
+                        self._done_flags_condition.notify_all()
+                return FlowGamesFeedback(
+                    ready=False, observation=None, reward=None, run_done=True
+                ).to_dict()
+            if self._episode_transition.is_set():
+                loggers[self.name].episode.debug(
+                    f"Returning not ready for {agent_id} during episode "
+                    f"transition."
+                )
+                with self._done_flags_condition:
+                    if agent_id not in self._episode_done_seen_agents:
+                        self._episode_done_seen_agents.add(agent_id)
+                        self._done_flags_condition.notify_all()
+                return FlowGamesFeedback(
+                    ready=False,
+                    observation=None,
+                    reward=None,
+                    episode_done=True,
+                ).to_dict()
+            self._rpc_calls_active += 1
+
+        start_time_get_obs = time.monotonic()
+
+        try:
+            state = self.state
+            start_fsm = time.monotonic()
+            outcome = self.fsm.on_obs_requested(agent_id)
+            log_dict = {"fsm_on_obs_requested_s": time.monotonic() - start_fsm}
+            self._log(
+                logger_id=self.name,
+                level="episodic",
+                prefix="timing",
+                values=log_dict,
+            )
+            # Handle denied observation requests
+            if outcome.type == FSMOutcomeType.DENY:
+                return FlowGamesFeedback(
+                    ready=False, observation=None, reward=None
+                ).to_dict()
+
+            # Retrieve agent configuration
+            agent_cfg = self.agents_config.agents[agent_id]
+
+            # Prepare response
+            obs = {}
+            for topic in agent_cfg.obs_spec:
+                if topic not in state.latest_measurements:
+                    raise ValueError(
+                        f"Latest measurements do not contain required topic "
+                        f"'{topic}' for agent '{agent_id}'."
+                    )
+                obs[topic] = state.latest_measurements[topic]
+
+            # Apply observation filters if any
+            obs_filters = agent_cfg.obs_filters
+            total_time_obs_filters = 0.0
+            if obs_filters:
+                start_time_obs_filters = time.monotonic()
+                obs = self._apply_filters(obs_filters, obs)
+                total_time_obs_filters = (
+                    time.monotonic() - start_time_obs_filters
+                )
+
+            # Log video frames if configured
+            total_time_video_log = 0.0
+            if agent_cfg.video_log:
+                start_time_video_log = time.monotonic()
+                self._log_video(agent_id, obs)
+                total_time_video_log = time.monotonic() - start_time_video_log
+
+            # Compute reward
+            t_reward = time.monotonic()
+            reward = self.reward_fns[agent_cfg.reward_fn](state)
+            total_time_reward = time.monotonic() - t_reward
+            observation = FlowGamesFeedback(
+                ready=True, observation=obs, reward=reward
+            )
+
+            # Log observation and reward metrics in goggles
+            log_dict = obs.copy()
+            log_dict["reward"] = float(reward)
+            log_dict["cumulative_reward"] = float(
+                state.agents[agent_id].cumulative_reward + reward
+            )
+            log_dict["running_avg_reward"] = (
+                float(state.agents[agent_id].cumulative_reward + reward)
+            ) / (state.agents[agent_id].n_steps + 1)
+            start_sanitize_log_dict = time.monotonic()
+            sanitized_log_dict = self._sanitize_log_dict(log_dict)
+            total_time_sanitize_log_dict = (
+                time.monotonic() - start_sanitize_log_dict
+            )
+            self._log(
+                logger_id=agent_id,
+                level="episodic",
+                prefix=f"{agent_id}",
+                values=sanitized_log_dict,
+            )
+
+            # Update agent state and reward
+            with self.state_lock:
+                self.state = self.state.update_agent(
+                    agent_id,
+                    reward=reward,
+                    observation=obs,
+                    cumulative_reward=state.agents[agent_id].cumulative_reward
+                    + reward,
+                )
+
+            # Notify FSM that observation has been consumed
+            start_fsm = time.monotonic()
+            outcome = self.fsm.on_obs_consumed(agent_id)
+            log_dict = {"fsm_on_obs_consumed_s": time.monotonic() - start_fsm}
+            self._log(
+                logger_id=self.name,
+                level="episodic",
+                prefix="timing",
+                values=log_dict,
+            )
+            if outcome.type == FSMOutcomeType.DENY:
+                # This should never happen unless env/FSM are out of sync
+                loggers[self.name].episode.error(
+                    f"The observation should not be consumed: {outcome.reason}."
+                )
+
+            # Log timing metrics
+            log_dict = {
+                f"{agent_id}_obs_filters_s": total_time_obs_filters,
+                f"{agent_id}_reward_fn_s": total_time_reward,
+                f"{agent_id}_video_log_s": total_time_video_log,
+                f"{agent_id}_sanitize_log_dict_s": total_time_sanitize_log_dict,
+                f"{agent_id}_get_obs_s": time.monotonic() - start_time_get_obs,
+            }
+            self._log(
+                logger_id=agent_id,
+                level="episodic",
+                prefix="timing",
+                values=log_dict,
+            )
+
+            return observation.to_dict()
+
+        finally:
+            # Decrement active RPC calls and notify if drained
+            with self._rpc_calls_drained:
+                self._rpc_calls_active -= 1
+                if self._rpc_calls_active == 0 and (
+                    self._episode_transition.is_set() or self._closing.is_set()
+                ):
+                    self._rpc_calls_drained.notify_all()
+
+    def on_topic(self, topic: str, data: Any) -> bool:
+        """Callback to handle incoming topic messages.
+
+        Args:
+            topic: The topic name.
+            data: The data payload.
+
+        Returns:
+            True if the value was accepted and stored in latest measurements
+            (making it
+            available for agents); False if the value was rejected and not
+            stored.
+        """
+        logger = loggers[self.name].episode
+        logger.debug(f"Received data from topic {topic}")
+
+        # Apply topic filters if configured
+        if topic in self.topic_filters:
+            filter_fn = self.topic_filters[topic]
+            original_data = data
+            data = filter_fn(data)
+            logger.debug(
+                f"Applied filters on topic '{topic}': {original_data} -> {data}"
+            )
+
+        # Check if there's a data collection callback for this topic (during
+        # reset)
+        if (
+            hasattr(self, "_data_collection_callbacks")
+            and topic in self._data_collection_callbacks
+        ):
+            self._data_collection_callbacks[topic](data)
+            return False
+
+        # Ignore measurements during episode transitions
+        if self._episode_transition.is_set():
+            logger.debug(
+                f"Ignoring topic data during episode transition: {topic}"
+            )
+            return False
+
+        metric_name = topic.strip("/").replace("/", "_")
+        start_on_topic = time.monotonic()
+
+        now = time.monotonic()
+        topic_lock = self._last_on_topic_time_locks[topic]
+        with topic_lock:
+            last_on_topic_time = self._last_on_topic_time[topic]
+            self._last_on_topic_time[topic] = now
+
+        timing_log_dict: dict[str, float] = {}
+        if last_on_topic_time is not None:
+            timing_log_dict[f"dt_on_{metric_name}_s"] = now - last_on_topic_time
+
+        # Update latest measurements
+        with self.state_lock:
+            self.state = self.state.update_latest_measure(
+                measure_name=topic, value=data
+            )
+
+        # Log received data values
+        log_dict = {metric_name: data}
+        start_sanitize_log_dict = time.monotonic()
+        sanitized_log_dict = self._sanitize_log_dict(log_dict)
+        timing_log_dict[f"sanitize_on_{metric_name}_s"] = (
+            time.monotonic() - start_sanitize_log_dict
+        )
+        self._log(
+            logger_id=self.name,
+            level="episodic",
+            prefix="measurements",
+            values=sanitized_log_dict,
+        )
+
+        # Notify FSM of received observation
+        start_fsm = time.monotonic()
+        outcomes = self.fsm.on_observation_received(topic)
+        timing_log_dict["fsm_on_observation_received_s"] = (
+            time.monotonic() - start_fsm
+        )
+        timing_log_dict[f"on_{metric_name}_s"] = (
+            time.monotonic() - start_on_topic
+        )
+        self._log(
+            logger_id=self.name,
+            level="episodic",
+            prefix="timing",
+            values=timing_log_dict,
+        )
+
+        # Log which agents have observations ready
+        for outcome in outcomes:
+            logger.debug(f"Observation ready for agent {outcome.agent_id}")
+
+        return True
+
+    def on_info(self, msg: dict[str, Any]) -> None:
+        """Callback to handle incoming info messages.
+
+        Args:
+            msg: The info message.
+
+        """
+        logger = loggers[self.name].general
+        msg_info = FlowGamesInfo.from_dict(msg)
+        if msg_info.node_id not in self.state.component_status:
+            logger.warning(
+                f"Received info message from unknown node_id "
+                f"'{msg_info.node_id}': {msg_info}"
+            )
+            return
+        if self.state.component_status[msg_info.node_id].state in (
+            "terminated",
+            "fatal",
+            "error",
+        ):
+            logger.warning(
+                f"Received info message from node_id '{msg_info.node_id}' in "
+                f"state '{self.state.component_status[msg_info.node_id].state}'."  # noqa: E501
+            )
+            return
+        logger.info(
+            f"Component {msg_info.node_id} is in state {msg_info.state}"
+        )
+        if msg_info.error_message:
+            logger.error(
+                f"Component {msg_info.node_id} reported fatal error: "
+                f"{msg_info.error_message}"
+            )
+        with self.state_lock:
+            self.state = self.state.set_component_status(
+                msg_info.node_id,
+                ComponentStatus(
+                    state=msg_info.state, error_message=msg_info.error_message
+                ),
+            )
+        if msg_info.state == "fatal":
+            logger.error(
+                f"Fatal component error in node_id '{msg_info.node_id}', "
+                f"requesting env shutdown"
+            )
+            self.request_shutdown(wait=False)
+
+    def _log(
+        self,
+        *,
+        logger_id: str,
+        level: Literal["general", "episodic"],
+        prefix: str,
+        values: dict[str, Any],
+    ) -> None:
+        """Log a dictionary of values to the appropriate Goggles logger.
+
+        Dispatches per-type handling based on the value type.
+
+        Args:
+            logger_id: The ID of the logger to use (either env name or
+                agent id).
+            level: Whether to log to the general or episodic logger.
+            prefix: Prefix for the log.
+            values: A dictionary mapping topic names to their values to be
+                logged.
+        """
+        state = self.log_state[logger_id]
+        log_time = time.monotonic()
+
+        level_cfg = {
+            "general": (
+                loggers[logger_id].general,
+                "general_step",
+            ),
+            "episodic": (
+                loggers[logger_id].episode,
+                "episodic_step",
+            ),
+        }
+
+        logger, step_attr = level_cfg[level]
+        if level == "general":
+            start_time = self._t0_general
+        else:
+            if self._t0_episode is None:
+                raise RuntimeError(
+                    "Episodic logging requested before episode start time was "
+                    "initialized."
+                )
+            start_time = self._t0_episode
+        custom_step = {"time": log_time - start_time}
+
+        with state.lock:
+            step = getattr(state, step_attr) + 1
+            setattr(state, step_attr, step)
+
+            logger.dictionary(
+                name=prefix,
+                data=values,
+                step=step,
+                custom_step=custom_step,
+            )
+
+    def _log_lifecycle_banner(
+        self,
+        title: str,
+        *,
+        border_char: str = "=",
+    ) -> None:
+        """Log a visible lifecycle banner on a fresh line in general logs."""
+        logger = loggers[self.name].general
+        text = f"{self.name} | {title.strip().upper()}"
+        width = max(36, len(text) + 8)
+        border = border_char * width
+        centered_text = f"{text:^{width}}"
+        logger.info(f"\n{border}\n{centered_text}\n{border}")
+
+    def _reset_video_buffer(
+        self,
+        *,
+        video_buffers: dict[str, np.ndarray],
+        video_frame_index: dict[str, int],
+        topic: str,
+    ) -> None:
+        """Reset the per-topic video buffer + index.
+
+        Args:
+            video_buffers: The dictionary of video buffers for the agent.
+            video_frame_index: The dictionary of current frame indices for each
+            topic.
+            topic: The topic for which to reset the buffer and index.
+        """
+        buf = video_buffers.get(topic)
+        if buf is None:
+            video_frame_index.pop(topic, None)
+            return
+
+        video_frame_index[topic] = 0
+        buf.fill(0)
+
+    def _log_video(self, agent_id: str, obs: dict[str, Any]) -> None:
+        """Logs video frames for a given agent.
+
+        Args:
+            agent_id: The ID of the agent for which to log video frames.
+            obs: The observation dictionary containing the frames.
+        """
+        agent_cfg = self.agents_config.agents[agent_id]
+        agent_logger = loggers[agent_id].episode
+        env_logger = loggers[self.name].episode
+
+        agent_lock = self.log_state[agent_id].lock
+        video_buffers = self.video_buffers[agent_id]
+        video_frame_index = self.video_frame_index[agent_id]
+
+        for topic, spec in agent_cfg.video_log.items():
+            try:
+                if topic not in obs:
+                    raise ValueError(
+                        f"Observation does not contain video topic '{topic}' "
+                        f"for agent '{agent_id}'."
+                    )
+                if topic not in video_buffers:
+                    raise ValueError(
+                        f"Video buffer not initialized for topic '{topic}' "
+                        f"(agent '{agent_id}')."
+                    )
+
+                frame = obs[topic]  # (H,W) or (H,W,C)
+                if spec.transform is not None:
+                    frame = spec.transform(frame)
+
+                buf = video_buffers[topic]
+                out_shape = buf.shape[1:]  # per-frame shape (H,W) or (H,W,C)
+                frame_np = prepare_video(
+                    frame, out_shape=out_shape, topic=topic
+                )
+
+                idx = video_frame_index.get(topic, 0)
+
+                # Guard against invalid index due to previous errors; reset if
+                # out of bounds.
+                if idx < 0 or idx >= buf.shape[0]:
+                    env_logger.warning(
+                        f"Video frame index {idx} out of bounds for topic "
+                        f"'{topic}' (agent '{agent_id}'), resetting buffer and index."  # noqa: E501
+                    )
+                    self._reset_video_buffer(
+                        video_buffers=video_buffers,
+                        video_frame_index=video_frame_index,
+                        topic=topic,
+                    )
+                    idx = 0
+
+                buf[idx] = frame_np
+                idx += 1
+                video_frame_index[topic] = idx
+
+                # Flush if full
+                if idx >= buf.shape[0]:
+                    with agent_lock:
+                        self.log_state[agent_id].episodic_step += 1
+                        name = (
+                            f"{agent_id}{topic}"
+                            if topic.startswith("/")
+                            else f"{agent_id}/{topic}"
+                        )
+                        fps = spec.fps
+                        fmt = spec.format
+                        video = np.ascontiguousarray(
+                            np.transpose(buf, (0, 3, 1, 2))
+                        )  # (F,C,H,W), C-contiguous
+                        env_logger.info(
+                            f"Logging video for agent '{agent_id}', topic "
+                            f"'{topic}' with shape {video.shape}."
+                        )
+                        agent_logger.video(
+                            video,
+                            step=self.log_state[agent_id].episodic_step,
+                            name=name,
+                            fps=fps,
+                            format=fmt,
+                        )
+                    self._reset_video_buffer(
+                        video_buffers=video_buffers,
+                        video_frame_index=video_frame_index,
+                        topic=topic,
+                    )
+
+            except Exception as e:
+                # Reset to avoid repeated failures on a bad state.
+                self._reset_video_buffer(
+                    video_buffers=video_buffers,
+                    video_frame_index=video_frame_index,
+                    topic=topic,
+                )
+                env_logger.warning(
+                    f"Video logging failed for agent={agent_id}, "
+                    f"topic={topic}: {type(e).__name__}: {e}"
+                )
+
+    def _log_episode_scores(self) -> None:
+        """Log end-of-episode agent metrics, including average episode score.
+
+        Logs:
+            - n_steps: Number of steps taken by the agent in the episode
+            - cumulative_reward: Total reward accumulated by the agent in the
+            episode
+            - score: Average reward over all steps in the episode
+
+        Notes:
+            - score is defined as cumulative_reward / n_steps.
+            - If n_steps == 0, score is logged as 0.0.
+        """
+        with self.state_lock:
+            agent_stats = {
+                agent_id: (agent_state.n_steps, agent_state.cumulative_reward)
+                for agent_id, agent_state in self.state.agents.items()
+            }
+
+        for agent_id, (n_steps, cumulative_reward) in agent_stats.items():
+            score = float(cumulative_reward / n_steps) if n_steps > 0 else 0.0
+            log_dict = {
+                "n_steps": n_steps,
+                "cumulative_reward": cumulative_reward,
+                "score": score,
+            }
+            self._log(
+                logger_id=agent_id,
+                level="general",
+                prefix=f"{agent_id}",
+                values=log_dict,
+            )
+
+    def _reset_and_log_agents(self) -> None:
+        """Log agent metrics and reset their state for the new episode.
+
+        Logs:
+            - n_steps: Number of steps taken by the agent in the episode
+            - cumulative_reward: Total reward accumulated by the agent in the
+            episode
+            - score: Average reward over all steps in the episode
+
+        Resets:
+            - action, pending_action: Cleared
+            - observation: Reset to empty dict
+            - reward: Reset to 0.0
+            - video logging buffers and frame indices
+        """
+        logger = loggers[self.name].general
+
+        self._log_episode_scores()
+
+        for agent_id, _ in self.state.agents.items():
+            # Reset agent state for new episode
+            with self.state_lock:
+                self.state = self.state.update_agent(
+                    agent_id,
+                    action=None,
+                    pending_action=None,
+                    observation={},
+                    reward=0.0,
+                    n_steps=0,
+                    cumulative_reward=0.0,
+                    cycle_start_time=None,
+                )
+
+            # Reset video logging buffers for this agent
+            agent_cfg = self.agents_config.agents[agent_id]
+            for topic in agent_cfg.video_log.keys():
+                self._reset_video_buffer(
+                    video_buffers=self.video_buffers[agent_id],
+                    video_frame_index=self.video_frame_index[agent_id],
+                    topic=topic,
+                )
+
+        logger.info("Agent states reset for new episode.")
+
+    def _update_episodic_loggers(self) -> None:
+        """Update episodic loggers to use the current episode number.
+
+        This should be called when advancing to a new episode to ensure
+        the episodic loggers are scoped to the current episode.
+        """
+        logger = loggers[self.name].general
+
+        logger.info(
+            f"Updating episodic loggers to episode "
+            f"{self.current_episode_number}."
+        )
+
+        # Update environment episodic logger
+        loggers[self.name] = Loggers(
+            loggers[self.name].general,  # keep general logger
+            gg.get_logger(
+                f"flowgames.episode{self.current_episode_number}.{self.name}",
+                scope=f"flowgames.episode{self.current_episode_number}.{self.name}",
+                with_metrics=True,
+                config_wandb={"node_id": self.name, "type": "episodes"},
+            ),
+        )
+
+        # Update agent episodic loggers
+        for agent_id in self.agents_config.agents.keys():
+            loggers[agent_id] = Loggers(
+                loggers[agent_id].general,  # keep general logger
+                gg.get_logger(
+                    f"flowgames.episode{self.current_episode_number}.{agent_id}",
+                    scope=f"flowgames.episode{self.current_episode_number}.{agent_id}",
+                    with_metrics=True,
+                    config_wandb={"node_id": agent_id, "type": "episodes"},
+                ),
+            )
+
+        # Reset episodic step counters for all loggers (env + agents)
+        for key in self.log_state.keys():
+            self.log_state[key].episodic_step = 0
+
+        logger.info(
+            f"Episodic loggers updated for episode "
+            f"{self.current_episode_number}."
+        )
+
+    def _init_loggers(self) -> None:
+        """Initializes goggles loggers for the environment and agents."""
+        # Create goggles loggers
+
+        loggers[self.name] = Loggers(
+            gg.get_logger(
+                f"flowgames.general.{self.name}",
+                scope=f"flowgames.general.{self.name}",
+                with_metrics=True,
+                config_wandb={"node_id": self.name, "type": "summary"},
+            ),
+            gg.get_logger(
+                f"flowgames.episode{self.first_episode_number}.{self.name}",
+                scope=f"flowgames.episode{self.first_episode_number}.{self.name}",
+                with_metrics=True,
+                config_wandb={"node_id": self.name, "type": "episodes"},
+            ),
+        )
+
+        for agent_id in self.agents_config.agents.keys():
+            loggers[agent_id] = Loggers(
+                gg.get_logger(
+                    f"flowgames.general.{agent_id}",
+                    scope=f"flowgames.general.{agent_id}",
+                    with_metrics=True,
+                    config_wandb={"node_id": agent_id, "type": "summary"},
+                ),
+                gg.get_logger(
+                    f"flowgames.episode{self.first_episode_number}.{agent_id}",
+                    scope=f"flowgames.episode{self.first_episode_number}.{agent_id}",
+                    with_metrics=True,
+                    config_wandb={"node_id": agent_id, "type": "episodes"},
+                ),
+            )
+
+        # Attach W&B handler if enabled
+        if self.use_wandb:
+            self._wandb_handler_name = f"flowgames_wandb_{self.name}"
+            handler = gg.WandBHandler(
+                project="flowgames",
+                config={
+                    "experiment": self.experiment,
+                    "training_run": self.training_run_name,
+                },
+            )
+            handler.name = self._wandb_handler_name
+            gg.attach(handler, scopes=["flowgames"])
+
+            # Attach console handler for logging to stdout
+            gg.attach(
+                gg.ConsoleHandler(
+                    name="flowgames.console",
+                    level=gg.DEBUG if DEBUG else gg.INFO,
+                ),
+                scopes=["flowgames"],
+            )
+
+        # Step counter and lock
+        self.log_state = {
+            key: LoggingState() for key in loggers.keys()
+        }  # key -> [general_step, episodic_step]
+
+    def _init_video_logging(self) -> None:
+        """Initialize per-agent video logging buffers and counters."""
+        self.video_buffers: dict[str, dict[str, np.ndarray]] = {}
+        self.video_frame_index: dict[str, dict[str, int]] = {}
+
+        for agent_id, agent_cfg in self.agents_config.agents.items():
+            self.video_buffers[agent_id] = {}
+            self.video_frame_index[agent_id] = {}
+
+            for topic, spec in agent_cfg.video_log.items():
+                frame_shape = tuple(spec.frame_shape)
+
+                if len(frame_shape) == 2:
+                    height, width = frame_shape
+                    channels = 1
+                else:
+                    height, width, channels = frame_shape
+
+                self.video_buffers[agent_id][topic] = np.zeros(
+                    (spec.num_frames, height, width, channels),
+                    dtype=np.uint8,
+                )
+                self.video_frame_index[agent_id][topic] = 0
+
+    def _new_episode_worker(self) -> None:
+        """Wait for new episode requests and perform clean transitions.
+
+        This worker runs in a background thread to avoid deadlocks that
+        would occur if new_episode() was called directly from an RPC
+        handler (_apply_action).
+        """
+        logger = loggers[self.name].general
+        logger.debug(
+            "New episode worker started, waiting for episode transition "
+            "requests."
+        )
+
+        while True:
+            self._new_episode_requested.wait()
+
+            # Check if we're shutting down; if so, exit the worker
+            if self._shutdown_requested.is_set():
+                logger.debug("Shutdown requested, exiting new episode worker.")
+                break
+
+            try:
+                logger.debug(
+                    "New episode transition requested, executing new_episode()."
+                )
+                self.new_episode()
+            except Exception as e:
+                logger.error(f"Exception in new_episode worker: {e}")
+            finally:
+                # Clear the flag at the end to catch any requests that came in
+                # during execution
+                self._new_episode_requested.clear()
+
+    def _shutdown_worker(self) -> None:
+        """Wait for a shutdown request and perform a clean env shutdown."""
+        logger = loggers[self.name].general
+        logger.debug("Shutdown worker started, waiting for shutdown request.")
+
+        self._shutdown_requested.wait()
+
+        # Ensure shutdown runs only once
+        if self._shutdown_completed.is_set():
+            return
+
+        logger.info("Shutdown requested--starting environment teardown.")
+        try:
+            self.close()
+        except Exception as e:
+            logger.error(f"Exception during environment shutdown: {e}")
+        finally:
+            # Detach WandB handler if enabled
+            if self._wandb_handler_name is not None:
+                try:
+                    gg.detach(self._wandb_handler_name, scope="flowgames")
+                    logger.debug(
+                        f"WandB handler '{self._wandb_handler_name}' detached."
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Failed to detach WandB handler "
+                        f"'{self._wandb_handler_name}': {e}"
+                    )
+
+            self._shutdown_completed.set()
+
+    def request_shutdown(
+        self, *, wait: bool = False, timeout: float | None = None
+    ) -> None:
+        """Request a clean environment shutdown.
+
+        Args:
+            wait: If True, block until shutdown is completed.
+            timeout: Optional timeout when waiting.
+        """
+        logger = loggers[self.name].general
+        logger.debug("request_shutdown called.")
+
+        if not self._shutdown_requested.is_set():
+            logger.info("Shutdown requested via request_shutdown().")
+            self._shutdown_requested.set()
+
+        if wait:
+            logger.info("Waiting for shutdown to complete.")
+            self._shutdown_completed.wait(timeout=timeout)
+
+    def is_shutdown_complete(self) -> bool:
+        """Check if the environment shutdown is fully complete.
+
+        Returns:
+            bool: True if shutdown has completed, False otherwise.
+        """
+        return self._shutdown_completed.is_set()
+
+    def wait_for_shutdown(self, timeout: float | None = None) -> bool:
+        """Wait for the environment to fully shut down.
+
+        Args:
+            timeout: Optional timeout in seconds to wait. If None, waits
+            indefinitely.
+
+        Returns:
+            bool: True if shutdown completed within the timeout, False if
+            timeout was reached.
+        """
+        return self._shutdown_completed.wait(timeout=timeout)
