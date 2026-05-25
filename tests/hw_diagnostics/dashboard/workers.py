@@ -1,0 +1,516 @@
+"""Background workers that drive the hardware and feed the dashboard state.
+
+Each worker owns one node (torque sensor, actuator, or camera), runs in its own
+thread, and is robust to hardware errors: a failed init or loop iteration is
+reported via ``state.set_status`` and never takes the web server down. Each
+motor tracks ``clip(bias + amplitude*sin(wt), -cap, cap)`` in the actuator's
+native command units (RPM for the CAN/EPOS motors, throttle for an ESC), then
+normalized by the actuator's max for apply().
+"""
+
+# Hardware drivers (canlib, pypylon, serial) and jax are imported lazily inside
+# each worker so the dashboard never loads a driver for a disabled node, or one
+# whose library is absent -- which deliberately trips PLC0415 (import-not-top).
+# ruff: noqa: PLC0415
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import Any
+
+import goggles as gg
+
+from .state import DashboardState
+
+# Valid GSV-3 stream rates (Hz). We stream no faster than we display, so the
+# serial buffer never backs up (a backlog grows the display lag, then overflows
+# and desyncs the byte stream -- the "fine then weird after a while" symptom).
+_GSV_DATARATES = (1, 10, 50, 100, 500, 1000)
+
+
+def _nearest_datarate(hz: float) -> int:
+    """Closest valid GSV stream rate to the requested read rate."""
+    return min(_GSV_DATARATES, key=lambda r: abs(r - hz))
+
+
+class Worker(threading.Thread):
+    """Base worker: a daemon thread with cooperative stop + status reporting."""
+
+    def __init__(self, name: str, state: DashboardState) -> None:
+        """Initialize the worker thread.
+
+        Args:
+            name: Node name (used as the status/feedback key).
+            state: Shared dashboard state.
+        """
+        super().__init__(daemon=True, name=name)
+        self.node_name = name
+        self.state = state
+        self._stop_event = threading.Event()
+        self._rate_ema = 0.0
+        self._last_tick: float | None = None
+        self._last_rate_report = 0.0
+
+    def stop(self) -> None:
+        """Request the worker to stop after the current iteration."""
+        self._stop_event.set()
+
+    def _tick(self) -> None:
+        """Measure the actual loop frequency (EMA) and report it ~2x/s."""
+        now = time.monotonic()
+        if self._last_tick is not None:
+            dt = now - self._last_tick
+            if dt > 0:
+                inst = 1.0 / dt
+                self._rate_ema = (
+                    inst
+                    if self._rate_ema == 0.0
+                    else 0.85 * self._rate_ema + 0.15 * inst
+                )
+        self._last_tick = now
+        if now - self._last_rate_report >= 0.5:
+            self.state.set_rate(self.node_name, self._rate_ema)
+            self._last_rate_report = now
+
+    def run(self) -> None:
+        """Set up, loop until stopped, then tear down -- all error-guarded."""
+        print(f"[dashboard] {self.node_name}: starting...", flush=True)
+        try:
+            self.setup()
+            self.state.set_status(self.node_name, "ok")
+            print(f"[dashboard] {self.node_name}: online", flush=True)
+        except Exception as exc:  # hardware/init failure: report, don't crash
+            self.state.set_status(self.node_name, f"error: {exc}")
+            print(
+                f"[dashboard] {self.node_name}: SETUP FAILED: {exc!r}",
+                flush=True,
+            )
+            return
+        try:
+            self.loop()
+        except Exception as exc:
+            self.state.set_status(self.node_name, f"error: {exc}")
+            print(
+                f"[dashboard] {self.node_name}: LOOP FAILED: {exc!r}",
+                flush=True,
+            )
+        finally:
+            try:
+                self.teardown()
+            except Exception:
+                pass
+
+    def setup(self) -> None:
+        """Acquire hardware. Override in subclasses."""
+
+    def loop(self) -> None:
+        """Run until ``self._stop_event`` is set. Override in subclasses."""
+
+    def teardown(self) -> None:
+        """Release hardware. Override in subclasses."""
+
+
+class TorqueWorker(Worker):
+    """Read a torque sensor at a fixed rate into the sliding-window state."""
+
+    def __init__(
+        self,
+        name: str,
+        state: DashboardState,
+        cfg: dict[str, Any],
+        index: int = 0,
+    ) -> None:
+        """Store config for a single torque sensor (``index`` = its slot)."""
+        super().__init__(name, state)
+        self._cfg = cfg
+        self._index = index
+        self._sensor = None
+        self._period = 1.0 / float(cfg.get("rate_hz", 50))
+
+    def setup(self) -> None:
+        """Load config, resolve the port, build the sensor, start the stream."""
+        from flowgames.settings import RUN_ON_HARDWARE
+        from flowgames.torque.factory import get_torque_sensor
+        from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+        from flowgames.torque.torque_sensor import TorqueSensorConfig
+
+        config = gg.load_configuration(self._cfg["config"])
+        if self._cfg.get("port"):
+            config["port"] = self._cfg["port"]
+        elif self._cfg.get("detect_port") and RUN_ON_HARDWARE:
+            # detect_port returns one port per physical amplifier; pick the
+            # one for this sensor's slot so multiple sensors don't collide.
+            ports = TorqueSensorGSV.detect_port()
+            if self._index >= len(ports):
+                raise RuntimeError(
+                    f"sensor #{self._index} not found ({len(ports)} detected)"
+                )
+            config["port"] = ports[self._index]
+        self._sensor = get_torque_sensor(TorqueSensorConfig.from_config(config))
+        # Configure like the torque diagnostic (set rate, tare, start), but
+        # stream at our display rate -- not the config's 1000 Hz -- so the
+        # serial buffer never backs up. Skipping set_datarate also leaves the
+        # GSV in a format read_measurement can't parse (-> None forever).
+        self._sensor.set_datarate(_nearest_datarate(1.0 / self._period))
+        self._sensor.set_zero()
+        self._sensor.start()
+
+    def loop(self) -> None:
+        """Read into the sliding window; survive glitches without freezing.
+
+        A torque read can fail transiently (a USB hiccup, or a serial overflow
+        that desyncs the byte stream). We never let that kill the thread --
+        which would freeze the plot for good: on error we flag a warning,
+        flush to realign, and carry on. A sustained run of unreadable frames
+        also triggers a flush so the stream re-syncs.
+        """
+        conn = getattr(self._sensor, "serial_connection", None)
+        misses = 0
+        ok = True
+        while not self._stop_event.is_set():
+            self._tick()
+            try:
+                value = self._sensor.read_measurement()
+                # Drain backlog to the latest sample so the plot stays
+                # real-time; bounded so a flooding sensor can't trap us.
+                if conn is not None:
+                    guard = 0
+                    while conn.in_waiting >= 3 and guard < 4000:
+                        latest = self._sensor.read_measurement()
+                        if latest is not None:
+                            value = latest
+                        guard += 1
+            except Exception as exc:  # transient serial error: recover, not die
+                value = None
+                ok = False
+                self.state.set_status(self.node_name, f"warn: {exc}")
+                if conn is not None:
+                    try:
+                        conn.reset_input_buffer()
+                    except Exception:
+                        pass
+            if value is None:
+                misses += 1
+                if conn is not None and misses >= 50:  # ~1s desync -> realign
+                    conn.reset_input_buffer()
+                    misses = 0
+            else:
+                misses = 0
+                if not ok:
+                    self.state.set_status(self.node_name, "ok")
+                    ok = True
+                self.state.push_torque(self.node_name, float(value))
+            time.sleep(self._period)
+
+    def teardown(self) -> None:
+        """Stop the stream and close the serial connection."""
+        if self._sensor is not None:
+            try:
+                self._sensor.stop()
+            finally:
+                close = getattr(self._sensor, "close", None)
+                if close is not None:
+                    close()
+
+
+class ActuatorWorker(Worker):
+    """Drive each motor of one actuator with its own live sinusoid command."""
+
+    def __init__(
+        self, name: str, state: DashboardState, cfg: dict[str, Any]
+    ) -> None:
+        """Store config for one actuator and its motors."""
+        super().__init__(name, state)
+        self._cfg = cfg
+        self._actuator = None
+        self._motor_ids = [int(m["id"]) for m in cfg["motors"]]
+        self._period = 1.0 / float(cfg.get("rate_hz", 30))
+        # _norm_max: the actuator's native max -- the value apply() normalizes
+        # against (RPM for the CAN/EPOS motors, the throttle ceiling for an
+        # ESC). _max_speed: that native max capped by max_command (the safety
+        # ceiling + UI/clamp scale). These differ when max_command is set, and
+        # MUST NOT be conflated: normalize by _norm_max, clamp by _max_speed.
+        self._norm_max: dict[int, float] = {}
+        self._max_speed: dict[int, float] = {}
+        # Some actuators report feedback in a different unit than they command
+        # (the apisqueen ESC takes a throttle fraction but reports RPM), so an
+        # overlay is meaningless -- feedback: false plots the command only.
+        self._read_feedback = bool(cfg.get("feedback", True))
+        from flowgames.settings import RUN_ON_HARDWARE
+
+        self._sim = not RUN_ON_HARDWARE
+
+    def setup(self) -> None:
+        """Load config, detect the port/channel, build the actuator."""
+        from flowgames.actuation import (
+            get_actuator,
+            get_actuator_config_from_dict,
+        )
+
+        config = gg.load_configuration(self._cfg["config"])
+        config["motor_ids"] = self._motor_ids
+        self._resolve_device(config)
+        self._actuator = get_actuator(get_actuator_config_from_dict(config))
+        self._norm_max = self._resolve_norm_max()
+        cap = self._cfg.get("max_command")
+        self._max_speed = {
+            mid: (v if cap is None else min(v, float(cap)))
+            for mid, v in self._norm_max.items()
+        }
+        for mid in self._motor_ids:
+            self.state.set_motor_max(
+                self.node_name, mid, self._max_speed.get(mid, 1.0)
+            )
+
+    def _resolve_norm_max(self) -> dict[int, float]:
+        """Per-motor native max -- the value ``apply()`` normalizes against.
+
+        This is the actuator's ``max_actuation_speed`` (RPM for the CAN/EPOS
+        motors; the throttle ceiling for an ESC). Commands are normalized by
+        this; the separate ``max_command`` cap only limits the clamp + UI.
+        """
+        cfg = getattr(self._actuator, "config", None)
+        ms = getattr(cfg, "max_actuation_speed", None)
+        ids = getattr(cfg, "motor_ids", None) or self._motor_ids
+        if ms is None:
+            return dict.fromkeys(self._motor_ids, 1.0)
+        if isinstance(ms, (list, tuple)):
+            mapping = dict(zip(ids, ms))
+            return {m: float(mapping.get(m, 1.0)) for m in self._motor_ids}
+        return dict.fromkeys(self._motor_ids, float(ms))
+
+    def _resolve_device(self, config: dict[str, Any]) -> None:
+        """Auto-detect the serial port or CAN channel into ``config``."""
+        if self._sim:
+            return  # sim: the factory builds the sim actuator, no device
+        if self._cfg.get("detect_channel"):
+            channels = self._actuator_cls().detect_port()
+            if channels:
+                config["channel"] = int(channels[0])
+        elif self._cfg.get("detect_port"):
+            ports = self._actuator_cls().detect_port()
+            if ports:
+                config["port"] = ports[0]
+
+    def _actuator_cls(self):
+        """Return the concrete actuator class for this worker's name."""
+        from flowgames.actuation.hw import (
+            ActuatorApisqueen,
+            ActuatorMaxon,
+            ActuatorMyActuator,
+        )
+
+        return {
+            "maxon": ActuatorMaxon,
+            "apisqueen": ActuatorApisqueen,
+            "myactuator": ActuatorMyActuator,
+        }[self.node_name]
+
+    def loop(self) -> None:
+        """Apply each motor's sinusoid and publish feedback every tick."""
+        t0 = time.monotonic()
+        while not self._stop_event.is_set():
+            self._tick()
+            t = time.monotonic() - t0
+            command: dict[int, float] = {}
+            targets: dict[int, float] = {}
+            for mid in self._motor_ids:
+                c = self.state.get_command(self.node_name, mid)
+                speed = c.bias + c.amplitude * math.sin(
+                    2.0 * math.pi * c.freq_hz * t
+                )
+                # Clamp to the safety/UI cap, then normalize by the actuator's
+                # NATIVE max for apply() -- not the cap. (Dividing by the cap
+                # would re-inflate the command: a "0.25 cap" on a max=1 ESC
+                # would send full throttle.)
+                cap = self._max_speed.get(mid, 1.0)
+                speed = max(-cap, min(cap, speed))
+                targets[mid] = speed
+                norm = self._norm_max.get(mid, 1.0)
+                command[mid] = speed / norm if norm else 0.0
+            self._actuator.apply(command)
+            feedback = (
+                self._actuator.get_feedback() if self._read_feedback else []
+            )
+            for i, mid in enumerate(self._motor_ids):
+                # None (not NaN) for missing/disabled feedback: NaN serializes
+                # to an invalid-JSON token that breaks the browser's parser.
+                fb = float(feedback[i]) if i < len(feedback) else None
+                if self._sim and self._read_feedback and fb is not None:
+                    # sim actuators echo the normalized command; scale back to
+                    # native units so feedback overlays the commanded value
+                    # (the sim tracks perfectly -- the two lines coincide).
+                    fb *= self._norm_max.get(mid, 1.0)
+                self.state.push_motor(self.node_name, mid, targets[mid], fb)
+            time.sleep(self._period)
+
+    def teardown(self) -> None:
+        """Zero + release the actuator."""
+        if self._actuator is not None:
+            try:
+                self._actuator.stop()
+            finally:
+                close = getattr(self._actuator, "close", None)
+                if close is not None:
+                    close()
+
+
+class CameraWorker(Worker):
+    """Grab PIV pairs, estimate flow, and publish a composite JPEG."""
+
+    def __init__(
+        self, name: str, state: DashboardState, cfg: dict[str, Any]
+    ) -> None:
+        """Store the camera/flow config."""
+        super().__init__(name, state)
+        self._cfg = cfg
+        self._camera = None
+        self._laser = None
+        self._step = None
+        self._make_state = None
+        self._period = 1.0 / float(cfg.get("rate_hz", 5))
+
+    def setup(self) -> None:
+        """Build the camera + flow estimator; the laser fires only on hw."""
+        from flowgames.logging import create_component_loggers, set_loggers
+        from flowgames.settings import RUN_ON_HARDWARE
+        from flowgames.vision.camera import CameraConfig
+        from tests.sim_diagnostics.vision_flow import (
+            build_flow_estimator,
+            flow_shape_from_config,
+        )
+
+        general, episodic = create_component_loggers(
+            name="dashboard_vision", first_episode_number=0
+        )
+        set_loggers(general, episodic)
+
+        config = gg.load_configuration(self._cfg["config"])
+        cam_cfg = dict(config["camera_config"])
+
+        if RUN_ON_HARDWARE:
+            from flowgames.vision.hw import (
+                Laser,
+                LaserStatus,
+                OptolutionCamera,
+            )
+
+            if self._cfg.get("detect_port"):
+                ports = Laser.detect_port()
+                if ports:
+                    config["laser_port"] = ports[0]
+            self._laser = Laser(
+                config["laser_port"],
+                config["laser_name"],
+                config["laser_baud_rate"],
+            )
+            self._laser.send_command(
+                freq=config["laser_freq"],
+                ener_percent=config["laser_ener_percent"],
+                interf=config["laser_interf"],
+                status=LaserStatus.ENABLE,
+            )
+            self._camera = OptolutionCamera(
+                config=CameraConfig.from_config(cam_cfg)
+            )
+            image_shape = (
+                int(cam_cfg["image_height"]),
+                int(cam_cfg["image_width"]),
+            )
+        else:
+            # sim: a simulated camera fed a synthetic vortex; no laser.
+            from flowgames.vision.sim.synthpix import CameraSim
+            from tests.sim_diagnostics.vision_flow import make_known_flow
+
+            sim_cfg = self._cfg.get("sim_config") or {
+                "image_shape": [256, 256],
+                "seeding_density_range": [0.02, 0.04],
+            }
+            h, w = (int(v) for v in sim_cfg.get("image_shape", [256, 256]))
+            cam_cfg.update(
+                sim_config=sim_cfg,
+                image_width=w,
+                image_height=h,
+                triggered_mode=False,
+            )
+            self._camera = CameraSim(CameraConfig.from_config(cam_cfg))
+            self._camera.set_flow_field(make_known_flow((h, w), "vortex", 4.0))
+            image_shape = (h, w)
+
+        est_cfg = gg.load_configuration(self._cfg["flow_estimator"])
+        flow_shape = flow_shape_from_config(image_shape, est_cfg)
+        self._step, self._make_state = build_flow_estimator(
+            image_shape, flow_shape, est_cfg
+        )
+
+    def loop(self) -> None:
+        """Grab, estimate flow, compose a JPEG, and store it."""
+        import jax.numpy as jnp
+        import numpy as np
+
+        est_state = None
+        while not self._stop_event.is_set():
+            self._tick()
+            img1 = self._camera.grab_image()
+            img2 = self._camera.grab_image()
+            if img1 is None or img2 is None:
+                self.state.set_status(
+                    self.node_name, "warn: None image (cable/loop too slow)"
+                )
+                time.sleep(self._period)
+                continue
+            i1 = jnp.asarray(np.asarray(img1), dtype=jnp.float32)[None]
+            i2 = jnp.asarray(np.asarray(img2), dtype=jnp.float32)[None]
+            if est_state is None:
+                est_state = self._make_state(i1)
+            flow = np.asarray(self._step(i1, i2, est_state))
+            self.state.set_camera(_compose_jpeg(np.asarray(img1), flow))
+            self.state.set_status(self.node_name, "ok")
+            time.sleep(self._period)
+
+    def teardown(self) -> None:
+        """Disable the laser and release the camera."""
+        if self._laser is not None:
+            try:
+                self._laser.close()
+            except Exception:
+                pass
+        if self._camera is not None:
+            try:
+                self._camera.close()
+            except Exception:
+                pass
+
+
+def _compose_jpeg(image: Any, flow: Any) -> bytes:
+    """Build a [grayscale | flow magnitude | vorticity] side-by-side JPEG."""
+    import cv2
+    import numpy as np
+
+    target_h = 360
+
+    def _fit(bgr: Any) -> Any:
+        scale = target_h / bgr.shape[0]
+        return cv2.resize(bgr, (int(bgr.shape[1] * scale), target_h))
+
+    gray = np.clip(image, 0, 255).astype(np.uint8)
+    gray = _fit(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
+
+    # flow magnitude -> sequential JET (0 = blue, fast = red).
+    mag = np.linalg.norm(flow, axis=-1)
+    mag_n = np.clip(mag / (float(mag.max()) or 1.0), 0, 1)
+    mag_u8 = (mag_n * 255).astype(np.uint8)
+    heat = _fit(cv2.applyColorMap(mag_u8, cv2.COLORMAP_JET))
+
+    # vorticity (dv/dx - du/dy) -> symmetric map (zero = mid, CW/CCW = ends).
+    u, v = flow[..., 0], flow[..., 1]
+    vort = np.gradient(v, axis=1) - np.gradient(u, axis=0)
+    vort_n = np.clip(vort / (float(np.abs(vort).max()) or 1.0), -1, 1)
+    vort_u8 = (vort_n * 127.5 + 127.5).astype(np.uint8)
+    swirl = _fit(cv2.applyColorMap(vort_u8, cv2.COLORMAP_JET))
+
+    composite = cv2.hconcat([gray, heat, swirl])
+    ok, buf = cv2.imencode(".jpg", composite, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return buf.tobytes() if ok else b""

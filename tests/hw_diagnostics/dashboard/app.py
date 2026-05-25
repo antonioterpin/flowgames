@@ -1,0 +1,260 @@
+"""FlowGames dashboard -- Flask web app + worker orchestration.
+
+Runs every enabled node (torque / actuators / camera) in its own background
+worker and serves a single-page dashboard: a sliding-window torque plot per
+sensor, per-motor sinusoid controls (bias / amplitude / frequency, each
+independent) with an overlaid commanded-vs-feedback speed plot, and a live
+camera + flow stream.
+
+    uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
+        --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml
+"""
+
+from __future__ import annotations
+
+import os
+
+# jax (pulled in by the camera worker) must not pre-allocate the GPU.
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+import argparse
+import math
+import signal
+import threading
+import time
+from typing import Any
+
+import goggles as gg
+from flask import Flask, Response, jsonify, render_template, request
+
+from .state import DashboardState
+from .workers import ActuatorWorker, CameraWorker, TorqueWorker, Worker
+
+app = Flask(__name__)
+
+
+class _Ctx:
+    """Holds the app's runtime objects (set once at startup, then read-only)."""
+
+    def __init__(self) -> None:
+        self.state: DashboardState | None = None
+        self.layout: dict[str, Any] = {}
+        self.workers: list[Worker] = []
+
+
+_ctx = _Ctx()
+
+
+def _window_seconds(config: dict[str, Any]) -> float:
+    """Sliding-window span shared by all plots (top-level; legacy fallback)."""
+    if "window_seconds" in config:
+        return float(config["window_seconds"])
+    return float(config.get("torque", {}).get("window_seconds", 20))
+
+
+def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
+    """Build the JSON-able layout the template + frontend render from."""
+    torque = config.get("torque", {})
+    actuators = [a for a in config.get("actuators", []) if a.get("enabled")]
+    camera = config.get("camera", {})
+    return {
+        "title": config.get("title", "FlowGames dashboard"),
+        "poll_hz": float(config.get("poll_hz", 10)),
+        "window_seconds": _window_seconds(config),
+        "torque": {
+            "enabled": bool(torque.get("enabled")),
+            "sensors": [s["name"] for s in torque.get("sensors", [])],
+        },
+        "actuators": [
+            {
+                "name": a["name"],
+                "motors": a["motors"],
+                "feedback": bool(a.get("feedback", True)),
+            }
+            for a in actuators
+        ],
+        "camera": {"enabled": bool(camera.get("enabled"))},
+    }
+
+
+def _start_workers(config: dict[str, Any], state: DashboardState) -> None:
+    """Spawn one worker per enabled node and mark the rest as off."""
+    torque = config.get("torque", {})
+    if torque.get("enabled"):
+        for i, s in enumerate(torque.get("sensors", [])):
+            cfg = {**s, "rate_hz": torque.get("rate_hz", 50)}
+            _spawn(TorqueWorker(s["name"], state, cfg, index=i))
+
+    for a in config.get("actuators", []):
+        if a.get("enabled"):
+            _spawn(ActuatorWorker(a["name"], state, a))
+        else:
+            state.set_status(a["name"], "off")
+
+    camera = config.get("camera", {})
+    if camera.get("enabled"):
+        _spawn(CameraWorker("camera", state, camera))
+
+
+def _spawn(worker: Worker) -> None:
+    """Register, start, and track a worker."""
+    worker.state.set_status(worker.node_name, "starting")
+    _ctx.workers.append(worker)
+    worker.start()
+
+
+@app.route("/")
+def index() -> str:
+    """Serve the single-page dashboard."""
+    return render_template("index.html", layout=_ctx.layout)
+
+
+def _json_safe(obj: Any) -> Any:
+    """Recursively replace non-finite floats (NaN/Inf) with None.
+
+    ``jsonify`` emits NaN/Infinity as bare tokens that are valid Python json
+    but invalid JSON -- the browser's strict ``JSON.parse`` rejects the whole
+    response, silently blanking the dashboard. So scrub them to null.
+    """
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    return obj
+
+
+@app.route("/api/state")
+def api_state() -> Response:
+    """Return torque windows, per-motor command/feedback, and node status."""
+    state = _ctx.state
+    assert state is not None
+    return jsonify(
+        _json_safe(
+            {
+                "now": state.now(),
+                "torque": state.torque_snapshot(),
+                "motors": state.motor_hist_snapshot(),
+                "motor_max": state.motor_max_snapshot(),
+                "status": state.status_snapshot(),
+                "rates": state.rate_snapshot(),
+            }
+        )
+    )
+
+
+@app.route("/api/actuators/<name>/<int:motor_id>", methods=["POST"])
+def api_command(name: str, motor_id: int) -> Response:
+    """Set the sinusoid command (bias / amplitude / freq) for one motor."""
+    state = _ctx.state
+    assert state is not None
+    body = request.get_json(force=True, silent=True) or {}
+    state.set_command(
+        name,
+        motor_id,
+        bias=float(body.get("bias", 0.0)),
+        amplitude=float(body.get("amplitude", 0.0)),
+        freq_hz=float(body.get("freq_hz", 0.0)),
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/stop", methods=["POST"])
+def api_stop() -> Response:
+    """Emergency: zero every motor command immediately."""
+    state = _ctx.state
+    assert state is not None
+    state.zero_all_commands()
+    return jsonify({"ok": True})
+
+
+@app.route("/stream/camera")
+def stream_camera() -> Response:
+    """MJPEG stream of the latest camera + flow composite."""
+    state = _ctx.state
+    assert state is not None
+
+    def gen():
+        boundary = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
+        while True:
+            jpeg = state.get_camera()
+            if jpeg:
+                yield boundary + jpeg + b"\r\n"
+            time.sleep(0.1)
+
+    return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+
+def main() -> None:
+    """Parse args, load config, start workers, and serve the dashboard."""
+    parser = argparse.ArgumentParser(description="FlowGames dashboard server.")
+    parser.add_argument(
+        "--config",
+        default="tests/hw_diagnostics/dashboard/configs/dashboard.yaml",
+    )
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+
+    # Surface device-level worker logs (sensor/actuator init + errors) in the
+    # terminal -- by default they only go to the goggles socket, so the console
+    # shows nothing about node startup.
+    gg.attach(
+        gg.ConsoleHandler(name="flowgames.dashboard.console", level=gg.INFO),
+        scopes=["flowgames"],
+    )
+
+    config = gg.load_configuration(args.config)
+    torque = config.get("torque", {})
+    window_s = _window_seconds(config)
+    actuator_rates = [
+        float(a.get("rate_hz", 30)) for a in config.get("actuators", [])
+    ]
+    torque_window = int(window_s * float(torque.get("rate_hz", 50)))
+    motor_window = int(window_s * max(actuator_rates or [30]))
+
+    _ctx.state = DashboardState(
+        torque_window=max(torque_window, 1),
+        motor_window=max(motor_window, 1),
+    )
+    _ctx.layout = _build_layout(config)
+    _start_workers(config, _ctx.state)
+
+    # SIGTERM (kill) behaves like Ctrl-C so the finally below always runs --
+    # otherwise the daemon workers are killed without their teardown and the
+    # hardware (spinning motors, lit laser) is left live.
+    signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+
+    try:
+        app.run(host=args.host, port=args.port, threaded=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop_all()
+
+
+def _raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:
+    """SIGTERM handler: re-raise as KeyboardInterrupt to unwind app.run()."""
+    raise KeyboardInterrupt
+
+
+def _stop_all() -> None:
+    """Stop every worker and wait for its teardown (idempotent, safe-off).
+
+    Each worker's teardown puts its node into a safe state (motors zeroed,
+    laser disabled, torque stream stopped); we join so those run *before* the
+    process exits rather than relying on daemon-thread death.
+    """
+    if getattr(_stop_all, "_done", False):
+        return
+    _stop_all._done = True  # type: ignore[attr-defined]
+    for w in _ctx.workers:
+        w.stop()
+    for w in _ctx.workers:
+        if w is not threading.current_thread():
+            w.join(timeout=5.0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,72 @@
+# FlowGames dashboard -- what to run and display.
+#
+# Each section can be disabled (enabled: false). Every enabled node runs in its
+# own background worker; the web UI polls their state and (for actuators) pushes
+# per-motor sinusoid commands.  Motor commands are in RPM: the commanded value
+# clip(bias + amplitude * sin(2*pi*freq*t)) is clamped to the motor's max.
+#
+# Works in simulation: run with FLOWGAMES_SIM=true and every node uses its sim
+# backend (sim torque/actuators, simulated camera)
+
+title: "FlowGames dashboard"
+poll_hz: 10              # frontend state-poll rate (Hz)
+window_seconds: 20       # sliding-window time span shared by ALL plots
+
+torque:
+  enabled: true
+  rate_hz: 50            # sensor read rate
+  sensors:               # add more here -- one card + plot per sensor.
+    # detect_port assigns each sensor a distinct amplifier (by slot order); set
+    # an explicit `port:` per sensor if you want to pin which is which.
+    - name: torque_1
+      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      detect_port: true
+    - name: torque_2
+      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      detect_port: true
+
+actuators:
+  - name: myactuator
+    enabled: true
+    config: tests/hw_diagnostics/configs/myactuator.yaml
+    detect_channel: true
+    rate_hz: 30
+    motors:
+      - {id: 1,  label: "cylinder 1"}
+      - {id: 2,  label: "cylinder 2"}
+      - {id: 3,  label: "cylinder 3"}
+      - {id: 30, label: "propeller 30"}
+      - {id: 31, label: "propeller 31"}
+      - {id: 32, label: "propeller 32"}
+
+  - name: maxon
+    enabled: true
+    config: tests/hw_diagnostics/configs/maxon.yaml
+    detect_port: true
+    rate_hz: 30
+    motors:
+      - {id: 1, label: "maxon cylinder"}
+
+  - name: apisqueen
+    enabled: true
+    config: tests/hw_diagnostics/configs/apisqueen.yaml
+    detect_port: true
+    rate_hz: 30
+    max_command: 0.25       # safety cap on the (normalized) propeller command
+    feedback: false         # ESC reports RPM, command is throttle -> no overlay
+    motors:
+      - {id: 0, label: "propeller A"}
+      - {id: 1, label: "propeller B"}
+      - {id: 2, label: "propeller C"}
+
+camera:
+  enabled: false
+  config: tests/hw_diagnostics/configs/vision.yaml
+  flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
+  detect_port: true       # laser (hardware only)
+  rate_hz: 5
+  sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
+    image_shape: [256, 256]
+    seeding_density_range: [0.02, 0.04]
+    diameter_ranges: [[2, 4]]
+    intensity_ranges: [[120, 255]]
