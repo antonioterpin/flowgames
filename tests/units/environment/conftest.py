@@ -6,7 +6,6 @@ import pytest
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
-from flowgames.environment.types import FlowGamesCmd
 
 
 class DummyAgentConfig:
@@ -81,17 +80,9 @@ def base_env_config() -> dict:
     """Base environment config common to all tests."""
     return {
         "env_node_name": "env",
-        "command_topics": {
-            "torque": "torque_cmd",
-            "vision": "vision_cmd",
-            "actuator": "actuator_cmd",
-        },
-        "reset_spec": [
-            [
-                ("torque", FlowGamesCmd(command="set_zero")),
-                ("vision", FlowGamesCmd(command="reset_state")),
-            ],
-        ],
+        "info_topic": "system.info",
+        "command_topics": {},
+        "reset_spec": [],
         "first_episode_number": 0,
         "experiment": "test",
         "training_run_name": "test",
