@@ -1,0 +1,381 @@
+"""Library-agnostic FlowGames base wrapper with core RPC and logic."""
+
+import functools
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import portal
+from portal.client import Future
+
+from flowgames.environment.types import FlowGamesAction, FlowGamesFeedback
+from flowgames.environment.wrappers.utils import input_checks_env, require_array
+from flowgames.types import ActionValue, ObservationValue
+
+
+class FlowGamesWrapperBase(ABC):
+    """Base FlowGames wrapper with core RPC and logic.
+
+    Does not inherit from gym/gymnasium. Subclasses must inherit from
+    gym.Env or gymnasium.Env and implement _create_action_space() and
+    _create_observation_space() to use the appropriate spaces library.
+    """
+
+    def __init__(
+        self,
+        *,
+        agent_id: str,
+        rpc_host: str,
+        rpc_port: int,
+        action_descriptions: dict[str, dict[str, Any]],
+        obs_shapes: dict[str, tuple[int, ...]],
+        obs_polling_freq: float,
+        action_timeout: float = 5.0,
+        obs_timeout: float = 5.0,
+        close_timeout: float = 5.0,
+    ) -> None:
+        """Initialize the base environment.
+
+        Args:
+            agent_id: The ID of the agent.
+            rpc_host: The RPC host address.
+            rpc_port: The RPC port number.
+            action_descriptions: A dictionary mapping action topics to their
+            descriptions.
+            obs_shapes: A dictionary mapping observation topics to their
+            shapes.
+            obs_polling_freq: Frequency (in Hz) to poll for new observations.
+            action_timeout: Timeout (in seconds) for sending actions.
+            obs_timeout: Timeout (in seconds) for receiving observations.
+            close_timeout: Timeout (in seconds) for closing the RPC connection.
+        """
+        # checks input arguments
+        input_checks_env(
+            agent_id=agent_id,
+            rpc_host=rpc_host,
+            rpc_port=rpc_port,
+            action_descriptions=action_descriptions,
+            obs_shapes=obs_shapes,
+            obs_polling_freq=obs_polling_freq,
+            action_timeout=action_timeout,
+            obs_timeout=obs_timeout,
+            close_timeout=close_timeout,
+        )
+
+        # RPC connection parameters
+        self.agent_id = agent_id
+        self.rpc_host = rpc_host
+        self.rpc_port = rpc_port
+
+        # Connect RPC client to the environment's portal.Server
+        self._client = portal.Client(
+            f"{self.rpc_host}:{self.rpc_port}", name=f"agent-{self.agent_id}"
+        )
+
+        # Try to connect to the server
+        if not self._client.connect(timeout=10.0):
+            raise RuntimeError(
+                "FlowGames RPC call failed. Verify that the environment "
+                "process is running "
+                "and reachable. "
+                f"(agent_id={self.agent_id}, host={self.rpc_host}, "
+                f"port={self.rpc_port}). "
+            )
+
+        # Define the two RPC methods
+        self._perform_action = self._client.perform_action
+        self._get_obs = functools.partial(self._client.get_obs, self.agent_id)
+
+        # Observation shapes
+        self._obs_shapes = obs_shapes
+
+        # Timeouts
+        self.action_timeout = action_timeout
+        self.obs_timeout = obs_timeout
+        self.close_timeout = close_timeout
+
+        # State tracking for final step when episode/run ends
+        self._last_observation: dict[str, ObservationValue] | None = None
+        self._last_reward: float | None = None
+
+        # Create spaces (subclass-specific)
+        self.action_space, self._action_encoders = self._create_action_space(
+            action_descriptions
+        )
+        self.observation_space = self._create_observation_space()
+
+        # Validate action space
+        if not self.action_space.contains(self.action_space.sample()):
+            raise RuntimeError(
+                "action_space.sample() produced a value outside action_space; "
+                "check the action space configuration."
+            )
+
+        # Polling frequency
+        self.obs_polling_freq = obs_polling_freq
+
+    @abstractmethod
+    def _create_action_space(
+        self, action_descs: dict[str, dict[str, Any]]
+    ) -> tuple[Any, dict[str, Callable[[Any], dict[str, ActionValue]]]]:
+        """Create the action space and encoders.
+
+        Must be implemented by subclasses to use either gym.spaces or
+        gymnasium.spaces.
+
+        Returns:
+            Tuple of (action_space, action_encoders_dict)
+        """
+        pass
+
+    @abstractmethod
+    def _create_observation_space(self) -> Any:
+        """Create the observation space.
+
+        Must be implemented by subclasses to use either gym.spaces or
+        gymnasium.spaces.
+        """
+        pass
+
+    def _define_action_space_and_encoder(
+        self, desc: dict[str, Any], space_module: Any
+    ) -> tuple[Any, Callable[[Any], dict[str, ActionValue]]]:
+        """Define action space and encoder for a single action topic.
+
+        Args:
+            desc: The action description dictionary.
+            space_module: Either gym.spaces or gymnasium.spaces module.
+
+        Returns:
+            A tuple containing the action space and encoder function.
+        """
+        if desc["type"] == "continuous":
+            space = space_module.Box(
+                low=-1, high=1, shape=(desc["size"],), dtype=np.float32
+            )
+
+            def encode_continuous(action: Any) -> dict[str, ActionValue]:
+                return {desc["topic"]: action}
+
+            encode = encode_continuous
+
+        elif desc["type"] == "discrete":
+            # Quantized continuous actions in [-1, 1]
+            values = np.linspace(
+                -1.0,
+                1.0,
+                2 * desc["n_actions"] + 1,
+                dtype=np.float32,
+            )
+
+            space = space_module.MultiDiscrete(
+                np.full(desc["size"], len(values), dtype=np.int64)
+            )
+
+            def encode_discrete(action: Any) -> dict[str, ActionValue]:
+                idx = require_array(action).astype(np.int64)
+                return {desc["topic"]: values[idx]}
+
+            encode = encode_discrete
+
+        elif desc["type"] == "moe":
+            space = space_module.Discrete(desc["n_agents"] + 1)
+
+            def encode_moe(action: Any) -> dict[str, ActionValue]:
+                return {desc["topic"]: int(action)}
+
+            encode = encode_moe
+
+        else:
+            raise ValueError("Unknown action type")
+
+        return space, encode
+
+    def _process_observation(
+        self, new_observation: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Validate and process observation from the environment.
+
+        Args:
+            new_observation: Raw observation dict from RPC.
+
+        Returns:
+            Processed observation dict.
+        """
+        if new_observation is None:
+            raise RuntimeError("Received None observation from environment.")
+
+        # Check observation contains all required topics
+        for topic, shape in self._obs_shapes.items():
+            if topic not in new_observation:
+                raise RuntimeError(
+                    f"Missing observation topic '{topic}' from environment."
+                )
+
+            if not isinstance(
+                new_observation[topic], (float, int, np.number, np.ndarray)
+            ):
+                raise RuntimeError(
+                    f"Obs '{topic}' has invalid type "
+                    f"{type(new_observation[topic])}"
+                )
+
+            if isinstance(new_observation[topic], (float, int, np.number)):
+                if shape not in [(), (1,)]:
+                    raise RuntimeError(
+                        f"Obs '{topic}' is scalar but expected shape {shape}"
+                    )
+                if shape == (1,):
+                    new_observation[topic] = np.array(
+                        [new_observation[topic]], dtype=np.float32
+                    )
+                continue
+
+            v = require_array(new_observation[topic])
+            if v.shape == () and shape == (1,):
+                new_observation[topic] = v.reshape((1,))
+                continue
+            if v.shape != shape:
+                raise RuntimeError(
+                    f"Obs '{topic}' shape {v.shape} != expected {shape}"
+                )
+
+        return new_observation
+
+    def _perform_step(
+        self, raw_action: dict[str, Any]
+    ) -> tuple[dict[str, ObservationValue], float, bool]:
+        """Perform action and retrieve observation (Core step logic.).
+
+        Args:
+            raw_action: The action from the agent.
+
+        Returns:
+            Tuple of (observation, reward, done).
+        """
+        # Check action is valid
+        if not self.action_space.contains(raw_action):
+            raise ValueError(
+                f"Action {raw_action} is invalid for action_space "
+                f"{self.action_space}"
+            )
+
+        # Encode per-topic actions
+        action_dict: dict[str, ActionValue] = {}
+        for topic, value in raw_action.items():
+            encoded = self._action_encoders[topic](value)
+            action_dict.update(encoded)
+
+        action = FlowGamesAction(agent_id=self.agent_id, actions=action_dict)
+
+        # Send action to environment
+        self._rpc_result(
+            self._perform_action(action.to_dict()),
+            timeout=self.action_timeout,
+        )
+
+        # Poll observations (during step, exit on done flags)
+        env_obs = self.poll_observations(only_wait_for_ready=False)
+
+        # Check if episode/run is ending (done flags set with ready=False means
+        # obs/reward are None)
+        done = bool(env_obs.episode_done) or bool(env_obs.run_done)
+
+        if done:
+            # Episode/run is ending: return last stored observation/reward
+            assert (
+                self._last_observation is not None
+                and self._last_reward is not None
+            ), "Episode ended but no prior observation/reward available"
+            return self._last_observation, self._last_reward, done
+
+        # Normal case: ready=True with valid obs/reward
+        if env_obs.observation is None or env_obs.reward is None:
+            raise RuntimeError(
+                "Received None observation or reward from environment after "
+                "action."
+            )
+
+        new_observation = self._process_observation(env_obs.observation)
+        new_reward = env_obs.reward
+
+        # Update last observation and reward for next episode-end case
+        self._last_observation = new_observation
+        self._last_reward = new_reward
+
+        return new_observation, new_reward, done
+
+    def _perform_reset(self) -> dict[str, ObservationValue]:
+        """Perform reset and retrieve initial observation (Core reset logic.).
+
+        Returns:
+            Initial observation dict.
+        """
+        # Poll observations until ready (during reset, only wait for ready
+        # flag)
+        env_obs = self.poll_observations(only_wait_for_ready=True)
+        assert (
+            env_obs.observation is not None
+        ), "Received None observation from environment on reset."
+
+        new_observation = self._process_observation(env_obs.observation)
+        self._last_observation = new_observation
+        self._last_reward = env_obs.reward
+
+        return new_observation
+
+    def close(self) -> None:
+        """Close the RPC client connection."""
+        self._client.close(timeout=self.close_timeout)
+
+    def poll_observations(
+        self, only_wait_for_ready: bool = False
+    ) -> FlowGamesFeedback:
+        """Poll observations at the specified frequency.
+
+        Args:
+            only_wait_for_ready: If True, only exit when ready=True (for
+            reset).
+                                If False, exit when ready=True OR
+                                episode_done/run_done=True (for step).
+
+        Returns:
+            A FlowGamesFeedback object.
+        """
+        while True:
+            obs = self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
+            observation = FlowGamesFeedback.from_dict(obs)
+
+            if only_wait_for_ready:
+                # During reset, only care about ready flag
+                if bool(observation.ready):
+                    return observation
+            # During step, exit on ready OR on done flags
+            elif (
+                bool(observation.ready)
+                or bool(observation.episode_done)
+                or bool(observation.run_done)
+            ):
+                return observation
+
+            time.sleep(1.0 / self.obs_polling_freq)
+
+    def _rpc_result(self, future: Future, *, timeout: float) -> dict[str, Any]:
+        """Extract the result from a Portal Future.
+
+        Raises:
+            RuntimeError: If the RPC fails.
+        """
+        try:
+            return future.result(timeout=timeout)  # type: ignore
+        except Exception as e:
+            raise RuntimeError(
+                "FlowGames RPC call failed. Verify that the environment "
+                "process is running "
+                "and reachable. "
+                f"(agent_id={self.agent_id}, host={self.rpc_host}, "
+                f"port={self.rpc_port}). "
+                f"Original error: {type(e).__name__}: {e}"
+            ) from e
