@@ -11,6 +11,7 @@ from ctypes import (
     c_uint,
     c_ushort,
     cdll,
+    create_string_buffer,
 )
 
 import goggles as gg
@@ -102,14 +103,21 @@ class ActuatorMaxon(Actuator):
         self.epos = CDLL(self.epos_library_path)
         general_logger.debug("EPOS2 library loaded successfully.")
 
-        # extract interface name from port (e.g., "/dev/ttyUSB0" -> "USB") and
-        # port number (e.g., "/dev/ttyUSB0" -> "0")
+        # The EPOS interface name (e.g. "USB") and a *hint* at the port name.
+        # NOTE: the port index here is only a hint -- the EPOS D2XX port index
+        # ("USB0") is independent of the kernel's /dev/ttyUSBN number, so the
+        # real port name is resolved from the library in setup() via
+        # _select_epos_ports(); see that method for the rationale.
         m = re.search(r"/dev/tty([A-Za-z]+)(\d+)$", config.port)
-        if not m:
-            raise ValueError(f"Not a tty device: {config.port}")
-        self.interface_name = m.group(1)
-        port_index = m.group(2)
-        self.interface_id = f"{self.interface_name}{port_index}"  # e.g., "USB0"
+        if m:
+            self.interface_name = m.group(1)
+            self.interface_id = (
+                f"{m.group(1)}{m.group(2)}"  # e.g. "USB0" (hint)
+            )
+        else:
+            # config.port is already an EPOS port name (e.g. "USB0"), not a tty.
+            self.interface_name = "USB"
+            self.interface_id = config.port
 
         # --- Minimal velocity filter settings ---
         self._last_good_velocity = 0
@@ -152,6 +160,29 @@ class ActuatorMaxon(Actuator):
         assert (
             general_logger is not None
         ), "general_logger is None in ActuatorMaxon setup"
+
+        # Resolve the real EPOS port name from the library. The D2XX port index
+        # ("USB0") is independent of the kernel's /dev/ttyUSBN number, so the
+        # tty-derived hint is only used if the library actually reports it.
+        epos_ports = self._select_epos_ports()
+        if not epos_ports:
+            raise serial.SerialException(
+                "No EPOS2 device found via VCS_GetPortNameSelection "
+                f"(error 0x{int(self.error_code.value):08x}). Is the motor "
+                "connected and powered?"
+            )
+        if self.interface_id not in epos_ports:
+            if len(epos_ports) > 1:
+                general_logger.warning(
+                    f"Multiple EPOS ports {epos_ports}; '{self.interface_id}' "
+                    f"is not among them -- using '{epos_ports[0]}'."
+                )
+            else:
+                general_logger.info(
+                    f"Using EPOS port '{epos_ports[0]}' (hint "
+                    f"'{self.interface_id}' not reported by the library)."
+                )
+            self.interface_id = epos_ports[0]
 
         # Open the device
         self.keyhandle = self.epos.VCS_OpenDevice(
@@ -610,6 +641,42 @@ class ActuatorMaxon(Actuator):
         )
 
         return np.array([normalized_0_1], dtype=float)
+
+    def _select_epos_ports(self) -> list[str]:
+        """Enumerate the EPOS port names the library exposes for this motor.
+
+        The EPOS library addresses FTDI devices by its own D2XX enumeration
+        index ("USB0", "USB1", ...), which is independent of the kernel's
+        ``/dev/ttyUSBN`` numbering. The library also filters to EPOS2 devices,
+        so the GSV-3USB torque amplifiers (also FTDI) never appear here. We use
+        this instead of parsing the tty number, which silently produces an
+        invalid port name (e.g. "USB3") whenever the two indices diverge.
+
+        Returns:
+            The valid EPOS port names, in library order (e.g. ``["USB0"]``).
+        """
+        names: list[str] = []
+        buf = create_string_buffer(256)
+        end_of_selection = c_int(0)
+        start_of_selection = c_int(1)  # TRUE on the first call, FALSE after
+        while True:
+            ret = self.epos.VCS_GetPortNameSelection(
+                self.device_name.encode("utf-8"),
+                self.protocol_stack_name.encode("utf-8"),
+                self.interface_name.encode("utf-8"),
+                start_of_selection,
+                buf,
+                c_ushort(len(buf)),
+                byref(end_of_selection),
+                byref(self.error_code),
+            )
+            if ret == 0:
+                break
+            names.append(buf.value.decode("utf-8"))
+            if end_of_selection.value:
+                break
+            start_of_selection = c_int(0)
+        return names
 
     @classmethod
     def detect_port(cls) -> list[str]:
