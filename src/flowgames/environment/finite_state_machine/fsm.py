@@ -1,0 +1,363 @@
+"""Finite State Machine for FlowGames environment."""
+
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.finite_state_machine.lock_manager import (
+    FlowGamesLockManager,
+    LockStrategies,
+)
+
+from .types import AgentPhase, FSMOutcome, FSMOutcomeType
+
+
+class FlowGamesFSM:
+    """Finite State Machine for the FlowGames environment.
+
+    Supports:
+    - async / sync actions
+    - async / sync observations
+    """
+
+    def __init__(
+        self,
+        agents_config: AgentsConfig,
+        *,
+        lock_strategy: LockStrategies = "per_agent",
+    ) -> None:
+        """Initialize the FSM.
+
+        Args:
+            agents_config: Configuration of the agents in the environment.
+            lock_strategy: Locking strategy used for thread safety.
+                - "global": one read-write lock shared by all agents.
+                - "per_agent": one read-write lock per agent.
+        """
+        self._sync_actions = agents_config.sync_actions
+        self._sync_obs = agents_config.sync_obs
+        self._agent_ids = tuple(sorted(agents_config.agents.keys()))
+
+        # For each agent, which obs topics are required
+        self._obs_required: dict[str, set[str]] = {
+            agent_id: set(cfg.obs_spec)
+            for agent_id, cfg in agents_config.agents.items()
+        }
+
+        # Thread safety
+        self._lock = FlowGamesLockManager(
+            agent_ids=self._agent_ids,
+            strategy=lock_strategy,
+        )
+
+        self.reset()
+
+    def reset(self) -> None:
+        """Reset FSM to initial state."""
+        # Acquire a global write lock to ensure no other operations
+        # are in progress while resetting the FSM.
+        with self._lock.lock_all(mode="write"):
+            # Start-of-episode: agents must first receive an observation
+            # (reset semantics).
+            # Agents with empty obs_spec are immediately ready.
+            self._phase: dict[str, AgentPhase] = {}
+            self._obs_ready_agents: dict[str, bool] = {}
+
+            for agent_id in self._agent_ids:
+                self._phase[agent_id] = AgentPhase.WAITING_FOR_OBS
+                self._obs_ready_agents[agent_id] = False
+                if not self._obs_required[agent_id]:
+                    if self._sync_obs:
+                        # ready, but wait for barrier
+                        self._obs_ready_agents[agent_id] = True
+                    else:
+                        # ready immediately
+                        self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
+
+            if self._sync_obs:
+                # check if all agents have no obs requirements
+                self._try_release_obs_barrier()
+
+            # Agents that have submitted their actions and are waiting
+            # for the application of the actions
+            self._pending_actions: dict[str, bool] = {
+                agent_id: False for agent_id in self._agent_ids
+            }
+
+            # For each agent, which obs topics have been received so far
+            self._obs_received: dict[str, set[str]] = {
+                agent_id: set() for agent_id in self._agent_ids
+            }
+
+    def phase_of_agent(self, agent_id: str) -> AgentPhase:
+        """Get the current phase of an agent.
+
+        Args:
+            agent_id: ID of the agent.
+
+        Returns:
+            Current phase of the agent.
+        """
+        with self._lock.lock_agent(agent_id, mode="read"):
+            return self._phase[agent_id]
+
+    def on_action_received(self, agent_id: str) -> list[FSMOutcome]:
+        """Handle action received from an agent.
+
+        This event is triggered when an agent finishes computing an action
+        and attempts to submit it to the environment.
+
+        Args:
+            agent_id: ID of the agent submitting the action.
+
+        Returns:
+            A list of FSMOutcome describing how the environment should react:
+
+            - DENY (one):
+                The agent attempted to submit an action in an invalid phase.
+                The action must be rejected.
+
+            - APPLY_ACTION (one per agent):
+                For each agent, the action should be applied immediately.
+                This happens either in async-action mode, or when all agents
+                have submitted their actions in sync-action mode.
+
+            - NO_OP (one):
+                In sync-action mode, the agent's action has been recorded,
+                but not all agents have submitted their actions yet.
+                No further action is taken at this time.
+        """
+        # async-actions path
+        if not self._sync_actions:
+            with self._lock.lock_agent(agent_id, mode="write"):
+                if self._phase[agent_id] != AgentPhase.COMPUTING_ACTION:
+                    return [
+                        FSMOutcome(
+                            FSMOutcomeType.DENY,
+                            agent_id=agent_id,
+                            reason="action not allowed in current phase",
+                        )
+                    ]
+
+                self._phase[agent_id] = AgentPhase.ACTION_SUBMITTED
+                self._pending_actions[agent_id] = True
+                return [
+                    FSMOutcome(FSMOutcomeType.APPLY_ACTION, agent_id=agent_id)
+                ]
+
+        # sync-actions path
+        # Without a single lock over "mark pending + check all()", two
+        # agents could both
+        # observe "all pending" and each emit APPLY_ACTION for all agents
+        # (duplicate release).
+        with self._lock.lock_all(mode="write"):
+            if self._phase[agent_id] != AgentPhase.COMPUTING_ACTION:
+                return [
+                    FSMOutcome(
+                        FSMOutcomeType.DENY,
+                        agent_id=agent_id,
+                        reason="action not allowed in current phase",
+                    )
+                ]
+
+            self._phase[agent_id] = AgentPhase.ACTION_SUBMITTED
+            self._pending_actions[agent_id] = True
+            if all(self._pending_actions.values()):
+                return [
+                    FSMOutcome(FSMOutcomeType.APPLY_ACTION, agent_id=a)
+                    for a in self._pending_actions.keys()
+                ]
+
+            return [FSMOutcome(FSMOutcomeType.NO_OP)]
+
+    def on_action_applied(self, agent_id: str) -> FSMOutcome:
+        """Handle action applied event.
+
+        This event is triggered by the environment after executing the
+        previously submitted action. It advances the agent into the
+        observation-collection phase.
+
+        Args:
+            agent_id: ID of the agent whose action was applied.
+
+        Returns:
+            FSMOutcome describing the validity of the transition:
+
+            - DENY:
+                No action was pending from the agent when this event was
+                triggered.
+                Indicates an invalid or out-of-order call.
+
+            - NO_OP:
+                The agent was pending and has been processed.
+                The agent has been advanced to the observation-collection phase.
+        """
+        with self._lock.lock_agent(agent_id, mode="write"):
+            if not self._pending_actions[agent_id]:
+                return FSMOutcome(
+                    FSMOutcomeType.DENY,
+                    agent_id=agent_id,
+                    reason="no pending action to apply",
+                )
+
+            self._pending_actions[agent_id] = False
+            self._phase[agent_id] = AgentPhase.WAITING_FOR_OBS
+            self._obs_received[agent_id].clear()
+
+            # agents with no obs requirements
+            if not self._obs_required[agent_id]:
+                if self._sync_obs:
+                    self._obs_ready_agents[agent_id] = True
+                else:
+                    self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
+
+        # if an agent with no obs requirements is the last to apply action
+        # and all the other agents have already received their obs,
+        # we need to release the obs barrier
+        if not self._obs_required[agent_id] and self._sync_obs:
+            with self._lock.lock_all(mode="write"):
+                self._try_release_obs_barrier()
+
+        return FSMOutcome(FSMOutcomeType.NO_OP)
+
+    def on_observation_received(self, topic: str) -> list[FSMOutcome]:
+        """Handle observation received event.
+
+        This event is triggered whenever the environment receives a new
+        observation. The FSM tracks which agents have now received all
+        required observation topics.
+
+        Args:
+            topic: Observation topic that has just arrived.
+
+        Returns:
+            A list of FSMOutcome objects describing which agents are now
+            ready to consume their observations:
+
+            This is useful for debugging and logging purposes.
+
+            - RETURN_OBS:
+                The agent has received all required observation topics and
+                is now allowed to consume its observation.
+
+            The list may be empty if no agent becomes ready as a result
+            of this observation.
+        """
+        with self._lock.lock_all(mode="write"):
+            for agent_id, phase in self._phase.items():
+                if phase != AgentPhase.WAITING_FOR_OBS:
+                    continue
+                if topic not in self._obs_required[agent_id]:
+                    continue
+
+                self._obs_received[agent_id].add(topic)
+
+                if self._obs_received[agent_id] == self._obs_required[agent_id]:
+                    self._obs_ready_agents[agent_id] = True
+
+            # -------- sync vs async obs --------
+            if not self._sync_obs:
+                ready_agents = [
+                    agent_id
+                    for agent_id, ready in self._obs_ready_agents.items()
+                    if ready
+                ]
+                for agent_id in ready_agents:
+                    self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
+                    self._obs_ready_agents[agent_id] = False
+                return [
+                    FSMOutcome(FSMOutcomeType.RETURN_OBS, agent_id=agent_id)
+                    for agent_id in ready_agents
+                ]
+
+            if self._try_release_obs_barrier():
+                return [
+                    FSMOutcome(FSMOutcomeType.RETURN_OBS, agent_id=agent_id)
+                    for agent_id in self._agent_ids
+                ]
+
+            return []
+
+    def on_obs_requested(self, agent_id: str) -> FSMOutcome:
+        """Handle an explicit observation request from an agent.
+
+        This event is triggered when an agent requests to consume its
+        observation.
+
+        Args:
+            agent_id: ID of the requesting agent.
+
+        Returns:
+            FSMOutcome describing whether the observation can be returned:
+
+            - RETURN_OBS:
+                The observation is available and should be returned to the
+                agent.
+
+            - DENY:
+                The agent is not yet in a phase where an observation may be
+                consumed.
+        """
+        # An extra _try_release_obs_barrier is needed here in case
+        # all agents have no obs requirements.
+        if not any(self._obs_required.values()) and self._sync_obs:
+            with self._lock.lock_all(mode="write"):
+                self._try_release_obs_barrier()
+
+        with self._lock.lock_agent(agent_id, mode="write"):
+            if self._phase[agent_id] != AgentPhase.OBS_AVAILABLE:
+                return FSMOutcome(
+                    FSMOutcomeType.DENY,
+                    agent_id=agent_id,
+                    reason="observation not available",
+                )
+
+            return FSMOutcome(
+                FSMOutcomeType.RETURN_OBS,
+                agent_id=agent_id,
+            )
+
+    def on_obs_consumed(self, agent_id: str) -> FSMOutcome:
+        """Handle observation consumed by an agent.
+
+        This event is triggered when an agent has finished processing
+        its observation and is ready to start computing its next action.
+
+        Args:
+            agent_id: ID of the agent consuming the observation.
+
+        Returns:
+            FSMOutcome describing the result of the transition:
+
+            - NO_OP:
+                The observation was successfully consumed and the agent
+                may start computing its next action.
+
+            - DENY:
+                The agent attempted to consume an observation in an
+                invalid phase.
+        """
+        with self._lock.lock_agent(agent_id, mode="write"):
+            if self._phase[agent_id] != AgentPhase.OBS_AVAILABLE:
+                return FSMOutcome(
+                    FSMOutcomeType.DENY,
+                    agent_id=agent_id,
+                    reason="cannot consume observation",
+                )
+
+            self._phase[agent_id] = AgentPhase.COMPUTING_ACTION
+            self._obs_received[agent_id].clear()
+
+            return FSMOutcome(FSMOutcomeType.NO_OP)
+
+    def _try_release_obs_barrier(self) -> bool:
+        """Try to release the observation barrier if in sync-obs mode.
+
+        Returns:
+            True if the barrier was released, False otherwise.
+        """
+        if all(self._obs_ready_agents.values()):
+            for agent_id in self._agent_ids:
+                self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
+            self._obs_ready_agents = {
+                agent_id: False for agent_id in self._agent_ids
+            }
+            return True
+        return False
