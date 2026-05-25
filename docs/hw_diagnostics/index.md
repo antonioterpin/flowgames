@@ -7,6 +7,7 @@ Manual testing scripts for individual components (actuators, sensors, cameras, e
 ```{toctree}
 :maxdepth: 1
 
+dashboard
 apisqueen-actuation
 integration-v0-collect-data-sinusoid
 integration-v0-demo

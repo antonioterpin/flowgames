@@ -250,7 +250,14 @@ class ActuatorWorker(Worker):
         )
 
         config = gg.load_configuration(self._cfg["config"])
-        config["motor_ids"] = self._motor_ids
+        # Address motors the way this actuator expects: a positional ESC (the
+        # apisqueen) counts actuators; the CAN/EPOS motors are keyed by id.
+        # Injecting motor_ids into a positional config is rejected with a
+        # warning, so set n_actuators there instead.
+        if "n_actuators" in config:
+            config["n_actuators"] = len(self._motor_ids)
+        else:
+            config["motor_ids"] = self._motor_ids
         self._resolve_device(config)
         self._actuator = get_actuator(get_actuator_config_from_dict(config))
         self._norm_max = self._resolve_norm_max()
@@ -371,6 +378,21 @@ class CameraWorker(Worker):
         self._step = None
         self._make_state = None
         self._period = 1.0 / float(cfg.get("rate_hz", 5))
+        # Acquisition and display are decoupled: a grab thread drains the
+        # camera as fast as it delivers (so its buffer never overflows and
+        # drops frames), publishing the latest consecutive pair here; the
+        # worker's own loop estimates flow on that pair at the display rate.
+        self._frame_lock = threading.Lock()
+        self._prev = None
+        self._curr = None
+        self._grab_thread: threading.Thread | None = None
+        self._cam_ok = True
+        from flowgames.settings import RUN_ON_HARDWARE
+
+        # On hardware grab_image() blocks until the next frame, pacing the grab
+        # loop at the camera rate; the sim camera returns instantly, so pace it
+        # to a realistic rate instead of busy-spinning a core.
+        self._sim = not RUN_ON_HARDWARE
 
     def setup(self) -> None:
         """Build the camera + flow estimator; the laser fires only on hw."""
@@ -445,33 +467,77 @@ class CameraWorker(Worker):
             image_shape, flow_shape, est_cfg
         )
 
+        # Start draining the camera immediately; the worker's loop() consumes.
+        self._grab_thread = threading.Thread(
+            target=self._grab_loop,
+            name=f"{self.node_name}-grab",
+            daemon=True,
+        )
+        self._grab_thread.start()
+
+    def _set_cam_status(self, msg: str, ok: bool) -> None:
+        """Report camera status only on a healthy<->unhealthy transition."""
+        if ok != self._cam_ok:
+            self._cam_ok = ok
+            self.state.set_status(self.node_name, msg)
+
+    def _grab_loop(self) -> None:
+        """Drain the camera into the latest consecutive frame pair.
+
+        Runs as fast as the camera delivers so its buffer never overflows
+        (an overflow is what drops frames). The badge shows this acquisition
+        rate; the display loop samples the pair at its own, slower pace.
+        """
+        while not self._stop_event.is_set():
+            self._tick()  # camera badge reports the acquisition rate
+            if self._sim:  # sim grab is instant -> pace to a realistic rate
+                time.sleep(1.0 / 60.0)
+            try:
+                img = self._camera.grab_image()
+            except Exception as exc:  # transient grab error: warn, keep going
+                self._set_cam_status(f"warn: grab failed ({exc})", ok=False)
+                time.sleep(0.005)
+                continue
+            if img is None:
+                # None == acquisition couldn't keep up -> a dropped frame.
+                self._set_cam_status(
+                    "warn: dropping frames (cable/code too slow)", ok=False
+                )
+                time.sleep(0.005)
+                continue
+            self._set_cam_status("ok", ok=True)
+            with self._frame_lock:
+                self._prev, self._curr = self._curr, img
+
     def loop(self) -> None:
-        """Grab, estimate flow, compose a JPEG, and store it."""
+        """Estimate flow on the latest frame pair and publish a JPEG.
+
+        Decoupled from acquisition (see _grab_loop): runs at the display rate
+        on whatever the freshest consecutive pair is, so a slow estimate never
+        stalls the camera or drops frames.
+        """
         import jax.numpy as jnp
         import numpy as np
 
         est_state = None
         while not self._stop_event.is_set():
-            self._tick()
-            img1 = self._camera.grab_image()
-            img2 = self._camera.grab_image()
-            if img1 is None or img2 is None:
-                self.state.set_status(
-                    self.node_name, "warn: None image (cable/loop too slow)"
-                )
+            with self._frame_lock:
+                prev, curr = self._prev, self._curr
+            if prev is None or curr is None:
                 time.sleep(self._period)
                 continue
-            i1 = jnp.asarray(np.asarray(img1), dtype=jnp.float32)[None]
-            i2 = jnp.asarray(np.asarray(img2), dtype=jnp.float32)[None]
+            i1 = jnp.asarray(np.asarray(prev), dtype=jnp.float32)[None]
+            i2 = jnp.asarray(np.asarray(curr), dtype=jnp.float32)[None]
             if est_state is None:
                 est_state = self._make_state(i1)
             flow = np.asarray(self._step(i1, i2, est_state))
-            self.state.set_camera(_compose_jpeg(np.asarray(img1), flow))
-            self.state.set_status(self.node_name, "ok")
+            self.state.set_camera(_compose_jpeg(np.asarray(curr), flow))
             time.sleep(self._period)
 
     def teardown(self) -> None:
-        """Disable the laser and release the camera."""
+        """Stop the grab thread, disable the laser, release the camera."""
+        if self._grab_thread is not None:
+            self._grab_thread.join(timeout=3.0)
         if self._laser is not None:
             try:
                 self._laser.close()

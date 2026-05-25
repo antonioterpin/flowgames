@@ -1,0 +1,160 @@
+# FlowGames dashboard
+
+A config-driven web dashboard that runs every enabled node (torque sensors,
+actuators, camera) in its own background thread and serves a single-page UI:
+sliding-window torque plots, per-motor sinusoid controls with an overlaid
+commanded-vs-feedback plot, a live camera + flow stream, and a measured loop
+frequency and status badge per component.
+
+It lives in `tests/hw_diagnostics/dashboard/` and is the all-in-one successor
+to the individual diagnostic scripts — use it to drive and watch the whole
+setup at once.
+
+## What this tests
+
+- All sensors and actuators running concurrently, each in its own worker.
+- Live torque readings (one sliding-window plot per sensor).
+- Per-motor sinusoid tracking on the CAN/EPOS motors (commanded vs feedback).
+- Camera acquisition + flow estimation (image / flow magnitude / vorticity).
+- That each loop holds its target rate (shown per component).
+
+## Running
+
+From the repository root:
+
+```bash
+# hardware
+GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock TMPDIR=$HOME/uvtmp \
+  uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
+  --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml --port 4321
+```
+
+Then open <http://localhost:4321> on the host machine. The server binds
+`0.0.0.0`, so from another machine — e.g. over **Tailscale** — use the host's
+IP instead of `localhost`: `http://<host-ip>:4321`. Tailscale addresses are in
+the `100.x.y.z` range; find the host's with `tailscale ip -4`.
+
+To run **without hardware**, set the simulation flag — every node uses its sim
+backend (simulated torque/actuators, a synthetic camera, no laser):
+
+```bash
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
+  TMPDIR=$HOME/uvtmp uv run --extra dev python -m \
+  tests.hw_diagnostics.dashboard.app \
+  --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml --port 4321
+```
+
+Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
+`--port` (default `8000`).
+
+```{note}
+Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
+graceful shutdown that stops **and joins** every worker so its teardown runs —
+motors are zeroed and the laser is disabled. A hard `kill -9` (`SIGKILL`) skips
+that, leaving motors spinning / the laser lit, so avoid it.
+```
+
+## Configuration
+
+The dashboard is entirely driven by a YAML layout file
+(`configs/dashboard.yaml`). Each section can be turned off with
+`enabled: false`; every enabled node is started in its own worker. The
+component configs it points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are
+the same ones the standalone diagnostics use.
+
+### Top level
+
+| key              | meaning                                                  |
+| ---------------- | -------------------------------------------------------- |
+| `title`          | Page title.                                              |
+| `poll_hz`        | How often the browser polls `/api/state` (Hz).           |
+| `window_seconds` | Sliding-window time span shared by **all** plots.        |
+
+### `torque`
+
+```yaml
+torque:
+  enabled: true
+  rate_hz: 50             # sensor read rate
+  sensors:                # one card + plot per entry; add as many as you have
+    - name: torque_1
+      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      detect_port: true
+    - name: torque_2
+      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      detect_port: true
+```
+
+- `rate_hz` — the display read rate. The worker sets the GSV stream to this
+  rate (not the config's 1000 Hz) and drains the serial buffer each cycle, so
+  it never backs up and freezes; a stalled stream auto-resyncs.
+- `sensors` — one entry per amplifier. `detect_port: true` assigns each entry a
+  distinct amplifier by slot order; pin a specific device with an explicit
+  `port: /dev/ttyUSBx` per sensor instead. Readings are shown raw (N·m).
+
+### `actuators`
+
+A list; each entry is one actuator and its motors.
+
+```yaml
+actuators:
+  - name: myactuator                  # maxon | apisqueen | myactuator
+    enabled: true
+    config: tests/hw_diagnostics/configs/myactuator.yaml
+    detect_channel: true              # CAN channel (myactuator); else detect_port
+    rate_hz: 30                       # command/feedback loop rate
+    motors:
+      - {id: 1, label: "cylinder 1"}  # id is the CAN/EPOS node id
+```
+
+- `detect_channel` / `detect_port` — auto-resolve the CAN channel (myactuator)
+  or serial port (maxon, apisqueen). For maxon the picked tty is only a hint;
+  the real EPOS port is resolved from the library.
+- `rate_hz` — how fast the worker applies the command and reads feedback.
+- `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
+  for a positional ESC (apisqueen) it is the 0-based index. Each card exposes
+  independent `bias` / `amplitude` / `freq` inputs and the motor tracks
+  `clip(bias + amplitude·sin(2π·freq·t))` clamped to its max.
+- `max_command` *(optional)* — a safety ceiling on the commanded value (in the
+  actuator's native units). It bounds both the clamp and the UI scale, e.g.
+  `0.25` limits the apisqueen propellers to a quarter throttle. The command is
+  normalized by the actuator's own max, not this cap.
+- `feedback` *(optional, default `true`)* — set `false` for actuators whose
+  feedback unit differs from their command (the apisqueen ESC reports RPM but
+  is commanded a throttle fraction), so the plot shows the command only instead
+  of a meaningless overlay.
+
+### `camera`
+
+```yaml
+camera:
+  enabled: true
+  config: tests/hw_diagnostics/configs/vision.yaml
+  flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
+  detect_port: true       # laser (hardware only)
+  rate_hz: 5              # flow-estimate / display rate
+  sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
+    image_shape: [256, 256]
+    seeding_density_range: [0.02, 0.04]
+    diameter_ranges: [[2, 4]]
+    intensity_ranges: [[120, 255]]
+```
+
+- `config` / `flow_estimator` — the camera and flow-estimator configs (shared
+  with the vision diagnostic).
+- `detect_port` — auto-detect the laser serial port (hardware only).
+- `rate_hz` — the **display** rate (flow estimate + JPEG). Acquisition is
+  separate: a dedicated grab thread drains the camera as fast as it delivers
+  frames, so the buffer never overflows and drops frames; the displayed
+  acquisition rate (the camera badge) tells you whether it is keeping up.
+- `sim_config` — synthetic-camera parameters used only under `FLOWGAMES_SIM`.
+
+## Notes
+
+- **Status badge** per node: `online` (green), `starting`, `warn: …`, or
+  `error: …` (the message says what failed). Worker startup also prints to the
+  server terminal (`[dashboard] <node>: online` / `SETUP FAILED: …`).
+- **Stop all** zeroes every motor command immediately.
+- The camera stream shows three panels: grayscale image, flow magnitude, and
+  vorticity.
+```
