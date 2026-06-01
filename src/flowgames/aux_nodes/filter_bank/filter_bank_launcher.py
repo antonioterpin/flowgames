@@ -160,7 +160,7 @@ def launch_filter_bank(
     if run_start_time is None:
         general_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
-            "Defaulting to current time.monotonic()."
+            "Defaulting to current time.perf_counter()."
         )
 
     sampling_hz = float(config.get("sampling_hz", 0.0))
@@ -184,7 +184,7 @@ def launch_filter_bank(
     publisher.ready()
 
     # Synchronize initial publish time with run_start_time
-    now = time.monotonic()
+    now = time.perf_counter()
     next_sample = run_start_time if run_start_time is not None else now
     # Advance to first publish time after current time
     while next_sample < now:
@@ -194,7 +194,7 @@ def launch_filter_bank(
     try:
         with gg.GracefulShutdown() as g:
             while not publisher.is_stopping and not g.stop:
-                now = time.monotonic()
+                now = time.perf_counter()
 
                 if timer_mode and now >= next_publish:
                     publisher.publish_output()

@@ -101,7 +101,7 @@ def _publish_loop(
     period = 1.0 / sampling_hz
     publish_counter = 0
 
-    now = time.monotonic()
+    now = time.perf_counter()
     last_publish_time = run_start_time if run_start_time is not None else now
     while last_publish_time < now:
         last_publish_time += period
@@ -109,7 +109,7 @@ def _publish_loop(
 
     with gg.GracefulShutdown() as g:
         while not publisher.is_stopping and not g.stop:
-            now = time.monotonic()
+            now = time.perf_counter()
             if now >= next_sample:
                 torque = publisher.get_torque()
 
@@ -159,7 +159,7 @@ def launch_torque_sensor(
     if run_start_time is None:
         general_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
-            "Defaulting to current time.monotonic()."
+            "Defaulting to current time.perf_counter()."
         )
 
     should_publish = bool(config.get("publish_torque", True))

@@ -142,8 +142,8 @@ class FilterBankPublisher(ComponentNode):
 
         if self.should_publish and not self.timer_mode:
             # Retry publishing until the environment accepts the value (event-based mode only)
-            last_log_time = time.monotonic()
-            start_time = time.monotonic()
+            last_log_time = time.perf_counter()
+            start_time = time.perf_counter()
 
             while True:
                 futures = self.publish(self.output_topic, filtered)
@@ -156,7 +156,7 @@ class FilterBankPublisher(ComponentNode):
                         accepted = False
                         break
 
-                now = time.monotonic()
+                now = time.perf_counter()
                 elapsed = now - start_time
                 if accepted:
                     general_logger.info(
@@ -219,7 +219,7 @@ class FilterBankPublisher(ComponentNode):
         if not has_value:
             return False
 
-        now = time.monotonic()
+        now = time.perf_counter()
 
         # Log time between publishes using log_value
         if self._last_publish_time is not None:

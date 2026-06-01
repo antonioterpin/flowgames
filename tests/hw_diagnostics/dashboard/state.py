@@ -42,11 +42,11 @@ class DashboardState:
         self._camera_jpeg: bytes | None = None
         self._status: dict[str, str] = {}
         self._rates: dict[str, float] = {}
-        self._t0 = time.monotonic()
+        self._t0 = time.perf_counter()
 
     def now(self) -> float:
         """Seconds since the dashboard started (shared clock for plots)."""
-        return time.monotonic() - self._t0
+        return time.perf_counter() - self._t0
 
     # ---- torque ---------------------------------------------------------
     def push_torque(self, name: str, value: float) -> None:

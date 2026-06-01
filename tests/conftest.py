@@ -62,8 +62,8 @@ def wait_file_exists() -> Callable[[str | Path, float, float], None]:
         poll_s: float = 0.02,
     ) -> None:
         p = Path(path)
-        t0 = time.time()
-        while time.time() - t0 < timeout_s:
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < timeout_s:
             if p.exists():
                 return
             time.sleep(poll_s)

@@ -177,7 +177,7 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
 
     frame_count = 0
     n_viz = 0
-    start = time.time()
+    start = time.perf_counter()
     with gg.GracefulShutdown() as g:
         while not g.stop:
             img, img2 = camera.grab_image(), camera.grab_image()
@@ -190,9 +190,9 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
                 continue
 
             frame_count += 1
-            if time.time() - start > 1:
+            if time.perf_counter() - start > 1:
                 logger.info(f"FPS: {frame_count}")
-                start = time.time()
+                start = time.perf_counter()
                 frame_count = 0
 
             if n_viz < args.store_viz:
@@ -289,7 +289,7 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
     try:
         with gg.GracefulShutdown() as g:
             while not g.stop:
-                loop_start = time.monotonic()
+                loop_start = time.perf_counter()
                 image1, image2 = publisher.get_images()
                 if image1 is None or image2 is None:
                     logger.warning(
@@ -326,7 +326,7 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
                     max_flow=max_flow,
                 )
 
-                sleep_s = LOOP_PERIOD_S - (time.monotonic() - loop_start)
+                sleep_s = LOOP_PERIOD_S - (time.perf_counter() - loop_start)
                 if sleep_s > 0:
                     time.sleep(sleep_s)
     finally:

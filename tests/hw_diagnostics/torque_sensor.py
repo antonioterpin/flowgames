@@ -112,14 +112,14 @@ def _sample_loop(
         - reads_total: Total number of read_measurement calls made.
     """
     dt = 1.0 / max(1, target_hz)
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     t_next = t0
 
     values: list[float] = []
     none_count = 0
     reads_total = 0
 
-    while (time.monotonic() - t0) < seconds and not stop.requested:
+    while (time.perf_counter() - t0) < seconds and not stop.requested:
         meas = sensor.read_measurement()
         reads_total += 1
 
@@ -130,7 +130,7 @@ def _sample_loop(
             values.append(float(meas))
 
         t_next += dt
-        sleep_s = t_next - time.monotonic()
+        sleep_s = t_next - time.perf_counter()
         if sleep_s > 0:
             time.sleep(sleep_s)
 
@@ -347,9 +347,9 @@ def cmd_raw(sensor, _, __, ___) -> None:
 
     try:
         while True:
-            t = time.time()
+            t = time.perf_counter()
             measurement = sensor.read_measurement()
-            delay = time.time() - t
+            delay = time.perf_counter() - t
 
             if measurement is None:
                 logger.warning("Received None measurement.")
@@ -374,7 +374,7 @@ def cmd_filtered(sensor, _, torque_config, __) -> None:
 
     try:
         while True:
-            t = time.time()
+            t = time.perf_counter()
             measurement = sensor.read_measurement()
 
             if measurement is None:
@@ -382,7 +382,7 @@ def cmd_filtered(sensor, _, torque_config, __) -> None:
                 continue
 
             filtered_measurement = filter_fn(np.array([measurement])).item()
-            delay = time.time() - t
+            delay = time.perf_counter() - t
 
             logger.info(
                 f"Filtered Measurement: {filtered_measurement}, "
@@ -403,9 +403,9 @@ def cmd_raw_filtered(sensor, _, torque_config, __) -> None:
 
     try:
         while True:
-            t = time.time()
+            t = time.perf_counter()
             measurement = sensor.read_measurement()
-            delay = time.time() - t
+            delay = time.perf_counter() - t
 
             if measurement is None:
                 logger.warning("Received None measurement.")
@@ -440,9 +440,9 @@ def cmd_delay(sensor, _, __, args) -> None:
             if args.delay > 0:
                 time.sleep(args.delay)
 
-            t = time.time()
+            t = time.perf_counter()
             measurement = sensor.read_measurement()
-            delay = time.time() - t
+            delay = time.perf_counter() - t
 
             if measurement is None:
                 logger.info(
@@ -656,7 +656,7 @@ def _build_cycle_stats(
     err: str | None,
 ) -> CycleStats:
     """Summarize one reset cycle into a CycleStats record."""
-    duration_s = time.monotonic() - cycle_t0
+    duration_s = time.perf_counter() - cycle_t0
     meas_nan = int(np.sum(np.isnan(values))) if values.size else 0
     meas_valid = int(np.sum(~np.isnan(values))) if values.size else 0
     has_valid = meas_valid > 0
@@ -722,7 +722,7 @@ def cmd_reset_cycle(sensor: TorqueSensorGSV, _, __, args) -> None:
         )
         gg.attach(handler, scopes=["flowgames"])
 
-    t_end = time.monotonic() + args.hours * 3600.0
+    t_end = time.perf_counter() + args.hours * 3600.0
     cycle_idx = 0
 
     logger.info(
@@ -732,9 +732,9 @@ def cmd_reset_cycle(sensor: TorqueSensorGSV, _, __, args) -> None:
         f"timeout={args.timeout}s"
     )
 
-    while time.monotonic() < t_end and not stop.requested:
+    while time.perf_counter() < t_end and not stop.requested:
         cycle_idx += 1
-        cycle_t0 = time.monotonic()
+        cycle_t0 = time.perf_counter()
         err: str | None = None
         stop_ok = False
         close_ok = False
@@ -788,7 +788,7 @@ def cmd_reset_cycle(sensor: TorqueSensorGSV, _, __, args) -> None:
             break
 
         next_cycle_at = cycle_t0 + float(args.period)
-        sleep_s = next_cycle_at - time.monotonic()
+        sleep_s = next_cycle_at - time.perf_counter()
         if sleep_s > 0:
             time.sleep(sleep_s)
 
@@ -851,6 +851,8 @@ def cmd_record(sensor, config, torque_config, args) -> None:
                 _print_record(args, raw, filtered)
 
                 if writer is not None:
+                    # time(), not perf_counter(): this is a wall-clock
+                    # timestamp column in the CSV, not an interval.
                     row = [time.time(), raw]
                     if args.store_filtered:
                         row.append(filtered)

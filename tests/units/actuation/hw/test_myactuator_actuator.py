@@ -197,8 +197,8 @@ def _feed(ch: FakeChannel, motor_id: int, speed_dps: int, **kw: Any) -> None:
 
 
 def _wait_feedback(actuator: Any, index: int, timeout: float = 2.0) -> float:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    deadline = time.perf_counter() + timeout
+    while time.perf_counter() < deadline:
         val = actuator.get_feedback()[index]
         if not math.isnan(val):
             return float(val)
@@ -433,9 +433,9 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     # the RX thread reports it as soon as wait starts polling.
     for _ in range(50):
         _feed(fake_ch, motor_id=1, speed_dps=180)
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     act.apply({1: 0.5}, wait=True)
-    assert time.monotonic() - t0 < 1.5
+    assert time.perf_counter() - t0 < 1.5
     act.close()
 
 
@@ -447,9 +447,9 @@ def test_wait_true_times_out_without_raising(
     wait=True is bounded by wait_timeout_s and logs instead of raising.
     """
     act = _new(patched_canlib, motor_ids=(1,), wait_timeout_s=0.1)
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     act.apply({1: 0.5}, wait=True)  # no replies fed -> stays NaN
-    elapsed = time.monotonic() - t0
+    elapsed = time.perf_counter() - t0
     assert 0.1 <= elapsed < 1.0
     act.close()
 

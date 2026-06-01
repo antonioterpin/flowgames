@@ -59,7 +59,10 @@ class Worker(threading.Thread):
 
     def _tick(self) -> None:
         """Measure the actual loop frequency (EMA) and report it ~2x/s."""
-        now = time.monotonic()
+        # perf_counter(), not monotonic(): both are monotonic, but monotonic()
+        # is ~15 ms coarse on Windows, which quantizes this Hz readout. The
+        # dt > 0 guard stays as a cheap backstop.
+        now = time.perf_counter()
         if self._last_tick is not None:
             dt = now - self._last_tick
             if dt > 0:
@@ -317,10 +320,10 @@ class ActuatorWorker(Worker):
 
     def loop(self) -> None:
         """Apply each motor's sinusoid and publish feedback every tick."""
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         while not self._stop_event.is_set():
             self._tick()
-            t = time.monotonic() - t0
+            t = time.perf_counter() - t0
             command: dict[int, float] = {}
             targets: dict[int, float] = {}
             for mid in self._motor_ids:

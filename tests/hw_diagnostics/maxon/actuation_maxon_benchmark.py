@@ -155,17 +155,17 @@ def command_worker(
 ) -> None:
     """Send commands to the actuator at a fixed rate until stop_event is set."""
     period = 1.0 / rate_hz
-    next_tick = time.time()
-    t0 = time.time()
+    next_tick = time.perf_counter()
+    t0 = time.perf_counter()
 
     while not stop_event.is_set():
-        now = time.time()
+        now = time.perf_counter()
         if now < next_tick:
             time.sleep(1e-5)
             continue
 
         next_tick += period
-        value = command_value(profile, freq_hz, time.time() - t0)
+        value = command_value(profile, freq_hz, time.perf_counter() - t0)
         try:
             actuator.apply({actuator.NodeID: value})
         except SerialException as exc:
@@ -257,19 +257,19 @@ def run_command_delay(
     logger.info(f"Delay ranges (seconds): {COMMAND_DELAY_RANGES}")
 
     delays: list[float] = []
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     try:
         for idx in range(args.total_measurements):
             value = command_value(
                 args.command_profile,
                 args.command_freq,
-                time.time() - start_time,
+                time.perf_counter() - start_time,
             )
             try:
-                t0 = time.time()
+                t0 = time.perf_counter()
                 actuator.apply({actuator.NodeID: value})
-                delay = time.time() - t0
+                delay = time.perf_counter() - t0
             except SerialException as exc:
                 logger.warning(f"Failed to send command: {exc}")
                 continue
@@ -339,13 +339,13 @@ def run_feedback_delay(
             if args.delay > 0:
                 time.sleep(args.delay)
 
-            t0 = time.time()
+            t0 = time.perf_counter()
             try:
                 feedback = actuator.get_feedback()
             except SerialException as exc:
                 logger.warning(f"Failed to get feedback: {exc}")
                 continue
-            delay = time.time() - t0
+            delay = time.perf_counter() - t0
             delays.append(delay)
 
             if len(feedback) > 0:
@@ -420,7 +420,7 @@ def run_measurement(
 
     try:
         for _ in range(args.total_measurements):
-            t0 = time.time()
+            t0 = time.perf_counter()
             try:
                 feedback = actuator.get_feedback()
             except SerialException as exc:
@@ -429,7 +429,7 @@ def run_measurement(
                     time.sleep(args.delay)
                 continue
 
-            delay = time.time() - t0
+            delay = time.perf_counter() - t0
             delays.append(delay)
 
             if len(feedback) > 0:

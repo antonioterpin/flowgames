@@ -292,9 +292,13 @@ class ActuatorMaxon(Actuator):
             # the velocity command.
             delay = float("inf")
             while delay > 0.005:  # 5 ms is an empirically chosen threshold
-                t = time.time()
+                # perf_counter(), not time(): we gate on a 5 ms threshold, but
+                # time() is ~15 ms coarse on Windows -- it can't resolve a 5 ms
+                # interval, so a fast read could measure as 0 or ~15 ms and the
+                # gate would misfire. perf_counter is sub-microsecond.
+                t = time.perf_counter()
                 current_position = self._get_position()[0]
-                delay = time.time() - t
+                delay = time.perf_counter() - t
 
             error = target_position - current_position
 
@@ -428,7 +432,7 @@ class ActuatorMaxon(Actuator):
             # / too-tight tolerance can't wedge the TinyROS callback
             # forever. On timeout we raise so the controller's
             # retry/fatal path takes over.
-            deadline = time.monotonic() + self.wait_timeout_s
+            deadline = time.perf_counter() + self.wait_timeout_s
             while True:
                 feedback = self.get_feedback()[0]
                 if self.mode == "speed":
@@ -451,7 +455,7 @@ class ActuatorMaxon(Actuator):
                         self.position_max - self.position_min
                     ):
                         break
-                if time.monotonic() >= deadline:
+                if time.perf_counter() >= deadline:
                     raise TimeoutError(
                         "Maxon did not reach the commanded "
                         f"{self.mode} state within "

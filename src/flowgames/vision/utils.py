@@ -127,7 +127,7 @@ def log_array_stats(
         ValueError: If the input array has an unsupported shape.
         ValueError: If ``channel_names`` is provided and its length is different from ``C``.
     """
-    start_stats = time.monotonic()
+    start_stats = time.perf_counter()
 
     if array.ndim == 2:
         _log_min_mean_max(array=array, prefix=prefix)
@@ -158,7 +158,7 @@ def log_array_stats(
         )
 
     log_value(
-        value=float(time.monotonic() - start_stats),
+        value=float(time.perf_counter() - start_stats),
         prefix=timing_prefix,
         logger_type="episodic",
     )

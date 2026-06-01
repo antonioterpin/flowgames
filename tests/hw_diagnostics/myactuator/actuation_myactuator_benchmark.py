@@ -301,8 +301,8 @@ def _decelerate_to_stop(
     """Hold a sustained zero-speed command so the motors actually halt."""
     logger.info("Decelerating motors to a stop...")
     zero = {mid: 0.0 for mid in actuator.motor_ids}
-    hold_until = time.time() + hold_s
-    while time.time() < hold_until:
+    hold_until = time.perf_counter() + hold_s
+    while time.perf_counter() < hold_until:
         actuator.apply(zero)
         time.sleep(period)
 
@@ -330,14 +330,14 @@ def run_benchmark(
         f"{args.seconds}s @ {args.rate_hz} Hz"
     )
 
-    now = time.time()
+    now = time.perf_counter()
     with gg.GracefulShutdown() as g:
-        t0 = time.time()
+        t0 = time.perf_counter()
         end_time = t0 + args.seconds
         next_tick = t0
         step = 0
-        while not g.stop and time.time() < end_time:
-            now = time.time()
+        while not g.stop and time.perf_counter() < end_time:
+            now = time.perf_counter()
             if now < next_tick:  # pace to the real control cadence
                 time.sleep(1e-4)
                 continue

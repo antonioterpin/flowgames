@@ -73,11 +73,11 @@ class CommandNode(TinyNode):
 
     def wait_for_ready(self, *, timeout: float = 15.0) -> bool:
         """Wait for the camera node to report ready state."""
-        start_time = time.time()
+        start_time = time.perf_counter()
         logger.info("Waiting for camera node to be ready...")
-        while time.time() - start_time < timeout:
+        while time.perf_counter() - start_time < timeout:
             if self.vision_node_state == "ready":
-                elapsed_ms = (time.time() - start_time) * 1000.0
+                elapsed_ms = (time.perf_counter() - start_time) * 1000.0
                 logger.info(f"Camera node ready after {elapsed_ms:.2f}ms")
                 return True
             time.sleep(POLLING_TIME_S)
@@ -125,7 +125,7 @@ def worker_camera() -> None:
     """Worker process that runs the camera launcher."""
     vision_config = gg.load_configuration(str(CONFIG_DIR / "vision.yaml"))
     vision_config["name"] = Nodes.VISION
-    vision_config["run_start_time"] = time.monotonic()
+    vision_config["run_start_time"] = time.perf_counter()
     vision_config["info_topic"] = Topics.INFO
 
     agents_config = AgentsConfig(
@@ -158,13 +158,13 @@ def main(duration: float = 30.0, verbose: bool = False) -> None:
 
         start_episode_cmd = FlowGamesCmd(
             command="start_episode",
-            data={"episode_start_time": time.monotonic()},
+            data={"episode_start_time": time.perf_counter()},
         )
         commander.send_command(command_data=start_episode_cmd.to_dict())
         logger.info("Sent start_episode command to camera node")
 
-        start_time = time.time()
-        while time.time() - start_time < duration:
+        start_time = time.perf_counter()
+        while time.perf_counter() - start_time < duration:
             logger.info(
                 "Validation running... "
                 f"images={commander.image_count}, "

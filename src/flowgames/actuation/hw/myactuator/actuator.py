@@ -212,7 +212,7 @@ class ActuatorMyActuator(Actuator):
                 )
                 continue
 
-            now = time.monotonic()
+            now = time.perf_counter()
             with self._fb_lock:
                 self._last_feedback[motor_id] = feedback
                 self._last_feedback_ts[motor_id] = now
@@ -312,9 +312,9 @@ class ActuatorMyActuator(Actuator):
         targets = {
             mid: norm * self._max_speed[mid] for mid, norm in motors.items()
         }
-        deadline = time.monotonic() + self._wait_timeout_s
+        deadline = time.perf_counter() + self._wait_timeout_s
 
-        while time.monotonic() < deadline:
+        while time.perf_counter() < deadline:
             feedback = self._get_feedback()
             reached = True
             for idx, mid in enumerate(self.motor_ids):
@@ -349,7 +349,7 @@ class ActuatorMyActuator(Actuator):
         Returns:
             Speed in RPM for each configured motor, shape (n_motors,).
         """
-        now = time.monotonic()
+        now = time.perf_counter()
         speeds: list[float] = []
         with self._fb_lock:
             for mid in self.motor_ids:
@@ -546,10 +546,10 @@ class ActuatorMyActuator(Actuator):
                     continue
 
                 expected = rx_id(mid)
-                deadline = time.monotonic() + per_id_timeout_ms / 1000.0
-                while time.monotonic() < deadline:
+                deadline = time.perf_counter() + per_id_timeout_ms / 1000.0
+                while time.perf_counter() < deadline:
                     remaining = max(
-                        1, int((deadline - time.monotonic()) * 1000)
+                        1, int((deadline - time.perf_counter()) * 1000)
                     )
                     try:
                         f = ch.read(timeout=min(remaining, 20))

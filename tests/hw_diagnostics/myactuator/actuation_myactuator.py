@@ -124,8 +124,8 @@ def _decelerate_to_stop(
     """
     logger.info("Decelerating motors to a stop...")
     zero = {spec.motor_id: 0.0 for spec in specs}
-    hold_until = time.time() + hold_s
-    while time.time() < hold_until:
+    hold_until = time.perf_counter() + hold_s
+    while time.perf_counter() < hold_until:
         actuator.apply(zero)
         time.sleep(period)
 
@@ -180,7 +180,13 @@ def run_actuation(
         )
         logger.info(f"Starting | {summary}")
 
-        t0 = time.time()
+        # perf_counter(): the highest-resolution monotonic clock, meant for
+        # measuring short intervals. time()/monotonic() are ~15 ms coarse on
+        # Windows, so two 30 Hz iterations could read the same value -- a zero
+        # dt that crashed the real_freq division below. (now also feeds the
+        # feedback-age math; last_valid stores the same clock, so it stays
+        # self-consistent.)
+        t0 = time.perf_counter()
         end_time = t0 + seconds
         next_command = t0
         last_loop_time: float | None = None
@@ -188,8 +194,10 @@ def run_actuation(
         # instead of a bare NaN when a reply is momentarily stale.
         last_valid: dict[int, tuple[float, float]] = {}
 
-        while not g.stop and (run_indefinitely or time.time() < end_time):
-            now = time.time()
+        while not g.stop:
+            now = time.perf_counter()
+            if not run_indefinitely and now >= end_time:
+                break
             if now < next_command:
                 time.sleep(1e-5)
                 continue

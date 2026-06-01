@@ -239,11 +239,11 @@ def timeout(
                     )
 
             # strategy == "trace"
-            deadline = time.monotonic() + timeout_s
+            deadline = time.perf_counter() + timeout_s
             old_trace = sys.gettrace()
 
             def tracer(frame: FrameType, event: str, arg):
-                if time.monotonic() >= deadline:
+                if time.perf_counter() >= deadline:
                     raise timeout_exc(
                         f"{fn.__name__} timed out after {timeout_ms:.3f}ms"
                     )

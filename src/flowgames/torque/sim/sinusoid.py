@@ -35,7 +35,7 @@ class TorqueSensorSim(TorqueSensor):
 
         # data rate
         self.freq: float = 10  # Hz
-        self.zero_time: float = time.monotonic()
+        self.zero_time: float = time.perf_counter()
         self.last_time: float = self.zero_time
 
     @classmethod
@@ -67,7 +67,7 @@ class TorqueSensorSim(TorqueSensor):
         self._general_logger.info(
             "Setting zero point for simulated torque sensor."
         )
-        self.zero_time = time.monotonic()
+        self.zero_time = time.perf_counter()
         self.last_time = self.zero_time
 
     def get_datarate(self) -> str:
@@ -97,11 +97,11 @@ class TorqueSensorSim(TorqueSensor):
             The measured value, or None if no valid measurement was read.
         """
         # Get the current time in seconds
-        t = time.monotonic()
+        t = time.perf_counter()
         if t - self.last_time < 1 / self.freq:
             # Blocking call to simulate data rate
             time.sleep(1 / self.freq - (t - self.last_time))
-        self.last_time = time.monotonic()
+        self.last_time = time.perf_counter()
         out = float(
             self.avg_torque
             + self.sin_amplitude

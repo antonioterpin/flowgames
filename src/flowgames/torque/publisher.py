@@ -148,11 +148,11 @@ class TorquePublisher(ComponentNode):
 
     def _read_loop(self) -> None:
         """Internal loop to read measurements at the specified rate."""
-        last_valid_time = time.monotonic()
+        last_valid_time = time.perf_counter()
 
         while self._running:
             meas = self.read_once()
-            now = time.monotonic()
+            now = time.perf_counter()
             if meas is not None:
                 with self._lock:
                     self.latest_torque = self.filter(np.array([meas])).item()

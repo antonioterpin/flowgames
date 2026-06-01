@@ -117,7 +117,7 @@ class FlowGamesEnvironment(TinyNode):
             reward_fns: Dictionary with all the possible reward functions.
                 It maps reward function names to the callable functions.
         """
-        self._init_time = time.monotonic()
+        self._init_time = time.perf_counter()
         self._t0_general = self._init_time
         self._t0_episode: float | None = None
 
@@ -318,7 +318,7 @@ class FlowGamesEnvironment(TinyNode):
         )
         self._shutdown_thread.start()
 
-        log_dict = {"env_init_s": time.monotonic() - self._init_time}
+        log_dict = {"env_init_s": time.perf_counter() - self._init_time}
         self._log(
             logger_id=self.name,
             level="general",
@@ -528,7 +528,7 @@ class FlowGamesEnvironment(TinyNode):
             border_char="-",
         )
         logger.info("Setting up the FlowGames environment.")
-        start_time_setup = time.monotonic()
+        start_time_setup = time.perf_counter()
 
         # Prevent RPC calls during setup and wait for active RPC calls to
         # drain.
@@ -539,7 +539,7 @@ class FlowGamesEnvironment(TinyNode):
 
         # Start component processes
         logger.info("Starting component processes.")
-        start_time_components = time.monotonic()
+        start_time_components = time.perf_counter()
         for process_name, process_cfg in self.process_configs.items():
             if process_cfg["type"] == "agent":
                 # Agent processes are started after receiving the "ready" info
@@ -568,7 +568,7 @@ class FlowGamesEnvironment(TinyNode):
                 f"Started process '{process_name}' "
                 f"(type='{process_cfg['type']}', pid={process.pid})."
             )
-        components_startup_time = time.monotonic() - start_time_components
+        components_startup_time = time.perf_counter() - start_time_components
         logger.info("Component processes startup initiated.")
 
         # Wait for all processes to report ready via info messages before
@@ -576,7 +576,7 @@ class FlowGamesEnvironment(TinyNode):
         # If one or more crash, raise a RuntimeError with the crash details if
         # available.
         logger.info("Waiting for all components to report ready.")
-        start_time_ready = time.monotonic()
+        start_time_ready = time.perf_counter()
         last_log_time = start_time_ready
         while any(
             status.state not in ("ready", "terminated")
@@ -609,7 +609,7 @@ class FlowGamesEnvironment(TinyNode):
                         "sending details:\n" + "\n".join(crashed_lines)
                     )
 
-            now = time.monotonic()
+            now = time.perf_counter()
             if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                 not_ready = {
                     name: status.state
@@ -628,12 +628,12 @@ class FlowGamesEnvironment(TinyNode):
                 last_log_time = now
             time.sleep(POLLING_TIME_S)  # avoid busy waiting
 
-        components_ready_time = time.monotonic() - start_time_ready
+        components_ready_time = time.perf_counter() - start_time_ready
         logger.info("All components reported ready.")
 
         # Now that all components are ready, start agent processes.
         logger.info("All components are ready. Starting agent processes.")
-        start_time_agents = time.monotonic()
+        start_time_agents = time.perf_counter()
         for process_name, process_cfg in self.process_configs.items():
             if process_cfg["type"] != "agent":
                 # Non-agent processes are already started.
@@ -649,7 +649,7 @@ class FlowGamesEnvironment(TinyNode):
                 f"Started process '{process_name}' "
                 f"(type='{process_cfg['type']}', pid={process.pid})."
             )
-        agents_startup_time = time.monotonic() - start_time_agents
+        agents_startup_time = time.perf_counter() - start_time_agents
 
         # Reset all components to ensure they are in the right initial state
         self.reset()
@@ -657,13 +657,13 @@ class FlowGamesEnvironment(TinyNode):
         logger.info(
             "Sending start_episode command to all components to begin episode."
         )
-        episode_start_time = time.monotonic()
+        episode_start_time = time.perf_counter()
         self._t0_episode = episode_start_time
         start_episode_cmd = FlowGamesCmd(
             command="start_episode",
             data={"episode_start_time": episode_start_time},
         )
-        start_episode_transition_start = time.monotonic()
+        start_episode_transition_start = time.perf_counter()
         self._dispatch_component_command(
             cmd=start_episode_cmd, wait_for_ready=True
         )
@@ -672,14 +672,14 @@ class FlowGamesEnvironment(TinyNode):
             level="general",
             prefix="timing",
             values={
-                "start_ep_cmd_s": time.monotonic()
+                "start_ep_cmd_s": time.perf_counter()
                 - start_episode_transition_start
             },
         )
 
         # Environment setup complete
         log_dict = {
-            "env_setup_s": time.monotonic() - start_time_setup,
+            "env_setup_s": time.perf_counter() - start_time_setup,
             "components_startup_s": components_startup_time,
             "components_ready_s": components_ready_time,
             "agents_startup_s": agents_startup_time,
@@ -713,7 +713,7 @@ class FlowGamesEnvironment(TinyNode):
         """
         logger = loggers[self.name].general
         logger.info("Resetting the FlowGames environment.")
-        start_time_reset = time.monotonic()
+        start_time_reset = time.perf_counter()
 
         for step_idx, step in enumerate(self.reset_spec):
             logger.info(
@@ -763,7 +763,7 @@ class FlowGamesEnvironment(TinyNode):
                 self._wait_for_component_ready(node_name)
             logger.info(f"Reset step {step_idx} complete.")
 
-        log_dict = {"env_reset_s": time.monotonic() - start_time_reset}
+        log_dict = {"env_reset_s": time.perf_counter() - start_time_reset}
         self._log(
             logger_id=self.name,
             level="general",
@@ -785,7 +785,7 @@ class FlowGamesEnvironment(TinyNode):
         logger.debug(
             f"Waiting for component '{node_name}' to report ready status."
         )
-        last_log_time = time.monotonic()
+        last_log_time = time.perf_counter()
         while True:
             status = self.state.component_status[node_name]
             running = self.state.processes[node_name].running
@@ -802,7 +802,7 @@ class FlowGamesEnvironment(TinyNode):
                     f"waiting for ready."
                 )
 
-            now = time.monotonic()
+            now = time.perf_counter()
             if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                 logger.info(
                     f"Waiting for component '{node_name}' to become ready "
@@ -897,7 +897,7 @@ class FlowGamesEnvironment(TinyNode):
 
         topic = cmd.data["topic"]
         collection_fn = cmd.data["fn"]
-        start_time_collection = time.monotonic()
+        start_time_collection = time.perf_counter()
         last_metric_dict: dict[str, Any] = {}
 
         logger.info(
@@ -947,9 +947,9 @@ class FlowGamesEnvironment(TinyNode):
         self._data_collection_callbacks[topic] = _data_collection_callback
 
         # Wait for 'ready' flag in extra dict
-        last_log_time = time.monotonic()
+        last_log_time = time.perf_counter()
         while not self.state.extra.get("ready", False):
-            now = time.monotonic()
+            now = time.perf_counter()
             if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                 logger.info(
                     f"Waiting for data collection to complete on topic "
@@ -962,7 +962,7 @@ class FlowGamesEnvironment(TinyNode):
         with self.state_lock:
             self.state = self.state.remove_extra_keys(["ready"])
 
-        total_collection_s = time.monotonic() - start_time_collection
+        total_collection_s = time.perf_counter() - start_time_collection
         self._log(
             logger_id=self.name,
             level="general",
@@ -1007,7 +1007,7 @@ class FlowGamesEnvironment(TinyNode):
                 False for setup-time transitions before agents are started.
         """
         logger = loggers[self.name].general
-        start_prepare = time.monotonic()
+        start_prepare = time.perf_counter()
         logger.info("Preparing for episode transition: draining RPC calls.")
 
         # Start a fresh delivery window for episode_done notifications.
@@ -1023,7 +1023,7 @@ class FlowGamesEnvironment(TinyNode):
             with topic_lock:
                 self._last_on_topic_time[topic] = None
 
-        start_rpc_drain = time.monotonic()
+        start_rpc_drain = time.perf_counter()
         with self._rpc_calls_drained:
             while self._rpc_calls_active > 0:
                 logger.info(
@@ -1031,20 +1031,20 @@ class FlowGamesEnvironment(TinyNode):
                     f"to complete."
                 )
                 self._rpc_calls_drained.wait()
-        rpc_drain_time = time.monotonic() - start_rpc_drain
+        rpc_drain_time = time.perf_counter() - start_rpc_drain
         logger.info("All RPC calls drained, episode transition ready.")
 
         done_delivery_wait_time = 0.0
         if wait_for_done_delivery:
             # Ensure agents observed episode_done=True.
-            start_done_delivery = time.monotonic()
+            start_done_delivery = time.perf_counter()
             self._wait_for_done_flag_delivery(done_flag="episode")
-            done_delivery_wait_time = time.monotonic() - start_done_delivery
+            done_delivery_wait_time = time.perf_counter() - start_done_delivery
 
         log_dict = {
             "episode_transition_rpc_drain_s": rpc_drain_time,
             "episode_transition_done_delivery_wait_s": done_delivery_wait_time,
-            "episode_transition_prepare_s": time.monotonic() - start_prepare,
+            "episode_transition_prepare_s": time.perf_counter() - start_prepare,
         }
         self._log(
             logger_id=self.name,
@@ -1075,7 +1075,7 @@ class FlowGamesEnvironment(TinyNode):
         """
         logger = loggers[self.name].general
         missing: set[str] = set()
-        wait_start = time.monotonic()
+        wait_start = time.perf_counter()
         deadline = wait_start + DONE_FLAG_DELIVERY_TIMEOUT_S
         last_log_time = wait_start - LOGGING_INTERVAL_WHILE_WAITING_S
 
@@ -1097,7 +1097,7 @@ class FlowGamesEnvironment(TinyNode):
                 if not missing:
                     break
 
-                now = time.monotonic()
+                now = time.perf_counter()
                 wait_remaining = deadline - now
                 if wait_remaining <= 0:
                     stale_agents = sorted(missing)
@@ -1121,7 +1121,7 @@ class FlowGamesEnvironment(TinyNode):
 
         logger.info(
             f"All agents observed {done_flag}_done "
-            f"(waited {time.monotonic() - wait_start:.2f}s)."
+            f"(waited {time.perf_counter() - wait_start:.2f}s)."
         )
 
     def new_episode(self) -> None:
@@ -1137,7 +1137,7 @@ class FlowGamesEnvironment(TinyNode):
         - RPC calls are resumed after transition is complete
         """
         logger = loggers[self.name].general
-        start_time_new_episode = time.monotonic()
+        start_time_new_episode = time.perf_counter()
         timing_log_dict: dict[str, float] = {}
 
         # 0. Check if max_episodes has been reached before doing new episode
@@ -1172,7 +1172,7 @@ class FlowGamesEnvironment(TinyNode):
             "transition."
         )
         self._t0_episode = None
-        stop_episode_transition_start = time.monotonic()
+        stop_episode_transition_start = time.perf_counter()
         stop_episode_cmd = FlowGamesCmd(
             command="stop_episode",
             data={},
@@ -1182,7 +1182,7 @@ class FlowGamesEnvironment(TinyNode):
         )
 
         timing_log_dict["stop_ep_cmd_s"] = (
-            time.monotonic() - stop_episode_transition_start
+            time.perf_counter() - stop_episode_transition_start
         )
 
         # 3. Log and reset agent state
@@ -1196,25 +1196,25 @@ class FlowGamesEnvironment(TinyNode):
         self.reset()
 
         # 6. Reset FSM to initial state for new episode
-        start_fsm = time.monotonic()
+        start_fsm = time.perf_counter()
         self.fsm.reset()
-        timing_log_dict["fsm_reset_s"] = time.monotonic() - start_fsm
+        timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
         # 7. Start episodic logging for components.
-        start_episode_time = time.monotonic()
+        start_episode_time = time.perf_counter()
         # Episode custom-step origin is the exact start signal timestamp.
         self._t0_episode = start_episode_time
         start_episode_cmd = FlowGamesCmd(
             command="start_episode",
             data={"episode_start_time": start_episode_time},
         )
-        start_episode_transition_start = time.monotonic()
+        start_episode_transition_start = time.perf_counter()
         self._dispatch_component_command(
             cmd=start_episode_cmd, wait_for_ready=True
         )
 
         timing_log_dict["start_ep_cmd_s"] = (
-            time.monotonic() - start_episode_transition_start
+            time.perf_counter() - start_episode_transition_start
         )
 
         # 9. Update episodic loggers for the new episode
@@ -1222,7 +1222,7 @@ class FlowGamesEnvironment(TinyNode):
         self._update_episodic_loggers()
 
         timing_log_dict["env_new_episode_s"] = (
-            time.monotonic() - start_time_new_episode
+            time.perf_counter() - start_time_new_episode
         )
         self._log(
             logger_id=self.name,
@@ -1281,25 +1281,25 @@ class FlowGamesEnvironment(TinyNode):
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
 
-        start_time_close = time.monotonic()
+        start_time_close = time.perf_counter()
 
         # Stop accepting new RPCs and wait until current ones finish.
         logger.info("Waiting for active RPC calls to finish before shutdown.")
         with self._done_flags_condition:
             self._shutdown_done_seen_agents.clear()
-        start_time_rpc_drain = time.monotonic()
+        start_time_rpc_drain = time.perf_counter()
         with self._rpc_calls_drained:
             self._closing.set()
             while self._rpc_calls_active > 0:
                 self._rpc_calls_drained.wait(timeout=0.5)
-        rpc_drain_time = time.monotonic() - start_time_rpc_drain
+        rpc_drain_time = time.perf_counter() - start_time_rpc_drain
         logger.info("All active RPC calls have finished.")
 
         # Ensure all agents observed run_done=True.
         self._wait_for_done_flag_delivery(done_flag="shutdown")
 
         # Send stop signal to eligible running processes.
-        start_time_stop_signal = time.monotonic()
+        start_time_stop_signal = time.perf_counter()
         logger.info("Publishing stop command.")
         stop_cmd = FlowGamesCmd(command="stop")
         futures: list[concurrent.futures.Future] = []
@@ -1340,12 +1340,12 @@ class FlowGamesEnvironment(TinyNode):
             except Exception as e:
                 logger.warning(f"Stop future completed with exception: {e}")
 
-        stop_signal_time = time.monotonic() - start_time_stop_signal
+        stop_signal_time = time.perf_counter() - start_time_stop_signal
         logger.info("Stop signal processing completed.")
 
         # Wait until all agent processes are terminated.
         logger.info("Waiting for all agent processes to terminate.")
-        start_time_agents_termination = time.monotonic()
+        start_time_agents_termination = time.perf_counter()
         for process_name, process in self.state.processes.items():
             if self.state.processes_types.get(process_name) != "agent":
                 continue
@@ -1353,7 +1353,7 @@ class FlowGamesEnvironment(TinyNode):
                 continue
             process.join(timeout=120.0)
         agents_termination_time = (
-            time.monotonic() - start_time_agents_termination
+            time.perf_counter() - start_time_agents_termination
         )
         not_terminated_agents = [
             process_name
@@ -1383,7 +1383,7 @@ class FlowGamesEnvironment(TinyNode):
 
         # Wait for all processes to stop running.
         logger.info("Waiting for all components to stop running.")
-        start_time_components_shutdown = time.monotonic()
+        start_time_components_shutdown = time.perf_counter()
         for process_name, process in self.state.processes.items():
             if not process.running:
                 continue
@@ -1401,17 +1401,17 @@ class FlowGamesEnvironment(TinyNode):
                 )
                 self.kill_process(process_name)
         components_shutdown_time = (
-            time.monotonic() - start_time_components_shutdown
+            time.perf_counter() - start_time_components_shutdown
         )
 
         # Log before shutdown because after shutdown loggers are closed
         log_dict = {
-            "env_close_s": time.monotonic() - start_time_close,
+            "env_close_s": time.perf_counter() - start_time_close,
             "rpc_drain_time_s": rpc_drain_time,
             "agents_termination_time_s": agents_termination_time,
             "stop_cmd_s": stop_signal_time,
             "components_shutdown_time_s": components_shutdown_time,
-            "env_total_lifetime_s": time.monotonic() - self._init_time,
+            "env_total_lifetime_s": time.perf_counter() - self._init_time,
         }
         self._log(
             logger_id=self.name,
@@ -1615,12 +1615,12 @@ class FlowGamesEnvironment(TinyNode):
             action_filters = agent_cfg.action_filters
             total_time_action_filters = 0.0
             if action_filters:
-                start_time_action_filters = time.monotonic()
+                start_time_action_filters = time.perf_counter()
                 action_dict["actions"] = self._apply_filters(
                     action_filters, action_dict["actions"]
                 )
                 total_time_action_filters = (
-                    time.monotonic() - start_time_action_filters
+                    time.perf_counter() - start_time_action_filters
                 )
 
             log_dict = {
@@ -1654,9 +1654,9 @@ class FlowGamesEnvironment(TinyNode):
                 )
 
             # Notify FSM of received action
-            start_fsm = time.monotonic()
+            start_fsm = time.perf_counter()
             outcome = self.fsm.on_action_received(agent_id)
-            fsm_time = time.monotonic() - start_fsm
+            fsm_time = time.perf_counter() - start_fsm
             log_dict = {"fsm_on_action_received_s": fsm_time}
             self._log(
                 logger_id=self.name,
@@ -1710,7 +1710,7 @@ class FlowGamesEnvironment(TinyNode):
             f"Applying action for agent {agent_id}."
         )
 
-        start_time_apply_action = time.monotonic()
+        start_time_apply_action = time.perf_counter()
 
         # Apply stored action for the agent
         agent_state = self.state.agents[agent_id]
@@ -1746,7 +1746,7 @@ class FlowGamesEnvironment(TinyNode):
         # Log cycle time if cycle_start_time was recorded
         cycle_time = None
         if agent_state.cycle_start_time is not None:
-            cycle_time = time.monotonic() - agent_state.cycle_start_time
+            cycle_time = time.perf_counter() - agent_state.cycle_start_time
 
         self._log(
             logger_id=agent_id,
@@ -1762,14 +1762,14 @@ class FlowGamesEnvironment(TinyNode):
                 action=action,
                 pending_action=None,
                 n_steps=agent_state.n_steps + 1,
-                cycle_start_time=time.monotonic(),
+                cycle_start_time=time.perf_counter(),
             )
             agent_state = self.state.agents[agent_id]  # get updated state
 
         # Notify FSM that this agent's action was applied
-        start_fsm = time.monotonic()
+        start_fsm = time.perf_counter()
         outcome = self.fsm.on_action_applied(agent_id)
-        log_dict = {"fsm_on_action_applied_s": time.monotonic() - start_fsm}
+        log_dict = {"fsm_on_action_applied_s": time.perf_counter() - start_fsm}
         self._log(
             logger_id=self.name,
             level="episodic",
@@ -1782,7 +1782,7 @@ class FlowGamesEnvironment(TinyNode):
             )
 
         log_dict = {
-            f"{agent_id}_apply_action_s": time.monotonic()
+            f"{agent_id}_apply_action_s": time.perf_counter()
             - start_time_apply_action
         }
         if cycle_time is not None:
@@ -1851,13 +1851,15 @@ class FlowGamesEnvironment(TinyNode):
                 ).to_dict()
             self._rpc_calls_active += 1
 
-        start_time_get_obs = time.monotonic()
+        start_time_get_obs = time.perf_counter()
 
         try:
             state = self.state
-            start_fsm = time.monotonic()
+            start_fsm = time.perf_counter()
             outcome = self.fsm.on_obs_requested(agent_id)
-            log_dict = {"fsm_on_obs_requested_s": time.monotonic() - start_fsm}
+            log_dict = {
+                "fsm_on_obs_requested_s": time.perf_counter() - start_fsm
+            }
             self._log(
                 logger_id=self.name,
                 level="episodic",
@@ -1887,23 +1889,25 @@ class FlowGamesEnvironment(TinyNode):
             obs_filters = agent_cfg.obs_filters
             total_time_obs_filters = 0.0
             if obs_filters:
-                start_time_obs_filters = time.monotonic()
+                start_time_obs_filters = time.perf_counter()
                 obs = self._apply_filters(obs_filters, obs)
                 total_time_obs_filters = (
-                    time.monotonic() - start_time_obs_filters
+                    time.perf_counter() - start_time_obs_filters
                 )
 
             # Log video frames if configured
             total_time_video_log = 0.0
             if agent_cfg.video_log:
-                start_time_video_log = time.monotonic()
+                start_time_video_log = time.perf_counter()
                 self._log_video(agent_id, obs)
-                total_time_video_log = time.monotonic() - start_time_video_log
+                total_time_video_log = (
+                    time.perf_counter() - start_time_video_log
+                )
 
             # Compute reward
-            t_reward = time.monotonic()
+            t_reward = time.perf_counter()
             reward = self.reward_fns[agent_cfg.reward_fn](state)
-            total_time_reward = time.monotonic() - t_reward
+            total_time_reward = time.perf_counter() - t_reward
             observation = FlowGamesFeedback(
                 ready=True, observation=obs, reward=reward
             )
@@ -1917,10 +1921,10 @@ class FlowGamesEnvironment(TinyNode):
             log_dict["running_avg_reward"] = (
                 float(state.agents[agent_id].cumulative_reward + reward)
             ) / (state.agents[agent_id].n_steps + 1)
-            start_sanitize_log_dict = time.monotonic()
+            start_sanitize_log_dict = time.perf_counter()
             sanitized_log_dict = self._sanitize_log_dict(log_dict)
             total_time_sanitize_log_dict = (
-                time.monotonic() - start_sanitize_log_dict
+                time.perf_counter() - start_sanitize_log_dict
             )
             self._log(
                 logger_id=agent_id,
@@ -1940,9 +1944,11 @@ class FlowGamesEnvironment(TinyNode):
                 )
 
             # Notify FSM that observation has been consumed
-            start_fsm = time.monotonic()
+            start_fsm = time.perf_counter()
             outcome = self.fsm.on_obs_consumed(agent_id)
-            log_dict = {"fsm_on_obs_consumed_s": time.monotonic() - start_fsm}
+            log_dict = {
+                "fsm_on_obs_consumed_s": time.perf_counter() - start_fsm
+            }
             self._log(
                 logger_id=self.name,
                 level="episodic",
@@ -1961,7 +1967,8 @@ class FlowGamesEnvironment(TinyNode):
                 f"{agent_id}_reward_fn_s": total_time_reward,
                 f"{agent_id}_video_log_s": total_time_video_log,
                 f"{agent_id}_sanitize_log_dict_s": total_time_sanitize_log_dict,
-                f"{agent_id}_get_obs_s": time.monotonic() - start_time_get_obs,
+                f"{agent_id}_get_obs_s": time.perf_counter()
+                - start_time_get_obs,
             }
             self._log(
                 logger_id=agent_id,
@@ -2023,9 +2030,9 @@ class FlowGamesEnvironment(TinyNode):
             return False
 
         metric_name = topic.strip("/").replace("/", "_")
-        start_on_topic = time.monotonic()
+        start_on_topic = time.perf_counter()
 
-        now = time.monotonic()
+        now = time.perf_counter()
         topic_lock = self._last_on_topic_time_locks[topic]
         with topic_lock:
             last_on_topic_time = self._last_on_topic_time[topic]
@@ -2043,10 +2050,10 @@ class FlowGamesEnvironment(TinyNode):
 
         # Log received data values
         log_dict = {metric_name: data}
-        start_sanitize_log_dict = time.monotonic()
+        start_sanitize_log_dict = time.perf_counter()
         sanitized_log_dict = self._sanitize_log_dict(log_dict)
         timing_log_dict[f"sanitize_on_{metric_name}_s"] = (
-            time.monotonic() - start_sanitize_log_dict
+            time.perf_counter() - start_sanitize_log_dict
         )
         self._log(
             logger_id=self.name,
@@ -2056,13 +2063,13 @@ class FlowGamesEnvironment(TinyNode):
         )
 
         # Notify FSM of received observation
-        start_fsm = time.monotonic()
+        start_fsm = time.perf_counter()
         outcomes = self.fsm.on_observation_received(topic)
         timing_log_dict["fsm_on_observation_received_s"] = (
-            time.monotonic() - start_fsm
+            time.perf_counter() - start_fsm
         )
         timing_log_dict[f"on_{metric_name}_s"] = (
-            time.monotonic() - start_on_topic
+            time.perf_counter() - start_on_topic
         )
         self._log(
             logger_id=self.name,
@@ -2145,7 +2152,7 @@ class FlowGamesEnvironment(TinyNode):
                 logged.
         """
         state = self.log_state[logger_id]
-        log_time = time.monotonic()
+        log_time = time.perf_counter()
 
         level_cfg = {
             "general": (

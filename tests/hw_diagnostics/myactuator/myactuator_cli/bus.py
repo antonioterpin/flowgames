@@ -15,7 +15,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
 
 def monotonic_time() -> float:
     """Return the current monotonic clock time."""
-    return time.monotonic()
+    return time.perf_counter()
 
 
 def maybe_write_sync(ch, timeout_ms: int = 20) -> None:

@@ -88,7 +88,7 @@ class ActuationController(ComponentNode):
         assert (
             general_logger is not None
         ), "general_logger is None in on_cmd actuation controller"
-        t = time.monotonic()
+        t = time.perf_counter()
         general_logger.debug(f"Node '{self.name}' received command: {cmd.command}")
 
         if self.is_stopping:
@@ -128,7 +128,7 @@ class ActuationController(ComponentNode):
                 f"Valid commands are: {BASE_VALID_CMDS + VALID_CMDS}"
             )
 
-        time_elapsed = time.monotonic() - t
+        time_elapsed = time.perf_counter() - t
         log_value(
             value=time_elapsed,
             prefix=f"timing/{self.config.name}/on_cmd_s",
@@ -189,7 +189,7 @@ class ActuationController(ComponentNode):
             )
             return np.zeros(len(command))
         episodic_logger.debug(f"Received actuation command: {command}.")
-        start_command = time.monotonic()
+        start_command = time.perf_counter()
         success = False
         n_attempts = 0
         while not success and n_attempts < self.actuator.config.max_attempts:
@@ -207,7 +207,7 @@ class ActuationController(ComponentNode):
 
         feedback = self.actuator.get_feedback()
         episodic_logger.debug(f"Set actuation {command} with feedback {feedback}")
-        time_elapsed = time.monotonic() - start_command
+        time_elapsed = time.perf_counter() - start_command
         log_value(
             value=time_elapsed,
             prefix=f"timing/{self.config.name}/on_actuation_command_s",

@@ -120,11 +120,11 @@ def test_gsv_sensor_data_collection(
     duration_s = 5
     n_samples = datarate * duration_s
     data = np.zeros(n_samples)
-    t = time.monotonic()
+    t = time.perf_counter()
     for i in range(n_samples):
         meas = gsv_sensor.read_measurement()
         data[i] = np.nan if meas is None else meas
-    elapsed = time.monotonic() - t
+    elapsed = time.perf_counter() - t
     expected_time = n_samples / datarate
     gsv_sensor.stop()
 

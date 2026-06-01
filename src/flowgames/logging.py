@@ -67,7 +67,7 @@ def create_component_loggers(
             First episode index.
         run_start_time:
             Monotonic timestamp used as custom-step origin for general logs.
-            If omitted, the current ``time.monotonic()`` is used.
+            If omitted, the current ``time.perf_counter()`` is used.
 
     Returns:
         (general_logger, episodic_logger)
@@ -76,7 +76,9 @@ def create_component_loggers(
         logging_state.episode_number = first_episode_number
         logging_state.name = name
         logging_state.general_start_time = (
-            run_start_time if run_start_time is not None else time.monotonic()
+            run_start_time
+            if run_start_time is not None
+            else time.perf_counter()
         )
         logging_state.episode_start_time = None
         logging_state.episodic_enabled = False
@@ -179,7 +181,7 @@ def log_value(
     else:
         name, topic = prefix, ""
 
-    now = time.monotonic()
+    now = time.perf_counter()
     with logging_state.lock:
         if logger_type == "general":
             logger = general_logger

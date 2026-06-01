@@ -60,7 +60,11 @@ def run_sinusoidal_actuation(
                 f"Starting sinusoidal control | freq={freq_hz} Hz | ampl={ampl_rpm} RPM"
             )
 
-            t0 = time.time()
+            # perf_counter(): the highest-resolution monotonic clock, meant
+            # for measuring short intervals. time()/monotonic() are ~15 ms
+            # coarse on Windows, so two 30 Hz iterations could read the same
+            # value -- a zero dt that crashed the real_freq division below.
+            t0 = time.perf_counter()
             period = 1.0 / 30.0  # 30 Hz
             next_command = t0
 
@@ -68,13 +72,13 @@ def run_sinusoidal_actuation(
 
             while not g.stop:
 
-                now = time.time()
+                now = time.perf_counter()
                 if now < next_command:
                     time.sleep(1e-5)  # Sleep a bit to avoid busy waiting
                     continue
                 next_command += period
 
-                loop_time = time.time()
+                loop_time = time.perf_counter()
                 t = loop_time - t0
 
                 if last_loop_time is None:
