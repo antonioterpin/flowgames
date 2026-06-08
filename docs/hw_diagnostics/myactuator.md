@@ -53,14 +53,39 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     sudo ldconfig
     ```
 
-    This installs the `kvaser_usb` kernel module and `libcanlib.so` under `/usr/lib`.
+    This builds and installs Kvaser's **proprietary linuxcan kernel
+    modules** (`mhydra` for Leaf v2/v3, U100 and other Hydra-generation
+    devices; `leaf` for older Leaf Light; plus `usbcanII`, `pciefd`,
+    `virtualcan`) **and** `libcanlib.so` under `/usr/lib`.
 
-3. **Plug in the Kvaser interface** and verify it enumerates:
+    > [!IMPORTANT]
+    > `canlib` binds to these linuxcan modules — **not** to the mainline
+    > SocketCAN `kvaser_usb` driver. Installing only `libcanlib.so`
+    > (e.g. as a transitive dependency) is **not enough**: with no
+    > linuxcan kernel module loaded, `canlib.getNumberOfChannels()`
+    > returns `0` and `detect_port()` finds nothing, so the hardware test
+    > silently skips with *"No Kvaser CAN channel detected"* even though
+    > `lsusb` shows the device. You must run the `linuxcan` `make &&
+    > sudo make install` step above and load the module
+    > (`sudo modprobe mhydra`).
+
+3. **Plug in the Kvaser interface** and verify it enumerates. All three
+    must agree — the USB device, a loaded linuxcan module, and a non-zero
+    `canlib` channel count:
 
     ```bash
-    lsusb | grep -i kvaser
-    /usr/sbin/listChannels   # ships with the SDK
+    lsusb | grep -i kvaser                 # USB device present
+    lsmod | grep -E 'mhydra|leaf|kvaser'   # linuxcan module loaded
+    /usr/sbin/listChannels                 # ships with the SDK
+    # canlib's own view (this is what detect_port uses):
+    uv run python -c "from canlib import canlib; \
+        print('channels:', canlib.getNumberOfChannels())"
     ```
+
+    If `lsusb` shows the Leaf but `lsmod` is empty and
+    `getNumberOfChannels()` prints `0`, the linuxcan driver is not loaded
+    — go back to step 2 (`libcanlib.so` alone does not provide channels)
+    and `sudo modprobe mhydra`.
 
 4. **Sync the Python environment and sanity-check the bus**:
 
