@@ -34,26 +34,40 @@ In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.
 
 Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `canlib` shared library that the Python `canlib` package binds to.
 
-1. **Install build prerequisites** (Debian/Ubuntu):
+1. **Install build prerequisites** (Debian/Ubuntu). Include `dkms` so the
+    driver auto-rebuilds on kernel upgrades (strongly recommended — see the
+    warning below):
 
     ```bash
-    sudo apt-get install build-essential linux-headers-$(uname -r) pkg-config
+    sudo apt-get install dkms build-essential linux-headers-$(uname -r) \
+        pkg-config
     ```
 
-2. **Install Kvaser's Linux driver + CANlib SDK** from <https://kvaser.com/linux-drivers-and-sdk/>:
+2. **Install Kvaser's Linux driver + CANlib SDK** from <https://kvaser.com/linux-drivers-and-sdk/>.
+
+    **Recommended — DKMS install** (rebuilds automatically after every
+    kernel upgrade):
 
     ```bash
     tar xzf linuxcan.tar.gz && cd linuxcan
-    make
-    sudo make install
+    make dkms
+    sudo make dkms_install     # registers linuxcan with DKMS + builds it
+    sudo modprobe mhydra
 
-    tar xzf canlib.tar.gz && cd canlib
-    make
-    sudo make install
-    sudo ldconfig
+    # CANlib userspace SDK (provides libcanlib.so + listChannels)
+    cd canlib && make && sudo make install && sudo ldconfig
     ```
 
-    This builds and installs Kvaser's **proprietary linuxcan kernel
+    **Alternative — plain build** (simpler, but you must redo it by hand
+    after *every* kernel upgrade):
+
+    ```bash
+    tar xzf linuxcan.tar.gz && cd linuxcan
+    make && sudo make install && sudo modprobe mhydra
+    cd canlib && make && sudo make install && sudo ldconfig
+    ```
+
+    Either way this builds Kvaser's **proprietary linuxcan kernel
     modules** (`mhydra` for Leaf v2/v3, U100 and other Hydra-generation
     devices; `leaf` for older Leaf Light; plus `usbcanII`, `pciefd`,
     `virtualcan`) **and** `libcanlib.so` under `/usr/lib`.
@@ -65,9 +79,19 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     > linuxcan kernel module loaded, `canlib.getNumberOfChannels()`
     > returns `0` and `detect_port()` finds nothing, so the hardware test
     > silently skips with *"No Kvaser CAN channel detected"* even though
-    > `lsusb` shows the device. You must run the `linuxcan` `make &&
-    > sudo make install` step above and load the module
-    > (`sudo modprobe mhydra`).
+    > `lsusb` shows the device. You must build the `linuxcan` kernel
+    > modules (above) and load one (`sudo modprobe mhydra`).
+
+    > [!WARNING]
+    > **A plain `make install` builds only for the *running* kernel.**
+    > After an `apt` kernel upgrade and reboot, the `mhydra` module no
+    > longer exists for the new kernel, so a previously-working Kvaser
+    > setup starts reporting `0` channels and the hardware test skips
+    > again. Check with `lsmod | grep mhydra` (empty) and
+    > `ls /lib/modules/$(uname -r)/ -R | grep mhydra` (missing). Fixes:
+    > re-run the plain build against the new kernel, **or** use the DKMS
+    > install above so it rebuilds automatically. DKMS is why, e.g., your
+    > NVIDIA module survives kernel bumps — do the same for linuxcan.
 
 3. **Plug in the Kvaser interface** and verify it enumerates. All three
     must agree — the USB device, a loaded linuxcan module, and a non-zero
@@ -84,8 +108,12 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 
     If `lsusb` shows the Leaf but `lsmod` is empty and
     `getNumberOfChannels()` prints `0`, the linuxcan driver is not loaded
-    — go back to step 2 (`libcanlib.so` alone does not provide channels)
-    and `sudo modprobe mhydra`.
+    (`libcanlib.so` alone does not provide channels). Try
+    `sudo modprobe mhydra`; if that fails with *"Module mhydra not
+    found"*, the module was never built for the running kernel — almost
+    always because the kernel was upgraded after a plain (non-DKMS)
+    install (see the kernel-upgrade warning in step 2). Rebuild it for the
+    current kernel, or reinstall via DKMS.
 
 4. **Sync the Python environment and sanity-check the bus**:
 
