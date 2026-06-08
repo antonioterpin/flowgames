@@ -16,14 +16,19 @@ torque:
   enabled: true
   rate_hz: 50            # sensor read rate
   sensors:               # add more here -- one card + plot per sensor.
-    # detect_port assigns each sensor a distinct amplifier (by slot order); set
-    # an explicit `port:` per sensor if you want to pin which is which.
+    # Resolve each sensor's amplifier one of three ways (checked in order):
+    #   port:        pin an exact /dev/ttyUSB* (NOT stable across replug)
+    #   serial:      pin by USB serial number  (stable across replug)
+    #   detect_port: auto-pick by slot order   (fragile if the order swaps)
+    # List serials with:
+    #   group_by_device(list_usb_serial_ports(vid=0x0403, pid=0x6010,
+    #       description_contains='GSV'))
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      detect_port: true
+      serial: "25456341"     # first amplifier
     - name: torque_2
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      detect_port: true
+      serial: "24364234"     # second amplifier
 
 actuators:
   - name: myactuator

@@ -12,8 +12,10 @@ import numpy as np
 import pytest
 from serial import SerialException
 
+import flowgames.torque.hw.gsv3 as gsv3
 from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
+from flowgames.usb import UsbSerialPort
 
 # --- Config validation (no hardware) ---
 
@@ -161,3 +163,42 @@ def test_detect_port() -> None:
     assert isinstance(ports, list)
     for port in ports:
         assert isinstance(port, str)
+
+
+# --- Serial-number port resolution (no hardware; USB layer mocked) ---
+
+
+def _fake_gsv_ports(**_kwargs: Any) -> list[UsbSerialPort]:
+    """Two amplifiers, each with a data (iface 0) and a second interface."""
+    return [
+        UsbSerialPort(
+            "/dev/ttyUSB0", 0x0403, 0x6010, "25456341", "1-1:0", "GSV"
+        ),
+        UsbSerialPort(
+            "/dev/ttyUSB1", 0x0403, 0x6010, "25456341", "1-1:1", "GSV"
+        ),
+        UsbSerialPort(
+            "/dev/ttyUSB3", 0x0403, 0x6010, "24364234", "1-2:0", "GSV"
+        ),
+        UsbSerialPort(
+            "/dev/ttyUSB4", 0x0403, 0x6010, "24364234", "1-2:1", "GSV"
+        ),
+    ]
+
+
+def test_data_port_for_serial_resolves_interface_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each serial resolves to its amplifier's interface-0 data port."""
+    monkeypatch.setattr(gsv3, "list_usb_serial_ports", _fake_gsv_ports)
+    assert TorqueSensorGSV.data_port_for_serial("25456341") == "/dev/ttyUSB0"
+    assert TorqueSensorGSV.data_port_for_serial("24364234") == "/dev/ttyUSB3"
+
+
+def test_data_port_for_serial_unknown_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unconnected serial raises with the connected serials listed."""
+    monkeypatch.setattr(gsv3, "list_usb_serial_ports", _fake_gsv_ports)
+    with pytest.raises(RuntimeError, match="99999999"):
+        TorqueSensorGSV.data_port_for_serial("99999999")

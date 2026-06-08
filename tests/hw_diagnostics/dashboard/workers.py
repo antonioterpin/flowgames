@@ -142,6 +142,13 @@ class TorqueWorker(Worker):
         config = gg.load_configuration(self._cfg["config"])
         if self._cfg.get("port"):
             config["port"] = self._cfg["port"]
+        elif self._cfg.get("serial") and RUN_ON_HARDWARE:
+            # Pin this sensor to a specific amplifier by USB serial number.
+            # Unlike a /dev/ttyUSB* index it is stable across replug, so with
+            # multiple sensors which-is-which stays deterministic.
+            config["port"] = TorqueSensorGSV.data_port_for_serial(
+                self._cfg["serial"]
+            )
         elif self._cfg.get("detect_port") and RUN_ON_HARDWARE:
             # detect_port returns one port per physical amplifier; pick the
             # one for this sensor's slot so multiple sensors don't collide.

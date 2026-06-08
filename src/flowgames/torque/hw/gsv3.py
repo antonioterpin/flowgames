@@ -5,7 +5,7 @@ from typing import ClassVar
 import serial
 
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
-from flowgames.usb import find_devices
+from flowgames.usb import find_devices, group_by_device, list_usb_serial_ports
 
 # USB identity of the GSV-3USB amplifier (FTDI FT2232). Each amplifier exposes
 # two serial interfaces; the GSV measurement stream is on interface 0.
@@ -225,3 +225,38 @@ class TorqueSensorGSV(TorqueSensor):
             description_contains=_GSV_DESCRIPTION,
         )
         return [device.device for device in devices]
+
+    @classmethod
+    def data_port_for_serial(cls, serial: str) -> str:
+        """Return the data port of the amplifier with this USB serial number.
+
+        Pins one specific amplifier by serial number, which -- unlike the
+        ``/dev/ttyUSB*`` index -- is stable across replug. Use this when more
+        than one amplifier is connected and which sensor is which must be
+        deterministic. Has no side effects (never opens a port).
+
+        Args:
+            serial: USB serial number of the target amplifier.
+
+        Returns:
+            The interface-0 (measurement-stream) device path of the matching
+            amplifier.
+
+        Raises:
+            RuntimeError: If no connected amplifier has that serial number.
+        """
+        groups = group_by_device(
+            list_usb_serial_ports(
+                vid=_GSV_VID,
+                pid=_GSV_PID,
+                description_contains=_GSV_DESCRIPTION,
+            )
+        )
+        target = str(serial)
+        if target not in groups:
+            available = ", ".join(groups) or "none connected"
+            raise RuntimeError(
+                f"No GSV amplifier with USB serial '{target}' found "
+                f"(connected: {available})."
+            )
+        return groups[target][0].device
