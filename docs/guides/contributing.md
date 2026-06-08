@@ -16,26 +16,27 @@ To provision the local environment with development tools only:
 uv sync --extra dev
 ```
 
-To provision the local environment with both development tools and CUDA support:
+To provision the local environment with both development tools and GPU
+(CUDA) support:
 ```sh
-uv sync --extra dev --extra cuda
+uv sync --extra dev --extra cuda13
 ```
+
+> Pick the extra that matches your CUDA toolchain: `cuda13` (CUDA 13, e.g.
+> Blackwell / RTX 50xx) or `cuda12` (CUDA 12). There is no bare `cuda` extra.
 
 To provision the local environment with CUDA support only:
 ```sh
-uv sync --extra cuda
+uv sync --extra cuda13
 ```
 To run the pytests:
 ```sh
 uv run pytest
 ```
 
-> The Gym/Gymnasium wrapper tests import `gym`/`gymnasium` at module load, so
-> the full test suite needs them installed. They are included in the `dev`
-> group, so `uv sync --extra dev` is sufficient. CI installs them explicitly
-> via `uv sync --extra dev --extra gym`. If you provision without `dev` and the
-> `gym` extra, `uv run pytest` will fail at collection with
-> `ModuleNotFoundError: No module named 'gym'`.
+> The Gym/Gymnasium wrapper tests import `gym`/`gymnasium` at module load.
+> Both are core dependencies (not extras), so a plain `uv sync` installs
+> them and the full test suite collects without any extra.
 
 ---
 

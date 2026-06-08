@@ -81,8 +81,8 @@ If these fail, do not move on--hardware checks will be noisy and
 misleading.
 
 ```bash
-# 1. Provision env (dev + CUDA where available)
-uv sync --extra dev --extra cuda
+# 1. Provision env (dev + CUDA where available; use cuda12 for CUDA 12)
+uv sync --extra dev --extra cuda13
 
 # 2. Full automated test suite (unit + integrations + sim end-to-end)
 uv run pytest
