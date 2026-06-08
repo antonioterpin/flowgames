@@ -28,7 +28,7 @@ from .config import ActuatorConfigMaxon
 # Maxon port detection so the two FTDI-based subsystems do not collide.
 _GSV_FTDI_PID = 0x6010
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -63,12 +63,12 @@ class ActuatorMaxon(Actuator):
             )
 
         # Set up loggers
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorMaxon __init__"
-        general_logger.info("Initializing Maxon motor...")
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorMaxon __init__"
+        summary_logger.info("Initializing Maxon motor...")
 
         # Store configuration parameters
         self.max_actuation_speed = config.max_actuation_speed
@@ -92,7 +92,7 @@ class ActuatorMaxon(Actuator):
 
         # Load EPOS2 library
         self.epos_library_path = config.epos_library_path
-        general_logger.info(
+        summary_logger.info(
             f"Loading EPOS2 library from {self.epos_library_path}"
         )
         if not os.path.exists(self.epos_library_path):
@@ -101,7 +101,7 @@ class ActuatorMaxon(Actuator):
             )
         cdll.LoadLibrary(self.epos_library_path)
         self.epos = CDLL(self.epos_library_path)
-        general_logger.debug("EPOS2 library loaded successfully.")
+        summary_logger.debug("EPOS2 library loaded successfully.")
 
         # The EPOS interface name (e.g. "USB") and a *hint* at the port name.
         # NOTE: the port index here is only a hint -- the EPOS D2XX port index
@@ -145,21 +145,21 @@ class ActuatorMaxon(Actuator):
                 The success message to log in case of success.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in handle_maxon_returns"
+            summary_logger is not None
+        ), "summary_logger is None in handle_maxon_returns"
         if ret == 0:
-            general_logger.error(error_msg)
-            general_logger.error(f"Error Code: 0x{int(error_code.value):08x}")
+            summary_logger.error(error_msg)
+            summary_logger.error(f"Error Code: 0x{int(error_code.value):08x}")
             raise serial.SerialException()
         else:
-            general_logger.debug(success_message)
+            summary_logger.debug(success_message)
 
     @synchronized
     def setup(self) -> None:
         """Set up the Maxon device: put it in the right mode and enable it."""
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorMaxon setup"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorMaxon setup"
 
         # Resolve the real EPOS port name from the library. The D2XX port index
         # ("USB0") is independent of the kernel's /dev/ttyUSBN number, so the
@@ -173,12 +173,12 @@ class ActuatorMaxon(Actuator):
             )
         if self.interface_id not in epos_ports:
             if len(epos_ports) > 1:
-                general_logger.warning(
+                summary_logger.warning(
                     f"Multiple EPOS ports {epos_ports}; '{self.interface_id}' "
                     f"is not among them -- using '{epos_ports[0]}'."
                 )
             else:
-                general_logger.info(
+                summary_logger.info(
                     f"Using EPOS port '{epos_ports[0]}' (hint "
                     f"'{self.interface_id}' not reported by the library)."
                 )
@@ -193,12 +193,12 @@ class ActuatorMaxon(Actuator):
             byref(self.error_code),
         )
         if not self.keyhandle:
-            general_logger.error("Failed to open the device.")
-            general_logger.error(f"Error Code: {self.error_code.value}")
+            summary_logger.error("Failed to open the device.")
+            summary_logger.error(f"Error Code: {self.error_code.value}")
             raise serial.SerialException(
                 f"Failed to open the device. Error Code: {self.error_code.value}"
             )
-        general_logger.debug("Device opened successfully.")
+        summary_logger.debug("Device opened successfully.")
 
         # Clear any existing faults before starting normal operation.
         self.clear_faults()
@@ -222,7 +222,7 @@ class ActuatorMaxon(Actuator):
         self.set_mode(self.mode)
         self.set_enable_state()
 
-        general_logger.info("Device setup completed successfully.")
+        summary_logger.info("Device setup completed successfully.")
 
     @synchronized
     def clear_faults(self) -> None:
@@ -276,8 +276,8 @@ class ActuatorMaxon(Actuator):
                 same units as target_position).
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in set_position_using_velocity_mode"
+            summary_logger is not None
+        ), "summary_logger is None in set_position_using_velocity_mode"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in set_position_using_velocity_mode"
@@ -304,7 +304,7 @@ class ActuatorMaxon(Actuator):
 
             # Check if close enough
             if abs(error) < tolerance:
-                general_logger.debug(
+                summary_logger.debug(
                     f"Target position reached. Current: {current_position:.4f}, Target: {target_position:.4f}"
                 )
                 self._apply_velocity(0.0)  # Stop the motor
@@ -486,9 +486,9 @@ class ActuatorMaxon(Actuator):
             self.set_velocity(rpm)
         except Exception as e:
             assert (
-                general_logger is not None
-            ), "general_logger is None in _apply_velocity exception handler"
-            general_logger.warning(f"Error in set_velocity: {e}")
+                summary_logger is not None
+            ), "summary_logger is None in _apply_velocity exception handler"
+            summary_logger.warning(f"Error in set_velocity: {e}")
 
     def _apply_current(self, command_norm: float) -> None:
         """Apply current command.
@@ -859,8 +859,8 @@ class ActuatorMaxon(Actuator):
     def read_device_errors(self, tag: str = "") -> None:
         """Read (without clearing) EPOS device error history."""
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorMaxon read_device_errors"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorMaxon read_device_errors"
 
         nb = c_ushort(0)
         device_error = c_uint(0)
@@ -873,14 +873,14 @@ class ActuatorMaxon(Actuator):
         )
 
         if ret == 0:
-            general_logger.error("Failed to get number of device errors.")
+            summary_logger.error("Failed to get number of device errors.")
             return
 
         if nb.value == 0:
-            general_logger.debug(f"[{tag}] No device errors.")
+            summary_logger.debug(f"[{tag}] No device errors.")
             return
 
-        general_logger.warning(f"[{tag}] EPOS reports {nb.value} error(s):")
+        summary_logger.warning(f"[{tag}] EPOS reports {nb.value} error(s):")
 
         for i in range(1, nb.value + 1):
             ret = self.epos.VCS_GetDeviceErrorCode(
@@ -892,17 +892,17 @@ class ActuatorMaxon(Actuator):
             )
 
             if ret:
-                general_logger.warning(
+                summary_logger.warning(
                     f"[{tag}] Error[{i}] = 0x{device_error.value:08X}"
                 )
 
     def _set_loggers(self) -> None:
-        """Set up the general and episodic loggers for the actuator."""
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        """Set up the summary and episodic loggers for the actuator."""
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorMaxon _set_loggers"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorMaxon _set_loggers"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in ActuatorMaxon _set_loggers"

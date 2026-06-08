@@ -75,7 +75,7 @@ from flowgames.logging import (
 )
 from flowgames.settings import RUN_ON_HARDWARE
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 ActuationMode = Literal["speed", "current", "position"]
@@ -179,13 +179,13 @@ class Actuator(Component):
             config: The configuration for the actuator.
         """
         self.set_loggers()
-        assert general_logger is not None, "general_logger is None in Actuator __init__"
+        assert summary_logger is not None, "summary_logger is None in Actuator __init__"
         self.config = config
         self.mode = config.actuation_mode
         self._feedback = np.zeros(0)
 
         # Dump configuration
-        general_logger.info(
+        summary_logger.info(
             f"Initialization completed for actuator: {self.config.name}, with params {self.config}."
         )
 
@@ -283,18 +283,18 @@ class Actuator(Component):
         self,
     ) -> None:
         """Set the loggers for the actuator."""
-        global general_logger, episodic_logger
-        _general_logger, _episodic_logger = get_loggers()
-        if _general_logger is not None and _episodic_logger is not None:
-            general_logger = _general_logger
+        global summary_logger, episodic_logger
+        _summary_logger, _episodic_logger = get_loggers()
+        if _summary_logger is not None and _episodic_logger is not None:
+            summary_logger = _summary_logger
             episodic_logger = _episodic_logger
         else:
-            general_logger = gg.get_logger(
+            summary_logger = gg.get_logger(
                 "flowgames.actuation.actuator",
                 scope="flowgames.actuation.actuator",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
+            episodic_logger = summary_logger
         self._set_loggers()
 
     def get_loggers(
@@ -304,9 +304,9 @@ class Actuator(Component):
 
         Returns:
             tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
-                The general and episodic loggers.
+                The summary and episodic loggers.
         """
-        return general_logger, episodic_logger
+        return summary_logger, episodic_logger
 
 
 # Keys consumed by the actuator *launcher* (not the config dataclass).
@@ -384,9 +384,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
             f"type {actuator_config.actuator_model} "
             f"with config {actuator_config}."
         )
-        assert general_logger is not None, "general_logger is None in get_actuator"
+        assert summary_logger is not None, "summary_logger is None in get_actuator"
 
-        general_logger.debug(
+        summary_logger.debug(
             f"Running on hardware: using {actuator_config.actuator_model}."
         )
     else:
@@ -401,9 +401,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
             from flowgames.actuation.sim.ideal import ActuatorSim
 
             actuator = ActuatorSim(actuator_config)
-        assert general_logger is not None, "general_logger is None in get_actuator"
+        assert summary_logger is not None, "summary_logger is None in get_actuator"
 
-        general_logger.debug(
+        summary_logger.debug(
             f"Running in simulation: using simulation for {actuator_config.actuator_model}."
         )
     return actuator  # type: ignore

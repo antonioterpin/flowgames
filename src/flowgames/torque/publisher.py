@@ -22,7 +22,7 @@ VALID_CMDS = [
 class TorquePublisher(ComponentNode):
     """A TinyNode that publishes torque data from a torque sensor."""
 
-    _general_logger: gg.GogglesLogger
+    _summary_logger: gg.GogglesLogger
     _episodic_logger: gg.GogglesLogger
 
     def __init__(
@@ -79,7 +79,7 @@ class TorquePublisher(ComponentNode):
         """Stop the TorquePublisher node and the torque sensor."""
         if self.is_stopping:
             return
-        self._general_logger.info(f"Stopping torque sensor node {self.name}...")
+        self._summary_logger.info(f"Stopping torque sensor node {self.name}...")
         self.is_stopping = True
 
         self._running = False
@@ -87,15 +87,15 @@ class TorquePublisher(ComponentNode):
             self._worker.join(timeout=1.0)
         try:
             self.torque_sensor.stop()
-            self._general_logger.info(
+            self._summary_logger.info(
                 f"Torque sensor stopped successfully. Name: {self.name}"
             )
         except Exception as e:
-            self._general_logger.error(f"Failed to stop torque sensor: {e}")
+            self._summary_logger.error(f"Failed to stop torque sensor: {e}")
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle torque-publisher specific commands."""
-        self._general_logger.debug(
+        self._summary_logger.debug(
             f"Node '{self.name}' received command: {cmd.command}"
         )
 
@@ -132,7 +132,7 @@ class TorquePublisher(ComponentNode):
         Args:
             measure_hz: The measurement rate in Hz (> 0).
         """
-        self._general_logger.info(
+        self._summary_logger.info(
             f"Starting torque sensor with measurement rate {measure_hz} Hz."
         )
         self.torque_sensor.set_datarate(int(measure_hz))
@@ -159,7 +159,7 @@ class TorquePublisher(ComponentNode):
                 self._first_measurement_event.set()
                 last_valid_time = now
             elif now - last_valid_time > self.config.timeout:
-                self._general_logger.error(
+                self._summary_logger.error(
                     f"No valid torque measurement received in the last "
                     f"{self.config.timeout} seconds. node='{self.name}'"
                 )
@@ -179,15 +179,15 @@ class TorquePublisher(ComponentNode):
 
     def set_loggers(self) -> None:
         """Set the loggers for the TorquePublisher and its torque sensor."""
-        general_logger, episodic_logger = get_loggers()
-        if general_logger is None or episodic_logger is None:
-            general_logger = gg.get_logger(
+        summary_logger, episodic_logger = get_loggers()
+        if summary_logger is None or episodic_logger is None:
+            summary_logger = gg.get_logger(
                 "flowgames.torque.publisher",
                 scope="flowgames.torque.publisher",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
-        self._general_logger = general_logger
+            episodic_logger = summary_logger
+        self._summary_logger = summary_logger
         self._episodic_logger = episodic_logger
 
         # Also refresh loggers on the internal torque sensor if it exists.

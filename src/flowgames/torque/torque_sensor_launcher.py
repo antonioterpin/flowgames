@@ -21,13 +21,13 @@ def _init_loggers(
     name: str, config: dict[str, Any]
 ) -> tuple[gg.GogglesLogger, gg.GogglesLogger]:
     """Create and register the general/episodic loggers for the node."""
-    general_logger, episodic_logger = create_component_loggers(
+    summary_logger, episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=config.get("run_start_time"),
     )
-    set_loggers(general_logger, episodic_logger)
-    return general_logger, episodic_logger
+    set_loggers(summary_logger, episodic_logger)
+    return summary_logger, episodic_logger
 
 
 def _resolve_rates(
@@ -155,9 +155,9 @@ def launch_torque_sensor(
     info_topic = torque_config.info_topic
     run_start_time = config.get("run_start_time")
 
-    general_logger, _episodic_logger = _init_loggers(name, config)
+    summary_logger, _episodic_logger = _init_loggers(name, config)
     if run_start_time is None:
-        general_logger.warning(
+        summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
             "Defaulting to current time.perf_counter()."
         )
@@ -169,13 +169,13 @@ def launch_torque_sensor(
     topic = ""
     if should_publish:
         topic = _resolve_publish_topic(network_config, name, info_topic)
-        general_logger.info(
+        summary_logger.info(
             f"Launching TorquePublisher node '{name}' with publishing "
             f"enabled on topic '{topic}', sampling_hz={sampling_hz}, "
             f"log_torque={should_log}."
         )
     else:
-        general_logger.info(
+        summary_logger.info(
             f"Launching TorquePublisher node '{name}' in logging-only mode, "
             f"sampling_hz={sampling_hz}."
         )
@@ -202,14 +202,14 @@ def launch_torque_sensor(
             should_log,
         )
     except Exception as e:
-        general_logger.error(f"Exception in torque sensor launcher: {e}")
+        summary_logger.error(f"Exception in torque sensor launcher: {e}")
         torque_publisher.fatal(str(e))
     finally:
         try:
             if not torque_publisher.is_stopping:
                 torque_publisher.stop()
         except Exception as e:
-            general_logger.error(
+            summary_logger.error(
                 f"Error while stopping torque node "
                 f"'{torque_publisher.name}': error:{e}"
             )
@@ -217,7 +217,7 @@ def launch_torque_sensor(
         log_value(
             publish_counter,
             f"{name}/total_torque_published",
-            logger_type="general",
+            logger_type="summary",
         )
-        general_logger.info("Torque node has been stopped.")
+        summary_logger.info("Torque node has been stopped.")
         gg.finish()

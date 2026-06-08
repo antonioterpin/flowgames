@@ -143,23 +143,23 @@ def launch_camera(
     info_topic = config["info_topic"]
     run_start_time = config.get("run_start_time")
 
-    global general_logger, episodic_logger
-    _general_logger, _episodic_logger = create_component_loggers(
+    global summary_logger, episodic_logger
+    _summary_logger, _episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=run_start_time,
     )
-    set_loggers(_general_logger, _episodic_logger)
-    general_logger, episodic_logger = get_loggers()
+    set_loggers(_summary_logger, _episodic_logger)
+    summary_logger, episodic_logger = get_loggers()
     assert (
-        general_logger is not None
-    ), "general_logger is None in camera_launcher"
+        summary_logger is not None
+    ), "summary_logger is None in camera_launcher"
     assert (
         episodic_logger is not None
     ), "episodic_logger is None in camera_launcher"
 
     if run_start_time is None:
-        general_logger.warning(
+        summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
             "Defaulting to current time.monotonic()."
         )
@@ -208,7 +208,7 @@ def launch_camera(
         if seeding_input_height_cfg is not None
         else camera_height_cfg
     )
-    general_logger.info(
+    summary_logger.info(
         f"Camera launcher for node '{name}' configuration: "
         f"publish={publish_enabled}, log={log_enabled}, "
         f"log_full_s={log_full_s}, image/flow stats logging=min/mean/max."
@@ -227,7 +227,7 @@ def launch_camera(
     )
 
     # Log and start the publishing loop
-    general_logger.info("Starting ImagePublisher node.")
+    summary_logger.info("Starting ImagePublisher node.")
 
     # Sampling schedule keys expected in config.
     # Example:
@@ -275,7 +275,7 @@ def launch_camera(
         now = time.monotonic()
         # Log one message every second
         if now - last_log_time >= 1:
-            general_logger.info(
+            summary_logger.info(
                 "Waiting for valid image pair before sending ready signal..."
             )
             last_log_time = now
@@ -283,7 +283,7 @@ def launch_camera(
         if image1 is not None and image2 is not None:
             break
         time.sleep(POLLING_TIME_S)
-    general_logger.info(
+    summary_logger.info(
         "Successfully got initial valid image pair, sending ready signal."
     )
 
@@ -304,7 +304,7 @@ def launch_camera(
                 if len(due_topics) > 0:
                     image1, image2 = image_publisher.get_images()
                     if image1 is None or image2 is None:
-                        general_logger.debug(
+                        summary_logger.debug(
                             "Failed to get images from camera."
                         )
                         time.sleep(POLLING_TIME_S)
@@ -320,7 +320,7 @@ def launch_camera(
                     image_pair = np.stack([image1, image2], axis=-1)
 
                     if publish_enabled["image"]:
-                        general_logger.debug("Publishing images.")
+                        summary_logger.debug("Publishing images.")
                         start_publish_images = time.monotonic()
                         image_publisher.publish_images(
                             topic=image_topic,
@@ -446,7 +446,7 @@ def launch_camera(
                     )
 
                 if "flow" in due_topics:
-                    general_logger.debug("Computing and publishing flow.")
+                    summary_logger.debug("Computing and publishing flow.")
                     assert (
                         flow_image1_jax is not None
                     ), "flow_image1_jax is None when trying to compute flow"
@@ -510,7 +510,7 @@ def launch_camera(
                     next_publish["flow"] += periods["flow"]
 
                 if "seeding_density" in due_topics:
-                    general_logger.debug(
+                    summary_logger.debug(
                         "Computing and publishing seeding density."
                     )
                     assert (
@@ -582,9 +582,9 @@ def launch_camera(
 
     except Exception as e:
         assert (
-            general_logger is not None
-        ), "general_logger is None in camera_launcher exception handler"
-        general_logger.error(f"Exception in camera launcher: {e}")
+            summary_logger is not None
+        ), "summary_logger is None in camera_launcher exception handler"
+        summary_logger.error(f"Exception in camera launcher: {e}")
         info_msg = FlowGamesInfo(
             node_id=name,
             state="fatal",
@@ -594,13 +594,13 @@ def launch_camera(
             future.result()
     finally:
         assert (
-            general_logger is not None
-        ), "general_logger is None in camera_launcher finally block"
+            summary_logger is not None
+        ), "summary_logger is None in camera_launcher finally block"
         try:
             if not image_publisher.stopping:
                 image_publisher.stop()
         except Exception as e:
-            general_logger.error(
+            summary_logger.error(
                 f"Error while stopping camera node '{image_publisher.name}': error:{e}"
             )
         info_msg = FlowGamesInfo(
@@ -615,7 +615,7 @@ def launch_camera(
             log_value(
                 count,
                 f"{name}/total_{key}_published",
-                logger_type="general",
+                logger_type="summary",
             )
-        general_logger.info("Camera node has been stopped.")
+        summary_logger.info("Camera node has been stopped.")
         gg.finish()

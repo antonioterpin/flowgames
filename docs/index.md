@@ -10,6 +10,7 @@ guides/architecture/communication
 guides/architecture/wrappers
 guides/architecture/subsystems
 experiments/index
+guides/observability
 guides/manual-testing
 guides/development
 ```
@@ -31,6 +32,7 @@ Built with modularity at its core, FlowGames decouples control agents, actuators
 | ⚙️ understand subsystems and nodes | [Subsystems](guides/architecture/subsystems.md) |
 | 🌊 set up and run simulations | [Simulation guide](guides/simulation.md) |
 | 🧪 run or create an experiment | [Experiments](experiments/index.md) |
+| 📊 understand logging, metrics & W&B grouping | [Observability](guides/observability.md) |
 | 🔧 manually check the hardware setup | [Manual testing](guides/manual-testing.md) |
 | 👨‍💻 contribute to the repository | [Development Guide](guides/development.md) |
 

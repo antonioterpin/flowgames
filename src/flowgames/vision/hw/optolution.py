@@ -11,7 +11,7 @@ from pypylon import genicam, pylon
 from flowgames.vision.camera import Camera, CameraConfig
 from flowgames.vision.utils import rectify_image
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -54,8 +54,8 @@ class OptolutionCamera(Camera):
         """
         super().__init__(config)
         assert (
-            general_logger is not None
-        ), "general_logger is None in OptolutionCamera __init__"
+            summary_logger is not None
+        ), "summary_logger is None in OptolutionCamera __init__"
         buffer_size = config.buffer_size
         frame_rate = config.frame_rate
         image_width = config.image_width
@@ -89,21 +89,21 @@ class OptolutionCamera(Camera):
             pylon.TlFactory.GetInstance().CreateFirstDevice()
         )
         self.camera.Open()
-        general_logger.info(
+        summary_logger.info(
             f"Using device {self.camera.GetDeviceInfo().GetModelName()}"
         )
 
         exposure_time = self.exposure_time(frame_rate, pixel_format)
         self.camera.ExposureTime.SetValue(exposure_time)
         if triggered_mode:
-            general_logger.info("Camera configured in trigger mode.")
+            summary_logger.info("Camera configured in trigger mode.")
             self.camera.AcquisitionFrameRateEnable.Value = False
             self.camera.TriggerSource.Value = "Line2"
             self.camera.TriggerSelector.Value = "FrameStart"
             self.camera.TriggerMode.Value = "On"
             self.camera.ExposureMode.Value = "Timed"
         else:
-            general_logger.info("Camera configured in free run mode.")
+            summary_logger.info("Camera configured in free run mode.")
             self.camera.AcquisitionFrameRateEnable.Value = True
             self.camera.AcquisitionFrameRate.Value = frame_rate
 
@@ -144,7 +144,7 @@ class OptolutionCamera(Camera):
                 img, homography, (self.image_width, self.image_height)
             )
 
-        general_logger.info(f"""Camera initialized with parameters:
+        summary_logger.info(f"""Camera initialized with parameters:
             Real frame rate: {self.camera.ResultingFrameRate.Value} Hz,
             Exposure time: {exposure_time} µs,
             Image width: {image_width} px,
@@ -179,18 +179,18 @@ class OptolutionCamera(Camera):
             pixel_format (str): The pixel format to set.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in set_pixel_format"
+            summary_logger is not None
+        ), "summary_logger is None in set_pixel_format"
         try:
             self.camera.PixelFormat.SetValue(pixel_format)
-            general_logger.info(
+            summary_logger.info(
                 f"Pixel format set to: {self.camera.PixelFormat.GetValue()}"
             )
         except genicam.GenericException as e:
-            general_logger.error(
+            summary_logger.error(
                 f"Failed to set pixel format to {pixel_format}: {e}"
             )
-            general_logger.error(
+            summary_logger.error(
                 "Available pixel formats:",
                 self.camera.PixelFormat.GetAvailableValues(),  # type: ignore
             )
@@ -202,10 +202,10 @@ class OptolutionCamera(Camera):
             exposure_time: The exposure time in µs.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in set_exposure_time"
+            summary_logger is not None
+        ), "summary_logger is None in set_exposure_time"
         self.camera.ExposureTime.SetValue(exposure_time)
-        general_logger.info(f"Exposure time set to {exposure_time} µs.")
+        summary_logger.info(f"Exposure time set to {exposure_time} µs.")
 
     def grab_image(self, timeout=10000) -> np.ndarray | None:
         """Grabs an image from the camera.
@@ -239,18 +239,18 @@ class OptolutionCamera(Camera):
     def close(self) -> None:
         """Closes the camera."""
         assert (
-            general_logger is not None
-        ), "general_logger is None in OptolutionCamera close"
+            summary_logger is not None
+        ), "summary_logger is None in OptolutionCamera close"
         self.camera.Close()
-        general_logger.info("Camera closed.")
+        summary_logger.info("Camera closed.")
 
     def _set_loggers(self) -> None:
-        """Set up the general and episodic loggers for the camera."""
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        """Set up the summary and episodic loggers for the camera."""
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in OptolutionCamera _set_loggers"
+            summary_logger is not None
+        ), "summary_logger is None in OptolutionCamera _set_loggers"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in OptolutionCamera _set_loggers"

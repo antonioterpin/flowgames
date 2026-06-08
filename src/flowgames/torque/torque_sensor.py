@@ -69,7 +69,7 @@ class TorqueSensor(Component):
 
     config: TorqueSensorConfig
     hw: bool = RUN_ON_HARDWARE
-    _general_logger: gg.GogglesLogger
+    _summary_logger: gg.GogglesLogger
     _episodic_logger: gg.GogglesLogger
 
     def __init__(self, config: TorqueSensorConfig) -> None:
@@ -80,7 +80,7 @@ class TorqueSensor(Component):
         """
         self.set_loggers()
         self.config = config
-        self._general_logger.info(
+        self._summary_logger.info(
             f"Initialization completed with params {config}."
         )
 
@@ -133,14 +133,14 @@ class TorqueSensor(Component):
         """
 
     def set_loggers(self) -> None:
-        """Set the general and episodic loggers for the torque sensor."""
-        general_logger, episodic_logger = get_loggers()
-        if general_logger is None or episodic_logger is None:
-            general_logger = gg.get_logger(
+        """Set the summary and episodic loggers for the torque sensor."""
+        summary_logger, episodic_logger = get_loggers()
+        if summary_logger is None or episodic_logger is None:
+            summary_logger = gg.get_logger(
                 "flowgames.torque.sensor",
                 scope="flowgames.torque.sensor",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
-        self._general_logger = general_logger
+            episodic_logger = summary_logger
+        self._summary_logger = summary_logger
         self._episodic_logger = episodic_logger

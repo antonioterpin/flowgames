@@ -104,7 +104,7 @@ from flowgames.logging import (
 )
 from flowgames.utils import POLLING_TIME_S
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -142,23 +142,23 @@ def launch_filter_bank(
         )
 
     run_start_time = config.get("run_start_time")
-    global general_logger, episodic_logger
-    _general_logger, _episodic_logger = create_component_loggers(
+    global summary_logger, episodic_logger
+    _summary_logger, _episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=run_start_time,
     )
-    set_loggers(_general_logger, _episodic_logger)
-    general_logger, episodic_logger = get_loggers()
+    set_loggers(_summary_logger, _episodic_logger)
+    summary_logger, episodic_logger = get_loggers()
     assert (
-        general_logger is not None
-    ), "general_logger is None in filter_bank_launcher"
+        summary_logger is not None
+    ), "summary_logger is None in filter_bank_launcher"
     assert (
         episodic_logger is not None
     ), "episodic_logger is None in filter_bank_launcher"
 
     if run_start_time is None:
-        general_logger.warning(
+        summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
             "Defaulting to current time.perf_counter()."
         )
@@ -167,7 +167,7 @@ def launch_filter_bank(
     timer_mode = sampling_hz > 0.0
     period = 1.0 / sampling_hz if timer_mode else 0.0
 
-    general_logger.info(
+    summary_logger.info(
         f"Launching FilterBankPublisher node '{name}' with "
         f"timer_mode={timer_mode}, sampling_hz={sampling_hz}, "
         f"publish={should_publish}, log={should_log}."
@@ -203,9 +203,9 @@ def launch_filter_bank(
                 time.sleep(POLLING_TIME_S)
     except Exception as e:
         assert (
-            general_logger is not None
-        ), "general_logger is None in filter_bank_launcher exception handler"
-        general_logger.error(f"Exception in filter bank launcher: {e}")
+            summary_logger is not None
+        ), "summary_logger is None in filter_bank_launcher exception handler"
+        summary_logger.error(f"Exception in filter bank launcher: {e}")
         for future in publisher.publish(
             info_topic,
             FlowGamesInfo(
@@ -217,13 +217,13 @@ def launch_filter_bank(
             future.result()
     finally:
         assert (
-            general_logger is not None
-        ), "general_logger is None in filter_bank_launcher finally block"
+            summary_logger is not None
+        ), "summary_logger is None in filter_bank_launcher finally block"
         if not publisher.is_stopping:
             try:
                 publisher.stop()
             except Exception as e:
-                general_logger.error(
+                summary_logger.error(
                     f"Error while stopping filter bank node '{publisher.name}': error:{e}"
                 )
         for future in publisher.publish(
@@ -231,5 +231,5 @@ def launch_filter_bank(
             FlowGamesInfo(node_id=name, state="terminated").to_dict(),
         ):
             future.result()
-        general_logger.info("Filter bank node has been stopped.")
+        summary_logger.info("Filter bank node has been stopped.")
         gg.finish()

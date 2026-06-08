@@ -22,7 +22,7 @@ from flowgames.vision.camera import CameraConfig, get_camera
 from flowgames.vision.hw.laser import Laser, LaserStatus
 from flowgames.vision.utils import ensure_shape
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 VALID_CMDS = [
@@ -60,9 +60,9 @@ class ImagePublisher(ComponentNode):
         """
         self.set_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ImagePublisher __init__"
-        general_logger.info(f"Initializing for node {name}.")
+            summary_logger is not None
+        ), "summary_logger is None in ImagePublisher __init__"
+        summary_logger.info(f"Initializing for node {name}.")
 
         # Basic fields
         self.name = name
@@ -120,7 +120,7 @@ class ImagePublisher(ComponentNode):
         self._init_flow_estimator(self.example_img)
         self._init_seeding_density_estimator(self.example_img)
 
-        general_logger.info(
+        summary_logger.info(
             f"Initialization completed for node {name} with params {self.config}."
         )
 
@@ -148,7 +148,7 @@ class ImagePublisher(ComponentNode):
 
     def start(self) -> None:
         """Start background camera acquisition."""
-        assert general_logger is not None, "general_logger is None in start"
+        assert summary_logger is not None, "summary_logger is None in start"
 
         if self.stopping:
             raise RuntimeError(
@@ -164,7 +164,7 @@ class ImagePublisher(ComponentNode):
 
         self._camera_running = True
         self._camera_worker.start()
-        general_logger.info("Started camera acquisition worker.")
+        summary_logger.info("Started camera acquisition worker.")
 
     def _camera_read_loop(self) -> None:
         """Continuously read images from camera and keep latest pair in memory."""
@@ -222,9 +222,9 @@ class ImagePublisher(ComponentNode):
             return
 
         assert (
-            general_logger is not None
-        ), "general_logger is None in _init_flow_estimator"
-        general_logger.info("Initializing flow estimator...")
+            summary_logger is not None
+        ), "summary_logger is None in _init_flow_estimator"
+        summary_logger.info("Initializing flow estimator...")
 
         flow_input_width = int(
             self.config.get("flow_input_width", example_img.shape[1])
@@ -320,7 +320,7 @@ class ImagePublisher(ComponentNode):
         for _ in range(self.warmup_iters):
             _ = self.compute_flow(warmup_image, warmup_image)
 
-        general_logger.info("Flow estimator initialized successfully.")
+        summary_logger.info("Flow estimator initialized successfully.")
 
     def _init_seeding_density_estimator(self, example_img: np.ndarray) -> None:
         """Initializes the seeding density estimator.
@@ -332,9 +332,9 @@ class ImagePublisher(ComponentNode):
             return
 
         assert (
-            general_logger is not None
-        ), "general_logger is None in _init_seeding_density_estimator"
-        general_logger.info("Initializing seeding density estimator...")
+            summary_logger is not None
+        ), "summary_logger is None in _init_seeding_density_estimator"
+        summary_logger.info("Initializing seeding density estimator...")
 
         seeding_input_width = int(
             self.config.get("seeding_input_width", example_img.shape[1])
@@ -399,7 +399,7 @@ class ImagePublisher(ComponentNode):
         for _ in range(self.warmup_iters):
             _ = self.compute_seeding_density(warmup_image, warmup_image)
 
-        general_logger.info(
+        summary_logger.info(
             "Seeding density estimator initialized successfully."
         )
 
@@ -636,9 +636,9 @@ class ImagePublisher(ComponentNode):
     def start_laser(self) -> None:
         """Starts the laser."""
         assert (
-            general_logger is not None
-        ), "general_logger is None in start_laser"
-        general_logger.info("Starting the laser...")
+            summary_logger is not None
+        ), "summary_logger is None in start_laser"
+        summary_logger.info("Starting the laser...")
         # Send the command to the laser
         self.laser.send_command(
             self.config["laser_freq"],
@@ -651,15 +651,15 @@ class ImagePublisher(ComponentNode):
         """Stops the image publisher node."""
         if self.stopping:
             return
-        assert general_logger is not None, "general_logger is None in stop"
-        general_logger.info("Stopping image publisher node...")
+        assert summary_logger is not None, "summary_logger is None in stop"
+        summary_logger.info("Stopping image publisher node...")
         self.stopping = True
         self._camera_running = False
 
         if self._camera_worker:
             self._camera_worker.join(timeout=1.0)
             if self._camera_worker.is_alive():
-                general_logger.warning(
+                summary_logger.warning(
                     "Camera worker did not stop within timeout."
                 )
 
@@ -670,12 +670,12 @@ class ImagePublisher(ComponentNode):
             # Stop the camera
             self.camera.close()
 
-            general_logger.info(
+            summary_logger.info(
                 f"Image publisher node '{self.name}' stopped successfully."
             )
 
         except Exception as e:
-            general_logger.error(f"Failed to stop ImagePublisher: {e}")
+            summary_logger.error(f"Failed to stop ImagePublisher: {e}")
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle image-publisher specific commands.
@@ -684,9 +684,9 @@ class ImagePublisher(ComponentNode):
             cmd: The command to handle.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in on_cmd camera publisher"
-        general_logger.debug(
+            summary_logger is not None
+        ), "summary_logger is None in on_cmd camera publisher"
+        summary_logger.debug(
             f"Node '{self.name}' received command: {cmd.command}"
         )
 
@@ -752,18 +752,18 @@ class ImagePublisher(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ImagePublisher and its internal camera and laser."""
-        global general_logger, episodic_logger
-        _general_logger, _episodic_logger = get_loggers()
-        if _general_logger is not None and _episodic_logger is not None:
-            general_logger = _general_logger
+        global summary_logger, episodic_logger
+        _summary_logger, _episodic_logger = get_loggers()
+        if _summary_logger is not None and _episodic_logger is not None:
+            summary_logger = _summary_logger
             episodic_logger = _episodic_logger
         else:
-            general_logger = gg.get_logger(
+            summary_logger = gg.get_logger(
                 "flowgames.vision.publisher",
                 scope="flowgames.vision.publisher",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
+            episodic_logger = summary_logger
 
         # Also set loggers on internal components if they exist
         if hasattr(self, "camera"):

@@ -13,7 +13,7 @@ from flowgames.logging import (
 )
 from flowgames.vision.utils import is_int
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -51,8 +51,8 @@ class Laser:
         """
         self.set_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in Laser __init__"
+            summary_logger is not None
+        ), "summary_logger is None in Laser __init__"
         self.port = port
         self.name = name
 
@@ -73,7 +73,7 @@ class Laser:
             timeout=2,
         )
 
-        general_logger.info(f"""Laser initialized with parameters:
+        summary_logger.info(f"""Laser initialized with parameters:
             Port: {self.port}
             Name: {self.name}
             Baud rate: {self.baud_rate}""")
@@ -222,18 +222,18 @@ class Laser:
         self,
     ) -> None:
         """Set the loggers for the laser."""
-        global general_logger, episodic_logger
-        _general_logger, _episodic_logger = get_loggers()
-        if _general_logger is not None and _episodic_logger is not None:
-            general_logger = _general_logger
+        global summary_logger, episodic_logger
+        _summary_logger, _episodic_logger = get_loggers()
+        if _summary_logger is not None and _episodic_logger is not None:
+            summary_logger = _summary_logger
             episodic_logger = _episodic_logger
         else:
-            general_logger = gg.get_logger(
+            summary_logger = gg.get_logger(
                 "flowgames.vision.hw.laser",
                 scope="flowgames.vision.hw.laser",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
+            episodic_logger = summary_logger
 
     def get_loggers(
         self,
@@ -242,6 +242,6 @@ class Laser:
 
         Returns:
             tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
-                The general and episodic loggers.
+                The summary and episodic loggers.
         """
-        return general_logger, episodic_logger
+        return summary_logger, episodic_logger

@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from flowgames.settings import DEBUG
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 logging_state: LoggingState
 LogValue = NDArray[np.generic] | int | float | np.number
@@ -28,17 +28,17 @@ class LoggingState:
     Use the `lock` attribute to synchronize access.
 
     Attributes:
-        general_step: Current general step count.
+        summary_step: Current general step count.
         episodic_step: Current episodic step count.
         lock: Threading lock for synchronizing access.
     """
 
-    general_step: int = 0
+    summary_step: int = 0
     episodic_step: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     episode_number: int = 0
     name: str = ""  # Component name for logging context
-    general_start_time: float | None = None
+    summary_start_time: float | None = None
     episode_start_time: float | None = None
     episodic_enabled: bool = True
 
@@ -53,11 +53,11 @@ def create_component_loggers(
     first_episode_number: int,
     run_start_time: float | None = None,
 ) -> tuple[gg.GogglesLogger, gg.GogglesLogger]:
-    """Create general and episodic Goggles loggers for a FlowGames component.
+    """Create summary and episodic Goggles loggers for a FlowGames component.
 
     This follows the standard FlowGames naming convention:
 
-        - flowgames.general.<name>
+        - flowgames.summary.<name>
         - flowgames.episode{first_episode_number}.<name>
 
     Args:
@@ -70,12 +70,12 @@ def create_component_loggers(
             If omitted, the current ``time.perf_counter()`` is used.
 
     Returns:
-        (general_logger, episodic_logger)
+        (summary_logger, episodic_logger)
     """
     with logging_state.lock:
         logging_state.episode_number = first_episode_number
         logging_state.name = name
-        logging_state.general_start_time = (
+        logging_state.summary_start_time = (
             run_start_time
             if run_start_time is not None
             else time.perf_counter()
@@ -83,9 +83,9 @@ def create_component_loggers(
         logging_state.episode_start_time = None
         logging_state.episodic_enabled = False
 
-    general_logger = gg.get_logger(
-        f"flowgames.general.{name}",
-        scope=f"flowgames.general.{name}",
+    summary_logger = gg.get_logger(
+        f"flowgames.summary.{name}",
+        scope=f"flowgames.summary.{name}",
         with_metrics=True,
         config_wandb={"node_id": name, "type": "summary"},
     )
@@ -104,7 +104,7 @@ def create_component_loggers(
         ),
         scopes=["flowgames"],
     )
-    return general_logger, episodic_logger
+    return summary_logger, episodic_logger
 
 
 def stop_episode_logging(*, create_next_logger: bool = True) -> None:
@@ -139,33 +139,33 @@ def start_episode_logging(
 
 
 def get_loggers() -> tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
-    """Get the general and episodic Goggles loggers for FlowGames.
+    """Get the summary and episodic Goggles loggers for FlowGames.
 
     Returns:
-        Tuple of (general_logger, episodic_logger).
+        Tuple of (summary_logger, episodic_logger).
     """
-    return general_logger, episodic_logger
+    return summary_logger, episodic_logger
 
 
 def set_loggers(
     general_log: gg.GogglesLogger,
     episodic_log: gg.GogglesLogger,
 ) -> None:
-    """Set the general and episodic Goggles loggers for FlowGames.
+    """Set the summary and episodic Goggles loggers for FlowGames.
 
     Args:
         general_log: general Goggles logger.
         episodic_log: Episodic Goggles logger.
     """
-    global general_logger, episodic_logger
-    general_logger = general_log
+    global summary_logger, episodic_logger
+    summary_logger = general_log
     episodic_logger = episodic_log
 
 
 def log_value(
     value: LogValue,
     prefix: str,
-    logger_type: Literal["general", "episodic"],
+    logger_type: Literal["summary", "episodic"],
     custom_step: dict[str, Any] | None = None,
 ) -> None:
     """Log a value to Goggles logger with appropriate handling based on type.
@@ -173,7 +173,7 @@ def log_value(
     Args:
         value: Value to log (scalar, 1D/2D/3D array).
         prefix: Prefix for the log topic.
-        logger_type: "general" or "episodic" to select the logger.
+        logger_type: "summary" or "episodic" to select the logger.
         custom_step: Optional dict of custom step values to include in the log.
     """
     if "/" in prefix:
@@ -183,12 +183,12 @@ def log_value(
 
     now = time.perf_counter()
     with logging_state.lock:
-        if logger_type == "general":
-            logger = general_logger
-            step = logging_state.general_step
-            logging_state.general_step += 1
+        if logger_type == "summary":
+            logger = summary_logger
+            step = logging_state.summary_step
+            logging_state.summary_step += 1
             if custom_step is None:
-                start_time = logging_state.general_start_time
+                start_time = logging_state.summary_start_time
                 assert (
                     start_time is not None
                 ), "General start time must be set by design"

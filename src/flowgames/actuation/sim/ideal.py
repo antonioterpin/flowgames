@@ -9,7 +9,7 @@ from flowgames.actuation.actuator import (
     ActuatorConfig,
 )
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -27,9 +27,9 @@ class ActuatorSim(Actuator):
         super().__init__(config)
         self._set_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSim __init__"
-        general_logger.info("Initialized simulated actuator.")
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSim __init__"
+        summary_logger.info("Initialized simulated actuator.")
 
     def _get_feedback(self) -> np.ndarray:
         """Get the feedback of the actuators.
@@ -91,17 +91,17 @@ class ActuatorSim(Actuator):
             "position").
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSim set_mode"
-        general_logger.info(f"Setting simulated actuator mode to: {mode}")
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSim set_mode"
+        summary_logger.info(f"Setting simulated actuator mode to: {mode}")
 
     def _set_loggers(self) -> None:
-        """Set up the general and episodic loggers for the actuator."""
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        """Set up the summary and episodic loggers for the actuator."""
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSim _set_loggers"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSim _set_loggers"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in ActuatorSim _set_loggers"

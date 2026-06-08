@@ -16,7 +16,7 @@ from synthpix.types import ImageGenerationSpecification
 
 from flowgames.vision.camera import Camera, CameraConfig
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -41,8 +41,8 @@ class CameraSim(Camera):
         """
         super().__init__(config)
         assert (
-            general_logger is not None
-        ), "general_logger is None in CameraSim __init__"
+            summary_logger is not None
+        ), "summary_logger is None in CameraSim __init__"
         if (
             not isinstance(config.sim_config, (str, dict))
             or not config.sim_config
@@ -77,7 +77,7 @@ class CameraSim(Camera):
                 histogram=_histogram,
             )
         )
-        general_logger.info("Initialized simulated camera.")
+        summary_logger.info("Initialized simulated camera.")
 
     def set_flow_field(self, flow_field: np.ndarray) -> None:
         """Sets the flow field for the camera.
@@ -253,12 +253,12 @@ class CameraSim(Camera):
         return {"on_flow_field": self.on_flow_field}
 
     def _set_loggers(self) -> None:
-        """Set up the general and episodic loggers for the camera."""
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        """Set up the summary and episodic loggers for the camera."""
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in CameraSim _set_loggers"
+            summary_logger is not None
+        ), "summary_logger is None in CameraSim _set_loggers"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in CameraSim _set_loggers"

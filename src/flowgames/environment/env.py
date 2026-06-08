@@ -53,7 +53,7 @@ from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 class Loggers(NamedTuple):
     """Goggles loggers for an environment or agent."""
 
-    general: gg.GogglesLogger
+    summary: gg.GogglesLogger
     episode: gg.GogglesLogger
 
 
@@ -196,7 +196,7 @@ class FlowGamesEnvironment(TinyNode):
 
         # Initialize loggers
         self._init_loggers()
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         # Initialize video logging buffers and counts
         self._init_video_logging()
@@ -321,7 +321,7 @@ class FlowGamesEnvironment(TinyNode):
         log_dict = {"env_init_s": time.perf_counter() - self._init_time}
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=log_dict,
         )
@@ -521,7 +521,7 @@ class FlowGamesEnvironment(TinyNode):
 
     def setup(self) -> None:  # noqa: PLR0915
         """Sets up the environment with the given state."""
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         self._log_lifecycle_banner(
             f"EPISODE {self.current_episode_number} PREP",
@@ -669,7 +669,7 @@ class FlowGamesEnvironment(TinyNode):
         )
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values={
                 "start_ep_cmd_s": time.perf_counter()
@@ -686,7 +686,7 @@ class FlowGamesEnvironment(TinyNode):
         }
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=log_dict,
         )
@@ -711,7 +711,7 @@ class FlowGamesEnvironment(TinyNode):
         is
         raised with the error details.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         logger.info("Resetting the FlowGames environment.")
         start_time_reset = time.perf_counter()
 
@@ -766,7 +766,7 @@ class FlowGamesEnvironment(TinyNode):
         log_dict = {"env_reset_s": time.perf_counter() - start_time_reset}
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=log_dict,
         )
@@ -781,7 +781,7 @@ class FlowGamesEnvironment(TinyNode):
         Raises:
             RuntimeError: If the component enters a fatal or terminated state.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         logger.debug(
             f"Waiting for component '{node_name}' to report ready status."
         )
@@ -827,7 +827,7 @@ class FlowGamesEnvironment(TinyNode):
                 ``ready``.
 
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         dispatched: set[str] = set()
 
         for process_name, cmd_topic in self.command_topics.items():
@@ -856,7 +856,7 @@ class FlowGamesEnvironment(TinyNode):
         Raises:
             ValueError: If the command is not recognized.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         if cmd.command not in VALID_CMDS:
             raise ValueError(
@@ -893,7 +893,7 @@ class FlowGamesEnvironment(TinyNode):
                   (updated_state, metric_dict).
             step_idx: The reset step index (for error messages).
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         topic = cmd.data["topic"]
         collection_fn = cmd.data["fn"]
@@ -965,7 +965,7 @@ class FlowGamesEnvironment(TinyNode):
         total_collection_s = time.perf_counter() - start_time_collection
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values={"data_collection_s": total_collection_s},
         )
@@ -973,7 +973,7 @@ class FlowGamesEnvironment(TinyNode):
         if last_metric_dict:
             self._log(
                 logger_id=self.name,
-                level="general",
+                level="summary",
                 prefix="data_collection",
                 values=last_metric_dict,
             )
@@ -1006,7 +1006,7 @@ class FlowGamesEnvironment(TinyNode):
                 episode done flag at least once (bounded by timeout). Set to
                 False for setup-time transitions before agents are started.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         start_prepare = time.perf_counter()
         logger.info("Preparing for episode transition: draining RPC calls.")
 
@@ -1048,7 +1048,7 @@ class FlowGamesEnvironment(TinyNode):
         }
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=log_dict,
         )
@@ -1059,7 +1059,7 @@ class FlowGamesEnvironment(TinyNode):
         This should be called after new_episode() completes to allow
         agents to resume sending actions and requesting observations.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         self._episode_transition.clear()
         logger.info("Episode transition complete, RPC calls resumed.")
 
@@ -1073,7 +1073,7 @@ class FlowGamesEnvironment(TinyNode):
                 - "episode": wait for episode_done=True observations.
                 - "shutdown": wait for run_done=True observations.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         missing: set[str] = set()
         wait_start = time.perf_counter()
         deadline = wait_start + DONE_FLAG_DELIVERY_TIMEOUT_S
@@ -1136,7 +1136,7 @@ class FlowGamesEnvironment(TinyNode):
         RuntimeError is raised with the error details.
         - RPC calls are resumed after transition is complete
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         start_time_new_episode = time.perf_counter()
         timing_log_dict: dict[str, float] = {}
 
@@ -1226,7 +1226,7 @@ class FlowGamesEnvironment(TinyNode):
         )
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=timing_log_dict,
         )
@@ -1245,7 +1245,7 @@ class FlowGamesEnvironment(TinyNode):
             process_name: The name of the process to start, which must be a key
             in self.process_configs.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         process_cfg = self.process_configs[process_name]
         config = dict(process_cfg["config"])
         component_type = process_cfg["type"]
@@ -1277,7 +1277,7 @@ class FlowGamesEnvironment(TinyNode):
 
     def close(self) -> None:  # noqa: PLR0912, PLR0915
         """Shuts down the environment and its processes."""
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
 
@@ -1415,7 +1415,7 @@ class FlowGamesEnvironment(TinyNode):
         }
         self._log(
             logger_id=self.name,
-            level="general",
+            level="summary",
             prefix="timing",
             values=log_dict,
         )
@@ -1431,18 +1431,18 @@ class FlowGamesEnvironment(TinyNode):
         Args:
             process_name: The name of the process to kill.
         """
-        loggers[self.name].general.info(f"Killing process {process_name}.")
+        loggers[self.name].summary.info(f"Killing process {process_name}.")
         try:
             with self.state_lock:
                 self.state = self.state.kill_process(process_name)
         except AssertionError:
             # portal.Process.kill asserts started; ignore non-started
             # processes
-            loggers[self.name].general.warning(
+            loggers[self.name].summary.warning(
                 f"Process {process_name} not started; cannot kill."
             )
         except Exception as e:
-            loggers[self.name].general.warning(
+            loggers[self.name].summary.warning(
                 f"Failed to kill process {process_name}: {e}"
             )
 
@@ -1455,7 +1455,7 @@ class FlowGamesEnvironment(TinyNode):
         call
         multiple times (manual close + interpreter exit).
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         # Close agent RPC server (perform_action/get_obs)
         try:
             if hasattr(self, "agent_server") and self.agent_server is not None:
@@ -2091,7 +2091,7 @@ class FlowGamesEnvironment(TinyNode):
             msg: The info message.
 
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         msg_info = FlowGamesInfo.from_dict(msg)
         if msg_info.node_id not in self.state.component_status:
             logger.warning(
@@ -2135,7 +2135,7 @@ class FlowGamesEnvironment(TinyNode):
         self,
         *,
         logger_id: str,
-        level: Literal["general", "episodic"],
+        level: Literal["summary", "episodic"],
         prefix: str,
         values: dict[str, Any],
     ) -> None:
@@ -2146,7 +2146,7 @@ class FlowGamesEnvironment(TinyNode):
         Args:
             logger_id: The ID of the logger to use (either env name or
                 agent id).
-            level: Whether to log to the general or episodic logger.
+            level: Whether to log to the summary or episodic logger.
             prefix: Prefix for the log.
             values: A dictionary mapping topic names to their values to be
                 logged.
@@ -2155,9 +2155,9 @@ class FlowGamesEnvironment(TinyNode):
         log_time = time.perf_counter()
 
         level_cfg = {
-            "general": (
-                loggers[logger_id].general,
-                "general_step",
+            "summary": (
+                loggers[logger_id].summary,
+                "summary_step",
             ),
             "episodic": (
                 loggers[logger_id].episode,
@@ -2166,7 +2166,7 @@ class FlowGamesEnvironment(TinyNode):
         }
 
         logger, step_attr = level_cfg[level]
-        if level == "general":
+        if level == "summary":
             start_time = self._t0_general
         else:
             if self._t0_episode is None:
@@ -2195,7 +2195,7 @@ class FlowGamesEnvironment(TinyNode):
         border_char: str = "=",
     ) -> None:
         """Log a visible lifecycle banner on a fresh line in general logs."""
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         text = f"{self.name} | {title.strip().upper()}"
         width = max(36, len(text) + 8)
         border = border_char * width
@@ -2354,7 +2354,7 @@ class FlowGamesEnvironment(TinyNode):
             }
             self._log(
                 logger_id=agent_id,
-                level="general",
+                level="summary",
                 prefix=f"{agent_id}",
                 values=log_dict,
             )
@@ -2374,7 +2374,7 @@ class FlowGamesEnvironment(TinyNode):
             - reward: Reset to 0.0
             - video logging buffers and frame indices
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         self._log_episode_scores()
 
@@ -2409,7 +2409,7 @@ class FlowGamesEnvironment(TinyNode):
         This should be called when advancing to a new episode to ensure
         the episodic loggers are scoped to the current episode.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
 
         logger.info(
             f"Updating episodic loggers to episode "
@@ -2418,7 +2418,7 @@ class FlowGamesEnvironment(TinyNode):
 
         # Update environment episodic logger
         loggers[self.name] = Loggers(
-            loggers[self.name].general,  # keep general logger
+            loggers[self.name].summary,  # keep summary logger
             gg.get_logger(
                 f"flowgames.episode{self.current_episode_number}.{self.name}",
                 scope=f"flowgames.episode{self.current_episode_number}.{self.name}",
@@ -2430,7 +2430,7 @@ class FlowGamesEnvironment(TinyNode):
         # Update agent episodic loggers
         for agent_id in self.agents_config.agents.keys():
             loggers[agent_id] = Loggers(
-                loggers[agent_id].general,  # keep general logger
+                loggers[agent_id].summary,  # keep summary logger
                 gg.get_logger(
                     f"flowgames.episode{self.current_episode_number}.{agent_id}",
                     scope=f"flowgames.episode{self.current_episode_number}.{agent_id}",
@@ -2454,8 +2454,8 @@ class FlowGamesEnvironment(TinyNode):
 
         loggers[self.name] = Loggers(
             gg.get_logger(
-                f"flowgames.general.{self.name}",
-                scope=f"flowgames.general.{self.name}",
+                f"flowgames.summary.{self.name}",
+                scope=f"flowgames.summary.{self.name}",
                 with_metrics=True,
                 config_wandb={"node_id": self.name, "type": "summary"},
             ),
@@ -2470,8 +2470,8 @@ class FlowGamesEnvironment(TinyNode):
         for agent_id in self.agents_config.agents.keys():
             loggers[agent_id] = Loggers(
                 gg.get_logger(
-                    f"flowgames.general.{agent_id}",
-                    scope=f"flowgames.general.{agent_id}",
+                    f"flowgames.summary.{agent_id}",
+                    scope=f"flowgames.summary.{agent_id}",
                     with_metrics=True,
                     config_wandb={"node_id": agent_id, "type": "summary"},
                 ),
@@ -2508,7 +2508,7 @@ class FlowGamesEnvironment(TinyNode):
         # Step counter and lock
         self.log_state = {
             key: LoggingState() for key in loggers.keys()
-        }  # key -> [general_step, episodic_step]
+        }  # key -> [summary_step, episodic_step]
 
     def _init_video_logging(self) -> None:
         """Initialize per-agent video logging buffers and counters."""
@@ -2541,7 +2541,7 @@ class FlowGamesEnvironment(TinyNode):
         would occur if new_episode() was called directly from an RPC
         handler (_apply_action).
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         logger.debug(
             "New episode worker started, waiting for episode transition "
             "requests."
@@ -2569,7 +2569,7 @@ class FlowGamesEnvironment(TinyNode):
 
     def _shutdown_worker(self) -> None:
         """Wait for a shutdown request and perform a clean env shutdown."""
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         logger.debug("Shutdown worker started, waiting for shutdown request.")
 
         self._shutdown_requested.wait()
@@ -2608,7 +2608,7 @@ class FlowGamesEnvironment(TinyNode):
             wait: If True, block until shutdown is completed.
             timeout: Optional timeout when waiting.
         """
-        logger = loggers[self.name].general
+        logger = loggers[self.name].summary
         logger.debug("request_shutdown called.")
 
         if not self._shutdown_requested.is_set():

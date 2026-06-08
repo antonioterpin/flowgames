@@ -19,7 +19,7 @@ from flowgames.logging import (
     log_value,
 )
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 VALID_CMDS = [
@@ -43,9 +43,9 @@ class ActuationController(ComponentNode):
         """
         self.set_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuationController __init__"
-        general_logger.info(f"Initializing for node {actuator_config.name}.")
+            summary_logger is not None
+        ), "summary_logger is None in ActuationController __init__"
+        summary_logger.info(f"Initializing for node {actuator_config.name}.")
         self.actuator = get_actuator(actuator_config=actuator_config)
         self.actuator.register_callbacks(self)
         self.is_stopping = False
@@ -62,15 +62,15 @@ class ActuationController(ComponentNode):
         if self.is_stopping:
             return
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuationController stop"
-        general_logger.info(f"Stopping ActuationController node {self.name}...")
+            summary_logger is not None
+        ), "summary_logger is None in ActuationController stop"
+        summary_logger.info(f"Stopping ActuationController node {self.name}...")
         self.is_stopping = True
         try:
             self.actuator.stop()
-            general_logger.info(f"Actuation stopped successfully for node {self.name}.")
+            summary_logger.info(f"Actuation stopped successfully for node {self.name}.")
         except Exception as e:
-            general_logger.error(f"Failed to stop actuation for node {self.name}: {e}")
+            summary_logger.error(f"Failed to stop actuation for node {self.name}: {e}")
         # stop() is terminal (guarded by is_stopping). Release any
         # hardware resource the actuator holds here so backends like
         # MyActuator don't rely on __del__ to close the CAN channel.
@@ -79,20 +79,20 @@ class ActuationController(ComponentNode):
             try:
                 close()
             except Exception as e:
-                general_logger.error(
+                summary_logger.error(
                     f"Failed to close actuator for node {self.name}: {e}"
                 )
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle actuation-controller specific commands."""
         assert (
-            general_logger is not None
-        ), "general_logger is None in on_cmd actuation controller"
+            summary_logger is not None
+        ), "summary_logger is None in on_cmd actuation controller"
         t = time.perf_counter()
-        general_logger.debug(f"Node '{self.name}' received command: {cmd.command}")
+        summary_logger.debug(f"Node '{self.name}' received command: {cmd.command}")
 
         if self.is_stopping:
-            general_logger.warning(
+            summary_logger.warning(
                 f"Node '{self.name}' received command '{cmd.command}' while stopping. Ignoring."
             )
             return
@@ -132,7 +132,7 @@ class ActuationController(ComponentNode):
         log_value(
             value=time_elapsed,
             prefix=f"timing/{self.config.name}/on_cmd_s",
-            logger_type="general",
+            logger_type="summary",
         )
 
     @staticmethod
@@ -228,18 +228,18 @@ class ActuationController(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ActuationController and its actuator."""
-        global general_logger, episodic_logger
-        _general_logger, _episodic_logger = get_loggers()
-        if _general_logger is not None and _episodic_logger is not None:
-            general_logger = _general_logger
+        global summary_logger, episodic_logger
+        _summary_logger, _episodic_logger = get_loggers()
+        if _summary_logger is not None and _episodic_logger is not None:
+            summary_logger = _summary_logger
             episodic_logger = _episodic_logger
         else:
-            general_logger = gg.get_logger(
+            summary_logger = gg.get_logger(
                 "flowgames.actuation.controller",
                 scope="flowgames.actuation.controller",
                 with_metrics=True,
             )
-            episodic_logger = general_logger
+            episodic_logger = summary_logger
 
         # Also set loggers on the internal actuator if it exists
         if hasattr(self, "actuator"):

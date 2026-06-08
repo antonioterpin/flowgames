@@ -7,7 +7,7 @@ from flowgames.actuation.actuator import ActuationCommand
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.sim.ideal import ActuatorSim
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -37,12 +37,12 @@ class ActuatorSimMyActuator(ActuatorSim):
         self._speed_by_id: dict[int, float] = {
             mid: 0.0 for mid in self.motor_ids
         }
-        global general_logger
-        general_logger, _ = self.get_loggers()
+        global summary_logger
+        summary_logger, _ = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSimMyActuator __init__"
-        general_logger.info(
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSimMyActuator __init__"
+        summary_logger.info(
             f"Initialized simulated MyActuator with motors on CAN IDs: {self.motor_ids}."
         )
 
@@ -124,14 +124,14 @@ class ActuatorSimMyActuator(ActuatorSim):
         Args:
             mode: The actuation mode to set (e.g., "speed").
         """
-        global general_logger
-        general_logger, _ = self.get_loggers()
+        global summary_logger
+        summary_logger, _ = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSimMyActuator set_mode"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSimMyActuator set_mode"
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for MyActuator. "
                 f"Only 'speed' mode is supported."
             )
-        general_logger.info(f"Setting simulated MyActuator mode to: {mode}")
+        summary_logger.info(f"Setting simulated MyActuator mode to: {mode}")

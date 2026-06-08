@@ -88,7 +88,7 @@ def test_get_camera_returns_singleton(monkeypatch) -> None:
         DummyCamera,
     )
     monkeypatch.setattr(
-        "flowgames.vision.camera.general_logger",
+        "flowgames.vision.camera.summary_logger",
         MagicMock(),
         raising=False,
     )
@@ -122,7 +122,7 @@ def test_get_camera_returns_camera_instance(monkeypatch) -> None:
         DummyCamera,
     )
     monkeypatch.setattr(
-        "flowgames.vision.camera.general_logger",
+        "flowgames.vision.camera.summary_logger",
         MagicMock(),
         raising=False,
     )
@@ -154,7 +154,7 @@ def test_get_camera_uses_sim_camera_class(monkeypatch) -> None:
         DummyCamera,
     )
     monkeypatch.setattr(
-        "flowgames.vision.camera.general_logger",
+        "flowgames.vision.camera.summary_logger",
         MagicMock(),
         raising=False,
     )

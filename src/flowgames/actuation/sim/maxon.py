@@ -7,7 +7,7 @@ from flowgames.actuation.actuator import ActuationCommand
 from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
 from flowgames.actuation.sim.ideal import ActuatorSim
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -27,12 +27,12 @@ class ActuatorSimMaxon(ActuatorSim):
         self.config = config
         # We use a single-element array for feedback
         self._feedback = np.zeros(1)
-        global general_logger
-        general_logger, _ = self.get_loggers()
+        global summary_logger
+        summary_logger, _ = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSimMaxon __init__"
-        general_logger.info(
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSimMaxon __init__"
+        summary_logger.info(
             f"Initialized simulated Maxon actuator on node {config.node_id}."
         )
 
@@ -77,14 +77,14 @@ class ActuatorSimMaxon(ActuatorSim):
                 The actuation mode to set
                 (e.g., "speed", "current", "position").
         """
-        global general_logger
-        general_logger, _ = self.get_loggers()
+        global summary_logger
+        summary_logger, _ = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorSimMaxon set_mode"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorSimMaxon set_mode"
         if mode not in ("speed", "current", "position"):
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Maxon actuator. "
                 f"Supported modes are: ['speed', 'current', 'position']"
             )
-        general_logger.info(f"Setting simulated Maxon actuator mode to: {mode}")
+        summary_logger.info(f"Setting simulated Maxon actuator mode to: {mode}")

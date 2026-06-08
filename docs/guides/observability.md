@@ -1,0 +1,178 @@
+# 📊 Observability: logging, metrics & W&B grouping
+
+FlowGames logs **everything** through goggles (the `robo-goggles` logging
+facade, imported as `gg`), which fans out to the console and to Weights &
+Biases. This page documents *what* is logged, *how* it is grouped, and -- most
+importantly -- *why* it is structured this way.
+
+The short version: we want to monitor every node, and we want the data grouped
+so that any single run, any single node, and any single episode can be
+inspected in isolation **or** compared across repetitions. The grouping is not
+cosmetic -- it is what makes the scientific discoveries possible (see
+[Why this matters](#why-this-matters)).
+
+---
+
+## The grouping hierarchy
+
+Every logged value lands at a fixed position in a four-level hierarchy:
+
+```
+flowgames                       <- W&B project
+\- experiment                   <- what we are running   (e.g. drag_control_v1)
+   \- training run              <- one repetition of it  (e.g. ppo_drag_v1_20260608_142233)
+      \- node                   <- which component       (env, motors, vision, sine, ...)
+         +- summary             <- whole-run series, one per node
+         \- episodic (episodes) <- per-step series, rotated every episode
+```
+
+- **Experiment** -- the *kind* of run. Set from the env config `experiment`
+  field; reaches W&B as the run-config key `experiment`.
+- **Training run** -- a *single repetition* of that experiment, so re-running
+  the same experiment produces sibling runs you can overlay. Set from
+  `training_run_name` (a timestamped name); reaches W&B as `training_run`.
+- **Node** -- the component that produced the value (`env`, an actuator, the
+  camera, an agent, ...). Carried as the per-logger `node_id`.
+- **Summary vs episodic** -- two loggers per node, distinguished by the
+  per-logger `type` (`summary` vs `episodes`). See the next section.
+
+All four are set in code -- nothing to wire per run:
+
+```python
+# src/flowgames/environment/env.py  (W&B handler, attached once)
+gg.WandBHandler(project="flowgames",
+                config={"experiment": self.experiment,
+                        "training_run": self.training_run_name})
+
+# src/flowgames/logging.py  (two loggers per node)
+gg.get_logger(f"flowgames.summary.{name}",   scope=..., config_wandb={"node_id": name, "type": "summary"})
+gg.get_logger(f"flowgames.episode{N}.{name}", scope=..., config_wandb={"node_id": name, "type": "episodes"})
+```
+
+---
+
+## Summary vs episodic -- and why both
+
+Each node owns **two** loggers, created by
+[`create_component_loggers`](../../src/flowgames/logging.py) and refreshed
+across episodes by `stop_episode_logging` / `start_episode_logging`:
+
+| | Summary (`type: summary`) | Episodic (`type: episodes`) |
+|---|---|---|
+| Scope | `flowgames.summary.<node>` | `flowgames.episode{N}.<node>` |
+| Lifetime | the whole run, one continuous series | reset every episode (`N` increments) |
+| Answers | "how is the run progressing *across* episodes?" | "what happened, step by step, *inside* episode N?" |
+| RL examples | episode **return** / score, loop frequency, totals, lifecycle timings | **reward**, **observation**, **action**, sensor readings -- **per step** |
+| Time axis | seconds since run start | seconds since *episode* start (so episodes overlay) |
+
+The split is deliberate. The end-of-episode summary (a single return) tells you
+*whether* a policy is improving. It does **not** tell you *how* the system got
+there. For that you need the **within-episode trajectory** -- the reward,
+observation and action at every step -- which is exactly what the episodic
+logger captures, on a per-episode time axis so repeated episodes line up and
+can be compared.
+
+### Why this matters
+
+Active flow control produces *counter-intuitive dynamics*. A control action can
+first move the measured drag the "wrong" way before the intended effect takes
+over -- **non-minimum-phase-like behavior**. Such a response is invisible in an
+end-of-episode scalar; it only shows up in the per-step reward / observation
+trajectory **inside** an episode. Logging both levels -- and grouping them per
+node, per episode, per training run -- is what lets us *find* these phenomena and
+compare them across repetitions. See
+[activefluidcontrol.com](https://activefluidcontrol.com) for the kinds of
+discoveries this fine-grained monitoring enables.
+
+> [!NOTE]
+> This is why the demos set `publish`/`log` flags generously and why launchers
+> log command, feedback, and timing rather than just a final score: the goal is
+> to monitor *everything*, then group it so any slice is one filter away.
+
+---
+
+## What a value looks like
+
+The single entry point is
+[`log_value`](../../src/flowgames/logging.py):
+
+```python
+log_value(value, prefix="motors/measured_speed", logger_type="episodic")
+```
+
+- **Key layout** -- `prefix` is split on the first `/` into
+  `<node>/<topic>`; the value is logged under that key. So everything a node
+  emits is namespaced under the node, e.g. `motors/measured_speed`,
+  `env/score`, `vision/flow`.
+- **Time axis** -- if no explicit step is given, `log_value` attaches
+  `custom_step={"time": now - start_time}` (seconds since run or episode
+  start). A wall-time axis (not a raw step counter) is what lets series from
+  *different nodes and different episodes* be aligned and overlaid.
+- **Array sanitization** -- large arrays (flow fields, image stats) are reduced
+  to `{mean, min, max, median, std}` before logging, so a high-rate node does
+  not flood W&B with full tensors.
+
+### Standard prefixes / keys
+
+| Key pattern | Logger | Meaning |
+|---|---|---|
+| `timing/<node>/<metric>_s` | episodic | duration of an operation, in seconds (suffix `_s`) |
+| `loop_freq_hz` | summary | a node's measured loop rate in Hz |
+| `<node>/measured_<mode>` | episodic | a measured quantity (e.g. speed) |
+| `measurements/<topic>` | episodic | received topic data (sanitized) |
+| `<agent_id>/reward`, `/cumulative_reward`, `/score` | episodic/summary | RL signals |
+| `<node>/total_<...>` | summary | counters logged once at shutdown |
+
+Latency metrics use the suffix `_ms`; durations use `_s`. Keep to these so the
+W&B panels stay consistent across nodes and setups.
+
+---
+
+## Viewing it in W&B
+
+Runs land in the **`flowgames`** project (override with
+`FLOWGAMES_WANDB_PROJECT`). To navigate the hierarchy:
+
+1. **Group by `experiment`** -- separates drag-control from open-loop from the
+   viewer demo, etc.
+2. **Then by `training_run`** -- each repetition of an experiment is its own run;
+   grouped siblings overlay so you can compare repeats.
+3. **Filter by `node_id`** -- isolate one component (e.g. only `motors`).
+4. **Filter by `type`** -- `summary` for the across-episode view, `episodes` for
+   the within-episode trajectories.
+
+A typical workspace:
+
+```
+flowgames (project)
+\- experiment = drag_control_v1
+   +- training_run = ppo_drag_v1_...A    (repetition A)    overlay to
+   \- training_run = ppo_drag_v1_...B    (repetition B)    compare repeats
+      +- node=env     type=summary    ->  return, score, timing/*_s
+      +- node=env     type=episodes   ->  reward / obs / action per step, episodes 0,1,2,...
+      +- node=motors  type=summary    ->  loop_freq_hz, totals
+      +- node=motors  type=episodes   ->  measured speed per step
+      \- node=vision  type=episodes   ->  flow stats per step
+```
+
+---
+
+## Process isolation (operational)
+
+goggles routes each user's logs through one shared per-user socket, so running
+two FlowGames processes at once makes their logs cross-talk. Give each its own:
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock uv run python -m ...
+```
+
+The path only needs to be unique per running process. This is about *transport
+isolation*, separate from the W&B *grouping* above.
+
+---
+
+## Related
+
+- [Environment lifecycle](architecture/environment.md) -- where episode
+  transitions rotate the episodic logger.
+- [Manual testing](manual-testing.md) -- `GOGGLES_SOCKET` usage per check.

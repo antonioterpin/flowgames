@@ -19,7 +19,7 @@ from .config import ActuatorConfigApisqueen
 _APISQUEEN_VID = 0x0483
 _APISQUEEN_PID = 0x374B
 
-general_logger: gg.GogglesLogger | None = None
+summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 
@@ -43,17 +43,17 @@ class ActuatorApisqueen(Actuator):
                 f"Only 'speed' mode is supported."
             )
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorApisqueen __init__"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorApisqueen __init__"
 
         self.max_actuation_speed = config.max_actuation_speed
         self._command_state = np.zeros(config.n_actuators)
 
-        general_logger.info(
+        summary_logger.info(
             f"Connecting to Apisqueen hardware actuator for node: {self.config.name}"
         )
         self.serial_connection = self._connect()
-        general_logger.info("Hardware actuator connection established.")
+        summary_logger.info("Hardware actuator connection established.")
 
     def _connect(self) -> serial.Serial:
         """Connects to the actuator controller via serial.
@@ -65,9 +65,9 @@ class ActuatorApisqueen(Actuator):
             serial.SerialException: If the connection fails.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorApisqueen _connect"
-        general_logger.debug("Establishing hardware actuator connection.")
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorApisqueen _connect"
+        summary_logger.debug("Establishing hardware actuator connection.")
         # Open the serial connection
         try:
             serial_connection = serial.Serial(
@@ -76,9 +76,9 @@ class ActuatorApisqueen(Actuator):
                 timeout=1,
             )
         except serial.SerialException as e:
-            general_logger.error(f"Failed to connect to actuator: {e}")
+            summary_logger.error(f"Failed to connect to actuator: {e}")
             raise e
-        general_logger.debug("Hardware serial connection established.")
+        summary_logger.debug("Hardware serial connection established.")
 
         if serial_connection and serial_connection.is_open:
             # Clear the buffers
@@ -216,14 +216,14 @@ class ActuatorApisqueen(Actuator):
             ValueError: If an unsupported mode is set.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorApisqueen set_mode"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorApisqueen set_mode"
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Apisqueen actuator. "
                 f"Only 'speed' mode is supported."
             )
-        general_logger.info(f"Setting Apisqueen actuator mode to: {mode}")
+        summary_logger.info(f"Setting Apisqueen actuator mode to: {mode}")
 
     @synchronized
     def stop(self) -> None:
@@ -233,20 +233,20 @@ class ActuatorApisqueen(Actuator):
             ConnectionError: If the serial connection is not open.
         """
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorApisqueen stop"
-        general_logger.info("Stopping Apisqueen actuator...")
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorApisqueen stop"
+        summary_logger.info("Stopping Apisqueen actuator...")
         if self.serial_connection is None or not self.serial_connection.is_open:
             raise ConnectionError("Serial connection is not open.")
         self.apply({i: 0.0 for i in range(self.config.n_actuators)})
 
     def _set_loggers(self) -> None:
-        """Set up the general and episodic loggers for the actuator."""
-        global general_logger, episodic_logger
-        general_logger, episodic_logger = self.get_loggers()
+        """Set up the summary and episodic loggers for the actuator."""
+        global summary_logger, episodic_logger
+        summary_logger, episodic_logger = self.get_loggers()
         assert (
-            general_logger is not None
-        ), "general_logger is None in ActuatorApisqueen _set_loggers"
+            summary_logger is not None
+        ), "summary_logger is None in ActuatorApisqueen _set_loggers"
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in ActuatorApisqueen _set_loggers"

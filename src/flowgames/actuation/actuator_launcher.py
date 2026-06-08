@@ -44,29 +44,29 @@ def launch_actuator(
     info_topic = actuator_config.info_topic
     run_start_time = config.get("run_start_time")
 
-    global general_logger, episodic_logger
-    _general_logger, _episodic_logger = create_component_loggers(
+    global summary_logger, episodic_logger
+    _summary_logger, _episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=actuator_config.first_episode_number,
         run_start_time=run_start_time,
     )
-    set_loggers(_general_logger, _episodic_logger)
-    general_logger, episodic_logger = get_loggers()
-    assert general_logger is not None, "general_logger is None in actuator_launcher"
+    set_loggers(_summary_logger, _episodic_logger)
+    summary_logger, episodic_logger = get_loggers()
+    assert summary_logger is not None, "summary_logger is None in actuator_launcher"
     assert episodic_logger is not None, "episodic_logger is None in actuator_launcher"
 
     if run_start_time is None:
-        general_logger.warning(
+        summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
             "Defaulting to current time.monotonic()."
         )
 
-    general_logger.info(f"Starting actuator launcher for node '{name}'.")
+    summary_logger.info(f"Starting actuator launcher for node '{name}'.")
     controller = ActuationController(
         actuator_config=actuator_config,
         network_config=network_config,
     )
-    general_logger.info(
+    summary_logger.info(
         f"Actuation controller initialized.(hw={controller.actuator.hw}, mode={mode})"
     )
 
@@ -120,18 +120,18 @@ def launch_actuator(
         topic: str = next(iter(topics))
 
         period = 1.0 / sampling_hz
-        general_logger.info(
+        summary_logger.info(
             f"Actuator launcher started with publishing enabled: "
             f"hw={hw}, topic='{topic}', sampling_hz={sampling_hz}, log_feedback={should_log}."
         )
     elif should_log:
         period = 1.0 / sampling_hz
-        general_logger.info(
+        summary_logger.info(
             f"Actuator launcher started with logging-only mode: "
             f"hw={hw}, sampling_hz={sampling_hz}."
         )
     else:
-        general_logger.info(
+        summary_logger.info(
             f"Actuator launcher started with publishing and logging disabled: hw={hw}, mode={mode}."
         )
 
@@ -219,19 +219,19 @@ def launch_actuator(
 
     except Exception as e:
         assert (
-            general_logger is not None
-        ), "general_logger is None in actuator_launcher exception handler"
-        general_logger.error(f"Exception in actuator launcher: {e}")
+            summary_logger is not None
+        ), "summary_logger is None in actuator_launcher exception handler"
+        summary_logger.error(f"Exception in actuator launcher: {e}")
         controller.fatal(str(e))
     finally:
         assert (
-            general_logger is not None
-        ), "general_logger is None in actuator_launcher finally block"
+            summary_logger is not None
+        ), "summary_logger is None in actuator_launcher finally block"
         try:
             if not controller.is_stopping:
                 controller.stop()
         except Exception as e:
-            general_logger.error(
+            summary_logger.error(
                 f"Error while stopping actuator node '{controller.name}': error:{e}"
             )
         controller.terminated()
@@ -240,7 +240,7 @@ def launch_actuator(
             log_value(
                 value=count,
                 prefix=f"{name}/total_{recorded_mode}_published",
-                logger_type="general",
+                logger_type="summary",
             )
-        general_logger.info("Actuator node has been stopped.")
+        summary_logger.info("Actuator node has been stopped.")
         gg.finish()

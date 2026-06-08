@@ -144,14 +144,14 @@ class ActuatorMyActuator(Actuator):
         )
 
         bitrate = to_canlib_bitrate(config.bitrate)
-        self._general_logger.info(
+        self._summary_logger.info(
             f"Connecting to MyActuator on CAN channel {config.channel} "
             f"({config.bitrate.value}), motors: {self.motor_ids}"
         )
         self._ch = _canlib_module.openChannel(config.channel)
         self._ch.setBusParams(bitrate)
         self._ch.busOn()
-        self._general_logger.info("MyActuator CAN channel opened.")
+        self._summary_logger.info("MyActuator CAN channel opened.")
 
         self._rx_thread = threading.Thread(
             target=self._rx_loop,
@@ -380,12 +380,12 @@ class ActuatorMyActuator(Actuator):
                 f"Unsupported actuation mode '{mode}' for MyActuator. "
                 "Only 'speed' mode is supported."
             )
-        self._general_logger.info("MyActuator mode: speed")
+        self._summary_logger.info("MyActuator mode: speed")
 
     @synchronized
     def stop(self) -> None:
         """Send zero-speed command to all motors."""
-        self._general_logger.info("Stopping MyActuator motors...")
+        self._summary_logger.info("Stopping MyActuator motors...")
         self.apply({mid: 0.0 for mid in self.motor_ids})
 
     def _send_emergency_stop(self) -> None:
@@ -404,7 +404,7 @@ class ActuatorMyActuator(Actuator):
                 if self.inter_frame_delay_s > 0:
                     time.sleep(self.inter_frame_delay_s)
             except Exception as exc:
-                self._general_logger.warning(
+                self._summary_logger.warning(
                     f"Emergency-stop write failed on motor {motor_id}; "
                     f"aborting remaining stop frames: {exc}"
                 )
@@ -594,5 +594,5 @@ class ActuatorMyActuator(Actuator):
                 with_metrics=True,
             )
             episodic = general
-        self._general_logger: gg.GogglesLogger = general
+        self._summary_logger: gg.GogglesLogger = general
         self._episodic_logger: gg.GogglesLogger = episodic

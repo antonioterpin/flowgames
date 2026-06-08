@@ -36,7 +36,7 @@ class TorqueSensorGSV(TorqueSensor):
         """
         super().__init__(config)
         self.serial_connection = self._connect()
-        self._general_logger.info("Initialized hardware torque sensor.")
+        self._summary_logger.info("Initialized hardware torque sensor.")
 
     def start(self) -> None:
         """Starts the sensor measurements.
@@ -44,7 +44,7 @@ class TorqueSensorGSV(TorqueSensor):
         Raises:
             ConnectionError: If the serial connection is not open.
         """
-        self._general_logger.info(
+        self._summary_logger.info(
             "Starting hardware torque sensor measurements."
         )
         if self.serial_connection is None:
@@ -58,7 +58,7 @@ class TorqueSensorGSV(TorqueSensor):
         Returns:
             Serial: The serial connection.
         """
-        self._general_logger.debug(
+        self._summary_logger.debug(
             "Establishing hardware torque sensor connection."
         )
         # Open the serial connection
@@ -69,11 +69,11 @@ class TorqueSensorGSV(TorqueSensor):
                 timeout=self.config.timeout,
             )
         except serial.SerialException as e:
-            self._general_logger.error(
+            self._summary_logger.error(
                 f"Failed to connect to torque sensor: {e}"
             )
             raise e
-        self._general_logger.debug("Hardware serial connection established.")
+        self._summary_logger.debug("Hardware serial connection established.")
 
         if serial_connection and serial_connection.is_open:
             # Clear the buffers
@@ -86,7 +86,7 @@ class TorqueSensorGSV(TorqueSensor):
         Raises:
             ConnectionError: If the serial connection is not open.
         """
-        self._general_logger.info(
+        self._summary_logger.info(
             "Stopping hardware torque sensor measurements."
         )
         if self.serial_connection is None:
@@ -100,7 +100,7 @@ class TorqueSensorGSV(TorqueSensor):
 
     def close(self) -> None:
         """Closes the serial connection to the sensor."""
-        self._general_logger.info("Closing hardware torque sensor connection.")
+        self._summary_logger.info("Closing hardware torque sensor connection.")
         if self.serial_connection and self.serial_connection.is_open:
             self.serial_connection.close()
 
@@ -110,7 +110,7 @@ class TorqueSensorGSV(TorqueSensor):
         Raises:
             ConnectionError: If the serial connection is not open.
         """
-        self._general_logger.info(
+        self._summary_logger.info(
             "Setting zero point for hardware torque sensor."
         )
         if self.serial_connection is None:
@@ -138,7 +138,7 @@ class TorqueSensorGSV(TorqueSensor):
         data = self.serial_connection.readline()
         matching_rates = [k for k, v in self.DATARATES.items() if v in data]
         if not matching_rates:
-            self._general_logger.error(
+            self._summary_logger.error(
                 f"Invalid data rate: {data}."
                 f" Valid rates are: {self.DATARATES.items()}"
             )
@@ -156,7 +156,7 @@ class TorqueSensorGSV(TorqueSensor):
             ValueError: If the data rate is invalid.
             ConnectionError: If the serial connection is not open.
         """
-        self._general_logger.info(
+        self._summary_logger.info(
             f"Setting data rate to {datarate} Hz for hardware torque sensor."
         )
         if self.serial_connection is None:

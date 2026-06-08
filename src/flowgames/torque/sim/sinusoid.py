@@ -20,7 +20,7 @@ class TorqueSensorSim(TorqueSensor):
             config: The configuration for the torque sensor.
         """
         super().__init__(config)
-        self._general_logger.info("Initialized simulated torque sensor.")
+        self._summary_logger.info("Initialized simulated torque sensor.")
 
         sim_params = config.sim_config
         self.sin_freq_hz = float(
@@ -52,19 +52,19 @@ class TorqueSensorSim(TorqueSensor):
 
     def start(self) -> None:
         """Starts the sensor measurements."""
-        self._general_logger.info(
+        self._summary_logger.info(
             "Starting simulated torque sensor measurements."
         )
 
     def stop(self) -> None:
         """Stops the sensor measurements."""
-        self._general_logger.info(
+        self._summary_logger.info(
             "Stopping simulated torque sensor measurements."
         )
 
     def set_zero(self) -> None:
         """Sets the current measurement as the zero point."""
-        self._general_logger.info(
+        self._summary_logger.info(
             "Setting zero point for simulated torque sensor."
         )
         self.zero_time = time.perf_counter()
