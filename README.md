@@ -44,7 +44,9 @@ of control algorithms**.
 ## Install
 
 ```bash
-uv add flowgames            # or: uv add "flowgames[cuda12]" for CUDA 12 (cuda13 also available)
+git clone https://github.com/antonioterpin/flowgames.git
+cd flowgames
+uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU support
 ```
 
 Developing FlowGames itself? See the

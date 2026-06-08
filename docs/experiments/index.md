@@ -93,7 +93,7 @@ Each experiment has dedicated documentation with the setup-specific hardware tab
 
 To run any experiment in simulation:
 ```bash
-FLOWGAMES_SIM=true uv run python -m src.experiments.setup_<version>.<name>.run
+FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<name>.run
 ```
 
 ---
@@ -117,7 +117,7 @@ Build experiment configurations using these tutorials:
 1. Create `src/experiments/setup_<version>/<experiment_name>/`.
 2. Add `run.py`, `build_config.py`, `launcher_fns.py`, `reward_fns.py`.
 3. Add `configs/` with YAML files for each hardware component.
-4. Validate end-to-end in simulation: `FLOWGAMES_SIM=true uv run python -m src.experiments.setup_<version>.<experiment_name>.run`.
+4. Validate end-to-end in simulation: `FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<experiment_name>.run`.
 
 ### Building reusable utilities
 

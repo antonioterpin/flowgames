@@ -78,7 +78,7 @@ Outputs:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    src.experiments.setup_v0.replay.run \
+    experiments.setup_v0.replay.run \
     motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
 ```
 
@@ -86,7 +86,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    src.experiments.setup_v0.replay.run \
+    experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props_events.csv \
     props.rate_hz=null
 ```
@@ -95,7 +95,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    src.experiments.setup_v0.replay.run \
+    experiments.setup_v0.replay.run \
     props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
     motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0
 ```

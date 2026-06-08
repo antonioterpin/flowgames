@@ -78,11 +78,12 @@ Questions, bug reports, or want to contribute? Reach out to **Antonio Terpin**:
 Get from a fresh checkout to a running experiment:
 
 ```bash
-# 1. Install FlowGames
-uv add flowgames            # or: uv add "flowgames[cuda]" for CUDA 12
+# 1. Provision from a fresh checkout (add --extra cuda13, or --extra cuda12,
+#    for GPU; --extra dev for the test/lint tooling)
+uv sync
 
 # 2. Run an experiment in simulation (no hardware required)
-FLOWGAMES_SIM=true uv run python -m src.experiments.setup_<version>.<name>.run
+FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<name>.run
 ```
 
 Browse the available experiments and their `<version>`/`<name>` in the

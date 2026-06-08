@@ -298,7 +298,7 @@ reset_spec: list[list[tuple[str, FlowGamesCmd]]]
 Use `functools.partial` to bind parameters at config time:
 
 ```python
-from src.experiments.common.data_collection import collect_sensor_reference
+from experiments.common.data_collection import collect_sensor_reference
 
 reset_spec = [
     # ... initial setup phases ...
