@@ -838,7 +838,7 @@ wheels = [
 [[package]]
 name = "flow-gym-suite"
 version = "0.1.0"
-source = { git = "https://github.com/antonioterpin/flowgym.git?branch=dev#152b752c91e69265cd0292cde020b1cd5b2eb380" }
+source = { git = "https://github.com/antonioterpin/flowgym.git?branch=dev#5d82ee5b3b16a5f3d0f55f89eebf56423ed87859" }
 dependencies = [
     { name = "flax" },
     { name = "ipywidgets" },
@@ -938,7 +938,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.2.0" },
+    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.1" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.1.3" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.1.0" },
@@ -2891,11 +2891,11 @@ wheels = [
 
 [[package]]
 name = "pip"
-version = "26.0.1"
+version = "26.1.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/48/83/0d7d4e9efe3344b8e2fe25d93be44f64b65364d3c8d7bc6dc90198d5422e/pip-26.0.1.tar.gz", hash = "sha256:c4037d8a277c89b320abe636d59f91e6d0922d08a05b60e85e53b296613346d8", size = 1812747, upload-time = "2026-02-05T02:20:18.702Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/91/47e7d486260f618783899587af63ccf7980fb60245c3e63dd4571c6b57ad/pip-26.1.2.tar.gz", hash = "sha256:f49cd134c61cf2fd75e0ce2676db03e4054504a5a4986d00f8299ae632dc4605", size = 1840799, upload-time = "2026-05-31T17:33:58.56Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/f0/c81e05b613866b76d2d1066490adf1a3dbc4ee9d9c839961c3fc8a6997af/pip-26.0.1-py3-none-any.whl", hash = "sha256:bdb1b08f4274833d62c1aa29e20907365a2ceb950410df15fc9521bad440122b", size = 1787723, upload-time = "2026-02-05T02:20:16.416Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/95/6b5cb3461ea5673ba0995989746db58eb18b91b54dbf331e72f569540946/pip-26.1.2-py3-none-any.whl", hash = "sha256:382ff9f685ee3bc25864f820aa50505825f10f5458ffff07e30a6d96e5715cab", size = 1813144, upload-time = "2026-05-31T17:33:56.772Z" },
 ]
 
 [[package]]
@@ -3462,8 +3462,8 @@ wheels = [
 
 [[package]]
 name = "robo-goggles"
-version = "0.2.0"
-source = { git = "https://github.com/antonioterpin/goggles.git?rev=15a2ef28f58d06179d47804ddb908fb58fd06b20#15a2ef28f58d06179d47804ddb908fb58fd06b20" }
+version = "0.3.1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imageio" },
     { name = "matplotlib" },
@@ -3471,6 +3471,10 @@ dependencies = [
     { name = "rich" },
     { name = "ruamel-yaml" },
     { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/09/25/7fede6f9410bc6ad8b2c84b707e0af61cb1eb6d278c9e53586747a8bd9ec/robo_goggles-0.3.1.tar.gz", hash = "sha256:5197aed73b635300ab1559e9794b6ca66950286265f3df5f7348c0b0dd916471", size = 107956, upload-time = "2026-06-11T09:40:05.517Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/b4/6857160e24bc58f7739e29617c375cec0782517d9b7f0c6bc28af81a9012/robo_goggles-0.3.1-py3-none-any.whl", hash = "sha256:25c3dcdf9049da066c37609e9e18c53f775e7853b52ae0f311c37da60725afe1", size = 98287, upload-time = "2026-06-11T09:40:04.04Z" },
 ]
 
 [package.optional-dependencies]
