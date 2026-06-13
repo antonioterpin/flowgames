@@ -11,21 +11,33 @@ from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 class DummyAgentConfig:
     """A dummy agent configuration."""
 
-    def __init__(self, obs_spec: list[str]) -> None:
-        """A dummy agent config with only an observation specification."""
+    def __init__(
+        self,
+        obs_spec: list[str],
+        *,
+        async_obs: bool = False,
+        async_actions: bool = False,
+    ) -> None:
+        """A dummy agent config with an observation specification."""
         self.obs_spec = obs_spec
+        self.async_obs = async_obs
+        self.async_actions = async_actions
 
 
 class DummyAgentsConfig:
     """Config with two agents with different observation requirements."""
 
     def __init__(self, *, sync_actions: bool, sync_obs: bool) -> None:
-        """Initialize the dummy agents config."""
-        self.sync_actions = sync_actions
-        self.sync_obs = sync_obs
+        """Initialize the dummy agents config.
+
+        ``sync_actions``/``sync_obs`` translate to the per-agent model:
+        obs_barrier = sync_obs; each agent's async_actions = not sync_actions.
+        """
+        self.obs_barrier = sync_obs
+        aa = not sync_actions
         self.agents = {
-            "A": DummyAgentConfig(obs_spec=["obs1", "obs2"]),
-            "B": DummyAgentConfig(obs_spec=["obs2"]),
+            "A": DummyAgentConfig(obs_spec=["obs1", "obs2"], async_actions=aa),
+            "B": DummyAgentConfig(obs_spec=["obs2"], async_actions=aa),
         }
 
 
@@ -34,11 +46,11 @@ class DummyAgentsConfigNoObs:
 
     def __init__(self, *, sync_actions: bool, sync_obs: bool) -> None:
         """Initialize the dummy agents config."""
-        self.sync_actions = sync_actions
-        self.sync_obs = sync_obs
+        self.obs_barrier = sync_obs
+        aa = not sync_actions
         self.agents = {
-            "A": DummyAgentConfig(obs_spec=[]),
-            "B": DummyAgentConfig(obs_spec=["obs1"]),
+            "A": DummyAgentConfig(obs_spec=[], async_actions=aa),
+            "B": DummyAgentConfig(obs_spec=["obs1"], async_actions=aa),
         }
 
 
@@ -47,11 +59,11 @@ class DummyAgentsConfigAllNoObs:
 
     def __init__(self, *, sync_actions: bool, sync_obs: bool) -> None:
         """Initialize the dummy agents config."""
-        self.sync_actions = sync_actions
-        self.sync_obs = sync_obs
+        self.obs_barrier = sync_obs
+        aa = not sync_actions
         self.agents = {
-            "A": DummyAgentConfig(obs_spec=[]),
-            "B": DummyAgentConfig(obs_spec=[]),
+            "A": DummyAgentConfig(obs_spec=[], async_actions=aa),
+            "B": DummyAgentConfig(obs_spec=[], async_actions=aa),
         }
 
 
@@ -67,11 +79,48 @@ class DummyAgentsConfigWorstCase:
         n_topics: int,
     ) -> None:
         """Initialize the dummy agents config."""
-        self.sync_actions = sync_actions
-        self.sync_obs = sync_obs
+        self.obs_barrier = sync_obs
+        aa = not sync_actions
         topics = [f"obs{i}" for i in range(n_topics)]
         self.agents = {
-            f"A{i}": DummyAgentConfig(obs_spec=topics) for i in range(n_agents)
+            f"A{i}": DummyAgentConfig(obs_spec=topics, async_actions=aa)
+            for i in range(n_agents)
+        }
+
+
+class DummyAgentsConfigWithAsync:
+    """One synchronized agent 'A' and one async agent 'V' (e.g. a viewer).
+
+    The two require different obs topics so a test can drive 'A' to ready
+    while 'V' is not, exercising the per-agent barrier subset.
+    """
+
+    def __init__(self, *, sync_actions: bool, sync_obs: bool) -> None:
+        """Initialize the dummy config with a sync and an async agent."""
+        self.obs_barrier = sync_obs
+        self.agents = {
+            "A": DummyAgentConfig(
+                obs_spec=["obs1"], async_actions=not sync_actions
+            ),
+            "V": DummyAgentConfig(
+                obs_spec=["obs2"], async_obs=True, async_actions=True
+            ),
+        }
+
+
+class DummyAgentsConfigAllAsync:
+    """All agents async (e.g. a viewer-only run); no sync barrier members."""
+
+    def __init__(self, *, sync_actions: bool, sync_obs: bool) -> None:
+        """Initialize the dummy config with only async agents."""
+        self.obs_barrier = sync_obs
+        self.agents = {
+            "V1": DummyAgentConfig(
+                obs_spec=["obs1"], async_obs=True, async_actions=True
+            ),
+            "V2": DummyAgentConfig(
+                obs_spec=["obs2"], async_obs=True, async_actions=True
+            ),
         }
 
 
@@ -129,6 +178,24 @@ def sync_obs_cfg() -> DummyAgentsConfig:
 def sync_sync_cfg() -> DummyAgentsConfig:
     """Configuration with sync actions and sync observations."""
     return DummyAgentsConfig(sync_actions=True, sync_obs=True)
+
+
+@pytest.fixture
+def sync_actions_with_async_cfg() -> DummyAgentsConfigWithAsync:
+    """Sync actions; one sync agent 'A' and one async agent 'V'."""
+    return DummyAgentsConfigWithAsync(sync_actions=True, sync_obs=False)
+
+
+@pytest.fixture
+def sync_obs_with_async_cfg() -> DummyAgentsConfigWithAsync:
+    """Sync obs; one sync agent 'A' and one async agent 'V'."""
+    return DummyAgentsConfigWithAsync(sync_actions=False, sync_obs=True)
+
+
+@pytest.fixture
+def sync_sync_all_async_cfg() -> DummyAgentsConfigAllAsync:
+    """Sync actions and obs, but all agents are async (viewer-only run)."""
+    return DummyAgentsConfigAllAsync(sync_actions=True, sync_obs=True)
 
 
 @pytest.fixture

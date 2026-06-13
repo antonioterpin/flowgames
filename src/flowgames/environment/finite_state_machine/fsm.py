@@ -31,9 +31,21 @@ class FlowGamesFSM:
                 - "global": one read-write lock shared by all agents.
                 - "per_agent": one read-write lock per agent.
         """
-        self._sync_actions = agents_config.sync_actions
-        self._sync_obs = agents_config.sync_obs
+        self._obs_barrier = agents_config.obs_barrier
         self._agent_ids = tuple(sorted(agents_config.agents.keys()))
+        # Async agents skip their respective sync barrier.
+        self._async_obs_ids = frozenset(
+            a for a in self._agent_ids if agents_config.agents[a].async_obs
+        )
+        self._async_action_ids = frozenset(
+            a for a in self._agent_ids if agents_config.agents[a].async_actions
+        )
+        self._obs_sync_agent_ids = tuple(
+            a for a in self._agent_ids if a not in self._async_obs_ids
+        )
+        self._action_sync_agent_ids = tuple(
+            a for a in self._agent_ids if a not in self._async_action_ids
+        )
 
         # For each agent, which obs topics are required
         self._obs_required: dict[str, set[str]] = {
@@ -63,15 +75,18 @@ class FlowGamesFSM:
             for agent_id in self._agent_ids:
                 self._phase[agent_id] = AgentPhase.WAITING_FOR_OBS
                 self._obs_ready_agents[agent_id] = False
+                if agent_id in self._async_obs_ids:
+                    # Async-obs agents never enter the obs phase cycle.
+                    continue
                 if not self._obs_required[agent_id]:
-                    if self._sync_obs:
+                    if self._obs_barrier:
                         # ready, but wait for barrier
                         self._obs_ready_agents[agent_id] = True
                     else:
                         # ready immediately
                         self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
 
-            if self._sync_obs:
+            if self._obs_barrier:
                 # check if all agents have no obs requirements
                 self._try_release_obs_barrier()
 
@@ -82,7 +97,14 @@ class FlowGamesFSM:
             }
 
             # For each agent, which obs topics have been received so far
+            # (since its last complete delivery).
             self._obs_received: dict[str, set[str]] = {
+                agent_id: set() for agent_id in self._agent_ids
+            }
+
+            # Async-obs only: topics already shown to the agent in an incomplete
+            # poll since its last complete delivery (drives pending).
+            self._shown: dict[str, set[str]] = {
                 agent_id: set() for agent_id in self._agent_ids
             }
 
@@ -115,29 +137,22 @@ class FlowGamesFSM:
                 The action must be rejected.
 
             - APPLY_ACTION (one per agent):
-                For each agent, the action should be applied immediately.
-                This happens either in async-action mode, or when all agents
-                have submitted their actions in sync-action mode.
+                The action should be applied immediately. This happens for an
+                async-action agent on submission, or for the sync-action agents
+                together once all of them have submitted.
 
             - NO_OP (one):
-                In sync-action mode, the agent's action has been recorded,
-                but not all agents have submitted their actions yet.
-                No further action is taken at this time.
+                A sync-action agent's action has been recorded, but not all
+                sync-action agents have submitted yet. No further action is
+                taken at this time.
         """
-        # async-actions path
-        if not self._sync_actions:
+        # async-actions path: this agent applies immediately (sync-action
+        # agents instead block on the barrier below).
+        if agent_id in self._async_action_ids:
             with self._lock.lock_agent(agent_id, mode="write"):
-                if self._phase[agent_id] != AgentPhase.COMPUTING_ACTION:
-                    return [
-                        FSMOutcome(
-                            FSMOutcomeType.DENY,
-                            agent_id=agent_id,
-                            reason="action not allowed in current phase",
-                        )
-                    ]
-
-                self._phase[agent_id] = AgentPhase.ACTION_SUBMITTED
-                self._pending_actions[agent_id] = True
+                denied = self._mark_action_submitted(agent_id)
+                if denied is not None:
+                    return [denied]
                 return [
                     FSMOutcome(FSMOutcomeType.APPLY_ACTION, agent_id=agent_id)
                 ]
@@ -148,24 +163,45 @@ class FlowGamesFSM:
         # observe "all pending" and each emit APPLY_ACTION for all agents
         # (duplicate release).
         with self._lock.lock_all(mode="write"):
-            if self._phase[agent_id] != AgentPhase.COMPUTING_ACTION:
-                return [
-                    FSMOutcome(
-                        FSMOutcomeType.DENY,
-                        agent_id=agent_id,
-                        reason="action not allowed in current phase",
-                    )
-                ]
-
-            self._phase[agent_id] = AgentPhase.ACTION_SUBMITTED
-            self._pending_actions[agent_id] = True
-            if all(self._pending_actions.values()):
+            denied = self._mark_action_submitted(agent_id)
+            if denied is not None:
+                return [denied]
+            sync_ids = self._action_sync_agent_ids
+            if all(self._pending_actions[a] for a in sync_ids):
+                # Only the sync subset: async-action agents were already
+                # applied on their immediate path.
                 return [
                     FSMOutcome(FSMOutcomeType.APPLY_ACTION, agent_id=a)
-                    for a in self._pending_actions.keys()
+                    for a in self._action_sync_agent_ids
+                    if self._pending_actions[a]
                 ]
 
             return [FSMOutcome(FSMOutcomeType.NO_OP)]
+
+    def _mark_action_submitted(self, agent_id: str) -> FSMOutcome | None:
+        """Record an action submission; a DENY outcome if not allowed.
+
+        Async-obs agents skip the obs phase cycle, so their submissions are
+        gated on no-pending-action instead of the COMPUTING_ACTION phase.
+        Caller must hold the agent's write lock.
+        """
+        if agent_id in self._async_obs_ids:
+            if self._pending_actions[agent_id]:
+                return FSMOutcome(
+                    FSMOutcomeType.DENY,
+                    agent_id=agent_id,
+                    reason="action already pending",
+                )
+        elif self._phase[agent_id] != AgentPhase.COMPUTING_ACTION:
+            return FSMOutcome(
+                FSMOutcomeType.DENY,
+                agent_id=agent_id,
+                reason="action not allowed in current phase",
+            )
+        else:
+            self._phase[agent_id] = AgentPhase.ACTION_SUBMITTED
+        self._pending_actions[agent_id] = True
+        return None
 
     def on_action_applied(self, agent_id: str) -> FSMOutcome:
         """Handle action applied event.
@@ -198,12 +234,16 @@ class FlowGamesFSM:
                 )
 
             self._pending_actions[agent_id] = False
+            if agent_id in self._async_obs_ids:
+                # Outside the obs phase cycle; freshness is consumed by
+                # on_obs_requested, so nothing else to reset.
+                return FSMOutcome(FSMOutcomeType.NO_OP)
             self._phase[agent_id] = AgentPhase.WAITING_FOR_OBS
             self._obs_received[agent_id].clear()
 
             # agents with no obs requirements
             if not self._obs_required[agent_id]:
-                if self._sync_obs:
+                if self._obs_barrier:
                     self._obs_ready_agents[agent_id] = True
                 else:
                     self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
@@ -211,7 +251,7 @@ class FlowGamesFSM:
         # if an agent with no obs requirements is the last to apply action
         # and all the other agents have already received their obs,
         # we need to release the obs barrier
-        if not self._obs_required[agent_id] and self._sync_obs:
+        if not self._obs_required[agent_id] and self._obs_barrier:
             with self._lock.lock_all(mode="write"):
                 self._try_release_obs_barrier()
 
@@ -241,7 +281,17 @@ class FlowGamesFSM:
             of this observation.
         """
         with self._lock.lock_all(mode="write"):
+            # Async-obs agents: record freshness only (no phase transitions);
+            # consumed and cleared by on_obs_requested. A fresh value un-marks
+            # "shown", so the topic counts as fresh again on the next poll.
+            for agent_id in self._async_obs_ids:
+                if topic in self._obs_required[agent_id]:
+                    self._obs_received[agent_id].add(topic)
+                    self._shown[agent_id].discard(topic)
+
             for agent_id, phase in self._phase.items():
+                if agent_id in self._async_obs_ids:
+                    continue
                 if phase != AgentPhase.WAITING_FOR_OBS:
                     continue
                 if topic not in self._obs_required[agent_id]:
@@ -253,7 +303,7 @@ class FlowGamesFSM:
                     self._obs_ready_agents[agent_id] = True
 
             # -------- sync vs async obs --------
-            if not self._sync_obs:
+            if not self._obs_barrier:
                 ready_agents = [
                     agent_id
                     for agent_id, ready in self._obs_ready_agents.items()
@@ -270,7 +320,7 @@ class FlowGamesFSM:
             if self._try_release_obs_barrier():
                 return [
                     FSMOutcome(FSMOutcomeType.RETURN_OBS, agent_id=agent_id)
-                    for agent_id in self._agent_ids
+                    for agent_id in self._obs_sync_agent_ids
                 ]
 
             return []
@@ -294,10 +344,43 @@ class FlowGamesFSM:
             - DENY:
                 The agent is not yet in a phase where an observation may be
                 consumed.
+
+            On RETURN_OBS the outcome carries ``complete`` (whether the full
+            obs spec is present) and the fresh topics split into
+            ``fresh`` / ``pending``.
         """
+        # Async-obs agents are never gated and never touch the phase/barrier.
+        # Classify each fresh topic and report whether the full spec is present
+        # (a complete delivery == a step). Above the pre-check so async polls
+        # keep a per-agent-lock-only profile and never hit the OBS_AVAILABLE
+        # gate.
+        if agent_id in self._async_obs_ids:
+            with self._lock.lock_agent(agent_id, mode="write"):
+                received = self._obs_received[agent_id]
+                seen = self._shown[agent_id]
+                complete = received == self._obs_required[agent_id]
+                fresh = tuple(sorted(received - seen))
+                pending = tuple(sorted(received & seen))
+                if complete:
+                    # The full package: consume it and reset the baseline so the
+                    # next cycle's arrivals start fresh.
+                    received.clear()
+                    seen.clear()
+                else:
+                    # Glimpsed in an incomplete poll; remember for pending
+                    # until the package completes.
+                    seen |= received
+                return FSMOutcome(
+                    FSMOutcomeType.RETURN_OBS,
+                    agent_id=agent_id,
+                    complete=complete,
+                    fresh=fresh,
+                    pending=pending,
+                )
+
         # An extra _try_release_obs_barrier is needed here in case
         # all agents have no obs requirements.
-        if not any(self._obs_required.values()) and self._sync_obs:
+        if not any(self._obs_required.values()) and self._obs_barrier:
             with self._lock.lock_all(mode="write"):
                 self._try_release_obs_barrier()
 
@@ -309,9 +392,14 @@ class FlowGamesFSM:
                     reason="observation not available",
                 )
 
+            # Sync agents only reach here with their full spec fresh, so the
+            # delivery is always complete and every topic is fresh.
             return FSMOutcome(
                 FSMOutcomeType.RETURN_OBS,
                 agent_id=agent_id,
+                complete=True,
+                fresh=tuple(sorted(self._obs_received[agent_id])),
+                pending=(),
             )
 
     def on_obs_consumed(self, agent_id: str) -> FSMOutcome:
@@ -353,8 +441,8 @@ class FlowGamesFSM:
         Returns:
             True if the barrier was released, False otherwise.
         """
-        if all(self._obs_ready_agents.values()):
-            for agent_id in self._agent_ids:
+        if all(self._obs_ready_agents[a] for a in self._obs_sync_agent_ids):
+            for agent_id in self._obs_sync_agent_ids:
                 self._phase[agent_id] = AgentPhase.OBS_AVAILABLE
             self._obs_ready_agents = {
                 agent_id: False for agent_id in self._agent_ids

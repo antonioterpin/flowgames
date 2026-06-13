@@ -5,6 +5,7 @@ from flowgames.environment.finite_state_machine.types import (
     AgentPhase,
     FSMOutcome,
     FSMOutcomeType,
+    ObsFreshness,
 )
 
 __all__ = [
@@ -12,4 +13,5 @@ __all__ = [
     "FSMOutcome",
     "FSMOutcomeType",
     "FlowGamesFSM",
+    "ObsFreshness",
 ]

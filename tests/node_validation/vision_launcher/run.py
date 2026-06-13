@@ -129,8 +129,7 @@ def worker_camera() -> None:
     vision_config["info_topic"] = Topics.INFO
 
     agents_config = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_comms_port=1234,
         env_agent_server_name="flowgames.server",
         agents={},

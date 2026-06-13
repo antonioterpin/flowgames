@@ -129,7 +129,7 @@ Per-agent phases define what an agent is allowed to do:
 
 Phases are stable until an explicit FSM event triggers a transition.
 
-**Special case (agents with empty `obs_spec`):** Agents that do not require observations may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `sync_obs = false`, or when `sync_obs = true` and all agents have empty `obs_spec`.
+**Special case (agents with empty `obs_spec`):** Agents that do not require observations may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `obs_barrier = false`, or when `obs_barrier = true` and all agents have empty `obs_spec`.
 
 ### State diagram
 

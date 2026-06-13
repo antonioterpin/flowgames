@@ -17,7 +17,7 @@ Use when working on the project for the first time, or returning after a long ab
    - TinyROS: lightweight pub/sub for sensor and actuator data.
    - Portal RPC: `perform_action` / `get_obs` for agent-environment interaction.
    - The FSM enforces per-agent ordering; the environment never reasons about it directly.
-   - Sync modes (`sync_actions`, `sync_obs`) determine whether agents wait for each other.
+   - Sync modes (global `obs_barrier`; per-agent `async_obs` / `async_actions`) determine whether agents wait for each other.
 
 3. **Read environment internals (if touching the env or FSM).**
    [`docs/guides/architecture/environment.md`](../guides/architecture/environment.md) covers initialization, setup phase, action submission, the FSM state diagram, observation/reward generation, reset steps, and shutdown.

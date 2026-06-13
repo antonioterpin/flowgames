@@ -73,13 +73,28 @@ This mechanism decouples agents' timing from the continuous dynamics of the envi
 
 ### Action synchronization
 
-- **Synchronous actions (`sync_actions = true`)**: the environment waits until all agents have submitted their actions. Once all are received, they are applied simultaneously.
-- **Asynchronous actions (`sync_actions = false`)**: actions are applied as soon as they arrive, without waiting for other agents.
+Actions are configured **per agent** (`async_actions`); there is no global action barrier (no action counterpart to `obs_barrier`).
+
+- **Sync action (`async_actions = false`, the default)**: the agent's action is held until every *sync-action* agent has submitted, then they are applied together.
+- **Async action (`async_actions = true`)**: the action applies as soon as it arrives, without waiting for (or blocking) the other agents.
+
+> [!NOTE]
+> **Why no global action flag?** Observations have a third mode — wait for your own full spec but not for the other agents — which is exactly what `obs_barrier = false` selects. Actions have no such middle ground: an action is either applied immediately or held for the sync group, both per-agent. Nothing is left for a global flag to decide.
 
 ### Observation synchronization
 
-- **Synchronous observations (`sync_obs = true`)**: an agent will not receive a "ready" observation until all agents have reached an equivalent update point.
-- **Asynchronous observations (`sync_obs = false`)**: each agent receives observations whenever its own updated data becomes available.
+Two knobs: the per-agent `async_obs`, and the global `obs_barrier` (whether the sync-obs agents wait for *each other*).
+
+- **Sync observation (`async_obs = false`, the default)**: the agent waits for its full observation spec. If `obs_barrier = true` it also waits until every other sync-obs agent has reached an equivalent update point before any is released; async-obs agents are excluded and never gate the barrier.
+- **Async observation (`async_obs = true`)**: the agent never waits for the other agents or for the rest of its spec. Every poll returns what has arrived so far (a partial observation; previously seen values are not reset):
+  - When the **full spec is present** the delivery is *complete* — a step: the agent gets its reward and the freshness baseline resets, exactly like a sync agent.
+  - When it is **incomplete**, the agent gets the partial observation with no reward, and the env logs an *obs-not-ready* event.
+
+  An async-obs agent is a full agent that simply never blocks — a passive monitor like the viewer is just one use case, not what async means.
+
+Each delivered topic carries a **freshness** state (`obs_freshness`) relative to the agent's last complete delivery: `fresh` (has a value not yet shown — a fresh arrival un-marks "shown", so a re-arriving topic is fresh again), `pending` (shown in a prior incomplete poll and unchanged since, not yet completed), or `stale` (a carry-over from the last complete package). A monitor counts only `fresh` to measure each topic's true update rate.
+
+Observations have a global cross-agent barrier (`obs_barrier`) plus a per-agent `async_obs`; actions are per-agent only (`async_actions`, set via `async_action_agents`). Obs and actions are independent: an agent can be async on one and sync on the other.
 
 ### Use cases
 
@@ -94,15 +109,15 @@ This mechanism decouples agents' timing from the continuous dynamics of the envi
 
 #### Mixed-rate agents (30 Hz + 1 Hz)
 
-Consider two agents: a fast agent (30 Hz) and a slow agent (1 Hz, refining over 30 observations). With `sync_actions = true`, the slow agent submits empty / no-op actions for 29 out of 30 cycles while refining internally, then submits the real action update on the 30th cycle. This keeps the global action cycle at 30 Hz while the slow agent produces at 1 Hz, without breaking synchronization.
+Consider two agents: a fast agent (30 Hz) and a slow agent (1 Hz, refining over 30 observations). With both sync on actions (`async_actions = false`), the slow agent submits empty / no-op actions for 29 out of 30 cycles while refining internally, then submits the real action update on the 30th cycle. This keeps the global action cycle at 30 Hz while the slow agent produces at 1 Hz, without breaking synchronization.
 
 #### Replay agent + live learning agent
 
-A replay agent applies recorded trajectories from a prior experiment while a live learning agent refines its policy in parallel. Without synchronization, the replay agent may advance faster through its recording and finish before the live agent completes its episode. Setting `sync_actions = true` (or `sync_obs = true`) keeps both agents aligned: the replay agent paces to the live agent's computation speed, and both terminate their episode together.
+A replay agent applies recorded trajectories from a prior experiment while a live learning agent refines its policy in parallel. Without synchronization, the replay agent may advance faster through its recording and finish before the live agent completes its episode. Keeping both agents sync on actions (or setting `obs_barrier = true`) keeps them aligned: the replay agent paces to the live agent's computation speed, and both terminate their episode together.
 
 #### Multiple agents controlling multiple actuators
 
-A researcher compares two control strategies: one agent commanding three independent actuators versus three separate agents each commanding one actuator. To ensure a fair comparison, both strategies must run under the same timing constraints--all actuators must activate and deactivate simultaneously in both cases. Setting `sync_actions = true` ensures that whether a single agent or three agents produce the commands, they are all applied at the same moment. This maintains experimental consistency and allows direct comparison of decentralized vs. centralized control policies.
+A researcher compares two control strategies: one agent commanding three independent actuators versus three separate agents each commanding one actuator. To ensure a fair comparison, both strategies must run under the same timing constraints--all actuators must activate and deactivate simultaneously in both cases. Keeping every agent sync on actions (`async_actions = false`) ensures that whether a single agent or three agents produce the commands, they are all applied at the same moment. This maintains experimental consistency and allows direct comparison of decentralized vs. centralized control policies.
 
 ---
 

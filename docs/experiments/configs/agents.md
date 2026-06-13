@@ -216,8 +216,7 @@ class Agents:
 # Synchronization settings
 ENV_AGENT_RPC_PORT: int = 2500
 ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
-SYNC_ACTIONS: bool = False
-SYNC_OBS: bool = False
+OBS_BARRIER: bool = False  # do the sync-obs agents wait for each other?
 
 # Game (reward functions)
 GAME: dict[str, str] = {Agents.AGENT_0: "default"}
@@ -242,14 +241,14 @@ def build_drag_control_agents_config(
         obs_specs[Agents.AGENT_0].insert(0, topics.VISION_FLOW)
 
     return AgentsConfig.make(
-        sync_actions=SYNC_ACTIONS,
-        sync_obs=SYNC_OBS,
+        obs_barrier=OBS_BARRIER,
         env_agent_rpc_port=ENV_AGENT_RPC_PORT,
         env_agent_server_name=ENV_AGENT_SERVER_NAME,
         game=GAME,
         obs_specs=obs_specs,
         filters_config=None,
         video_logs=VIDEO_LOGS,
+        # async_obs_agents / async_action_agents: per-agent async opt-ins
     )
 ```
 
@@ -262,8 +261,7 @@ All parameters:
 ```python
 agents_config = AgentsConfig.make(
     # Synchronization
-    sync_actions: bool,                    # Wait for all agents to act before advancing?
-    sync_obs: bool,                        # Wait for all agents' observations before marking ready?
+    obs_barrier: bool,                     # Do the sync-obs agents wait for each other?
 
     # RPC communication
     env_agent_rpc_port: int,               # Port for agent-environment communication
@@ -274,6 +272,8 @@ agents_config = AgentsConfig.make(
     obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to observation topics
     filters_config: dict | str | None = None,      # Path to YAML file or dict (optional)
     video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,     # Dict mapping agent IDs to VideoLogSpec mappings (optional)
+    async_obs_agents: set[str] | None = None,        # Agent IDs that take partial obs (per-agent)
+    async_action_agents: set[str] | None = None,     # Agent IDs whose actions apply immediately (per-agent)
 )
 ```
 
@@ -281,7 +281,7 @@ agents_config = AgentsConfig.make(
 
 ## Checklist
 
-- [ ] Define synchronization settings (`sync_actions`, `sync_obs`)
+- [ ] Define synchronization settings (`obs_barrier`; per-agent `async_obs_agents` / `async_action_agents`)
 - [ ] Define game config (agent ID → reward function name mapping)
 - [ ] Build observation specs (agent ID → list of topic names)
 - [ ] Add filters config if observation/action filtering is needed

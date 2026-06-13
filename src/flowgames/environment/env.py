@@ -23,10 +23,11 @@ from tinyros import (
     TinySubscription,
 )
 
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.finite_state_machine import (
     FlowGamesFSM,
     FSMOutcomeType,
+    ObsFreshness,
 )
 from flowgames.environment.state import (
     ComponentStatus,
@@ -1700,6 +1701,35 @@ class FlowGamesEnvironment(TinyNode):
                 ):
                     self._rpc_calls_drained.notify_all()
 
+    def _dispatch_action(self, agent_id: str, action: FlowGamesAction) -> None:
+        """Publish each action topic and record it as a readable observation.
+
+        Publishing drives the hardware/sim; caching it in latest_measurements
+        and notifying the FSM (as ``on_topic`` does for bus topics) let agents
+        that observe an action topic track its freshness like any measurement.
+        """
+        for topic, value in action.actions.items():
+            if topic not in self.allowed_action_topics:
+                raise ValueError(
+                    f"Agent {agent_id} tried to publish to unauthorized topic "
+                    f"'{topic}'."
+                )
+            self.publish(topic, value)
+
+        # Cache the action (dict -> positional array) as a readable obs.
+        with self.state_lock:
+            for topic, value in action.actions.items():
+                cached = (
+                    np.array(list(value.values()))
+                    if isinstance(value, dict)
+                    else value
+                )
+                self.state = self.state.update_latest_measure(
+                    measure_name=topic, value=cached
+                )
+        for topic in action.actions:
+            self.fsm.on_observation_received(topic)
+
     def _apply_action(self, agent_id: str) -> None:
         """Apply stored action to hardware/sim systems.
 
@@ -1722,14 +1752,7 @@ class FlowGamesEnvironment(TinyNode):
             )
             return
 
-        # Publish action topics and log metrics
-        for topic, value in action.actions.items():
-            if topic not in self.allowed_action_topics:
-                raise ValueError(
-                    f"Agent {agent_id} tried to publish to unauthorized topic "
-                    f"'{topic}'."
-                )
-            self.publish(topic, value)
+        self._dispatch_action(agent_id, action)
 
         log_dict = {}
         for k, v in action.actions.items():
@@ -1806,6 +1829,31 @@ class FlowGamesEnvironment(TinyNode):
             )
             self._new_episode_requested.set()
 
+    def _assemble_obs(
+        self,
+        agent_id: str,
+        agent_cfg: AgentConfig,
+        state: FlowGamesEnvironmentState,
+        *,
+        strict: bool,
+    ) -> dict:
+        """Build the obs dict from latest_measurements for an agent's spec.
+
+        strict raises on a missing required topic (sync agents, where the
+        barrier guarantees completeness); otherwise missing topics are simply
+        omitted (async-obs agents proceed on what has arrived).
+        """
+        obs = {}
+        for topic in agent_cfg.obs_spec:
+            if topic in state.latest_measurements:
+                obs[topic] = state.latest_measurements[topic]
+            elif strict:
+                raise ValueError(
+                    f"Latest measurements do not contain required topic "
+                    f"'{topic}' for agent '{agent_id}'."
+                )
+        return obs
+
     def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
         """Method called by agents to get their observations & rewards.
 
@@ -1855,8 +1903,11 @@ class FlowGamesEnvironment(TinyNode):
 
         try:
             state = self.state
+            agent_cfg = self.agents_config.agents[agent_id]
+
             start_fsm = time.perf_counter()
             outcome = self.fsm.on_obs_requested(agent_id)
+
             log_dict = {
                 "fsm_on_obs_requested_s": time.perf_counter() - start_fsm
             }
@@ -1866,24 +1917,23 @@ class FlowGamesEnvironment(TinyNode):
                 prefix="timing",
                 values=log_dict,
             )
-            # Handle denied observation requests
+            # Always log who is accessing and the status of the operation.
+            # Sync agents are denied until the obs barrier is met; async-obs
+            # agents never wait and take what is currently available.
             if outcome.type == FSMOutcomeType.DENY:
+                loggers[self.name].episode.debug(
+                    f"get_obs agent={agent_id} status=denied "
+                    f"({outcome.reason})"
+                )
                 return FlowGamesFeedback(
                     ready=False, observation=None, reward=None
                 ).to_dict()
 
-            # Retrieve agent configuration
-            agent_cfg = self.agents_config.agents[agent_id]
-
-            # Prepare response
-            obs = {}
-            for topic in agent_cfg.obs_spec:
-                if topic not in state.latest_measurements:
-                    raise ValueError(
-                        f"Latest measurements do not contain required topic "
-                        f"'{topic}' for agent '{agent_id}'."
-                    )
-                obs[topic] = state.latest_measurements[topic]
+            # Async-obs agents proceed on partial obs (missing topics omitted);
+            # the barrier guarantees sync agents the full spec.
+            obs = self._assemble_obs(
+                agent_id, agent_cfg, state, strict=not agent_cfg.async_obs
+            )
 
             # Apply observation filters if any
             obs_filters = agent_cfg.obs_filters
@@ -1895,6 +1945,55 @@ class FlowGamesEnvironment(TinyNode):
                     time.perf_counter() - start_time_obs_filters
                 )
 
+            # Per-topic freshness: the FSM flags fresh topics (unshown vs shown
+            # in a prior incomplete poll); any other delivered topic is a stale
+            # carry-over from the last complete delivery.
+            fresh_set = set(outcome.fresh or ())
+            pending_set = set(outcome.pending or ())
+            obs_freshness = tuple(
+                (
+                    topic,
+                    ObsFreshness.FRESH.value
+                    if topic in fresh_set
+                    else ObsFreshness.PENDING.value
+                    if topic in pending_set
+                    else ObsFreshness.STALE.value,
+                )
+                for topic in sorted(obs)
+            )
+
+            loggers[self.name].episode.debug(
+                f"get_obs agent={agent_id} "
+                f"status={'complete' if outcome.complete else 'partial'}"
+            )
+
+            # Incomplete (async): deliver the partial obs and log an
+            # obs-not-ready event, but do not step — no reward, video, state
+            # update, or phase consume.
+            if not outcome.complete:
+                loggers[self.name].episode.debug(
+                    f"obs not ready for {agent_id}: have {sorted(obs)}, "
+                    f"need {sorted(agent_cfg.obs_spec)}"
+                )
+                self._log(
+                    logger_id=agent_id,
+                    level="episodic",
+                    prefix="timing",
+                    values={
+                        f"{agent_id}_obs_filters_s": total_time_obs_filters,
+                        f"{agent_id}_get_obs_s": time.perf_counter()
+                        - start_time_get_obs,
+                    },
+                )
+                return FlowGamesFeedback(
+                    ready=True,
+                    complete=False,
+                    observation=obs or None,
+                    reward=None,
+                    obs_freshness=obs_freshness,
+                ).to_dict()
+
+            # --- Complete delivery: a step (reward, logging, state update). ---
             # Log video frames if configured
             total_time_video_log = 0.0
             if agent_cfg.video_log:
@@ -1909,7 +2008,11 @@ class FlowGamesEnvironment(TinyNode):
             reward = self.reward_fns[agent_cfg.reward_fn](state)
             total_time_reward = time.perf_counter() - t_reward
             observation = FlowGamesFeedback(
-                ready=True, observation=obs, reward=reward
+                ready=True,
+                complete=True,
+                observation=obs,
+                reward=reward,
+                obs_freshness=obs_freshness,
             )
 
             # Log observation and reward metrics in goggles
@@ -1943,23 +2046,27 @@ class FlowGamesEnvironment(TinyNode):
                     + reward,
                 )
 
-            # Notify FSM that observation has been consumed
-            start_fsm = time.perf_counter()
-            outcome = self.fsm.on_obs_consumed(agent_id)
-            log_dict = {
-                "fsm_on_obs_consumed_s": time.perf_counter() - start_fsm
-            }
-            self._log(
-                logger_id=self.name,
-                level="episodic",
-                prefix="timing",
-                values=log_dict,
-            )
-            if outcome.type == FSMOutcomeType.DENY:
-                # This should never happen unless env/FSM are out of sync
-                loggers[self.name].episode.error(
-                    f"The observation should not be consumed: {outcome.reason}."
+            # Notify FSM that observation has been consumed. Async-obs agents
+            # are phase-decoupled (they never sit in the obs phase), so only
+            # sync agents advance here.
+            if not agent_cfg.async_obs:
+                start_fsm = time.perf_counter()
+                outcome = self.fsm.on_obs_consumed(agent_id)
+                log_dict = {
+                    "fsm_on_obs_consumed_s": time.perf_counter() - start_fsm
+                }
+                self._log(
+                    logger_id=self.name,
+                    level="episodic",
+                    prefix="timing",
+                    values=log_dict,
                 )
+                if outcome.type == FSMOutcomeType.DENY:
+                    # This should never happen unless env/FSM are out of sync
+                    loggers[self.name].episode.error(
+                        f"The observation should not be consumed: "
+                        f"{outcome.reason}."
+                    )
 
             # Log timing metrics
             log_dict = {

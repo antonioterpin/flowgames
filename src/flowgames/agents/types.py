@@ -95,6 +95,18 @@ class AgentConfig:
         video_log:
             A mapping from topic name to a VideoLogSpec, specifying that the
             topic should be logged as a video.
+        async_obs:
+            If True, the agent never waits for the full obs spec or the
+            cross-agent obs barrier: ``get_obs`` returns the observations that
+            are currently available (partial is fine; values are not reset),
+            with each topic's freshness state. A *complete* poll (full spec
+            present) is a step — the agent gets its reward and the baseline
+            resets; an incomplete poll returns the partial obs with no reward.
+            If False, the agent waits until its entire obs spec is ready.
+        async_actions:
+            If True, the agent is excluded from the sync action barrier (it
+            never blocks the other agents' actions; its own actions apply
+            immediately).
     """
 
     obs_spec: list[str] = field(default_factory=list)
@@ -102,6 +114,8 @@ class AgentConfig:
     obs_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     action_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     video_log: dict[str, VideoLogSpec] = field(default_factory=dict)
+    async_obs: bool = False
+    async_actions: bool = False
 
     def update(
         self,
@@ -111,6 +125,8 @@ class AgentConfig:
         obs_filters: dict[str, Callable[[Any], Any]] | None = None,
         action_filters: dict[str, Callable[[Any], Any]] | None = None,
         video_log: dict[str, VideoLogSpec] | None = None,
+        async_obs: bool | None = None,
+        async_actions: bool | None = None,
     ) -> AgentConfig:
         """Update the AgentConfig with new values.
 
@@ -120,6 +136,8 @@ class AgentConfig:
             obs_filters: New observation filters.
             action_filters: New action filters.
             video_log: New video logging specifications.
+            async_obs: New async-observations flag.
+            async_actions: New async-actions flag.
 
         Returns:
             AgentConfig: A new instance of AgentConfig with updated values.
@@ -132,6 +150,10 @@ class AgentConfig:
                 action_filters if action_filters is not None else self.action_filters
             ),
             video_log=(video_log if video_log is not None else self.video_log),
+            async_obs=async_obs if async_obs is not None else self.async_obs,
+            async_actions=(
+                async_actions if async_actions is not None else self.async_actions
+            ),
         )
 
 
@@ -143,16 +165,18 @@ class AgentsConfig:
     for multiple agents.
 
     Attributes:
-        sync_actions: Whether to synchronize actions across agents.
-        sync_obs: Whether to synchronize observations across agents.
+        obs_barrier: The cross-agent observation barrier. When True, the
+            sync-obs agents (those without ``async_obs``) wait for each other
+            before any is marked ready. Async-obs agents are never part of it.
+            There is no action counterpart to this flag: action sync is set
+            per agent (``async_actions``).
         env_agent_rpc_port: Port for agent-environment communication.
         env_agent_server_name: Server name for agent-environment communication.
         agents: Mapping of agent IDs to their configurations.
     """
 
-    # --- Synchronization configuration ---
-    sync_actions: bool  # wait for all agents to act before applying
-    sync_obs: bool  # wait for all agents obs before marking obs ready
+    # --- Cross-agent observation barrier ---
+    obs_barrier: bool
 
     # --- Agents configuration ---
     env_agent_rpc_port: int
@@ -162,8 +186,7 @@ class AgentsConfig:
     def update(
         self,
         *,
-        sync_actions: bool | None = None,
-        sync_obs: bool | None = None,
+        obs_barrier: bool | None = None,
         env_agent_rpc_port: int | None = None,
         env_agent_server_name: str | None = None,
         agents: dict[str, AgentConfig] | None = None,
@@ -171,8 +194,7 @@ class AgentsConfig:
         """Update the AgentsConfig with new values.
 
         Args:
-            sync_actions: New sync_actions value.
-            sync_obs: New sync_obs value.
+            obs_barrier: New obs_barrier value.
             env_agent_rpc_port: New communication port.
             env_agent_server_name: New server name.
             agents: New agents configuration.
@@ -181,10 +203,9 @@ class AgentsConfig:
             AgentsConfig: A new instance of AgentsConfig with updated values.
         """
         return AgentsConfig(
-            sync_actions=(
-                sync_actions if sync_actions is not None else self.sync_actions
+            obs_barrier=(
+                obs_barrier if obs_barrier is not None else self.obs_barrier
             ),
-            sync_obs=sync_obs if sync_obs is not None else self.sync_obs,
             env_agent_rpc_port=(
                 env_agent_rpc_port
                 if env_agent_rpc_port is not None
@@ -202,20 +223,22 @@ class AgentsConfig:
     def make(
         cls,
         *,
-        sync_actions: bool,
-        sync_obs: bool,
+        obs_barrier: bool,
         env_agent_rpc_port: int,
         env_agent_server_name: str,
         game: str | dict[str, str],
         obs_specs: dict[str, list[str]],
         filters_config: dict | str | None = None,
         video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
+        async_obs_agents: set[str] | None = None,
+        async_action_agents: set[str] | None = None,
     ) -> AgentsConfig:
         """Create an AgentsConfig from the provided parameters.
 
         Args:
-            sync_actions: Whether to synchronize actions across agents.
-            sync_obs: Whether to synchronize observations across agents.
+            obs_barrier: Whether the sync-obs agents wait for each other (the
+            cross-agent observation barrier). Per-agent obs/action sync is set
+            via async_obs_agents / async_action_agents.
             env_agent_rpc_port: Port for agent-environment communication.
             env_agent_server_name: Server name for agent-environment
             communication.
@@ -231,17 +254,20 @@ class AgentsConfig:
             video_logs: Optional mapping of agent IDs to a dictionary mapping
             topic names to VideoLogSpecs, specifying that the topic should be
             logged as a video.
+            async_obs_agents: Optional set of agent IDs with async
+            observations (list an agent in both sets for fully async; see
+            AgentConfig).
+            async_action_agents: Optional set of agent IDs with async
+            actions.
 
         Returns:
             AgentsConfig: The loaded agents configuration.
         """
         # Validate input types
-        if not isinstance(sync_actions, bool):
+        if not isinstance(obs_barrier, bool):
             raise ValueError(
-                f"sync_actions must be a boolean, got {type(sync_actions)}"
+                f"obs_barrier must be a boolean, got {type(obs_barrier)}"
             )
-        if not isinstance(sync_obs, bool):
-            raise ValueError(f"sync_obs must be a boolean, got {type(sync_obs)}")
         if not isinstance(env_agent_rpc_port, int):
             raise ValueError(
                 f"env_agent_rpc_port must be an integer, got "
@@ -260,6 +286,17 @@ class AgentsConfig:
             raise ValueError("All values in obs_specs must be lists.")
         if not all(isinstance(t, str) for v in obs_specs.values() for t in v):
             raise ValueError("All observation topics in obs_specs must be strings.")
+        for arg_name, agent_set in (
+            ("async_obs_agents", async_obs_agents),
+            ("async_action_agents", async_action_agents),
+        ):
+            if agent_set is not None and not agent_set <= obs_specs.keys():
+                raise ValueError(
+                    f"{arg_name} contains unknown agent IDs: "
+                    f"{sorted(agent_set - obs_specs.keys())}"
+                )
+        async_obs_ids = async_obs_agents or set()
+        async_action_ids = async_action_agents or set()
         if filters_config is not None and not isinstance(filters_config, (str, dict)):
             raise ValueError(
                 f"filters_config must be a string, a dictionary, or None, got "
@@ -397,11 +434,12 @@ class AgentsConfig:
                 video_log=(
                     video_logs.get(agent_id, {}) if video_logs is not None else {}
                 ),
+                async_obs=agent_id in async_obs_ids,
+                async_actions=agent_id in async_action_ids,
             )
 
         return cls(
-            sync_actions=sync_actions,
-            sync_obs=sync_obs,
+            obs_barrier=obs_barrier,
             env_agent_rpc_port=env_agent_rpc_port,
             env_agent_server_name=env_agent_server_name,
             agents=agents,

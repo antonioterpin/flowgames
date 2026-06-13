@@ -166,10 +166,19 @@ class FlowGamesFeedback:
     Attributes:
         observation: A dictionary mapping observation topic names to their
         values.
-        reward: The scalar reward for the agent at this step.
-        ready: Whether the observation is ready (True) or blocked (False).
+        reward: The scalar reward for the agent at this step (only on a
+        complete delivery; None otherwise).
+        ready: Whether an observation (partial or full) is being delivered
+        (True) or the request was blocked (False).
+        complete: Whether the full obs spec is present. A complete delivery is
+        a step (reward given, freshness baseline reset). For sync agents this
+        equals ``ready``; an async agent can have ``ready`` with ``complete``
+        False (a partial delivery).
         episode_done: Whether the current episode has completed.
         run_done: Whether the entire training run has completed.
+        obs_freshness: Per-topic freshness for the delivered topics, as a tuple
+        of ``(topic, "fresh" | "pending" | "stale")`` pairs (None for blocked
+        requests). See :class:`ObsFreshness`.
 
     Note: Not all fields need to be populated at once.
     """
@@ -186,6 +195,12 @@ class FlowGamesFeedback:
     # --- Episode and run completion flags ---
     episode_done: bool = False
     run_done: bool = False
+
+    # --- Full-spec delivery (a step) vs partial async delivery ---
+    complete: bool = False
+
+    # --- Per-topic freshness (topic -> fresh / pending / stale) ---
+    obs_freshness: tuple[tuple[str, str], ...] | None = None
 
     def __post_init__(self):
         """Validate the types of the fields."""
@@ -236,6 +251,22 @@ class FlowGamesFeedback:
         ):
             raise ValueError("reward must be float-like or a JAX scalar")
 
+        if not isinstance(self.complete, (bool, np.bool_, JaxArray)):
+            raise ValueError("complete must be bool-like or a JAX scalar")
+
+        if self.obs_freshness is not None:
+            if not isinstance(self.obs_freshness, tuple) or not all(
+                isinstance(p, tuple)
+                and len(p) == 2
+                and isinstance(p[0], str)
+                and isinstance(p[1], str)
+                for p in self.obs_freshness
+            ):
+                raise ValueError(
+                    "obs_freshness must be a tuple of (topic, status) string "
+                    "pairs or None"
+                )
+
     def tree_flatten(self) -> tuple[tuple[Any, ...], Any]:
         """Flatten the FlowGamesFeedback for JAX tree utilities."""
         children = (
@@ -244,8 +275,9 @@ class FlowGamesFeedback:
             self.ready,
             self.episode_done,
             self.run_done,
+            self.complete,
         )
-        aux_data = None
+        aux_data = self.obs_freshness
         return children, aux_data
 
     @classmethod
@@ -253,13 +285,15 @@ class FlowGamesFeedback:
         cls, aux_data: Any, children: tuple[Any, ...]
     ) -> FlowGamesFeedback:
         """Unflatten the FlowGamesFeedback from JAX tree utilities."""
-        observation, reward, ready, episode_done, run_done = children
+        observation, reward, ready, episode_done, run_done, complete = children
         return cls(
             observation=observation,
             reward=reward,
             ready=ready,
             episode_done=episode_done,
             run_done=run_done,
+            complete=complete,
+            obs_freshness=aux_data,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -274,6 +308,8 @@ class FlowGamesFeedback:
             "ready": self.ready,
             "episode_done": self.episode_done,
             "run_done": self.run_done,
+            "complete": self.complete,
+            "obs_freshness": self.obs_freshness,
         }
 
     @classmethod
@@ -300,6 +336,12 @@ class FlowGamesFeedback:
                 np.asarray(data.get("episode_done", False)).item()
             ),
             run_done=bool(np.asarray(data.get("run_done", False)).item()),
+            complete=bool(np.asarray(data.get("complete", False)).item()),
+            obs_freshness=(
+                tuple((str(t), str(s)) for t, s in data["obs_freshness"])
+                if data.get("obs_freshness") is not None
+                else None
+            ),
         )
 
     def update(
@@ -333,6 +375,8 @@ class FlowGamesFeedback:
                 episode_done if episode_done is not None else self.episode_done
             ),
             run_done=run_done if run_done is not None else self.run_done,
+            complete=self.complete,
+            obs_freshness=self.obs_freshness,
         )
 
     def as_numpy(self) -> FlowGamesFeedback:
