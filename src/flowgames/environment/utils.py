@@ -149,16 +149,17 @@ def config_validation(  # noqa: PLR0912, PLR0915
     ):
         raise ValueError("reward_fns must be a dict of str to callable.")
 
-    # Checks that env is subscribing to all the topics in all observation specs
-    # to avoid deadlocks (i.e., agent waiting for obs that never arrive)
+    # Checks that env is subscribing to (or itself publishing) all the topics
+    # in all observation specs, to avoid deadlocks (i.e. an agent waiting for
+    # obs that never arrive)
+    env_subscribes = network_config.get_subscribers_for_node(env_node_name)
+    env_publishes = network_config.get_publishers_for_node(env_node_name)
     for agent_id, agent_cfg in agents_config.agents.items():
         for topic in agent_cfg.obs_spec:
-            if topic not in network_config.get_subscribers_for_node(
-                env_node_name
-            ):
+            if topic not in env_subscribes and topic not in env_publishes:
                 raise ValueError(
-                    f"Environment node not subscribing to topic "
-                    f"'{topic}' required by agent '{agent_id}'."
+                    f"Environment node neither subscribes to nor publishes "
+                    f"topic '{topic}' required by agent '{agent_id}'."
                 )
 
     # Checks that all process configs are real nodes or agents

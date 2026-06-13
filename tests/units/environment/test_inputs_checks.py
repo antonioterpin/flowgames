@@ -15,8 +15,7 @@ def test_config_validation_rejects_non_dict_or_str_config(
 ) -> None:
     """config_validation rejects a non-dict / non-str config."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -53,8 +52,7 @@ def test_config_validation_rejects_wrong_types_for_required_config_keys(
 ) -> None:
     """config_validation rejects wrong types for required keys."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -93,8 +91,7 @@ def test_config_validation_rejects_missing_required_config_keys(
 ) -> None:
     """config_validation rejects missing required config keys."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -122,8 +119,7 @@ def test_config_validation_rejects_non_string_env_node_name(
 ) -> None:
     """Reject non-string env_node_name (now via config key type validation)."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -178,8 +174,7 @@ def test_config_validation_rejects_invalid_network_config(
 ) -> None:
     """Reject invalid network_config."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -209,8 +204,7 @@ def test_config_validation_rejects_invalid_process_configs(
 ) -> None:
     """Reject invalid process_configs."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -244,8 +238,7 @@ def test_config_validation_rejects_invalid_launcher_fns(
 ) -> None:
     """Reject invalid launcher_fns."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -270,8 +263,7 @@ def test_config_validation_rejects_missing_env_subscription_for_agent_obs(
 ) -> None:
     """Reject when env doesn't subscribe to all agent obs topics."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={
@@ -287,8 +279,8 @@ def test_config_validation_rejects_missing_env_subscription_for_agent_obs(
     with pytest.raises(
         ValueError,
         match=(
-            r"Environment node not subscribing to topic 'camera' "
-            r"required by agent 'A'"
+            r"Environment node neither subscribes to nor publishes topic "
+            r"'camera' required by agent 'A'"
         ),
     ):
         config_validation(
@@ -306,8 +298,7 @@ def test_config_validation_rejects_process_config_for_unknown_node(
 ) -> None:
     """Reject process_configs entries that refer to unknown nodes/agents."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -341,8 +332,7 @@ def test_config_validation_accepts_minimal_valid_configuration(
 ) -> None:
     """Accept minimal valid configuration."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -380,8 +370,7 @@ def test_config_validation_rejects_invalid_reward_fns_type_or_empty(
 ) -> None:
     """reward_fns must be a non-empty dict[str, callable]."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -416,8 +405,7 @@ def test_config_validation_rejects_reward_fns_not_str_to_callable(
 ) -> None:
     """reward_fns must be dict[str, callable] when non-empty."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -442,8 +430,7 @@ def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
 ) -> None:
     """Reject an agent reward_fn that's not present in reward_fns."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={
@@ -508,8 +495,7 @@ def test_config_validation_rejects_bad_process_config(
 ) -> None:
     """Reject process_configs entries with invalid schema."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -544,8 +530,7 @@ def test_config_validation_rejects_process_cfg_value_not_a_dict(
 ) -> None:
     """Each process config value must itself be a dict."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -576,8 +561,7 @@ def test_config_validation_accepts_process_config_for_agent_name(
 ) -> None:
     """process_configs keys may refer to agents, not only nodes."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={"A": AgentConfig(obs_spec=[], reward_fn="zero_reward")},
@@ -612,8 +596,7 @@ def test_config_validation_accepts_process_config_schema_ok_for_node(
 ) -> None:
     """Happy-path for process config schema."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -645,8 +628,7 @@ def test_config_validation_rejects_launcher_fn_not_found_in_launcher_fns(
 ) -> None:
     """Explicitly test the 'launch function not found' branch."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={},
@@ -689,8 +671,7 @@ def test_config_validation_rejects_obs_topic_missing_for_second_agent(
 ) -> None:
     """Extra coverage: multiple agents, one has an unsubscribed obs topic."""
     agents_cfg = AgentsConfig(
-        sync_actions=False,
-        sync_obs=False,
+        obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         agents={
@@ -715,8 +696,8 @@ def test_config_validation_rejects_obs_topic_missing_for_second_agent(
     with pytest.raises(
         ValueError,
         match=(
-            r"Environment node not subscribing to topic 'missing' "
-            r"required by agent 'B'"
+            r"Environment node neither subscribes to nor publishes topic "
+            r"'missing' required by agent 'B'"
         ),
     ):
         config_validation(
