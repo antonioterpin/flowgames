@@ -1,0 +1,70 @@
+"""Round-trip tests for the channel RPC state server/client.
+
+The pull-based sim coupling lives entirely in this RPC pair: a backend pushes
+actuator commands in and pulls computed sensor values out, with no TinyROS
+bus involved. These tests exercise that loop over a real portal socket.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from flowgames.sim_water_channel.rpc import (
+    ChannelStateClient,
+    ChannelStateServer,
+)
+
+
+def _drag_law(
+    sim_params: dict[str, Any],
+    actuators: dict[str, Any],
+    sensors: dict[str, Any],
+    state: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Toy law: torque is proportional to the (signed) actuator command."""
+    cmd = actuators.get("cmd")
+    if cmd is None:
+        return {"torque": None}, state
+    return {"torque": sim_params.get("k", 2.0) * float(cmd)}, state
+
+
+@pytest.fixture
+def channel_rpc(
+    pick_free_port: Callable[[], int],
+) -> Any:
+    """Start a channel RPC server and yield a connected client."""
+    server = ChannelStateServer(
+        update_state_fn=_drag_law,
+        sim_params={"k": 2.0},
+        sensor_topics=["torque"],
+        port=pick_free_port(),
+    )
+    server.start()
+    client = ChannelStateClient(f"127.0.0.1:{server.port}")
+    try:
+        yield client
+    finally:
+        client.close()
+        server.close()
+
+
+def test_get_state_before_any_command_is_none(channel_rpc: Any) -> None:
+    """With no actuator pushed yet, the sensor reads None (not ready)."""
+    assert channel_rpc.get_state() == {"torque": None}
+
+
+def test_push_then_pull_applies_the_law(channel_rpc: Any) -> None:
+    """A pushed command flows through update_state_fn to the pulled state."""
+    channel_rpc.set_actuators({"cmd": 0.5})
+    assert channel_rpc.get_state() == {"torque": 1.0}
+
+
+def test_latest_command_wins(channel_rpc: Any) -> None:
+    """Each pull reflects the most recent pushed command."""
+    channel_rpc.set_actuators({"cmd": 1.0})
+    assert channel_rpc.get_state()["torque"] == 2.0
+    channel_rpc.set_actuators({"cmd": -0.25})
+    assert channel_rpc.get_state()["torque"] == -0.5

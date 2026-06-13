@@ -5,7 +5,12 @@ from collections.abc import Callable
 
 import numpy as np
 
+from flowgames import settings
+from flowgames.sim_water_channel.rpc import ChannelStateClient
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
+
+# Sensor key the channel exposes for torque (semantic, fixed for this sensor).
+_CHANNEL_TORQUE_KEY = "torque"
 
 
 class TorqueSensorSim(TorqueSensor):
@@ -33,6 +38,11 @@ class TorqueSensorSim(TorqueSensor):
         # injected torque (set by TorquePublisher.on_torque)
         self.avg_torque: float = 0.0
 
+        # Pull-based coupling (sim-only): when settings.CHANNEL_RPC is set, each
+        # read pulls torque from the water channel instead of from the canned
+        # disturbance alone. Connected in start(); None means self-contained.
+        self._channel_client: ChannelStateClient | None = None
+
         # data rate
         self.freq: float = 10  # Hz
         self.zero_time: float = time.perf_counter()
@@ -51,16 +61,31 @@ class TorqueSensorSim(TorqueSensor):
         return []
 
     def start(self) -> None:
-        """Starts the sensor measurements."""
+        """Start measurements; connect to the channel if a run couples one.
+
+        Raises:
+            RuntimeError: If ``settings.CHANNEL_RPC`` is set but unreachable.
+        """
         self._summary_logger.info(
             "Starting simulated torque sensor measurements."
         )
+        if settings.CHANNEL_RPC is not None and self._channel_client is None:
+            self._channel_client = ChannelStateClient(
+                settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
+            )
+            self._summary_logger.info(
+                f"Torque sensor pulling '{_CHANNEL_TORQUE_KEY}' from water "
+                f"channel at {settings.CHANNEL_RPC}."
+            )
 
     def stop(self) -> None:
         """Stops the sensor measurements."""
         self._summary_logger.info(
             "Stopping simulated torque sensor measurements."
         )
+        if self._channel_client is not None:
+            self._channel_client.close()
+            self._channel_client = None
 
     def set_zero(self) -> None:
         """Sets the current measurement as the zero point."""
@@ -102,6 +127,12 @@ class TorqueSensorSim(TorqueSensor):
             # Blocking call to simulate data rate
             time.sleep(1 / self.freq - (t - self.last_time))
         self.last_time = time.perf_counter()
+        # Pull the live torque from the water channel when coupled; a None
+        # reading (channel not ready) leaves the last value in place.
+        if self._channel_client is not None:
+            value = self._channel_client.get_state().get(_CHANNEL_TORQUE_KEY)
+            if value is not None:
+                self.avg_torque = float(value)
         out = float(
             self.avg_torque
             + self.sin_amplitude
