@@ -94,7 +94,6 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
-from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.utils import POLLING_TIME_S
 from flowgames.vision.utils import (
     ensure_shape,
@@ -102,31 +101,6 @@ from flowgames.vision.utils import (
     log_array_stats,
     resolve_stream_controls,
 )
-
-
-def _resolve_laser_port(config: dict[str, Any]) -> None:
-    """On hardware, resolve the laser's serial port when detection is requested.
-
-    A hard-coded port renumbers across replugs, so it silently points at the
-    wrong device (the camera then never triggers and no images are produced).
-    Sim has no laser, so detection is skipped. Mirrors the diagnostic
-    dashboard's ``detect_port``.
-
-    Raises:
-        RuntimeError: If detection is requested but no laser is found.
-    """
-    if not (RUN_ON_HARDWARE and config.get("detect_laser_port")):
-        return
-
-    # hardware-only device lib; not importable in sim
-    from flowgames.vision.hw.laser import Laser  # noqa: PLC0415
-
-    detected = Laser.detect_port()
-    if not detected:
-        raise RuntimeError(
-            "detect_laser_port is set but no laser was detected."
-        )
-    config["laser_port"] = detected[0]
 
 
 def launch_camera(
@@ -166,8 +140,6 @@ def launch_camera(
     import jax.numpy as jnp  # noqa: PLC0415
 
     from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
-
-    _resolve_laser_port(config)
 
     name = config["name"]
     info_topic = config["info_topic"]

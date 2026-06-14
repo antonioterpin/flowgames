@@ -1,7 +1,7 @@
 """Unit tests for the ImagePublisher node.
 
 These tests validate the ImagePublisher logic in isolation by mocking all
-external dependencies (camera, laser, estimators, TinyROS, filesystem, JAX).
+external dependencies (camera, estimators, TinyROS, filesystem, JAX).
 The goal is to ensure correct wiring, guards, and data handling without
 touching hardware, ROS, or ML models.
 """
@@ -21,13 +21,14 @@ from flowgames.vision.publisher import ImagePublisher
 class DummyCamera:
     """Minimal dummy camera implementation for ImagePublisher tests."""
 
-    # The publisher only creates a laser for a hardware camera; model one so
-    # the laser-init path is exercised (the tests also mock the Laser).
     hw: bool = True
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         """Initialize the dummy camera."""
         self.callbacks_registered = False
+
+    def start(self) -> None:
+        """Begin acquisition (no-op)."""
 
     def register_callbacks(self, _: object) -> None:
         """Register callbacks (no-op, but tracked)."""
@@ -40,22 +41,6 @@ class DummyCamera:
     def close(self) -> None:
         """Close the dummy camera (no-op)."""
         pass
-
-
-class DummyLaser:
-    """Minimal dummy laser implementation for ImagePublisher tests."""
-
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        """Initialize the dummy laser."""
-        self.closed = False
-
-    def send_command(self, *_: object, **__: object) -> None:
-        """Send a command to the laser (no-op)."""
-        pass
-
-    def close(self) -> None:
-        """Close the dummy laser."""
-        self.closed = True
 
 
 def dummy_make_estimator(
@@ -109,11 +94,6 @@ def patch_image_publisher_deps(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     monkeypatch.setattr(
-        "flowgames.vision.publisher.Laser",
-        DummyLaser,
-    )
-
-    monkeypatch.setattr(
         "flowgames.vision.publisher.make_estimator",
         dummy_make_estimator,
     )
@@ -141,11 +121,6 @@ def patch_image_publisher_for_real_estimators(monkeypatch) -> None:
     monkeypatch.setattr(
         "flowgames.vision.publisher.get_camera",
         DummyCamera,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.publisher.Laser",
-        DummyLaser,
     )
 
     monkeypatch.setattr(
@@ -217,12 +192,6 @@ def minimal_config() -> dict[str, object]:
         "image_height": 256,
         "flow_width": 32,
         "flow_height": 32,
-        "laser_port": "COM1",
-        "laser_name": "laser",
-        "laser_baud_rate": 9600,
-        "laser_freq": 1,
-        "laser_ener_percent": 50,
-        "laser_interf": 0,
         "camera_config": {},
         "ff_estimator_config": "dummy",
         "seeding_estimator_config": "dummy",
@@ -233,7 +202,7 @@ def test_image_publisher_init(
     patch_image_publisher_deps: None,
     minimal_config: dict[str, object],
 ) -> None:
-    """ImagePublisher initializes camera and laser correctly."""
+    """ImagePublisher initializes its camera correctly."""
     pub = ImagePublisher(
         name="img_pub",
         network_config=None,  # type: ignore
@@ -242,7 +211,6 @@ def test_image_publisher_init(
     )
 
     assert pub.camera is not None, "Camera should be initialized."
-    assert pub.laser is not None, "Laser should be initialized."
 
 
 def test_get_images_returns_pair(

@@ -19,8 +19,7 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import (
     get_loggers,
 )
-from flowgames.vision.camera import CameraConfig, get_camera
-from flowgames.vision.hw.laser import Laser, LaserStatus
+from flowgames.vision.camera import get_camera, get_camera_config_from_dict
 from flowgames.vision.utils import ensure_shape
 
 summary_logger: gg.GogglesLogger | None = None
@@ -51,7 +50,7 @@ class ImagePublisher(ComponentNode):
         Args:
             name: The name of the node.
             network_config: The network configuration.
-            config: Configuration dictionary for the camera and laser.
+            config: Configuration dictionary for the camera.
             pub_images: Whether to publish images.
             pub_flow: Whether to publish flow information.
             pub_seeding_density: Whether to publish seeding density information.
@@ -92,9 +91,6 @@ class ImagePublisher(ComponentNode):
         # the publish loop can tell a new frame from a buffered (stale) one.
         self._frame_seq = 0
 
-        # Laser status
-        self.laser_status = LaserStatus.ENABLE
-
         # Initialize the TinyNode
         if self.pub_images:
             self.image_width = int(self.config["image_width"])
@@ -104,24 +100,9 @@ class ImagePublisher(ComponentNode):
             self.flow_height = int(self.config["flow_height"])
 
         # Start receiving images
-        camera_config = CameraConfig.from_config(
-            config=self.config["camera_config"]
-        )
+        camera_config = get_camera_config_from_dict(self.config["camera_config"])
         self.camera = get_camera(camera_config=camera_config)
         self.camera.register_callbacks(self)
-
-        # The laser is hardware only: a simulated camera generates its own
-        # images, so there is nothing to illuminate. Gating on the camera's
-        # hw flag lets the vision node run unchanged in sim.
-        self.laser = (
-            Laser(
-                self.config["laser_port"],
-                self.config["laser_name"],
-                self.config["laser_baud_rate"],
-            )
-            if self.camera.hw
-            else None
-        )
 
         # Create an example image for estimator initialization
         H, W = camera_config.image_height, camera_config.image_width
@@ -181,7 +162,7 @@ class ImagePublisher(ComponentNode):
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in _camera_read_loop"
-        self.start_laser()
+        self.camera.start()
         counter = 0
         last_pair_t = 0.0
         while self._camera_running and not self.stopping:
@@ -681,22 +662,6 @@ class ImagePublisher(ComponentNode):
 
         self.publish(topic=topic, message=seeding_density)
 
-    def start_laser(self) -> None:
-        """Starts the laser (no-op in sim, where there is no laser)."""
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in start_laser"
-        if self.laser is None:
-            return
-        summary_logger.info("Starting the laser...")
-        # Send the command to the laser
-        self.laser.send_command(
-            self.config["laser_freq"],
-            self.config["laser_ener_percent"],
-            self.config["laser_interf"],
-            LaserStatus.ENABLE,
-        )
-
     def stop(self) -> None:
         """Stops the image publisher node."""
         if self.stopping:
@@ -714,11 +679,7 @@ class ImagePublisher(ComponentNode):
                 )
 
         try:
-            # Stop the laser (hardware only)
-            if self.laser is not None:
-                self.laser.close()
-
-            # Stop the camera
+            # Stop the camera (which also stops its laser, if any)
             self.camera.close()
 
             summary_logger.info(
@@ -802,7 +763,7 @@ class ImagePublisher(ComponentNode):
     def set_loggers(
         self,
     ) -> None:
-        """Set the loggers for the ImagePublisher and its internal camera and laser."""
+        """Set the loggers for the ImagePublisher and its internal camera."""
         global summary_logger, episodic_logger
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
@@ -819,5 +780,3 @@ class ImagePublisher(ComponentNode):
         # Also set loggers on internal components if they exist
         if hasattr(self, "camera"):
             self.camera.set_loggers()
-        if getattr(self, "laser", None) is not None:
-            self.laser.set_loggers()

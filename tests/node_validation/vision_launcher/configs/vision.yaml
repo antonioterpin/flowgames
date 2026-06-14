@@ -37,13 +37,6 @@ flow_input_height: 512
 image_width: 128
 image_height: 128
 
-laser_port: /dev/ttyUSB0
-laser_name: LDPS_ETH1
-laser_baud_rate: 9600
-laser_freq: 60
-laser_ener_percent: 100
-laser_interf: 2500
-
 camera_config:
   camera_model: optolution
   seed: 42
@@ -65,3 +58,10 @@ camera_config:
       - 1.0
   pixel_format: Mono8
   triggered_mode: true
+  # Laser illumination (optolution PIV system).
+  laser_port: /dev/ttyUSB0
+  laser_name: LDPS_ETH1
+  laser_baud_rate: 9600
+  laser_freq: 60
+  laser_ener_percent: 100
+  laser_interf: 2500

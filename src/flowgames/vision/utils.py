@@ -14,12 +14,6 @@ REQUIRED_CONFIG_KEYS: list[str] = [
     "command_topic",
     "info_topic",
     "sampling_hz",
-    "laser_port",
-    "laser_name",
-    "laser_baud_rate",
-    "laser_freq",
-    "laser_ener_percent",
-    "laser_interf",
     "camera_config",
 ]
 

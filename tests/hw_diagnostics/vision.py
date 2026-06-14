@@ -38,7 +38,7 @@ import goggles as gg
 import numpy as np
 
 from flowgames.utils import EPS, figure_to_numpy
-from flowgames.vision.camera import CameraConfig
+from flowgames.vision.camera import get_camera_config_from_dict
 from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
@@ -76,12 +76,14 @@ def _require_matplotlib() -> None:
 
 
 def detect_laser_port(config: dict[str, Any]) -> None:
-    """Override ``config['laser_port']`` with the auto-detected laser port."""
+    """Auto-detect the laser port and pin it in the camera config."""
     ports = Laser.detect_port()
     if not ports:
         logger.error("No responding laser detected on any USB port.")
         raise SystemExit(1)
-    config["laser_port"] = ports[0]
+    cam = config["camera_config"]
+    cam["laser_port"] = ports[0]
+    cam["detect_laser_port"] = False  # already resolved
     logger.info(f"Detected laser on port: {ports[0]}")
 
 
@@ -139,16 +141,17 @@ def _save_gray(path: str, image: np.ndarray) -> None:
 
 
 def run_stop(config: dict[str, Any]) -> None:
-    """Send a single DISABLE command to the laser and exit."""
+    """Send a single DISABLE command to the laser and exit (no camera)."""
+    cam = config["camera_config"]
     laser = Laser(
-        config["laser_port"],
-        config["laser_name"],
-        config["laser_baud_rate"],
+        cam["laser_port"],
+        cam["laser_name"],
+        cam["laser_baud_rate"],
     )
     laser.send_command(
-        freq=config["laser_freq"],
-        ener_percent=config["laser_ener_percent"],
-        interf=config["laser_interf"],
+        freq=cam["laser_freq"],
+        ener_percent=cam["laser_ener_percent"],
+        interf=cam["laser_interf"],
         status=LaserStatus.DISABLE,
     )
     laser.close()
@@ -157,20 +160,12 @@ def run_stop(config: dict[str, Any]) -> None:
 
 def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Grab image pairs with the laser on; optionally store frames to disk."""
-    laser = Laser(
-        config["laser_port"],
-        config["laser_name"],
-        config["laser_baud_rate"],
-    )
-    laser.send_command(
-        freq=config["laser_freq"],
-        ener_percent=config["laser_ener_percent"],
-        interf=config["laser_interf"],
-        status=LaserStatus.ENABLE,
-    )
+    # The camera owns its laser: creating it and calling start() resolves the
+    # port, opens it, and enables illumination.
     camera = OptolutionCamera(
-        config=CameraConfig.from_config(config["camera_config"])
+        config=get_camera_config_from_dict(config["camera_config"])
     )
+    camera.start()
 
     if args.store_viz > 0:
         os.makedirs(GRAB_STORE_DIR, exist_ok=True)
@@ -201,7 +196,6 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
                 n_viz += 1
 
     logger.info("Shutting down PIV system.")
-    laser.close()
     camera.close()
 
 

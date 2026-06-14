@@ -81,6 +81,41 @@ class CameraConfig(gg.PrettyConfig):
             raise ValueError("Invalid rotation angle.")
 
 
+@dataclass(frozen=True)
+class TriggeredCameraConfig(CameraConfig):
+    """Config for a laser-triggered camera (e.g. Optolution).
+
+    Adds the laser the camera owns and drives. Only cameras that need
+    illumination use this; the base CameraConfig stays laser-free.
+    """
+
+    detect_laser_port: bool = False
+    laser_port: str = "/dev/ttyUSB0"
+    laser_name: str = "laser"
+    laser_baud_rate: int = 9600
+    laser_freq: int = 1
+    laser_ener_percent: int = 50
+    laser_interf: int = 0
+
+
+# Per-model camera config class (defaults to the base CameraConfig).
+_CAMERA_CONFIG_CLASSES: dict[str, type[CameraConfig]] = {
+    "optolution": TriggeredCameraConfig,
+}
+
+
+def get_camera_config_from_dict(config_dict: dict) -> CameraConfig:
+    """Parse a camera config dict as the model's specific config class.
+
+    The base config is read first for ``camera_model``, then the dict is
+    re-parsed as that model's config class (e.g. a TriggeredCameraConfig for
+    the laser-triggered Optolution); other models keep the base CameraConfig.
+    """
+    base = CameraConfig.from_config(config_dict)
+    config_cls = _CAMERA_CONFIG_CLASSES.get(base.camera_model, CameraConfig)
+    return config_cls.from_config(config_dict)
+
+
 class Camera(Component):
     """Base class for camera objects."""
 
@@ -97,6 +132,9 @@ class Camera(Component):
             summary_logger is not None
         ), "summary_logger is None in Camera __init__"
         summary_logger.info(f"Initializing camera with config: {config}")
+
+    def start(self) -> None:
+        """Set up before the read loop starts. Default is a no-op."""
 
     @abstractmethod
     def grab_image(self) -> np.ndarray | None:

@@ -1,14 +1,6 @@
 # Estimator input shapes (before GPU upload)
 warmup_iters: 5
 
-# Laser configuration
-laser_port: /dev/ttyUSB3
-laser_name: LDPS_ETH1
-laser_baud_rate: 9600
-laser_freq: 60
-laser_ener_percent: 100
-laser_interf: 2500
-
 # Camera configuration
 camera_config:
   camera_model: optolution
@@ -19,6 +11,13 @@ camera_config:
   image_width: 1156
   offset_x: 172
   offset_y: 168
+  # Laser configuration
+  laser_port: /dev/ttyUSB3
+  laser_name: LDPS_ETH1
+  laser_baud_rate: 9600
+  laser_freq: 60
+  laser_ener_percent: 100
+  laser_interf: 2500
   homography:
   - - 1.0361021636946817
     - 0.017423242663027156

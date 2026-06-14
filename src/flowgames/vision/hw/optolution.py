@@ -8,7 +8,8 @@ import goggles as gg
 import numpy as np
 from pypylon import genicam, pylon
 
-from flowgames.vision.camera import Camera, CameraConfig
+from flowgames.vision.camera import Camera, TriggeredCameraConfig
+from flowgames.vision.hw.laser import Laser, LaserStatus
 from flowgames.vision.utils import rectify_image
 
 summary_logger: gg.GogglesLogger | None = None
@@ -45,12 +46,12 @@ class OptolutionCamera(Camera):
 
     def __init__(
         self,
-        config: CameraConfig,
+        config: TriggeredCameraConfig,
     ) -> None:
         """Initializes the camera object.
 
         Args:
-            config: The camera configuration.
+            config: The camera configuration (with laser settings).
         """
         super().__init__(config)
         assert (
@@ -156,6 +157,44 @@ class OptolutionCamera(Camera):
         # Start grabbing images
         self.camera.StartGrabbing()
 
+        self.laser = self._build_laser(config)
+        self._laser_freq = config.laser_freq
+        self._laser_ener_percent = config.laser_ener_percent
+        self._laser_interf = config.laser_interf
+
+    @staticmethod
+    def _build_laser(config: TriggeredCameraConfig) -> Laser | None:
+        """Create the camera's laser, or None when not in triggered mode.
+
+        The laser triggers/illuminates frames, so free-run acquisition needs
+        none. The serial port renumbers across replugs, so resolve it when
+        detect_laser_port is set.
+        """
+        if not config.triggered_mode:
+            return None
+        laser_port = config.laser_port
+        if config.detect_laser_port:
+            detected = Laser.detect_port()
+            if not detected:
+                raise RuntimeError(
+                    "detect_laser_port is set but no laser was detected."
+                )
+            laser_port = detected[0]
+        return Laser(laser_port, config.laser_name, config.laser_baud_rate)
+
+    def start(self) -> None:
+        """Enable the laser illumination (no-op when there is no laser)."""
+        if self.laser is None:
+            return
+        assert summary_logger is not None, "summary_logger is None in start"
+        summary_logger.info("Starting the laser...")
+        self.laser.send_command(
+            self._laser_freq,
+            self._laser_ener_percent,
+            self._laser_interf,
+            LaserStatus.ENABLE,
+        )
+
     @classmethod
     def exposure_time(cls, frame_rate: int, pixel_format: str) -> int:
         """Returns the exposure time of the camera in µs.
@@ -237,15 +276,17 @@ class OptolutionCamera(Camera):
             return None
 
     def close(self) -> None:
-        """Closes the camera."""
+        """Closes the camera and its laser."""
         assert (
             summary_logger is not None
         ), "summary_logger is None in OptolutionCamera close"
+        if self.laser is not None:
+            self.laser.close()
         self.camera.Close()
         summary_logger.info("Camera closed.")
 
     def _set_loggers(self) -> None:
-        """Set up the summary and episodic loggers for the camera."""
+        """Set up the summary and episodic loggers for the camera and laser."""
         global summary_logger, episodic_logger
         summary_logger, episodic_logger = self.get_loggers()
         assert (
@@ -254,3 +295,6 @@ class OptolutionCamera(Camera):
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in OptolutionCamera _set_loggers"
+        # _set_loggers runs during super().__init__, before the laser exists.
+        if getattr(self, "laser", None) is not None:
+            self.laser.set_loggers()
