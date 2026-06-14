@@ -19,6 +19,36 @@ from flowgames.vision.camera import Camera, CameraConfig
 summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
+_EPS = 1e-8
+
+
+def _make_initial_flow(kind: str, shift: float, h: int, w: int) -> np.ndarray:
+    """Build a static flow field (H, W, 2) for a self-contained sim camera.
+
+    Args:
+        kind: ``"vortex"`` (Gaussian-enveloped swirl) or ``"uniform"`` (shift
+            in x).
+        shift: Peak displacement magnitude in pixels.
+        h: Flow field height.
+        w: Flow field width.
+
+    Returns:
+        Flow field (H, W, 2), dtype float32.
+    """
+    flow = np.zeros((h, w, 2), dtype=np.float32)
+    if kind == "uniform":
+        flow[..., 0] = shift
+        return flow
+    if kind == "vortex":
+        y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+        cy, cx = h / 2.0, w / 2.0
+        r = np.sqrt((x - cx) ** 2 + (y - cy) ** 2) + _EPS
+        envelope = shift * np.exp(-(r**2) / (2 * (min(h, w) / 6.0) ** 2))
+        flow[..., 0] = -(y - cy) / r * envelope
+        flow[..., 1] = (x - cx) / r * envelope
+        return flow
+    raise ValueError(f"Unknown initial_flow kind: {kind}")
+
 
 class CameraSim(Camera):
     """Camera that produces images from a provided flow field.
@@ -63,6 +93,20 @@ class CameraSim(Camera):
         self._pending_second: np.ndarray | None = None
         self._closed = False
 
+        # Self-pacing: emit image pairs at ``frame_rate`` Hz (with optional
+        # uniform jitter), like a real camera. This paces the launcher loop by
+        # the grab -- so the sim yields the CPU instead of free-running -- and
+        # makes the pipeline sensor-paced. 0 disables pacing (free-running).
+        self._frame_rate = float(self._cfg.get("frame_rate", 0.0))
+        self._frame_jitter_s = float(self._cfg.get("frame_jitter_s", 0.0))
+        self._last_pair_time: float = 0.0
+
+        # Pre-generated pair pool: grab_image cycles through it instead of
+        # running the GPU generator per frame (flow estimation stays live).
+        self._n_pregen = int(self._cfg.get("pregenerate_pairs", 0))
+        self._pregen_pairs: list[tuple[np.ndarray, np.ndarray]] | None = None
+        self._pregen_idx = 0
+
         self._gen_img = jax.jit(
             lambda key, ff: generate_images_from_flow(
                 key=key,
@@ -77,7 +121,47 @@ class CameraSim(Camera):
                 histogram=_histogram,
             )
         )
+
+        # Optional self-contained flow: lets the sim camera run standalone
+        # (no external flow source) for plumbing tests -- a static known flow
+        # so grab_image() never blocks. Real hardware ignores this.
+        initial_flow = self._cfg.get("initial_flow")
+        if initial_flow is not None:
+            self.set_flow_field(
+                _make_initial_flow(
+                    str(initial_flow.get("kind", "vortex")),
+                    float(initial_flow.get("shift", 4.0)),
+                    self._image_h,
+                    self._image_w,
+                )
+            )
+
+        if self._n_pregen > 0:
+            self._build_pregen_pool()
+
         summary_logger.info("Initialized simulated camera.")
+
+    def _build_pregen_pool(self) -> None:
+        """Generate the pair pool once so grab_image never touches the GPU."""
+        with self._lock:
+            ff = self._flow_field
+        if ff is None:
+            raise ValueError(
+                "pregenerate_pairs requires a flow field at init "
+                "(set initial_flow)."
+            )
+        pairs = []
+        for _ in range(self._n_pregen):
+            self._key, subkey = jax.random.split(self._key)
+            imgs1, imgs2, _ = self._gen_img(subkey, ff)
+            pairs.append((np.asarray(imgs1[0]), np.asarray(imgs2[0])))
+        with self._lock:
+            self._pregen_pairs = pairs
+            self._pregen_idx = 0
+        assert summary_logger is not None
+        summary_logger.info(
+            f"Pre-generated {len(pairs)} image pairs; serving from memory."
+        )
 
     def set_flow_field(self, flow_field: np.ndarray) -> None:
         """Sets the flow field for the camera.
@@ -99,6 +183,14 @@ class CameraSim(Camera):
             if self._closed:
                 raise RuntimeError("CameraSim is closed.")
             self._flow_field = jax.device_put(flow_field)
+            if self._pregen_pairs is not None:
+                # Pool no longer matches the flow; fall back to live frames.
+                self._pregen_pairs = None
+                if summary_logger is not None:
+                    summary_logger.warning(
+                        "Flow field updated: dropping the pre-generated pair "
+                        "pool, switching to live generation."
+                    )
 
     def grab_image(self) -> np.ndarray:
         """Generates and returns the next image from the simulated camera.
@@ -124,6 +216,39 @@ class CameraSim(Camera):
                     ff = self._flow_field
                     break
             time.sleep(0.001)
+
+        # Self-pace pair generation to the configured rate (minimum interval +
+        # optional jitter), so the camera does not free-run on the CPU. A stall
+        # just resets the interval (no catch-up burst, like TorqueSensorSim).
+        if self._frame_rate > 0.0:
+            period = 1.0 / self._frame_rate
+            if self._frame_jitter_s > 0.0:
+                period += float(
+                    np.random.uniform(
+                        -self._frame_jitter_s, self._frame_jitter_s
+                    )
+                )
+            wait = period - (time.perf_counter() - self._last_pair_time)
+            if wait > 0.0:
+                t0 = time.perf_counter()
+                time.sleep(wait)
+                overshoot = time.perf_counter() - t0 - wait
+                if overshoot > 0.05 and episodic_logger is not None:
+                    episodic_logger.warning(
+                        f"grab pacing sleep overshot: requested {wait*1000:.1f}ms, "
+                        f"overshot by {overshoot*1000:.0f}ms"
+                    )
+            self._last_pair_time = time.perf_counter()
+
+        # Serve from the pre-generated pool when available (no GPU work).
+        with self._lock:
+            if self._pregen_pairs is not None:
+                img1, img2 = self._pregen_pairs[self._pregen_idx]
+                self._pregen_idx = (self._pregen_idx + 1) % len(
+                    self._pregen_pairs
+                )
+                self._pending_second = img2
+                return img1
 
         # Advance PRNG
         self._key, subkey = jax.random.split(self._key)

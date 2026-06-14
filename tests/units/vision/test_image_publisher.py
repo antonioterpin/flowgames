@@ -21,6 +21,10 @@ from flowgames.vision.publisher import ImagePublisher
 class DummyCamera:
     """Minimal dummy camera implementation for ImagePublisher tests."""
 
+    # The publisher only creates a laser for a hardware camera; model one so
+    # the laser-init path is exercised (the tests also mock the Laser).
+    hw: bool = True
+
     def __init__(self, *args: object, **kwargs: object) -> None:
         """Initialize the dummy camera."""
         self.callbacks_registered = False

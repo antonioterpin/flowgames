@@ -1,6 +1,7 @@
 """Module to publish images from the camera."""
 
 import threading
+import time
 from typing import Any
 
 import goggles as gg
@@ -87,6 +88,9 @@ class ImagePublisher(ComponentNode):
         self._camera_worker: threading.Thread | None = None
         self._camera_lock = threading.Lock()
         self._latest_image_pair: tuple[np.ndarray, np.ndarray] | None = None
+        # Monotonic counter bumped each time the worker stores a fresh pair, so
+        # the publish loop can tell a new frame from a buffered (stale) one.
+        self._frame_seq = 0
 
         # Laser status
         self.laser_status = LaserStatus.ENABLE
@@ -99,19 +103,25 @@ class ImagePublisher(ComponentNode):
             self.flow_width = int(self.config["flow_width"])
             self.flow_height = int(self.config["flow_height"])
 
-        # Create a new instance of the laser class
-        self.laser = Laser(
-            self.config["laser_port"],
-            self.config["laser_name"],
-            self.config["laser_baud_rate"],
-        )
-
         # Start receiving images
         camera_config = CameraConfig.from_config(
             config=self.config["camera_config"]
         )
         self.camera = get_camera(camera_config=camera_config)
         self.camera.register_callbacks(self)
+
+        # The laser is hardware only: a simulated camera generates its own
+        # images, so there is nothing to illuminate. Gating on the camera's
+        # hw flag lets the vision node run unchanged in sim.
+        self.laser = (
+            Laser(
+                self.config["laser_port"],
+                self.config["laser_name"],
+                self.config["laser_baud_rate"],
+            )
+            if self.camera.hw
+            else None
+        )
 
         # Create an example image for estimator initialization
         H, W = camera_config.image_height, camera_config.image_width
@@ -173,11 +183,22 @@ class ImagePublisher(ComponentNode):
         ), "episodic_logger is None in _camera_read_loop"
         self.start_laser()
         counter = 0
+        last_pair_t = 0.0
         while self._camera_running and not self.stopping:
             counter += 1
             try:
+                t_g1 = time.perf_counter()
                 image1 = self.camera.grab_image()
+                t_g2 = time.perf_counter()
                 image2 = self.camera.grab_image()
+                t_done = time.perf_counter()
+                if last_pair_t > 0.0 and t_done - last_pair_t > 0.15:
+                    episodic_logger.warning(
+                        f"camera pair dt {1000 * (t_done - last_pair_t):.0f}ms"
+                        f" (grab1 {1000 * (t_g2 - t_g1):.0f}ms,"
+                        f" grab2 {1000 * (t_done - t_g2):.0f}ms)"
+                    )
+                last_pair_t = t_done
             except Exception as e:
                 if self._camera_running and not self.stopping:
                     episodic_logger.warning(
@@ -195,6 +216,7 @@ class ImagePublisher(ComponentNode):
 
             with self._camera_lock:
                 self._latest_image_pair = (image1, image2)
+                self._frame_seq += 1
 
     def _apply_preprocess(
         self, img: jnp.ndarray, model: Estimator
@@ -416,6 +438,15 @@ class ImagePublisher(ComponentNode):
             image1, image2 = self._latest_image_pair
             return image1, image2
 
+    def latest_seq(self) -> int:
+        """Sequence number of the latest grabbed pair (bumped per fresh frame).
+
+        Lets a consumer publish once per fresh frame (sensor-paced) instead of
+        re-publishing the same buffered pair on a free-running timer.
+        """
+        with self._camera_lock:
+            return self._frame_seq
+
     @staticmethod
     def _compute_flow(
         image1: jnp.ndarray,
@@ -474,14 +505,19 @@ class ImagePublisher(ComponentNode):
         )
         self.ff_estimator_state = next_state
 
-        if not flow.shape == (self.flow_height, self.flow_width, 2):
+        # _compute_flow already returns an unbatched (H, W, 2) field. Only the
+        # resize path re-adds a batch dim, so it must strip it again; the
+        # no-resize path must NOT (doing so collapsed (H, W, 2) -> (W, 2) when
+        # the estimator already output the target size).
+        if flow.shape != (self.flow_height, self.flow_width, 2):
             flow, _, _ = resize_flow(
                 flow[jnp.newaxis, ...],
                 target_height=self.flow_height,
                 target_width=self.flow_width,
             )
+            flow = flow[0]
 
-        return flow[0]
+        return flow
 
     @staticmethod
     def _compute_seeding_density(
@@ -535,7 +571,13 @@ class ImagePublisher(ComponentNode):
         self.seeding_estimator_state = next_state
         return seeding_density
 
-    def publish_images(self, *, topic: str, image_pair: np.ndarray) -> None:
+    def publish_images(
+        self,
+        *,
+        topic: str,
+        image_pair: np.ndarray,
+        target_shape: tuple[int, int] | None = None,
+    ) -> None:
         """Rescale/pack and publish an image pair.
 
         Expects image_pair shape (H,W,2).
@@ -543,6 +585,8 @@ class ImagePublisher(ComponentNode):
         Args:
             topic: The topic to publish to.
             image_pair: The image pair to publish.
+            target_shape: Optional (H, W) to resize the published pair to (for
+                a smaller display image); defaults to the camera resolution.
         """
         assert (
             episodic_logger is not None
@@ -558,11 +602,15 @@ class ImagePublisher(ComponentNode):
                 f"image_pair must have shape (H, W, 2); got {image_pair.shape}."
             )
 
-        # Scale the image pair using image height/width if needed
+        # Scale the image pair to the display target (or camera resolution).
+        target_h, target_w = target_shape or (
+            self.image_height,
+            self.image_width,
+        )
         image_pair = ensure_shape(
             image_pair,
-            target_height=self.image_height,
-            target_width=self.image_width,
+            target_height=target_h,
+            target_width=target_w,
         )
         self.publish(topic=topic, message=image_pair)
 
@@ -634,10 +682,12 @@ class ImagePublisher(ComponentNode):
         self.publish(topic=topic, message=seeding_density)
 
     def start_laser(self) -> None:
-        """Starts the laser."""
+        """Starts the laser (no-op in sim, where there is no laser)."""
         assert (
             summary_logger is not None
         ), "summary_logger is None in start_laser"
+        if self.laser is None:
+            return
         summary_logger.info("Starting the laser...")
         # Send the command to the laser
         self.laser.send_command(
@@ -664,8 +714,9 @@ class ImagePublisher(ComponentNode):
                 )
 
         try:
-            # Stop the laser
-            self.laser.close()
+            # Stop the laser (hardware only)
+            if self.laser is not None:
+                self.laser.close()
 
             # Stop the camera
             self.camera.close()
@@ -768,5 +819,5 @@ class ImagePublisher(ComponentNode):
         # Also set loggers on internal components if they exist
         if hasattr(self, "camera"):
             self.camera.set_loggers()
-        if hasattr(self, "laser"):
+        if getattr(self, "laser", None) is not None:
             self.laser.set_loggers()

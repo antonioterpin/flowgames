@@ -77,6 +77,7 @@ config = {
 }
 """
 
+import gc
 import os
 import time
 from typing import Any
@@ -93,6 +94,7 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
+from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.utils import POLLING_TIME_S
 from flowgames.vision.utils import (
     ensure_shape,
@@ -100,6 +102,31 @@ from flowgames.vision.utils import (
     log_array_stats,
     resolve_stream_controls,
 )
+
+
+def _resolve_laser_port(config: dict[str, Any]) -> None:
+    """On hardware, resolve the laser's serial port when detection is requested.
+
+    A hard-coded port renumbers across replugs, so it silently points at the
+    wrong device (the camera then never triggers and no images are produced).
+    Sim has no laser, so detection is skipped. Mirrors the diagnostic
+    dashboard's ``detect_port``.
+
+    Raises:
+        RuntimeError: If detection is requested but no laser is found.
+    """
+    if not (RUN_ON_HARDWARE and config.get("detect_laser_port")):
+        return
+
+    # hardware-only device lib; not importable in sim
+    from flowgames.vision.hw.laser import Laser  # noqa: PLC0415
+
+    detected = Laser.detect_port()
+    if not detected:
+        raise RuntimeError(
+            "detect_laser_port is set but no laser was detected."
+        )
+    config["laser_port"] = detected[0]
 
 
 def launch_camera(
@@ -133,11 +160,14 @@ def launch_camera(
     else:
         os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu)
 
-    # Lazy import JAX and ImagePublisher to avoid early allocation
-    import jax
-    import jax.numpy as jnp
+    # Lazy import JAX and ImagePublisher: must run after CUDA_VISIBLE_DEVICES
+    # is set above, else JAX grabs the wrong/all GPUs at import.
+    import jax  # noqa: PLC0415
+    import jax.numpy as jnp  # noqa: PLC0415
 
-    from flowgames.vision.publisher import ImagePublisher
+    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
+
+    _resolve_laser_port(config)
 
     name = config["name"]
     info_topic = config["info_topic"]
@@ -161,7 +191,7 @@ def launch_camera(
     if run_start_time is None:
         summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
-            "Defaulting to current time.monotonic()."
+            "Defaulting to current time.perf_counter()."
         )
 
     # Create random key for publisher
@@ -234,13 +264,22 @@ def launch_camera(
     #   config["sampling_hz"] = {"image": 30.0, "flow": 15.0, "seeding_density": 1.0}
     sampling_hz: dict[str, float] = dict(config["sampling_hz"])
 
+    # Optional: downsize the PUBLISHED image pair (as (H, W)). The flow
+    # estimator keeps using the full-resolution frames; a smaller published
+    # message stays under the bus large-message throughput limit, so
+    # subscribers keep up at the full sampling rate. None = full resolution.
+    image_display_shape: tuple[int, int] | None = None
+    _disp = config.get("image_display_shape")
+    if _disp is not None:
+        image_display_shape = (int(_disp[0]), int(_disp[1]))
+
     # Keep only active streams in schedule (publish or log)
     for stream in ["image", "flow", "seeding_density"]:
         if not stream_active[stream]:
             sampling_hz.pop(stream, None)
 
     # Validate and build timers
-    now0 = time.monotonic()
+    now0 = time.perf_counter()
     periods: dict[str, float] = {}
     next_publish: dict[str, float] = {}
     publish_counters: dict[str, int] = {}
@@ -272,7 +311,7 @@ def launch_camera(
     # Get one valid image pair before sending "ready" signal.
     last_log_time = -float("inf")
     while True:
-        now = time.monotonic()
+        now = time.perf_counter()
         # Log one message every second
         if now - last_log_time >= 1:
             summary_logger.info(
@@ -292,23 +331,42 @@ def launch_camera(
         state="ready",
     )
     image_publisher.publish(info_topic, info_msg.to_dict())
+    # Poll interval while waiting for the next fresh pair: a fraction of the
+    # fastest stream period -- short enough to catch frames promptly, but long
+    # enough to yield the CPU/GIL to the grab worker.
+    gate_sleep_s = min(periods.values()) / 10.0
+    last_pub_seq = -1
+
+    # Freeze + disable GC; the per-frame churn is cycle-free, so no collect.
+    gc.collect()
+    gc.freeze()
+    gc.disable()
     try:
         with gg.GracefulShutdown() as g:
             while not image_publisher.stopping and not g.stop:
-
-                now = time.monotonic()
+                now = time.perf_counter()
                 due_topics = [
                     t for t, t_next in next_publish.items() if now >= t_next
                 ]
 
-                if len(due_topics) > 0:
-                    image1, image2 = image_publisher.get_images()
-                    if image1 is None or image2 is None:
-                        summary_logger.debug(
-                            "Failed to get images from camera."
-                        )
-                        time.sleep(POLLING_TIME_S)
-                        continue
+                # Sensor-paced: act only when a topic is due AND a FRESH pair
+                # has arrived from the self-paced grab worker. Re-publishing the
+                # same buffered pair when the wall-clock schedule catches up
+                # after a stall would burst well above the camera rate. Keep the
+                # sleep so the loop never busy-spins (which floods the ports).
+                seq = image_publisher.latest_seq()
+                if len(due_topics) == 0 or seq == last_pub_seq:
+                    time.sleep(gate_sleep_s)
+                    continue
+                last_pub_seq = seq
+
+                image1, image2 = image_publisher.get_images()
+                if image1 is None or image2 is None:
+                    summary_logger.debug(
+                        "Failed to get images from camera."
+                    )
+                    time.sleep(POLLING_TIME_S)
+                    continue
 
                 if "image" in due_topics:
                     assert (
@@ -321,12 +379,16 @@ def launch_camera(
 
                     if publish_enabled["image"]:
                         summary_logger.debug("Publishing images.")
-                        start_publish_images = time.monotonic()
+                        start_publish_images = time.perf_counter()
+                        # target_shape downsizes the published pair (flow uses
+                        # the full-resolution image1/image2 above); None
+                        # publishes at full resolution.
                         image_publisher.publish_images(
                             topic=image_topic,
                             image_pair=image_pair,
+                            target_shape=image_display_shape,
                         )
-                        time_after_publish = time.monotonic()
+                        time_after_publish = time.perf_counter()
                         log_value(
                             value=float(
                                 time_after_publish - start_publish_images
@@ -365,7 +427,13 @@ def launch_camera(
                         )
                         next_full_log["image"] += full_log_periods["image"]
 
-                    next_publish["image"] += periods["image"]
+                    # Clamp to now so a stall drops missed slots instead of
+                    # replaying a burst on the next fresh frames. No-op when
+                    # on schedule; only the bus-publish cadence is affected
+                    # (acquisition runs in the grab worker, decoupled).
+                    next_publish["image"] = max(
+                        next_publish["image"] + periods["image"], now
+                    )
 
                 if "flow" in due_topics or "seeding_density" in due_topics:
                     assert (
@@ -374,7 +442,7 @@ def launch_camera(
                     assert (
                         image2 is not None
                     ), "image2 is None when trying to compute flow or seeding density"
-                    start_moving_to_device = time.monotonic()
+                    start_moving_to_device = time.perf_counter()
 
                     same_input_shape = (
                         "flow" in due_topics
@@ -440,7 +508,9 @@ def launch_camera(
                                 seeding_image2.astype(jnp.float32)
                             )
                     log_value(
-                        value=float(time.monotonic() - start_moving_to_device),
+                        value=float(
+                            time.perf_counter() - start_moving_to_device
+                        ),
                         prefix=f"timing/{name}/images_to_GPU_time_s",
                         logger_type="episodic",
                     )
@@ -453,20 +523,20 @@ def launch_camera(
                     assert (
                         flow_image2_jax is not None
                     ), "flow_image2_jax is None when trying to compute flow"
-                    start_computing_flow = time.monotonic()
+                    start_computing_flow = time.perf_counter()
                     flow_jax = image_publisher.compute_flow(
                         flow_image1_jax, flow_image2_jax
                     )
                     log_value(
-                        value=float(time.monotonic() - start_computing_flow),
+                        value=float(time.perf_counter() - start_computing_flow),
                         prefix=f"timing/{name}/flow_compute_time_s",
                         logger_type="episodic",
                     )
-                    start_moving_flow_to_cpu = time.monotonic()
+                    start_moving_flow_to_cpu = time.perf_counter()
                     flow = np.asarray(jax.device_get(flow_jax))
                     log_value(
                         value=float(
-                            time.monotonic() - start_moving_flow_to_cpu
+                            time.perf_counter() - start_moving_flow_to_cpu
                         ),
                         prefix=f"timing/{name}/flow_to_CPU_time_s",
                         logger_type="episodic",
@@ -487,12 +557,12 @@ def launch_camera(
                         )
                         next_full_log["flow"] += full_log_periods["flow"]
                     if publish_enabled["flow"]:
-                        start_publish_flow = time.monotonic()
+                        start_publish_flow = time.perf_counter()
                         image_publisher.publish_flow(
                             topic=flow_topic,
                             flow=flow,
                         )
-                        time_after_publish = time.monotonic()
+                        time_after_publish = time.perf_counter()
                         log_value(
                             value=float(
                                 time_after_publish - start_publish_flow
@@ -507,7 +577,9 @@ def launch_camera(
                         )
                         publish_counters["flow"] += 1
                         last_publish["flow"] = time_after_publish
-                    next_publish["flow"] += periods["flow"]
+                    next_publish["flow"] = max(
+                        next_publish["flow"] + periods["flow"], now
+                    )
 
                 if "seeding_density" in due_topics:
                     summary_logger.debug(
@@ -519,7 +591,7 @@ def launch_camera(
                     assert (
                         seeding_image2_jax is not None
                     ), "seeding_image2_jax is None when trying to compute seeding density"
-                    start_computing_seeding_density = time.monotonic()
+                    start_computing_seeding_density = time.perf_counter()
                     seeding_density_jax = (
                         image_publisher.compute_seeding_density(
                             seeding_image1_jax, seeding_image2_jax
@@ -527,18 +599,19 @@ def launch_camera(
                     )
                     log_value(
                         value=float(
-                            time.monotonic() - start_computing_seeding_density
+                            time.perf_counter()
+                            - start_computing_seeding_density
                         ),
                         prefix=f"timing/{name}/seeding_density_compute_time_s",
                         logger_type="episodic",
                     )
-                    start_moving_seeding_density_to_cpu = time.monotonic()
+                    start_moving_seeding_density_to_cpu = time.perf_counter()
                     seeding_density = np.asarray(
                         jax.device_get(seeding_density_jax)
                     )
                     log_value(
                         value=float(
-                            time.monotonic()
+                            time.perf_counter()
                             - start_moving_seeding_density_to_cpu
                         ),
                         prefix=f"timing/{name}/seeding_density_to_CPU_time_s",
@@ -551,12 +624,12 @@ def launch_camera(
                             logger_type="episodic",
                         )
                     if publish_enabled["seeding_density"]:
-                        start_publish_seeding = time.monotonic()
+                        start_publish_seeding = time.perf_counter()
                         image_publisher.publish_seeding_density(
                             topic=seeding_density_topic,
                             seeding_density=seeding_density,
                         )
-                        time_after_publish = time.monotonic()
+                        time_after_publish = time.perf_counter()
                         log_value(
                             value=float(
                                 time_after_publish - start_publish_seeding
@@ -572,13 +645,11 @@ def launch_camera(
                         )
                         publish_counters["seeding_density"] += 1
                         last_publish["seeding_density"] = time_after_publish
-                    next_publish["seeding_density"] += periods[
-                        "seeding_density"
-                    ]
-
-                # Sleep a bit to avoid busy loop if nothing is due
-                if len(due_topics) == 0:
-                    time.sleep(POLLING_TIME_S)
+                    next_publish["seeding_density"] = max(
+                        next_publish["seeding_density"]
+                        + periods["seeding_density"],
+                        now,
+                    )
 
     except Exception as e:
         assert (
@@ -593,6 +664,11 @@ def launch_camera(
         for future in image_publisher.publish(info_topic, info_msg.to_dict()):
             future.result()
     finally:
+        # Restore default GC behavior for clean shutdown, and sweep once to
+        # reclaim anything that may have accumulated while GC was disabled.
+        gc.unfreeze()
+        gc.enable()
+        gc.collect()
         assert (
             summary_logger is not None
         ), "summary_logger is None in camera_launcher finally block"
