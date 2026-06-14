@@ -401,6 +401,7 @@ class FlowGamesEnvironment(TinyNode):
             }
 
         if "launch_sim_water_channel" not in launcher_fns:
+            # sim-only: keep the sim subsystem an optional import
             from flowgames.sim_water_channel.channel_launcher import (  # noqa: PLC0415
                 launch_sim_water_channel,
             )
