@@ -131,7 +131,9 @@ class ActuatorConfig(gg.PrettyConfig):
     """Configuration for the Actuator."""
 
     name: str = "flowgames.actuation"
-    info_topic: str = "system.info"  # topic to publish actuator state (e.g. "ready")
+    info_topic: str = (
+        "system.info"  # topic to publish actuator state (e.g. "ready")
+    )
     sim_publish_topic: str = (
         "actuator.command"  # topic for sim to publish applied commands
     )
@@ -149,7 +151,10 @@ class ActuatorConfig(gg.PrettyConfig):
             )
         if not isinstance(self.info_topic, str) or len(self.info_topic) == 0:
             raise ValueError("info_topic must be a non-empty string.")
-        if not isinstance(self.sim_publish_topic, str) or not self.sim_publish_topic:
+        if (
+            not isinstance(self.sim_publish_topic, str)
+            or not self.sim_publish_topic
+        ):
             raise ValueError("sim_publish_topic must be a non-empty string.")
         if self.actuation_mode not in ("speed", "current", "position"):
             raise ValueError(
@@ -164,7 +169,9 @@ class ActuatorConfig(gg.PrettyConfig):
             not isinstance(self.first_episode_number, int)
             or self.first_episode_number < 0
         ):
-            raise ValueError("first_episode_number must be a non-negative integer.")
+            raise ValueError(
+                "first_episode_number must be a non-negative integer."
+            )
 
 
 class Actuator(Component):
@@ -179,10 +186,18 @@ class Actuator(Component):
             config: The configuration for the actuator.
         """
         self.set_loggers()
-        assert summary_logger is not None, "summary_logger is None in Actuator __init__"
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in Actuator __init__"
         self.config = config
         self.mode = config.actuation_mode
         self._feedback = np.zeros(0)
+        # Sim-only self-pacing of the periodic feedback read (see
+        # ``wait_for_next_feedback``). Hardware ignores these -- it is paced
+        # by its bus I/O. Kept on the base so the launcher sets the period
+        # without branching on the backend.
+        self._feedback_period_s: float = 0.0
+        self._last_paced_feedback_ts: float = 0.0
 
         # Dump configuration
         summary_logger.info(
@@ -211,7 +226,9 @@ class Actuator(Component):
         """
 
     @abstractmethod
-    def _apply_command(self, command: ActuationCommand, wait: bool = False) -> dict:
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
         """Apply the actuation command to the actuators.
 
         Args:
@@ -240,7 +257,9 @@ class Actuator(Component):
             dict: Data to publish. Hardware components return an empty dict.
                 Simulation components return a dict with the command and topic.
         """
-        assert episodic_logger is not None, "episodic_logger is None in Actuator apply"
+        assert (
+            episodic_logger is not None
+        ), "episodic_logger is None in Actuator apply"
         episodic_logger.debug(f"Sending actuation command: {command}")
         if any(not math.isfinite(v) or abs(v) > 1.0 for v in command.values()):
             raise ValueError(
@@ -265,6 +284,28 @@ class Actuator(Component):
                 f"Failed to get actuation values: {e}, node '{self.config.name}'"
             )
         return self._feedback.copy()
+
+    def set_feedback_period(self, period_s: float) -> None:
+        """Set the period for self-paced feedback reads (seconds).
+
+        Only the simulation backend uses this (see
+        ``wait_for_next_feedback``); hardware is paced by its bus I/O. Stored
+        on the base so the launcher can set it without branching on the
+        backend. A non-positive value disables pacing.
+
+        Args:
+            period_s: Target interval between feedback samples, in seconds.
+        """
+        self._feedback_period_s = max(0.0, float(period_s))
+
+    def wait_for_next_feedback(self) -> None:
+        """Block until the next feedback sample is due (simulation pacing).
+
+        No-op on hardware, which is paced by its bus I/O. The simulation
+        backend overrides this to sleep until the next sample, so the publish
+        loop is sensor-paced and cannot replay a burst of feedback after a
+        stall.
+        """
 
     @classmethod
     @abstractmethod
@@ -320,6 +361,9 @@ _LAUNCHER_LEVEL_KEYS: frozenset[str] = frozenset(
         "run_start_time",
         "sim_publish_delay_min_s",
         "sim_publish_delay_max_s",
+        # Device auto-detection, consumed by the launcher (not the config).
+        "detect_port",
+        "detect_channel",
     }
 )
 
@@ -384,7 +428,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
             f"type {actuator_config.actuator_model} "
             f"with config {actuator_config}."
         )
-        assert summary_logger is not None, "summary_logger is None in get_actuator"
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in get_actuator"
 
         summary_logger.debug(
             f"Running on hardware: using {actuator_config.actuator_model}."
@@ -401,7 +447,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
             from flowgames.actuation.sim.ideal import ActuatorSim
 
             actuator = ActuatorSim(actuator_config)
-        assert summary_logger is not None, "summary_logger is None in get_actuator"
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in get_actuator"
 
         summary_logger.debug(
             f"Running in simulation: using simulation for {actuator_config.actuator_model}."

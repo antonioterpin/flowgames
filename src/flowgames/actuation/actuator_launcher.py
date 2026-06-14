@@ -17,7 +17,57 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
-from flowgames.utils import POLLING_TIME_S
+from flowgames.settings import RUN_ON_HARDWARE
+
+# Longest single sleep in the loop, bounding how often shutdown is re-checked.
+_MAX_SLEEP_S = 1e-3  # 1 ms
+
+
+def _resolve_actuator_port(config: dict[str, Any]) -> None:
+    """On hardware, resolve the actuator's device when detection is requested.
+
+    A hard-coded serial port renumbers across replugs, and a hard-coded Kvaser
+    CAN channel index is unreliable when a virtual channel precedes the
+    physical one. Both ``detect_port`` (serial: ``port``) and
+    ``detect_channel`` (CAN: ``channel``) match the real device with no side
+    effects. Sim ignores both (there is no real device).
+
+    Raises:
+        RuntimeError: If detection is requested but no controller is found.
+    """
+    wants_port = bool(config.get("detect_port"))
+    wants_channel = bool(config.get("detect_channel"))
+    if not (RUN_ON_HARDWARE and (wants_port or wants_channel)):
+        return
+
+    # hardware-only device drivers (serial/CAN); not importable in sim
+    from flowgames.actuation.hw import (  # noqa: PLC0415
+        ActuatorApisqueen,
+        ActuatorMaxon,
+        ActuatorMyActuator,
+    )
+
+    classes = {
+        "Apisqueen": ActuatorApisqueen,
+        "Maxon": ActuatorMaxon,
+        "MyActuator": ActuatorMyActuator,
+    }
+    cls = classes.get(config.get("actuator_model"))
+    if cls is None:
+        return
+    detected = cls.detect_port()
+    if not detected:
+        raise RuntimeError(
+            f"detection is set but no {config['actuator_model']} "
+            "controller was detected."
+        )
+    if wants_port:
+        # Serial actuators (Maxon, Apisqueen): a /dev/ttyUSB* device path.
+        config["port"] = detected[0]
+    if wants_channel:
+        # CAN actuators (MyActuator): detect_port() returns channel index
+        # strings, physical-first; pin the first physical channel.
+        config["channel"] = int(detected[0])
 
 
 def launch_actuator(
@@ -38,9 +88,12 @@ def launch_actuator(
         _: AgentsConfig (unused).
         network_config: TinyROS network config.
     """
+    _resolve_actuator_port(config)
     actuator_config = get_actuator_config_from_dict(config)
     name = actuator_config.name
-    mode = actuator_config.actuation_mode  # e.g. "speed", "current", or "position"
+    mode = (
+        actuator_config.actuation_mode
+    )  # e.g. "speed", "current", or "position"
     info_topic = actuator_config.info_topic
     run_start_time = config.get("run_start_time")
 
@@ -52,13 +105,17 @@ def launch_actuator(
     )
     set_loggers(_summary_logger, _episodic_logger)
     summary_logger, episodic_logger = get_loggers()
-    assert summary_logger is not None, "summary_logger is None in actuator_launcher"
-    assert episodic_logger is not None, "episodic_logger is None in actuator_launcher"
+    assert (
+        summary_logger is not None
+    ), "summary_logger is None in actuator_launcher"
+    assert (
+        episodic_logger is not None
+    ), "episodic_logger is None in actuator_launcher"
 
     if run_start_time is None:
         summary_logger.warning(
             f"Missing 'run_start_time' in config for node '{name}'. "
-            "Defaulting to current time.monotonic()."
+            "Defaulting to current time.perf_counter()."
         )
 
     summary_logger.info(f"Starting actuator launcher for node '{name}'.")
@@ -135,6 +192,12 @@ def launch_actuator(
             f"Actuator launcher started with publishing and logging disabled: hw={hw}, mode={mode}."
         )
 
+    # Sim-only: hand the feedback period to the backend so the periodic read
+    # self-paces (sensor-paced; a stall cannot replay a burst). Hardware
+    # ignores it -- it is paced by its bus I/O.
+    if not hw and period > 0.0:
+        controller.actuator.set_feedback_period(period)
+
     # send "ready" info message to environment
     info_msg = FlowGamesInfo(
         node_id=name,
@@ -142,12 +205,12 @@ def launch_actuator(
     )
     controller.publish(info_topic, info_msg.to_dict())
 
-    now = time.monotonic()
+    now = time.perf_counter()
     start_time: float = run_start_time if run_start_time is not None else now
     while start_time < now:
         start_time += period
     delay: float = 0.0
-    last_publish_time: float = time.monotonic()
+    last_publish_time: float = time.perf_counter()
 
     try:
         with gg.GracefulShutdown() as g:
@@ -155,17 +218,30 @@ def launch_actuator(
             while not controller.is_stopping and not g.stop:
 
                 if not should_publish and not should_log:
-                    time.sleep(POLLING_TIME_S)
+                    time.sleep(_MAX_SLEEP_S)
                     continue
 
-                time_elapsed = time.monotonic() - start_time
-                if time_elapsed < period * sample_counter + delay:
-                    time.sleep(POLLING_TIME_S)
+                time_elapsed = time.perf_counter() - start_time
+                time_to_next = period * sample_counter + delay - time_elapsed
+                if time_to_next > 0.0:
+                    # Step toward the deadline in bounded chunks.
+                    time.sleep(min(time_to_next, _MAX_SLEEP_S))
                     continue
 
-                start_feedback_time = time.monotonic()
-                feedback: np.ndarray = np.asarray(controller.actuator.get_feedback())
-                feedback_time = time.monotonic() - start_feedback_time
+                # Sim-only: block until the next feedback sample is due so the
+                # loop is sensor-paced; missed ticks after a stall are dropped
+                # (no catch-up burst). No-op on hardware (paced by bus I/O).
+                controller.actuator.wait_for_next_feedback()
+
+                # Mark the start of pure loop work (publish+log), after the
+                # pacing wait, so logging back-pressure can be told apart from
+                # a true loop freeze in dt_pub_feedback_s.
+                loop_work_start = time.perf_counter()
+                start_feedback_time = time.perf_counter()
+                feedback: np.ndarray = np.asarray(
+                    controller.actuator.get_feedback()
+                )
+                feedback_time = time.perf_counter() - start_feedback_time
                 if should_log:
                     log_value(
                         value=feedback_time,
@@ -185,13 +261,21 @@ def launch_actuator(
                 if should_publish:
                     controller.publish(topic, feedback)
 
+                    # One timestamp for both the interval and the reset, so the
+                    # measured period isn't shortened by the logging cost.
+                    now_pub = time.perf_counter()
                     if should_log:
                         log_value(
-                            value=time.monotonic() - last_publish_time,
-                            prefix=f"timing/{name}/time_since_last_publish_s",
+                            value=now_pub - loop_work_start,
+                            prefix=f"timing/{name}/loop_work_s",
                             logger_type="episodic",
                         )
-                    last_publish_time = time.monotonic()
+                        log_value(
+                            value=now_pub - last_publish_time,
+                            prefix=f"timing/{name}/dt_pub_feedback_s",
+                            logger_type="episodic",
+                        )
+                    last_publish_time = now_pub
 
                     # Track publications per mode
                     if current_mode not in publish_counter:
@@ -201,7 +285,11 @@ def launch_actuator(
                 sample_counter += 1
 
                 # Simulated delay
-                if should_publish and (not hw) and (sim_publish_delay_max_s > 0.0):
+                if (
+                    should_publish
+                    and (not hw)
+                    and (sim_publish_delay_max_s > 0.0)
+                ):
                     delay = np.random.uniform(
                         sim_publish_delay_min_s,
                         sim_publish_delay_max_s,

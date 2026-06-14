@@ -73,13 +73,27 @@ class ActuatorSimMyActuator(ActuatorSim):
         }
 
     def _get_feedback(self) -> np.ndarray:
-        """Get feedback from all motors in motor_ids order.
+        """Get feedback in RPM for all motors in motor_ids order.
+
+        The sim is an ideal tracker, so feedback is the applied normalized
+        command scaled by ``max_actuation_speed`` -- i.e. RPM, the same unit
+        the hardware backend reports. Keeping the unit consistent across sim
+        and hardware lets downstream consumers (and the viewer) behave
+        identically on both backends.
 
         Returns:
-            np.ndarray: Speed feedback for each motor, shape (n_motors,).
+            np.ndarray: Speed feedback in RPM per motor, shape (n_motors,).
         """
+        max_speed = self.config.max_actuation_speed
+        if isinstance(max_speed, (int, float)):
+            maxes = [float(max_speed)] * len(self.motor_ids)
+        else:
+            maxes = [float(m) for m in max_speed]
         return np.array(
-            [self._speed_by_id.get(mid, 0.0) for mid in self.motor_ids],
+            [
+                self._speed_by_id.get(mid, 0.0) * maxes[i]
+                for i, mid in enumerate(self.motor_ids)
+            ],
             dtype=float,
         )
 
