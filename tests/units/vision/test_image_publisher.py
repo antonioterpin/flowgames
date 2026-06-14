@@ -8,6 +8,7 @@ touching hardware, ROS, or ML models.
 
 from __future__ import annotations
 
+import gc
 from types import SimpleNamespace
 
 import jax.numpy as jnp
@@ -345,3 +346,57 @@ def test_compute_seeding_density_real_estimator_shapes(
     seeding = pub.compute_seeding_density(img1, img2)
 
     assert seeding.shape == (1,), "Seeding density output must have shape (1,)."
+
+
+def test_per_frame_path_is_cycle_free(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Guard the camera worker's ``gc.disable()`` assumption.
+
+    The worker disables the cyclic collector because its per-frame churn
+    (compute + publish) is meant to be cycle-free. If a change introduces a
+    reference cycle there, with GC off it leaks instead of being reclaimed. We
+    run the per-frame path with GC disabled and assert the collector then finds
+    nothing -- i.e. refcounting already reclaimed everything (no cycle).
+
+    All three per-frame streams that run under ``gc.disable()`` are exercised:
+    image (publish_images), flow (compute_flow + publish_flow), and seeding
+    density (compute_seeding_density + publish_seeding_density).
+    """
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    image_pair = np.zeros((256, 256, 2), dtype=np.uint8)
+    flow = np.ones((16, 16, 2), dtype=np.float32)
+    seeding_density = np.ones((1,), dtype=np.float32)
+
+    def one_frame() -> None:
+        pub.compute_flow(img, img)
+        pub.compute_seeding_density(img, img)
+        pub.publish_images(topic="/img", image_pair=image_pair)
+        pub.publish_flow(topic="/flow", flow=flow)
+        pub.publish_seeding_density(
+            topic="/seeding_density", seeding_density=seeding_density
+        )
+
+    one_frame()  # warm up; first-call allocations are not steady-state churn
+
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(10):
+            one_frame()
+        leaked = gc.collect()
+    finally:
+        gc.enable()
+
+    assert leaked == 0, (
+        f"the per-frame path created {leaked} object(s) reclaimable only by "
+        "the cyclic GC (a reference cycle); the camera worker runs with "
+        "gc.disable(), so these would leak -- break the cycle."
+    )
