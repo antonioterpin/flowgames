@@ -1,0 +1,50 @@
+# Viewer config for the setup-v0 demo. Image streams (PIV pair + flow
+# vorticity) plus numeric panels (torque, and the agent's commanded vs. the
+# actuator's feedback). `node` names the publisher so the wiring is
+# unambiguous even before anyone else subscribes to these topics.
+name: viewer
+host: 0.0.0.0
+port: 9925         # HTTP port the browser connects to
+node_port: 9554    # TinyROS bus port for the viewer node
+poll_hz: 4
+window_seconds: 20 # sliding-window span for the numeric plots
+title: FlowGames viewer
+
+streams:
+  - name: Images
+    topic: /vision/images
+    kind: image
+    node: vision
+    transform: image_pair
+  - name: Flow
+    topic: /vision/flow
+    kind: flow
+    node: vision
+    transform: flow_viz
+
+panels:
+  - name: Torque
+    unit: "N·m"
+    series:
+      - label: torque
+        topic: /torque/value
+        kind: scalar
+        node: torque
+  - name: Maxon cylinder
+    unit: norm
+    series:
+      # Commanded comes from the agent's action, republished by the env; the
+      # feedback comes straight from the actuator -- both plotted together so
+      # tracking is visible even with an agent in the loop.
+      - label: commanded
+        topic: /maxon/action
+        kind: action
+        motor_id: 1
+        node: env
+      # The sim Maxon reports a single-element feedback array, so the speed
+      # is at index 0 (it is not keyed by motor_id).
+      - label: feedback
+        topic: /maxon/feedback
+        kind: feedback
+        index: 0
+        node: maxon

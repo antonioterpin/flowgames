@@ -10,6 +10,7 @@ This document describes the experiment structure, how to run experiments, and co
 configs/agents
 configs/network
 configs/environment
+setup_v0/viewer_demo
 setup_v0/drag_control
 setup_v0/open_loop_optimization
 setup_v0/replay
@@ -33,6 +34,7 @@ setup_v1/replay
 | `agents/ppo/` | PPO agent via Stable Baselines 3 |
 | `agents/sine.py` | Open-loop sinusoidal reference agent (for system identification) |
 | `agents/replay/` | Replay agent for open-loop trajectory execution |
+| `viewer_demo/` | Setup-agnostic assembler for the [viewer demo](setup_v0/viewer_demo.md) (network, env, agents) |
 | `experiment_lifecycle` | Shared experiment runner: environment setup, shutdown coordination |
 | `data_collection.py` | Utilities for collecting offline datasets |
 | `filters.py` | Shared filter-bank configurations |
@@ -75,6 +77,7 @@ v0's cylinder motor is a single Maxon EPOS2 on serial (no per-ID addressing), so
 
 | Experiment | Description |
 |---|---|
+| [Viewer demo](setup_v0/viewer_demo.md) | Minimal end-to-end demo: all nodes on the bus + a sine agent, streamed to the browser viewer. Runs in sim or on hardware. |
 | [Drag control](setup_v0/drag_control.md) | Closed-loop drag control (PPO or Dreamer via `agent=`). Fixed 1 cylinder + 3 propellers. |
 | [Open-loop optimization](setup_v0/open_loop_optimization.md) | Sine sweeps over the motor, the propellers, or both (`teams=motor_only \| prop_only \| motor_and_prop`). Grid solver only. |
 | [Replay](setup_v0/replay.md) | Open-loop trajectory replay on any subset of {propellers, cylinder}. |
