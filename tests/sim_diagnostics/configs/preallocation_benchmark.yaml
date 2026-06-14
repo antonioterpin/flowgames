@@ -1,0 +1,14 @@
+# One benchmark cell; sweep the fields with Hydra multirun (-m).
+resolution: 256
+preallocate: true
+preallocate_fraction: 0.1
+seconds: 60
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: /tmp/preallocation_benchmark/${now:%Y%m%d-%H%M%S}
+  sweep:
+    dir: /tmp/preallocation_benchmark/${now:%Y%m%d-%H%M%S}
+    subdir: ${hydra.job.num}
