@@ -153,6 +153,7 @@ addopts = [
 testpaths = ["tests"]
 markers = [
         "integration: end-to-end tests that spawn the simulated environment (slow; opt in with FLOWGAMES_RUN_SIM_INTEGRATION=1 or select with -m integration)",
+        "run_explicitly: long/disruptive tests (e.g. soak); skipped unless selected with -m run_explicitly",
 ]
 filterwarnings = [
         "error",
