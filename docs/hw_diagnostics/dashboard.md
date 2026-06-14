@@ -110,6 +110,13 @@ actuators:
 - `detect_channel` / `detect_port` — auto-resolve the CAN channel (myactuator)
   or serial port (maxon, apisqueen). For maxon the picked tty is only a hint;
   the real EPOS port is resolved from the library.
+- `detect_motors` *(optional, myactuator only)* — scan the CAN bus at startup
+  and let it decide the motor set: the `motors` entries label the ids that
+  reply, ids that reply without an entry get a `motor <id>` card, and
+  configured ids that do not reply are hidden so the dashboard runs with the
+  motors that are actually present. Two probe passes guard against a transient
+  miss. A failed or empty scan keeps the full configured list. Skipped in
+  simulation.
 - `rate_hz` — how fast the worker applies the command and reads feedback.
 - `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
   for a positional ESC (apisqueen) it is the 0-based index. Each card exposes

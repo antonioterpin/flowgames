@@ -225,6 +225,21 @@ class TorqueWorker(Worker):
                     close()
 
 
+def actuator_cls(name: str) -> type:
+    """Return the concrete hardware actuator class for a dashboard node name."""
+    from flowgames.actuation.hw import (
+        ActuatorApisqueen,
+        ActuatorMaxon,
+        ActuatorMyActuator,
+    )
+
+    return {
+        "maxon": ActuatorMaxon,
+        "apisqueen": ActuatorApisqueen,
+        "myactuator": ActuatorMyActuator,
+    }[name]
+
+
 class ActuatorWorker(Worker):
     """Drive each motor of one actuator with its own live sinusoid command."""
 
@@ -313,17 +328,7 @@ class ActuatorWorker(Worker):
 
     def _actuator_cls(self):
         """Return the concrete actuator class for this worker's name."""
-        from flowgames.actuation.hw import (
-            ActuatorApisqueen,
-            ActuatorMaxon,
-            ActuatorMyActuator,
-        )
-
-        return {
-            "maxon": ActuatorMaxon,
-            "apisqueen": ActuatorApisqueen,
-            "myactuator": ActuatorMyActuator,
-        }[self.node_name]
+        return actuator_cls(self.node_name)
 
     def loop(self) -> None:
         """Apply each motor's sinusoid and publish feedback every tick."""
@@ -384,10 +389,12 @@ class CameraWorker(Worker):
         super().__init__(name, state)
         self._cfg = cfg
         self._camera = None
-        self._laser = None
         self._step = None
         self._make_state = None
         self._period = 1.0 / float(cfg.get("rate_hz", 5))
+        # Per-panel display height of the composite JPEG (configurable so the
+        # render and browser payload can be downsized).
+        self._display_height = int(cfg.get("display_height", 360))
         # Acquisition and display are decoupled: a grab thread drains the
         # camera as fast as it delivers (so its buffer never overflows and
         # drops frames), publishing the latest consecutive pair here; the
@@ -408,7 +415,10 @@ class CameraWorker(Worker):
         """Build the camera + flow estimator; the laser fires only on hw."""
         from flowgames.logging import create_component_loggers, set_loggers
         from flowgames.settings import RUN_ON_HARDWARE
-        from flowgames.vision.camera import CameraConfig
+        from flowgames.vision.camera import (
+            CameraConfig,
+            get_camera_config_from_dict,
+        )
         from tests.sim_diagnostics.vision_flow import (
             build_flow_estimator,
             flow_shape_from_config,
@@ -423,30 +433,15 @@ class CameraWorker(Worker):
         cam_cfg = dict(config["camera_config"])
 
         if RUN_ON_HARDWARE:
-            from flowgames.vision.hw import (
-                Laser,
-                LaserStatus,
-                OptolutionCamera,
-            )
+            from flowgames.vision.hw import OptolutionCamera
 
-            if self._cfg.get("detect_port"):
-                ports = Laser.detect_port()
-                if ports:
-                    config["laser_port"] = ports[0]
-            self._laser = Laser(
-                config["laser_port"],
-                config["laser_name"],
-                config["laser_baud_rate"],
-            )
-            self._laser.send_command(
-                freq=config["laser_freq"],
-                ener_percent=config["laser_ener_percent"],
-                interf=config["laser_interf"],
-                status=LaserStatus.ENABLE,
-            )
+            # The camera owns its laser: start() resolves the port (when
+            # detect_laser_port is set), opens it, and enables illumination.
+            cam_cfg["detect_laser_port"] = bool(self._cfg.get("detect_port"))
             self._camera = OptolutionCamera(
-                config=CameraConfig.from_config(cam_cfg)
+                config=get_camera_config_from_dict(cam_cfg)
             )
+            self._camera.start()
             image_shape = (
                 int(cam_cfg["image_height"]),
                 int(cam_cfg["image_width"]),
@@ -541,31 +536,33 @@ class CameraWorker(Worker):
             if est_state is None:
                 est_state = self._make_state(i1)
             flow = np.asarray(self._step(i1, i2, est_state))
-            self.state.set_camera(_compose_jpeg(np.asarray(curr), flow))
+            self.state.set_camera(
+                _compose_jpeg(
+                    np.asarray(curr), flow, target_h=self._display_height
+                )
+            )
             time.sleep(self._period)
 
     def teardown(self) -> None:
         """Stop the grab thread, disable the laser, release the camera."""
         if self._grab_thread is not None:
             self._grab_thread.join(timeout=3.0)
-        if self._laser is not None:
-            try:
-                self._laser.close()
-            except Exception:
-                pass
         if self._camera is not None:
             try:
+                # Closes the camera and its laser.
                 self._camera.close()
             except Exception:
                 pass
 
 
-def _compose_jpeg(image: Any, flow: Any) -> bytes:
-    """Build a [grayscale | flow magnitude | vorticity] side-by-side JPEG."""
+def _compose_jpeg(image: Any, flow: Any, target_h: int = 360) -> bytes:
+    """Build a [grayscale | flow magnitude | vorticity] side-by-side JPEG.
+
+    ``target_h`` sets the per-panel display height (smaller = lighter render +
+    less data to the browser).
+    """
     import cv2
     import numpy as np
-
-    target_h = 360
 
     def _fit(bgr: Any) -> Any:
         scale = target_h / bgr.shape[0]

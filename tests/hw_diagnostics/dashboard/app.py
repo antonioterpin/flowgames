@@ -28,7 +28,13 @@ import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
 from .state import DashboardState
-from .workers import ActuatorWorker, CameraWorker, TorqueWorker, Worker
+from .workers import (
+    ActuatorWorker,
+    CameraWorker,
+    TorqueWorker,
+    Worker,
+    actuator_cls,
+)
 
 app = Flask(__name__)
 
@@ -77,6 +83,83 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _autodetect_motors(config: dict[str, Any]) -> None:
+    """Rebuild each ``detect_motors`` actuator's motor list from a bus scan.
+
+    Must run in the main thread before the layout is built and the workers
+    start, so the UI and the worker agree on the motor set and the scan's
+    CAN traffic never interleaves with a worker's. The scan decides the
+    motor set: configured entries label the ids that replied, ids without
+    an entry are appended as ``motor <id>``, and configured ids that did
+    not reply are hidden (logged) so the dashboard runs with the motors
+    that are actually there. Two probe passes guard against a transient
+    miss dropping a live motor. An empty scan or any failure (missing
+    driver, bad config, channel denied) keeps the full configured list and
+    never takes the dashboard down.
+    """
+    from flowgames.settings import RUN_ON_HARDWARE  # noqa: PLC0415
+
+    if not RUN_ON_HARDWARE:
+        return  # sim backends build their motors from the configured list
+    log = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
+    for a in config.get("actuators", []):
+        if not (a.get("enabled") and a.get("detect_motors")):
+            continue
+        try:
+            cls = actuator_cls(a["name"])
+            scan = getattr(cls, "scan_bus", None)
+            if scan is None:
+                log.warning(
+                    f"{a['name']}: detect_motors is set but this actuator "
+                    "has no bus scan; keeping the configured motors."
+                )
+                continue
+            from flowgames.actuation.hw.myactuator import (  # noqa: PLC0415
+                CanBitrate,
+            )
+
+            acfg = gg.load_configuration(a["config"])
+            channel = int(acfg.get("channel", 0))
+            if a.get("detect_channel"):
+                channels = cls.detect_port()
+                if channels:
+                    channel = int(channels[0])
+            bitrate = CanBitrate(
+                str(acfg.get("bitrate", CanBitrate.RATE_1M.value))
+            )
+            found = set(scan(channel=channel, bitrate=bitrate))
+            found |= set(scan(channel=channel, bitrate=bitrate))
+            if not found:
+                log.warning(
+                    f"{a['name']}: bus scan on channel {channel} found no "
+                    "motors; keeping the configured motors."
+                )
+                continue
+            configured = a.get("motors", [])
+            kept = [m for m in configured if int(m["id"]) in found]
+            hidden = sorted(
+                int(m["id"]) for m in configured if int(m["id"]) not in found
+            )
+            extra = sorted(found - {int(m["id"]) for m in kept})
+            a["motors"] = kept + [
+                {"id": mid, "label": f"motor {mid}"} for mid in extra
+            ]
+            if hidden:
+                log.warning(
+                    f"{a['name']}: configured motors {hidden} did not reply "
+                    "on the bus; hiding them."
+                )
+            log.info(
+                f"{a['name']}: bus scan on channel {channel} found motors "
+                f"{sorted(found)}; added {extra if extra else 'none'}."
+            )
+        except Exception as exc:
+            log.warning(
+                f"{a['name']}: motor auto-detection failed; keeping the "
+                f"configured motors. ({exc})"
+            )
+
+
 def _start_workers(config: dict[str, Any], state: DashboardState) -> None:
     """Spawn one worker per enabled node and mark the rest as off."""
     torque = config.get("torque", {})
@@ -107,6 +190,24 @@ def _spawn(worker: Worker) -> None:
 def index() -> str:
     """Serve the single-page dashboard."""
     return render_template("index.html", layout=_ctx.layout)
+
+
+# Shared frontend assets (plotting JS + activefluidcontrol theme) have a single
+# canonical copy in the shipped flowgames.viewer package; the dashboard (a
+# tests/ diagnostic) re-serves them here rather than duplicating them.
+_SHARED_ASSETS = {"plot.js": "application/javascript", "theme.css": "text/css"}
+
+
+@app.route("/shared/<path:name>")
+def shared(name: str) -> Response:
+    """Serve a shared asset from the flowgames.viewer package's static dir."""
+    mimetype = _SHARED_ASSETS.get(name)
+    if mimetype is None:
+        return Response("Not found", status=404)
+    import importlib.resources as ir  # noqa: PLC0415
+
+    asset = ir.files("flowgames.viewer").joinpath("static", name)
+    return Response(asset.read_text(encoding="utf-8"), mimetype=mimetype)
 
 
 def _json_safe(obj: Any) -> Any:
@@ -206,6 +307,7 @@ def main() -> None:
     )
 
     config = gg.load_configuration(args.config)
+    _autodetect_motors(config)
     torque = config.get("torque", {})
     window_s = _window_seconds(config)
     actuator_rates = [

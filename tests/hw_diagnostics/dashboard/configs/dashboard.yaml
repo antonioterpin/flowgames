@@ -35,6 +35,10 @@ actuators:
     enabled: true
     config: tests/hw_diagnostics/configs/myactuator.yaml
     detect_channel: true
+    detect_motors: true   # startup CAN scan decides the motor set: the list
+                          # below labels responders, unlisted responders show as
+                          # "motor <id>", and non-responders are hidden. A failed
+                          # or empty scan keeps the full list below.
     rate_hz: 30
     motors:
       - {id: 1,  label: "cylinder 1"}
@@ -43,9 +47,11 @@ actuators:
       - {id: 30, label: "propeller 30"}
       - {id: 31, label: "propeller 31"}
       - {id: 32, label: "propeller 32"}
+      - {id: 11, label: "propeller 11"}
+      - {id: 12, label: "propeller 12"}
 
   - name: maxon
-    enabled: true
+    enabled: false
     config: tests/hw_diagnostics/configs/maxon.yaml
     detect_port: true
     rate_hz: 30
@@ -53,7 +59,7 @@ actuators:
       - {id: 1, label: "maxon cylinder"}
 
   - name: apisqueen
-    enabled: true
+    enabled: false
     config: tests/hw_diagnostics/configs/apisqueen.yaml
     detect_port: true
     rate_hz: 30
@@ -65,11 +71,12 @@ actuators:
       - {id: 2, label: "propeller C"}
 
 camera:
-  enabled: true
+  enabled: false
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
   rate_hz: 5
+  display_height: 360     # per-panel height of the composite (lower = lighter)
   sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
     image_shape: [256, 256]
     seeding_density_range: [0.02, 0.04]

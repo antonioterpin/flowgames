@@ -40,6 +40,10 @@ actuators:
     enabled: true
     config: tests/hw_diagnostics/configs/myactuator.yaml
     detect_channel: true
+    detect_motors: true   # startup CAN scan decides the motor set: the list
+                          # below labels responders, unlisted responders show as
+                          # "motor <id>", and non-responders are hidden. A failed
+                          # or empty scan keeps the full list below.
     rate_hz: 30
     motors:
       - {id: 1,  label: "cylinder 1"}

@@ -1,116 +1,181 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{{ layout.title }}</title>
-  <link rel="preconnect" href="https://activefluidcontrol.com" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
-</head>
-<body>
-  <header class="topbar">
-    <a class="brand" href="https://activefluidcontrol.com" target="_blank" rel="noopener">
-      <img class="logo" src="https://activefluidcontrol.com/images/logo.svg"
-           alt="Active Fluid Control" height="26" />
-      <span class="brand-title">FlowGames dashboard</span>
-    </a>
-    <div class="topbar-right">
-      <span id="clock" class="clock">—</span>
-      <button id="stop-all" class="btn btn-stop" title="Zero every motor command">
-        Stop all
-      </button>
-    </div>
-  </header>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>{{ layout.title }}</title>
+        <link rel="preconnect" href="https://activefluidcontrol.com" />
+        <link rel="stylesheet" href="/shared/theme.css" />
+        <link
+            rel="stylesheet"
+            href="{{ url_for('static', filename='style.css') }}"
+        />
+    </head>
+    <body>
+        <header class="topbar">
+            <a
+                class="brand"
+                href="https://activefluidcontrol.com"
+                target="_blank"
+                rel="noopener"
+            >
+                <img
+                    class="logo"
+                    src="https://activefluidcontrol.com/images/logo.svg"
+                    alt="Active Fluid Control"
+                    height="26"
+                />
+                <span class="brand-title">FlowGames dashboard</span>
+            </a>
+            <div class="topbar-right">
+                <span id="clock" class="clock">—</span>
+                <button
+                    id="stop-all"
+                    class="btn btn-stop"
+                    title="Zero every motor command"
+                >
+                    Stop all
+                </button>
+            </div>
+        </header>
 
-  <main class="container">
-    {% if layout.torque.enabled %}
-    <section class="panel">
-      <div class="panel-head">
-        <span class="eyebrow">sensing</span>
-        <h2>Torque</h2>
-      </div>
-      <div class="plot-grid">
-        {% for name in layout.torque.sensors %}
-        <div class="plot-card" data-torque="{{ name }}">
-          <div class="plot-card-head">
-            <span class="pill">{{ name }}</span>
-            <span class="hz" data-hz="{{ name }}"></span>
-            <span class="status" data-status="{{ name }}"></span>
-          </div>
-          <canvas class="plot torque-plot" height="200"></canvas>
-          <div class="plot-readout"></div>
-        </div>
-        {% endfor %}
-      </div>
-    </section>
-    {% endif %}
-
-    {% for act in layout.actuators %}
-    <section class="panel">
-      <div class="panel-head">
-        <span class="eyebrow">actuation</span>
-        <h2>{{ act.name }}</h2>
-        <span class="hz" data-hz="{{ act.name }}"></span>
-        <span class="status" data-status="{{ act.name }}"></span>
-      </div>
-      <p class="panel-note">
-        command clip(bias + amplitude·sin(2π·freq·t)) to each motor's max,
-        independent per motor{% if act.feedback %} · plot overlays commanded vs
-        feedback speed{% else %} · commanded only (ESC reports RPM){% endif %}
-      </p>
-      <div class="motor-grid">
-        {% for m in act.motors %}
-        <div class="motor-card" data-actuator="{{ act.name }}" data-motor="{{ m.id }}"
-             data-feedback="{{ 1 if act.feedback else 0 }}">
-          <div class="motor-head">
-            <span class="pill">{{ act.name }} · {{ m.id }}</span>
-            <span class="motor-label">{{ m.label }}</span>
-            <span class="motor-max">max <b class="max-rpm">—</b></span>
-          </div>
-          <div class="motor-inputs">
-            <label>bias&nbsp;(RPM)
-              <input type="number" class="in-bias" step="10" value="0" />
-            </label>
-            <label>ampl&nbsp;(RPM)
-              <input type="number" class="in-amp" step="10" min="0" value="0" />
-            </label>
-            <label>freq&nbsp;(Hz)
-              <input type="number" class="in-freq" step="0.1" min="0" value="0" />
-            </label>
-          </div>
-          <canvas class="plot motor-plot" height="120"></canvas>
-          <div class="motor-fb">
-            <span class="legend-cmd">commanded&nbsp;<b class="fb-target">—</b></span>
-            {% if act.feedback %}
-            <span class="legend-fb">feedback&nbsp;<b class="fb-value">—</b></span>
+        <main class="container">
+            {% if layout.torque.enabled %}
+            <section class="panel">
+                <div class="panel-head">
+                    <span class="eyebrow">sensing</span>
+                    <h2>Torque</h2>
+                </div>
+                <div class="plot-grid">
+                    {% for name in layout.torque.sensors %}
+                    <div class="plot-card" data-torque="{{ name }}">
+                        <div class="plot-card-head">
+                            <span class="pill">{{ name }}</span>
+                            <span class="hz" data-hz="{{ name }}"></span>
+                            <span
+                                class="status"
+                                data-status="{{ name }}"
+                            ></span>
+                        </div>
+                        <canvas class="plot torque-plot" height="200"></canvas>
+                        <div class="plot-readout"></div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %} {% for act in layout.actuators %}
+            <section class="panel">
+                <div class="panel-head">
+                    <span class="eyebrow">actuation</span>
+                    <h2>{{ act.name }}</h2>
+                    <span class="hz" data-hz="{{ act.name }}"></span>
+                    <span class="status" data-status="{{ act.name }}"></span>
+                </div>
+                <p class="panel-note">
+                    command clip(bias + amplitude·sin(2π·freq·t)) to each
+                    motor's max, independent per motor{% if act.feedback %} ·
+                    plot overlays commanded vs feedback speed{% else %} ·
+                    commanded only (ESC reports RPM){% endif %}
+                </p>
+                <div class="motor-grid">
+                    {% for m in act.motors %}
+                    <div
+                        class="motor-card"
+                        data-actuator="{{ act.name }}"
+                        data-motor="{{ m.id }}"
+                        data-feedback="{{ 1 if act.feedback else 0 }}"
+                    >
+                        <div class="motor-head">
+                            <span class="pill"
+                                >{{ act.name }} · {{ m.id }}</span
+                            >
+                            <span class="motor-label">{{ m.label }}</span>
+                            <span class="motor-max"
+                                >max <b class="max-rpm">—</b></span
+                            >
+                        </div>
+                        <div class="motor-inputs">
+                            <label
+                                >bias&nbsp;(RPM)
+                                <input
+                                    type="number"
+                                    class="in-bias"
+                                    step="10"
+                                    value="0"
+                                />
+                            </label>
+                            <label
+                                >ampl&nbsp;(RPM)
+                                <input
+                                    type="number"
+                                    class="in-amp"
+                                    step="10"
+                                    min="0"
+                                    value="0"
+                                />
+                            </label>
+                            <label
+                                >freq&nbsp;(Hz)
+                                <input
+                                    type="number"
+                                    class="in-freq"
+                                    step="0.1"
+                                    min="0"
+                                    value="0"
+                                />
+                            </label>
+                        </div>
+                        <canvas class="plot motor-plot" height="120"></canvas>
+                        <div class="motor-fb">
+                            <span class="legend-cmd"
+                                >commanded&nbsp;<b class="fb-target">—</b></span
+                            >
+                            {% if act.feedback %}
+                            <span class="legend-fb"
+                                >feedback&nbsp;<b class="fb-value">—</b></span
+                            >
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endfor %} {% if layout.camera.enabled %}
+            <section class="panel">
+                <div class="panel-head">
+                    <span class="eyebrow">vision</span>
+                    <h2>Camera + flow</h2>
+                    <span class="hz" data-hz="camera"></span>
+                    <span class="status" data-status="camera"></span>
+                </div>
+                <p class="panel-note">
+                    image · flow magnitude · vorticity (live)
+                </p>
+                <img
+                    class="camera"
+                    src="/stream/camera"
+                    alt="camera + flow stream"
+                />
+            </section>
             {% endif %}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </section>
-    {% endfor %}
+        </main>
 
-    {% if layout.camera.enabled %}
-    <section class="panel">
-      <div class="panel-head">
-        <span class="eyebrow">vision</span>
-        <h2>Camera + flow</h2>
-        <span class="hz" data-hz="camera"></span>
-        <span class="status" data-status="camera"></span>
-      </div>
-      <p class="panel-note">image · flow magnitude · vorticity (live)</p>
-      <img class="camera" src="/stream/camera" alt="camera + flow stream" />
-    </section>
-    {% endif %}
-  </main>
+        <footer class="foot">
+            <span
+                >FlowGames ·
+                <a
+                    href="https://activefluidcontrol.com"
+                    target="_blank"
+                    rel="noopener"
+                    >activefluidcontrol.com</a
+                ></span
+            >
+        </footer>
 
-  <footer class="foot">
-    <span>FlowGames · <a href="https://activefluidcontrol.com" target="_blank"
-      rel="noopener">activefluidcontrol.com</a></span>
-  </footer>
-
-  <script>window.DASHBOARD_LAYOUT = {{ layout | tojson }};</script>
-  <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
-</body>
+        <script>
+            window.DASHBOARD_LAYOUT = {{ layout | tojson }};
+        </script>
+        <script src="/shared/plot.js"></script>
+        <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+    </body>
 </html>
