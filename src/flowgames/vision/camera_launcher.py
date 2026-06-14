@@ -398,7 +398,7 @@ def launch_camera(
                         )
                         log_value(
                             value=time_after_publish - last_publish["image"],
-                            prefix=f"timing/{name}/dt_img_pub_s",
+                            prefix=f"timing/{name}/dt_pub_img_s",
                             logger_type="episodic",
                         )
                         publish_counters["image"] += 1
@@ -572,7 +572,7 @@ def launch_camera(
                         )
                         log_value(
                             value=time_after_publish - last_publish["flow"],
-                            prefix=f"timing/{name}/dt_flow_pub_s",
+                            prefix=f"timing/{name}/dt_pub_flow_s",
                             logger_type="episodic",
                         )
                         publish_counters["flow"] += 1
@@ -640,7 +640,7 @@ def launch_camera(
                         log_value(
                             value=time_after_publish
                             - last_publish["seeding_density"],
-                            prefix=f"timing/{name}/dt_seed_pub_s",
+                            prefix=f"timing/{name}/dt_pub_seed_s",
                             logger_type="episodic",
                         )
                         publish_counters["seeding_density"] += 1

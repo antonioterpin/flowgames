@@ -124,7 +124,7 @@ def _publish_loop(
                     if should_log:
                         log_value(
                             value=now - last_publish_time,
-                            prefix=f"timing/{name}/time_since_last_publish_s",
+                            prefix=f"timing/{name}/dt_pub_torque_s",
                             logger_type="episodic",
                         )
                     last_publish_time = now

@@ -224,9 +224,10 @@ class FilterBankPublisher(ComponentNode):
         # Log time between publishes using log_value
         if self._last_publish_time is not None:
             time_delta = now - self._last_publish_time
+            metric_name = self.output_topic.strip("/").replace("/", "_")
             log_value(
                 value=time_delta,
-                prefix=f"timing/{self.name}/time_since_last_publish_s",
+                prefix=f"timing/{self.name}/dt_pub_{metric_name}_s",
                 logger_type="episodic",
             )
 

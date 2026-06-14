@@ -130,9 +130,10 @@ def _process_due_topics(
                 prefix=f"timing/{name}/{t}/publish_time_s",
                 logger_type="episodic",
             )
+            metric_name = t.strip("/").replace("/", "_")
             log_value(
                 value=float(time_after_publish - last_publish_time[t]),
-                prefix=f"timing/{name}/{t}/dt_pub_s",
+                prefix=f"timing/{name}/dt_pub_{metric_name}_s",
                 logger_type="episodic",
             )
 
