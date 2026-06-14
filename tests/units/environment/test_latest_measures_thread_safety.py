@@ -18,6 +18,7 @@ import pytest
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.finite_state_machine import FlowGamesFSM
 from flowgames.environment.state import FlowGamesEnvironmentState
+from tests.support.null_logger import NullLogger
 
 
 class NullFSM(FlowGamesFSM):
@@ -30,30 +31,6 @@ class NullFSM(FlowGamesFSM):
     def on_observation_received(self, topic: str) -> list[Any]:
         """No-op observation received handler."""
         return []
-
-
-class NullLogger:
-    """Logger stub to avoid contention and noise."""
-
-    def info(self, *_: Any, **__: Any) -> None:
-        """No-op."""
-        return
-
-    def debug(self, *_: Any, **__: Any) -> None:
-        """No-op."""
-        return
-
-    def warning(self, *_: Any, **__: Any) -> None:
-        """No-op."""
-        return
-
-    def error(self, *_: Any, **__: Any) -> None:
-        """No-op."""
-        return
-
-    def scalar(self, *_: Any, **__: Any) -> None:
-        """No-op."""
-        return
 
 
 def _build_stub_env(
@@ -94,11 +71,10 @@ def test_latest_measurements_concurrent_writes_never_produce_torn_arrays(
     monkeypatch.setattr(
         env_module,
         "loggers",
-        # test logger stub passed where GogglesLogger is expected
         {
             ENV_NAME: Loggers(
-                general=NullLogger(),  # pyright: ignore[reportArgumentType]
-                episode=NullLogger(),  # pyright: ignore[reportArgumentType]
+                summary=NullLogger(),
+                episode=NullLogger(),
             )
         },
         raising=True,
