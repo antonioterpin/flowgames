@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>{{ layout.title }}</title>
+        <link rel="preconnect" href="https://activefluidcontrol.com" />
+        <link
+            rel="stylesheet"
+            href="{{ url_for('static', filename='theme.css') }}"
+        />
+        <link
+            rel="stylesheet"
+            href="{{ url_for('static', filename='style.css') }}"
+        />
+    </head>
+    <body>
+        <header class="topbar">
+            <a
+                class="brand"
+                href="https://activefluidcontrol.com"
+                target="_blank"
+                rel="noopener"
+            >
+                <img
+                    class="logo"
+                    src="https://activefluidcontrol.com/images/logo.svg"
+                    alt="Active Fluid Control"
+                    height="26"
+                />
+                <span class="brand-title">{{ layout.title }}</span>
+            </a>
+            <div class="topbar-right">
+                <span id="clock" class="clock">—</span>
+            </div>
+        </header>
+
+        <main class="container">
+            {% for s in layout.streams %}
+            <section class="panel" data-stream="{{ s.name }}">
+                <div class="panel-head">
+                    <span class="eyebrow">{{ s.kind }}</span>
+                    <h2>{{ s.name }}</h2>
+                    <span class="pill">{{ s.topic }}</span>
+                    <span class="hz" data-hz="{{ s.name }}"></span>
+                    <span class="status" data-status="{{ s.name }}"
+                        >waiting</span
+                    >
+                </div>
+                <img
+                    class="camera"
+                    src="/stream/{{ s.name }}"
+                    alt="{{ s.name }} stream"
+                />
+            </section>
+            {% endfor %} {% if layout.panels %}
+            <section class="panel panels-section">
+                <div class="panel-head">
+                    <span class="eyebrow">actuation</span>
+                    <h2>{{ layout.panels_title or "Motors" }}</h2>
+                </div>
+                <div class="panel-grid">
+                    {% for p in layout.panels %}
+                    <div class="motor-panel" data-panel="{{ p.name }}">
+                        <div class="panel-head">
+                            <h3>{{ p.name }}</h3>
+                            <span class="pill">{{ p.unit }}</span>
+                            <span
+                                class="hz"
+                                data-hz="panel:{{ p.name }}"
+                            ></span>
+                            <span class="legend">
+                                {% for s in p.series %}
+                                <span class="legend-item">
+                                    <span
+                                        class="swatch"
+                                        style="background: {{ s.color }}"
+                                    ></span
+                                    >{{ s.label }}
+                                </span>
+                                {% endfor %}
+                            </span>
+                        </div>
+                        <canvas class="plot num-plot"></canvas>
+                        <div class="readout-row">
+                            {% for s in p.series %}
+                            <span data-readout="{{ s.key }}"
+                                ><b>--</b> {{ s.label }}</span
+                            >
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+        </main>
+
+        <footer class="foot">
+            <span
+                >FlowGames ·
+                <a
+                    href="https://activefluidcontrol.com"
+                    target="_blank"
+                    rel="noopener"
+                    >activefluidcontrol.com</a
+                ></span
+            >
+        </footer>
+
+        <script>
+            window.VIEWER_LAYOUT = {{ layout | tojson }};
+        </script>
+        <script src="{{ url_for('static', filename='plot.js') }}"></script>
+        <script src="{{ url_for('static', filename='viewer.js') }}"></script>
+    </body>
+</html>

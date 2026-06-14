@@ -1,0 +1,280 @@
+"""Buffer the latest value from each viewer observation topic.
+
+The viewer agent pulls a full observation from the env at ``poll_hz`` and feeds
+it here via :meth:`TopicStreamBuffer.ingest`; the Flask layer re-serves it. Two
+stream families are buffered:
+
+- *image* streams (camera images, estimated flow): only the most recent frame
+  is kept, re-served as MJPEG.
+- *numeric* series (torque, commanded vs. feedback): a short sliding window of
+  ``(perf_counter, value)`` samples is kept, re-served as JSON for plotting.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
+import cv2
+import goggles as gg
+import numpy as np
+
+# Cap on samples kept per numeric series (window_seconds * publish_hz, with
+# headroom). Old samples fall off; the frontend clips to its own window.
+_SERIES_MAXLEN = 4000
+
+
+@dataclass(frozen=True)
+class StreamSpec:
+    """Specification for a single image stream."""
+
+    name: str
+    topic: str
+    kind: str
+    shape: tuple[int, int] | None = None
+    transform: Callable[[Any], np.ndarray] | None = None
+
+
+@dataclass(frozen=True)
+class SeriesSpec:
+    """Specification for a single numeric series within a panel.
+
+    Attributes:
+        name: Unique series key (``"<panel>/<label>"``).
+        panel: Panel this series is drawn in.
+        label: Series label shown in the panel legend.
+        topic: Bus topic carrying the value.
+        kind: How to extract a scalar -- ``"scalar"`` (the message is a float),
+            ``"action"`` (a ``{motor_id: value}`` dict, keyed by ``motor_id``),
+            or ``"feedback"`` (an array, indexed by ``index``).
+        motor_id: Motor id for ``"action"`` kind.
+        index: Array index for ``"feedback"`` kind.
+        scale: Multiplier applied to the extracted value (e.g. ``1/max_rpm``
+            to normalize an RPM feedback onto the commanded ``[-1, 1]`` scale
+            so the two can be overlaid).
+    """
+
+    name: str
+    panel: str
+    label: str
+    topic: str
+    kind: str
+    motor_id: int | None = None
+    index: int = 0
+    scale: float = 1.0
+
+
+@dataclass(frozen=True)
+class StreamConfig(gg.PrettyConfig):
+    """Configuration for the streams + numeric series the viewer serves."""
+
+    _valid_kinds: ClassVar[set[str]] = {"image", "flow"}
+    _valid_series_kinds: ClassVar[set[str]] = {"scalar", "action", "feedback"}
+    streams: list[StreamSpec]
+    series: list[SeriesSpec] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        """Validate the StreamConfig fields."""
+        if self.series is None:
+            object.__setattr__(self, "series", [])
+        for spec in self.streams:
+            if spec.kind not in self._valid_kinds:
+                raise ValueError(f"Invalid stream kind: {spec.kind}")
+        for s in self.series:
+            if s.kind not in self._valid_series_kinds:
+                raise ValueError(f"Invalid series kind: {s.kind}")
+            if s.kind == "action" and s.motor_id is None:
+                raise ValueError(
+                    f"Series '{s.name}' (action) requires 'motor_id'."
+                )
+
+    @property
+    def topics(self) -> set[str]:
+        """All topics referenced by streams and series."""
+        return {s.topic for s in self.streams} | {s.topic for s in self.series}
+
+
+class TopicStreamBuffer:
+    """Latest-frame / value-window buffer fed by the viewer agent's pull loop.
+
+    A plain object (no bus node): the viewer agent's ``get_obs`` pull-loop hands
+    in each observation via :meth:`ingest`, and the Flask layer reads it via
+    :meth:`get_latest` / :meth:`get_series` / :meth:`get_hz`. The viewer never
+    subscribes on the bus, so it can never back-pressure a publisher -- a slow
+    viewer just pulls less often and skips frames.
+    """
+
+    def __init__(self, *, stream_config: StreamConfig) -> None:
+        """Initialize the buffer from a StreamConfig.
+
+        Args:
+            stream_config: StreamConfig defining the streams and series.
+        """
+        self.stopping = False
+        self.stream_config = stream_config
+
+        # Keep all specs for each topic so multiple visualizations can be
+        # derived from the same incoming message (e.g. flow vorticity +
+        # magnitude, or commanded + feedback that share a panel).
+        self._specs_by_topic: dict[str, list[StreamSpec]] = {}
+        for spec in stream_config.streams:
+            self._specs_by_topic.setdefault(spec.topic, []).append(spec)
+        self._series_by_topic: dict[str, list[SeriesSpec]] = {}
+        for s in stream_config.series:
+            self._series_by_topic.setdefault(s.topic, []).append(s)
+
+        self._lock = threading.Lock()
+        # Raw frames as received. The (potentially expensive) transform/resize
+        # is applied lazily in get_latest -- on the serving thread, cached per
+        # frame -- so ingest stays cheap and the measured frame rate reflects
+        # the true pull rate, not the render cost.
+        self._raw: dict[str, np.ndarray] = {}
+        self._frame_seq: dict[str, int] = {}
+        self._tx_cache: dict[str, tuple[int, np.ndarray]] = {}
+        self._spec_by_name: dict[str, StreamSpec] = {
+            s.name: s for s in stream_config.streams
+        }
+        # Arrival timestamps per image stream, so the viewer can show the
+        # measured frame rate (image frames carry no sample time of their own).
+        self._frame_ts: dict[str, deque[float]] = {
+            s.name: deque(maxlen=_SERIES_MAXLEN) for s in stream_config.streams
+        }
+        self._series: dict[str, deque[tuple[float, float]]] = {
+            s.name: deque(maxlen=_SERIES_MAXLEN) for s in stream_config.series
+        }
+
+    def ingest(
+        self, obs: dict[str, Any], new_topics: set[str] | None = None
+    ) -> None:
+        """Feed one get_obs observation (topic -> value) into the buffer.
+
+        Called by the viewer agent's pull loop: for each topic present in the
+        observation, store the latest image frame(s) and append the numeric
+        series sample(s). When ``new_topics`` is given, only those topics are
+        ingested, so re-polled (unchanged) values do not inflate the measured
+        per-stream rates. Topics absent from this observation are unchanged.
+
+        Args:
+            obs: Observation dict mapping topic name to its latest value.
+            new_topics: Topics with a fresh value this poll (derived from
+                ``feedback.obs_freshness``); None ingests everything.
+        """
+        now = time.perf_counter()
+        with self._lock:
+            for topic, value in obs.items():
+                if new_topics is not None and topic not in new_topics:
+                    continue
+                for spec in self._specs_by_topic.get(topic, []):
+                    self._store_frame(spec, value)
+                    self._frame_ts[spec.name].append(now)
+                for s in self._series_by_topic.get(topic, []):
+                    extracted = _extract_scalar(s, value)
+                    if extracted is not None:
+                        self._series[s.name].append((now, extracted))
+
+    def _store_frame(self, spec: StreamSpec, msg: Any) -> None:
+        """Store the raw frame (transform is deferred to get_latest)."""
+        self._raw[spec.name] = np.array(msg)
+        self._frame_seq[spec.name] = self._frame_seq.get(spec.name, 0) + 1
+
+    def _transform_frame(self, spec: StreamSpec, raw: np.ndarray) -> np.ndarray:
+        """Apply the stream's transform + optional resize to a raw frame."""
+        frame = raw
+        if spec.transform is not None:
+            frame = spec.transform(frame)
+        # Nearest-neighbor so low-res diagnostic maps stay intentionally
+        # pixelated. shape is (H, W); cv2.resize expects (W, H).
+        shape = spec.shape
+        if shape is not None and frame.shape[:2] != shape:
+            frame = cv2.resize(
+                frame, shape[::-1], interpolation=cv2.INTER_NEAREST
+            )
+        return frame
+
+    def get_latest(self, name: str) -> np.ndarray | None:
+        """Return the latest frame for an image stream, transformed + resized.
+
+        The transform/resize runs here (on the serving thread, cached per raw
+        frame) rather than in ingest, so a slow render never throttles intake.
+
+        Args:
+            name: Name of the stream.
+
+        Returns:
+            Latest frame as a numpy ndarray, or None if no frame received yet.
+        """
+        with self._lock:
+            raw = self._raw.get(name)
+            seq = self._frame_seq.get(name, 0)
+            cached = self._tx_cache.get(name)
+        if raw is None:
+            return None
+        if cached is not None and cached[0] == seq:
+            return cached[1]
+        frame = self._transform_frame(self._spec_by_name[name], raw)
+        with self._lock:
+            self._tx_cache[name] = (seq, frame)
+        return frame
+
+    def get_series(self, name: str) -> list[list[float]]:
+        """Return the sliding window of ``[t, v]`` samples for a series.
+
+        Args:
+            name: Series key (``"<panel>/<label>"``).
+
+        Returns:
+            List of ``[perf_counter, value]`` pairs (possibly empty).
+        """
+        with self._lock:
+            return [[t, v] for t, v in self._series.get(name, ())]
+
+    def get_hz(self, name: str, window_s: float = 5.0) -> float:
+        """Measured arrival rate (Hz) over the last ``window_s`` seconds.
+
+        Works for both numeric series (``self._series``) and image streams
+        (``self._frame_ts``), computed from sample inter-arrival times so it
+        reflects the real rate at which the pull loop delivered the stream.
+
+        Args:
+            name: Series key (``"<panel>/<label>"``) or image-stream name.
+            window_s: Trailing window over which to measure the rate.
+
+        Returns:
+            Measured rate in Hz, or ``0.0`` with fewer than two samples.
+        """
+        with self._lock:
+            now = time.perf_counter()
+            if name in self._series:
+                times = [t for t, _ in self._series[name]]
+            else:
+                times = list(self._frame_ts.get(name, ()))
+        # Anchor the window at *now*, not the last sample, so the badge decays
+        # to 0 (and auto-hides) once a stream goes quiet -- a dead node should
+        # read 0 Hz, not freeze at its last measured rate.
+        recent = [t for t in times if t >= now - window_s]
+        if len(recent) < 2:
+            return 0.0
+        span = recent[-1] - recent[0]
+        return (len(recent) - 1) / span if span > 0 else 0.0
+
+
+def _extract_scalar(spec: SeriesSpec, msg: Any) -> float | None:
+    """Extract one scalar from a bus message per the series kind."""
+    try:
+        if spec.kind == "scalar":
+            return float(msg) * spec.scale
+        if spec.kind == "action":
+            value = msg[str(spec.motor_id)]
+            return float(value) * spec.scale
+        if spec.kind == "feedback":
+            arr = np.asarray(msg).ravel()
+            if arr.size <= spec.index:
+                return None
+            return float(arr[spec.index]) * spec.scale
+    except (TypeError, ValueError, KeyError, IndexError):
+        return None
+    return None

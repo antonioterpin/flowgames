@@ -1,0 +1,62 @@
+/* Viewer-specific styles. The shared activefluidcontrol base (topbar, panel,
+ * status, plot, camera, footer, ...) lives in theme.css, loaded first. */
+
+/* ---- numeric panels (torque, commanded/feedback) ---- */
+.num-plot {
+    height: 200px;
+    background: #fff;
+    margin-top: 14px;
+}
+.legend {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 14px;
+}
+
+/* ---- dashboard-style motor grid: one compact card per motor, each with
+ *      commanded + feedback overlaid (mirrors the hardware dashboard). ---- */
+.panel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+    margin-top: 12px;
+}
+.motor-panel {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+}
+.motor-panel h3 {
+    margin: 0;
+    font-size: 14px;
+}
+.motor-panel .panel-head {
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.motor-panel .num-plot {
+    height: 130px;
+    margin-top: 8px;
+}
+.readout-row {
+    display: flex;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 6px;
+}
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+.swatch {
+    display: inline-block;
+    width: 12px;
+    height: 3px;
+    border-radius: 2px;
+}
