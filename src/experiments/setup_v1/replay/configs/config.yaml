@@ -1,0 +1,27 @@
+# Replay experiment for setup_v1.
+# See docs/experiments/setup_v1/replay.md and
+# docs/guides/launchers/replay-agent.md for configuration details.
+
+spec:
+  trajectory_path: ???
+  rate_hz: 30.0
+  on_exhausted: stop  # stop | hold | loop
+  motors:
+    - { id: 30, name: prop_0, max_rpm: 350.0 }
+    - { id: 31, name: prop_1, max_rpm: 350.0 }
+    - { id: 32, name: prop_2, max_rpm: 350.0 }
+    - { id: 1,  name: cyl_0,  max_rpm: 150.0 }
+
+n_episodes: 1
+max_steps_per_episode: 1800
+
+hydra:
+  searchpath:
+    - pkg://experiments.common.configs
+  job:
+    name: replay_v1
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

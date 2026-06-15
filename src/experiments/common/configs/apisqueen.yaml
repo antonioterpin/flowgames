@@ -1,0 +1,9 @@
+actuator_model: Apisqueen
+port: /dev/ttyACM1
+baud_rate: 115200
+max_actuation_speed: 1.0
+n_actuators: 3
+max_attempts: 10
+
+publish_feedback: false
+log_feedback: false

@@ -1,0 +1,4 @@
+# 1 propeller at CAN ID 30.
+# Signed RPM: positive = forward, negative = reverse.
+prop_ids: [30]
+prop_speeds_rpm: [150.0]

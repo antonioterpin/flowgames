@@ -1,0 +1,15 @@
+actuator_model: Maxon
+device_name: "EPOS2"
+actuation_mode: "speed"
+node_id: 1
+protocol_stack_name: "MAXON SERIAL V2"
+port: /dev/ttyUSB0
+epos_library_path: "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
+max_actuation_speed: 150.0
+counts_per_rev: 2560
+timeout: 10
+
+publish_feedback: true
+sampling_hz: 30
+position_min: 0
+position_max: 1

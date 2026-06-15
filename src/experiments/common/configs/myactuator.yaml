@@ -1,0 +1,14 @@
+# MyActuator CAN motors. `motor_ids` and `max_actuation_speed` are
+# injected at runtime by build_config.build_motor_layout based on the
+# selected cylinders / propellers groups. `motor_ids` has no default:
+# if injection is skipped, ActuatorConfigMyActuator raises rather than
+# silently commanding a phantom motor 1.
+actuator_model: MyActuator
+actuation_mode: speed
+channel: 0
+bitrate: "1M"
+inter_frame_delay_s: 0.002
+read_timeout_ms: 10
+max_attempts: 10
+publish_feedback: true
+sampling_hz: 30
