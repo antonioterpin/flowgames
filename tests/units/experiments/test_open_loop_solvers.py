@@ -1,0 +1,211 @@
+"""Every registered open-loop solver finds a known optimum (incl. multi-team).
+
+test_open_loop_optimizer covers only GridSolver on a single team. This exercises
+all four registered solvers and the multi-team / bilevel machinery:
+
+- GridSolver with two competing teams scored per trial (optimises only the
+  configured ``objective_team``).
+- OptunaSolver searching the sine frequency for the resonant benchmark's 1 Hz
+  optimum (single team, TPE).
+- GridXOptunaSolver and NestedOptunaSolver on synthetic bilevel objectives with
+  closed-form optima, verifying the outer/inner two-team search.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+
+from experiments.common.open_loop_optimization.solvers.grid import (
+    GridSolver,
+    GridSolverConfig,
+)
+from experiments.common.open_loop_optimization.solvers.grid_x_optuna import (
+    GridXOptunaSolver,
+    GridXOptunaSolverConfig,
+)
+from experiments.common.open_loop_optimization.solvers.nested_optuna import (
+    NestedOptunaSolver,
+    NestedOptunaSolverConfig,
+)
+from experiments.common.open_loop_optimization.solvers.optuna import (
+    OptunaSolver,
+    OptunaSolverConfig,
+)
+from flowgames.sim_water_channel.laws import resonant_drag_law
+
+_HZ = 30.0
+_PARAMS = {"resonant_freq_hz": 1.0, "update_hz": _HZ, "window_s": 2.0}
+_N = int(2.0 * _HZ) * 2
+
+
+def _resonant_torque(freq: float, amp: float = 1.0) -> float:
+    """Steady-state torque the resonant law yields for a freq/amp sinusoid.
+
+    Args:
+        freq: Sine frequency in Hz of the driving command.
+        amp: Sine amplitude of the driving command.
+
+    Returns:
+        The last non-None torque the law emits over a two-window drive.
+    """
+    state: dict = {}
+    last = 0.0
+    for k in range(_N):
+        u = amp * np.sin(2.0 * np.pi * freq * k / _HZ)
+        sensors, state = resonant_drag_law(
+            _PARAMS, {"m": [float(u)]}, {}, state
+        )
+        if sensors["torque"] is not None:
+            last = float(sensors["torque"])
+    return last
+
+
+def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
+    """With two teams scored per trial, the grid picks objective_team's peak.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+    """
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Score two competing teams for one grid point.
+
+        Args:
+            params: Trial params with key ``x``.
+
+        Returns:
+            Scores where team ``a`` peaks at ``x=1`` and team ``b`` at ``x=3``.
+        """
+        x = params["x"]
+        return {"a": -((x - 1.0) ** 2), "b": -((x - 3.0) ** 2)}
+
+    cfg = GridSolverConfig(
+        params={"x": [0.0, 1.0, 2.0, 3.0]},
+        objective_team="a",
+        artifacts_dir=tmp_path,
+        direction="maximize",
+    )
+    result = GridSolver(cfg).run(evaluator)
+
+    best = max(result.trials, key=lambda t: t.scores["a"])
+    assert best.params["x"] == 1.0  # team a's optimum, not team b's (x=3)
+    assert result.objective_value == pytest.approx(0.0)
+    assert len(result.trials) == 4
+    assert all({"a", "b"} <= set(t.scores) for t in result.trials)
+
+
+def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
+    """OptunaSolver searches the sine frequency and converges near 1 Hz.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+    """
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Score one frequency by the resonant benchmark torque.
+
+        Args:
+            params: Trial params with key ``freq_hz``.
+
+        Returns:
+            A single-team score equal to the resonant torque at that freq.
+        """
+        return {"motor": _resonant_torque(params["freq_hz"])}
+
+    cfg = OptunaSolverConfig(
+        search_space={"freq_hz": {"type": "float", "low": 0.3, "high": 3.0}},
+        objective_team="motor",
+        n_trials=120,
+        direction="maximize",
+        artifacts_dir=tmp_path,
+        seed=0,
+    )
+    result = OptunaSolver(cfg).run(evaluator)
+
+    # Must match or beat the nominal 1 Hz torque (off-resonance scores ~0).
+    reference = _resonant_torque(1.0)
+    best = max(result.trials, key=lambda t: t.scores.get("motor", -1.0))
+    assert best.scores["motor"] >= reference
+    assert (tmp_path / "trials.jsonl").exists()
+
+
+def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
+    """Per outer grid cell, the inner Optuna study maximises the inner team.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+    """
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Score the fixed outer team and the optimised inner team.
+
+        Args:
+            params: Merged params with outer key ``a`` and inner key ``b``.
+
+        Returns:
+            Scores where inner team ``tb`` peaks at ``b=2`` (independent of
+            the held-fixed outer ``a``).
+        """
+        return {"ta": params["a"], "tb": -((params["b"] - 2.0) ** 2)}
+
+    cfg = GridXOptunaSolverConfig(
+        outer_params={"a": [0.0, 1.0]},
+        inner_search_space={"b": {"type": "float", "low": -5.0, "high": 5.0}},
+        outer_team="ta",
+        inner_team="tb",
+        n_inner_trials=200,
+        inner_direction="maximize",
+        artifacts_dir=tmp_path,
+        seed=0,
+    )
+    result = GridXOptunaSolver(cfg).run(evaluator)
+
+    # Inner study reaches tb's analytic max (0, at b=2).
+    assert result.objective_value == pytest.approx(0.0, abs=1e-3)
+    # both outer cells were explored
+    cells = {t.extra.get("outer_cell") for t in result.trials}
+    assert cells == {0, 1}
+
+
+def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
+    """Outer maximises the inner team's best-achievable value over its param.
+
+    Inner score ``-(b-1)^2 + 4 - a^2`` is maximised over ``b`` at ``b=1``,
+    giving an outer objective ``4 - a^2`` maximised over ``a`` at ``a=0`` -> 4.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+    """
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Score the bilevel objective for merged outer/inner params.
+
+        Args:
+            params: Merged params with outer key ``a`` and inner key ``b``.
+
+        Returns:
+            A single ``inner`` score; the outer study optimises its best.
+        """
+        a, b = params["a"], params["b"]
+        return {"inner": -((b - 1.0) ** 2) + 4.0 - a**2}
+
+    cfg = NestedOptunaSolverConfig(
+        outer_search_space={"a": {"type": "float", "low": -5.0, "high": 5.0}},
+        inner_search_space={"b": {"type": "float", "low": -5.0, "high": 5.0}},
+        outer_team="outer",
+        inner_team="inner",
+        n_outer_trials=80,
+        n_inner_trials=50,
+        outer_direction="maximize",
+        inner_direction="maximize",
+        artifacts_dir=tmp_path,
+        seed=0,
+    )
+    result = NestedOptunaSolver(cfg).run(evaluator)
+
+    # Outer reaches the bilevel optimum value 4 (a=0, b=1; see docstring).
+    assert result.objective_value == pytest.approx(4.0, abs=1e-3)
+    assert (tmp_path / "trials.jsonl").exists()
