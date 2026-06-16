@@ -1,0 +1,260 @@
+"""Shared trial-execution core for open_loop_optimization run_one entry points.
+
+Each setup ships a tiny ``run_one.py`` that wires in its own
+``build_base_configs``, ``teams_from_config``, ``team_agent_id``,
+``NETWORK_CONFIG``, and agent-server constants and then calls
+:func:`run_trial`. The trial subprocess is still spawned as
+``python -m experiments.setup_vX.open_loop_optimization.run_one``,
+so the setup-level entry point stays discoverable.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, TypeAlias, cast
+
+import goggles as gg
+from omegaconf import OmegaConf
+from tinyros import TinyNetworkConfig
+
+from experiments.common.open_loop_optimization.evaluator import (
+    TEAM_SCORES_MARKER,
+)
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.env import FlowGamesEnvironment
+from flowgames.environment.state import FlowGamesEnvironmentState
+
+__all__ = [
+    "TEAM_SCORES_MARKER",
+    "AgentServerConstants",
+    "run_trial",
+]
+
+_RewardFn: TypeAlias = Callable[[FlowGamesEnvironmentState], float]
+
+
+@dataclass(frozen=True)
+class AgentServerConstants:
+    """Agent-server wiring shared by every team in a trial."""
+
+    env_agent_rpc_port: int
+    env_agent_server_name: str
+    sync_actions: bool
+    sync_obs: bool
+
+
+def _wrap_reward(base_fn: _RewardFn, bucket: list[float]) -> _RewardFn:
+    """Wrap a reward fn so every value it returns is also recorded.
+
+    Args:
+        base_fn: Base reward function to delegate the scoring to.
+        bucket: Mutable list each computed reward is appended to, used
+            to accumulate per-team totals across the trial.
+
+    Returns:
+        A reward function with the same signature as ``base_fn`` that
+        records each reward into ``bucket`` before returning it.
+    """
+
+    def wrapped(state: FlowGamesEnvironmentState) -> float:
+        """Compute the wrapped reward and record it in ``bucket``.
+
+        Args:
+            state: Current environment state to score.
+
+        Returns:
+            The reward computed by ``base_fn`` for ``state``.
+        """
+        r = float(base_fn(state))
+        bucket.append(r)
+        return r
+
+    return wrapped
+
+
+def _build_agents_config(
+    *,
+    teams: list[Any],
+    reward_fn_keys: dict[str, str],
+    agent_server: AgentServerConstants,
+    team_agent_id: Callable[[str], str],
+) -> AgentsConfig:
+    """Assemble the :class:`AgentsConfig` shared by a trial's teams.
+
+    Args:
+        teams: Parsed team specs for the trial.
+        reward_fn_keys: Mapping from agent id to its reward-function key,
+            used to register the per-team game and async-agent sets.
+        agent_server: Setup-specific agent-server wiring constants.
+        team_agent_id: Mapping from a team name to its agent id.
+
+    Returns:
+        The assembled :class:`AgentsConfig` for the trial environment.
+    """
+    return AgentsConfig.make(
+        env_agent_rpc_port=agent_server.env_agent_rpc_port,
+        env_agent_server_name=agent_server.env_agent_server_name,
+        obs_barrier=agent_server.sync_obs,
+        async_obs_agents=(
+            None if agent_server.sync_obs else set(reward_fn_keys)
+        ),
+        async_action_agents=(
+            None if agent_server.sync_actions else set(reward_fn_keys)
+        ),
+        game=reward_fn_keys,
+        obs_specs={team_agent_id(t.name): [] for t in teams},
+        video_logs=None,
+    )
+
+
+def run_trial(
+    *,
+    cfg_path: str,
+    experiment_name: str,
+    run_name_prefix: str,
+    network_config: TinyNetworkConfig,
+    agent_server: AgentServerConstants,
+    build_base_configs: Callable[
+        [list[Any]],
+        tuple[
+            dict[str, dict[str, Any]],
+            dict[str, Any],
+            dict[str, Callable[..., None]],
+            dict[str, _RewardFn],
+        ],
+    ],
+    teams_from_config: Callable[[dict[str, Any]], list[Any]],
+    team_agent_id: Callable[[str], str],
+    extra_wandb_config: dict[str, Any] | None = None,
+) -> dict[str, float]:
+    """Run one open_loop_optimization trial and return per-team avg reward.
+
+    Args:
+        cfg_path: Path to the trial YAML written by the parent evaluator.
+        experiment_name: Logged under ``experiment`` in W&B.
+        run_name_prefix: Prefix for the W&B training run name
+            (``"{prefix}_trial{trial_id}_{run_timestamp}"``).
+        network_config: Setup-specific tiny network config.
+        agent_server: Setup-specific agent-server wiring constants.
+        build_base_configs: Setup-specific factory returning
+            (process_configs, env_config, launcher_fns, base_reward_fns).
+        teams_from_config: Setup-specific parser turning the ``teams``
+            dict block into a list of team specs.
+        team_agent_id: Setup-specific mapping from team name to agent id.
+        extra_wandb_config: Optional additional fields to merge into the
+            W&B run config (e.g. solver name).
+
+    Returns:
+        Mapping ``{agent_id: average_reward}`` over the whole trial.
+    """
+    cfg = OmegaConf.load(cfg_path)
+    cfg_dict = cast("dict[str, Any]", OmegaConf.to_container(cfg, resolve=True))
+
+    teams_cfg = cfg_dict.get("teams")
+    if not isinstance(teams_cfg, dict):
+        raise ValueError("cfg is missing a 'teams' mapping")
+    teams = teams_from_config(teams_cfg)
+
+    # Reproducible payoff measurement depends on these limits; a silent
+    # default (e.g. an override that strips them) would quietly change
+    # what every trial measures. Warn loudly when defaulting, and always
+    # echo the resolved values in the run_one header below.
+    _missing = [
+        k for k in ("n_episodes", "max_steps_per_episode") if k not in cfg_dict
+    ]
+    n_episodes = int(cfg_dict.get("n_episodes", 1))
+    max_steps_per_episode = int(cfg_dict.get("max_steps_per_episode", 1800))
+    trial_id = cfg_dict.get("_trial_id", 0)
+    if _missing:
+        print(
+            f"[olo run_one] WARNING: missing {_missing} in trial cfg; "
+            f"using defaults n_episodes={n_episodes}, "
+            f"max_steps_per_episode={max_steps_per_episode}."
+        )
+    print(
+        f"[olo run_one] trial={trial_id} n_episodes={n_episodes} "
+        f"max_steps_per_episode={max_steps_per_episode} "
+        f"teams={sorted(teams_cfg)}"
+    )
+    run_timestamp = os.environ.get(
+        "FLOWGAMES_EXPERIMENT_TIMESTAMP",
+        datetime.now().strftime("%Y%m%d_%H%M%S"),
+    )
+
+    process_configs, env_config, launcher_fns, base_reward_fns = (
+        build_base_configs(teams)
+    )
+
+    team_totals: dict[str, list[float]] = {
+        team_agent_id(t.name): [] for t in teams
+    }
+    reward_fns: dict[str, _RewardFn] = {}
+    reward_fn_keys: dict[str, str] = {}
+    for team in teams:
+        aid = team_agent_id(team.name)
+        key = f"{aid}__{team.reward}"
+        reward_fns[key] = _wrap_reward(
+            base_reward_fns[team.reward], team_totals[aid]
+        )
+        reward_fn_keys[aid] = key
+
+    agents_config = _build_agents_config(
+        teams=teams,
+        reward_fn_keys=reward_fn_keys,
+        agent_server=agent_server,
+        team_agent_id=team_agent_id,
+    )
+
+    training_run_name = f"{run_name_prefix}_trial{trial_id}_{run_timestamp}"
+    env_config["training_run_name"] = training_run_name
+    env_config["max_episodes"] = n_episodes
+    env_config["max_steps_per_episode"] = max_steps_per_episode
+
+    wandb_config: dict[str, Any] = {
+        "experiment": experiment_name,
+        "training_run": training_run_name,
+        "trial_id": trial_id,
+    }
+    if extra_wandb_config:
+        wandb_config.update(extra_wandb_config)
+
+    # gg.attach is inside the try so gg.finish() in the finally always
+    # runs even if the environment constructor raises.
+    env = None
+    try:
+        gg.attach(
+            gg.WandBHandler(project="flowgames", config=wandb_config),
+            scopes=["flowgames"],
+        )
+
+        env = FlowGamesEnvironment(
+            config=env_config,
+            agents_config=agents_config,
+            network_config=network_config,
+            process_configs=process_configs,
+            launcher_fns=launcher_fns,
+            reward_fns=reward_fns,
+        )
+
+        env.setup()
+        successful = env.wait_for_shutdown()
+        if not successful:
+            print("[olo run_one] Environment shutdown timed out or failed.")
+    finally:
+        try:
+            if env is not None:
+                env.request_shutdown(wait=True, timeout=10)
+        except Exception as exc:
+            # Surface shutdown failures: a stuck actuator on shutdown
+            # must not look identical to a clean exit in the parent's
+            # relayed stdout.
+            print(f"[olo run_one] WARNING: shutdown error: {exc}")
+        gg.finish()
+
+    return {
+        aid: (sum(rs) / len(rs) if rs else 0.0)
+        for aid, rs in team_totals.items()
+    }
