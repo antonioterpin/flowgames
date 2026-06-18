@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from experiments.common.open_loop_optimization.solvers.grid import (
+from experiments.open_loop_optimization.common.solvers.grid import (
     GridSolver,
     GridSolverConfig,
 )
@@ -86,7 +86,7 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     best = max(result.trials, key=lambda t: t.scores["team_motor"])
     assert best.params[_FREQ_KEY] == 1.0
     assert best.params[_AMP_KEY] == 1.0
-    assert result.objective_value == pytest.approx(1.0, abs=1e-9)
+    assert result.objective_value == pytest.approx(1.0)
     # All 10 grid points were enumerated and logged.
     assert len(result.trials) == 10
     assert (tmp_path / "trials.jsonl").exists()

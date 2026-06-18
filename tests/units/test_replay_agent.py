@@ -19,7 +19,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from experiments.common.agents.replay import ReplayTrajectory, load_trajectory
+from experiments.replay.common.agents.replay import (
+    ReplayTrajectory,
+    load_trajectory,
+)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helpers

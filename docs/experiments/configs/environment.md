@@ -135,18 +135,18 @@ def build_process_configs(
 ### Example: drag_control (setup_v0)
 
 ```python
-# src/experiments/setup_v0/drag_control/process_configs.py
+# src/experiments/drag_control/setup_v0/process_configs.py
 def build_process_configs(...):
     return {
         Nodes.MOTOR: {
             "type": "cylinder_motor",
             "launch_fn_name": "launch_actuator",
-            "config": "src/experiments/common/configs/maxon.yaml",
+            "config": "src/experiments/shared/configs/maxon.yaml",
         },
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": "src/experiments/common/configs/torque_sensor.yaml",
+            "config": "src/experiments/shared/configs/torque_sensor.yaml",
         },
         # ...
     }
@@ -298,7 +298,7 @@ reset_spec: list[list[tuple[str, FlowGamesCmd]]]
 Use `functools.partial` to bind parameters at config time:
 
 ```python
-from experiments.common.data_collection import collect_sensor_reference
+from experiments.shared.data_collection import collect_sensor_reference
 
 reset_spec = [
     # ... initial setup phases ...
@@ -329,7 +329,7 @@ The collected value (`sensor_calibration`) is stored in `state.extra` and availa
 ### Example: drag_control (setup_v0)
 
 ```python
-# src/experiments/setup_v0/drag_control/build_config.py
+# src/experiments/drag_control/setup_v0/build_config.py
 def build_env_config(...):
     return {
         "command_topics": {

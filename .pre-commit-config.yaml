@@ -3,7 +3,7 @@ repos:
     rev: 25.9.0
     hooks:
       - id: black
-        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.1
@@ -11,7 +11,7 @@ repos:
       - id: ruff
         stages: [pre-commit, pre-push]
         # Use hook-level exclude so it actually skips in pre-commit
-        exclude: ^(examples/|src/experiments/common/agents/dreamer/(dreamerv3|embodied)/)
+        exclude: ^(examples/|src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/)
         args:
           [
             "--fix",
@@ -25,7 +25,7 @@ repos:
       - id: ruff
         name: ruff-typing-modernizer
         stages: [pre-commit, pre-push]
-        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
         args:
           [
             "--fix",
@@ -37,7 +37,7 @@ repos:
     rev: v3.19.0
     hooks:
       - id: pyupgrade
-        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
         args: [--py310-plus]  # Enforce Python 3.10+ syntax
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -45,9 +45,9 @@ repos:
     hooks:
       - id: check-yaml
       - id: end-of-file-fixer
-        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
       - id: trailing-whitespace
-        exclude: ^src/experiments/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
 
   - repo: local
     hooks:

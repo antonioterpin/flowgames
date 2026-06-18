@@ -71,4 +71,4 @@ def build_filter():
 
 ## Source
 
-[`src/flowgames/aux_nodes/filter_bank/filter_bank_launcher.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/flowgames/aux_nodes/filter_bank/filter_bank_launcher.py)
+[`src/flowgames/aux_nodes/filter_bank/filter_bank_launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/aux_nodes/filter_bank/filter_bank_launcher.py)

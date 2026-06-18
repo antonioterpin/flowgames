@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from experiments.common.open_loop_optimization.reward_fns import (
+from experiments.open_loop_optimization.common.reward_fns import (
     make_resonance_reward,
 )
 from flowgames.environment.state import FlowGamesEnvironmentState

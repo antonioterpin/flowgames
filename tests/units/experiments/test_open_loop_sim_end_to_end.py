@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from experiments.common.open_loop_optimization.solvers.grid import (
+from experiments.open_loop_optimization.common.solvers.grid import (
     GridSolver,
     GridSolverConfig,
 )

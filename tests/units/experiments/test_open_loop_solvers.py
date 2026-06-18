@@ -18,19 +18,19 @@ from typing import Any
 import numpy as np
 import pytest
 
-from experiments.common.open_loop_optimization.solvers.grid import (
+from experiments.open_loop_optimization.common.solvers.grid import (
     GridSolver,
     GridSolverConfig,
 )
-from experiments.common.open_loop_optimization.solvers.grid_x_optuna import (
+from experiments.open_loop_optimization.common.solvers.grid_x_optuna import (
     GridXOptunaSolver,
     GridXOptunaSolverConfig,
 )
-from experiments.common.open_loop_optimization.solvers.nested_optuna import (
+from experiments.open_loop_optimization.common.solvers.nested_optuna import (
     NestedOptunaSolver,
     NestedOptunaSolverConfig,
 )
-from experiments.common.open_loop_optimization.solvers.optuna import (
+from experiments.open_loop_optimization.common.solvers.optuna import (
     OptunaSolver,
     OptunaSolverConfig,
 )

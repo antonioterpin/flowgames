@@ -118,11 +118,11 @@ simulation using the same entry points you will use on hardware:
 ```bash
 # v0
 FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.drag_control.run agent=ppo
+    experiments.drag_control.setup_v0.run agent=ppo
 
 # v1
 FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.drag_control.run agent=ppo
+    experiments.drag_control.setup_v1.run agent=ppo
 ```
 
 **Expected:** process boots, Hydra resolves the config, FlowGames spins up
@@ -182,7 +182,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 ```
 
 **Update config:** copy the detected port into
-[`src/experiments/common/configs/torque_sensor.yaml`](../../src/experiments/common/configs/torque_sensor.yaml)
+[`src/experiments/shared/configs/torque_sensor.yaml`](../../src/experiments/shared/configs/torque_sensor.yaml)
 under `port:`.
 
 **What to check:**
@@ -282,7 +282,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
 ```
 
 **Update config:** copy the detected port into
-[`src/experiments/common/configs/maxon.yaml`](../../src/experiments/common/configs/maxon.yaml)
+[`src/experiments/shared/configs/maxon.yaml`](../../src/experiments/shared/configs/maxon.yaml)
 under `port:`.
 
 **What to check:**
@@ -327,7 +327,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
 ```
 
 **Update config:** copy the detected port into
-[`src/experiments/common/configs/apisqueen.yaml`](../../src/experiments/common/configs/apisqueen.yaml)
+[`src/experiments/shared/configs/apisqueen.yaml`](../../src/experiments/shared/configs/apisqueen.yaml)
 under `port:`.
 
 **What to check:**
@@ -387,7 +387,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 ```
 
 **Update config:** copy the detected Kvaser channel into
-[`src/experiments/common/configs/myactuator.yaml`](../../src/experiments/common/configs/myactuator.yaml)
+[`src/experiments/shared/configs/myactuator.yaml`](../../src/experiments/shared/configs/myactuator.yaml)
 under `channel:`.
 
 **What to check:**
@@ -523,29 +523,29 @@ behave?".
 ```bash
 # [v0] replay only the cylinder
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
 
 # [v0] replay only the propellers (per-event timestamps)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     props.trajectory_path=trajectories/props_events.csv \
     props.rate_hz=null
 
 # [v0] replay both groups
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
     motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0
 
 # [v1] replay the default v1 motor set at 30 Hz
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.replay.run \
+    experiments.replay.setup_v1.run \
     spec.trajectory_path=trajectories/run.csv spec.rate_hz=30.0
 
 # [v1] drive only the cylinder (CAN id 1)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.replay.run \
+    experiments.replay.setup_v1.run \
     'spec.motors=[{id: 1, name: cyl_0, max_rpm: 150.0}]' \
     spec.trajectory_path=trajectories/cyl_only.csv spec.rate_hz=30.0
 ```
@@ -576,28 +576,28 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 ```bash
 # [v0] motor-only grid (replaces legacy open_loop_grid)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.open_loop_optimization.run teams=motor_only
+    experiments.open_loop_optimization.setup_v0.run teams=motor_only
 
 # [v0] motor + propeller grid with explicit frequency list
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.open_loop_optimization.run teams=motor_and_prop \
+    experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
     solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
 
 # [v1] single cylinder team, dense grid
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl1_solo solver=grid
 
 # [v1] intra-cylinder adversarial (bimatrix NE payoff)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_cyl3 solver=grid solver.objective_team=team_reducer \
     '~solver.params' \
     '+solver.params={teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
 
 # [v1] cylinders vs propellers (external adversary)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_prop3 solver=grid
 ```
 
@@ -616,29 +616,29 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 ```bash
 # [v0] PPO with flow-field observations
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
-    experiments.setup_v0.drag_control.run agent=ppo
+    experiments.drag_control.setup_v0.run agent=ppo
 
 # [v0] Dreamer without flow field
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
-    experiments.setup_v0.drag_control.run agent=dreamer
+    experiments.drag_control.setup_v0.run agent=dreamer
 
 # [v0] Multirun over reward modes
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.drag_control.run --multirun \
+    experiments.drag_control.setup_v0.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 
 # [v1] PPO, default 1 cylinder + 3 propellers
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
-    experiments.setup_v1.drag_control.run agent=ppo
+    experiments.drag_control.setup_v1.run agent=ppo
 
 # [v1] Dreamer + flow field, 3 cylinders
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
-    experiments.setup_v1.drag_control.run \
+    experiments.drag_control.setup_v1.run \
     agent=dreamer cylinders=three agent.flow=true
 
 # [v1] Multirun over reward modes
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.drag_control.run --multirun \
+    experiments.drag_control.setup_v1.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 ```
 

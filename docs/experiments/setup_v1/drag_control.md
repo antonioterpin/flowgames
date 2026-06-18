@@ -75,14 +75,14 @@ Outputs:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
-    experiments.setup_v1.drag_control.run agent=ppo
+    experiments.drag_control.setup_v1.run agent=ppo
 ```
 
 ### Dreamer with flow field, 3 cylinders
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
-    experiments.setup_v1.drag_control.run \
+    experiments.drag_control.setup_v1.run \
     agent=dreamer cylinders=three agent.flow=true
 ```
 
@@ -90,7 +90,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.drag_control.run --multirun \
+    experiments.drag_control.setup_v1.run --multirun \
     agent=ppo mode=drag_reduction,drag_increase
 ```
 

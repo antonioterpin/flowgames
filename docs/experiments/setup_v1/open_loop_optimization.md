@@ -69,7 +69,7 @@ duplicate motor IDs across teams, missing sine parameters after
 broadcast / override resolution, and `abs(bias) + abs(amp) > 1.0` on
 any resolved motor.
 
-Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/teams/):
+Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/):
 
 - `cyl1_solo.yaml`: one cylinder (id 1) against three fixed propellers.
   Baseline single-agent OLO.
@@ -100,7 +100,7 @@ Registered solvers:
 
 All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
-the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/common/open_loop_optimization/solvers/base.py).
+the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/common/solvers/base.py).
 
 ## Configuration
 
@@ -133,11 +133,11 @@ All commands assume `GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock` and run via `uv
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl1_solo solver=grid
 ```
 
-The default [`configs/solver/grid.yaml`](../../../src/experiments/setup_v1/open_loop_optimization/configs/solver/grid.yaml) sweeps
+The default [`configs/solver/grid.yaml`](../../../src/experiments/open_loop_optimization/setup_v1/configs/solver/grid.yaml) sweeps
 `teams.cyl.sine.freq_hz` and `teams.cyl.sine.max_rpm`. Override the
 grid with a CLI dict literal:
 
@@ -153,7 +153,7 @@ W&B; run a grid over both teams' params for offline NE analysis:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_cyl3 solver=grid \
     solver.params='{teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
 ```
@@ -162,7 +162,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v1.open_loop_optimization.run \
+    experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_prop3 solver=grid
 ```
 
@@ -212,12 +212,12 @@ against its config to enable it.
 
 ## Relevant files
 
-- [`run.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/run.py)--Hydra entry point + solver dispatcher.
-- [`run_one.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/run_one.py)--atomic trial: env lifecycle,
+- [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.
+- [`run_one.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run_one.py)--atomic trial: env lifecycle,
   per-team reward accumulation, stdout marker.
-- [`base_configs.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/base_configs.py)--`TeamSpec` /
+- [`base_configs.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/base_configs.py)--`TeamSpec` /
   `MotorSpec` + `build_base_configs(teams)`.
-- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/setup_v1/open_loop_optimization/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/common/open_loop_optimization/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
-- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/feat-canbus/src/experiments/common/open_loop_optimization/solvers/)--`Solver` protocol and implementations.
-- [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/teams/)--team presets.
-- [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/feat-canbus/src/experiments/setup_v1/open_loop_optimization/configs/solver/)--solver presets.
+- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/open_loop_optimization/common/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
+- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/common/solvers/)--`Solver` protocol and implementations.
+- [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
+- [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.

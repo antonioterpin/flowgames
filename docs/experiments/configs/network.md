@@ -126,7 +126,7 @@ Common callback names used across FlowGames:
 ## Example: drag_control (setup_v0)
 
 ```python
-# src/experiments/setup_v0/drag_control/configs/network.py
+# src/experiments/drag_control/setup_v0/configs/network.py
 class Nodes:
     ENV = "environment"
     PROP = "propellers"          # Apisqueen ESC (3 motors)

@@ -94,4 +94,4 @@ Physical scaling is controlled by the actuator configuration via its `max_actuat
 
 ## Source
 
-[`src/experiments/common/agents/sine.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/common/agents/sine.py)
+[`src/experiments/shared/agents/sine.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/sine.py)

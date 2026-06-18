@@ -32,13 +32,13 @@ From the repository root.
 **Simulation** (no hardware is touched):
 
 ```bash
-FLOWGAMES_SIM=true uv run python -m experiments.setup_v0.viewer_demo.run --viewer
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run --viewer
 ```
 
 **Hardware** (drives the real Maxon cylinder, torque sensor, and camera):
 
 ```bash
-uv run python -m experiments.setup_v0.viewer_demo.run --viewer
+uv run python -m experiments.viewer_demo.setup_v0.run --viewer
 ```
 
 Then open <http://localhost:9925/>. The server binds `0.0.0.0`, so from another
@@ -56,7 +56,7 @@ shutdown that stops every component and viewer process. Avoid `kill -9`
 
 `run.py` is a thin entry point: it passes the v0 component list and the sine
 agent (from `components.py`) to the shared assembler in
-`experiments.common.viewer_demo`, which builds the network, the env config
+`experiments.viewer_demo.common`, which builds the network, the env config
 (zero reward, no reset), and the launcher registry. `--viewer` adds the viewer
 node via `enable_viewer`, which subscribes it to each panel's topic. `setup_v1`
 specializes the same assembler with a different component list.

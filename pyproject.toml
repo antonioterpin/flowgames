@@ -78,7 +78,7 @@ include = ["src", "tests"]
 exclude = [
     "**/__pycache__",
     ".venv",
-    "src/experiments/common/agents/dreamer",
+    "src/experiments/drag_control/common/agents/dreamer",
 ]
 # Downgraded to warning: high false-positive rate on this codebase's patterns --
 # possibly-unbound names in try/except blocks, and optional native dependencies
@@ -159,6 +159,8 @@ filterwarnings = [
         "error",
         "ignore::UserWarning",
         "ignore::DeprecationWarning",
+        # Benign einops<->torch import probe (torch is present); 3rd-party noise.
+        "ignore:allow_ops_in_compiled_graph failed to import torch:ImportWarning",
 ]
 
 # Ruff configuration for linting and modern typing enforcement

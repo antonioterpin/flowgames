@@ -13,8 +13,8 @@ import os
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
-from experiments.common.viewer_demo import run_demo
-from experiments.setup_v1.viewer_demo.components import (
+from experiments.viewer_demo.common import run_demo
+from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
 )
@@ -55,7 +55,7 @@ def main() -> None:
     if args.viewer:
         viewer_cfg = os.path.join(
             os.path.dirname(__file__),
-            "../../src/experiments/setup_v1/viewer_demo/configs/viewer.yaml",
+            "../../src/experiments/viewer_demo/setup_v1/configs/viewer.yaml",
         )
 
     run_demo(

@@ -85,7 +85,7 @@ Get from a fresh checkout to a running experiment:
 uv sync
 
 # 2. Run an experiment in simulation (no hardware required)
-FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<name>.run
+FLOWGAMES_SIM=true uv run python -m experiments.<name>.setup_<version>.run
 ```
 
 Browse the available experiments and their `<version>`/`<name>` in the

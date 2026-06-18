@@ -81,4 +81,4 @@ def update_state_fn(sim_params, actuator_values, sensor_values, state_values):
 
 ## Source
 
-[`src/flowgames/sim_water_channel/channel_launcher.py`](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/flowgames/sim_water_channel/channel_launcher.py)
+[`src/flowgames/sim_water_channel/channel_launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/sim_water_channel/channel_launcher.py)

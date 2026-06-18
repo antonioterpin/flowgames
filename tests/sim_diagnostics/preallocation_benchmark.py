@@ -38,7 +38,7 @@ from omegaconf import DictConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results" / "viewer_demo"
-DEMO = "experiments.setup_v1.viewer_demo.run"
+DEMO = "experiments.viewer_demo.setup_v1.run"
 VISION_DT_KEY = "timing/dt_on_vision_images_s"
 
 
@@ -56,9 +56,13 @@ class _GpuSampler(threading.Thread):
         while not self._stop.is_set():
             try:
                 out = subprocess.check_output(
-                    ["nvidia-smi", "--query-gpu=memory.used",
-                     "--format=csv,noheader,nounits"],
-                    text=True, timeout=5,
+                    [
+                        "nvidia-smi",
+                        "--query-gpu=memory.used",
+                        "--format=csv,noheader,nounits",
+                    ],
+                    text=True,
+                    timeout=5,
                 )
                 self.peak_mb = max(self.peak_mb, int(out.split("\n")[0]))
             except Exception:
@@ -70,8 +74,9 @@ class _GpuSampler(threading.Thread):
         self._stop.set()
 
 
-def _run_demo(res: int, frac: float, preallocate: bool, seconds: float,
-              log: Path) -> bool:
+def _run_demo(
+    res: int, frac: float, preallocate: bool, seconds: float, log: Path
+) -> bool:
     """Run the headless demo for ``seconds`` at this cell; True on JAX OOM."""
     env = {
         **os.environ,
@@ -87,8 +92,9 @@ def _run_demo(res: int, frac: float, preallocate: bool, seconds: float,
     }
     cmd = [sys.executable, "-m", DEMO, "--viewer"]
     with log.open("w") as fh:
-        proc = subprocess.Popen(cmd, env=env, cwd=str(ROOT), stdout=fh,
-                                stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(
+            cmd, env=env, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT
+        )
         try:
             time.sleep(seconds)
         finally:
@@ -131,15 +137,21 @@ def _dt_tail(log: Path, key: str) -> dict[str, float] | None:
         return s[min(n - 1, int(q * n))] * 1000
 
     return {
-        "n": n, "p50": pq(.5), "p99": pq(.99), "p999": pq(.999),
+        "n": n,
+        "p50": pq(0.5),
+        "p99": pq(0.99),
+        "p999": pq(0.999),
         "max": s[-1] * 1000,
         "gt100": sum(1 for x in s if x > 0.1),
         "gt1s": sum(1 for x in s if x > 1.0),
     }
 
 
-@hydra.main(version_base=None, config_path="configs",
-            config_name="preallocation_benchmark")
+@hydra.main(
+    version_base=None,
+    config_path="configs",
+    config_name="preallocation_benchmark",
+)
 def main(cfg: DictConfig) -> None:
     """Run one (resolution, fraction) cell and print its result row."""
     res = int(cfg.resolution)
@@ -152,12 +164,16 @@ def main(cfg: DictConfig) -> None:
     time.sleep(4)  # let the env reap + GPU free before the next sweep cell
     run_log = _newest_run_log()
     t = _dt_tail(run_log, VISION_DT_KEY) if run_log else None
-    row = (f"[bench] res={res} frac={frac} gpu_mb={sampler.peak_mb} "
-           f"oom={'Y' if oom else 'n'}")
+    row = (
+        f"[bench] res={res} frac={frac} gpu_mb={sampler.peak_mb} "
+        f"oom={'Y' if oom else 'n'}"
+    )
     if t is not None:
-        row += (f" n={t['n']} p50={t['p50']:.1f} p99={t['p99']:.1f} "
-                f"p99.9={t['p999']:.1f} max={t['max']:.0f} "
-                f">100ms={t['gt100']} >1s={t['gt1s']}")
+        row += (
+            f" n={t['n']} p50={t['p50']:.1f} p99={t['p99']:.1f} "
+            f"p99.9={t['p999']:.1f} max={t['max']:.0f} "
+            f">100ms={t['gt100']} >1s={t['gt1s']}"
+        )
     print(row)
 
 

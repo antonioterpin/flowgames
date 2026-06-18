@@ -26,19 +26,31 @@ setup_v1/replay
 > [!NOTE]
 > **Experiments not part of library**: Experiments are not part of the `flowgames` library. They import and configure it for a specific physical setup.
 
-### Shared utilities (`experiments/common/`)
+### Directory layout
 
-| Module | Content |
-|---|---|
-| `agents/dreamer/` | DreamerV3 agent: embodied framework integration, ninjax/JAX |
-| `agents/ppo/` | PPO agent via Stable Baselines 3 |
-| `agents/sine.py` | Open-loop sinusoidal reference agent (for system identification) |
-| `agents/replay/` | Replay agent for open-loop trajectory execution |
-| `viewer_demo/` | Setup-agnostic assembler for the [viewer demo](setup_v0/viewer_demo.md) (network, env, agents) |
-| `experiment_lifecycle` | Shared experiment runner: environment setup, shutdown coordination |
-| `data_collection.py` | Utilities for collecting offline datasets |
-| `filters.py` | Shared filter-bank configurations |
-| `rewards.py` | Shared reward function implementations |
+`src/experiments/` is organized **experiment-first**: each experiment owns the
+code for all of its setups, so editing one experiment across `setup_v0` and
+`setup_v1` stays under a single parent directory.
+
+```
+src/experiments/
+├── shared/                       # imported by MORE THAN ONE experiment
+│   ├── configs/                  # base hardware YAMLs + Hydra groups (see below)
+│   ├── agents/sine.py            # open-loop sinusoidal reference agent
+│   ├── data_collection.py        # offline dataset collection
+│   ├── rewards.py                # reusable reward implementations
+│   └── experiment_lifecycle.py   # env setup + shutdown coordination
+└── <experiment>/                 # open_loop_optimization · drag_control · replay · viewer_demo
+    ├── common/                   # shared across this experiment's setups
+    ├── setup_v0/                 # serial-rig wiring
+    └── setup_v1/                 # CAN-rig wiring
+```
+
+A module belongs in `shared/` only when more than one experiment imports it;
+code used by a single experiment lives under that experiment's `common/`. For
+example, the PPO/Dreamer launchers and filter factories under
+`drag_control/common/`, the solver layer under `open_loop_optimization/common/`,
+and the replay agent under `replay/common/`.
 
 ### Which setup?
 
@@ -60,20 +72,37 @@ Agent-driven (closed-loop) experiments follow the same file structure
 | `build_config.py` | Assembles `env_config` (reset spec, metadata) |
 | `process_configs.py` | Builds per-process configs (actuators, vision, agents) |
 | `launcher_fns.py` | Maps launcher function names to callables |
-| `reward_fns.py` | `functools.partial` bindings of `common/rewards.py` onto topics |
+| `reward_fns.py` | `functools.partial` bindings of `shared/rewards.py` onto topics |
 | `configs/config.yaml` | Hydra root; declares default config groups |
 | `configs/<group>/*.yaml` | Selectable options (e.g. `agent/ppo.yaml`, `teams/motor_only.yaml`) |
 | `configs/network.py` | Network topology (nodes, topics, connections) — Python module |
 | `configs/agents.py` | Agent configurations — Python module |
 
-Shared hardware YAMLs (`apisqueen.yaml`, `maxon.yaml`, `myactuator.yaml`, `torque_sensor.yaml`, `cylinders/`, `propellers/`) live in `experiments/common/configs/` and are resolved through Hydra's `pkg://experiments.common.configs` searchpath.
-
 > [!NOTE]
 > **Grid-based experiments**: Open-loop optimization experiments use a different layout with `base_configs.py`, `evaluator.py`, and solver-specific runners instead of the agent-driven layout.
 
+### Hardware configs (`shared/configs/`)
+
+The base YAML for every hardware device lives in `src/experiments/shared/configs/`,
+regardless of which setup currently drives it: `maxon.yaml` and `apisqueen.yaml`
+(serial, used by `setup_v0` today), `myactuator.yaml` (CAN, `setup_v1`),
+`torque_sensor.yaml`, and the `cylinders/` and `propellers/` Hydra groups.
+Agent-driven experiments pick them up through the `pkg://experiments.shared.configs`
+Hydra searchpath; grid experiments load them by path.
+
+A hardware config describes a **device**, not a setup. A *setup* is just the
+collection of experiments wired for one research rig, and an experiment is free to
+compose whatever devices it needs — a future experiment could drive the Maxon motor
+and the MyActuators together. Keeping every base device config in one folder lets
+experiments mix and match them freely; splitting them into per-setup or
+per-experiment config folders would scatter a single device's config across the
+tree and only grows more confusing as devices and setups multiply. Each experiment
+still keeps its *own* configs — network, agents, config groups, per-trial
+overrides — under its `configs/` directory.
+
 ### Available experiments (setup v0)
 
-v0's cylinder motor is a single Maxon EPOS2 on serial (no per-ID addressing), so v0 cannot do the richer adversarial / multi-team sweeps v1 supports.
+Setup v0 runs on the serial rig: a single Maxon EPOS2 cylinder motor and an Apisqueen ESC driving 3 propellers.
 
 | Experiment | Description |
 |---|---|
@@ -96,7 +125,7 @@ Each experiment has dedicated documentation with the setup-specific hardware tab
 
 To run any experiment in simulation:
 ```bash
-FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<name>.run
+FLOWGAMES_SIM=true uv run python -m experiments.<name>.setup_<version>.run
 ```
 
 ---
@@ -117,22 +146,22 @@ Build experiment configurations using these tutorials:
 
 ### Adding a new experiment
 
-1. Create `src/experiments/setup_<version>/<experiment_name>/`.
+1. Create `src/experiments/<experiment_name>/setup_<version>/`.
 2. Add `run.py`, `build_config.py`, `launcher_fns.py`, `reward_fns.py`.
-3. Add `configs/` with YAML files for each hardware component.
-4. Validate end-to-end in simulation: `FLOWGAMES_SIM=true uv run python -m experiments.setup_<version>.<experiment_name>.run`.
+3. Add `configs/` (network, agents, config groups); reuse hardware base YAMLs from `shared/configs/`.
+4. Validate end-to-end in simulation: `FLOWGAMES_SIM=true uv run python -m experiments.<experiment_name>.setup_<version>.run`.
 
 ### Building reusable utilities
 
 When adding new reward functions, agents, or other utilities:
 
-- **Don't add them to a single experiment** — build them in `src/experiments/common/` so they can be reused across multiple setups and experiments.
+- **Don't bury them in a single setup** — if more than one experiment will use a utility, put it in `src/experiments/shared/`; if it is shared only across one experiment's setups, put it in that experiment's `common/`.
 - Use `functools.partial` to bind experiment-specific parameters (e.g., topic names, thresholds) at runtime.
 - Place implementations in the appropriate module:
-  - Rewards → `common/rewards.py`
-  - Filters → `common/filters.py`
-  - Agents → `common/agents/<agent_name>/`
-  - Data collection → `common/data_collection.py`
+  - Rewards → `shared/rewards.py`
+  - Data collection → `shared/data_collection.py`
+  - Cross-experiment agents → `shared/agents/` (e.g. the sine agent)
+  - Experiment-specific code → that experiment's `common/` (e.g. `drag_control/common/filters.py`, the PPO/Dreamer launchers)
 - Document parameterization so other experiments can reuse it.
 
 ### Adding a new observation or action filter

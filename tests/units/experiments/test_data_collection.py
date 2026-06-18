@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from experiments.common import data_collection
-from experiments.common.data_collection import collect_torque_reference
+from experiments.shared import data_collection
+from experiments.shared.data_collection import collect_torque_reference
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 _KW: dict[str, Any] = {

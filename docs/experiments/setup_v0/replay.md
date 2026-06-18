@@ -78,7 +78,7 @@ Outputs:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     motor.trajectory_path=trajectories/cyl.csv motor.rate_hz=30.0
 ```
 
@@ -86,7 +86,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     props.trajectory_path=trajectories/props_events.csv \
     props.rate_hz=null
 ```
@@ -95,7 +95,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
-    experiments.setup_v0.replay.run \
+    experiments.replay.setup_v0.run \
     props.trajectory_path=trajectories/props.npz props.rate_hz=30.0 \
     motor.trajectory_path=trajectories/cyl.npz motor.rate_hz=30.0
 ```
@@ -108,6 +108,6 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ## Related
 
-- [common replay launcher](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/common/replay/launcher.py)--shared FlowGames lifecycle
-- [common replay agent](https://github.com/antonioterpin/flowgames/blob/feat-canbus/src/experiments/common/agents/replay/launcher.py)--trajectory formats and temporization
+- [common replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/common/launcher.py)--shared FlowGames lifecycle
+- [common replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/common/agents/replay/launcher.py)--trajectory formats and temporization
 - [drag control](drag_control.md)--closed-loop sibling experiment
