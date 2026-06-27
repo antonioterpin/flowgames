@@ -89,7 +89,7 @@ def make_resonance_reward(
 def build_open_loop_reward_fns(
     *,
     torque_topic: str,
-    reference_key: str,
+    reference_key: str | None,
     speed_topic: str | None = None,
     resonant_freq_hz: float = 1.0,
 ) -> dict[str, _RewardFn]:
@@ -97,7 +97,9 @@ def build_open_loop_reward_fns(
 
     Args:
         torque_topic: Torque topic the drag rewards read.
-        reference_key: Env-state key holding the baseline torque.
+        reference_key: Env-state key holding the baseline torque, or ``None``
+            to use a fixed 0 baseline (e.g. in sim, where the no-actuation
+            torque is exactly 0 and no calibration step runs).
         speed_topic: Actuator speed topic the ``resonance`` reward reads; when
             ``None`` the ``resonance`` mode is not registered.
         resonant_freq_hz: The rewarded frequency for the ``resonance`` mode.

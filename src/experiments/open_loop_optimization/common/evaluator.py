@@ -99,6 +99,7 @@ def make_evaluator(
     solver_name: str | None = None,
     tmp_prefix: str = "olo_cfg_",
     trial_timeout_s: float | None = None,
+    extra_port_env_vars: tuple[str, ...] = (),
 ) -> Evaluator:
     """Build an :data:`Evaluator` that shells out to ``run_one``.
 
@@ -127,6 +128,12 @@ def make_evaluator(
             hung trial is killed (process group) so the sweep keeps
             moving instead of wedging forever. Defaults to a generous
             bound derived from ``n_episodes`` / ``max_steps_per_episode``.
+        extra_port_env_vars: Additional port env vars (beyond the shared
+            :data:`_PORT_ENV_VARS`) that this setup binds and so needs a
+            fresh free port for each trial -- e.g. the agent RPC port and
+            the per-setup actuator-node ports. Without these, back-to-back
+            trials reuse a fixed port and collide once the prior trial's
+            socket lingers in ``TIME_WAIT``.
 
     Returns:
         An :data:`Evaluator` callable that scores one parameter point and
@@ -175,7 +182,8 @@ def make_evaluator(
         env = os.environ.copy()
         # Fresh free port per resource per trial: never collide with a
         # concurrent trial, a stale prior trial, or another operator.
-        for var in _PORT_ENV_VARS:
+        # dict.fromkeys dedupes while preserving order.
+        for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
             env[var] = str(_free_port())
         env["FLOWGAMES_EXPERIMENT_TIMESTAMP"] = run_timestamp
         env["FLOWGAMES_TRIAL_ID"] = str(trial_id)
