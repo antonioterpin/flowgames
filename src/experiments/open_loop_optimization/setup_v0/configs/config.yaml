@@ -1,0 +1,41 @@
+defaults:
+  - teams: motor_only
+  - solver: grid
+  - _self_
+
+# Episodes are short by default so a sim sweep is fast to run and eyeball: the
+# matched-filter law needs ~2 s to warm up, so each episode is long enough to
+# settle and hold steady. Bump these (e.g. 5 x 1800) for a hardware run.
+n_episodes: 2
+max_steps_per_episode: 300
+
+# Sim-only: host a water channel whose torque depends on the motor action, so
+# the sweep has a designed optimum (max at 1 Hz, min at 3 Hz, both at full
+# amplitude). The propellers slide the resonance band: above their 0.23 reset
+# baseline they raise the resonant frequency, below it they lower it, so the
+# motor optimum moves with the propeller level. Ignored on hardware. See
+# flowgames.sim_water_channel.laws.
+simulation:
+  law: factored_drag
+  sensor_topics: [torque]
+  sim_params:
+    actuator_key: cylinder
+    window_s: 2.0
+    gain: 1.0
+    f_low: 1.0
+    f_high: 3.0
+    # Propeller -> resonance-frequency coupling.
+    freq_shift_key: propellers
+    freq_shift_gain: 2.0
+    freq_shift_neutral: 0.23
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: open_loop_optimization_v0
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

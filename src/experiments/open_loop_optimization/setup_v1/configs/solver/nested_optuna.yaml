@@ -1,0 +1,14 @@
+# @package solver
+name: nested_optuna
+outer_team: team_increaser
+inner_team: team_reducer
+n_outer_trials: 20
+n_inner_trials: 15
+outer_direction: maximize
+inner_direction: maximize
+outer_search_space:
+  teams.increaser.sine.freq_hz: {type: float, low: 0.0, high: 10.0}
+  teams.increaser.sine.max_rpm: {type: float, low: 50.0, high: 150.0}
+inner_search_space:
+  teams.reducer.sine.freq_hz: {type: float, low: 0.0, high: 10.0}
+  teams.reducer.sine.max_rpm: {type: float, low: 50.0, high: 150.0}

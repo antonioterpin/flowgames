@@ -1,0 +1,10 @@
+# @package solver
+name: optuna
+objective_team: team_motor
+n_trials: 20
+direction: maximize
+seed: 0
+# amp is normalized: amp * max_actuation_speed (150) = rpm, so 0.5..1.0 = 75..150 rpm.
+search_space:
+  teams.motor.sine.amp: {type: float, low: 0.5, high: 1.0}
+  teams.motor.sine.freq_hz: {type: float, low: 0.0, high: 3.0}

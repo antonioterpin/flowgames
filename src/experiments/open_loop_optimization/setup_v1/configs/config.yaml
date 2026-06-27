@@ -1,0 +1,18 @@
+defaults:
+  - teams: cyl1_solo
+  - solver: grid
+  - _self_
+
+n_episodes: 5
+max_steps_per_episode: 1800
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: open_loop_optimization
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

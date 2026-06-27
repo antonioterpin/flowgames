@@ -1,0 +1,7 @@
+# @package _global_
+#
+# Single propeller sine agent. Motor stays at zero speed.
+teams:
+  prop:
+    reward: drag_reduction
+    sine: {amp: 0.025, bias: 0.23, freq_hz: 1.0}

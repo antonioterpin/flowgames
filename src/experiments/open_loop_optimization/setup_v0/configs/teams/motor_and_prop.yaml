@@ -1,0 +1,12 @@
+# @package _global_
+#
+# Two-agent setup: propeller sine + motor sine. Matches the legacy
+# ``open_loop_grid_two_agents`` experiment.
+teams:
+  prop:
+    reward: drag_reduction
+    sine: {amp: 0.025, bias: 0.23, freq_hz: 1.0}
+  motor:
+    reward: drag_reduction
+    sine: {amp: 1.0, bias: 0.0, freq_hz: 3.0}
+    max_actuation_speed: 150.0

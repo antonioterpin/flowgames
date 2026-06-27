@@ -1,0 +1,19 @@
+# @package _global_
+teams:
+  cyl:
+    reward: drag_reduction
+    sine: {amp: 1.0, bias: 0.0, freq_hz: 3.0, max_rpm: 150.0}
+    motors:
+      - {id: 1}
+      - {id: 2}
+      - {id: 3}
+      - {id: 4}
+      - {id: 5}
+      - {id: 6}
+  props:
+    reward: drag_increase
+    sine: {amp: 0.025, bias: 1.0, freq_hz: 1.0, max_rpm: 800.0}
+    motors:
+      - {id: 30}
+      - {id: 31}
+      - {id: 32}

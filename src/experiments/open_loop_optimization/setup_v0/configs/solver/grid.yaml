@@ -1,0 +1,9 @@
+# @package solver
+name: grid
+objective_team: team_motor
+direction: maximize  # maximize the score; the reward fn sets max/min torque
+# amp is normalized: amp * max_actuation_speed (150) = rpm
+# Debug freq step is 1.0; for the full sweep use 0.0..3.0 in steps of 0.1.
+params:
+  teams.motor.sine.amp: [0.5, 0.6667, 0.8333, 1.0]
+  teams.motor.sine.freq_hz: [0.0, 1.0, 2.0, 3.0]
