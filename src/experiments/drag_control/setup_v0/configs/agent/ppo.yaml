@@ -1,0 +1,5 @@
+# PPO agent
+type: ppo
+max_episodes: 60
+flow: true
+estimator: dis_jax

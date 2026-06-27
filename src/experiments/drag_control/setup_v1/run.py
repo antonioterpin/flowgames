@@ -1,0 +1,129 @@
+r"""Hydra entry point for the drag_control experiment (setup_v1).
+
+Unified runner that merges the setup_v0 ``ppo_drag_control`` and
+``dreamer_drag_control`` experiments. The agent (PPO / Dreamer) is
+selected via the Hydra ``agent=`` group and the motor layout via
+``cylinders=`` and ``propellers=`` groups (shared with the open-loop
+experiments).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+os.environ["WANDB_SILENT"] = "true"
+os.environ["WANDB_QUIET"] = "true"
+
+import hydra
+from hydra.core.hydra_config import HydraConfig
+from omegaconf import DictConfig
+
+from experiments.drag_control.setup_v1.build_config import (
+    MAX_STEPS_PER_EPISODE,
+    MotorLayout,
+    build_env_config,
+    build_motor_layout,
+)
+from experiments.drag_control.setup_v1.configs.agents import (
+    Agents,
+    build_agents_config,
+)
+from experiments.drag_control.setup_v1.configs.network import NETWORK_CONFIG
+from experiments.drag_control.setup_v1.launcher_fns import launcher_fns
+from experiments.drag_control.setup_v1.process_configs import (
+    build_process_configs,
+)
+from experiments.drag_control.setup_v1.reward_fns import reward_fns
+from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from flowgames.agents.types import AgentsConfig
+from flowgames.utils import main_process_timestamp
+
+EXPERIMENT_NAME: str = "drag_control"
+_LOG_TAG: str = "drag_control"
+
+
+@hydra.main(version_base=None, config_path="configs", config_name="config")
+def main(cfg: DictConfig) -> None:
+    """Run a single drag_control training experiment.
+
+    Args:
+        cfg: Hydra config selecting the agent, reward mode, and motor
+            layout (cylinders/propellers groups).
+    """
+    agent_type: str = str(cfg.agent.type)
+    max_episodes: int = int(cfg.agent.max_episodes)
+    flow_field: bool = bool(cfg.agent.flow)
+    estimator: str = str(cfg.agent.estimator)
+    reward_mode: str = str(cfg.mode)
+
+    layout: MotorLayout = build_motor_layout(
+        prop_ids=list[int](cfg.propellers.prop_ids),
+        prop_speeds_rpm=list[float](cfg.propellers.prop_speeds_rpm),
+        cylinder_ids=list[int](cfg.cylinders.cylinder_ids),
+    )
+
+    timestamp: str = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
+    training_run_name: str = f"{agent_type}_drag_{timestamp}"
+
+    output_dir: str = HydraConfig.get().runtime.output_dir
+    model_save_path: str = os.path.join(output_dir, "model")
+    logdir: str = os.path.join(output_dir, "logs")
+
+    print(
+        f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
+        f"flow={flow_field} estimator={estimator} "
+        f"n_cylinders={layout.n_cylinders} n_props={layout.n_props}"
+    )
+
+    base_agents_config: AgentsConfig = build_agents_config(flow_field)
+    agents_config: AgentsConfig = base_agents_config.update(
+        agents={
+            **base_agents_config.agents,
+            Agents.AGENT_0: base_agents_config.agents[Agents.AGENT_0].update(
+                reward_fn=reward_mode
+            ),
+        }
+    )
+
+    env_config: dict[str, Any] = build_env_config(
+        training_run_name=training_run_name,
+        layout=layout,
+        max_episodes=max_episodes,
+        experiment_name=EXPERIMENT_NAME,
+    )
+
+    process_configs: dict[str, dict[str, Any]] = build_process_configs(
+        agent_type=agent_type,
+        layout=layout,
+        flow_field=flow_field,
+        estimator=estimator,
+        max_episodes=max_episodes,
+        max_steps_per_episode=MAX_STEPS_PER_EPISODE,
+        model_save_path=model_save_path,
+        logdir=logdir,
+    )
+
+    run_flowgames_experiment(
+        experiment_name=EXPERIMENT_NAME,
+        training_run_name=training_run_name,
+        network_config=NETWORK_CONFIG,
+        process_configs=process_configs,
+        env_config=env_config,
+        launcher_fns=launcher_fns,
+        reward_fns=reward_fns,
+        agents_config=agents_config,
+        wandb_extras={
+            "agent": agent_type,
+            "mode": reward_mode,
+            "flow": flow_field,
+            "estimator": estimator,
+            "n_cylinders": layout.n_cylinders,
+            "n_props": layout.n_props,
+        },
+        log_tag=_LOG_TAG,
+    )
+
+
+if __name__ == "__main__":
+    main()

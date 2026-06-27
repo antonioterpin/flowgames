@@ -1,0 +1,28 @@
+estimator: dis_jax
+estimate_type: flow
+config:
+  jit: true
+  preset: 1
+  patch_size: 19
+  patch_stride: 3
+  grad_desc_iters: 16
+  var_refine_iters: 0
+  use_mean_normalization: false
+  use_spatial_propagation: false
+  use_temporal_propagation: false
+  start_level: 1
+  levels: 3
+  level_steps: 1
+  output_full_res: true
+  postprocess:
+    - name: resize_flow
+      target_height: 16
+      target_width: 16
+    - name: temporal_smoothing_ema
+      alpha: 0.5
+  preprocess:
+    - name: resize_image
+      target_height: 512
+      target_width: 512
+    - name: intensity_capping
+      n: 1.1

@@ -1,0 +1,5 @@
+# Dreamer agent
+type: dreamer
+max_episodes: 10
+flow: false
+estimator: dis_jax

@@ -1,0 +1,6 @@
+output_topic: agent.previous_action
+
+# Timer-based publishing at 30 Hz.
+sampling_hz: 30
+publish: true
+log: true

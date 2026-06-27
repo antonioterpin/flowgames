@@ -1,0 +1,23 @@
+r"""Closed-loop drag control experiment (setup v1).
+
+A unified RL drag-control experiment that selects the agent (PPO or
+Dreamer) via a Hydra ``agent=`` group, and the cylinder/propeller layout
+via ``cylinders=`` and ``propellers=`` groups (1--6 cylinders, 1--3
+propellers), mirroring ``open_loop_optimization``.
+
+Usage:
+
+.. code-block:: console
+
+    $ # PPO, default 1 cylinder + 3 propellers
+    $ GOGGLES_PORT=9472 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+        experiments.drag_control.setup_v1.run agent=ppo
+    $ # Dreamer with flow field, 3 cylinders
+    $ GOGGLES_PORT=9473 uv run python -m \
+        experiments.drag_control.setup_v1.run \
+        agent=dreamer cylinders=three agent.flow=true
+    $ # Multirun over modes
+    $ GOGGLES_PORT=9472 uv run python -m \
+        experiments.drag_control.setup_v1.run --multirun \
+        agent=ppo mode=drag_reduction,drag_increase
+"""

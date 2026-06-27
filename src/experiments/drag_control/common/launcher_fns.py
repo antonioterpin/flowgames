@@ -1,0 +1,65 @@
+"""Launcher function registry shared by drag_control setups."""
+
+from collections.abc import Callable
+from typing import Any
+
+from tinyros import TinyNetworkConfig
+
+from experiments.drag_control.common.filters import identity_filter_factory
+from flowgames.actuation import launch_actuator
+from flowgames.agents.types import AgentsConfig
+from flowgames.aux_nodes.filter_bank import (
+    launch_filter_bank as _launch_filter_bank_base,
+)
+from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
+from flowgames.vision.camera_launcher import launch_camera
+
+
+def launch_filter_bank(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Filter bank launcher with the identity filter pre-bound.
+
+    Args:
+        config: Filter-bank node configuration dict.
+        agents_config: Agent wiring config passed through to the node.
+        network_config: TinyROS network configuration for the node.
+    """
+    _launch_filter_bank_base(
+        config,
+        agents_config,
+        network_config,
+        filter_fn_factory=identity_filter_factory,
+    )
+
+
+def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
+    """Resolve and call the PPO launcher lazily (imports stable_baselines3)."""
+    from experiments.drag_control.common.agents.ppo import launch_ppo_agent
+
+    launch_ppo_agent(*args, **kwargs)
+
+
+def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
+    """Resolve and call the Dreamer launcher lazily (imports gym/dreamer)."""
+    from experiments.drag_control.common.agents.dreamer import (
+        launch_dreamer_agent,
+    )
+
+    launch_dreamer_agent(*args, **kwargs)
+
+
+# Agent launchers are wrapped so their optional dependencies (stable_baselines3
+# for PPO, gym for Dreamer) are imported only when that agent is actually
+# launched -- not at module import, so running one agent never requires the
+# other's dependencies.
+launcher_fns: dict[str, Callable[..., None]] = {
+    "launch_actuator": launch_actuator,
+    "launch_camera": launch_camera,
+    "launch_torque_sensor": launch_torque_sensor,
+    "launch_filter_bank": launch_filter_bank,
+    "launch_ppo_agent": _launch_ppo_agent,
+    "launch_dreamer_agent": _launch_dreamer_agent,
+}

@@ -1,0 +1,80 @@
+"""Unit tests for the replay tracking reward.
+
+The reward scores how closely the replayed actuator feedback tracks the
+expected per-step command sequence. An ideal sim tracker returns the applied
+command as feedback, so a faithful replay scores ~0; any deviation (wrong
+motor mapping, scaling, or timing) drives it negative. State is duck-typed
+(the reward only reads ``agents[id].n_steps`` and ``latest_measurements``).
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+from experiments.shared.rewards import make_replay_tracking_reward
+
+_TOPIC = "/myactuator/feedback"
+_AGENT = "replay"
+_SCALE = 1000.0
+# 3 steps, 2 motors, normalized commands in [-1, 1].
+_EXPECTED = np.array([[0.3, -0.5], [0.4, -0.6], [0.2, 0.1]])
+
+
+def _state(n_steps: int, feedback: Any) -> Any:
+    """Duck-typed FlowGamesEnvironmentState exposing what the reward reads.
+
+    Args:
+        n_steps: Number of steps the agent has taken; selects the expected
+            command frame the reward compares against.
+        feedback: Latest actuator feedback array published on ``_TOPIC``.
+
+    Returns:
+        A ``SimpleNamespace`` mimicking the environment state, exposing
+        ``agents[_AGENT].n_steps`` and ``latest_measurements[_TOPIC]``.
+    """
+    return SimpleNamespace(
+        agents={_AGENT: SimpleNamespace(n_steps=n_steps)},
+        latest_measurements={_TOPIC: feedback},
+    )
+
+
+def _reward() -> Any:
+    """Build the replay tracking reward over the module-level fixtures.
+
+    Returns:
+        The reward callable produced by ``make_replay_tracking_reward`` for
+        ``_EXPECTED`` on ``_TOPIC``/``_AGENT`` at ``_SCALE``.
+    """
+    return make_replay_tracking_reward(
+        _EXPECTED, feedback_topic=_TOPIC, agent_id=_AGENT, scale=_SCALE
+    )
+
+
+def test_perfect_replay_scores_zero() -> None:
+    """Feedback equal to the expected command (scaled) scores 0 every step."""
+    reward = _reward()
+    for k in range(len(_EXPECTED)):
+        assert reward(_state(k, _EXPECTED[k] * _SCALE)) == pytest.approx(0.0)
+
+
+def test_mismatch_scores_negative_by_the_error() -> None:
+    """A uniform 0.1 (normalized) tracking error scores -0.1."""
+    reward = _reward()
+    off = (_EXPECTED[0] + 0.1) * _SCALE
+    assert reward(_state(0, off)) == pytest.approx(-0.1)
+
+
+def test_step_index_past_end_clamps_to_last_frame() -> None:
+    """Steps beyond the trajectory reuse the last expected frame."""
+    reward = _reward()
+    assert reward(_state(99, _EXPECTED[-1] * _SCALE)) == pytest.approx(0.0)
+
+
+def test_wrong_feedback_width_is_neutral() -> None:
+    """Mismatched feedback width returns 0 (cannot score)."""
+    reward = _reward()
+    assert reward(_state(0, np.array([0.3]) * _SCALE)) == 0.0

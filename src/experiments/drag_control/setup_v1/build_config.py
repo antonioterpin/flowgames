@@ -1,0 +1,226 @@
+r"""Environment / motor configuration factory for drag_control (setup_v1).
+
+Builds the env config (reset_spec, command_topics, metadata) and the
+motor layout (CAN ids, per-motor max actuation speeds, normalised
+propeller baselines) for an arbitrary number of cylinders + propellers.
+
+Propellers and cylinders are homogeneous MyActuator CAN motors; their
+role is defined by configuration:
+
+- **Propellers** hold at a constant signed RPM during episodes resets.
+- **Cylinders** are commanded by the RL agent (PPO / Dreamer).
+
+The agent outputs normalised commands in :math:`[-1, 1]`; the actual RPM
+is obtained by multiplying by each motor's ``max_actuation_speed``.  For
+a propeller commanded at signed speed :math:`s` RPM during reset, we set
+``max_actuation_speed = |s|`` and the reset baseline to
+:math:`\operatorname{sign}(s)`, so
+
+.. math::
+
+    \text{baseline} \cdot \text{max\_actuation\_speed} = s \text{ RPM}.
+"""
+
+from __future__ import annotations
+
+import functools
+from dataclasses import dataclass
+from typing import Any
+
+from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
+from experiments.shared.data_collection import collect_torque_reference
+from flowgames.environment.types import FlowGamesCmd
+
+TORQUE_REFERENCE_KEY: str = "torque_reference"
+RESET_ENV_SLEEP_S: float = 60.0
+MAX_STEPS_PER_EPISODE: int = 1800  # 60s * 30Hz
+
+PROP_MAX_RPM: float = 350.0
+CYLINDER_MAX_RPM: float = 150.0
+
+_EPS_RPM: float = 1.0
+
+
+@dataclass(frozen=True)
+class MotorLayout:
+    """Resolved motor layout for a drag_control run.
+
+    Attributes:
+        motor_ids: CAN ids in the order propellers-then-cylinders.
+        max_actuation_speed: Per-motor max RPM, same order as ``motor_ids``.
+        reset_baseline: Per-motor normalised reset value in [-1, 1].
+        n_props: Number of propellers.
+        n_cylinders: Number of cylinders (= action dim of interest).
+    """
+
+    motor_ids: list[int]
+    max_actuation_speed: list[float]
+    reset_baseline: list[float]
+    n_props: int
+    n_cylinders: int
+
+    @property
+    def n_total(self) -> int:
+        """Total motor count (= ``n_props + n_cylinders``).
+
+        Returns:
+            The sum of ``n_props`` and ``n_cylinders``.
+        """
+        return self.n_props + self.n_cylinders
+
+
+def _prop_signal(speed_rpm: float) -> tuple[float, float]:
+    """Return ``(max_rpm, normalised_bias)`` for a propeller speed.
+
+    Args:
+        speed_rpm: Signed propeller speed in RPM.
+
+    Returns:
+        Tuple of ``(max_rpm, normalised_bias)``: the magnitude used as the
+        motor's max actuation speed and the signed reset baseline in
+        ``[-1, 1]``.
+    """
+    if speed_rpm > 0:
+        return speed_rpm, 1.0
+    if speed_rpm < 0:
+        return -speed_rpm, -1.0
+    return _EPS_RPM, 0.0
+
+
+def build_motor_layout(
+    *,
+    prop_ids: list[int],
+    prop_speeds_rpm: list[float],
+    cylinder_ids: list[int],
+) -> MotorLayout:
+    """Resolve the propeller + cylinder layout.
+
+    Args:
+        prop_ids: CAN ids of the propellers.
+        prop_speeds_rpm: Signed RPM speeds, one per propeller.
+        cylinder_ids: CAN ids of the cylinders.
+
+    Returns:
+        The resolved :class:`MotorLayout` with motors ordered
+        propellers-then-cylinders.
+
+    Raises:
+        ValueError: If ``prop_ids`` and ``prop_speeds_rpm`` differ in length.
+    """
+    if len(prop_ids) != len(prop_speeds_rpm):
+        raise ValueError(
+            f"prop_ids length ({len(prop_ids)}) != "
+            f"prop_speeds_rpm length ({len(prop_speeds_rpm)})"
+        )
+
+    n_props: int = len(prop_ids)
+    n_cylinders: int = len(cylinder_ids)
+
+    prop_signals: list[tuple[float, float]] = [
+        _prop_signal(speed_rpm=float(s)) for s in prop_speeds_rpm
+    ]
+    prop_max: list[float] = [m for m, _ in prop_signals]
+    prop_bias: list[float] = [b for _, b in prop_signals]
+
+    return MotorLayout(
+        motor_ids=list[int](prop_ids) + list[int](cylinder_ids),
+        max_actuation_speed=prop_max + [CYLINDER_MAX_RPM] * n_cylinders,
+        reset_baseline=prop_bias + [0.0] * n_cylinders,
+        n_props=n_props,
+        n_cylinders=n_cylinders,
+    )
+
+
+def build_env_config(
+    *,
+    training_run_name: str,
+    layout: MotorLayout,
+    max_episodes: int,
+    experiment_name: str,
+) -> dict[str, Any]:
+    """Build the env config (reset_spec + metadata) for drag_control.
+
+    Args:
+        training_run_name: Name identifying this training run.
+        layout: Resolved motor layout (sets the reset action dim).
+        max_episodes: Number of episodes for the run.
+        experiment_name: Name of the experiment.
+
+    Returns:
+        The env config dict with ``reset_spec``, command topics, and run
+        metadata for :class:`FlowGamesEnvironment`.
+    """
+    reset_zeros: list[float] = [0.0] * layout.n_total
+    reset_baseline: list[float] = list[float](layout.reset_baseline)
+
+    return {
+        "env_node_name": Nodes.ENV,
+        "command_topics": {
+            Nodes.MOTORS: Topics.MOTORS_CMD,
+            Nodes.VISION: Topics.VISION_CMD,
+            Nodes.TORQUE: Topics.TORQUE_CMD,
+            Nodes.FILTER: Topics.FILTER_CMD,
+        },
+        "reset_spec": [
+            [
+                (
+                    Nodes.MOTORS,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "speed",
+                            "values": reset_zeros,
+                            "wait": False,
+                        },
+                    ),
+                ),
+            ],
+            [
+                (
+                    Nodes.MOTORS,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "speed",
+                            "values": reset_baseline,
+                            "wait": False,
+                        },
+                    ),
+                ),
+            ],
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="sleep",
+                        data={"duration": RESET_ENV_SLEEP_S},
+                    ),
+                ),
+            ],
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="data_collection",
+                        data={
+                            "topic": Topics.TORQUE_FILTERED,
+                            "fn": functools.partial(
+                                collect_torque_reference,
+                                torque_topic=Topics.TORQUE_FILTERED,
+                                output_key=TORQUE_REFERENCE_KEY,
+                                window_size=30,
+                                stable_after=3.0,
+                                stability_range=(-0.15, 0.15),
+                            ),
+                        },
+                    ),
+                ),
+            ],
+        ],
+        "info_topic": Topics.INFO,
+        "first_episode_number": 0,
+        "experiment": experiment_name,
+        "training_run_name": training_run_name,
+        "max_episodes": max_episodes,
+        "max_steps_per_episode": MAX_STEPS_PER_EPISODE,
+    }
