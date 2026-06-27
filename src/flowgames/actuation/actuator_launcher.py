@@ -207,7 +207,9 @@ def launch_actuator(
 
     now = time.perf_counter()
     start_time: float = run_start_time if run_start_time is not None else now
-    while start_time < now:
+    # Align to the next publish deadline. With no publish/log schedule period
+    # is 0, so there is no grid to align to -- skip it (a 0 step would spin).
+    while period > 0.0 and start_time < now:
         start_time += period
     delay: float = 0.0
     last_publish_time: float = time.perf_counter()
