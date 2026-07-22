@@ -9,7 +9,7 @@ teams:
       - {id: 3}
   props:
     reward: drag_increase
-    sine: {amp: 0.025, bias: 1.0, freq_hz: 1.0, max_rpm: 800.0}
+    sine: {amp: 0.025, bias: 0.975, freq_hz: 1.0, max_rpm: 800.0}
     motors:
       - {id: 30}
       - {id: 31}

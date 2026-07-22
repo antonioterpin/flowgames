@@ -1,4 +1,5 @@
 # @package solver
+# use with teams=cyl3_vs_cyl3 (defines increaser/reducer)
 name: grid_x_optuna
 outer_team: team_increaser
 inner_team: team_reducer

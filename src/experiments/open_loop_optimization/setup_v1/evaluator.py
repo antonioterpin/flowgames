@@ -17,8 +17,19 @@ from experiments.open_loop_optimization.common.evaluator import (
     make_evaluator as _make_evaluator_common,
 )
 from experiments.open_loop_optimization.common.solver_types import Evaluator
+from experiments.open_loop_optimization.setup_v1.configs.agents import (
+    ENV_AGENT_RPC_PORT_ENV,
+)
 
 _RUN_ONE_MODULE: str = "experiments.open_loop_optimization.setup_v1.run_one"
+
+# Port v1 binds that the shared evaluator does not freshen by default: the
+# agent RPC server. It must get a fresh free port per trial or back-to-back
+# trials collide (TIME_WAIT on a fixed port -> "Address already in use",
+# which fails the trial and the objective). Unlike v0, v1 drives every motor
+# from one CAN actuator node, so it has no extra serial-actuator ports to add
+# (the single motors/torque/environment nodes already use the shared vars).
+_EXTRA_PORT_ENV_VARS: tuple[str, ...] = (ENV_AGENT_RPC_PORT_ENV,)
 
 __all__ = ["Evaluator", "artifacts_dir_for", "make_evaluator"]
 
@@ -47,4 +58,5 @@ def make_evaluator(
         run_timestamp=run_timestamp,
         run_one_module=_RUN_ONE_MODULE,
         solver_name=solver_name,
+        extra_port_env_vars=_EXTRA_PORT_ENV_VARS,
     )

@@ -202,6 +202,11 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         "launch_sine_agent": launch_sine_agent,
     }
 
+    # Unlike v0, v1 targets CAN hardware only -- there is no sim water-channel
+    # path whose no-actuation baseline is exactly 0. So the per-trial torque
+    # baseline is always calibrated: reference_key is set unconditionally (and
+    # the data_collection reset step below is always appended), with none of
+    # v0's hardware-conditional gating.
     reward_fns = build_open_loop_reward_fns(
         torque_topic=Topics.TORQUE_FILTERED,
         reference_key=TORQUE_REFERENCE_KEY,
@@ -256,6 +261,11 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                     ),
                 ),
             ],
+            # CAN-hardware only: the torque baseline drifts, so calibrate it
+            # every reset by waiting for the reading to stabilise. There is no
+            # sim water-channel path here, so this step is never gated out (v0
+            # skips it in sim, where the baseline is 0 and nothing drives the
+            # channel during reset).
             [
                 (
                     Nodes.ENV,
