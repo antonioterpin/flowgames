@@ -62,10 +62,40 @@ def test_perfect_replay_scores_zero() -> None:
 
 
 def test_mismatch_scores_negative_by_the_error() -> None:
-    """A uniform 0.1 (normalized) tracking error scores -0.1."""
+    """A per-motor asymmetric error scores the mean absolute deviation.
+
+    Offsets differ per motor (+0.1 on motor 0, -0.3 on motor 1) so a
+    reward that only scored a single motor would not reproduce the -0.2
+    mean; this pins that every motor channel is compared.
+    """
     reward = _reward()
-    off = (_EXPECTED[0] + 0.1) * _SCALE
-    assert reward(_state(0, off)) == pytest.approx(-0.1)
+    off = (_EXPECTED[0] + np.array([0.1, -0.3])) * _SCALE
+    # mean(|+0.1|, |-0.3|) = 0.2
+    assert reward(_state(0, off)) == pytest.approx(-0.2)
+
+
+def test_agent_absent_defaults_to_step_zero_frame() -> None:
+    """With the agent missing from state, the reward scores against frame 0.
+
+    ``state.agents.get(agent_id)`` returns None (e.g. the very first call,
+    before any step is recorded), so ``step`` defaults to 0: frame-0
+    feedback scores 0, and frame-1 feedback is scored against frame 0.
+    """
+    reward = _reward()
+    absent_at_frame0 = SimpleNamespace(
+        agents={},
+        latest_measurements={_TOPIC: _EXPECTED[0] * _SCALE},
+    )
+    assert reward(absent_at_frame0) == pytest.approx(0.0)
+
+    # Frame-1 feedback is still compared against frame 0 (step defaulted to
+    # 0), proving the None-agent branch does not advance the index.
+    absent_at_frame1 = SimpleNamespace(
+        agents={},
+        latest_measurements={_TOPIC: _EXPECTED[1] * _SCALE},
+    )
+    # mean(|0.4-0.3|, |-0.6-(-0.5)|) = mean(0.1, 0.1) = 0.1
+    assert reward(absent_at_frame1) == pytest.approx(-0.1)
 
 
 def test_step_index_past_end_clamps_to_last_frame() -> None:

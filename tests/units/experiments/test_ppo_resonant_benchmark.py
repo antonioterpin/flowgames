@@ -14,6 +14,13 @@ maximum-amplitude command). The test trains PPO, then verifies the *learned*
 policy against the real ``resonant_drag_law``: its command's dominant frequency
 is 1 Hz and its windowed torque is near the optimum, far above zero-, wrong-
 frequency-, and random-action baselines.
+
+Requires the optional ``stable-baselines3`` extra (stable-baselines3 + torch),
+which is *not* installed by CI's ``uv sync --extra dev``. Install it with
+``uv sync --extra dev --extra stable-baselines3``; the module-level
+``importorskip`` guards below skip the whole module when it is absent. The
+module carries the ``rl`` marker so these tests can be selected (or excluded)
+with ``-m rl``.
 """
 
 from __future__ import annotations
@@ -22,6 +29,8 @@ from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+
+pytestmark = pytest.mark.rl
 
 pytest.importorskip("stable_baselines3")
 pytest.importorskip("torch")

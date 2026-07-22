@@ -194,6 +194,7 @@ markers = [
         "live_hw: tests that command physical devices when hardware is attached (auto-applied by path; opt in with FLOWGAMES_RUN_HW_TESTS=1 or select with -m live_hw)",
         "run_explicitly: long/disruptive tests (e.g. soak); skipped unless selected with -m run_explicitly",
         "benchmark: asserts a timing budget rather than a behavior (auto-applied by path; skipped unless selected with -m benchmark)",
+        "rl: reinforcement-learning tests requiring the optional stable-baselines3 extra (install with `uv sync --extra dev --extra stable-baselines3`; select with -m rl)",
 ]
 filterwarnings = [
         "error",
