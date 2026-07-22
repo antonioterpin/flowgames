@@ -11,6 +11,13 @@ REQUIRED_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "model_save_path": str,
     "dreamer_configs": list,
     "logdir": str,
+}
+
+# ``steps`` and ``save_every`` are optional (``launch.py`` forwards them to
+# the Dreamer main only when present). Validate their types when supplied,
+# but do not require them -- otherwise a caller that legitimately omits them
+# would hit a spurious ValueError before the optional path runs.
+OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "steps": (int, float),
     "save_every": (int, float),
 }
@@ -50,6 +57,19 @@ def input_checks(config: dict[str, Any]) -> None:
             (k, type(config[k]), REQUIRED_CONFIG_KEYS[k]) for k in wrong_type
         ]
         raise TypeError(f"Config keys with wrong types: {details}")
+
+    # Type-check optional keys only when present.
+    wrong_type_optional = [
+        k
+        for k in OPTIONAL_CONFIG_KEYS
+        if k in config and not isinstance(config[k], OPTIONAL_CONFIG_KEYS[k])
+    ]
+    if wrong_type_optional:
+        details = [
+            (k, type(config[k]), OPTIONAL_CONFIG_KEYS[k])
+            for k in wrong_type_optional
+        ]
+        raise TypeError(f"Optional config keys with wrong types: {details}")
 
     # Check env_wrapper_config
     env_wrapper_config = config["env_wrapper_config"]

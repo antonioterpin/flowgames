@@ -5,30 +5,36 @@ drag_control; they differ only in:
 
 - the concrete ``Topics`` / ``Nodes`` / ``Agents`` symbols (setup-
   specific Hydra configs / hardware topology), and
-- the number of motors driving the action dimension (v0 always has
-  1 cylinder, v1 has 1-N motors).
+- the agent action dimension, which is the number of agent-commanded
+  cylinders (v0 always has 1 cylinder, v1 has 1-N cylinders). Only
+  cylinders are commanded by the agent; propellers hold their reset
+  baseline.
 
 Call sites pass their setup-specific enums and the resolved
-``n_total``; the builders return the dict the downstream agent process
-consumes.
+``action_dim``; the builders return the dict the downstream agent
+process consumes.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from flowgames.utils import POLLING_TIME_S
-
 __all__ = [
     "build_dreamer_drag_control_config",
     "build_ppo_drag_control_config",
 ]
 
+# Observation polling rate (Hz) for both agents. The env runs at 30 Hz, so
+# both PPO and Dreamer poll observations at the same rate. (Dreamer
+# previously polled at ``1 / POLLING_TIME_S`` = 100 kHz -- an inverted
+# busy-wait constant that spun the RPC loop every 10 us.)
+_OBS_POLLING_HZ: float = 30.0
+
 
 def _obs_shapes(
     *,
     topics: Any,
-    n_total: int,
+    action_dim: int,
     flow_field: bool,
 ) -> dict[str, tuple[int, ...]]:
     """Build the observation-shape map for the drag_control agent.
@@ -37,7 +43,8 @@ def _obs_shapes(
         topics: Setup-specific ``Topics`` class supplying the
             ``TORQUE_FILTERED``, ``MOTOR_SPEED``, ``PREVIOUS_ACTION``,
             and ``VISION_FLOW`` topic-name constants.
-        n_total: Number of motors, i.e. the previous-action dimension.
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count), i.e. the previous-action dimension.
         flow_field: If True, add the optical flow grid shape.
 
     Returns:
@@ -46,7 +53,7 @@ def _obs_shapes(
     shapes: dict[str, tuple[int, ...]] = {
         topics.TORQUE_FILTERED: (1,),
         topics.MOTOR_SPEED: (1,),
-        topics.PREVIOUS_ACTION: (n_total,),
+        topics.PREVIOUS_ACTION: (action_dim,),
     }
     if flow_field:
         shapes[topics.VISION_FLOW] = (16, 16, 2)
@@ -58,9 +65,8 @@ def _env_wrapper_config(
     topics: Any,
     nodes: Any,
     agents: Any,
-    n_total: int,
+    action_dim: int,
     flow_field: bool,
-    obs_polling_freq: float,
 ) -> dict[str, Any]:
     """Build the env-wrapper config block shared by both agent builders.
 
@@ -70,9 +76,9 @@ def _env_wrapper_config(
         nodes: Setup-specific ``Nodes`` class supplying the env node
             name.
         agents: Setup-specific ``Agents`` class supplying the agent id.
-        n_total: Number of motors, i.e. the action dimension.
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count).
         flow_field: Whether the agent observes the optical flow grid.
-        obs_polling_freq: Observation polling frequency in Hz.
 
     Returns:
         The env-wrapper config dict nested under ``env_wrapper_config``.
@@ -80,15 +86,15 @@ def _env_wrapper_config(
     return {
         "agent_id": agents.AGENT_0,
         "env_node_name": nodes.ENV,
-        "obs_polling_freq": obs_polling_freq,
+        "obs_polling_freq": _OBS_POLLING_HZ,
         "action_descriptions": {
             topics.MOTOR_ACTION: {
                 "type": "continuous",
-                "size": n_total,
+                "size": action_dim,
             }
         },
         "obs_shapes": _obs_shapes(
-            topics=topics, n_total=n_total, flow_field=flow_field
+            topics=topics, action_dim=action_dim, flow_field=flow_field
         ),
     }
 
@@ -98,7 +104,7 @@ def build_ppo_drag_control_config(
     topics: Any,
     nodes: Any,
     agents: Any,
-    n_total: int,
+    action_dim: int,
     flow_field: bool,
     max_episodes: int,
     max_steps_per_episode: int,
@@ -117,7 +123,8 @@ def build_ppo_drag_control_config(
         nodes: Setup-specific ``Nodes`` class supplying the env node
             name.
         agents: Setup-specific ``Agents`` class supplying the agent id.
-        n_total: Number of motors, i.e. the action dimension.
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count); the propellers are never commanded by the agent.
         flow_field: Whether the agent observes the optical flow grid.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
@@ -132,9 +139,8 @@ def build_ppo_drag_control_config(
             topics=topics,
             nodes=nodes,
             agents=agents,
-            n_total=n_total,
+            action_dim=action_dim,
             flow_field=flow_field,
-            obs_polling_freq=30.0,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
         "policy": "MlpPolicy",
@@ -147,7 +153,7 @@ def build_dreamer_drag_control_config(
     topics: Any,
     nodes: Any,
     agents: Any,
-    n_total: int,
+    action_dim: int,
     flow_field: bool,
     max_episodes: int,
     max_steps_per_episode: int,
@@ -168,7 +174,8 @@ def build_dreamer_drag_control_config(
         nodes: Setup-specific ``Nodes`` class supplying the env node
             name.
         agents: Setup-specific ``Agents`` class supplying the agent id.
-        n_total: Number of motors, i.e. the action dimension.
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count); the propellers are never commanded by the agent.
         flow_field: Whether the agent observes the optical flow grid.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
@@ -185,9 +192,8 @@ def build_dreamer_drag_control_config(
             topics=topics,
             nodes=nodes,
             agents=agents,
-            n_total=n_total,
+            action_dim=action_dim,
             flow_field=flow_field,
-            obs_polling_freq=1.0 / POLLING_TIME_S,
         ),
         "total_timesteps": total_timesteps,
         "verbose": 1,

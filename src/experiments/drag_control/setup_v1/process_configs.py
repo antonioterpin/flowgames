@@ -75,7 +75,7 @@ def build_process_configs(
     agent_launch = resolve_agent_launcher(agent_type)
     if agent_type == "ppo":
         agent_cfg: dict[Any, Any] = build_ppo_agent_config(
-            n_total=layout.n_total,
+            action_dim=layout.n_cylinders,
             flow_field=flow_field,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
@@ -83,7 +83,7 @@ def build_process_configs(
         )
     else:
         agent_cfg = build_dreamer_agent_config(
-            n_total=layout.n_total,
+            action_dim=layout.n_cylinders,
             flow_field=flow_field,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,

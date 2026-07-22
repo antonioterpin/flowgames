@@ -13,17 +13,18 @@ from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 
 def build_dreamer_agent_config(
     *,
-    n_total: int,
+    action_dim: int,
     flow_field: bool,
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
     logdir: str,
 ) -> dict[str, Any]:
-    """Build Dreamer agent config for ``n_total`` motors.
+    """Build Dreamer agent config for ``action_dim`` cylinders.
 
     Args:
-        n_total: Total number of motors (sets the agent action dim).
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count); propellers are not commanded by the agent.
         flow_field: Whether the agent observes the flow grid.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.
@@ -37,7 +38,7 @@ def build_dreamer_agent_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,
-        n_total=n_total,
+        action_dim=action_dim,
         flow_field=flow_field,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

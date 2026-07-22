@@ -10,7 +10,9 @@ from experiments.drag_control.common.agent_builders import (
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
 
-_N_TOTAL: int = 1
+# The v0 rig has a single agent-commanded cylinder, so the action
+# dimension is fixed at 1 (propellers are baseline-only, on a separate node).
+_ACTION_DIM: int = 1
 
 
 def build_ppo_agent_config(
@@ -35,7 +37,7 @@ def build_ppo_agent_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,
-        n_total=_N_TOTAL,
+        action_dim=_ACTION_DIM,
         flow_field=flow_field,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

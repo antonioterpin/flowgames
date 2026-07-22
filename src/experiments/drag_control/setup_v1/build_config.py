@@ -7,8 +7,23 @@ propeller baselines) for an arbitrary number of cylinders + propellers.
 Propellers and cylinders are homogeneous MyActuator CAN motors; their
 role is defined by configuration:
 
-- **Propellers** hold at a constant signed RPM during episodes resets.
-- **Cylinders** are commanded by the RL agent (PPO / Dreamer).
+- **Propellers** hold at a constant signed RPM. They are set once, from
+  their reset baseline, and are *never* commanded by the agent during an
+  episode -- otherwise a fresh policy could drag the propellers toward
+  0 RPM (destroying the flow being studied) and reward-hack
+  ``drag_reduction`` by slowing propellers instead of actuating the
+  cylinders.
+- **Cylinders** are the only motors commanded by the RL agent (PPO /
+  Dreamer); the agent's action dimension equals ``n_cylinders``.
+
+Motor ordering is **cylinders-then-propellers**. The unified MyActuator
+node applies the agent's ``MOTOR_ACTION`` positionally (action index
+``i`` -> ``motor_ids[i]``), so putting the cylinders first lets the
+agent's width-``n_cylinders`` action address exactly the cylinders,
+while the trailing propeller channels are left at their reset baseline
+(the actuator leaves motors it is not commanded unchanged). This is the
+single-node analogue of setup_v0, where the agent commands only the
+separate cylinder node and the propeller node is baseline-only.
 
 The agent outputs normalised commands in :math:`[-1, 1]`; the actual RPM
 is obtained by multiplying by each motor's ``max_actuation_speed``.  For
@@ -35,7 +50,6 @@ TORQUE_REFERENCE_KEY: str = "torque_reference"
 RESET_ENV_SLEEP_S: float = 60.0
 MAX_STEPS_PER_EPISODE: int = 1800  # 60s * 30Hz
 
-PROP_MAX_RPM: float = 350.0
 CYLINDER_MAX_RPM: float = 150.0
 
 _EPS_RPM: float = 1.0
@@ -45,12 +59,18 @@ _EPS_RPM: float = 1.0
 class MotorLayout:
     """Resolved motor layout for a drag_control run.
 
+    Motors are ordered **cylinders-then-propellers** so the agent's
+    width-``n_cylinders`` action (applied positionally by the motor node)
+    addresses exactly the cylinders; the trailing propeller channels stay
+    at their reset baseline.
+
     Attributes:
-        motor_ids: CAN ids in the order propellers-then-cylinders.
+        motor_ids: CAN ids in the order cylinders-then-propellers.
         max_actuation_speed: Per-motor max RPM, same order as ``motor_ids``.
-        reset_baseline: Per-motor normalised reset value in [-1, 1].
+        reset_baseline: Per-motor normalised reset value in [-1, 1], same
+            order as ``motor_ids`` (cylinders 0.0, then propeller biases).
         n_props: Number of propellers.
-        n_cylinders: Number of cylinders (= action dim of interest).
+        n_cylinders: Number of cylinders (= the agent action dimension).
     """
 
     motor_ids: list[int]
@@ -102,7 +122,8 @@ def build_motor_layout(
 
     Returns:
         The resolved :class:`MotorLayout` with motors ordered
-        propellers-then-cylinders.
+        cylinders-then-propellers (so the agent's width-``n_cylinders``
+        action addresses exactly the cylinders).
 
     Raises:
         ValueError: If ``prop_ids`` and ``prop_speeds_rpm`` differ in length.
@@ -122,10 +143,14 @@ def build_motor_layout(
     prop_max: list[float] = [m for m, _ in prop_signals]
     prop_bias: list[float] = [b for _, b in prop_signals]
 
+    # Cylinders first: the agent's width-n_cylinders action is applied
+    # positionally by the motor node (action index i -> motor_ids[i]), so
+    # cylinders must occupy indices 0..n_cylinders-1. Propellers follow and
+    # are only ever set from their reset baseline (never by the agent).
     return MotorLayout(
-        motor_ids=list[int](prop_ids) + list[int](cylinder_ids),
-        max_actuation_speed=prop_max + [CYLINDER_MAX_RPM] * n_cylinders,
-        reset_baseline=prop_bias + [0.0] * n_cylinders,
+        motor_ids=list[int](cylinder_ids) + list[int](prop_ids),
+        max_actuation_speed=[CYLINDER_MAX_RPM] * n_cylinders + prop_max,
+        reset_baseline=[0.0] * n_cylinders + prop_bias,
         n_props=n_props,
         n_cylinders=n_cylinders,
     )
