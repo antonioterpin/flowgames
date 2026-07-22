@@ -46,7 +46,7 @@ from flowgames.environment.utils import (
     prepare_video,
 )
 from flowgames.logging import LoggingState
-from flowgames.settings import DEBUG, RUN_ON_HARDWARE
+from flowgames.settings import DEBUG, RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.types import ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
@@ -2599,7 +2599,7 @@ class FlowGamesEnvironment(TinyNode):
         if self.use_wandb:
             self._wandb_handler_name = f"flowgames_wandb_{self.name}"
             handler = gg.WandBHandler(
-                project="flowgames",
+                project=WANDB_PROJECT,
                 config={
                     "experiment": self.experiment,
                     "training_run": self.training_run_name,
