@@ -142,7 +142,6 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
                     "configured motor list."
                 )
                 log.warning(msg)
-                print(f"[dashboard] {msg}", flush=True)
                 continue
             configured = a.get("motors", [])
             kept = [m for m in configured if int(m["id"]) in found]
@@ -161,12 +160,6 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             log.info(
                 f"{a['name']}: bus scan on channel {channel} found motors "
                 f"{sorted(found)}; added {extra if extra else 'none'}."
-            )
-            print(
-                f"[dashboard] {a['name']}: detected {sorted(found)} -> showing "
-                f"{[int(m['id']) for m in a['motors']]}"
-                + (f"; hid {hidden}" if hidden else ""),
-                flush=True,
             )
         except Exception as exc:
             log.warning(

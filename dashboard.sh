@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 
 export TMPDIR="${TMPDIR:-$HOME/uvtmp}"
 mkdir -p "$TMPDIR"
-export GOGGLES_SOCKET="${GOGGLES_SOCKET:-/run/user/$(id -u)/gg-dash.sock}"
+export GOGGLES_SOCKET="${GOGGLES_SOCKET:-${XDG_RUNTIME_DIR:-/tmp}/gg-dash-$(id -u).sock}"
 
 exec uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
   --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml \
