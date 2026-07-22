@@ -567,6 +567,12 @@ class ActuatorMyActuator(Actuator):
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",
         )
+        # Kvaser channels are typically exclusive, so a partial open
+        # (openChannel succeeds but setBusParams/busOn raises) must not leak
+        # the handle -- close it before returning, or the next scan / actuator
+        # construction sees "channel busy". ``ch`` stays None until openChannel
+        # returns so the cleanup only fires on a handle we actually acquired.
+        ch = None
         try:
             ch = _canlib_module.openChannel(channel)
             ch.setBusParams(to_canlib_bitrate(bitrate))
@@ -576,6 +582,15 @@ class ActuatorMyActuator(Actuator):
                 f"scan_bus could not open CAN channel {channel} "
                 f"(returning no motors): {exc}"
             )
+            if ch is not None:
+                try:
+                    ch.busOff()
+                except Exception:
+                    pass
+                try:
+                    ch.close()
+                except Exception:
+                    pass
             return []
 
         # Prefer the live canlib value; fall back to the documented constant

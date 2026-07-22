@@ -693,3 +693,24 @@ def test_scan_bus_closes_channel_after_scan(
     _scan(ch, monkeypatch, ids=[5], rounds=1)
     assert ch.bus_off_calls >= 1
     assert ch.close_calls >= 1
+
+
+def test_scan_bus_closes_channel_when_bus_on_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A partial open (bus-on raising) still closes the channel, no leak.
+
+    Kvaser channels are typically exclusive: if openChannel succeeds but
+    busOn raises, the handle must be released (else the next scan or an
+    actuator construction hits "channel busy"). The scan still returns an
+    empty list rather than propagating the error.
+    """
+    ch = FakeScanChannel(present_ids={5})
+
+    def _boom() -> None:
+        raise RuntimeError("bus-on failed")
+
+    monkeypatch.setattr(ch, "busOn", _boom)
+    found = _scan(ch, monkeypatch, ids=[5], rounds=1)
+    assert found == []
+    assert ch.close_calls >= 1
