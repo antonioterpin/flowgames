@@ -108,3 +108,25 @@ def test_group_by_device_falls_back_to_location(
     groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x0403))
     assert list(groups.keys()) == ["1-1"]
     assert len(groups["1-1"]) == 2
+
+
+def test_group_by_device_empty_serial_falls_back_to_location(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two adapters both reporting an empty serial stay distinct groups.
+
+    Some CH340/PL2303-class adapters report ``serial_number == ""``. An empty
+    string is not ``None``, so keying on it directly would collapse both
+    adapters into one group and drop one device; they must fall through to the
+    location prefix instead.
+    """
+    a = FakePort("/dev/ttyUSB0", 0x1A86, 0x7523, "", "1-1:1.0", "USB Serial")
+    b = FakePort("/dev/ttyUSB1", 0x1A86, 0x7523, "", "1-2:1.0", "USB Serial")
+    monkeypatch.setattr(usb.serial.tools.list_ports, "comports", lambda: [a, b])
+    groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x1A86))
+    assert list(groups.keys()) == ["1-1", "1-2"]
+    assert [p.device for p in groups["1-1"]] == ["/dev/ttyUSB0"]
+    assert [p.device for p in groups["1-2"]] == ["/dev/ttyUSB1"]
+    # find_devices must therefore surface both adapters, not just one.
+    found = usb.find_devices(vid=0x1A86)
+    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]

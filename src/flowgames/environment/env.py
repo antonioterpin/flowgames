@@ -1117,8 +1117,13 @@ class FlowGamesEnvironment(TinyNode):
                     )
                     last_log_time = now
 
+                # get_obs/perform_action notify_all on this condition as soon
+                # as each agent is seen, so responsiveness is immediate and we
+                # do not need to poll. A moderate timeout (10x/s) still bounds
+                # us to the deadline and keeps the periodic "still missing" log
+                # above ticking, without pegging a core at ~100 kHz.
                 self._done_flags_condition.wait(
-                    timeout=min(POLLING_TIME_S, wait_remaining)
+                    timeout=min(0.1, wait_remaining)
                 )
 
         logger.info(

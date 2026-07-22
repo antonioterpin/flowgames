@@ -12,6 +12,7 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
+from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.torque.publisher import TorquePublisher
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from flowgames.utils import POLLING_TIME_S
@@ -20,6 +21,39 @@ from flowgames.utils import POLLING_TIME_S
 # measurement before signalling ``fatal`` and shutting down. Overridable via
 # the ``first_measurement_timeout_s`` config key.
 DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S = 10.0
+
+
+def _resolve_torque_port(config: dict[str, Any]) -> None:
+    """On hardware, resolve the GSV amplifier's data port when requested.
+
+    The GSV-3USB amp shares the ``/dev/ttyUSB*`` namespace with other FTDI
+    serial devices (e.g. a Maxon EPOS), so a hard-coded index double-books a
+    port. ``detect_port`` matches the amp by its USB identity with no side
+    effects (it never opens a port). The ``detect_port`` flag is consumed here
+    and never forwarded to :class:`TorqueSensorConfig`. Sim ignores it (there
+    is no real device).
+
+    Args:
+        config: Mutable launcher config dict; ``port`` is set in place when a
+            single amplifier is detected.
+
+    Raises:
+        RuntimeError: If detection is requested but no amplifier is found.
+    """
+    wants_port = bool(config.pop("detect_port", False))
+    if not (RUN_ON_HARDWARE and wants_port):
+        return
+
+    # hardware-only device driver (serial); imported lazily to match the
+    # actuator launcher and keep it off the sim import path.
+    from flowgames.torque.hw import TorqueSensorGSV  # noqa: PLC0415
+
+    detected = TorqueSensorGSV.detect_port()
+    if not detected:
+        raise RuntimeError(
+            "detect_port is set but no GSV torque amplifier was detected."
+        )
+    config["port"] = detected[0]
 
 
 def _init_loggers(
@@ -176,6 +210,7 @@ def launch_torque_sensor(
         _: AgentsConfig (unused).
         network_config: TinyROS network config.
     """
+    _resolve_torque_port(config)
     torque_config = TorqueSensorConfig.from_config(config)
     name = torque_config.name
     info_topic = torque_config.info_topic

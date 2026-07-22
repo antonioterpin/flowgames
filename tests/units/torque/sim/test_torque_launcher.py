@@ -10,6 +10,7 @@ from tinyros import TinyNetworkConfig
 from flowgames.agents.types import AgentsConfig
 from flowgames.torque.torque_sensor_launcher import (
     _resolve_rates,
+    _resolve_torque_port,
     launch_torque_sensor,
 )
 
@@ -196,3 +197,96 @@ def test_launch_torque_sensor_first_measurement_timeout(
     instance.ready.assert_not_called()
     instance.stop.assert_called_once()
     instance.terminated.assert_called_once()
+
+
+# --- Port resolution (no hardware; the USB layer is mocked) ------------------
+
+
+@patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
+@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port")
+def test_resolve_torque_port_noop_without_detect_flag(
+    mock_detect: MagicMock,
+) -> None:
+    """Without detect_port the hard-coded port is left untouched."""
+    config = {"port": "/dev/ttyUSB7"}
+    _resolve_torque_port(config)
+    mock_detect.assert_not_called()
+    assert config == {"port": "/dev/ttyUSB7"}
+
+
+@patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", False)
+@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port")
+def test_resolve_torque_port_sim_pops_flag_without_detecting(
+    mock_detect: MagicMock,
+) -> None:
+    """In sim the flag is consumed but no detection runs and port stays."""
+    config = {"detect_port": True, "port": "/dev/ttyUSB0"}
+    _resolve_torque_port(config)
+    mock_detect.assert_not_called()
+    assert "detect_port" not in config
+    assert config["port"] == "/dev/ttyUSB0"
+
+
+@patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
+@patch(
+    "flowgames.torque.hw.TorqueSensorGSV.detect_port",
+    return_value=["/dev/ttyUSB3", "/dev/ttyUSB5"],
+)
+def test_resolve_torque_port_detects_on_hardware(
+    mock_detect: MagicMock,
+) -> None:
+    """On hardware the detected data port overrides the hard-coded fallback."""
+    config = {"detect_port": True, "port": "/dev/ttyUSB0"}
+    _resolve_torque_port(config)
+    mock_detect.assert_called_once_with()
+    assert config["port"] == "/dev/ttyUSB3"
+    assert "detect_port" not in config
+
+
+@patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
+@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port", return_value=[])
+def test_resolve_torque_port_raises_when_nothing_detected(
+    mock_detect: MagicMock,
+) -> None:
+    """Requesting detection with no amplifier present fails loudly."""
+    config = {"detect_port": True, "port": "/dev/ttyUSB0"}
+    with pytest.raises(RuntimeError, match="no GSV torque amplifier"):
+        _resolve_torque_port(config)
+    mock_detect.assert_called_once_with()
+
+
+@patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
+@patch(
+    "flowgames.torque.hw.TorqueSensorGSV.detect_port",
+    return_value=["/dev/ttyUSB3"],
+)
+@patch("flowgames.torque.torque_sensor_launcher.TorquePublisher")
+@patch("flowgames.torque.torque_sensor_launcher.gg.GracefulShutdown")
+def test_launch_torque_sensor_resolves_port_before_config(
+    mock_shutdown: MagicMock,
+    mock_publisher: MagicMock,
+    mock_detect: MagicMock,
+    minimal_config: dict[str, Any],
+    network_config: TinyNetworkConfig,
+    agents_config: AgentsConfig,
+) -> None:
+    """launch_torque_sensor detects the port and drops the detect_port key.
+
+    ``TorqueSensorConfig.from_config`` must never see ``detect_port``, and the
+    sensor must be built with the detected device rather than the fallback.
+    """
+    instance = mock_publisher.return_value
+    instance.is_stopping = True
+    instance.name = "test_node"
+    mock_shutdown.return_value.__enter__.return_value.stop = True
+    mock_shutdown.return_value.__exit__.return_value = False
+
+    minimal_config["detect_port"] = True
+    minimal_config["port"] = "/dev/ttyUSB0"
+
+    launch_torque_sensor(minimal_config, agents_config, network_config)
+
+    mock_detect.assert_called_once_with()
+    assert "detect_port" not in minimal_config
+    torque_config = mock_publisher.call_args.kwargs["torque_sensor_config"]
+    assert torque_config.port == "/dev/ttyUSB3"

@@ -54,6 +54,12 @@ def _torque_config() -> dict[str, Any]:
     }
     if RUN_ON_HARDWARE:
         config.update(
+            # The GSV amp and the Maxon are both FTDI serial devices sharing the
+            # /dev/ttyUSB* namespace, so a fixed index double-books a port and
+            # the node that opens second fails. Detect the amp by USB identity
+            # at launch (matches GSV VID/PID; sim ignores it); `port` is only a
+            # fallback for a rig where detection is unavailable.
+            detect_port=True,
             port="/dev/ttyUSB0",
             baud_rate=38400,
             timeout=1,
@@ -76,6 +82,13 @@ def _maxon_config() -> dict[str, Any]:
         "device_name": "EPOS2",
         "node_id": 1,
         "protocol_stack_name": "MAXON SERIAL V2",
+        # The Maxon and the torque amp are both FTDI serial devices; the
+        # /dev/ttyUSB* index renumbers across replugs and is not stable
+        # between the two, so detect the EPOS port by USB identity at launch.
+        # detect_port matches the Maxon's FTDI adapter and excludes the GSV
+        # torque amp (see ActuatorMaxon.detect_port); sim ignores it. `port`
+        # is only a fallback.
+        "detect_port": True,
         "port": "/dev/ttyUSB0",
         "epos_library_path": (
             "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
