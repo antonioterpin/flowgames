@@ -61,7 +61,7 @@ Controls motors, propellers, and cylinder drives.
 |---|---|---|---|
 | `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
 | `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
-| `myactuator/` | CAN bus (`python-can`) | Speed | CAN-bus actuators for cylinder control |
+| `myactuator/` | CAN bus (Kvaser `canlib`) | Speed | CAN-bus actuators for cylinder control |
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
 
@@ -80,9 +80,8 @@ Captures images and publishes camera frames, seeding density, and flow-field est
 | Driver | Description |
 |---|---|
 | `optolution.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
-| `econcamera.py` | USB eCon camera (secondary / diagnostic) |
-| `laser.py` | GPIO-based laser sheet control (on/off, safety interlock) |
-| `calibration/` | AprilTag-based calibration (via OpenCV aruco module): captures calibration images, computes camera intrinsics and a top-down homography |
+| `laser.py` | serial (USB) laser sheet control (on/off, safety interlock) |
+| `calibration/` | AprilTag-based calibration (via the `pupil_apriltags` library): captures calibration images, computes camera intrinsics and a top-down homography |
 
 **Simulation** (`sim/synthpix.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
 
@@ -120,7 +119,7 @@ These aren't tied to physical hardware—they transform data, manage filtering, 
 
 **What it does**: Subscribes to experiment topics and keeps the latest frame per named stream. Great for live dashboards and remote monitoring.
 
-**Location**: `remote/`
+**Location**: `viewer/`
 
 **Key class**: `TopicStreamBuffer` — manages multiple named streams, each mapping to a topic with optional transformations.
 

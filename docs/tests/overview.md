@@ -13,18 +13,17 @@ tests/
     environment/
       fsm/                  Finite state machine transitions and thread safety
       wrappers/             Gym/Gymnasium wrapper API contracts
-    aux_nodes/
-      filter_bank/          Filter bank launcher and publisher behavior
+    filter_bank/            Filter bank launcher and publisher behavior
     torque/
       hw/                   Hardware torque sensor (GSV3)
       sim/                  Simulated torque sensor and publisher
-    vision/
-      sim/                  Camera factory and image publisher pipeline
-    sim_water_channel/      Full pipeline (actuators -> channel -> sensors)
-  integrations/             Multi-process tests with real message passing
-    environment/            Environment lifecycle, cleanup, stress
-    fsm/                    FSM transitions through real environment wiring
+    vision/                 Camera factory, config, and image publisher pipeline
+    sim_water_channel/      Full multi-process pipeline (actuators -> channel -> sensors)
+  node_validation/          Node-level validation tests
+  sim_diagnostics/          Simulation diagnostics
   hw_diagnostics/           Manual hardware diagnostic scripts
+  soak/                     Long-running soak / stability tests
+  support/                  Shared test helpers and fixtures
 ```
 
 ## Running tests
@@ -38,8 +37,8 @@ uv run pytest tests/units/
 # A specific subsystem
 uv run pytest tests/units/environment/fsm/
 
-# Integration tests (slower, requires free ports)
-uv run pytest tests/integrations/
+# Multi-process pipeline tests (slower, requires free ports)
+uv run pytest tests/units/sim_water_channel/
 
 # Everything
 uv run pytest
@@ -49,4 +48,4 @@ uv run pytest
 
 **Unit tests** (`tests/units/`) are fast, isolated, and test single elements (no network, no multi-processes).
 
-**Integration tests** (`tests/integrations/`) test realistic interactions between multiple processes.
+**Multi-process tests** (e.g. `tests/units/sim_water_channel/`, `tests/units/environment/`) test realistic interactions between multiple processes.

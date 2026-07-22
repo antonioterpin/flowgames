@@ -93,8 +93,9 @@ uv run pre-commit run --hook-stage push --all-files
 ```
 
 **Expected:** all three commands exit `0`. `pytest` should pick up
-`tests/units/` and `tests/integrations/{environment,fsm,sim}/`--but
-*not* `tests/hw_diagnostics/` (those are manual and live outside pytest
+`tests/units/` (including the multi-process suites under
+`tests/units/{environment,sim_water_channel}/`)--but *not*
+`tests/hw_diagnostics/` (those are manual and live outside pytest
  discovery). If pytest fails before you touch the rig, fix that first.
 
 ### 0.1 Simulation smoke run **[v0][v1]**
@@ -464,46 +465,33 @@ uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
 
 ## 2. Integrated hardware check **[v0]**
 
-Only run this after §1 is clean--it drives every v0 actuator and the
-laser at the same time, against the real rig.
+Only run this after §1 is clean. There is no longer a single combined
+driver script--instead, verify the whole rig by running the individual
+[hardware diagnostics](../hw_diagnostics/index.md) together and watching
+them interact:
+
+- Drive the cylinder and the propellers at the same time by launching
+  the Maxon (§1.2, `tests.hw_diagnostics.maxon.actuation_maxon`) and
+  Apisqueen (§1.3, `tests.hw_diagnostics.actuation_apisqueen`)
+  diagnostics in parallel, with the laser armed via the vision
+  diagnostic (§1.5, `tests.hw_diagnostics.vision`).
+- Read the torque sensor concurrently (§1.1,
+  `tests.hw_diagnostics.torque_sensor`) and confirm the filtered torque
+  clearly responds to the Maxon sinusoid (a few percent of full scale
+  is enough).
+
+For a single live view of every subsystem at once, use the diagnostics
+dashboard (see [dashboard](../hw_diagnostics/dashboard.md)):
 
 ```bash
-# Default settings (sinusoidal Maxon + constant Apisqueen + laser on)
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.integration_v0.demo
-
-# Custom cylinder drive
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
-    tests.hw_diagnostics.integration_v0.demo \
-   --maxon-freq 1.5 --maxon-ampl 200
-```
-
-Optional open-loop data collection, which additionally reads the torque
-sensor and measures command-loop latency:
-
-```bash
-# Command only
-GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
-    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
-   --propeller 0.25 --freq 1.0 --ampl 150
-
-# Command + torque feedback
-GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
-    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
-   --propeller 0.25 --freq 1.0 --ampl 150 --torque
-
-# Command + latency profile (print stats on shutdown)
-GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m \
-    tests.hw_diagnostics.integration_v0.collect_data_sinusoid_open_loop \
-   --propeller 0.25 --freq 1.0 --ampl 150 --latency
+uv run --extra dev python -m tests.hw_diagnostics.dashboard.app
 ```
 
 **What to check:**
 - All actuators running in harmony and the laser on.
-- With `--torque`, the filtered torque signal should clearly respond to
-  the Maxon sinusoid (a few percent of full scale is enough).
-- With `--latency`, the reported command-loop period statistics stay
-  tight around the 30 Hz target. A wide tail means the torque-read
-  thread is bleeding into the command loop.
+- The filtered torque signal clearly tracks the cylinder motion.
+- Command-loop timing stays tight around the 30 Hz target; a wide tail
+  means one node's I/O is bleeding into another's command loop.
 
 ---
 
