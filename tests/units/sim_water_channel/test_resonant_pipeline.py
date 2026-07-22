@@ -8,13 +8,16 @@ sensor. This test exercises that real path -- spawning the actual
 ``launch_sim_water_channel`` plus actuator/sensor nodes as ``portal`` processes
 (mirroring test_full_pipeline) -- with the resonant law as the channel's law.
 
-The channel samples the actuator's *latest* value once per tick (not once per
-actuator message), so a driven sinusoid's exact resonant amplitude is sensitive
-to cross-process timing. The assertions are therefore the timing-robust ones:
-driving a 1 Hz sinusoid yields a substantial torque, while a constant command
-yields ~0 -- i.e. the law executes in the real pipeline and is frequency
-selective. Marked run_explicitly (spawns processes; opt in with
-``-m run_explicitly``).
+The channel samples the actuator's *latest* value once per periodic tick (not
+once per actuator message): the law's step-based clock must advance exactly once
+per channel tick for its time base to equal real time. A regression that also
+advanced the clock on every actuator message would run law-time fast by
+``(channel_hz + actuator_hz) / channel_hz`` and shift the apparent resonant peak
+off ``resonant_freq_hz``. The assertions therefore *pin the time base*: a unit
+sinusoid driven at ``resonant_freq_hz`` is recovered at ~unit amplitude and
+outscores both a constant command and a drive at the double-advance-favored
+frequency -- so the matched-filter peak sits at the true drive frequency. Marked
+run_explicitly (spawns processes; opt in with ``-m run_explicitly``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,12 @@ from flowgames.sim_water_channel.laws import resonant_drag_law
 _ACTUATOR_HZ = 30.0
 _CHANNEL_HZ = 90.0
 _F0 = 1.0
+# The frequency a double-advancing clock (one step per tick AND one per actuator
+# message) would resonate with: law-time then runs fast by
+# (channel_hz + actuator_hz) / channel_hz, so a real drive at this frequency is
+# seen at _F0 in law-time and peaks the matched filter. Driving here lets the
+# test catch a time-base regression (the buggy pipeline peaks here, not at _F0).
+_DOUBLE_ADVANCE_HZ = _F0 * (_CHANNEL_HZ + _ACTUATOR_HZ) / _CHANNEL_HZ
 _MOTOR_TOPIC = "motor.command"
 _TORQUE_TOPIC = "torque"
 _INFO_TOPIC = "system.info"
@@ -303,12 +312,22 @@ def _run_pipeline(
 
 
 @pytest.mark.run_explicitly
-def test_resonant_law_drives_torque_through_real_pipeline(
+def test_resonant_law_pins_time_base_through_real_pipeline(
     tmp_path: Path,
     pick_free_port: Callable[[], int],
     wait_file_exists: Callable[..., None],
 ) -> None:
-    """A 1 Hz drive yields substantial torque; a constant command yields ~0.
+    """The matched-filter peak sits at the true drive frequency (time base ok).
+
+    Drives the pipeline three ways -- a unit sinusoid at ``_F0``, a unit
+    sinusoid at the double-advance-favored ``_DOUBLE_ADVANCE_HZ``, and a
+    constant -- and asserts the ``_F0`` drive both recovers ~unit amplitude and
+    outscores the other two. This *pins the law's time base*: it only holds when
+    the step clock advances exactly once per channel tick. A regression that
+    also advanced it per actuator message runs law-time fast, so the ``_F0``
+    drive is recovered suppressed (~0.73 rather than ~1.0) while the
+    ``_DOUBLE_ADVANCE_HZ`` drive is the one that peaks -- flipping the last
+    assertion and failing the amplitude check.
 
     Args:
         tmp_path: pytest-provided temporary directory for sentinel and log
@@ -320,10 +339,14 @@ def test_resonant_law_drives_torque_through_real_pipeline(
     n = int(6.0 * _ACTUATOR_HZ)
     k = np.arange(n)
     resonant = np.sin(2.0 * np.pi * _F0 * k / _ACTUATOR_HZ)
+    double_advance = np.sin(2.0 * np.pi * _DOUBLE_ADVANCE_HZ * k / _ACTUATOR_HZ)
     constant = np.full(n, 0.8)
 
     resonant_torque = _run_pipeline(
         tmp_path / "res", pick_free_port, wait_file_exists, resonant
+    )
+    double_advance_torque = _run_pipeline(
+        tmp_path / "dbl", pick_free_port, wait_file_exists, double_advance
     )
     constant_torque = _run_pipeline(
         tmp_path / "const", pick_free_port, wait_file_exists, constant
@@ -331,10 +354,15 @@ def test_resonant_law_drives_torque_through_real_pipeline(
 
     assert len(resonant_torque) >= 5, "pipeline produced no torque samples"
     peak_resonant = max(resonant_torque)
+    peak_double_advance = (
+        max(double_advance_torque) if double_advance_torque else 0.0
+    )
     peak_constant = max(constant_torque) if constant_torque else 0.0
-    # The law executes in the real topic pipeline and is frequency selective:
-    # a 1 Hz drive produces substantial torque (observed ~0.7-0.9 through the
-    # async pipeline), a constant command ~0.
-    assert peak_resonant > 0.4
+
+    # Time base pinned: a unit drive at the true resonant frequency is recovered
+    # at ~unit amplitude (observed ~1.0; a double-advancing clock suppresses it
+    # to ~0.73), and its peak beats both an off-resonant drive at the
+    # double-advance-favored frequency and a (resonance-free) constant command.
     assert peak_constant < 0.15
-    assert peak_resonant > 3.0 * peak_constant
+    assert peak_resonant == pytest.approx(1.0, abs=0.15)
+    assert peak_resonant > 1.15 * peak_double_advance
