@@ -127,13 +127,21 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             bitrate = CanBitrate(
                 str(acfg.get("bitrate", CanBitrate.RATE_1M.value))
             )
+            print(
+                f"[dashboard] {a['name']}: scanning CAN bus on channel "
+                f"{channel} ({bitrate.value})...",
+                flush=True,
+            )
             found = set(scan(channel=channel, bitrate=bitrate))
             found |= set(scan(channel=channel, bitrate=bitrate))
             if not found:
-                log.warning(
-                    f"{a['name']}: bus scan on channel {channel} found no "
-                    "motors; keeping the configured motors."
+                msg = (
+                    f"{a['name']}: no motors answered on channel {channel} -- "
+                    "the CAN bus looks dead (check motor power, cabling, the "
+                    "120 ohm termination, and the bitrate). Keeping the "
+                    "configured motor list."
                 )
+                log.warning(msg)
                 continue
             configured = a.get("motors", [])
             kept = [m for m in configured if int(m["id"]) in found]
@@ -157,6 +165,11 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             log.warning(
                 f"{a['name']}: motor auto-detection failed; keeping the "
                 f"configured motors. ({exc})"
+            )
+            print(
+                f"[dashboard] {a['name']}: auto-detect failed ({exc}); "
+                "keeping configured motors.",
+                flush=True,
             )
 
 

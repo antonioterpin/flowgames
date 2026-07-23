@@ -18,6 +18,7 @@ from flowgames.logging import (
     set_loggers,
 )
 from flowgames.settings import RUN_ON_HARDWARE
+from flowgames.utils import align_to_period_grid
 
 # Longest single sleep in the loop, bounding how often shutdown is re-checked.
 _MAX_SLEEP_S = 1e-3  # 1 ms
@@ -206,9 +207,11 @@ def launch_actuator(
     controller.publish(info_topic, info_msg.to_dict())
 
     now = time.perf_counter()
-    start_time: float = run_start_time if run_start_time is not None else now
-    while start_time < now:
-        start_time += period
+    anchor: float = run_start_time if run_start_time is not None else now
+    # Align to the next publish deadline. With no publish/log schedule period
+    # is 0, so there is no grid to align to -- the helper leaves the anchor
+    # unchanged (a 0 step would otherwise spin forever).
+    start_time: float = align_to_period_grid(anchor, now, period)
     delay: float = 0.0
     last_publish_time: float = time.perf_counter()
 

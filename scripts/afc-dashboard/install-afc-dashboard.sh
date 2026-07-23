@@ -33,8 +33,9 @@
 #      username defaults to 'afc'; OWNER defaults to $SUDO_USER (override with
 #      OWNER=<login> in the environment).
 #
-# RE-RUN to update: safe and idempotent. The guest's .venv/.uv-python are
-# preserved across re-runs (rsync excludes them); deps re-sync only on changes.
+# RE-RUN to update: each run OVERRIDES any existing installation. The guest's
+# .venv/.uv-python are always removed and rebuilt from scratch, so a re-run
+# yields a clean, fully-overridden install (no stale deps or Python survive).
 #
 # NOTES
 #   * The dashboard binds 0.0.0.0 and is reached over Tailscale:
@@ -58,7 +59,7 @@ id "$OWNER" >/dev/null 2>&1 || { echo "owner '$OWNER' does not exist (set OWNER=
 [ -f "$STAGE/dashboard.yaml" ] && [ -f "$STAGE/run-dashboard.sh" ] || {
   echo "companion files missing in $STAGE" >&2; exit 1; }
 
-echo "[1/7] Copy repo -> $DST  (excluding .git, venvs, caches; preserving guest venv)..."
+echo "[1/7] Copy repo -> $DST  (excluding .git, venvs, caches; guest venv rebuilt clean at step 4)..."
 mkdir -p "$DST"
 rsync -a --delete \
   --exclude '.git/' \
@@ -80,9 +81,16 @@ install -m 0644 "$STAGE/dashboard.yaml" \
   "$DST/tests/hw_diagnostics/dashboard/configs/dashboard.yaml"
 
 echo "[3/7] Own the copy as $OWNER (writable now, locked down at step 5)..."
+# Override any existing installation: drop the guest's venv + bundled Python
+# BEFORE the chown. rsync excludes these dirs (above), so a re-run's stale
+# copies survive here; removing them first means the recursive chown does not
+# walk ~GB of doomed files that step 4 rebuilds from scratch. Safe to run as
+# root regardless of the current ownership of those dirs.
+echo "  removing existing $DST/.venv and $DST/.uv-python (clean override)"
+rm -rf "$DST/.venv" "$DST/.uv-python"
 chown -R "$OWNER:$OWNER" "$DST"
 
-echo "[4/7] Build self-contained Python 3.11 + venv (persistent, copy mode)..."
+echo "[4/7] Override + rebuild self-contained Python 3.11 + venv (clean, copy mode)..."
 # The guest home is 0700, so $OWNER cannot traverse into it to build inside the
 # copy. Grant temporary SEARCH only (o+x -> traverse, not list) and restore on
 # exit -- even if the build fails. The guest keeps full control of its own home;

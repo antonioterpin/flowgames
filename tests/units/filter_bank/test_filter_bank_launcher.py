@@ -1,5 +1,7 @@
 """Unit tests for filter bank launcher."""
 
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -150,6 +152,60 @@ def test_launch_filter_bank_without_sampling_hz_uses_event_mode(
         assert (
             pub_cls.call_args.kwargs["publish_on_input"] is True
         ), "Missing sampling_hz should enable publish_on_input mode."
+
+
+def test_event_mode_past_run_start_time_does_not_spin(
+    config: dict,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Event mode with a past run_start_time must not spin (issue #36).
+
+    In event-driven mode period is 0, and the environment always injects a past
+    ``run_start_time``. The old ``while next_sample < now: next_sample +=
+    period`` loop advanced by 0 and hung forever *after* ``ready()`` was
+    published. The launcher must instead reach shutdown and return promptly.
+    """
+    config.pop("sampling_hz")  # event-driven mode -> period == 0.0
+    config["run_start_time"] = (
+        time.perf_counter() - 3600.0
+    )  # an hour in the past
+
+    with (
+        patch(
+            "flowgames.aux_nodes.filter_bank.filter_bank_launcher.FilterBankPublisher"
+        ) as pub_cls,
+        patch(
+            "flowgames.aux_nodes.filter_bank.filter_bank_launcher.gg.GracefulShutdown"
+        ) as gs,
+        patch(
+            "flowgames.aux_nodes.filter_bank.filter_bank_launcher.create_component_loggers",
+            return_value=(MagicMock(), MagicMock()),
+        ),
+    ):
+        pub = pub_cls.return_value
+        pub.is_stopping = True
+        gs.return_value.__enter__.return_value.stop = True
+        gs.return_value.__exit__.return_value = False
+
+        done = threading.Event()
+
+        def _run() -> None:
+            launch_filter_bank(
+                config,
+                MagicMock(),
+                network_config,
+                filter_fn_factory=lambda: (lambda x: x),
+            )
+            done.set()
+
+        worker = threading.Thread(target=_run, daemon=True)
+        worker.start()
+
+        assert done.wait(timeout=10.0), (
+            "Launcher hung in the run_start_time alignment loop "
+            "(event mode, period == 0.0)."
+        )
+        pub.ready.assert_called_once_with()
 
 
 def test_both_publish_and_log_disabled_raises(

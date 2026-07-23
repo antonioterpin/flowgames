@@ -129,7 +129,7 @@ dev = [
 ]
 stable-baselines3 = [
     "stable-baselines3>=2.7.1",
-    "torch==2.12.1",
+    "torch==2.13.0",
 ]
 cuda12 = [
     "jax[cuda12]",

@@ -10,7 +10,7 @@ jobs:
         steps:
             # Step 1: Check out the repository code
             - name: Check out code
-              uses: actions/checkout@v3
+              uses: actions/checkout@v7
 
             # Step 2: Install uv
             - name: Install uv
@@ -22,13 +22,19 @@ jobs:
             - name: Set up Python
               run: uv python install 3.11
 
-            # Step 4: Install dependencies (+ JAX cpu version)
+            # Step 4: Verify the lockfile matches pyproject.toml.
+            # Cheap (sub-second when fresh) guard so a pyproject-only
+            # dependency bump that leaves uv.lock stale fails fast here.
+            - name: Check uv.lock is up to date
+              run: uv lock --check
+
+            # Step 5: Install dependencies (+ JAX cpu version)
             # gym/gymnasium are core dependencies, so the dev extra is enough
             # for the wrapper tests that import them at module load.
             - name: Install dependencies
               run: uv sync --extra dev
 
-            # Step 5: Run tests
+            # Step 6: Run tests
             - name: Run tests with coverage
               run: uv run pytest
 
