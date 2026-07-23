@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -27,6 +28,34 @@ EPS = 1e-20
 POLLING_TIME_S = 10e-6  # 10 microseconds for busy-wait loops
 
 
+def align_to_period_grid(start_time: float, now: float, period: float) -> float:
+    """Return the first period-grid point at or after ``now``.
+
+    The grid is anchored at ``start_time`` with spacing ``period``: its points
+    are ``start_time + k * period`` for non-negative integers ``k``. This finds
+    the smallest such point that is ``>= now`` using a closed form, so it stays
+    O(1) even when ``now`` is millions of periods past ``start_time``.
+
+    When there is no grid to align to -- ``period <= 0.0`` (e.g. an
+    event-driven node with no sampling schedule) or ``start_time`` already
+    at/after ``now`` -- ``start_time`` is returned unchanged. This is what makes
+    the helper safe where a naive ``while start_time < now: start_time +=
+    period`` loop would spin forever on a zero-length step.
+
+    Args:
+        start_time: Grid anchor in seconds, typically the run start time.
+        now: Reference time in seconds; the returned point is ``>= now``.
+        period: Grid spacing in seconds. A non-positive value means no grid.
+
+    Returns:
+        The first grid point ``>= now``, or ``start_time`` unchanged when
+        ``period <= 0.0`` or ``start_time >= now``.
+    """
+    if period <= 0.0 or start_time >= now:
+        return start_time
+    return start_time + period * math.ceil((now - start_time) / period)
+
+
 def main_process_timestamp(fmt: str = "%Y%m%d_%H%M%S") -> str:
     """Get stable timestamp of the main Python process.
 
@@ -42,7 +71,8 @@ def main_process_timestamp(fmt: str = "%Y%m%d_%H%M%S") -> str:
             if parent is None:
                 break
             if all(
-                s not in parent.name().lower() for s in ("python", "pt_main_thread")
+                s not in parent.name().lower()
+                for s in ("python", "pt_main_thread")
             ):
                 break
             proc = parent
