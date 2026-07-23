@@ -145,14 +145,16 @@ class OptolutionCamera(Camera):
                 img, homography, (self.image_width, self.image_height)
             )
 
-        summary_logger.info(f"""Camera initialized with parameters:
+        summary_logger.info(
+            f"""Camera initialized with parameters:
             Real frame rate: {self.camera.ResultingFrameRate.Value} Hz,
             Exposure time: {exposure_time} µs,
             Image width: {image_width} px,
             Image height: {image_height} px,
             Offset X: {self.camera.OffsetX.Value},
             Offset Y: {self.camera.OffsetY.Value},
-            Buffer size: {buffer_size}""")
+            Buffer size: {buffer_size}"""
+        )
 
         # Start grabbing images
         self.camera.StartGrabbing()

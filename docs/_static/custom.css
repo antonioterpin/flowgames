@@ -2,66 +2,63 @@
    NOTE (blue)
    ========================= */
 .admonition.note-lite {
-  border: none;
-  border-left: 3px solid #3b82f6;
-  background: #eef5ff;
-  padding: 0.9rem 1rem;
-  border-radius: 4px;
+    border: none;
+    border-left: 3px solid #3b82f6;
+    background: #eef5ff;
+    padding: 0.9rem 1rem;
+    border-radius: 4px;
 }
 
 div.admonition.note-lite p.admonition-title {
-  font-size: 1rem !important;
-  font-weight: 550 !important;
-  margin-bottom: 0.4rem !important;
-  color: #2563eb;
+    font-size: 1rem !important;
+    font-weight: 550 !important;
+    margin-bottom: 0.4rem !important;
+    color: #2563eb;
 }
 
 /* force correct icon */
 .admonition.note-lite p.admonition-title::before {
-  content: "ⓘ ";
-  margin-right: 0.3em;
+    content: "ⓘ ";
+    margin-right: 0.3em;
 }
-
 
 /* =========================
    WARNING (orange)
    ========================= */
 .admonition.warning-lite {
-  border: none;
-  border-left: 3px solid #f59e0b;
-  background: #fff4e5;
-  padding: 0.9rem 1rem;
-  border-radius: 4px;
+    border: none;
+    border-left: 3px solid #f59e0b;
+    background: #fff4e5;
+    padding: 0.9rem 1rem;
+    border-radius: 4px;
 }
 
 div.admonition.warning-lite p.admonition-title {
-  font-size: 1rem !important;
-  font-weight: 550 !important;
-  margin-bottom: 0.4rem !important;
-  color: #b45309;
+    font-size: 1rem !important;
+    font-weight: 550 !important;
+    margin-bottom: 0.4rem !important;
+    color: #b45309;
 }
 
 /* force correct icon */
 .admonition.warning-lite p.admonition-title::before {
-  content: "⚠ ";
-  margin-right: 0.3em;
+    content: "⚠ ";
+    margin-right: 0.3em;
 }
-
 
 /* =========================
    BODY TEXT
    ========================= */
 .admonition.note-lite p,
 .admonition.warning-lite p {
-  color: #1f2937;
+    color: #1f2937;
 }
 
 /* remove : from title */
 .admonition.note-lite p.admonition-title::after,
 .admonition.warning-lite p.admonition-title::after {
-  content: "" !important;
+    content: "" !important;
 }
-
 
 /* =========================
    Remove RTD title bars
@@ -69,33 +66,33 @@ div.admonition.warning-lite p.admonition-title {
 
 .rst-content .admonition.note-lite,
 .rst-content .admonition.warning-lite {
-  box-shadow: none;
-  margin: 1rem 0;
+    box-shadow: none;
+    margin: 1rem 0;
 }
 
 /* Remove the colored header bar added by sphinx_rtd_theme */
 .rst-content .admonition.note-lite p.admonition-title,
 .rst-content .admonition.warning-lite p.admonition-title {
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
-  margin: 0 0 0.4rem 0 !important;
-  display: block !important;
-  font-size: 1rem !important;
-  font-weight: 550 !important;
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 0 0.4rem 0 !important;
+    display: block !important;
+    font-size: 1rem !important;
+    font-weight: 550 !important;
 }
 
 /* Keep custom title colors */
 .rst-content .admonition.note-lite p.admonition-title {
-  color: #2563eb !important;
+    color: #2563eb !important;
 }
 
 .rst-content .admonition.warning-lite p.admonition-title {
-  color: #b45309 !important;
+    color: #b45309 !important;
 }
 
 /* Remove extra spacing RTD may add inside admonitions */
 .rst-content .admonition.note-lite > :last-child,
 .rst-content .admonition.warning-lite > :last-child {
-  margin-bottom: 0 !important;
+    margin-bottom: 0 !important;
 }

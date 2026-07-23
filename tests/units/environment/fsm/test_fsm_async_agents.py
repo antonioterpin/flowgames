@@ -84,9 +84,9 @@ def test_async_action_agent_applies_immediately_in_sync_mode() -> None:
 
     out = fsm.on_action_received("W")
 
-    assert [o.type for o in out] == [FSMOutcomeType.APPLY_ACTION], (
-        "The async-actions agent must not wait for the sync agent."
-    )
+    assert [o.type for o in out] == [
+        FSMOutcomeType.APPLY_ACTION
+    ], "The async-actions agent must not wait for the sync agent."
     assert out[0].agent_id == "W"
     # The sync agent's own barrier is unaffected by W's submission.
     _set_to_computing_action(fsm, "A")

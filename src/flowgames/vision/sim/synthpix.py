@@ -286,7 +286,8 @@ class CameraSim(Camera):
         """Creates an ImageGenerationSpecification from the configuration.
 
         Returns:
-            A tuple containing the ImageGenerationSpecification, mask (or None), and histogram (or None).
+            A tuple containing the ImageGenerationSpecification, mask (or None),
+            and histogram (or None).
 
         Raises:
             KeyError: If required configuration keys are missing.

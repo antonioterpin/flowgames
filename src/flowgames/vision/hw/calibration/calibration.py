@@ -271,10 +271,12 @@ if __name__ == "__main__":
     )
 
     # Log the calibration
-    logger.info(f"""Calibration successful.
+    logger.info(
+        f"""Calibration successful.
                 Image size: {width}x{height}
                 Offset: ({offset_x}, {offset_y})
-                Homography matrix: {H_cropped}""")
+                Homography matrix: {H_cropped}"""
+    )
 
     # Load as a plain dict (gg.load_configuration returns a PrettyConfig;
     # dumping that object writes a !!python/object tag that cannot be reloaded).

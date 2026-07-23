@@ -2,11 +2,15 @@
 
 This script demonstrates a two-node setup:
   1. CommandNode: Monitors vision outputs and sends commands to camera node.
-  2. VisionNode: Created by launch_camera, publishes images/flow/seeding density.
+  2. VisionNode: Created by launch_camera, publishes images/flow/seeding
+     density.
 
 Example usage:
-    >>> GOGGLES_SOCKET=/run/user/$UID/gg-7774.sock uv run python -m tests.node_validation.vision_launcher.run
-    >>> GOGGLES_SOCKET=/run/user/$UID/gg-7774.sock uv run python -m tests.node_validation.vision_launcher.run --verbose --duration 60
+    >>> GOGGLES_SOCKET=/run/user/$UID/gg-7774.sock \
+    ...     uv run python -m tests.node_validation.vision_launcher.run
+    >>> GOGGLES_SOCKET=/run/user/$UID/gg-7774.sock \
+    ...     uv run python -m tests.node_validation.vision_launcher.run \
+    ...     --verbose --duration 60
 """
 
 import argparse
@@ -64,6 +68,7 @@ class CommandNode(TinyNode):
     def __init__(
         self, *, network_config: TinyNetworkConfig, verbose: bool = False
     ) -> None:
+        """Initialize the node and its output message counters."""
         super().__init__(name=Nodes.COMMANDER, network_config=network_config)
         self.vision_node_state = "starting"
         self.verbose = verbose

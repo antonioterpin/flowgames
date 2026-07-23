@@ -22,7 +22,9 @@ class ActuatorConfigApisqueen(ActuatorConfig):
                 f"Unsupported actuation mode: {self.actuation_mode}. "
                 f"Supported modes are: ['speed']"
             )
-        if not isinstance(self.baud_rate, int) or self.baud_rate not in [115200]:
+        if not isinstance(self.baud_rate, int) or self.baud_rate not in [
+            115200
+        ]:
             raise ValueError("baud_rate must be 115200.")
         if not isinstance(self.n_actuators, int) or self.n_actuators <= 0:
             raise ValueError("n_actuators must be a positive integer.")

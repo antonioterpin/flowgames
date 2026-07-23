@@ -2,7 +2,8 @@
 
 Two-node setup:
   1. CommandNode: Receives vision outputs and sends control commands.
-  2. VisionNode: Created by launch_camera, publishes images/flow/seeding density.
+  2. VisionNode: Created by launch_camera, publishes images/flow/seeding
+     density.
 """
 
 from typing import Any

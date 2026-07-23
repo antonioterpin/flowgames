@@ -58,7 +58,10 @@ def list_usb_serial_ports(
         if pid is not None and port.pid != pid:
             continue
         description = port.description or ""
-        if description_contains is not None and description_contains not in description:
+        if (
+            description_contains is not None
+            and description_contains not in description
+        ):
             continue
         matches.append(
             UsbSerialPort(

@@ -12,11 +12,14 @@ which /dev/ttyUSB it enumerated as; the detected port is used by both the
 plain grab mode and the --flow publisher.
 
 Example usage:
-    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
+    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
+        uv run python -m tests.hw_diagnostics.vision \
         --store-viz 10 --detect-port
-    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
+    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
+        uv run --extra dev python -m tests.hw_diagnostics.vision \
         --flow --save-files --detect-port
-    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision --stop \
+    GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
+        uv run python -m tests.hw_diagnostics.vision --stop \
         --detect-port
 """
 
