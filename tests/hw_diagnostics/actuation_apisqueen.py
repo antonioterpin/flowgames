@@ -107,7 +107,9 @@ def run_sinusoidal_actuation(
 
             # Sinusoidal speed command with bias offset
             if freq_hz <= 0:
-                speed = bias  # Constant command if frequency is zero or negative
+                speed = (
+                    bias  # Constant command if frequency is zero or negative
+                )
             else:
                 speed = bias + ampl * np.sin(2 * np.pi * freq_hz * t)
 
@@ -125,7 +127,9 @@ def run_sinusoidal_actuation(
 
 
 if __name__ == "__main__":
-    config = gg.load_configuration("tests/hw_diagnostics/configs/apisqueen.yaml")
+    config = gg.load_configuration(
+        "tests/hw_diagnostics/configs/apisqueen.yaml"
+    )
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--freq",

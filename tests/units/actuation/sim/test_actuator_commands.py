@@ -27,7 +27,9 @@ def actuator() -> ActuatorSim:
 def test_initial_feedback_empty(actuator: ActuatorSim) -> None:
     """Initial feedback is an empty ndarray before any apply()."""
     fb = actuator.get_feedback()
-    assert isinstance(fb, np.ndarray), f"Expected ndarray, got {type(fb).__name__}"
+    assert isinstance(
+        fb, np.ndarray
+    ), f"Expected ndarray, got {type(fb).__name__}"
     assert fb.shape == (0,), f"Expected empty shape (0,), got {fb.shape}"
 
 
@@ -60,7 +62,9 @@ def test_get_feedback_returns_copy(actuator: ActuatorSim) -> None:
 
 
 @pytest.mark.parametrize("bad_value", [1.5, -1.5, 2.0])
-def test_apply_rejects_out_of_range(actuator: ActuatorSim, bad_value: float) -> None:
+def test_apply_rejects_out_of_range(
+    actuator: ActuatorSim, bad_value: float
+) -> None:
     """Base Actuator.apply() rejects values with abs > 1.0."""
     with pytest.raises(ValueError):
         actuator.apply({0: bad_value})

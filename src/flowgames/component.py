@@ -29,7 +29,9 @@ class Component(abc.ABC):
         callbacks = self.get_callbacks()
         for name, callback in callbacks.items():
             if hasattr(cls, name):
-                raise AttributeError(f"Callback '{name}' already exists on {cls!r}")
+                raise AttributeError(
+                    f"Callback '{name}' already exists on {cls!r}"
+                )
             setattr(cls, name, callback)
 
     def get_callbacks(self) -> dict[str, Callable[..., Any]]:

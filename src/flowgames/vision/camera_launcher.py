@@ -7,7 +7,8 @@ This launcher runs camera acquisition and computes image/flow/seeding streams.
 The scheduling is controlled by per-stream ``sampling_hz`` frequencies.
 
 Rules:
-    - ``sampling_hz`` is a dict keyed by ``image``, ``flow``, ``seeding_density``.
+    - ``sampling_hz`` is a dict keyed by ``image``, ``flow``,
+        ``seeding_density``.
     - ``publish`` is a dict of booleans per stream (network output).
     - ``log`` is a dict of booleans per stream (metrics output).
     - ``log_full_s`` is a dict with optional periods in seconds
@@ -50,30 +51,40 @@ Example configuration
 ---------------------
 config = {
     "name": "flowgames.vision.publisher",          # required launcher name
-    "command_topic": "/vision/command",           # command topic for start/stop/episode commands
+    # Command topic for start/stop/episode commands.
+    "command_topic": "/vision/command",
     "info_topic": "/info",                        # node lifecycle/status topic
     "sampling_hz": {
-        "image": 20.0,                              # image acquisition/publish-log rate
-        "flow": 30.0,                               # flow computation/publish-log rate
-        "seeding_density": 5.0,                     # seeding computation/publish-log rate
+        # Image acquisition/publish-log rate.
+        "image": 20.0,
+        # Flow computation/publish-log rate.
+        "flow": 30.0,
+        # Seeding computation/publish-log rate.
+        "seeding_density": 5.0,
     },
     "publish": {
-        "image": True,                              # publish image pair to image_topic
-        "flow": True,                               # publish flow tensor to flow_topic
-        "seeding_density": False,                   # publish seeding density to seeding_density_topic
+        # Publish image pair to image_topic.
+        "image": True,
+        # Publish flow tensor to flow_topic.
+        "flow": True,
+        # Publish seeding density to seeding_density_topic.
+        "seeding_density": False,
     },
     "log": {
         "image": True,                              # log image min/mean/max
         "flow": True,                               # log flow x/y min/mean/max
-        "seeding_density": True,                    # log seeding density payload
+        "seeding_density": True,                    # log seeding density
     },
     "log_full_s": {
-        "image": 1.0,                               # full image payload logging every 1 second (None to disable)
-        "flow": None,                               # full flow payload logging disabled
+        # Full image payload logging every 1 second (None to disable).
+        "image": 1.0,
+        # Full flow payload logging disabled.
+        "flow": None,
     },
     "image_topic": "/vision/images",              # output topic for images
     "flow_topic": "/vision/flow",                 # output topic for flow
-    "seeding_density_topic": "/vision/seeding_density",  # output topic for seeding density
+    # Output topic for seeding density.
+    "seeding_density_topic": "/vision/seeding_density",
 }
 """
 
@@ -233,7 +244,8 @@ def launch_camera(
 
     # Sampling schedule keys expected in config.
     # Example:
-    #   config["sampling_hz"] = {"image": 30.0, "flow": 15.0, "seeding_density": 1.0}
+    #   config["sampling_hz"] = {"image": 30.0, "flow": 15.0,
+    #                             "seeding_density": 1.0}
     sampling_hz: dict[str, float] = dict(config["sampling_hz"])
 
     # Optional: downsize the PUBLISHED image pair (as (H, W)). The flow
@@ -334,9 +346,7 @@ def launch_camera(
 
                 image1, image2 = image_publisher.get_images()
                 if image1 is None or image2 is None:
-                    summary_logger.debug(
-                        "Failed to get images from camera."
-                    )
+                    summary_logger.debug("Failed to get images from camera.")
                     time.sleep(POLLING_TIME_S)
                     continue
 

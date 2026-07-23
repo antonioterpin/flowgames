@@ -3,7 +3,9 @@
 # -- Conversion of GitHub alerts ----------------------------------------------
 import re
 
-_GITHUB_ALERT_RE = re.compile(r"(?m)^> \[!(NOTE|WARNING)\]\n((?:^>.*(?:\n|$))+)")
+_GITHUB_ALERT_RE = re.compile(
+    r"(?m)^> \[!(NOTE|WARNING)\]\n((?:^>.*(?:\n|$))+)"
+)
 
 
 def _convert_github_alerts(app, docname, source):

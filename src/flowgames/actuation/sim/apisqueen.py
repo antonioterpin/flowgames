@@ -33,7 +33,9 @@ class ActuatorSimApisqueen(ActuatorSim):
             f"Initialized simulated Apisqueen actuator with {config.n_actuators} motors."
         )
 
-    def _apply_command(self, command: ActuationCommand, wait: bool = False) -> dict:
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
         """Apply the command to the actuators.
 
         Args:
@@ -78,4 +80,6 @@ class ActuatorSimApisqueen(ActuatorSim):
                 f"Unsupported actuation mode '{mode}' for Apisqueen actuator. "
                 f"Only 'speed' mode is supported."
             )
-        summary_logger.info(f"Setting simulated Apisqueen actuator mode to: {mode}")
+        summary_logger.info(
+            f"Setting simulated Apisqueen actuator mode to: {mode}"
+        )

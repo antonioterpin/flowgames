@@ -115,14 +115,15 @@ class FilterBankPublisher(ComponentNode):
         return filtered
 
     def bootstrap_output(self) -> None:
-        """Initialize and publish the first episode output via ``filter_fn(None)``.
+        """Initialize and publish first episode output via ``filter_fn(None)``.
 
         For event-based mode: Includes retry logic to handle the case where the
-        environment is not yet ready to accept values at episode start. The value
-        will be retried with POLLING_TIME_S delays until the environment accepts it.
+        environment is not yet ready to accept values at episode start. The
+        value will be retried with POLLING_TIME_S delays until the environment
+        accepts it.
 
-        For timer-based mode: Only performs initialization, publishing is handled
-        externally.
+        For timer-based mode: Only performs initialization, publishing is
+        handled externally.
         """
         filtered = self._init_filter_state()
 
@@ -141,7 +142,8 @@ class FilterBankPublisher(ComponentNode):
             )
 
         if self.should_publish and not self.timer_mode:
-            # Retry publishing until the environment accepts the value (event-based mode only)
+            # Retry publishing until the environment accepts the value
+            # (event-based mode only)
             last_log_time = time.perf_counter()
             start_time = time.perf_counter()
 

@@ -24,10 +24,18 @@ def main() -> None:
     """Run the paced-sleep loop and print the overshoot report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seconds", type=float, default=120.0)
-    ap.add_argument("--period-ms", type=float, default=5.0,
-                    help="sleep duration per iteration")
-    ap.add_argument("--warn-ms", type=float, default=50.0,
-                    help="print every overshoot above this")
+    ap.add_argument(
+        "--period-ms",
+        type=float,
+        default=5.0,
+        help="sleep duration per iteration",
+    )
+    ap.add_argument(
+        "--warn-ms",
+        type=float,
+        default=50.0,
+        help="print every overshoot above this",
+    )
     args = ap.parse_args()
 
     period = args.period_ms / 1000.0

@@ -100,7 +100,9 @@ class ImagePublisher(ComponentNode):
             self.flow_height = int(self.config["flow_height"])
 
         # Start receiving images
-        camera_config = get_camera_config_from_dict(self.config["camera_config"])
+        camera_config = get_camera_config_from_dict(
+            self.config["camera_config"]
+        )
         self.camera = get_camera(camera_config=camera_config)
         self.camera.register_callbacks(self)
 
@@ -158,7 +160,7 @@ class ImagePublisher(ComponentNode):
         summary_logger.info("Started camera acquisition worker.")
 
     def _camera_read_loop(self) -> None:
-        """Continuously read images from camera and keep latest pair in memory."""
+        """Continuously read images and keep the latest pair in memory."""
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in _camera_read_loop"
@@ -255,11 +257,11 @@ class ImagePublisher(ComponentNode):
         ]
         image_shape = example_img.shape
 
-        # Compute the flow shape (if in the postprocess or preprocess steps there is a resize,
-        # use that shape for the flow estimator output)
-        # NOTE: this works if the process produce a flow field
-        # of the same shape as the input image and the resize of the flow is applied
-        # as first postprocess step, otherwise this can break for e.g. temporal smoothing
+        # Compute the flow shape (if in the postprocess or preprocess steps
+        # there is a resize, use that shape for the flow estimator output)
+        # NOTE: this works if the process produce a flow field of the same shape
+        # as the input image and the resize of the flow is applied as first
+        # postprocess step, otherwise this can break for e.g. temporal smoothing
         # because it would combine flow fields of different shapes.
         cfg = ff_estimator_config.get("config", {})
         flow_shape = (1, image_shape[1], image_shape[2], 2)
@@ -410,8 +412,8 @@ class ImagePublisher(ComponentNode):
         """Get the latest image pair captured by the background camera worker.
 
         Returns:
-            A tuple of two images (image1, image2). If one of the images could not be grabbed,
-            None is returned in its place.
+            A tuple of two images (image1, image2). If one of the images could
+            not be grabbed, None is returned in its place.
         """
         with self._camera_lock:
             if self._latest_image_pair is None:
