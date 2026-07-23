@@ -14,7 +14,9 @@ import queue
 import struct
 import time
 from typing import Any
+from unittest.mock import MagicMock
 
+import goggles as gg
 import numpy as np
 import pytest
 
@@ -668,6 +670,96 @@ def test_scan_bus_returns_empty_when_no_motor_replies(
     ch = FakeScanChannel(present_ids=set())
     found = _scan(ch, monkeypatch, ids=[1, 2, 3], rounds=2)
     assert found == []
+
+
+def _spy_scan_logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Capture the logger ``scan_bus`` builds via ``gg.get_logger``.
+
+    ``gg.get_logger`` returns a goggles ``CoreTextLogger``, not a stdlib
+    logger, so ``caplog`` cannot see it.
+
+    Args:
+        monkeypatch: Fixture used to swap the goggles logger factory.
+
+    Returns:
+        The mock logger the scan will write to.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    return log
+
+
+def test_scan_bus_real_read_error_is_reported_not_swallowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A genuine read error is logged, not silently taken for "no reply".
+
+    ``CanNoMsg`` means "nothing on the bus yet"; anything else is a real
+    fault. Catching both alike would hide a broken channel behind an empty
+    scan result, which is the failure this guards against.
+    """
+    log = _spy_scan_logger(monkeypatch)
+    ch = FakeScanChannel(present_ids={5})
+    ch.raise_once(RuntimeError("canERR_HARDWARE"))
+    found = _scan(ch, monkeypatch, ids=[5], rounds=2)
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert "canERR_HARDWARE" in warnings
+    # One bad read must not abort discovery: the motor is still found.
+    assert found == [5]
+
+
+class _ErrorOnReplyScanChannel(FakeScanChannel):
+    """Scan channel whose failure lands in the *reply* window, not the drain.
+
+    ``raise_once`` alone is consumed by the pre-scan drain, so it never
+    reaches the reply-collection read. Arming the error when the first
+    probe is written puts it in the window instead, covering the other
+    read site.
+    """
+
+    def __init__(self, present_ids: set[int], exc: BaseException) -> None:
+        """Store the error to arm once probing starts."""
+        super().__init__(present_ids=present_ids)
+        self._armed = exc
+
+    def write(self, frame: FakeFrame) -> None:
+        """Write the probe, then arm the error for the reply read."""
+        super().write(frame)
+        if self._armed is not None:
+            self.raise_once(self._armed)
+            self._armed = None
+
+
+def test_scan_bus_read_error_in_reply_window_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read fault while collecting replies is surfaced and survivable.
+
+    Covers the reply-window read specifically -- the pre-scan drain is a
+    separate read site with its own handler.
+    """
+    log = _spy_scan_logger(monkeypatch)
+    ch = _ErrorOnReplyScanChannel({5}, RuntimeError("canERR_NOMSG_FAKE"))
+    found = _scan(ch, monkeypatch, ids=[5], rounds=3)
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert "canERR_NOMSG_FAKE" in warnings
+    assert found == [5]  # scan continued past the bad read
+
+
+def test_scan_bus_no_msg_during_scan_is_not_logged_as_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty bus is silent -- CanNoMsg must not be reported as a fault.
+
+    The counterpart to the test above: read timeouts are the normal idle
+    signal and would otherwise flood the log on every quiet scan.
+    """
+    log = _spy_scan_logger(monkeypatch)
+    ch = FakeScanChannel(present_ids=set())
+    found = _scan(ch, monkeypatch, ids=[1, 2], rounds=2)
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert found == []
+    assert "read error" not in warnings
 
 
 def test_scan_bus_returns_empty_when_channel_open_fails(

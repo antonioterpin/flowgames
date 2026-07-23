@@ -88,6 +88,22 @@ class _NoTimeoutSentinel(BaseException):
     """
 
 
+def _can_no_msg_type() -> type[BaseException]:
+    """Return canlib's read-timeout exception, or a never-matching sentinel.
+
+    ``CanNoMsg`` is the normal "no frame available" signal, not an error.
+    The scan helpers are class/static methods, so they cannot use the
+    instance attribute resolved in ``__init__``; this is the same lookup
+    for them. Resolved per call rather than at import so a test that swaps
+    ``_canlib_module`` is honoured.
+
+    Returns:
+        The ``CanNoMsg`` class, or :class:`_NoTimeoutSentinel` when canlib
+        is absent or mocked without one.
+    """
+    return getattr(_canlib_module, "CanNoMsg", _NoTimeoutSentinel)
+
+
 class ActuatorMyActuator(Actuator):
     """Hardware actuator for MyActuator L-series motors over Kvaser CAN.
 
@@ -490,20 +506,37 @@ class ActuatorMyActuator(Actuator):
         return physical + virtual
 
     @staticmethod
-    def _drain_channel(ch: Any, duration_ms: int = 50) -> None:
+    def _drain_channel(ch: Any, duration_ms: int = 50, log: Any = None) -> None:
         """Discard frames already buffered on ``ch`` (best-effort, bounded).
 
         A freshly opened channel is normally empty, but draining first means
         a stale reply from a previous session can never be misattributed to
         the scan. Stops as soon as the buffer is empty (read times out) or
         the small budget elapses.
+
+        ``CanNoMsg`` means the buffer is empty, which is the expected way to
+        finish. Any other exception is a genuine read error: it also stops
+        the drain, but it is reported rather than silently swallowed, since
+        it means the channel is unhealthy before the scan even starts.
+
+        Args:
+            ch: Open canlib channel to drain.
+            duration_ms: Upper bound on time spent draining.
+            log: Optional logger used to report genuine read errors.
         """
+        no_msg = _can_no_msg_type()
         deadline = time.perf_counter() + duration_ms / 1000.0
         while time.perf_counter() < deadline:
             try:
                 ch.read(timeout=5)
-            except Exception:
-                # CanNoMsg (empty) or any read error -> nothing left to drain.
+            except no_msg:
+                return  # Buffer empty -- drained.
+            except Exception as exc:
+                if log is not None:
+                    log.warning(
+                        f"scan_bus: CAN read error while draining the "
+                        f"channel before scanning: {exc}"
+                    )
                 return
 
     @classmethod
@@ -603,6 +636,11 @@ class ActuatorMyActuator(Actuator):
             except Exception:
                 pass
 
+        # CanNoMsg is the expected "no reply yet" signal; anything else from
+        # a read is a real fault and is counted/logged rather than ignored.
+        no_msg = _can_no_msg_type()
+        read_errors = 0
+
         present: set[int] = set()
         try:
             # Clear stale bus-error flags from a previous session, then drop
@@ -611,7 +649,7 @@ class ActuatorMyActuator(Actuator):
                 ch.readStatus()
             except Exception:
                 pass
-            cls._drain_channel(ch)
+            cls._drain_channel(ch, log=log)
 
             for _ in range(max(1, rounds)):
                 if len(present) >= len(candidates):
@@ -646,7 +684,19 @@ class ActuatorMyActuator(Actuator):
                     )
                     try:
                         f = ch.read(timeout=min(remaining, 20))
-                    except Exception:
+                    except no_msg:
+                        continue  # No reply yet within this window.
+                    except Exception as exc:
+                        # A genuine read error is not "no reply". Keep
+                        # scanning so one bad read cannot abort discovery,
+                        # but surface it (rate-limited) instead of hiding it.
+                        read_errors += 1
+                        if read_errors <= 3:
+                            log.warning(
+                                f"scan_bus: CAN read error #{read_errors} "
+                                f"while collecting replies on channel "
+                                f"{channel}: {exc}"
+                            )
                         continue
                     if f is None:
                         continue
