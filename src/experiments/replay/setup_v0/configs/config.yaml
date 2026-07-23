@@ -3,8 +3,9 @@
 # Provide one or both of the ``props`` and ``motor`` sections to replay
 # the corresponding actuators. Omit (or set to null on the command line)
 # to skip that actuator. Trajectory file formats and temporization
-# semantics are documented in
-# ``src/experiments/replay/common/agents/replay.py``.
+# semantics are documented in docs/guides/launchers/replay-agent.md and
+# implemented in the ``src/experiments/replay/common/agents/replay/``
+# package (``launcher.py``, ``loader.py``, ``trajectory.py``).
 #
 # Hydra override examples:
 #   props.trajectory_path=trajectories/props.csv props.rate_hz=30.0

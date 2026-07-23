@@ -22,10 +22,10 @@
     ```
   - Dev dependency (linters/formatters/type checkers/test tooling):
     ```bash
-    uv add --dev <package>
+    uv add --optional dev <package>
     ```
 
 - **If you add a new external dependency (new import), you must:**
-  1. Add it with `uv add` / `uv add --dev`
+  1. Add it with `uv add` / `uv add --optional dev`
   2. Ensure the lockfile is updated (run `uv lock` if needed)
   3. Commit both `pyproject.toml` and the lockfile

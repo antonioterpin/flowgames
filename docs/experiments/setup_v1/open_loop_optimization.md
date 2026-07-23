@@ -168,11 +168,13 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ### Optuna / bilevel modes
 
-The `optuna`, `nested_optuna`, and `grid_x_optuna` solvers are
-registered as stubs: their `run` methods raise `NotImplementedError`.
-The scaffolding (config schemas, sweep-space declarations,
-`artifacts_dir` plumbing) is in place--implement each solver's `.run`
-against its config to enable it.
+All four solvers -- `grid`, `optuna`, `nested_optuna`, and
+`grid_x_optuna` -- are fully implemented and dispatchable: each has a
+real `run()` and is listed in `IMPLEMENTED_SOLVERS`
+(`src/experiments/open_loop_optimization/common/solvers/__init__.py`).
+`IMPLEMENTED_SOLVERS` is an explicit gate so a *future* scaffold can be
+registered for Hydra config-group composition without becoming
+dispatchable until its `run()` is done.
 
 ## How a trial flows
 

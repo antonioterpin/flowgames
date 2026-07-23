@@ -37,18 +37,26 @@ src/
     vision/                       # Camera capture and flow estimation
     torque/                       # Torque/drag sensing
     aux_nodes/                    # Auxiliary processing nodes
-    remote/                       # Live streaming
+    viewer/                       # Live streaming
     sim_water_channel/            # Physics simulation node
 
   experiments/                    # Concrete experimental setups (not part of the library)
-    common/                       # Shared agents, rewards, filters
-    setup_v0/                     # Version-0 physical setup experiments
-    setup_v1/                     # Version-1 physical setup experiments
+    drag_control/                 # Closed-loop drag control (PPO / Dreamer)
+      common/                     #   shared agents, rewards, filters
+      setup_v0/                   #   version-0 physical setup
+      setup_v1/                   #   version-1 physical setup
+    open_loop_optimization/       # Open-loop sine-sweep optimisation (same common/setup_v0/setup_v1 layout)
+    replay/                       # Trajectory replay (same layout)
+    viewer_demo/                  # Live-viewer demo (same layout)
+    shared/                       # Configs and helpers shared across all experiments
 
 tests/
-  units/                          # Fast, isolated unit tests
-  integrations/                   # Environment, FSM, hw, sim integration tests
+  units/                          # Fast, isolated unit tests (environment, FSM, sim, hw, vision, ...)
+  node_validation/                # Node-level validation tests
+  sim_diagnostics/                # Simulation diagnostics
   hw_diagnostics/                 # Manual hardware bring-up scripts
+  soak/                           # Long-running soak tests
+  support/                        # Shared test helpers and fixtures
 
 docs/
   agents/                         # Agent design and configuration

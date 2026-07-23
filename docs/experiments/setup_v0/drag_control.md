@@ -26,7 +26,7 @@ The cylinder motor uses the Maxon EPOS serial protocol on
   optional flow field from the camera / flow estimator when
   `agent.flow=true`.
 - **Action**: normalized cylinder command in `[-1, 1]`, scaled by
-  `max_actuation_speed` (RPM) from `common/configs/maxon.yaml`.
+  `max_actuation_speed` (RPM) from `shared/configs/maxon.yaml`.
 - **Reward**: drag-based, sign flipped by `mode`:
   - `drag_reduction`--reward increases as |drag| decreases.
   - `drag_increase`--reward increases as |drag| increases.

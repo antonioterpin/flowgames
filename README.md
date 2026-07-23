@@ -50,7 +50,7 @@ uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU su
 ```
 
 Developing FlowGames itself? See the
-[Contributing Guide](./CONTRIBUTING.md) for the full setup.
+[Contributing Guide](docs/guides/contributing.md) for the full setup.
 
 ## Same interface for hardware and simulation
 
@@ -88,7 +88,7 @@ canonical wording. The anchor citation is:
 
 ## Contributing
 
-Contributions are welcome — see the [Contributing Guide](./CONTRIBUTING.md) for
+Contributions are welcome — see the [Contributing Guide](docs/guides/contributing.md) for
 workflow, code style, testing, and commit conventions.
 
 ## License

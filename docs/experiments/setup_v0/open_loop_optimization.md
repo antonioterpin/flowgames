@@ -26,7 +26,7 @@ A team is one sine agent bound to a fixed hardware node. Two team
 names are available:
 
 - ``motor``--sine on the Maxon cylinder. Supports
-  ``max_actuation_speed`` (RPM) to override ``common/configs/maxon.yaml``
+  ``max_actuation_speed`` (RPM) to override ``shared/configs/maxon.yaml``
   on a per-trial basis.
 - ``prop``--sine on the 3 Apisqueen propellers. Commands are normalised
   in ``[-1, 1]``.
