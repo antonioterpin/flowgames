@@ -18,6 +18,20 @@ jobs:
     name: Analyze (Python)
     runs-on: ubuntu-latest
 
+    # Code scanning is free on public repositories, but on private ones it
+    # requires GitHub Advanced Security / GitHub Code Security, which is sold
+    # only to organisations. This repository is private and owned by a personal
+    # account, so the upload step is rejected with "Code scanning is not enabled
+    # for this repository" -- there is no setting to turn on. The analysis
+    # itself succeeds; only publishing the results fails.
+    #
+    # Skip rather than fail, so the check stops blocking every PR. This starts
+    # running again on its own once the repository is public (or moves to an
+    # org with Code Security licensed). Note the comparison is against `false`
+    # deliberately: events without a repository payload leave this undefined,
+    # and skipping is the safe outcome.
+    if: ${{ github.event.repository.private == false }}
+
     steps:
       - name: Check out code
         uses: actions/checkout@v7
