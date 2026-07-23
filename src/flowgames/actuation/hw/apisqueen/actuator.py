@@ -114,7 +114,9 @@ class ActuatorApisqueen(Actuator):
             )
             self.serial_connection.flush()
             response = self.serial_connection.readline().decode().strip()
-            episodic_logger.debug(f"Received actuation feedback response: {response}")
+            episodic_logger.debug(
+                f"Received actuation feedback response: {response}"
+            )
             if "rpm" in response:
                 self._feedback = np.array(json.loads(response)["rpm"])
             else:
@@ -129,7 +131,9 @@ class ActuatorApisqueen(Actuator):
         return self._feedback
 
     @synchronized
-    def _apply_command(self, command: ActuationCommand, wait: bool = False) -> dict:
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
         """Apply the actuation command to the actuators.
 
         Args:
@@ -155,7 +159,9 @@ class ActuatorApisqueen(Actuator):
         )
 
         # Scale command from [-1, 1] to actual speed range
-        command_scaled = np.clip(command_arr, -1.0, 1.0) * self.max_actuation_speed
+        command_scaled = (
+            np.clip(command_arr, -1.0, 1.0) * self.max_actuation_speed
+        )
 
         # Send the actuation values
         cmd = json.dumps(

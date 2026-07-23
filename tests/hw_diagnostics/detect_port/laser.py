@@ -1,13 +1,19 @@
 """Detect the USB serial port for the laser and optionally patch a config file.
 
-WARNING: This detection can fail when both the laser and maxon motor are enumerated
-on the same USB port (typically USB0). In such cases, manually setting both configs
-to use USB0 still works correctly for running experiments, even if this detection test fails.
+WARNING: This detection can fail when both the laser and maxon motor are
+enumerated on the same USB port (typically USB0). In such cases, manually
+setting both configs to use USB0 still works correctly for running experiments,
+even if this detection test fails.
 
 Usage:
-  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock uv run python -m tests.hw_diagnostics.detect_port.laser
-  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock uv run python -m tests.hw_diagnostics.detect_port.laser --config path/to/config.yaml
-  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock uv run python -m tests.hw_diagnostics.detect_port.laser --config path/to/config.json
+  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock \
+    uv run python -m tests.hw_diagnostics.detect_port.laser
+  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock \
+    uv run python -m tests.hw_diagnostics.detect_port.laser \
+    --config path/to/config.yaml
+  GOGGLES_SOCKET=/run/user/$UID/gg-9521.sock \
+    uv run python -m tests.hw_diagnostics.detect_port.laser \
+    --config path/to/config.json
 """
 
 from __future__ import annotations

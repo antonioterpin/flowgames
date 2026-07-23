@@ -68,9 +68,13 @@ class ActuationController(ComponentNode):
         self.is_stopping = True
         try:
             self.actuator.stop()
-            summary_logger.info(f"Actuation stopped successfully for node {self.name}.")
+            summary_logger.info(
+                f"Actuation stopped successfully for node {self.name}."
+            )
         except Exception as e:
-            summary_logger.error(f"Failed to stop actuation for node {self.name}: {e}")
+            summary_logger.error(
+                f"Failed to stop actuation for node {self.name}: {e}"
+            )
         # stop() is terminal (guarded by is_stopping). Release any
         # hardware resource the actuator holds here so backends like
         # MyActuator don't rely on __del__ to close the CAN channel.
@@ -89,7 +93,9 @@ class ActuationController(ComponentNode):
             summary_logger is not None
         ), "summary_logger is None in on_cmd actuation controller"
         t = time.perf_counter()
-        summary_logger.debug(f"Node '{self.name}' received command: {cmd.command}")
+        summary_logger.debug(
+            f"Node '{self.name}' received command: {cmd.command}"
+        )
 
         if self.is_stopping:
             summary_logger.warning(
@@ -156,7 +162,8 @@ class ActuationController(ComponentNode):
                     motor_id = int(k)
                 except (TypeError, ValueError) as e:
                     raise ValueError(
-                        f"motor id must be an integer or decimal string, " f"got {k!r}"
+                        f"motor id must be an integer or decimal string, "
+                        f"got {k!r}"
                     ) from e
                 command[motor_id] = float(v)
             return command
@@ -202,11 +209,17 @@ class ActuationController(ComponentNode):
                 episodic_logger.warning(f"Failed to set actuation: {e}.")
                 n_attempts += 1
         if not success:
-            episodic_logger.error("Too many attempts to set actuation... Skipping.")
-            self.fatal("Failed to apply actuation command after multiple attempts.")
+            episodic_logger.error(
+                "Too many attempts to set actuation... Skipping."
+            )
+            self.fatal(
+                "Failed to apply actuation command after multiple attempts."
+            )
 
         feedback = self.actuator.get_feedback()
-        episodic_logger.debug(f"Set actuation {command} with feedback {feedback}")
+        episodic_logger.debug(
+            f"Set actuation {command} with feedback {feedback}"
+        )
         time_elapsed = time.perf_counter() - start_command
         log_value(
             value=time_elapsed,

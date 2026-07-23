@@ -36,7 +36,8 @@ def resolve_stream_controls(
     log_cfg = config.get("log", {})
     log_full_cfg = config.get("log_full_s", {})
 
-    # Determine which topics are configured based on the presence of topic names in the config
+    # Determine which topics are configured based on the presence of topic names
+    # in the config
     topics_configured = {
         "image": image_topic is not None,
         "flow": flow_topic is not None,
@@ -98,7 +99,7 @@ def log_array_stats(
     timing_prefix: str,
     channel_names: tuple[str, ...] | None = None,
 ) -> None:
-    """Log min/mean/max stats for 2D or 3D arrays and the stats computation time.
+    """Log min/mean/max stats for 2D/3D arrays and the stats computation time.
 
     Supported shapes:
     - (H, W)
@@ -119,7 +120,8 @@ def log_array_stats(
 
     Raises:
         ValueError: If the input array has an unsupported shape.
-        ValueError: If ``channel_names`` is provided and its length is different from ``C``.
+        ValueError: If ``channel_names`` is provided and its length is different
+            from ``C``.
     """
     start_stats = time.perf_counter()
 
@@ -239,7 +241,8 @@ def ensure_shape(
         target_width: Desired output width.
 
     Returns:
-        The original image when already at target shape, otherwise a resized copy.
+        The original image when already at target shape, otherwise a resized
+        copy.
     """
     if image.shape[0] == target_height and image.shape[1] == target_width:
         return image
@@ -427,7 +430,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
             raise ValueError(
                 f"Stream '{stream}' is active but no rate is provided in 'sampling_hz'."
             )
-    # Check that if there is a flow topic there is also a flow field estimator config
+    # Check that if there is a flow topic there is also a flow field
+    # estimator config
     if stream_active["flow"]:
         if ff_estimator_config is None or not isinstance(
             ff_estimator_config, (dict, str)
@@ -461,7 +465,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
                     "Flow input shape missing. Set 'flow_input_width'/'flow_input_height' or camera_config image size."
                 )
 
-    # Check that if there is a seeding density topic there is also a seeding density estimator config
+    # Check that if there is a seeding density topic there is also a
+    # seeding density estimator config
     if stream_active["seeding_density"]:
         if seeding_estimator_config is None or not isinstance(
             seeding_estimator_config, (dict, str)

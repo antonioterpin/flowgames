@@ -1954,11 +1954,15 @@ class FlowGamesEnvironment(TinyNode):
             obs_freshness = tuple(
                 (
                     topic,
-                    ObsFreshness.FRESH.value
-                    if topic in fresh_set
-                    else ObsFreshness.PENDING.value
-                    if topic in pending_set
-                    else ObsFreshness.STALE.value,
+                    (
+                        ObsFreshness.FRESH.value
+                        if topic in fresh_set
+                        else (
+                            ObsFreshness.PENDING.value
+                            if topic in pending_set
+                            else ObsFreshness.STALE.value
+                        )
+                    ),
                 )
                 for topic in sorted(obs)
             )

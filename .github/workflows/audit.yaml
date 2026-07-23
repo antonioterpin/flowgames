@@ -30,5 +30,13 @@ jobs:
             --format requirements-txt \
             > /tmp/runtime-requirements.txt
 
+      # ``uv export`` already emits the full transitive closure, pinned to the
+      # exact versions in uv.lock, so there is nothing left to resolve.
+      # ``--no-deps --disable-pip`` audits precisely those versions instead of
+      # letting pip re-resolve the tree, which both matches what we actually
+      # install and keeps pip from tripping over ``[tool.uv] override-
+      # dependencies`` (see the pillow/moviepy note in pyproject.toml).
       - name: Run pip-audit
-        run: uvx pip-audit --requirement /tmp/runtime-requirements.txt
+        run: |
+          uvx pip-audit --no-deps --disable-pip \
+            --requirement /tmp/runtime-requirements.txt

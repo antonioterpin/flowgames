@@ -73,10 +73,12 @@ class Laser:
             timeout=2,
         )
 
-        summary_logger.info(f"""Laser initialized with parameters:
+        summary_logger.info(
+            f"""Laser initialized with parameters:
             Port: {self.port}
             Name: {self.name}
-            Baud rate: {self.baud_rate}""")
+            Baud rate: {self.baud_rate}"""
+        )
 
     def send_command(
         self,

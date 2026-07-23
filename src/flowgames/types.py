@@ -9,5 +9,7 @@ from numpy.typing import NDArray
 PRNGKey: TypeAlias = jax.Array
 
 Scalar: TypeAlias = int | float | bool
-ActionValue: TypeAlias = Scalar | NDArray[np.generic] | jax.Array | dict[str, float]
+ActionValue: TypeAlias = (
+    Scalar | NDArray[np.generic] | jax.Array | dict[str, float]
+)
 ObservationValue: TypeAlias = Scalar | NDArray[np.generic] | jax.Array | None

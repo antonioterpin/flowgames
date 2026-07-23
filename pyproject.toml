@@ -95,6 +95,23 @@ exclude-dependencies = [
     "cuda-pathfinder",
 ]
 
+# moviepy 2.2.1 (latest release, 2025-05-21) declares ``pillow<12.0``, which
+# pins us to pillow 11.3.0 and its open CVEs. moviepy reaches us transitively
+# via robo-goggles[wandb] -> wandb[media] -> moviepy, and is used only to
+# encode numpy frame buffers into mp4 for ``wandb.Video``.
+#
+# That cap is stale: moviepy lifted it upstream in 97316f3 (2025-06-19) and
+# master now declares ``pillow>=9.2.0``, but no release has been cut since.
+# The pillow-12 incompatibility it guarded against is confined to
+# ``TextClip`` (Pillow removed the private ``ImageDraw._multiline_spacing``),
+# which we never touch -- and even 2.2.1 already degrades gracefully there
+# via an ``except AttributeError`` fallback.
+#
+# Drop this override once moviepy ships a release containing 97316f3.
+override-dependencies = [
+    "pillow>=12.1.1",
+]
+
 [tool.uv.sources]
 # Temporary: pin flow-gym-suite to its dev branch until a release with jax 0.10
 # / cuda13 support is published to PyPI, then drop this. synthpix resolves from

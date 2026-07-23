@@ -114,7 +114,9 @@ def test_on_actuation_command_retries_once_on_failure(
 
     feedback = controller.on_actuation_command(command)
 
-    assert calls["n"] == 2, f"Expected exactly 2 apply attempts, got {calls['n']}"
+    assert (
+        calls["n"] == 2
+    ), f"Expected exactly 2 apply attempts, got {calls['n']}"
     assert np.allclose(
         feedback, [0.1, 0.0, -0.1]
     ), "Feedback should reflect the eventually-successful command."

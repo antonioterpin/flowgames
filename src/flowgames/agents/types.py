@@ -43,7 +43,9 @@ class VideoLogSpec:
     def __post_init__(self):
         """Validate the VideoLogSpec fields."""
         if not isinstance(self.num_frames, int) or self.num_frames <= 0:
-            raise ValueError(f"num_frames must be positive, got {self.num_frames}")
+            raise ValueError(
+                f"num_frames must be positive, got {self.num_frames}"
+            )
         # Allow frame_shape to be provided as a list for convenience, but
         # convert it to a tuple and validate it
         if isinstance(self.frame_shape, list):
@@ -63,14 +65,19 @@ class VideoLogSpec:
             )
         if self.transform is not None and not callable(self.transform):
             raise ValueError(
-                f"transform must be a callable or None, got " f"{type(self.transform)}"
+                f"transform must be a callable or None, got "
+                f"{type(self.transform)}"
             )
         if not isinstance(self.format, str):
-            raise ValueError(f"format must be a string, got {type(self.format)}")
+            raise ValueError(
+                f"format must be a string, got {type(self.format)}"
+            )
 
         fmt = self.format.lower()
         if fmt not in ("mp4", "gif"):
-            raise ValueError(f"format must be one of 'mp4' or 'gif', got {self.format}")
+            raise ValueError(
+                f"format must be one of 'mp4' or 'gif', got {self.format}"
+            )
 
         object.__setattr__(self, "format", fmt)
         if not isinstance(self.fps, int) or self.fps <= 0:
@@ -112,7 +119,9 @@ class AgentConfig:
     obs_spec: list[str] = field(default_factory=list)
     reward_fn: str = "zero_reward"
     obs_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
-    action_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
+    action_filters: dict[str, Callable[[Any], Any]] = field(
+        default_factory=dict
+    )
     video_log: dict[str, VideoLogSpec] = field(default_factory=dict)
     async_obs: bool = False
     async_actions: bool = False
@@ -145,14 +154,20 @@ class AgentConfig:
         return AgentConfig(
             obs_spec=obs_spec if obs_spec is not None else self.obs_spec,
             reward_fn=reward_fn if reward_fn is not None else self.reward_fn,
-            obs_filters=obs_filters if obs_filters is not None else self.obs_filters,
+            obs_filters=(
+                obs_filters if obs_filters is not None else self.obs_filters
+            ),
             action_filters=(
-                action_filters if action_filters is not None else self.action_filters
+                action_filters
+                if action_filters is not None
+                else self.action_filters
             ),
             video_log=(video_log if video_log is not None else self.video_log),
             async_obs=async_obs if async_obs is not None else self.async_obs,
             async_actions=(
-                async_actions if async_actions is not None else self.async_actions
+                async_actions
+                if async_actions is not None
+                else self.async_actions
             ),
         )
 
@@ -279,13 +294,19 @@ class AgentsConfig:
                 f"{type(env_agent_server_name)}"
             )
         if not isinstance(game, (str, dict)):
-            raise ValueError(f"game must be a string or a dictionary, got {type(game)}")
+            raise ValueError(
+                f"game must be a string or a dictionary, got {type(game)}"
+            )
         if not isinstance(obs_specs, dict):
-            raise ValueError(f"obs_specs must be a dictionary, got {type(obs_specs)}")
+            raise ValueError(
+                f"obs_specs must be a dictionary, got {type(obs_specs)}"
+            )
         if not all(isinstance(v, list) for v in obs_specs.values()):
             raise ValueError("All values in obs_specs must be lists.")
         if not all(isinstance(t, str) for v in obs_specs.values() for t in v):
-            raise ValueError("All observation topics in obs_specs must be strings.")
+            raise ValueError(
+                "All observation topics in obs_specs must be strings."
+            )
         for arg_name, agent_set in (
             ("async_obs_agents", async_obs_agents),
             ("async_action_agents", async_action_agents),
@@ -297,7 +318,9 @@ class AgentsConfig:
                 )
         async_obs_ids = async_obs_agents or set()
         async_action_ids = async_action_agents or set()
-        if filters_config is not None and not isinstance(filters_config, (str, dict)):
+        if filters_config is not None and not isinstance(
+            filters_config, (str, dict)
+        ):
             raise ValueError(
                 f"filters_config must be a string, a dictionary, or None, got "
                 f"{type(filters_config)}"
@@ -362,7 +385,9 @@ class AgentsConfig:
 
             # filters should map real agent IDs to filter configurations, if any
             # of the IDs is not a known agent, raise an error
-            if any(agent_id not in obs_specs for agent_id in filters_cfg.keys()):
+            if any(
+                agent_id not in obs_specs for agent_id in filters_cfg.keys()
+            ):
                 raise ValueError(
                     f"Filters configuration contains unknown agent IDs: "
                     f"{[agent_id for agent_id in filters_cfg.keys() if agent_id not in obs_specs]}"
@@ -385,7 +410,8 @@ class AgentsConfig:
                             f"lists of filter configurations."
                         )
                     if not all(
-                        isinstance(v, list) for v in filter_types[filter_type].values()
+                        isinstance(v, list)
+                        for v in filter_types[filter_type].values()
                     ):
                         raise ValueError(
                             f"All values in filter type '{filter_type}' for "
@@ -408,19 +434,25 @@ class AgentsConfig:
             agent_filters: dict[str, dict] = filters_cfg.get(agent_id, {})
 
             # Compile observation filters
-            obs_configs: dict[str, list] = agent_filters.get("observation_filters", {})
+            obs_configs: dict[str, list] = agent_filters.get(
+                "observation_filters", {}
+            )
             for topic, configs in obs_configs.items():
                 if topic not in obs_spec:
                     raise ValueError(
                         f"Observation filters for unknown topic "
                         f"'{topic}' for agent {agent_id}."
                     )
-                step: Callable[[Any], Any] | None = cls._compile_filter_step(configs)
+                step: Callable[[Any], Any] | None = cls._compile_filter_step(
+                    configs
+                )
                 if step is not None:
                     obs_filters[topic] = step
 
             # Compile action filters
-            action_configs: dict[str, list] = agent_filters.get("action_filters", {})
+            action_configs: dict[str, list] = agent_filters.get(
+                "action_filters", {}
+            )
             for topic, configs in action_configs.items():
                 step = cls._compile_filter_step(configs)
                 if step is not None:
@@ -432,7 +464,9 @@ class AgentsConfig:
                 obs_filters=obs_filters,
                 action_filters=action_filters,
                 video_log=(
-                    video_logs.get(agent_id, {}) if video_logs is not None else {}
+                    video_logs.get(agent_id, {})
+                    if video_logs is not None
+                    else {}
                 ),
                 async_obs=agent_id in async_obs_ids,
                 async_actions=agent_id in async_action_ids,

@@ -48,24 +48,24 @@ def test_stop_episode_does_not_reset_stateful_filter() -> None:
     pub.on_input(1.0)
     has_value, out = pub.get_filtered_output()
     assert has_value is True, "Expected filtered output to be available."
-    assert out == 101.0, (
-        "Unexpected filtered output before stop_episode command."
-    )
+    assert (
+        out == 101.0
+    ), "Unexpected filtered output before stop_episode command."
 
     pub.publish = MagicMock()
     pub.on_cmd({"command": "stop_episode", "data": {}})
-    assert pub.episode_number == 1, (
-        "Episode number should increment on stop_episode."
-    )
+    assert (
+        pub.episode_number == 1
+    ), "Episode number should increment on stop_episode."
 
     pub.on_input(1.0)
     has_value, out = pub.get_filtered_output()
     assert (
         has_value is True
     ), "Expected filtered output to be available after stop_episode."
-    assert out == 101.0, (
-        "Filter state should not reset automatically on stop_episode."
-    )
+    assert (
+        out == 101.0
+    ), "Filter state should not reset automatically on stop_episode."
 
 
 def test_reset_filter_bank_command_recreates_filter() -> None:
