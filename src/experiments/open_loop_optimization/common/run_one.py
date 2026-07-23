@@ -36,6 +36,29 @@ __all__ = [
 _RewardFn: TypeAlias = Callable[[FlowGamesEnvironmentState], float]
 
 
+def _flatten_config(prefix: str, obj: Any) -> dict[str, Any]:
+    """Flatten a nested config into dotted keys for the W&B run config.
+
+    Args:
+        prefix: Key prefix for this level (e.g. ``"teams"``).
+        obj: Nested dict/list/scalar to flatten.
+
+    Returns:
+        Mapping of dotted key -> scalar, e.g.
+        ``{"teams.motor.sine.amp": 1.0, "teams.motor.sine.freq_hz": 1.0}``.
+    """
+    out: dict[str, Any] = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.update(_flatten_config(f"{prefix}.{k}", v))
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            out.update(_flatten_config(f"{prefix}.{i}", v))
+    else:
+        out[prefix] = obj
+    return out
+
+
 @dataclass(frozen=True)
 class AgentServerConstants:
     """Agent-server wiring shared by every team in a trial."""
@@ -218,6 +241,9 @@ def run_trial(
         "training_run": training_run_name,
         "trial_id": trial_id,
     }
+    # Surface each trial's resolved team params (the swept amp/freq, reward,
+    # ...) so a W&B run is identifiable by its grid/optuna point.
+    wandb_config.update(_flatten_config("teams", teams_cfg))
     if extra_wandb_config:
         wandb_config.update(extra_wandb_config)
 
