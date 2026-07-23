@@ -11,7 +11,6 @@ it under a lock), so the laws are pure and reproducible.
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 import numpy as np
@@ -135,41 +134,60 @@ def factored_drag_law(
     ``torque.filtered`` is therefore ``+gain*G*H``.
 
     ``sim_params`` keys (with defaults):
-        actuator_key: which actuator to read (default: the sole pushed key).
+        actuator_key: which actuator to read (default: the sole pushed key,
+            excluding ``freq_shift_key``).
         window_s: sliding-window length in seconds (default 2.0).
+        update_hz: channel update rate, for the default time base
+            (default 30.0). Ignored when ``clock`` is given.
         gain: output scale (default 1.0).
         f_low: frequency rewarded by torque-maximization (default 1.0).
         f_high: frequency rewarded by torque-minimization (default 3.0).
+            Must be strictly greater than ``f_low``.
         freq_scan_max: top of the frequency search, Hz (default 4.0).
+        max_samples: cap on retained samples (default ``4x`` the Nyquist
+            minimum for ``freq_scan_max`` over ``window_s``), so a push rate
+            above nominal cannot grow the window without bound.
         freq_shift_key: actuator whose command shifts the resonance band, e.g.
             ``"propellers"`` (default ``None`` -- no coupling).
         freq_shift_gain: Hz of band shift per unit of propeller command above
             neutral (default 0.0).
         freq_shift_neutral: propeller level at which the band is unshifted
             (default 0.0).
-        clock: zero-arg time source, for testing (default time.perf_counter).
+        clock: zero-arg time source, for testing. Defaults to the logical
+            ``step / update_hz`` time base, which keeps the law reproducible
+            regardless of how fast the caller loops.
 
     Args:
         sim_params: Tuning knobs for the law (the keys documented above).
         actuator_values: Latest actuator commands keyed by actuator name; the
-            command read is ``actuator_key`` or the sole pushed key.
+            command read is ``actuator_key``, or the sole pushed key other
+            than ``freq_shift_key``.
         sensor_values: Current sensor readings (unused; present for the
             ``UpdateStateFn`` signature).
         state_values: Persistent law state across updates, holding ``t_start``
-            (the first sample's timestamp, for the warm-up gate) and ``buf``,
-            the sliding window of ``(time, command)`` samples.
+            (the warm-up origin), ``step`` (the update counter backing the
+            default time base) and ``buf``, the sliding window of
+            ``(time, command)`` samples.
 
     Returns:
         A ``(sensor_values, state_values)`` tuple: the first maps ``"torque"``
         to ``-gain * G(A) * H(f)`` (so the published, sign-flipped value is
         ``+gain * G * H``), or to ``None`` until a full window has accumulated;
         the second is the updated law state.
+
+    Raises:
+        ValueError: If ``f_high`` is not strictly greater than ``f_low``.
     """
+    shift_key = sim_params.get("freq_shift_key")
     key = sim_params.get("actuator_key")
     if key is None:
-        if not actuator_values:
+        # Never fall back to the propeller topic: with coupling on, its
+        # command is a band *shift*, not the oscillation being measured, and
+        # dict insertion order could otherwise silently pick it.
+        candidates = [k for k in actuator_values if k != shift_key]
+        if not candidates:
             return {"torque": None}, state_values
-        key = next(iter(actuator_values))
+        key = candidates[0]
     cmd = actuator_values.get(key)
     if cmd is None:
         return {"torque": None}, state_values
@@ -178,24 +196,60 @@ def factored_drag_law(
     gain = float(sim_params.get("gain", 1.0))
     f_low = float(sim_params.get("f_low", 1.0))
     f_high = float(sim_params.get("f_high", 3.0))
+    if f_high <= f_low:
+        raise ValueError(
+            "factored_drag_law requires f_high > f_low (the band width "
+            f"divides the frequency term); got f_low={f_low}, "
+            f"f_high={f_high}."
+        )
     f_scan_max = float(sim_params.get("freq_scan_max", 4.0))
-    clock = sim_params.get("clock") or time.perf_counter
+    hz = float(sim_params.get("update_hz", 30.0))
+    clock = sim_params.get("clock")
 
-    now = float(clock())
+    # Time base: logical update time by default, matching resonant_drag_law
+    # and keeping the law reproducible (the module contract). A wall clock
+    # would make the result depend on how fast the caller loops -- a sweep
+    # running faster than real time never clears the warm-up gate. ``clock``
+    # stays injectable so tests can drive an explicit time base.
+    step = int(state_values.get("step", 0))
+    now = float(clock()) if clock is not None else step / hz
     u = float(np.atleast_1d(cmd)[0])
-    # Real-time sliding window: stamping each sample with the clock makes the
-    # matched filter robust to non-uniform invocation. The channel recomputes
-    # on EVERY actuator push, so a second actuator (e.g. fixed propellers)
-    # re-samples this command -- but those extra samples land at their own
-    # times, so the recovered frequency is unaffected (just denser sampling).
-    t_start = float(state_values.get("t_start", now))
-    buf: list[tuple[float, float]] = [
-        (t, v) for t, v in state_values.get("buf", []) if t > now - window_s
-    ]
-    buf.append((now, u))
-    new_state = {"buf": buf, "t_start": t_start}
 
-    if now - t_start < window_s or len(buf) < 8:
+    # Resolving frequencies up to f_scan_max over the window needs at least
+    # Nyquist-many samples, which is the real warm-up requirement (the old
+    # hardcoded 8 was below it for the default band).
+    # Safety valve only. With the logical time base the window is already
+    # self-limiting (pruning retains ~window_s*update_hz samples); this just
+    # stops an injected clock driven far above the nominal rate from growing
+    # the buffer -- and the O(N*F) matmul -- without bound. Deliberately well
+    # above any legitimate rate (several actuators re-pushing per update), so
+    # it never truncates a real window.
+    min_samples = max(2, int(np.ceil(2.0 * f_scan_max * window_s)))
+    max_samples = int(sim_params.get("max_samples", 0)) or max(
+        4 * min_samples, int(np.ceil(8.0 * window_s * hz))
+    )
+
+    # Real-time sliding window: stamping each sample makes the matched filter
+    # robust to non-uniform invocation. The channel recomputes on EVERY
+    # actuator push, so a second actuator (e.g. fixed propellers) re-samples
+    # this command -- but those extra samples land at their own times, so the
+    # recovered frequency is unaffected (just denser sampling).
+    prev: list[tuple[float, float]] = list(state_values.get("buf", []))
+    buf: list[tuple[float, float]] = [
+        (t, v) for t, v in prev if t > now - window_s
+    ]
+    # A gap longer than the window prunes the buffer empty. Restart the
+    # warm-up there, otherwise the law would resume emitting after a handful
+    # of fresh samples without ever re-accumulating a full window.
+    if prev and not buf:
+        t_start = now
+    else:
+        t_start = float(state_values.get("t_start", now))
+    buf.append((now, u))
+    buf = buf[-max_samples:]
+    new_state = {"buf": buf, "t_start": t_start, "step": step + 1}
+
+    if now - t_start < window_s or len(buf) < min_samples:
         return {"torque": None}, new_state
 
     t0 = buf[0][0]
@@ -218,7 +272,6 @@ def factored_drag_law(
     # propeller above its neutral raises the resonant frequency and one below
     # lowers it. With no ``freq_shift_key`` (or no such actuator pushed yet)
     # the band is unshifted, so single-actuator behaviour is unchanged.
-    shift_key = sim_params.get("freq_shift_key")
     df_shift = 0.0
     if shift_key is not None:
         prop_cmd = actuator_values.get(shift_key)
@@ -230,7 +283,14 @@ def factored_drag_law(
     f_low_eff = f_low + df_shift
     f_high_eff = f_high + df_shift
 
-    f_hat = min(float(freqs[k]), f_high_eff)  # clamp below the shifted trough
+    # No clamp: clamping to f_high_eff made every frequency above the trough
+    # produce the identical minimum, so torque-minimization saw a flat
+    # optimum across the whole upper band instead of the unique
+    # ``(A=1, f_high_eff)`` this law is designed around. Letting cos continue
+    # past the trough restores a real gradient back toward it. The next
+    # minimum is a full 2*(f_high-f_low) higher, well outside freq_scan_max
+    # for any sane band, so the trough stays the only one in range.
+    f_hat = float(freqs[k])
 
     g = min(max(a_hat, 0.0), 1.0)
     # Denominator is the (shift-invariant) band width f_high - f_low.

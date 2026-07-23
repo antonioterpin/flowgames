@@ -10,6 +10,7 @@ are against independently-derived values, not scraped from a run.
 from __future__ import annotations
 
 import math
+import random
 from typing import Any
 
 import pytest
@@ -225,3 +226,197 @@ def test_props_ignored_without_freq_shift_key() -> None:
     base = _published_torque(1.0, 1.0)
     with_prop = _published_torque(1.0, 1.0, prop=0.9)
     assert with_prop == pytest.approx(base, abs=1e-6)
+
+
+# --- Review follow-ups ----------------------------------------------------
+
+
+def test_default_time_base_is_logical_not_wall_clock() -> None:
+    """Without a ``clock`` the law uses ``step/update_hz``, so it warms up.
+
+    The default used to be ``time.perf_counter``, which broke the module's
+    "pure and reproducible" contract: a sweep looping faster than real time
+    never cleared the ``window_s`` warm-up gate, so every call returned
+    ``None``. No ``clock`` is injected here on purpose -- this is the path
+    the experiment actually runs.
+    """
+    sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
+    state: dict = {}
+    torque = None
+    for step in range(int(_WINDOW_S * _HZ) + 5):
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+        torque = out["torque"]
+    assert torque is not None
+    assert -float(torque) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_default_time_base_is_independent_of_wall_clock_rate() -> None:
+    """Two runs of identical steps agree, however fast the caller loops."""
+
+    def run() -> float:
+        sim_params = {
+            "actuator_key": "m",
+            "window_s": _WINDOW_S,
+            "update_hz": _HZ,
+        }
+        state: dict = {}
+        torque = None
+        for step in range(int(_WINDOW_S * _HZ) + 5):
+            u = math.sin(2.0 * math.pi * 2.0 * (step / _HZ))
+            out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+            torque = out["torque"]
+        assert torque is not None
+        return -float(torque)
+
+    assert run() == pytest.approx(run(), abs=1e-12)
+
+
+def test_window_stays_bounded_under_rapid_pushes() -> None:
+    """The sample buffer cannot grow without bound.
+
+    Previously the window was pruned only by wall time, so a loop running
+    faster than real time retained every sample (and the O(N*F) matched
+    filter grew with it).
+    """
+    sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
+    state: dict = {}
+    for step in range(2000):
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        _, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+    # A 2 s window at 30 Hz holds ~60 samples, never thousands.
+    assert len(state["buf"]) <= int(_WINDOW_S * _HZ) + 2
+
+
+def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
+    """A long gap restarts the warm-up instead of emitting on a few samples.
+
+    Pruning drops everything older than ``window_s``; ``t_start`` used to
+    survive that, so after a long silence the law resumed publishing as soon
+    as a handful of fresh samples arrived -- without a full window behind it.
+    """
+    clk = {"t": 0.0}
+    sim_params = {
+        "actuator_key": "m",
+        "window_s": _WINDOW_S,
+        "clock": lambda: clk["t"],
+    }
+    state: dict = {}
+    for step in range(int(_WINDOW_S * _HZ) + 5):
+        clk["t"] = step / _HZ
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+    assert out["torque"] is not None  # warm before the gap
+
+    clk["t"] += 1000.0  # long silence: the window prunes empty
+    for step in range(10):
+        clk["t"] += 1.0 / _HZ
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+        assert out["torque"] is None, "emitted before re-accumulating a window"
+
+
+def test_frequencies_above_f_high_are_not_a_flat_optimum() -> None:
+    """Torque-minimization has a unique optimum at ``f_high``, not a plateau.
+
+    The recovered frequency used to be clamped to ``f_high_eff``, so every
+    frequency above the trough published the identical minimum and an
+    optimizer saw a flat objective across the whole upper band.
+    """
+    at_high = _published_torque(1.0, 3.0)
+    above = [_published_torque(1.0, f) for f in (3.5, 4.0)]
+    assert at_high == pytest.approx(-1.0, abs=1e-6)
+    for f_t in above:
+        assert f_t > at_high + 1e-3, "plateau above f_high"
+
+
+def test_f_high_not_above_f_low_is_rejected() -> None:
+    """``f_low == f_high`` used to divide by zero inside the update thread."""
+    with pytest.raises(ValueError, match="f_high > f_low"):
+        factored_drag_law(
+            {"actuator_key": "m", "f_low": 2.0, "f_high": 2.0},
+            {"m": [0.0]},
+            {},
+            {},
+        )
+
+
+def test_shift_actuator_is_never_used_as_the_command_source() -> None:
+    """With no ``actuator_key``, the propeller topic is not read as command.
+
+    ``next(iter(actuator_values))`` could pick the propellers depending on
+    dict insertion order, measuring the (constant) band-shift command
+    instead of the oscillation -- yielding amplitude 0 and a torque of 0.
+    """
+    clk = {"t": 0.0}
+    sim_params = {
+        "window_s": _WINDOW_S,
+        "clock": lambda: clk["t"],
+        "freq_shift_key": "p",
+        "freq_shift_gain": 0.0,  # no shift, so this matches the plain case
+    }
+    state: dict = {}
+    torque = None
+    for step in range(int(_WINDOW_S * _HZ) + 5):
+        clk["t"] = step / _HZ
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        # Propellers inserted FIRST: dict order would otherwise select them.
+        out, state = factored_drag_law(
+            sim_params, {"p": [0.5], "m": [u]}, {}, state
+        )
+        torque = out["torque"]
+    assert torque is not None
+    assert -float(torque) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_frequency_estimate_is_robust_to_jittered_timestamps() -> None:
+    """Irregular update timing does not bias the recovered frequency.
+
+    Samples are timestamped and every sample carries equal weight, so uneven
+    spacing could over-represent parts of the signal. The command is
+    evaluated at each sample's *actual* time, so the matched filter should
+    still recover the sinusoid.
+    """
+    rng = random.Random(20260723)
+    clk = {"t": 0.0}
+    sim_params = {
+        "actuator_key": "m",
+        "window_s": _WINDOW_S,
+        "clock": lambda: clk["t"],
+    }
+    state: dict = {}
+    torque = None
+    # Jitter each interval by +-40% of the nominal period.
+    for _ in range(int(_WINDOW_S * _HZ) * 3):
+        clk["t"] += (1.0 / _HZ) * rng.uniform(0.6, 1.4)
+        u = math.sin(2.0 * math.pi * 1.0 * clk["t"])
+        out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+        torque = out["torque"]
+    assert torque is not None
+    # Same optimum as the uniform case, within the jitter's tolerance.
+    assert -float(torque) == pytest.approx(1.0, abs=5e-2)
+
+
+def test_jittered_sampling_still_ranks_f_low_above_f_high() -> None:
+    """Under jitter the sign of the frequency term is still correct."""
+
+    def jittered(freq: float, seed: int) -> float:
+        rng = random.Random(seed)
+        clk = {"t": 0.0}
+        sim_params = {
+            "actuator_key": "m",
+            "window_s": _WINDOW_S,
+            "clock": lambda: clk["t"],
+        }
+        state: dict = {}
+        torque = None
+        for _ in range(int(_WINDOW_S * _HZ) * 3):
+            clk["t"] += (1.0 / _HZ) * rng.uniform(0.6, 1.4)
+            u = math.sin(2.0 * math.pi * freq * clk["t"])
+            out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
+            torque = out["torque"]
+        assert torque is not None
+        return -float(torque)
+
+    assert jittered(1.0, 1) > 0.9
+    assert jittered(3.0, 2) < -0.9
