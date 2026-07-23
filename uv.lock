@@ -927,7 +927,7 @@ requires-dist = [
     { name = "myst-parser", marker = "extra == 'dev'", specifier = ">=4.0.1" },
     { name = "ninjax", specifier = ">=3.6.2" },
     { name = "numpy", specifier = ">=2.2.6" },
-    { name = "opencv-python-headless", specifier = ">=4.13.0.90,<4.13.0.92" },
+    { name = "opencv-python-headless", specifier = ">=4.13.0.90,<5.0.0.94" },
     { name = "optax", specifier = ">=0.2.7" },
     { name = "optuna", specifier = ">=4.8.0" },
     { name = "portal", specifier = ">=3.7.3,<3.8" },
