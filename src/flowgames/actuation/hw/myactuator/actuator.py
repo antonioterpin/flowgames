@@ -18,6 +18,7 @@ distinguishable from a genuinely stopped one.
 import math
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
@@ -72,12 +73,35 @@ _CHANNEL_CAP_VIRTUAL = 0x00010000
 # enum; the live value is preferred when canlib is present (see ``scan_bus``).
 _ERROR_FRAME_FLAG = 0x20
 
+# canlib ``Stat`` bits that mean the controller left the healthy
+# (error-active) state: ERROR_PASSIVE (0x1), BUS_OFF (0x2), ERROR_WARNING
+# (0x4). After a scan that heard nothing they help distinguish "bus idle"
+# from "bus faulted while we transmitted".
+_STAT_ERROR_MASK = 0x7
+
 # Blocking timeout (ms) for each RX-thread ``ch.read`` call. Small so the
 # thread reacts quickly to shutdown without busy-spinning.
 _RX_READ_TIMEOUT_MS = 5
 
 # Poll interval while ``wait=True`` blocks until motors reach setpoint.
 _WAIT_POLL_S = 0.002
+
+# USB vendor id of Kvaser adapters, and the USB drivers of Kvaser's linuxcan
+# stack (the one canlib talks to). The in-kernel socketcan driver
+# ("kvaser_usb") CONFLICTS with linuxcan: whichever loads first claims the
+# adapter, and when socketcan wins canlib reports zero channels even though
+# the hardware is attached -- a silent, maddening failure after any reboot or
+# replug. ``diagnose_missing_channels`` turns it into an actionable error.
+_KVASER_USB_VENDOR = "0bfd"
+_LINUXCAN_USB_DRIVERS = frozenset({"mhydra", "leaf", "usbcanII"})
+_KVASER_FIX_HINT = (
+    "fix: run `sudo scripts/fix-kvaser-driver.sh` from the flowgames repo "
+    "(add --persist so the fix survives reboots)"
+)
+
+# Log the no-channel diagnosis once per process: discovery paths (detect_port,
+# scan_bus) may retry many times and must not spam the same error.
+_no_channel_diagnosis_logged = False
 
 
 class _NoTimeoutSentinel(BaseException):
@@ -478,13 +502,113 @@ class ActuatorMyActuator(Actuator):
     # ------------------------------------------------------------------ #
     # Discovery
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def diagnose_missing_channels(
+        sysfs_usb_root: str = "/sys/bus/usb/devices",
+    ) -> str | None:
+        """Explain why canlib sees no channels despite attached hardware.
+
+        Inspects sysfs for Kvaser USB interfaces (vendor id 0bfd) and the
+        driver each one is bound to. Returns an actionable message when an
+        adapter is present but unusable by canlib -- most commonly because
+        the in-kernel socketcan driver (``kvaser_usb``) claimed it before
+        Kvaser's linuxcan driver (``mhydra``) could -- and ``None`` when
+        there is nothing to explain (no adapter attached, in which case
+        "no channels" is simply the truth). Never raises: a diagnosis
+        failure must not break discovery.
+
+        Args:
+            sysfs_usb_root: USB sysfs directory (overridable for tests).
+
+        Returns:
+            Human-readable problem + fix message, or ``None``.
+        """
+        if _canlib_module is None:
+            return (
+                "the canlib python package is not installed, so the Kvaser "
+                "CAN interface (MyActuator motors) is unusable -- install "
+                "the project environment (`uv sync --extra dev`)."
+            )
+        try:
+            root = Path(sysfs_usb_root)
+            if not root.is_dir():
+                return None
+            problems: list[str] = []
+            for dev in sorted(root.iterdir()):
+                vendor = dev / "idVendor"
+                try:
+                    if not vendor.is_file():
+                        continue
+                    if vendor.read_text().strip().lower() != _KVASER_USB_VENDOR:
+                        continue
+                except OSError:  # pragma: no cover - sysfs race
+                    continue
+                for iface in sorted(dev.glob(f"{dev.name}:*")):
+                    driver_link = iface / "driver"
+                    driver = (
+                        driver_link.resolve().name
+                        if driver_link.exists()
+                        else None
+                    )
+                    if driver in _LINUXCAN_USB_DRIVERS:
+                        problems.append(
+                            f"Kvaser adapter {iface.name} is bound to "
+                            f"linuxcan driver '{driver}' yet canlib reports "
+                            "no channels -- canlib/linuxcan version skew? "
+                            "Reinstall Kvaser linuxcan (DKMS) and canlib."
+                        )
+                    elif driver is None:
+                        problems.append(
+                            f"Kvaser adapter {iface.name} has no USB driver "
+                            "bound (is Kvaser's linuxcan 'mhydra' DKMS "
+                            f"module installed and loaded?); {_KVASER_FIX_HINT}"
+                        )
+                    else:
+                        problems.append(
+                            f"Kvaser adapter {iface.name} was claimed by the "
+                            f"in-kernel '{driver}' (socketcan) driver, so "
+                            "canlib sees no channels and the MyActuator CAN "
+                            f"bus is unreachable; {_KVASER_FIX_HINT}"
+                        )
+            return "; ".join(problems) if problems else None
+        except Exception:  # pragma: no cover - diagnosis is best-effort
+            return None
+
+    @classmethod
+    def _log_missing_channels(cls) -> None:
+        """ERROR-log the no-channel diagnosis, once per process.
+
+        Only fires when canlib truly reports zero channels: a failure to
+        *open* an existing channel (busy, permissions) is a different
+        problem and must not surface as a driver-conflict error.
+        """
+        global _no_channel_diagnosis_logged
+        if _no_channel_diagnosis_logged:
+            return
+        if _canlib_module is not None:
+            try:
+                if _canlib_module.getNumberOfChannels() > 0:
+                    return
+            except Exception:  # canlib itself broken: diagnose anyway
+                pass
+        msg = cls.diagnose_missing_channels()
+        if msg is None:
+            return
+        _no_channel_diagnosis_logged = True
+        gg.get_logger(
+            "flowgames.actuation.hw.myactuator",
+            scope="flowgames.actuation.hw.myactuator",
+        ).error(msg)
+
     @classmethod
     def detect_port(cls) -> list[str]:
         """Detect Kvaser CAN channel indices, physical channels first.
 
         Virtual / simulated Kvaser channels are returned *after* physical
         ones so a caller that picks ``ports[0]`` prefers a real
-        interface.
+        interface. When no channel is found but a Kvaser adapter is
+        attached, an ERROR log explains why and what to run (see
+        :meth:`diagnose_missing_channels`).
 
         Returns:
             List of channel index strings (e.g., ["0", "1"]).
@@ -492,6 +616,10 @@ class ActuatorMyActuator(Actuator):
         try:
             n = _canlib_module.getNumberOfChannels()
         except Exception:
+            cls._log_missing_channels()
+            return []
+        if n == 0:
+            cls._log_missing_channels()
             return []
 
         physical: list[str] = []
@@ -538,6 +666,57 @@ class ActuatorMyActuator(Actuator):
                         f"channel before scanning: {exc}"
                     )
                 return
+
+    @staticmethod
+    def _log_silent_scan(
+        log: Any,
+        channel: int,
+        bitrate: CanBitrate,
+        tx_acked: bool | None,
+        write_errors: int,
+        error_frames: int,
+        status: int | None,
+    ) -> None:
+        """Explain a scan that found nothing: dead bus vs merely quiet bus.
+
+        On CAN, ANY powered, correctly wired node acknowledges every valid
+        frame regardless of protocol. So probes that were never ACKed
+        (``tx_acked`` False) pin the fault to the physical layer -- an
+        ERROR with a wiring / termination / bitrate checklist, because
+        "motors are powered" and "the scan heard nothing" can then both be
+        true at once and nobody should burn an afternoon on that. Probes
+        that WERE ACKed with nobody replying mean the bus is electrically
+        fine and simply has no (reachable) MyActuator on it -- a WARNING.
+        ``tx_acked`` None (no writeSync support, or nothing was ever
+        written) stays inconclusive; only hard write failures are surfaced.
+        """
+        detail = f"{error_frames} bus-error frames seen"
+        if status is not None:
+            detail += f", controller status 0x{status:x}"
+            if status & _STAT_ERROR_MASK:
+                detail += " (error state)"
+        if tx_acked is False:
+            log.error(
+                f"scan_bus: CAN bus fault on channel {channel} -- no probe "
+                f"was ever acknowledged ({detail}). A powered, correctly "
+                f"wired motor at {bitrate.value} would ACK every frame even "
+                "without replying, so check the CAN_H/CAN_L wiring between "
+                "the Kvaser and the motor chain, the 120 ohm termination "
+                "at both bus ends, the shared ground, and that every node "
+                f"runs at {bitrate.value}."
+            )
+        elif tx_acked:
+            log.warning(
+                f"scan_bus: the bus on channel {channel} is alive (probes "
+                f"acknowledged, {detail}) but no MyActuator replied -- "
+                "motor ids outside the scanned set, or a non-MyActuator "
+                "device on the bus?"
+            )
+        if write_errors:
+            log.warning(
+                f"scan_bus: {write_errors} probe writes failed outright on "
+                f"channel {channel} -- the channel went unusable mid-scan."
+            )
 
     @classmethod
     def scan_bus(
@@ -588,6 +767,12 @@ class ActuatorMyActuator(Actuator):
             *either* no motor replied *or* the channel could not be opened
             (e.g. busy / permissions / missing driver) -- the open failure
             is logged so the two cases are distinguishable in the logs.
+            A silent scan is additionally classified from bus evidence
+            (were probes ACKed? did error frames arrive?) and logged: a
+            bus that never acknowledged a single probe is an ERROR with a
+            wiring/termination/bitrate checklist, because ANY powered,
+            correctly wired CAN node ACKs valid frames regardless of
+            protocol -- see :meth:`_log_silent_scan`.
         """
         if bitrate is None:
             bitrate = CanBitrate.RATE_1M
@@ -615,6 +800,7 @@ class ActuatorMyActuator(Actuator):
                 f"scan_bus could not open CAN channel {channel} "
                 f"(returning no motors): {exc}"
             )
+            cls._log_missing_channels()
             if ch is not None:
                 try:
                     ch.busOff()
@@ -641,6 +827,16 @@ class ActuatorMyActuator(Actuator):
         no_msg = _can_no_msg_type()
         read_errors = 0
 
+        # Bus-health evidence for the empty-scan diagnosis. ``writeSync``
+        # returning means the TX queue drained, which on CAN requires an
+        # ACK from some other node -- so it discriminates "bus electrically
+        # dead" (wiring / termination / bitrate) from "bus fine, nobody
+        # home". It is only meaningful when at least one probe write
+        # succeeded in that round.
+        tx_acked: bool | None = None
+        write_errors = 0
+        error_frames = 0
+
         present: set[int] = set()
         try:
             # Clear stale bus-error flags from a previous session, then drop
@@ -654,6 +850,7 @@ class ActuatorMyActuator(Actuator):
             for _ in range(max(1, rounds)):
                 if len(present) >= len(candidates):
                     break
+                wrote_this_round = False
                 for mid in candidates:
                     if mid in present:
                         continue
@@ -664,16 +861,20 @@ class ActuatorMyActuator(Actuator):
                         ch.write(
                             _Frame(id_=tx_id(mid), data=cmd.to_bytes(), dlc=8)
                         )
+                        wrote_this_round = True
                     except Exception:
+                        write_errors += 1
                         continue
                     if inter_frame_delay_s > 0:
                         time.sleep(inter_frame_delay_s)
                 write_sync = getattr(ch, "writeSync", None)
-                if callable(write_sync):
+                if callable(write_sync) and wrote_this_round:
                     try:
                         write_sync(50)
+                        tx_acked = True
                     except Exception:
-                        pass
+                        if tx_acked is None:
+                            tx_acked = False
 
                 deadline = time.perf_counter() + reply_window_ms / 1000.0
                 while time.perf_counter() < deadline and len(present) < len(
@@ -703,6 +904,7 @@ class ActuatorMyActuator(Actuator):
                     if error_frame_flag and (
                         getattr(f, "flags", 0) & error_frame_flag
                     ):
+                        error_frames += 1
                         continue
                     mid = rx_to_motor.get(f.id)
                     if (
@@ -712,6 +914,21 @@ class ActuatorMyActuator(Actuator):
                         and f.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
                     ):
                         present.add(mid)
+            if not present:
+                end_status: int | None = None
+                try:
+                    end_status = int(ch.readStatus())
+                except Exception:
+                    pass
+                cls._log_silent_scan(
+                    log,
+                    channel=channel,
+                    bitrate=bitrate,
+                    tx_acked=tx_acked,
+                    write_errors=write_errors,
+                    error_frames=error_frames,
+                    status=end_status,
+                )
         finally:
             try:
                 ch.busOff()
