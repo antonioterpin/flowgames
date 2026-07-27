@@ -1,8 +1,13 @@
 # FlowGames dashboard -- what to run and display.
 #
-# Each section can be disabled (enabled: false). Every enabled node runs in its
-# own background worker; the web UI polls their state and (for actuators) pushes
-# per-motor sinusoid commands.  Motor commands are in RPM: the commanded value
+# Every section is enabled: the dashboard is DYNAMIC, so a node that is not
+# detected at startup (unplugged, powered off, unreachable) is simply hidden
+# in the UI and listed in its "not detected" strip -- enabling everything
+# costs nothing on a rig that only has some of the hardware. Disable a section
+# (enabled: false) only to keep the dashboard away from hardware that IS
+# connected. Every enabled node runs in its own background worker; the web UI
+# polls their state and (for actuators) pushes per-motor sinusoid commands.
+# Motor commands are in RPM: the commanded value
 # clip(bias + amplitude * sin(2*pi*freq*t)) is clamped to the motor's max.
 #
 # Works in simulation: run with FLOWGAMES_SIM=true and every node uses its sim
@@ -38,7 +43,8 @@ actuators:
     detect_motors: true   # startup CAN scan decides the motor set: the list
                           # below labels responders, unlisted responders show as
                           # "motor <id>", and non-responders are hidden. A failed
-                          # or empty scan keeps the full list below.
+                          # or empty scan hides the whole actuator (nothing
+                          # detected -> nothing shown).
     rate_hz: 30
     motors:
       - {id: 1,  label: "cylinder 1"}
@@ -51,7 +57,7 @@ actuators:
       - {id: 12, label: "propeller 12"}
 
   - name: maxon
-    enabled: false
+    enabled: true
     config: tests/hw_diagnostics/configs/maxon.yaml
     detect_port: true
     rate_hz: 30
@@ -59,7 +65,7 @@ actuators:
       - {id: 1, label: "maxon cylinder"}
 
   - name: apisqueen
-    enabled: false
+    enabled: true
     config: tests/hw_diagnostics/configs/apisqueen.yaml
     detect_port: true
     rate_hz: 30
@@ -71,7 +77,7 @@ actuators:
       - {id: 2, label: "propeller C"}
 
 camera:
-  enabled: false
+  enabled: true
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)

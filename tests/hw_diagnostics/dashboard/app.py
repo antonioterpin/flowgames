@@ -59,9 +59,19 @@ def _window_seconds(config: dict[str, Any]) -> float:
 
 
 def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
-    """Build the JSON-able layout the template + frontend render from."""
+    """Build the JSON-able layout the template + frontend render from.
+
+    Actuators whose motor list is empty (nothing configured, or the startup
+    scan found nothing) are dropped here so no dead panel is ever rendered;
+    nodes that fail later, in their worker's setup, are hidden dynamically
+    by the frontend from their ``missing`` status instead.
+    """
     torque = config.get("torque", {})
-    actuators = [a for a in config.get("actuators", []) if a.get("enabled")]
+    actuators = [
+        a
+        for a in config.get("actuators", [])
+        if a.get("enabled") and a.get("motors")
+    ]
     camera = config.get("camera", {})
     return {
         "title": config.get("title", "FlowGames dashboard"),
@@ -75,6 +85,7 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
             {
                 "name": a["name"],
                 "motors": a["motors"],
+                "hidden_ids": a.get("hidden_ids", []),
                 "feedback": bool(a.get("feedback", True)),
             }
             for a in actuators
@@ -93,9 +104,11 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
     an entry are appended as ``motor <id>``, and configured ids that did
     not reply are hidden (logged) so the dashboard runs with the motors
     that are actually there. Two probe passes guard against a transient
-    miss dropping a live motor. An empty scan or any failure (missing
-    driver, bad config, channel denied) keeps the full configured list and
-    never takes the dashboard down.
+    miss dropping a live motor. When nothing is detected -- an empty scan
+    (bus dead, channel busy, driver missing) or a scan failure -- the
+    motor list is emptied so the whole actuator is hidden like any other
+    absent node; the reason lands in the log and in the UI's not-detected
+    strip. The web server itself always comes up.
     """
     from flowgames.settings import RUN_ON_HARDWARE  # noqa: PLC0415
 
@@ -134,16 +147,18 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             )
             found = set(scan(channel=channel, bitrate=bitrate))
             found |= set(scan(channel=channel, bitrate=bitrate))
+            configured = a.get("motors", [])
             if not found:
-                msg = (
+                a["motors"] = []
+                a["detect_note"] = f"no motors answered on CAN ch {channel}"
+                log.warning(
                     f"{a['name']}: no motors answered on channel {channel} -- "
                     "the CAN bus looks dead (check motor power, cabling, the "
-                    "120 ohm termination, and the bitrate). Keeping the "
-                    "configured motor list."
+                    "120 ohm termination, the bitrate, and that the channel "
+                    "is not claimed by another driver or process). Hiding "
+                    "the actuator."
                 )
-                log.warning(msg)
                 continue
-            configured = a.get("motors", [])
             kept = [m for m in configured if int(m["id"]) in found]
             hidden = sorted(
                 int(m["id"]) for m in configured if int(m["id"]) not in found
@@ -152,6 +167,7 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             a["motors"] = kept + [
                 {"id": mid, "label": f"motor {mid}"} for mid in extra
             ]
+            a["hidden_ids"] = hidden
             if hidden:
                 log.warning(
                     f"{a['name']}: configured motors {hidden} did not reply "
@@ -162,19 +178,21 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
                 f"{sorted(found)}; added {extra if extra else 'none'}."
             )
         except Exception as exc:
+            a["motors"] = []
+            a["detect_note"] = f"motor scan failed ({exc})"
             log.warning(
-                f"{a['name']}: motor auto-detection failed; keeping the "
-                f"configured motors. ({exc})"
+                f"{a['name']}: motor auto-detection failed; hiding the "
+                f"actuator. ({exc})"
             )
             print(
                 f"[dashboard] {a['name']}: auto-detect failed ({exc}); "
-                "keeping configured motors.",
+                "hiding the actuator.",
                 flush=True,
             )
 
 
 def _start_workers(config: dict[str, Any], state: DashboardState) -> None:
-    """Spawn one worker per enabled node and mark the rest as off."""
+    """Spawn one worker per enabled node and mark the rest as off/missing."""
     torque = config.get("torque", {})
     if torque.get("enabled"):
         for i, s in enumerate(torque.get("sensors", [])):
@@ -182,10 +200,15 @@ def _start_workers(config: dict[str, Any], state: DashboardState) -> None:
             _spawn(TorqueWorker(s["name"], state, cfg, index=i))
 
     for a in config.get("actuators", []):
-        if a.get("enabled"):
-            _spawn(ActuatorWorker(a["name"], state, a))
-        else:
+        if not a.get("enabled"):
             state.set_status(a["name"], "off")
+        elif not a.get("motors"):
+            # Nothing detected (or configured): no worker, no panel; the
+            # not-detected strip shows the reason recorded by the scan.
+            note = a.get("detect_note", "no motors configured")
+            state.set_status(a["name"], f"missing: {note}")
+        else:
+            _spawn(ActuatorWorker(a["name"], state, a))
 
     camera = config.get("camera", {})
     if camera.get("enabled"):

@@ -139,7 +139,13 @@ class DashboardState:
 
     # ---- node status ----------------------------------------------------
     def set_status(self, node: str, status: str) -> None:
-        """Set a node's status string (``ok`` / ``off`` / ``error: ...``)."""
+        """Set a node's status string.
+
+        Vocabulary: ``starting`` / ``ok`` / ``off`` (disabled in config) /
+        ``warn: ...`` (transient trouble) / ``missing: ...`` (not detected
+        at setup -- the frontend hides the node) / ``error: ...`` (broke
+        after being online -- stays visible).
+        """
         with self._lock:
             self._status[node] = status
 

@@ -13,9 +13,13 @@
 #   /home/<user>/flowgames/.venv    bundled Python 3.11 + all deps, built with
 #     + .uv-python                  --link-mode=copy so it is fully self-contained
 #                                   and survives reboots and uv-cache cleaning
-#   /home/<user>/run-dashboard.sh   immutable launcher (chattr +i), port 4321
+#   /home/<user>/run-dashboard.sh   immutable launcher (chattr +i), default
+#                                   port 4321
 #   groups dialout, plugdev         serial access (torque / maxon / apisqueen /
 #                                   laser)
+#
+# The dashboard uses the repo's own config (every node enabled): it is DYNAMIC,
+# so hardware that is not detected at startup is simply hidden in the web UI.
 #
 # PREREQUISITES (do these ONCE, as an admin, BEFORE running this script)
 #   1. Create the guest user -- example for 'afc' with a throwaway password:
@@ -56,10 +60,10 @@ UV="/home/$OWNER/.local/bin/uv"
 id "$AFC"   >/dev/null 2>&1 || { echo "user '$AFC' does not exist -- see PREREQUISITES in this script" >&2; exit 1; }
 id "$OWNER" >/dev/null 2>&1 || { echo "owner '$OWNER' does not exist (set OWNER=<login>)" >&2; exit 1; }
 [ -x "$UV" ] || { echo "uv not found at $UV (owner=$OWNER)" >&2; exit 1; }
-[ -f "$STAGE/dashboard.yaml" ] && [ -f "$STAGE/run-dashboard.sh" ] || {
+[ -f "$STAGE/run-dashboard.sh" ] || {
   echo "companion files missing in $STAGE" >&2; exit 1; }
 
-echo "[1/7] Copy repo -> $DST  (excluding .git, venvs, caches; guest venv rebuilt clean at step 4)..."
+echo "[1/6] Copy repo -> $DST  (excluding .git, venvs, caches, outputs; guest venv rebuilt clean at step 3)..."
 mkdir -p "$DST"
 rsync -a --delete \
   --exclude '.git/' \
@@ -74,23 +78,23 @@ rsync -a --delete \
   --exclude '.coverage' \
   --exclude 'uvtmp/' \
   --exclude 'node_modules/' \
+  --exclude '.claude/' \
+  --exclude 'results/' \
+  --exclude 'wandb/' \
+  --exclude '*.log' \
   "$SRC"/ "$DST"/
 
-echo "[2/7] Apply dashboard.yaml (laser flow-viz + apisqueen + maxon enabled)..."
-install -m 0644 "$STAGE/dashboard.yaml" \
-  "$DST/tests/hw_diagnostics/dashboard/configs/dashboard.yaml"
-
-echo "[3/7] Own the copy as $OWNER (writable now, locked down at step 5)..."
+echo "[2/6] Own the copy as $OWNER (writable now, locked down at step 4)..."
 # Override any existing installation: drop the guest's venv + bundled Python
 # BEFORE the chown. rsync excludes these dirs (above), so a re-run's stale
 # copies survive here; removing them first means the recursive chown does not
-# walk ~GB of doomed files that step 4 rebuilds from scratch. Safe to run as
+# walk ~GB of doomed files that step 3 rebuilds from scratch. Safe to run as
 # root regardless of the current ownership of those dirs.
 echo "  removing existing $DST/.venv and $DST/.uv-python (clean override)"
 rm -rf "$DST/.venv" "$DST/.uv-python"
 chown -R "$OWNER:$OWNER" "$DST"
 
-echo "[4/7] Override + rebuild self-contained Python 3.11 + venv (clean, copy mode)..."
+echo "[3/6] Override + rebuild self-contained Python 3.11 + venv (clean, copy mode)..."
 # The guest home is 0700, so $OWNER cannot traverse into it to build inside the
 # copy. Grant temporary SEARCH only (o+x -> traverse, not list) and restore on
 # exit -- even if the build fails. The guest keeps full control of its own home;
@@ -116,16 +120,16 @@ runuser -u "$OWNER" -- env \
       "$UV" sync --extra dev --frozen --link-mode=copy
     '
 
-echo "[5/7] Lock down: owner read/write, guest (everyone else) read+execute only..."
+echo "[4/6] Lock down: owner read/write, guest (everyone else) read+execute only..."
 chmod -R u+rwX,go=rX "$DST"
 
-echo "[6/7] Install immutable launcher in the guest home..."
+echo "[5/6] Install immutable launcher in the guest home..."
 chattr -i "/home/$AFC/run-dashboard.sh" 2>/dev/null || true
 install -o root -g root -m 0755 "$STAGE/run-dashboard.sh" "/home/$AFC/run-dashboard.sh"
 chattr +i "/home/$AFC/run-dashboard.sh" 2>/dev/null \
   || echo "  (note: chattr +i unsupported on this fs; launcher is not immutable)"
 
-echo "[7/7] Grant hardware-access groups (serial USB: torque/maxon/apisqueen/laser)..."
+echo "[6/6] Grant hardware-access groups (serial USB: torque/maxon/apisqueen/laser)..."
 usermod -aG dialout,plugdev "$AFC"
 
 HOST_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"

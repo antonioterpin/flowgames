@@ -3,8 +3,10 @@
 ``_autodetect_motors`` lets a bus scan decide the myactuator motor set so the
 dashboard shows the motors that are actually powered: configured entries label
 the ids that reply, unlisted responders are added, and configured ids that do
-not reply are hidden. The scan must never take the dashboard down, so every
-failure falls back to the full configured list.
+not reply are hidden. When nothing is detected -- an empty scan or a scan
+failure -- the motor list is emptied so the whole actuator is hidden like any
+other absent node. The scan must never take the dashboard down: failures are
+recorded (``detect_note``) and the web server still comes up.
 """
 
 import pytest
@@ -86,6 +88,8 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
         {"id": 30, "label": "propeller 30"},
         {"id": 7, "label": "motor 7"},
     ]
+    # The non-responders are recorded so the UI can say they were hidden.
+    assert config["actuators"][0]["hidden_ids"] == [1, 2]
 
 
 def test_two_pass_union_retains_motor_seen_in_only_one_pass(
@@ -106,15 +110,16 @@ def test_two_pass_union_retains_motor_seen_in_only_one_pass(
     assert len(fake.scan_calls) == 2
 
 
-def test_empty_scan_keeps_full_configured_list(
+def test_empty_scan_hides_the_whole_actuator(
     monkeypatch: pytest.MonkeyPatch, on_hardware: None
 ) -> None:
-    """An empty scan (bus down / access denied) changes nothing."""
+    """An empty scan (bus down / access denied) empties the motor list."""
     fake = _FakeActuator([[]])
     monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 1, "label": "a"}, {"id": 2, "label": "b"}])
     app._autodetect_motors(config)
-    assert _ids(config) == [1, 2]
+    assert _ids(config) == []
+    assert "no motors answered" in config["actuators"][0]["detect_note"]
 
 
 def test_detect_channel_overrides_config_channel(
@@ -128,10 +133,10 @@ def test_detect_channel_overrides_config_channel(
     assert fake.scan_calls[0][0] == 2  # channel 2, not the config's 0
 
 
-def test_failure_keeps_list_and_does_not_raise(
+def test_failure_hides_the_actuator_and_does_not_raise(
     monkeypatch: pytest.MonkeyPatch, on_hardware: None
 ) -> None:
-    """An exception mid-scan falls back to the configured motors."""
+    """An exception mid-scan hides the actuator, never the dashboard."""
 
     def _boom(_name: str) -> object:
         raise RuntimeError("driver exploded")
@@ -139,7 +144,8 @@ def test_failure_keeps_list_and_does_not_raise(
     monkeypatch.setattr(app, "actuator_cls", _boom)
     config = _actuator_entry([{"id": 9, "label": "z"}])
     app._autodetect_motors(config)  # must not raise
-    assert _ids(config) == [9]
+    assert _ids(config) == []
+    assert "driver exploded" in config["actuators"][0]["detect_note"]
 
 
 def test_actuator_without_scan_bus_keeps_list(
