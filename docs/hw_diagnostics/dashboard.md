@@ -10,6 +10,16 @@ It lives in `tests/hw_diagnostics/dashboard/` and is the all-in-one successor
 to the individual diagnostic scripts — use it to drive and watch the whole
 setup at once.
 
+The dashboard is **dynamic**: every node is enabled in the default config,
+and whatever is not detected at startup simply does not show up. A node whose
+worker fails setup (Maxon unreachable, a torque amplifier unplugged, no
+camera) reports `missing`; the frontend hides its panel — per-sensor card for
+torque — and lists it in a compact "not detected" strip at the top, with the
+reason on hover. A node that breaks **after** being online keeps its panel
+with a red `error` badge: hardware that was there and died must stay visible,
+only hardware that was never there disappears. Detection happens at startup —
+after replugging something, restart the dashboard.
+
 ## What this tests
 
 - All sensors and actuators running concurrently, each in its own worker.
@@ -21,6 +31,22 @@ setup at once.
 ## Running
 
 From the repository root:
+
+```bash
+./dashboard.sh          # default port 4321
+./dashboard.sh 8000     # custom port
+```
+
+This is a shim over
+[`scripts/afc-dashboard/run-dashboard.sh`](../../scripts/afc-dashboard/run-dashboard.sh)
+— one launcher for both layouts: it resolves the repo (checkout or guest
+install), arbitrates the port (stops your own stale run; refuses to touch
+someone else's), sets `GOGGLES_SOCKET`, and uses the repo `.venv` (falling
+back to `uv run`). To give a guest user a read-only, run-only install with
+the same launcher (`~/run-dashboard.sh`), see
+[`scripts/afc-dashboard/install-afc-dashboard.sh`](../../scripts/afc-dashboard/install-afc-dashboard.sh).
+
+The equivalent manual invocation:
 
 ```bash
 # hardware
@@ -79,18 +105,21 @@ torque:
   sensors:                # one card + plot per entry; add as many as you have
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      detect_port: true
+      serial: "25456341"  # pin by USB serial (stable across replug)
     - name: torque_2
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      detect_port: true
+      serial: "24364234"
 ```
 
 - `rate_hz` — the display read rate. The worker sets the GSV stream to this
   rate (not the config's 1000 Hz) and drains the serial buffer each cycle, so
   it never backs up and freezes; a stalled stream auto-resyncs.
-- `sensors` — one entry per amplifier. `detect_port: true` assigns each entry a
-  distinct amplifier by slot order; pin a specific device with an explicit
-  `port: /dev/ttyUSBx` per sensor instead. Readings are shown raw (N·m).
+- `sensors` — one entry per amplifier. Resolve each amplifier one of three
+  ways (checked in order): `port: /dev/ttyUSBx` pins an exact tty (not stable
+  across replug), `serial: "…"` pins by USB serial number (stable —
+  preferred), `detect_port: true` assigns amplifiers by slot order (fragile
+  if the order swaps). A sensor that cannot be resolved reports `missing` and
+  its card is hidden. Readings are shown raw (N·m).
 
 ### `actuators`
 
@@ -113,10 +142,13 @@ actuators:
 - `detect_motors` *(optional, myactuator only)* — scan the CAN bus at startup
   and let it decide the motor set: the `motors` entries label the ids that
   reply, ids that reply without an entry get a `motor <id>` card, and
-  configured ids that do not reply are hidden so the dashboard runs with the
-  motors that are actually present. Two probe passes guard against a transient
-  miss. A failed or empty scan keeps the full configured list. Skipped in
-  simulation.
+  configured ids that do not reply are hidden (the panel notes them) so the
+  dashboard runs with the motors that are actually present. Two probe passes
+  guard against a transient miss. A failed or empty scan hides the whole
+  actuator — nothing detected, nothing shown — with the reason in the
+  not-detected strip and, for bus faults, a checklist in the server log (see
+  [MyActuator troubleshooting](myactuator.md#troubleshooting-linux)). Skipped
+  in simulation.
 - `rate_hz` — how fast the worker applies the command and reads feedback.
 - `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
   for a positional ESC (apisqueen) it is the 0-based index. Each card exposes
@@ -158,9 +190,12 @@ camera:
 
 ## Notes
 
-- **Status badge** per node: `online` (green), `starting`, `warn: …`, or
-  `error: …` (the message says what failed). Worker startup also prints to the
-  server terminal (`[dashboard] <node>: online` / `SETUP FAILED: …`).
+- **Status vocabulary** per node: `online` (green), `starting`, `warn: …`
+  (transient trouble, stays visible), `error: …` (broke after being online,
+  stays visible with a red badge), and `missing` (not detected at setup — the
+  panel is hidden and the node appears in the "not detected" strip, reason on
+  hover). Worker startup also prints to the server terminal
+  (`[dashboard] <node>: online` / `NOT DETECTED (…)`).
 - **Stop all** zeroes every motor command immediately.
 - The camera stream shows three panels: grayscale image, flow magnitude, and
   vorticity.

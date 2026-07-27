@@ -115,6 +115,11 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     install (see the kernel-upgrade warning in step 2). Rebuild it for the
     current kernel, or reinstall via DKMS.
 
+    If `lsusb` shows the Leaf **and** `mhydra` is loaded but the channel
+    count is still `0`, the adapter is almost certainly claimed by the
+    in-kernel SocketCAN driver instead of linuxcan — see
+    [Troubleshooting](#adapter-present-but-canlib-sees-0-channels).
+
 4. **Sync the Python environment and sanity-check the bus**:
 
     ```bash
@@ -129,6 +134,58 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 ### macOS
 
 > **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that mock the bus (`test_myactuator_actuator.py`, `test_myactuator_protocol.py`, `test_myactuator_config.py`) still run on macOS — `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
+
+## Troubleshooting (Linux)
+
+The driver and the dashboard log these failures with the fix attached (an
+ERROR from the `flowgames.actuation.hw.myactuator` logger); this section is
+the long-form version.
+
+### Adapter present but canlib sees 0 channels
+
+Two driver stacks exist for Kvaser USB adapters and they **conflict**: the
+mainline SocketCAN `kvaser_usb` module (ships with the kernel) and Kvaser's
+linuxcan `mhydra` module (the one `canlib` binds to). Whichever loads first
+claims the device — after a reboot or a replug the in-kernel one usually
+wins, and `canlib.getNumberOfChannels()` returns `0` even though `lsusb`
+shows the adapter and `lsmod` shows `mhydra` loaded.
+
+Check which driver holds the adapter, and fix it:
+
+```bash
+# Which driver is bound? (vendor 0bfd = Kvaser)
+for d in /sys/bus/usb/devices/*; do
+  [ "$(cat $d/idVendor 2>/dev/null)" = "0bfd" ] && \
+    ls -l $d/*:*/driver | sed 's/.*-> //'
+done
+
+sudo scripts/fix-kvaser-driver.sh            # rebind to mhydra now
+sudo scripts/fix-kvaser-driver.sh --persist  # + blacklist kvaser_usb so the
+                                             #   fix survives reboots/replugs
+```
+
+`detect_port()` / `scan_bus()` diagnose this state themselves (adapter on
+USB, zero channels) and ERROR-log the same fix, so a dashboard or experiment
+run tells you what to do instead of silently showing no motors.
+
+### Scan finds no motors
+
+`ActuatorMyActuator.scan_bus` — used by the dashboard's `detect_motors` and
+by `--detect-channel` — classifies a silent scan from bus evidence and logs
+the verdict:
+
+- **"CAN bus fault … no probe was ever acknowledged"** (ERROR) — the bus is
+  electrically dead. On CAN, *any* powered, correctly wired node
+  acknowledges every valid frame regardless of protocol, so this cannot be
+  explained by wrong ids or idle motors. Check, in order: CAN_H/CAN_L
+  continuity (and polarity) between the Kvaser and the motor chain, the
+  120 Ω termination at **both** bus ends, the common ground, and that every
+  node runs at the same bitrate (default 1M). Kvaser DB9 pinout: pin 7 =
+  CAN_H, pin 2 = CAN_L, pin 3 = GND.
+- **"bus is alive … but no MyActuator replied"** (WARNING) — frames are
+  acknowledged, so the wiring is fine; the powered nodes just are not
+  (reachable) MyActuator motors — ids outside the scanned range, or a
+  different CAN device on the bus.
 
 ## What this tests
 
