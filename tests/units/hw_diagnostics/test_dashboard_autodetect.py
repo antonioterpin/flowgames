@@ -92,6 +92,44 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
     assert config["actuators"][0]["hidden_ids"] == [1, 2]
 
 
+def test_added_motors_are_labeled_by_their_id_group(
+    monkeypatch: pytest.MonkeyPatch, on_hardware: None
+) -> None:
+    """Unlisted responders default to their id group's motor label."""
+    fake = _FakeActuator([[5, 20, 26, 31]])
+    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    config = _actuator_entry(
+        [],
+        groups=[
+            {
+                "label": "cylinders",
+                "motor_label": "cylinder",
+                "min": 1,
+                "max": 18,
+            },
+            {
+                "label": "propellers",
+                "motor_label": "propeller",
+                "min": 19,
+                "max": 24,
+            },
+            {
+                "label": "seeding device",
+                "motor_label": "seeding",
+                "min": 25,
+                "max": 30,
+            },
+        ],
+    )
+    app._autodetect_motors(config)
+    assert config["actuators"][0]["motors"] == [
+        {"id": 5, "label": "cylinder 5"},
+        {"id": 20, "label": "propeller 20"},
+        {"id": 26, "label": "seeding 26"},
+        {"id": 31, "label": "motor 31"},
+    ]
+
+
 def test_two_pass_union_retains_motor_seen_in_only_one_pass(
     monkeypatch: pytest.MonkeyPatch, on_hardware: None
 ) -> None:

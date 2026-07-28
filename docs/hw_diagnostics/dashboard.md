@@ -132,6 +132,8 @@ actuators:
     config: tests/hw_diagnostics/configs/myactuator.yaml
     detect_channel: true              # CAN channel (myactuator); else detect_port
     rate_hz: 30                       # command/feedback loop rate
+    groups:                           # optional id-range sub-sections
+      - {label: "cylinders", motor_label: "cylinder", min: 1, max: 18}
     motors:
       - {id: 1, label: "cylinder 1"}  # id is the CAN/EPOS node id
 ```
@@ -139,9 +141,18 @@ actuators:
 - `detect_channel` / `detect_port` — auto-resolve the CAN channel (myactuator)
   or serial port (maxon, apisqueen). For maxon the picked tty is only a hint;
   the real EPOS port is resolved from the library.
+- `groups` *(optional)* — split the panel into sub-sections by motor id range;
+  each entry `{label, motor_label, min, max}` renders one titled section and
+  motors whose id falls outside every range land in a trailing "other" section
+  (empty sections are hidden, ids sort within their section). This composes
+  with `detect_motors`: whatever the scan finds is bucketed by id, so the
+  myactuator convention — ids 1–18 cylinders, 19–24 propellers, 25–30 seeding
+  device, above 30 other — holds no matter which motors are powered.
+  Actuators without `groups` keep the single flat grid.
 - `detect_motors` *(optional, myactuator only)* — scan the CAN bus at startup
   and let it decide the motor set: the `motors` entries label the ids that
-  reply, ids that reply without an entry get a `motor <id>` card, and
+  reply, ids that reply without an entry get a card labeled from their group's
+  `motor_label` (`motor <id>` when no group matches), and
   configured ids that do not reply are hidden (the panel notes them) so the
   dashboard runs with the motors that are actually present. Two probe passes
   guard against a transient miss. A failed or empty scan hides the whole

@@ -58,6 +58,40 @@ def _window_seconds(config: dict[str, Any]) -> float:
     return float(config.get("torque", {}).get("window_seconds", 20))
 
 
+def _default_motor_label(a: dict[str, Any], motor_id: int) -> str:
+    """Label for a detected-but-unconfigured motor: its group's, or generic."""
+    for g in a.get("groups", []):
+        if int(g["min"]) <= motor_id <= int(g["max"]):
+            return f"{g.get('motor_label', 'motor')} {motor_id}"
+    return f"motor {motor_id}"
+
+
+def _group_motors(a: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bucket an actuator's motors into its configured id-range groups.
+
+    Each ``groups`` entry ``{label, min, max}`` becomes one display section;
+    motors whose id falls outside every range land in a trailing "other"
+    section, empty sections are dropped, and motors are sorted by id within
+    their section. Without ``groups`` the whole motor list is one unlabeled
+    section, i.e. the flat grid actuators always had.
+    """
+    groups = a.get("groups")
+    motors = a.get("motors", [])
+    if not groups:
+        return [{"label": None, "motors": motors}]
+    buckets = [{"label": g["label"], "motors": []} for g in groups]
+    other: dict[str, Any] = {"label": "other", "motors": []}
+    for m in sorted(motors, key=lambda m: int(m["id"])):
+        mid = int(m["id"])
+        for g, bucket in zip(groups, buckets):
+            if int(g["min"]) <= mid <= int(g["max"]):
+                bucket["motors"].append(m)
+                break
+        else:
+            other["motors"].append(m)
+    return [b for b in [*buckets, other] if b["motors"]]
+
+
 def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
     """Build the JSON-able layout the template + frontend render from.
 
@@ -85,6 +119,7 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
             {
                 "name": a["name"],
                 "motors": a["motors"],
+                "groups": _group_motors(a),
                 "hidden_ids": a.get("hidden_ids", []),
                 "feedback": bool(a.get("feedback", True)),
             }
@@ -101,7 +136,8 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
     start, so the UI and the worker agree on the motor set and the scan's
     CAN traffic never interleaves with a worker's. The scan decides the
     motor set: configured entries label the ids that replied, ids without
-    an entry are appended as ``motor <id>``, and configured ids that did
+    an entry are appended with their id group's label (``motor <id>`` when
+    no group matches), and configured ids that did
     not reply are hidden (logged) so the dashboard runs with the motors
     that are actually there. Two probe passes guard against a transient
     miss dropping a live motor. When nothing is detected -- an empty scan
@@ -165,7 +201,8 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             )
             extra = sorted(found - {int(m["id"]) for m in kept})
             a["motors"] = kept + [
-                {"id": mid, "label": f"motor {mid}"} for mid in extra
+                {"id": mid, "label": _default_motor_label(a, mid)}
+                for mid in extra
             ]
             a["hidden_ids"] = hidden
             if hidden:

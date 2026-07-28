@@ -80,8 +80,11 @@
                     act.hidden_ids %} · no reply from id {{ act.hidden_ids |
                     join(", ") }} (hidden){% endif %}
                 </p>
+                {% for g in act.groups %} {% if g.label %}
+                <h3 class="motor-group-head">{{ g.label }}</h3>
+                {% endif %}
                 <div class="motor-grid">
-                    {% for m in act.motors %}
+                    {% for m in g.motors %}
                     <div
                         class="motor-card"
                         data-actuator="{{ act.name }}"
@@ -142,6 +145,7 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% endfor %}
             </section>
             {% endfor %} {% if layout.camera.enabled %}
             <section class="panel" data-node="camera">

@@ -46,15 +46,22 @@ actuators:
                           # or empty scan hides the whole actuator (nothing
                           # detected -> nothing shown).
     rate_hz: 30
-    motors:
+    groups:               # id convention -> panel sub-sections. Detected ids
+                          # are bucketed by range (ids outside every range land
+                          # in "other"); unlisted responders are labeled
+                          # "<motor_label> <id>".
+      - {label: "cylinders",      motor_label: "cylinder",  min: 1,  max: 18}
+      - {label: "propellers",     motor_label: "propeller", min: 19, max: 24}
+      - {label: "seeding device", motor_label: "seeding",   min: 25, max: 30}
+    motors:               # sim motor set; on hardware the scan decides and
+                          # these entries only override the group labels above.
       - {id: 1,  label: "cylinder 1"}
       - {id: 2,  label: "cylinder 2"}
       - {id: 3,  label: "cylinder 3"}
-      - {id: 30, label: "propeller 30"}
-      - {id: 31, label: "propeller 31"}
-      - {id: 32, label: "propeller 32"}
-      - {id: 11, label: "propeller 11"}
-      - {id: 12, label: "propeller 12"}
+      - {id: 19, label: "propeller 19"}
+      - {id: 20, label: "propeller 20"}
+      - {id: 25, label: "seeding 25"}
+      - {id: 31, label: "motor 31"}
 
   - name: maxon
     enabled: true

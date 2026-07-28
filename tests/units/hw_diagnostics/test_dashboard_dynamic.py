@@ -72,6 +72,97 @@ def test_layout_passes_hidden_ids_through() -> None:
     assert layout["actuators"][0]["hidden_ids"] == [1, 2]
 
 
+def test_layout_groups_motors_by_id_ranges() -> None:
+    """Groups bucket motors by id range; leftovers land in "other"."""
+    layout = app._build_layout(
+        {
+            "actuators": [
+                {
+                    "name": "myactuator",
+                    "enabled": True,
+                    "groups": [
+                        {
+                            "label": "cylinders",
+                            "motor_label": "cylinder",
+                            "min": 1,
+                            "max": 18,
+                        },
+                        {
+                            "label": "propellers",
+                            "motor_label": "propeller",
+                            "min": 19,
+                            "max": 24,
+                        },
+                        {
+                            "label": "seeding device",
+                            "motor_label": "seeding",
+                            "min": 25,
+                            "max": 30,
+                        },
+                    ],
+                    "motors": [
+                        {"id": 31, "label": "motor 31"},
+                        {"id": 2, "label": "cylinder 2"},
+                        {"id": 19, "label": "propeller 19"},
+                        {"id": 26, "label": "seeding 26"},
+                        {"id": 1, "label": "cylinder 1"},
+                    ],
+                }
+            ]
+        }
+    )
+    groups = layout["actuators"][0]["groups"]
+    assert [g["label"] for g in groups] == [
+        "cylinders",
+        "propellers",
+        "seeding device",
+        "other",
+    ]
+    # Sorted by id within each group.
+    assert [[m["id"] for m in g["motors"]] for g in groups] == [
+        [1, 2],
+        [19],
+        [26],
+        [31],
+    ]
+
+
+def test_layout_drops_empty_groups() -> None:
+    """A group whose id range caught no motor renders no section."""
+    layout = app._build_layout(
+        {
+            "actuators": [
+                {
+                    "name": "myactuator",
+                    "enabled": True,
+                    "groups": [
+                        {"label": "cylinders", "min": 1, "max": 18},
+                        {"label": "propellers", "min": 19, "max": 24},
+                    ],
+                    "motors": [{"id": 3, "label": "cylinder 3"}],
+                }
+            ]
+        }
+    )
+    groups = layout["actuators"][0]["groups"]
+    assert [g["label"] for g in groups] == ["cylinders"]
+
+
+def test_layout_without_groups_yields_one_unlabeled_group() -> None:
+    """Actuators with no groups render a single flat grid (no heading)."""
+    motors = [{"id": 0, "label": "propeller A"}, {"id": 1, "label": "b"}]
+    layout = app._build_layout(
+        {
+            "actuators": [
+                {"name": "apisqueen", "enabled": True, "motors": motors}
+            ]
+        }
+    )
+    assert layout["actuators"][0]["groups"] == [
+        {"label": None, "motors": motors}
+    ]
+
+
 # ---- _start_workers ------------------------------------------------------
 
 
