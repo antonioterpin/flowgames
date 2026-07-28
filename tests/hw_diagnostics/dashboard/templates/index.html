@@ -40,8 +40,9 @@
         </header>
 
         <main class="container">
+            <div id="undetected" class="undetected hidden"></div>
             {% if layout.torque.enabled %}
-            <section class="panel">
+            <section class="panel" data-panel="torque">
                 <div class="panel-head">
                     <span class="eyebrow">sensing</span>
                     <h2>Torque</h2>
@@ -64,7 +65,7 @@
                 </div>
             </section>
             {% endif %} {% for act in layout.actuators %}
-            <section class="panel">
+            <section class="panel" data-node="{{ act.name }}">
                 <div class="panel-head">
                     <span class="eyebrow">actuation</span>
                     <h2>{{ act.name }}</h2>
@@ -75,10 +76,15 @@
                     command clip(bias + amplitude·sin(2π·freq·t)) to each
                     motor's max, independent per motor{% if act.feedback %} ·
                     plot overlays commanded vs feedback speed{% else %} ·
-                    commanded only (ESC reports RPM){% endif %}
+                    commanded only (ESC reports RPM){% endif %}{% if
+                    act.hidden_ids %} · no reply from id {{ act.hidden_ids |
+                    join(", ") }} (hidden){% endif %}
                 </p>
+                {% for g in act.groups %} {% if g.label %}
+                <h3 class="motor-group-head">{{ g.label }}</h3>
+                {% endif %}
                 <div class="motor-grid">
-                    {% for m in act.motors %}
+                    {% for m in g.motors %}
                     <div
                         class="motor-card"
                         data-actuator="{{ act.name }}"
@@ -139,9 +145,10 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% endfor %}
             </section>
             {% endfor %} {% if layout.camera.enabled %}
-            <section class="panel">
+            <section class="panel" data-node="camera">
                 <div class="panel-head">
                     <span class="eyebrow">vision</span>
                     <h2>Camera + flow</h2>

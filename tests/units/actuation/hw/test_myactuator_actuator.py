@@ -666,7 +666,7 @@ def test_scan_bus_filters_error_frames_but_keeps_real_replies(
 def test_scan_bus_returns_empty_when_no_motor_replies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An empty bus yields an empty list (dashboard then keeps its list)."""
+    """An empty bus yields an empty list (dashboard then hides the node)."""
     ch = FakeScanChannel(present_ids=set())
     found = _scan(ch, monkeypatch, ids=[1, 2, 3], rounds=2)
     assert found == []
@@ -806,3 +806,173 @@ def test_scan_bus_closes_channel_when_bus_on_fails(
     found = _scan(ch, monkeypatch, ids=[5], rounds=1)
     assert found == []
     assert ch.close_calls >= 1
+
+
+# --------------------------------------------------------------------------- #
+# Silent-scan classification: dead bus vs quiet bus
+# --------------------------------------------------------------------------- #
+
+
+class _DeadBusScanChannel(FakeChannel):
+    """Fake channel modeling a physically broken bus.
+
+    Writes queue but are never acknowledged (``writeSync`` always times
+    out), every TX attempt surfaces a bus-error frame on RX, and the
+    controller reports BUS_OFF -- exactly what a shorted / unterminated /
+    bitrate-mismatched bus looks like through canlib.
+    """
+
+    def __init__(self) -> None:
+        """Start with a BUS_OFF controller status."""
+        super().__init__()
+        self.status = 0x2  # canlib Stat.BUS_OFF
+
+    def write(self, frame: FakeFrame) -> None:
+        """Queue the write and emit a bus-error frame, like a faulted bus."""
+        super().write(frame)
+        self.push(FakeFrame(id_=0, data=b"\x00" * 4, dlc=4, flags=_ERROR_FRAME))
+
+    def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
+        """Time out: nothing ever ACKs, so the TX queue never drains."""
+        raise RuntimeError("canERR_TIMEOUT")
+
+    def readStatus(self) -> int:  # noqa: N802
+        """Report the faulted controller status."""
+        return self.status
+
+
+def test_scan_bus_dead_bus_is_logged_as_wiring_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probes never ACKed -> ERROR with the physical-layer checklist.
+
+    "Motors are powered" and "the scan heard nothing" can both be true
+    when the wiring is broken; without this classification that state is
+    indistinguishable from an unpowered bus and gets misdiagnosed.
+    """
+    log = _spy_scan_logger(monkeypatch)
+    found = _scan(_DeadBusScanChannel(), monkeypatch, ids=[1, 2], rounds=2)
+    assert found == []
+    errors = " ".join(str(c[0][0]) for c in log.error.call_args_list)
+    assert "no probe was ever acknowledged" in errors
+    assert "termination" in errors
+
+
+def test_scan_bus_acked_but_silent_is_logged_as_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ACKed probes with zero replies -> WARNING that the bus is alive."""
+    log = _spy_scan_logger(monkeypatch)
+    found = _scan(FakeScanChannel(present_ids=set()), monkeypatch, ids=[7])
+    assert found == []
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert "alive" in warnings
+    assert not log.error.call_args_list
+
+
+def test_scan_bus_success_emits_no_bus_diagnosis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A scan that finds motors logs neither fault nor alive-but-silent."""
+    log = _spy_scan_logger(monkeypatch)
+    found = _scan(FakeScanChannel(present_ids={5}), monkeypatch, ids=[5])
+    assert found == [5]
+    assert not log.error.call_args_list
+
+
+# --------------------------------------------------------------------------- #
+# No-channel diagnosis: Kvaser adapter present but unusable by canlib
+# --------------------------------------------------------------------------- #
+
+
+def _fake_sysfs(tmp_path: Any, driver: str | None) -> str:
+    """Build a sysfs skeleton with one Kvaser interface bound to ``driver``."""
+    root = tmp_path / "usb"
+    dev = root / "1-12.2"
+    iface = dev / "1-12.2:1.0"
+    iface.mkdir(parents=True)
+    (dev / "idVendor").write_text("0bfd\n")
+    if driver is not None:
+        target = tmp_path / "drivers" / driver
+        target.mkdir(parents=True)
+        (iface / "driver").symlink_to(target)
+    return str(root)
+
+
+def test_diagnose_reports_socketcan_conflict(tmp_path: Any) -> None:
+    """The in-kernel driver claiming the adapter names the fix script."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    msg = ActuatorMyActuator.diagnose_missing_channels(
+        _fake_sysfs(tmp_path, "kvaser_usb")
+    )
+    assert msg is not None
+    assert "kvaser_usb" in msg
+    assert "fix-kvaser-driver.sh" in msg
+
+
+def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
+    """An adapter with no driver bound points at linuxcan + the script."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    msg = ActuatorMyActuator.diagnose_missing_channels(
+        _fake_sysfs(tmp_path, None)
+    )
+    assert msg is not None
+    assert "no USB driver" in msg
+    assert "fix-kvaser-driver.sh" in msg
+
+
+def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
+    """Bound to mhydra yet zero channels -> canlib/linuxcan skew message."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    msg = ActuatorMyActuator.diagnose_missing_channels(
+        _fake_sysfs(tmp_path, "mhydra")
+    )
+    assert msg is not None
+    assert "mhydra" in msg
+    assert "linuxcan" in msg
+
+
+def test_diagnose_none_without_kvaser_hardware(tmp_path: Any) -> None:
+    """No Kvaser on USB: zero channels is the truth, nothing to explain."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    root = tmp_path / "usb"
+    root.mkdir()
+    assert ActuatorMyActuator.diagnose_missing_channels(str(root)) is None
+
+
+def test_diagnose_reports_missing_canlib(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A missing canlib package is its own actionable message."""
+    import flowgames.actuation.hw.myactuator.actuator as m
+
+    monkeypatch.setattr(m, "_canlib_module", None)
+    msg = m.ActuatorMyActuator.diagnose_missing_channels(str(tmp_path))
+    assert msg is not None
+    assert "canlib" in msg
+
+
+def test_detect_port_zero_channels_logs_diagnosis_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """detect_port with zero channels ERROR-logs the diagnosis, only once."""
+    import flowgames.actuation.hw.myactuator.actuator as m
+
+    log = _spy_scan_logger(monkeypatch)
+    monkeypatch.setattr(
+        m, "_canlib_module", FakeCanlib(FakeChannel(), n_channels=0)
+    )
+    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", False)
+    monkeypatch.setattr(
+        m.ActuatorMyActuator,
+        "diagnose_missing_channels",
+        staticmethod(lambda sysfs_usb_root="": "adapter stolen -- run it"),
+    )
+    assert m.ActuatorMyActuator.detect_port() == []
+    assert m.ActuatorMyActuator.detect_port() == []
+    assert log.error.call_count == 1
+    assert "adapter stolen" in str(log.error.call_args_list[0][0][0])

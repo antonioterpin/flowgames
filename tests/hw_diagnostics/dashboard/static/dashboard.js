@@ -43,6 +43,10 @@ function wireStop() {
     });
 }
 
+function isMissing(raw) {
+    return typeof raw === "string" && raw.startsWith("missing");
+}
+
 function applyStatus(status) {
     document.querySelectorAll("[data-status]").forEach((el) => {
         const raw = status[el.dataset.status] || "off";
@@ -56,10 +60,58 @@ function applyStatus(status) {
         } else if (raw.startsWith("error")) {
             el.classList.add("err");
             el.textContent = raw.replace(/^error:\s*/, "");
+        } else if (isMissing(raw)) {
+            el.textContent = "not detected";
         } else {
             el.textContent = raw;
         }
     });
+    applyVisibility(status);
+}
+
+// ---- dynamic visibility: what is not detected does not show up ----------
+// A node whose setup failed reports "missing: <reason>". Its panel (or, for
+// torque, its per-sensor card) is hidden and the node lands in the compact
+// "not detected" strip, reason on hover. Nodes that error AFTER being online
+// keep their panel (with a red badge): hardware that broke mid-run must stay
+// visible, only hardware that was never there disappears.
+function applyVisibility(status) {
+    const gone = Object.entries(status).filter(([, raw]) => isMissing(raw));
+
+    // Whole-panel nodes (each actuator, the camera).
+    document.querySelectorAll("[data-node]").forEach((sec) => {
+        sec.classList.toggle("hidden", isMissing(status[sec.dataset.node]));
+    });
+
+    // Torque: per-sensor cards, then the section once every card is gone.
+    const cards = document.querySelectorAll(".plot-card[data-torque]");
+    cards.forEach((card) => {
+        card.classList.toggle("hidden", isMissing(status[card.dataset.torque]));
+    });
+    const torqueSec = document.querySelector('[data-panel="torque"]');
+    if (torqueSec && cards.length) {
+        torqueSec.classList.toggle(
+            "hidden",
+            [...cards].every((c) => c.classList.contains("hidden")),
+        );
+    }
+
+    const strip = document.getElementById("undetected");
+    if (!strip) return;
+    strip.classList.toggle("hidden", !gone.length);
+    strip.replaceChildren(
+        Object.assign(document.createElement("span"), {
+            className: "undetected-label",
+            textContent: "not detected:",
+        }),
+        ...gone.map(([name, reason]) =>
+            Object.assign(document.createElement("span"), {
+                className: "undetected-chip",
+                textContent: name,
+                title: reason.replace(/^missing:\s*/, ""),
+            }),
+        ),
+    );
 }
 
 function applyRates(rates) {

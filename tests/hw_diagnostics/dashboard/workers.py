@@ -78,16 +78,24 @@ class Worker(threading.Thread):
             self._last_rate_report = now
 
     def run(self) -> None:
-        """Set up, loop until stopped, then tear down -- all error-guarded."""
+        """Set up, loop until stopped, then tear down -- all error-guarded.
+
+        A setup failure means the hardware is not there (unplugged, powered
+        off, or unreachable): the node reports ``missing`` and the frontend
+        hides its panel. A failure after setup means hardware that WAS there
+        broke mid-run: the node reports ``error`` and stays visible so the
+        operator sees what died.
+        """
         print(f"[dashboard] {self.node_name}: starting...", flush=True)
         try:
             self.setup()
             self.state.set_status(self.node_name, "ok")
             print(f"[dashboard] {self.node_name}: online", flush=True)
         except Exception as exc:  # hardware/init failure: report, don't crash
-            self.state.set_status(self.node_name, f"error: {exc}")
+            self.state.set_status(self.node_name, f"missing: {exc}")
             print(
-                f"[dashboard] {self.node_name}: SETUP FAILED: {exc!r}",
+                f"[dashboard] {self.node_name}: NOT DETECTED ({exc!r}) -- "
+                "hidden in the UI",
                 flush=True,
             )
             return

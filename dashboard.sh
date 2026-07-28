@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Launch the FlowGames hardware dashboard with CAN motor auto-detection.
+# Launch the FlowGames hardware dashboard from this checkout.
 #
 #   ./dashboard.sh           # default port 4321
 #   ./dashboard.sh 8000      # custom port
 #
-# The startup CAN scan prints which motors it found and which it hid; open the
-# UI at http://<host>:<port> (the server binds 0.0.0.0).
+# Thin shim over scripts/afc-dashboard/run-dashboard.sh (single launcher for
+# both the owner checkout and the guest install): port arbitration, hardware
+# auto-detection, and the CAN motor scan all live there. The startup scan
+# prints which motors it found and which it hid; whatever is not detected is
+# hidden in the web UI. Open http://<host>:<port> (the server binds 0.0.0.0).
 set -euo pipefail
-cd "$(dirname "$0")"
-
-export TMPDIR="${TMPDIR:-$HOME/uvtmp}"
-mkdir -p "$TMPDIR"
-export GOGGLES_SOCKET="${GOGGLES_SOCKET:-${XDG_RUNTIME_DIR:-/tmp}/gg-dash-$(id -u).sock}"
-
-exec uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
-  --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml \
-  --port "${1:-4321}"
+exec "$(dirname "$(readlink -f "$0")")/scripts/afc-dashboard/run-dashboard.sh" "$@"

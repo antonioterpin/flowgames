@@ -1,8 +1,13 @@
 # FlowGames dashboard -- what to run and display.
 #
-# Each section can be disabled (enabled: false). Every enabled node runs in its
-# own background worker; the web UI polls their state and (for actuators) pushes
-# per-motor sinusoid commands.  Motor commands are in RPM: the commanded value
+# Every section is enabled: the dashboard is DYNAMIC, so a node that is not
+# detected at startup (unplugged, powered off, unreachable) is simply hidden
+# in the UI and listed in its "not detected" strip -- enabling everything
+# costs nothing on a rig that only has some of the hardware. Disable a section
+# (enabled: false) only to keep the dashboard away from hardware that IS
+# connected. Every enabled node runs in its own background worker; the web UI
+# polls their state and (for actuators) pushes per-motor sinusoid commands.
+# Motor commands are in RPM: the commanded value
 # clip(bias + amplitude * sin(2*pi*freq*t)) is clamped to the motor's max.
 #
 # Works in simulation: run with FLOWGAMES_SIM=true and every node uses its sim
@@ -38,20 +43,28 @@ actuators:
     detect_motors: true   # startup CAN scan decides the motor set: the list
                           # below labels responders, unlisted responders show as
                           # "motor <id>", and non-responders are hidden. A failed
-                          # or empty scan keeps the full list below.
+                          # or empty scan hides the whole actuator (nothing
+                          # detected -> nothing shown).
     rate_hz: 30
-    motors:
+    groups:               # id convention -> panel sub-sections. Detected ids
+                          # are bucketed by range (ids outside every range land
+                          # in "other"); unlisted responders are labeled
+                          # "<motor_label> <id>".
+      - {label: "cylinders",      motor_label: "cylinder",  min: 1,  max: 18}
+      - {label: "propellers",     motor_label: "propeller", min: 19, max: 24}
+      - {label: "seeding device", motor_label: "seeding",   min: 25, max: 30}
+    motors:               # sim motor set; on hardware the scan decides and
+                          # these entries only override the group labels above.
       - {id: 1,  label: "cylinder 1"}
       - {id: 2,  label: "cylinder 2"}
       - {id: 3,  label: "cylinder 3"}
-      - {id: 30, label: "propeller 30"}
-      - {id: 31, label: "propeller 31"}
-      - {id: 32, label: "propeller 32"}
-      - {id: 11, label: "propeller 11"}
-      - {id: 12, label: "propeller 12"}
+      - {id: 19, label: "propeller 19"}
+      - {id: 20, label: "propeller 20"}
+      - {id: 25, label: "seeding 25"}
+      - {id: 31, label: "motor 31"}
 
   - name: maxon
-    enabled: false
+    enabled: true
     config: tests/hw_diagnostics/configs/maxon.yaml
     detect_port: true
     rate_hz: 30
@@ -59,7 +72,7 @@ actuators:
       - {id: 1, label: "maxon cylinder"}
 
   - name: apisqueen
-    enabled: false
+    enabled: true
     config: tests/hw_diagnostics/configs/apisqueen.yaml
     detect_port: true
     rate_hz: 30
@@ -71,7 +84,7 @@ actuators:
       - {id: 2, label: "propeller C"}
 
 camera:
-  enabled: false
+  enabled: true
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
