@@ -59,9 +59,9 @@ def test_resonant_frequency_maximizes_torque() -> None:
     torque = {f: _steady_torque(_sine(f, 1.0)) for f in (0.5, 1.0, 2.0)}
     assert torque[1.0] > torque[0.5]
     assert torque[1.0] > torque[2.0]
-    assert torque[1.0] == pytest.approx(1.0, abs=0.1)
-    assert torque[0.5] == pytest.approx(0.0, abs=0.1)
-    assert torque[2.0] == pytest.approx(0.0, abs=0.1)
+    assert torque[1.0] == pytest.approx(1.0)
+    assert torque[0.5] == pytest.approx(0.0)
+    assert torque[2.0] == pytest.approx(0.0)
 
 
 def test_torque_is_linear_in_amplitude_at_resonance() -> None:
@@ -69,9 +69,9 @@ def test_torque_is_linear_in_amplitude_at_resonance() -> None:
     full = _steady_torque(_sine(1.0, 1.0))
     half = _steady_torque(_sine(1.0, 0.5))
     assert full > half
-    assert full == pytest.approx(2.0 * half, abs=0.1)
+    assert full == pytest.approx(2.0 * half)
 
 
 def test_constant_command_scores_zero() -> None:
     """A constant command has no resonant content -> ~0 torque."""
-    assert _steady_torque(np.full(_N, 0.8)) == pytest.approx(0.0, abs=0.1)
+    assert _steady_torque(np.full(_N, 0.8)) == pytest.approx(0.0)
