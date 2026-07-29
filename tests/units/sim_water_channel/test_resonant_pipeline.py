@@ -54,7 +54,8 @@ _F0 = 1.0
 # message) would resonate with: law-time then runs fast by
 # (channel_hz + actuator_hz) / channel_hz, so a real drive at this frequency is
 # seen at _F0 in law-time and peaks the matched filter. Driving here lets the
-# test catch a time-base regression (the buggy pipeline peaks here, not at _F0).
+# test catch a time-base regression: a double-advancing pipeline peaks at this
+# frequency rather than at _F0.
 _DOUBLE_ADVANCE_HZ = _F0 * (_CHANNEL_HZ + _ACTUATOR_HZ) / _CHANNEL_HZ
 _MOTOR_TOPIC = "motor.command"
 _TORQUE_TOPIC = "torque"
@@ -324,7 +325,7 @@ def test_resonant_law_pins_time_base_through_real_pipeline(
     constant -- and asserts the ``_F0`` drive both recovers ~unit amplitude and
     outscores the other two. This *pins the law's time base*: it only holds when
     the step clock advances exactly once per channel tick. A regression that
-    also advanced it per actuator message runs law-time fast, so the ``_F0``
+    also advances it per actuator message runs law-time fast, so the ``_F0``
     drive is recovered suppressed (~0.73 rather than ~1.0) while the
     ``_DOUBLE_ADVANCE_HZ`` drive is the one that peaks -- flipping the last
     assertion and failing the amplitude check.
