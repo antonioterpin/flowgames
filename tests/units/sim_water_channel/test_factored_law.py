@@ -189,11 +189,11 @@ def test_props_above_neutral_shift_resonance_up() -> None:
     """More propeller raises the resonant frequency by gain*(prop-neutral)."""
     prop = _SHIFT_NEUTRAL + 0.5  # df = +0.5 Hz -> peak at 2.5 Hz
     peak = _SHIFT_F_LOW + _SHIFT_GAIN * (prop - _SHIFT_NEUTRAL)
-    # The shifted peak now yields the maximum published torque...
+    # The shifted peak yields the maximum published torque...
     assert _published_torque(1.0, peak, prop=prop, **_shift_params()) == (
         pytest.approx(1.0, abs=1e-6)
     )
-    # ...and the old peak (f_low) no longer does (it sits below resonance).
+    # ...while the unshifted f_low does not (it sits below resonance).
     off_peak = _published_torque(
         1.0, _SHIFT_F_LOW, prop=prop, **_shift_params()
     )
@@ -228,17 +228,16 @@ def test_props_ignored_without_freq_shift_key() -> None:
     assert with_prop == pytest.approx(base, abs=1e-6)
 
 
-# --- Review follow-ups ----------------------------------------------------
+# --- Time base, windowing, and robustness --------------------------------
 
 
 def test_default_time_base_is_logical_not_wall_clock() -> None:
     """Without a ``clock`` the law uses ``step/update_hz``, so it warms up.
 
-    The default used to be ``time.perf_counter``, which broke the module's
-    "pure and reproducible" contract: a sweep looping faster than real time
-    never cleared the ``window_s`` warm-up gate, so every call returned
-    ``None``. No ``clock`` is injected here on purpose -- this is the path
-    the experiment actually runs.
+    A wall clock would break the module's "pure and reproducible" contract:
+    a sweep looping faster than real time never clears the ``window_s``
+    warm-up gate, so every call returns ``None``. No ``clock`` is injected
+    here on purpose -- this is the path the experiment actually runs.
     """
     sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
     state: dict = {}
@@ -275,9 +274,8 @@ def test_default_time_base_is_independent_of_wall_clock_rate() -> None:
 def test_window_stays_bounded_under_rapid_pushes() -> None:
     """The sample buffer cannot grow without bound.
 
-    Previously the window was pruned only by wall time, so a loop running
-    faster than real time retained every sample (and the O(N*F) matched
-    filter grew with it).
+    Pruning by elapsed time alone would let a loop running faster than real
+    time retain every sample (and the O(N*F) matched filter grow with it).
     """
     sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
     state: dict = {}
@@ -291,9 +289,9 @@ def test_window_stays_bounded_under_rapid_pushes() -> None:
 def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
     """A long gap restarts the warm-up instead of emitting on a few samples.
 
-    Pruning drops everything older than ``window_s``; ``t_start`` used to
-    survive that, so after a long silence the law resumed publishing as soon
-    as a handful of fresh samples arrived -- without a full window behind it.
+    Pruning drops everything older than ``window_s``; ``t_start`` restarts
+    with it, so after a long silence the law waits for a full window again
+    rather than publishing off a handful of fresh samples.
     """
     clk = {"t": 0.0}
     sim_params = {
@@ -319,9 +317,9 @@ def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
 def test_frequencies_above_f_high_are_not_a_flat_optimum() -> None:
     """Torque-minimization has a unique optimum at ``f_high``, not a plateau.
 
-    The recovered frequency used to be clamped to ``f_high_eff``, so every
-    frequency above the trough published the identical minimum and an
-    optimizer saw a flat objective across the whole upper band.
+    The recovered frequency is not clamped to ``f_high_eff``: clamping would
+    make every frequency above the trough publish the identical minimum, so
+    an optimizer would see a flat objective across the whole upper band.
     """
     at_high = _published_torque(1.0, 3.0)
     above = [_published_torque(1.0, f) for f in (3.5, 4.0)]
@@ -331,7 +329,7 @@ def test_frequencies_above_f_high_are_not_a_flat_optimum() -> None:
 
 
 def test_f_high_not_above_f_low_is_rejected() -> None:
-    """``f_low == f_high`` used to divide by zero inside the update thread."""
+    """``f_low == f_high`` is rejected up front, not divided by zero later."""
     with pytest.raises(ValueError, match="f_high > f_low"):
         factored_drag_law(
             {"actuator_key": "m", "f_low": 2.0, "f_high": 2.0},

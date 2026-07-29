@@ -216,8 +216,7 @@ def factored_drag_law(
     u = float(np.atleast_1d(cmd)[0])
 
     # Resolving frequencies up to f_scan_max over the window needs at least
-    # Nyquist-many samples, which is the real warm-up requirement (the old
-    # hardcoded 8 was below it for the default band).
+    # Nyquist-many samples, which is the real warm-up requirement.
     # Safety valve only. With the logical time base the window is already
     # self-limiting (pruning retains ~window_s*update_hz samples); this just
     # stops an injected clock driven far above the nominal rate from growing
@@ -271,7 +270,7 @@ def factored_drag_law(
     # The propeller level is read instantaneously (props run near-DC), so a
     # propeller above its neutral raises the resonant frequency and one below
     # lowers it. With no ``freq_shift_key`` (or no such actuator pushed yet)
-    # the band is unshifted, so single-actuator behaviour is unchanged.
+    # the band is unshifted and the law reduces to single-actuator behaviour.
     df_shift = 0.0
     if shift_key is not None:
         prop_cmd = actuator_values.get(shift_key)
@@ -283,13 +282,13 @@ def factored_drag_law(
     f_low_eff = f_low + df_shift
     f_high_eff = f_high + df_shift
 
-    # No clamp: clamping to f_high_eff made every frequency above the trough
-    # produce the identical minimum, so torque-minimization saw a flat
-    # optimum across the whole upper band instead of the unique
+    # No clamp: clamping to f_high_eff would make every frequency above the
+    # trough produce the identical minimum, so torque-minimization would see a
+    # flat optimum across the whole upper band rather than the unique
     # ``(A=1, f_high_eff)`` this law is designed around. Letting cos continue
-    # past the trough restores a real gradient back toward it. The next
-    # minimum is a full 2*(f_high-f_low) higher, well outside freq_scan_max
-    # for any sane band, so the trough stays the only one in range.
+    # past the trough keeps a real gradient back toward it. The next minimum
+    # is a full 2*(f_high-f_low) higher, well outside freq_scan_max for any
+    # sane band, so the trough stays the only one in range.
     f_hat = float(freqs[k])
 
     g = min(max(a_hat, 0.0), 1.0)
