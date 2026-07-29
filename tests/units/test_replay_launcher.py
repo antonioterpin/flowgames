@@ -159,7 +159,7 @@ def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
 def test_stop_does_not_exit_when_trajectory_exhausts_mid_episode(
     tmp_path: Path,
 ) -> None:
-    """Under ``stop`` exhaustion no longer tears the process down.
+    """Under ``stop`` exhaustion idles the agent without tearing it down.
 
     The trajectory exhausts while still ready during episode 1; the agent
     idles (emits nothing more that episode) but stays alive, then the next
