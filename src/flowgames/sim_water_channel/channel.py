@@ -133,7 +133,19 @@ class SimWaterChannel(Component):
     def on_actuator_data(self, topic: str, data: Any) -> None:
         """Handle actuator data received for a topic.
 
-        Records the data and triggers an immediate (event-driven) state update.
+        Records the latest actuator value (thread-safe) but does **not** advance
+        the physics. In the bus pipeline the channel samples the actuator's
+        latest value **once per periodic tick** (``channel_launcher`` calls
+        :meth:`update_state` at the configured ``sensor_publish_hz`` rate), not
+        once per actuator message. This keeps the state-update rate equal to the
+        channel tick rate, which is the time base ``update_state_fn`` assumes:
+        e.g. ``resonant_drag_law`` derives its clock from an internal step
+        counter, so an extra update per actuator message would double-advance
+        that clock and distort the law's time base. The bus pipeline always runs
+        a periodic tick (``sensor_publish_hz`` is required non-empty), so this
+        callback only needs to record the value and let the tick sample it. The
+        pull-based RPC path uses :meth:`set_actuators` instead, which recomputes
+        once per push on its own tick-free time base.
 
         Args:
             topic: Actuator topic name.
@@ -141,9 +153,6 @@ class SimWaterChannel(Component):
         """
         with self._lock:
             self.actuator_values[topic] = data
-
-        # Trigger state update immediately
-        self.update_state()
 
     def update_state(self) -> None:
         """Update sensor_values and state_values from actuator_values.
