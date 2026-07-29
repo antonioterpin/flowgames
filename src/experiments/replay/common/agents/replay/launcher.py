@@ -70,7 +70,14 @@ def launch_replay_agent(
         maxinflight=1,
     )
 
+    # The trajectory clock is anchored to the *ready* transition, not to the
+    # agent process start, and re-anchored at every not-ready -> ready edge so
+    # that each episode replays from t=0 (mirroring the sine agent, which resets
+    # its phase per episode). The whole run outlives any single episode: exit
+    # only when ``run_done`` arrives, never on per-episode trajectory
+    # exhaustion.
     t_start: float | None = None
+    was_ready = False
 
     while True:
         # Inner polling loop: wait until ready
@@ -87,15 +94,24 @@ def launch_replay_agent(
             if ready:
                 break
 
+            was_ready = False
             time.sleep(POLLING_TIME_S)
 
-        if t_start is None:
+        # Re-anchor the trajectory clock at each episode start (not-ready ->
+        # ready transition) so every episode replays from t=0.
+        if not was_ready or t_start is None:
             t_start = time.monotonic()
+            was_ready = True
         t = time.monotonic() - t_start
 
         if trajectory.is_exhausted(t):
             if on_exhausted == "stop":
-                return 0
+                # The trajectory is done for this episode. Do not tear the
+                # process down: more episodes may follow. Idle (emitting
+                # nothing) until the episode ends; the next ready edge
+                # re-anchors and ``run_done`` exits the run.
+                time.sleep(POLLING_TIME_S)
+                continue
             if on_exhausted == "loop":
                 t_start = time.monotonic()
                 t = 0.0
