@@ -25,9 +25,9 @@ __all__ = [
 ]
 
 # Observation polling rate (Hz) for both agents. The env runs at 30 Hz, so
-# both PPO and Dreamer poll observations at the same rate. (Dreamer
-# previously polled at ``1 / POLLING_TIME_S`` = 100 kHz -- an inverted
-# busy-wait constant that spun the RPC loop every 10 us.)
+# both PPO and Dreamer poll observations at the same rate. This is a rate, not
+# a period: ``1 / POLLING_TIME_S`` here would mean 100 kHz and spin the RPC
+# loop every 10 us for no fresher observations.
 _OBS_POLLING_HZ: float = 30.0
 
 
