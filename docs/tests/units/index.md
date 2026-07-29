@@ -26,7 +26,7 @@ hw-diagnostics
 | [Torque Sensor](torque-sensor.md) | GSV3 hardware sensor, simulated sensor, publisher |
 | [Vision](vision.md) | Camera configuration, factory pattern, singleton behavior |
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup |
-| [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored), RPC coupling, multi-process pipeline |
+| [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake mode), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |
 | [Filter Bank](filter-bank.md) | Filter-bank launcher and publisher |
 | [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics dashboard (auto-detection, lifecycle), vision diagnostic imports |
