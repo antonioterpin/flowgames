@@ -184,7 +184,9 @@ if __name__ == "__main__":
 
     # Start receiving images
     camera_config = get_camera_config_from_dict(config["camera_config"])
-    assert isinstance(camera_config, TriggeredCameraConfig)
+    assert isinstance(
+        camera_config, TriggeredCameraConfig
+    ), "OptolutionCamera requires a TriggeredCameraConfig."
     camera = OptolutionCamera(config=camera_config)
 
     # Capture an image

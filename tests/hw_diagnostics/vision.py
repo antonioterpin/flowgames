@@ -169,7 +169,9 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
     # The camera owns its laser: creating it and calling start() resolves the
     # port, opens it, and enables illumination.
     camera_config = get_camera_config_from_dict(config["camera_config"])
-    assert isinstance(camera_config, TriggeredCameraConfig)
+    assert isinstance(
+        camera_config, TriggeredCameraConfig
+    ), "OptolutionCamera requires a TriggeredCameraConfig."
     camera = OptolutionCamera(config=camera_config)
     camera.start()
 

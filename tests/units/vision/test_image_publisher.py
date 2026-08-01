@@ -222,7 +222,9 @@ def test_image_publisher_uses_resolved_camera_dimensions(
 ) -> None:
     """Full-sensor configs use the concrete dimensions exposed by the camera."""
     camera_config = minimal_config["camera_config"]
-    assert isinstance(camera_config, dict)
+    assert isinstance(
+        camera_config, dict
+    ), "The test requires a mutable camera configuration."
     camera_config.update(image_width=None, image_height=None)
 
     pub = ImagePublisher(
@@ -232,7 +234,10 @@ def test_image_publisher_uses_resolved_camera_dimensions(
         autostart=False,
     )
 
-    assert pub.example_img.shape == (pub.camera.height, pub.camera.width)
+    assert pub.example_img.shape == (
+        pub.camera.height,
+        pub.camera.width,
+    ), "Example image must use the camera's resolved dimensions."
 
 
 def test_get_images_returns_pair(

@@ -448,7 +448,9 @@ class CameraWorker(Worker):
             # detect_laser_port is set), opens it, and enables illumination.
             cam_cfg["detect_laser_port"] = bool(self._cfg.get("detect_port"))
             camera_config = get_camera_config_from_dict(cam_cfg)
-            assert isinstance(camera_config, TriggeredCameraConfig)
+            assert isinstance(
+                camera_config, TriggeredCameraConfig
+            ), "OptolutionCamera requires a TriggeredCameraConfig."
             self._camera = OptolutionCamera(config=camera_config)
             self._camera.start()
             image_shape = (
