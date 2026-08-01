@@ -16,4 +16,4 @@ DEBUG = os.getenv("FLOWGAMES_DEBUG", "false").lower() == "true"
 CHANNEL_RPC = os.getenv("FLOWGAMES_CHANNEL_RPC") or None
 
 # Weights & Biases project that goggles WandBHandlers log to.
-WANDB_PROJECT = os.getenv("FLOWGAMES_WANDB_PROJECT", "FlowGames")
+WANDB_PROJECT = os.getenv("FLOWGAMES_WANDB_PROJECT", "flowgames")

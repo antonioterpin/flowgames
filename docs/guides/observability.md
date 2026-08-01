@@ -108,9 +108,15 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
   `custom_step={"time": now - start_time}` (seconds since run or episode
   start). A wall-time axis (not a raw step counter) is what lets series from
   *different nodes and different episodes* be aligned and overlaid.
-- **Array sanitization** -- large arrays (flow fields, image stats) are reduced
-  to `{mean, min, max, median, std}` before logging, so a high-rate node does
-  not flood W&B with full tensors.
+- **Array sanitization** -- on the environment's observation/measurement
+  logging path (`_sanitize_log_value` in
+  [`environment/env.py`](../../src/flowgames/environment/env.py)), large
+  numeric arrays (flow fields, image stats) are reduced to summary statistics
+  before logging, so a high-rate node does not flood W&B with full tensors.
+  `mean`, `min`, and `max` are always included; the more expensive reductions
+  are size-gated -- `median` only when `H,W ≤ 128` and `std` only when
+  `H,W ≤ 256` (for 3D/4D arrays the `H,W` dims are checked, channels/batch
+  ignored). `log_value` itself performs no reduction.
 
 ### Standard prefixes / keys
 
