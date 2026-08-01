@@ -481,13 +481,20 @@ def _sigkill_tree(pid: int, name: str) -> None:
     """SIGKILL ``pid`` and all its descendants directly (idempotent)."""
     try:
         proc = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return  # already gone; nothing to kill
+    except psutil.Error as exc:
+        print(f"[viewer_demo] accessing process '{name}' failed: {exc}")
+        return  # no valid process handle; let the outer reap continue
+
+    try:
         # ``children()`` re-validates the process, so it raises NoSuchProcess
         # when ``pid`` exits between the lookup and here -- a normal teardown
         # race. Guard it: an unhandled raise here escapes the run's finally
         # and skips ``gg.finish()``, leaving the W&B run unflushed.
         children = proc.children(recursive=True)
     except psutil.NoSuchProcess:
-        return  # already gone; nothing to kill
+        return  # exited after lookup; nothing remains to kill
     except psutil.Error as exc:  # AccessDenied/Zombie: still kill the root
         print(f"[viewer_demo] enumerating tree of '{name}' failed: {exc}")
         children = []
