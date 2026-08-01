@@ -135,7 +135,7 @@ def worker_camera() -> None:
 
     agents_config = AgentsConfig(
         obs_barrier=False,
-        env_agent_comms_port=1234,
+        env_agent_rpc_port=1234,
         env_agent_server_name="flowgames.server",
         agents={},
     )
