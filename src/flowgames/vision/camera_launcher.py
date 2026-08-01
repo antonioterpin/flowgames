@@ -417,6 +417,13 @@ def launch_camera(
                         next_publish["image"] + periods["image"], now
                     )
 
+                # Per-frame preparation state. Reset it so a future branch
+                # change cannot reuse arrays prepared for an earlier frame.
+                flow_image1_jax = None
+                flow_image2_jax = None
+                seeding_image1_jax = None
+                seeding_image2_jax = None
+
                 if "flow" in due_topics or "seeding_density" in due_topics:
                     assert (
                         image1 is not None

@@ -290,8 +290,7 @@ class ActuatorMaxon(Actuator):
             # measurement,
             # if a measurement takes too long, we ignore it and keep applying
             # the velocity command.
-            delay = float("inf")
-            while delay > 0.005:  # 5 ms is an empirically chosen threshold
+            while True:
                 # perf_counter(), not time(): we gate on a 5 ms threshold, but
                 # time() is ~15 ms coarse on Windows -- it can't resolve a 5 ms
                 # interval, so a fast read could measure as 0 or ~15 ms and the
@@ -299,6 +298,8 @@ class ActuatorMaxon(Actuator):
                 t = time.perf_counter()
                 current_position = self._get_position()[0]
                 delay = time.perf_counter() - t
+                if delay <= 0.005:  # 5 ms is an empirically chosen threshold
+                    break
 
             error = target_position - current_position
 
