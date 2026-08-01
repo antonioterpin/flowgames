@@ -1,0 +1,8 @@
+# @package _global_
+#
+# Single motor sine agent. Propellers hold at the fixed reset baseline.
+teams:
+  motor:
+    reward: drag_reduction
+    sine: {amp: 1.0, bias: 0.0, freq_hz: 3.0}
+    max_actuation_speed: 150.0

@@ -1,0 +1,9 @@
+# @package solver
+name: grid
+objective_team: team_motor
+direction: maximize  # maximize the score; the reward fn sets max/min torque
+# Quick-test preset: 2 trials at full amplitude, 1 Hz vs 3 Hz (the designed
+# max/min-torque points). Swap in solver=grid_debug for a fast sweep.
+params:
+  teams.motor.sine.amp: [1.0]
+  teams.motor.sine.freq_hz: [1.0, 3.0]

@@ -1,0 +1,8 @@
+# @package solver
+name: optuna
+objective_team: team_cyl
+n_trials: 20
+direction: maximize
+search_space:
+  teams.cyl.sine.freq_hz: {type: float, low: 0.0, high: 10.0}
+  teams.cyl.sine.max_rpm: {type: float, low: 50.0, high: 150.0}
