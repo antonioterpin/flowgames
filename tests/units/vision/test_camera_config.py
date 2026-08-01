@@ -30,10 +30,23 @@ def test_base_config_is_laser_free() -> None:
 def test_dispatch_optolution_yields_triggered_config() -> None:
     """The optolution model parses as a TriggeredCameraConfig with its laser."""
     cfg = get_camera_config_from_dict(
-        {"camera_model": "optolution", "laser_port": "/dev/ttyUSB7"}
+        {
+            "camera_model": "optolution",
+            "laser_port": "/dev/ttyUSB7",
+            "laser_name": "calibration-laser",
+            "laser_baud_rate": 19200,
+            "laser_freq": 2,
+            "laser_ener_percent": 75,
+            "laser_interf": 3,
+        }
     )
     assert isinstance(cfg, TriggeredCameraConfig)
     assert cfg.laser_port == "/dev/ttyUSB7"
+    assert cfg.laser_name == "calibration-laser"
+    assert cfg.laser_baud_rate == 19200
+    assert cfg.laser_freq == 2
+    assert cfg.laser_ener_percent == 75
+    assert cfg.laser_interf == 3
 
 
 def _triggered_cfg(**overrides: object) -> TriggeredCameraConfig:

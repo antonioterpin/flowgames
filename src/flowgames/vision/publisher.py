@@ -107,7 +107,7 @@ class ImagePublisher(ComponentNode):
         self.camera.register_callbacks(self)
 
         # Create an example image for estimator initialization
-        H, W = camera_config.image_height, camera_config.image_width
+        H, W = self.camera.height, self.camera.width
         self.example_img = np.zeros((H, W), dtype=np.uint8)
 
         self._init_flow_estimator(self.example_img)

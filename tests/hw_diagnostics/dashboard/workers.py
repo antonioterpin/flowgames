@@ -425,6 +425,7 @@ class CameraWorker(Worker):
         from flowgames.settings import RUN_ON_HARDWARE
         from flowgames.vision.camera import (
             CameraConfig,
+            TriggeredCameraConfig,
             get_camera_config_from_dict,
         )
         from tests.sim_diagnostics.vision_flow import (
@@ -446,9 +447,9 @@ class CameraWorker(Worker):
             # The camera owns its laser: start() resolves the port (when
             # detect_laser_port is set), opens it, and enables illumination.
             cam_cfg["detect_laser_port"] = bool(self._cfg.get("detect_port"))
-            self._camera = OptolutionCamera(
-                config=get_camera_config_from_dict(cam_cfg)
-            )
+            camera_config = get_camera_config_from_dict(cam_cfg)
+            assert isinstance(camera_config, TriggeredCameraConfig)
+            self._camera = OptolutionCamera(config=camera_config)
             self._camera.start()
             image_shape = (
                 int(cam_cfg["image_height"]),

@@ -12,7 +12,10 @@ import numpy as np
 import yaml
 from pupil_apriltags import Detector
 
-from flowgames.vision.camera import CameraConfig
+from flowgames.vision.camera import (
+    TriggeredCameraConfig,
+    get_camera_config_from_dict,
+)
 from flowgames.vision.hw.optolution import OptolutionCamera
 from flowgames.vision.utils import rectify_image, round_up_to_multiple
 
@@ -180,9 +183,9 @@ if __name__ == "__main__":
     )
 
     # Start receiving images
-    camera = OptolutionCamera(
-        config=CameraConfig.from_config(config["camera_config"])
-    )
+    camera_config = get_camera_config_from_dict(config["camera_config"])
+    assert isinstance(camera_config, TriggeredCameraConfig)
+    camera = OptolutionCamera(config=camera_config)
 
     # Capture an image
     image = camera.grab_image()

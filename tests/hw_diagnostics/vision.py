@@ -41,7 +41,10 @@ import goggles as gg
 import numpy as np
 
 from flowgames.utils import EPS, figure_to_numpy
-from flowgames.vision.camera import get_camera_config_from_dict
+from flowgames.vision.camera import (
+    TriggeredCameraConfig,
+    get_camera_config_from_dict,
+)
 from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
@@ -165,9 +168,9 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Grab image pairs with the laser on; optionally store frames to disk."""
     # The camera owns its laser: creating it and calling start() resolves the
     # port, opens it, and enables illumination.
-    camera = OptolutionCamera(
-        config=get_camera_config_from_dict(config["camera_config"])
-    )
+    camera_config = get_camera_config_from_dict(config["camera_config"])
+    assert isinstance(camera_config, TriggeredCameraConfig)
+    camera = OptolutionCamera(config=camera_config)
     camera.start()
 
     if args.store_viz > 0:
