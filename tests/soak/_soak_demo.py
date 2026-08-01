@@ -22,7 +22,7 @@ from experiments.viewer_demo.setup_v1.components import (
 
 def main() -> None:
     """Run the demo with the requested episode structure."""
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     ap.add_argument(
         "--episodes",
         type=int,
