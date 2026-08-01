@@ -97,6 +97,14 @@ class TriggeredCameraConfig(CameraConfig):
     laser_ener_percent: int = 50
     laser_interf: int = 0
 
+    def __post_init__(self) -> None:
+        """Validate the triggered camera configuration."""
+        super().__post_init__()
+        if not isinstance(self.laser_port, str) or not self.laser_port:
+            raise ValueError("'laser_port' must be a non-empty string.")
+        if not isinstance(self.laser_name, str) or not self.laser_name:
+            raise ValueError("'laser_name' must be a non-empty string.")
+
 
 # Per-model camera config class (defaults to the base CameraConfig).
 _CAMERA_CONFIG_CLASSES: dict[str, type[CameraConfig]] = {
