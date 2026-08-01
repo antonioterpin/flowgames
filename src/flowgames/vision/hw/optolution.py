@@ -298,5 +298,6 @@ class OptolutionCamera(Camera):
             episodic_logger is not None
         ), "episodic_logger is None in OptolutionCamera _set_loggers"
         # _set_loggers runs during super().__init__, before the laser exists.
-        if getattr(self, "laser", None) is not None:
-            self.laser.set_loggers()
+        laser = getattr(self, "laser", None)
+        if laser is not None:
+            laser.set_loggers()
