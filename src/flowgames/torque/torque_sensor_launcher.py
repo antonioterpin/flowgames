@@ -16,6 +16,11 @@ from flowgames.torque.publisher import TorquePublisher
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from flowgames.utils import POLLING_TIME_S
 
+# Upper bound (seconds) on how long startup waits for the first torque
+# measurement before signalling ``fatal`` and shutting down. Overridable via
+# the ``first_measurement_timeout_s`` config key.
+DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S = 10.0
+
 
 def _init_loggers(
     name: str, config: dict[str, Any]
@@ -35,9 +40,15 @@ def _resolve_rates(
 ) -> tuple[float, float]:
     """Validate and return ``(sampling_hz, measure_hz)``.
 
+    ``measure_hz`` is forwarded to the sensor as ``int(measure_hz)`` (see
+    ``TorquePublisher.startup``), so it must be a positive integer-valued
+    number: ``50`` and ``50.0`` are accepted, ``0.5`` and ``1.9`` are
+    rejected rather than silently truncated to ``0`` or ``1``.
+
     Raises:
-        ValueError: If neither publishing nor logging is enabled, or if a
-            required rate is non-positive.
+        ValueError: If neither publishing nor logging is enabled, if a
+            required rate is non-positive, or if ``measure_hz`` is not a
+            positive integer-valued number.
     """
     if not should_publish and not should_log:
         raise ValueError(
@@ -55,6 +66,11 @@ def _resolve_rates(
     measure_hz = float(config.get("measure_hz", sampling_hz))
     if measure_hz <= 0.0:
         raise ValueError("measure_hz must be > 0.0")
+    if not measure_hz.is_integer():
+        raise ValueError(
+            "measure_hz must be a positive integer-valued number (the sensor "
+            f"data rate is set via int(measure_hz)); got {measure_hz}."
+        )
 
     return sampling_hz, measure_hz
 
@@ -145,8 +161,18 @@ def launch_torque_sensor(
 ) -> None:
     """Launch the TorquePublisher node.
 
+    Startup waits for the sensor's first measurement with a bounded timeout
+    (``first_measurement_timeout_s``, default
+    ``DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S`` seconds). If no measurement
+    arrives in time — e.g. an unplugged or misconfigured hardware sensor
+    whose reads persistently fail — the node signals ``fatal`` and shuts
+    down cleanly instead of blocking forever before ``ready()``.
+
     Args:
-        config: User config dict (name, torque sensor params, etc).
+        config: User config dict (name, torque sensor params, etc). Relevant
+            keys: ``sampling_hz``, ``measure_hz`` (positive integer-valued),
+            ``publish_torque``, ``log_torque`` and
+            ``first_measurement_timeout_s`` (positive, seconds).
         _: AgentsConfig (unused).
         network_config: TinyROS network config.
     """
@@ -165,6 +191,14 @@ def launch_torque_sensor(
     should_publish = bool(config.get("publish_torque", True))
     should_log = bool(config.get("log_torque", True))
     sampling_hz, measure_hz = _resolve_rates(config, should_publish, should_log)
+
+    first_measurement_timeout_s = float(
+        config.get(
+            "first_measurement_timeout_s", DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S
+        )
+    )
+    if first_measurement_timeout_s <= 0.0:
+        raise ValueError("first_measurement_timeout_s must be > 0.0")
 
     topic = ""
     if should_publish:
@@ -185,22 +219,37 @@ def launch_torque_sensor(
         network_config=network_config,
     )
 
-    # Start the torque publisher (internal acquisition rate).
-    torque_publisher.startup(measure_hz)
-    torque_publisher.wait_for_first_measurement()
-    torque_publisher.ready()
-
     publish_counter = 0
     try:
-        publish_counter = _publish_loop(
-            torque_publisher,
-            name,
-            topic,
-            sampling_hz,
-            run_start_time,
-            should_publish,
-            should_log,
-        )
+        # Start the torque publisher (internal acquisition rate).
+        torque_publisher.startup(measure_hz)
+
+        # Bound the wait for the first measurement: a sensor whose reads
+        # persistently fail would otherwise hang the node here forever,
+        # before ready()/fatal(), stalling the readiness barrier silently.
+        if not torque_publisher.wait_for_first_measurement(
+            timeout=first_measurement_timeout_s
+        ):
+            summary_logger.error(
+                f"Torque node '{name}' received no measurement within "
+                f"{first_measurement_timeout_s}s of startup; signalling "
+                "fatal and shutting down."
+            )
+            torque_publisher.fatal(
+                "No torque measurement received within "
+                f"{first_measurement_timeout_s}s of startup."
+            )
+        else:
+            torque_publisher.ready()
+            publish_counter = _publish_loop(
+                torque_publisher,
+                name,
+                topic,
+                sampling_hz,
+                run_start_time,
+                should_publish,
+                should_log,
+            )
     except Exception as e:
         summary_logger.error(f"Exception in torque sensor launcher: {e}")
         torque_publisher.fatal(str(e))
