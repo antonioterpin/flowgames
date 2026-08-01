@@ -4,12 +4,14 @@ import argparse
 import os
 import sys
 import time
+from typing import Protocol, cast
 
 import cv2
 import goggles as gg
 import matplotlib.pyplot as plt
 import numpy as np
 import yaml
+from numpy.typing import NDArray
 from pupil_apriltags import Detector
 
 from flowgames.vision.camera import (
@@ -24,6 +26,13 @@ logger = gg.get_logger(
     scope="flowgames.vision.hw",
     with_metrics=True,
 )
+
+
+class _AprilTagDetection(Protocol):
+    """Fields populated on detections returned by ``Detector.detect``."""
+
+    center: NDArray[np.float64]
+    corners: NDArray[np.float64]
 
 
 gg.attach(
@@ -84,13 +93,19 @@ def detect_apriltags(image: np.ndarray) -> dict:
         dict: A dictionary containing the corners of the detected AprilTags.
     """
     # Convert the image to grayscale
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    gray: NDArray[np.uint8] = np.ascontiguousarray(
+        cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), dtype=np.uint8
+    )
+    if gray.ndim != 2:
+        raise ValueError("AprilTag detection requires a 2-D grayscale image.")
 
     # Create an AprilTag detector
     detector = Detector(families="tag36h11")
 
     # Detect the tags in the image
-    results = detector.detect(gray)
+    # The stub declares one optionally populated Detection, but detect()
+    # returns a list whose center and corners fields are always populated.
+    results = cast(list[_AprilTagDetection], detector.detect(gray))
 
     if len(results) != 4:
         logger.error(f"Detected corners: {results}")

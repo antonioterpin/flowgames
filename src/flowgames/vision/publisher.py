@@ -251,11 +251,11 @@ class ImagePublisher(ComponentNode):
         else:
             ff_estimator_config = self.config["ff_estimator_config"]
 
-        # Convert to jax array
-        example_img = jax.device_put(example_img.astype(np.float32))[
+        # Convert to a JAX array before crossing the FlowGym boundary.
+        jax_example_img = jnp.asarray(example_img, dtype=jnp.float32)[
             jnp.newaxis, ...
         ]
-        image_shape = example_img.shape
+        image_shape = jax_example_img.shape
 
         # Compute the flow shape (if in the postprocess or preprocess steps
         # there is a resize, use that shape for the flow estimator output)
@@ -302,7 +302,7 @@ class ImagePublisher(ComponentNode):
             )
         self.ff_create_state_fn = create_state_fn
         self.key, subkey = jax.random.split(self.key)
-        self.ff_estimator_state = create_state_fn(example_img, subkey)
+        self.ff_estimator_state = create_state_fn(jax_example_img, subkey)
         self.ff_preprocess_fn = lambda img: self._apply_preprocess(
             img, model=model
         )
@@ -321,7 +321,7 @@ class ImagePublisher(ComponentNode):
             self._compute_flow_fn = compute_flow_fn
 
         # Warm up JIT flow path
-        warmup_image = example_img[0]
+        warmup_image = jax_example_img[0]
         for _ in range(self.warmup_iters):
             _ = self.compute_flow(warmup_image, warmup_image)
 
