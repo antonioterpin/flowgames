@@ -11,14 +11,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from experiments.viewer_demo.common import AgentSpec, ComponentSpec
+from experiments.viewer_demo.common import (
+    FLOW_TOPIC,
+    IMAGES_TOPIC,
+    AgentSpec,
+    ComponentSpec,
+    build_vision_config,
+)
 from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
 # --- Topics published on the bus (tapped by the viewer) ----------------------
-IMAGES_TOPIC = "/vision/images"
-FLOW_TOPIC = "/vision/flow"
 TORQUE_TOPIC = "/torque/value"
 MAXON_FEEDBACK_TOPIC = "/maxon/feedback"
 MAXON_ACTION_TOPIC = "/maxon/action"
@@ -38,98 +42,6 @@ _MAXON_MAX_RPM = 500.0
 _MAXON_SINE_RPM = 150.0
 # Apisqueen propellers: constant -0.25 (the agreed safety cap, |v| <= 0.25).
 _PROP_THROTTLE = -0.25
-
-# dis_jax optical-flow estimator (same in sim and hw); the image is resized to
-# 256 then the flow to 64x64 (matching flow_width/flow_height below).
-_FF_ESTIMATOR: dict[str, Any] = {
-    "estimator": "dis_jax",
-    "estimate_type": "flow",
-    "config": {
-        "jit": True,
-        "preset": 1,
-        "patch_size": 19,
-        "patch_stride": 3,
-        "grad_desc_iters": 16,
-        "var_refine_iters": 0,
-        "use_mean_normalization": False,
-        "use_spatial_propagation": False,
-        "use_temporal_propagation": False,
-        "start_level": 1,
-        "levels": 3,
-        "level_steps": 1,
-        "output_full_res": True,
-        "preprocess": [
-            {"name": "resize_image", "target_height": 256, "target_width": 256},
-            {"name": "intensity_capping", "n": 1.1},
-        ],
-        "postprocess": [
-            {"name": "resize_flow", "target_height": 64, "target_width": 64},
-            {"name": "temporal_smoothing_ema", "alpha": 0.5},
-        ],
-    },
-}
-
-
-def _vision_config() -> dict[str, Any]:
-    """Camera + flow-estimator config; sim uses a self-contained static flow."""
-    sim_image = 256
-    config: dict[str, Any] = {
-        "sampling_hz": {"image": 10.0, "flow": 10.0},
-        "publish": {"image": True, "flow": True, "seeding_density": False},
-        "log": {"image": False, "flow": False, "seeding_density": False},
-        "image_topic": IMAGES_TOPIC,
-        "flow_topic": FLOW_TOPIC,
-        # The estimator resizes flow to 64x64 (see _FF_ESTIMATOR postprocess).
-        "flow_width": 64,
-        "flow_height": 64,
-        "ff_estimator_config": _FF_ESTIMATOR,
-        # Keep JAX off the whole GPU (the env spawns several JAX processes).
-        "gpu": 0,
-        "preallocate": False,
-    }
-    if RUN_ON_HARDWARE:
-        config["image_width"] = 1156
-        config["image_height"] = 904
-        config["camera_config"] = {
-            "camera_model": "optolution",
-            "seed": 42,
-            "buffer_size": 100,
-            "frame_rate": 60,
-            "image_height": 904,
-            "image_width": 1156,
-            "offset_x": 172,
-            "offset_y": 168,
-            "pixel_format": "Mono8",
-            "triggered_mode": True,
-            # Laser illumination is a detail of this camera. The port renumbers
-            # across replugs, so detect it at launch rather than trust a value.
-            "detect_laser_port": True,
-            "laser_port": "/dev/ttyUSB2",
-            "laser_name": "LDPS_ETH1",
-            "laser_baud_rate": 9600,
-            "laser_freq": 60,
-            "laser_ener_percent": 100,
-            "laser_interf": 2500,
-        }
-    else:
-        config["image_width"] = sim_image
-        config["image_height"] = sim_image
-        # Sim camera: a static vortex flow turned into PIV image pairs. The
-        # initial_flow lets the node run standalone (grab_image never blocks).
-        config["camera_config"] = {
-            "camera_model": "optolution",
-            "image_width": sim_image,
-            "image_height": sim_image,
-            "triggered_mode": False,
-            "sim_config": {
-                "image_shape": [sim_image, sim_image],
-                "seeding_density_range": [0.02, 0.04],
-                "diameter_ranges": [[2, 4]],
-                "intensity_ranges": [[120, 255]],
-                "initial_flow": {"kind": "vortex", "shift": 4.0},
-            },
-        }
-    return config
 
 
 def _torque_config() -> dict[str, Any]:
@@ -203,7 +115,7 @@ def build_components() -> list[ComponentSpec]:
             name=VISION,
             type="vision",
             launch_fn_name="launch_camera",
-            config=_vision_config(),
+            config=build_vision_config(),
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
         ),
