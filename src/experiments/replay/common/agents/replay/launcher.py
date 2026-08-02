@@ -70,14 +70,14 @@ def launch_replay_agent(
         maxinflight=1,
     )
 
-    # The trajectory clock is anchored to the *ready* transition, not to the
-    # agent process start, and re-anchored at every not-ready -> ready edge so
-    # that each episode replays from t=0 (mirroring the sine agent, which resets
-    # its phase per episode). The whole run outlives any single episode: exit
-    # only when ``run_done`` arrives, never on per-episode trajectory
-    # exhaustion.
+    # The trajectory clock is anchored to the first ready observation of each
+    # episode. Ordinary not-ready polling responses occur within an episode and
+    # must not restart playback; only an explicit episode_done marks the next
+    # ready observation as a new episode. The whole run outlives any single
+    # episode: exit only when ``run_done`` arrives, never on per-episode
+    # trajectory exhaustion.
     t_start: float | None = None
-    was_ready = False
+    episode_terminated = True
 
     while True:
         # Inner polling loop: wait until ready
@@ -90,18 +90,21 @@ def launch_replay_agent(
             if run_done:
                 return 0
 
+            if flag_to_bool(feedback.get("episode_done", False)):
+                episode_terminated = True
+
             ready = flag_to_bool(feedback.get("ready", False))
             if ready:
                 break
 
-            was_ready = False
             time.sleep(POLLING_TIME_S)
 
-        # Re-anchor the trajectory clock at each episode start (not-ready ->
-        # ready transition) so every episode replays from t=0.
-        if not was_ready or t_start is None:
+        # Re-anchor exactly once on the first ready observation after an
+        # explicit episode boundary (and on the first episode).
+        if episode_terminated:
             t_start = time.monotonic()
-            was_ready = True
+            episode_terminated = False
+        assert t_start is not None, "A ready episode must have a replay clock."
         t = time.monotonic() - t_start
 
         if trajectory.is_exhausted(t):

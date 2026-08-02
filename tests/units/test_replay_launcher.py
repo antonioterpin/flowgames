@@ -2,10 +2,9 @@
 
 These exercise :func:`launch_replay_agent` end to end against a scripted
 fake RPC client and a fake monotonic clock, driving the launcher through
-multiple ready/not-ready cycles (episodes). The trajectory clock must
-re-anchor at each not-ready -> ready edge so every episode replays from
-``t=0`` (mirroring the sine agent's per-episode phase reset), rather than
-carrying the elapsed time of the first episode forward.
+ordinary polling gaps and explicit episode boundaries. The trajectory clock
+must re-anchor only after ``episode_done``, rather than on every not-ready
+response.
 """
 
 from __future__ import annotations
@@ -126,7 +125,7 @@ def _run(
 
 @pytest.mark.parametrize("mode", ["stop", "hold"])
 def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
-    """Every not-ready -> ready edge restarts playback at ``t=0``.
+    """The first ready response after ``episode_done`` restarts at ``t=0``.
 
     Episode 1 plays two samples, the episode ends (ready -> not-ready) and
     the clock jumps far past the trajectory's end, then episode 2 begins.
@@ -137,7 +136,11 @@ def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
     feedbacks = [
         {"ready": True, "_advance_to": 0.0},  # ep1: t=0 -> 0.0
         {"ready": True, "_advance_to": 1.0},  # ep1: t=1 -> 0.5
-        {"ready": False, "_advance_to": 100.0},  # episode boundary
+        {
+            "ready": False,
+            "episode_done": True,
+            "_advance_to": 100.0,
+        },  # episode boundary
         {"ready": True},  # ep2: re-anchored -> t=0 -> 0.0
         {"run_done": True},  # exit
     ]
@@ -162,15 +165,19 @@ def test_stop_does_not_exit_when_trajectory_exhausts_mid_episode(
     """Under ``stop`` exhaustion idles the agent without tearing it down.
 
     The trajectory exhausts while still ready during episode 1; the agent
-    idles (emits nothing more that episode) but stays alive, then the next
-    not-ready -> ready edge re-anchors and episode 2 replays from ``t=0``.
+    idles (emits nothing more that episode) but stays alive, then the first
+    ready response after ``episode_done`` re-anchors episode 2 at ``t=0``.
     The process exits only when ``run_done`` arrives.
     """
     feedbacks = [
         {"ready": True, "_advance_to": 0.0},  # ep1: t=0 -> 0.0
         {"ready": True, "_advance_to": 5.0},  # ep1: t=5 > 2.0 exhausted -> idle
         {"ready": True},  # still ready, still exhausted -> idle
-        {"ready": False, "_advance_to": 50.0},  # episode boundary
+        {
+            "ready": False,
+            "episode_done": True,
+            "_advance_to": 50.0,
+        },  # episode boundary
         {"ready": True},  # ep2: re-anchored -> t=0 -> 0.0
         {"run_done": True},  # exit
     ]
@@ -182,6 +189,37 @@ def test_stop_does_not_exit_when_trajectory_exhausts_mid_episode(
         "stop should emit the ep1 t=0 command, idle through exhaustion, "
         "then emit the ep2 t=0 command after re-anchoring."
     )
+
+
+def test_polling_gaps_do_not_restart_until_episode_done(
+    tmp_path: Path,
+) -> None:
+    """Only the explicit lifecycle signal resets the trajectory clock."""
+    feedbacks = [
+        {"ready": True, "_advance_to": 0.0},  # ep1 t=0 -> 0.0
+        {"ready": False, "_advance_to": 0.25},  # ordinary polling gap
+        {"ready": False, "_advance_to": 0.75},  # another polling gap
+        {"ready": True, "_advance_to": 1.0},  # still ep1 t=1 -> 0.5
+        {
+            "ready": False,
+            "episode_done": True,
+            "_advance_to": 10.0,
+        },
+        {"ready": False, "_advance_to": 11.0},  # transition still pending
+        {"ready": True, "_advance_to": 12.0},  # ep2 reset -> 0.0
+        {"ready": True, "_advance_to": 13.0},  # no second reset -> 0.5
+        {"run_done": True, "ready": True, "episode_done": True},
+    ]
+
+    rc, values = _run("hold", _trajectory(tmp_path), feedbacks)
+
+    assert rc == 0
+    assert values == [
+        pytest.approx(0.0),
+        pytest.approx(0.5),
+        pytest.approx(0.0),
+        pytest.approx(0.5),
+    ]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
