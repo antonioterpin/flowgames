@@ -13,6 +13,7 @@ import os
 import signal
 import socket
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -365,6 +366,11 @@ def run_demo(
         reset_spec: Reset steps run at each episode transition (e.g. an
             env-local sleep as an inter-episode gap); None = no resets.
     """
+    # Assembly adds viewer observation topics and display settings to component
+    # specs.  Isolate those mutations from caller-owned templates while the
+    # input graph still contains only dataclasses and configuration containers.
+    components, agents = deepcopy((components, agents))
+
     # Resolve the run identity once so the on-disk log dir and the logged
     # training-run name match. Every run leaves an inspectable JSONL log under
     # results/viewer_demo/<run>/ (no W&B account needed); set
