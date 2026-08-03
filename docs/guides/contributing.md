@@ -76,7 +76,7 @@ Our coding style is inspired by the [Linux kernel coding style](https://www.kern
    - Spacing: Do not add spaces around (inside) parenthesized expressions. This example is bad: `my_fun( param1 )`. Use one space around (on each side of) most binary and ternary operators, such as any of these: `=  +  -  <  >  *  /  %  |  &  ^  <=  >=  ==  !=  ?  :`. In Python, `:` is also used after class/functions definition. In that case, do not put spaces.
    - Naming: Use `snake_case` for functions and variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
    - Default to `dataclasses.dataclass` for simple record-like structures. Prefer `frozen=True` dataclasses.
-   - We use [goggles](https://github.com/antonioterpin/goggles) for logging. Avoid plain `print` statements or using the default logging library. Please read carefully the [goggles](https://github.com/antonioterpin/goggles) documentation.
+   - We use [goggles](https://github.com/antonioterpin/goggles) for logging. Avoid plain `print` statements or using the default logging library, except in the narrow cases listed in [Logging vs. `print`](../standards/code-organization.md#logging-vs-print). Please read carefully the [goggles](https://github.com/antonioterpin/goggles) documentation.
    - Always use type hints. See also [the docstrings section](#docstrings-and-documentation). For tensors, specify the shape.
    - Use [Object Oriented Programming](https://www.geeksforgeeks.org/java/understanding-encapsulation-inheritance-polymorphism-abstraction-in-oops/) principles, but **keep the state separate from the instance!** That is, keep the methods pure and without side effects, and delegate the state of an instance to a separate object passed as argument.
    Example:

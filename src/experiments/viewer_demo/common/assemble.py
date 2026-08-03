@@ -466,6 +466,9 @@ def _force_kill_spawned(env: FlowGamesEnvironment) -> None:
     processes = getattr(getattr(env, "state", None), "processes", {}) or {}
     if not processes:
         return
+    # stdout, not goggles: the reap below SIGKILLs process trees that can
+    # contain the goggles host, and ``gg.finish()`` runs right after. See
+    # the logging rule in docs/standards/code-organization.md.
     print(f"[viewer_demo] reaping {len(processes)} spawned process(es)...")
     for name, process in processes.items():
         pid = getattr(process, "pid", None)
