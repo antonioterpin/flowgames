@@ -181,6 +181,7 @@
 
         <script>
             window.DASHBOARD_LAYOUT = {{ layout | tojson }};
+            window.DASHBOARD_TOKEN = {{ token | tojson }};
         </script>
         <script src="/shared/plot.js"></script>
         <script src="{{ url_for('static', filename='dashboard.js') }}"></script>

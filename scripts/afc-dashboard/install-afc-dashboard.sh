@@ -44,6 +44,8 @@
 # NOTES
 #   * The dashboard binds 0.0.0.0 and is reached over Tailscale:
 #       http://<host-tailscale-ip>:4321
+#     The launcher supplies a per-run token guarding the motor-command
+#     routes (the served page embeds it, so the browser UI just works).
 #   * myactuator uses Kvaser CAN. dialout/plugdev may not cover the CAN device
 #     node -- verify on the first hardware run and add a udev rule if needed.
 set -euo pipefail

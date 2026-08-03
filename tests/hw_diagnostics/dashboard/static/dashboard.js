@@ -1,6 +1,10 @@
 "use strict";
 
 const LAYOUT = window.DASHBOARD_LAYOUT || {};
+// Shared token inlined by the served page, sent on every mutating POST.
+// Empty when the server runs tokenless (loopback single-user mode).
+const TOKEN = window.DASHBOARD_TOKEN || "";
+const AUTH_HEADERS = TOKEN ? { "X-Dashboard-Token": TOKEN } : {};
 const POLL_MS = 1000 / (LAYOUT.poll_hz || 10);
 const WINDOW_S = LAYOUT.window_seconds || 20;
 const C_CMD = "#2563eb"; // commanded / torque
@@ -11,7 +15,7 @@ function sendCommand(card) {
     const { actuator, motor } = card.dataset;
     fetch(`/api/actuators/${actuator}/${motor}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
         body: JSON.stringify({
             bias: parseFloat(card.querySelector(".in-bias").value) || 0,
             amplitude: parseFloat(card.querySelector(".in-amp").value) || 0,
@@ -36,7 +40,7 @@ function wireStop() {
     const btn = document.getElementById("stop-all");
     if (!btn) return;
     btn.addEventListener("click", () => {
-        fetch("/api/stop", { method: "POST" });
+        fetch("/api/stop", { method: "POST", headers: AUTH_HEADERS });
         document
             .querySelectorAll(".motor-card input")
             .forEach((inp) => (inp.value = "0"));

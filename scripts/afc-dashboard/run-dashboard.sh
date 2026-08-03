@@ -61,6 +61,18 @@ if port_busy; then
   fi
 fi
 
+# --- Network exposure --------------------------------------------------------
+# The app defaults to loopback and refuses a non-loopback bind without a
+# token. This launcher exists to reach the rig over Tailscale, so it binds
+# 0.0.0.0 explicitly and supplies a token via the environment (never argv):
+# yours if FLOWGAMES_DASHBOARD_TOKEN is set, else a fresh per-run one. The
+# served page embeds the token, so opening the printed URL just works.
+HOST="0.0.0.0"
+if [ -z "${FLOWGAMES_DASHBOARD_TOKEN:-}" ]; then
+  FLOWGAMES_DASHBOARD_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+fi
+export FLOWGAMES_DASHBOARD_TOKEN
+
 # --- Launch ------------------------------------------------------------------
 cd "$REPO"
 # goggles needs a writable socket path; /run/user may not exist for this user.
@@ -73,7 +85,8 @@ HOST_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
 echo "Starting FlowGames dashboard on http://$HOST_IP:$PORT  (Ctrl-C to stop)..."
 
 if [ -x "$PY" ]; then
-  exec "$PY" -m tests.hw_diagnostics.dashboard.app --config "$CONFIG" --port "$PORT"
+  exec "$PY" -m tests.hw_diagnostics.dashboard.app \
+    --config "$CONFIG" --host "$HOST" --port "$PORT"
 fi
 
 # No prebuilt .venv (a bare checkout): fall back to uv.
@@ -87,4 +100,4 @@ fi
 export TMPDIR="${TMPDIR:-$HOME/uvtmp}"
 mkdir -p "$TMPDIR"
 exec "$UV" run --extra dev python -m tests.hw_diagnostics.dashboard.app \
-  --config "$CONFIG" --port "$PORT"
+  --config "$CONFIG" --host "$HOST" --port "$PORT"

@@ -56,9 +56,13 @@ GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock TMPDIR=$HOME/uvtmp \
 ```
 
 Then open <http://localhost:4321> on the host machine. The server binds
-`0.0.0.0`, so from another machine — e.g. over **Tailscale** — use the host's
-IP instead of `localhost`: `http://<host-ip>:4321`. Tailscale addresses are in
-the `100.x.y.z` range; find the host's with `tailscale ip -4`.
+`127.0.0.1` by default; reaching it from another machine — e.g. over
+**Tailscale** — requires binding the network explicitly with a token
+(`--host 0.0.0.0 --token <secret>`), then using the host's IP instead of
+`localhost`: `http://<host-ip>:4321`. Tailscale addresses are in the
+`100.x.y.z` range; find the host's with `tailscale ip -4`. The launcher
+scripts (`./dashboard.sh`, `~/run-dashboard.sh`) do the bind + token setup
+automatically — see [Security](#security).
 
 To run **without hardware**, set the simulation flag — every node uses its sim
 backend (simulated torque/actuators, a synthetic camera, no laser):
@@ -70,8 +74,11 @@ FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
   --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml --port 4321
 ```
 
-Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
-`--port` (default `8000`).
+Arguments: `--config` (path to the layout YAML), `--host` (default
+`127.0.0.1`; a non-loopback bind requires a token), `--port` (default
+`8000`), `--token` (shared secret for the motor-command routes; falls back
+to the `FLOWGAMES_DASHBOARD_TOKEN` environment variable, the flag winning
+when both are set).
 
 ```{note}
 Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
@@ -79,6 +86,32 @@ graceful shutdown that stops **and joins** every worker so its teardown runs —
 motors are zeroed and the laser is disabled. A hard `kill -9` (`SIGKILL`) skips
 that, leaving motors spinning / the laser lit, so avoid it.
 ```
+
+## Security
+
+The mutating routes (`POST /api/actuators/<name>/<id>`, `POST /api/stop`)
+spin physical motors, so network exposure is opt-in and token-guarded:
+
+- **Loopback by default.** The server binds `127.0.0.1`; binding anything
+  else requires passing `--host` explicitly.
+- **Token on the mutating routes.** Configure a shared secret with
+  `--token` or `FLOWGAMES_DASHBOARD_TOKEN` (the flag wins). Requests must
+  then send `Authorization: Bearer <token>` or `X-Dashboard-Token:
+  <token>`; the GET routes (page, `/api/state`, camera stream) stay open.
+  With no token configured, a **non-loopback bind refuses to start**; a
+  loopback bind runs tokenless (the local single-user case).
+- **The served page embeds the token**, so the browser UI needs no manual
+  setup — which also means anyone who can *load* the page can command the
+  rig. The token defends against cross-site request forgery and stray
+  scripts on the network, not against a hostile peer who can reach the
+  port: control reachability itself (e.g. Tailscale ACLs).
+- `run-dashboard.sh` (and its `./dashboard.sh` shim) binds `0.0.0.0` for
+  Tailscale use and supplies `FLOWGAMES_DASHBOARD_TOKEN` — your value if
+  set, else a fresh random token per run — via the environment, so it
+  never appears in `ps` output.
+- **Development server.** The dashboard runs on Flask's built-in Werkzeug
+  server (no TLS, not hardened). It is a diagnostic tool for a trusted
+  tailnet, not something to expose to an untrusted network.
 
 ## Configuration
 

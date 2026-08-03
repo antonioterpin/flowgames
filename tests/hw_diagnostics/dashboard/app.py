@@ -18,7 +18,9 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import ipaddress
 import math
+import secrets
 import signal
 import threading
 import time
@@ -46,6 +48,7 @@ class _Ctx:
         self.state: DashboardState | None = None
         self.layout: dict[str, Any] = {}
         self.workers: list[Worker] = []
+        self.token: str | None = None
 
 
 _ctx = _Ctx()
@@ -259,10 +262,83 @@ def _spawn(worker: Worker) -> None:
     worker.start()
 
 
+# ---- auth: shared-token guard on the mutating (motor-command) routes -----
+# Only the routes that can move hardware are protected; the GET routes
+# (page, state, camera stream) stay open. When no token is configured the
+# server may only bind loopback (enforced by _validate_bind at startup), so
+# the guard-off case is always the local single-user one.
+_PROTECTED_ENDPOINTS = {"api_command", "api_stop"}
+
+
+def _bearer_token(header: str | None) -> str | None:
+    """Extract the token from an ``Authorization: Bearer <token>`` header."""
+    if not header:
+        return None
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    return value.strip() or None
+
+
+def _is_loopback(host: str) -> bool:
+    """Whether ``host`` is a loopback bind address (127/8, ``::1``, etc.)."""
+    name = host.strip().lower()
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_bind(host: str, token: str | None) -> None:
+    """Refuse to expose the motor-command routes without a token.
+
+    A loopback bind may run tokenless (the local single-user case). Any
+    other bind address makes the mutating routes reachable by whoever can
+    reach the port, so it requires a shared token; without one the server
+    refuses to start, telling the user the remedy.
+    """
+    if token is not None or _is_loopback(host):
+        return
+    raise SystemExit(
+        f"Refusing to bind {host} without a token: anyone who can reach "
+        "the port could command the motors. Pass --token <secret> (or set "
+        "FLOWGAMES_DASHBOARD_TOKEN), or keep the loopback default "
+        "(--host 127.0.0.1)."
+    )
+
+
+@app.before_request
+def _require_token() -> Response | None:
+    """Reject a mutating request that lacks the configured token (401).
+
+    Applies only to ``_PROTECTED_ENDPOINTS``. The token is accepted from
+    ``Authorization: Bearer <token>`` or ``X-Dashboard-Token``; with no
+    token configured every request passes.
+    """
+    if request.endpoint not in _PROTECTED_ENDPOINTS or _ctx.token is None:
+        return None
+    supplied = _bearer_token(request.headers.get("Authorization"))
+    if supplied is None:
+        supplied = request.headers.get("X-Dashboard-Token")
+    if supplied is not None and secrets.compare_digest(supplied, _ctx.token):
+        return None
+    gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard").warning(
+        f"Rejected unauthorized {request.method} {request.path} from "
+        f"{request.remote_addr}."
+    )
+    resp = jsonify({"error": "missing or invalid dashboard token"})
+    resp.status_code = 401
+    return resp
+
+
 @app.route("/")
 def index() -> str:
-    """Serve the single-page dashboard."""
-    return render_template("index.html", layout=_ctx.layout)
+    """Serve the single-page dashboard (token inlined for its own JS)."""
+    return render_template(
+        "index.html", layout=_ctx.layout, token=_ctx.token or ""
+    )
 
 
 # Shared frontend assets (plotting JS + activefluidcontrol theme) have a single
@@ -367,9 +443,26 @@ def main() -> None:
         "--config",
         default="tests/hw_diagnostics/dashboard/configs/dashboard.yaml",
     )
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind address (default loopback; a non-loopback bind such as "
+        "0.0.0.0 must be explicit and requires a token).",
+    )
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="Shared token required by the motor-command routes (falls back "
+        "to FLOWGAMES_DASHBOARD_TOKEN; required for a non-loopback --host).",
+    )
     args = parser.parse_args()
+
+    # CLI flag wins over the environment; empty values mean "no token".
+    _ctx.token = (
+        args.token or os.environ.get("FLOWGAMES_DASHBOARD_TOKEN") or None
+    )
+    _validate_bind(args.host, _ctx.token)
 
     # Surface device-level worker logs (sensor/actuator init + errors) in the
     # terminal -- by default they only go to the goggles socket, so the console
