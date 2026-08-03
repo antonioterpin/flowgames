@@ -310,11 +310,30 @@ class Actuator(Component):
     @classmethod
     @abstractmethod
     def detect_port(cls) -> list[str]:
-        """Detect the port for the actuator.
+        """Detect the port of each connected controller.
+
+        A port is whatever the driver opens: a device path for serial
+        controllers, a library-assigned name for controllers addressed
+        through a vendor SDK. Bus-addressed controllers have no port and
+        return an empty list -- see :meth:`detect_channel`.
 
         Returns:
-            list[str]: List of detected ports. Empty list if no port is found.
+            One port per controller, in driver order. Empty when none are
+            connected.
         """
+
+    @classmethod
+    def detect_channel(cls) -> list[str]:
+        """Detect the bus channel of each connected controller.
+
+        Only bus-addressed controllers (CAN) override this; a controller
+        reached through a port returns an empty list.
+
+        Returns:
+            One channel index per controller, in driver order. Empty when
+            none are connected.
+        """
+        return []
 
     @abstractmethod
     def _set_loggers(self) -> None:

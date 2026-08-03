@@ -80,8 +80,9 @@ def _maxon_config() -> dict[str, Any]:
         "device_name": "EPOS2",
         "node_id": 1,
         "protocol_stack_name": "MAXON SERIAL V2",
-        # EPOS D2XX port name; ActuatorMaxon takes the interface ("USB")
-        # from it and resolves the actual name via _select_epos_ports.
+        # EPOS D2XX port name, not a device path; detection resolves it
+        # through the EPOS library at launch.
+        "detect_port": True,
         "port": "USB0",
         "epos_library_path": (
             "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"

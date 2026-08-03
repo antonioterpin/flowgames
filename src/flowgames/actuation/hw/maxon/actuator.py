@@ -17,26 +17,68 @@ from ctypes import (
 import goggles as gg
 import numpy as np
 import serial
-import serial.tools.list_ports
 
 from flowgames.actuation.actuator import ActuationCommand, Actuator
 from flowgames.utils import POLLING_TIME_S, synchronized, timeout
 
 from .config import ActuatorConfigMaxon
 
-# PID of the GSV-3USB torque amplifier (also an FTDI device), excluded from
-# Maxon port detection so the two FTDI-based subsystems do not collide.
-_GSV_FTDI_PID = 0x6010
-
 summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
+
+# EPOS addresses FTDI devices over D2XX, so the controller has no
+# /dev/tty* node and is reachable only through this interface.
+_EPOS_INTERFACE_NAME = "USB"
+
+
+def _enumerate_epos_ports(
+    epos: CDLL,
+    *,
+    device_name: str,
+    protocol_stack_name: str,
+    interface_name: str,
+    error_code: c_uint,
+) -> list[str]:
+    """List the EPOS port names the library exposes for a device.
+
+    Args:
+        epos: Loaded EPOS command library.
+        device_name: EPOS device name, e.g. ``"EPOS2"``.
+        protocol_stack_name: EPOS protocol stack name.
+        interface_name: EPOS interface name, e.g. ``"USB"``.
+        error_code: Buffer the library writes its error code into.
+
+    Returns:
+        The port names in library order, e.g. ``["USB0"]``.
+    """
+    names: list[str] = []
+    buf = create_string_buffer(256)
+    end_of_selection = c_int(0)
+    start_of_selection = c_int(1)  # TRUE on the first call, FALSE after
+    while True:
+        ret = epos.VCS_GetPortNameSelection(
+            device_name.encode("utf-8"),
+            protocol_stack_name.encode("utf-8"),
+            interface_name.encode("utf-8"),
+            start_of_selection,
+            buf,
+            c_ushort(len(buf)),
+            byref(end_of_selection),
+            byref(error_code),
+        )
+        if ret == 0:
+            break
+        names.append(buf.value.decode("utf-8"))
+        if end_of_selection.value:
+            break
+        start_of_selection = c_int(0)
+    return names
 
 
 class ActuatorMaxon(Actuator):
     """Class to control Maxon motors using the Epos2 controller."""
 
     hw: bool = True
-    manufacturer_name: str = "FTDI"
     # Longest a position read may take for its sample to still be trusted;
     # 5 ms is an empirically chosen threshold.
     MAX_POSITION_READ_DELAY_S: float = 0.005
@@ -671,52 +713,39 @@ class ActuatorMaxon(Actuator):
         Returns:
             The valid EPOS port names, in library order (e.g. ``["USB0"]``).
         """
-        names: list[str] = []
-        buf = create_string_buffer(256)
-        end_of_selection = c_int(0)
-        start_of_selection = c_int(1)  # TRUE on the first call, FALSE after
-        while True:
-            ret = self.epos.VCS_GetPortNameSelection(
-                self.device_name.encode("utf-8"),
-                self.protocol_stack_name.encode("utf-8"),
-                self.interface_name.encode("utf-8"),
-                start_of_selection,
-                buf,
-                c_ushort(len(buf)),
-                byref(end_of_selection),
-                byref(self.error_code),
-            )
-            if ret == 0:
-                break
-            names.append(buf.value.decode("utf-8"))
-            if end_of_selection.value:
-                break
-            start_of_selection = c_int(0)
-        return names
+        return _enumerate_epos_ports(
+            self.epos,
+            device_name=self.device_name,
+            protocol_stack_name=self.protocol_stack_name,
+            interface_name=self.interface_name,
+            error_code=self.error_code,
+        )
 
     @classmethod
     def detect_port(cls) -> list[str]:
-        """Detect the port for the motor.
+        """Detect the EPOS port name of each connected controller.
+
+        The controller is addressed over D2XX and has no ``/dev/tty*`` node,
+        so it is enumerated through the EPOS library, which reports its own
+        port names and lists only EPOS devices. The library is a rig-level
+        install, so its path and the device/protocol names come from the
+        config defaults rather than a caller. Has no side effects -- it
+        never opens a device.
 
         Returns:
-            List[str]: List of detected ports. (e.g., ['/dev/ttyUSB0',
-            '/dev/ttyUSB1'])
+            One EPOS port name per controller, e.g. ``["USB0"]``. Empty if
+            none are connected or the EPOS library is not installed.
         """
-        ports = serial.tools.list_ports.comports()
-
-        candidate_ports = []
-
-        manufacturer = cls.manufacturer_name
-
-        for port in ports:
-            if port.manufacturer != manufacturer:
-                continue
-            # The GSV-3USB torque amplifier is also an FTDI device; exclude it
-            # so Maxon detection never grabs the torque sensor's ports.
-            if port.pid == _GSV_FTDI_PID and "GSV" in (port.description or ""):
-                continue
-            candidate_ports.append(port.device)  # e.g., '/dev/ttyUSB0'
-        return candidate_ports
+        library_path = ActuatorConfigMaxon.epos_library_path
+        if not os.path.exists(library_path):
+            return []
+        return _enumerate_epos_ports(
+            CDLL(library_path),
+            device_name=ActuatorConfigMaxon.device_name,
+            protocol_stack_name=ActuatorConfigMaxon.protocol_stack_name,
+            interface_name=_EPOS_INTERFACE_NAME,
+            error_code=c_uint(),
+        )
 
     def stop(self) -> None:
         """Stop the motor."""

@@ -173,7 +173,7 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             acfg = load_node_config(a["config"])
             channel = int(acfg.get("channel", 0))
             if a.get("detect_channel"):
-                channels = cls.detect_port()
+                channels = cls.detect_channel()
                 if channels:
                     channel = int(channels[0])
             bitrate = CanBitrate(

@@ -18,7 +18,7 @@ from flowgames.logging import (
     set_loggers,
 )
 from flowgames.settings import RUN_ON_HARDWARE
-from flowgames.utils import align_to_period_grid
+from flowgames.utils import align_to_period_grid, pick_detected_device
 
 # Longest single sleep in the loop, bounding how often shutdown is re-checked.
 _MAX_SLEEP_S = 1e-3  # 1 ms
@@ -61,19 +61,14 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
     cls = classes.get(actuator_model)
     if cls is None:
         return
-    detected = cls.detect_port()
-    if not detected:
-        raise RuntimeError(
-            f"detection is set but no {config['actuator_model']} "
-            "controller was detected."
-        )
+    device = f"{actuator_model} controller"
     if wants_port:
-        # Serial actuators (Maxon, Apisqueen): a /dev/ttyUSB* device path.
-        config["port"] = detected[0]
+        config["port"] = pick_detected_device(cls.detect_port(), device=device)
     if wants_channel:
-        # CAN actuators (MyActuator): detect_port() returns channel index
-        # strings, physical-first; pin the first physical channel.
-        config["channel"] = int(detected[0])
+        # detect_channel() lists channel indices physical-first.
+        config["channel"] = int(
+            pick_detected_device(cls.detect_channel(), device=device)
+        )
 
 
 def launch_actuator(

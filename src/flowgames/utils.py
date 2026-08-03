@@ -7,7 +7,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
@@ -26,6 +26,41 @@ from tqdm import tqdm
 
 EPS = 1e-20
 POLLING_TIME_S = 10e-6  # 10 microseconds for busy-wait loops
+
+
+def pick_detected_device(
+    detected: Sequence[str], *, device: str, index: int = 0
+) -> str:
+    """Select one device from a ``detect_port``/``detect_channel`` result.
+
+    Every caller that asks a driver to find its device resolves the answer
+    through here, so a device that is absent fails the same way everywhere
+    instead of silently falling back to a configured default.
+
+    Args:
+        detected: Identifiers the driver reported, in driver order.
+        device: Name of the device, used in the error message.
+        index: Which of the detected devices to take.
+
+    Returns:
+        The selected identifier.
+
+    Raises:
+        RuntimeError: If nothing was detected, or fewer than ``index + 1``
+            devices were.
+    """
+    if not detected:
+        raise RuntimeError(
+            f"detection is set but no {device} was detected. Check that it "
+            "is connected and powered, that it enumerates (ls /dev/ttyUSB* "
+            "/dev/ttyACM*), and that you are in the 'dialout' group."
+        )
+    if index >= len(detected):
+        raise RuntimeError(
+            f"{device} #{index} was requested but only {len(detected)} "
+            f"were detected ({list(detected)})."
+        )
+    return detected[index]
 
 
 def align_to_period_grid(start_time: float, now: float, period: float) -> float:

@@ -72,17 +72,14 @@ def test_v0_hardware_serial_devices_keep_a_fallback_port(
 def test_v0_maxon_addresses_the_epos_by_its_own_port_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The EPOS2 is addressed by D2XX port name, not through the tty layer.
+    """The Maxon port is an EPOS port name, not a device path.
 
-    ``ActuatorMaxon.detect_port`` enumerates serial ports, and the EPOS2 has
-    no ``/dev/ttyUSB*`` node, so requesting detection resolves nothing and
-    ``_resolve_actuator_port`` raises on hardware.
+    The EPOS2 is addressed over D2XX and has no ``/dev/tty*`` node, so a
+    device path here resolves to an invalid EPOS port whenever the library's
+    enumeration index and the kernel's differ.
     """
     config = _v0_hardware_device_configs(monkeypatch)["maxon"]
 
-    assert not config.get(
-        "detect_port"
-    ), "the Maxon must not request serial-port detection."
     assert not str(config["port"]).startswith(
         "/dev/"
     ), f"the Maxon port must be an EPOS port name; got {config['port']!r}."

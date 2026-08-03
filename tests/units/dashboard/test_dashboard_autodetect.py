@@ -26,7 +26,7 @@ class _FakeActuator:
         self._channels = channels if channels is not None else ["0"]
         self.scan_calls: list[tuple[int, object]] = []
 
-    def detect_port(self) -> list[str]:
+    def detect_channel(self) -> list[str]:
         return self._channels
 
     def scan_bus(self, channel: int, bitrate: object = None) -> list[int]:

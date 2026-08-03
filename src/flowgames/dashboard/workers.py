@@ -25,6 +25,8 @@ from typing import Any
 
 import goggles as gg
 
+from flowgames.utils import pick_detected_device
+
 from .state import DashboardState
 
 # The app attaches the shared console handler (attach_console) at
@@ -189,12 +191,11 @@ class TorqueWorker(Worker):
         elif self._cfg.get("detect_port") and RUN_ON_HARDWARE:
             # detect_port returns one port per physical amplifier; pick the
             # one for this sensor's slot so multiple sensors don't collide.
-            ports = TorqueSensorGSV.detect_port()
-            if self._index >= len(ports):
-                raise RuntimeError(
-                    f"sensor #{self._index} not found ({len(ports)} detected)"
-                )
-            config["port"] = ports[self._index]
+            config["port"] = pick_detected_device(
+                TorqueSensorGSV.detect_port(),
+                device="GSV torque amplifier",
+                index=self._index,
+            )
         elif RUN_ON_HARDWARE and "port" not in config:
             # Nothing resolves this amplifier: no per-sensor port/serial/
             # detect_port in dashboard.yaml and no fallback port in the
@@ -382,14 +383,16 @@ class ActuatorWorker(Worker):
         """Auto-detect the serial port or CAN channel into ``config``."""
         if self._sim:
             return  # sim: the factory builds the sim actuator, no device
+        cls = self._actuator_cls()
+        device = f"{self.node_name} controller"
         if self._cfg.get("detect_channel"):
-            channels = self._actuator_cls().detect_port()
-            if channels:
-                config["channel"] = int(channels[0])
+            config["channel"] = int(
+                pick_detected_device(cls.detect_channel(), device=device)
+            )
         elif self._cfg.get("detect_port"):
-            ports = self._actuator_cls().detect_port()
-            if ports:
-                config["port"] = ports[0]
+            config["port"] = pick_detected_device(
+                cls.detect_port(), device=device
+            )
 
     def _actuator_cls(self):
         """Return the concrete actuator class for this worker's name."""
