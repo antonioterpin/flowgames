@@ -440,7 +440,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics
 
 # b. Live flow + seeding dashboard (GPU; overwrites a composite each loop)
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
-    --flow --save-files --detect-port
+    --flow --detect-port
 
 # c. Always turn the laser back off when done
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \

@@ -176,10 +176,9 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
             bitrate = CanBitrate(
                 str(acfg.get("bitrate", CanBitrate.RATE_1M.value))
             )
-            print(
-                f"[dashboard] {a['name']}: scanning CAN bus on channel "
-                f"{channel} ({bitrate.value})...",
-                flush=True,
+            log.info(
+                f"{a['name']}: scanning CAN bus on channel "
+                f"{channel} ({bitrate.value})..."
             )
             found = set(scan(channel=channel, bitrate=bitrate))
             found |= set(scan(channel=channel, bitrate=bitrate))
@@ -217,14 +216,11 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
         except Exception as exc:
             a["motors"] = []
             a["detect_note"] = f"motor scan failed ({exc})"
+            # The ConsoleHandler attached in main() already surfaces this
+            # warning on the terminal; no duplicate print needed.
             log.warning(
                 f"{a['name']}: motor auto-detection failed; hiding the "
                 f"actuator. ({exc})"
-            )
-            print(
-                f"[dashboard] {a['name']}: auto-detect failed ({exc}); "
-                "hiding the actuator.",
-                flush=True,
             )
 
 

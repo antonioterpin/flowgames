@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 
+import goggles as gg
+
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
     to_canlib_bitrate,
 )
+from tests.hw_diagnostics._harness import attach_console_logger
 
 from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop
 from .helpers import parse_bitrate, parse_motor_speed
@@ -153,7 +156,14 @@ def main() -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args()
-    return args.func(args)
+    # Attach the console handler here (not at import time) so the commands'
+    # goggles records reach the terminal without `--help` starting a
+    # goggles host.
+    attach_console_logger()
+    try:
+        return args.func(args)
+    finally:
+        gg.finish()
 
 
 __all__ = ["build_parser", "main"]

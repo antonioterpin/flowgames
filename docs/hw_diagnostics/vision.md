@@ -63,7 +63,7 @@ Lightweight (cv2 only, no jax/matplotlib) — good for checking focus.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
-    --flow --save-files --detect-port
+    --flow --detect-port
 ```
 
 Runs the `ImagePublisher` (flow + seeding on the GPU) and overwrites a labeled
@@ -83,7 +83,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics
 | `--detect-port` | resolve the laser by USB identity; never fires it |
 | `--store-viz N` | grab mode: store N image pairs to `results/` |
 | `--flow` | live flow + seeding dashboard |
-| `--save-files` | flow mode: overwrite the composite dashboard (headless) |
+| `--config PATH` | vision config YAML (defaults to the copy next to the script) |
 | `--stop` | stop the laser and exit |
 
 A `None` image is a **fault**, not normal buffering: the camera could not

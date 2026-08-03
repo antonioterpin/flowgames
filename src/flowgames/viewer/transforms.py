@@ -27,7 +27,10 @@ VORTICITY_CLIP = 0.7
 
 
 def visualize_flow(
-    flow_field: np.ndarray, step: int = 8, cmap: str = "RdBu"
+    flow_field: np.ndarray,
+    step: int = 8,
+    cmap: str = "RdBu",
+    vorticity_clip: float | None = VORTICITY_CLIP,
 ) -> np.ndarray:
     """Render a flow field as a vorticity heatmap with a quiver overlay.
 
@@ -35,6 +38,10 @@ def visualize_flow(
         flow_field: Flow field of shape (H, W, 2) with u and v components.
         step: Stride for the quiver overlay (larger = sparser arrows).
         cmap: Colormap for the vorticity background.
+        vorticity_clip: Symmetric clip for the vorticity colour scale. None
+            auto-scales to the field's own peak vorticity -- what the
+            diagnostics use for arbitrary flows, where a fixed clip would
+            saturate.
 
     Returns:
         RGB image (H, W, 3), dtype uint8.
@@ -46,11 +53,11 @@ def visualize_flow(
     u = flow[..., 0]
     v = flow[..., 1]
     height, width = u.shape
-    vorticity = np.clip(
-        np.gradient(v, axis=1) - np.gradient(u, axis=0),
-        -VORTICITY_CLIP,
-        VORTICITY_CLIP,
-    )
+    vorticity = np.gradient(v, axis=1) - np.gradient(u, axis=0)
+    if vorticity_clip is None:
+        vorticity_clip = float(np.max(np.abs(vorticity))) + EPS
+    else:
+        vorticity = np.clip(vorticity, -vorticity_clip, vorticity_clip)
     y, x = np.mgrid[0:height, 0:width]
 
     fig, ax = plt.subplots(figsize=(6, 6))
@@ -58,8 +65,8 @@ def visualize_flow(
         vorticity,
         origin="lower",
         cmap=cmap,
-        vmin=-VORTICITY_CLIP,
-        vmax=VORTICITY_CLIP,
+        vmin=-vorticity_clip,
+        vmax=vorticity_clip,
         interpolation="bilinear",
     )
     ax.quiver(
@@ -83,11 +90,17 @@ def visualize_flow(
     return frame
 
 
-def flow_magnitude_heatmap(flow_field: np.ndarray) -> np.ndarray:
+def flow_magnitude_heatmap(
+    flow_field: np.ndarray, maxrad: float | None = None
+) -> np.ndarray:
     """Render flow magnitude as a jet heatmap (blue low -> red high).
 
     Args:
         flow_field: Flow field of shape (H, W, 2).
+        maxrad: Fixed magnitude mapped to the top of the colour scale
+            (larger magnitudes saturate). Lets successive frames share one
+            scale -- what the hardware diagnostics use for a live view.
+            None normalizes to the field's own magnitude range.
 
     Returns:
         RGB image (H, W, 3), dtype uint8.
@@ -96,7 +109,10 @@ def flow_magnitude_heatmap(flow_field: np.ndarray) -> np.ndarray:
     if flow.ndim != 3 or flow.shape[-1] != 2:
         raise ValueError(f"Expected flow shape (H, W, 2), got {flow.shape}")
     mag = np.linalg.norm(flow, axis=-1)
-    norm = (mag - mag.min()) / ((mag.max() - mag.min()) + EPS)
+    if maxrad is None:
+        norm = (mag - mag.min()) / ((mag.max() - mag.min()) + EPS)
+    else:
+        norm = np.clip(mag / (maxrad + EPS), 0.0, 1.0)
     rgb = plt.get_cmap("jet")(norm)[..., :3]
     return (rgb * 255).astype(np.uint8)
 

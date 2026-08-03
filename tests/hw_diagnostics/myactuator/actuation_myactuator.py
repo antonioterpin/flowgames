@@ -7,10 +7,7 @@ motors spin and respond correctly.
 """
 
 import argparse
-import datetime
-import os
 import time
-from dataclasses import dataclass
 from typing import cast
 
 import goggles as gg
@@ -18,61 +15,25 @@ import numpy as np
 
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorMyActuator
-from flowgames.settings import WANDB_PROJECT
+from tests.hw_diagnostics._harness import (
+    MotorSpec,
+    PacedLoop,
+    attach_console_logger,
+    attach_wandb,
+    default_config_path,
+    parse_motor_spec,
+    resolve_device_or_exit,
+)
+
+DEFAULT_CONFIG = default_config_path(
+    __file__, "..", "configs", "myactuator.yaml"
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_myactuator",
-    scope="flowgames.hw_diagnostics.actuation_myactuator",
+    scope="flowgames.hw_diagnostics",
     with_metrics=True,
 )
-
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
-
-
-@dataclass
-class MotorSpec:
-    """Per-motor actuation specification."""
-
-    motor_id: int
-    bias_rpm: float
-    ampl_rpm: float = 0.0
-    freq_hz: float = 0.0
-
-
-def parse_motor_spec(item: str) -> MotorSpec:
-    """Parse 'ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]' into a MotorSpec.
-
-    Examples:
-        '1=60'          motor 1, constant 60 RPM
-        '2=-60'         motor 2, constant -60 RPM
-        '3=0:100:1.0'   motor 3, 0 RPM bias + 100*sin(2*pi*1*t) RPM
-        '4=50:30:2.0'   motor 4, 50 RPM bias + 30*sin(2*pi*2*t) RPM
-    """
-    if "=" not in item:
-        raise argparse.ArgumentTypeError(
-            "Expected MOTOR_ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]], "
-            "e.g. 1=60 or 2=0:100:1.0"
-        )
-    motor_s, rest = item.split("=", 1)
-    parts = rest.split(":")
-    try:
-        motor_id = int(motor_s)
-        bias_rpm = float(parts[0])
-        ampl_rpm = float(parts[1]) if len(parts) > 1 else 0.0
-        freq_hz = float(parts[2]) if len(parts) > 2 else 0.0
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(
-            f"Invalid motor spec '{item}': {e}"
-        ) from e
-    return MotorSpec(
-        motor_id=motor_id, bias_rpm=bias_rpm, ampl_rpm=ampl_rpm, freq_hz=freq_hz
-    )
 
 
 def _format_feedback(
@@ -180,28 +141,26 @@ def run_actuation(
         )
         logger.info(f"Starting | {summary}")
 
-        # perf_counter(): the highest-resolution monotonic clock, meant for
-        # measuring short intervals. time()/monotonic() are ~15 ms coarse on
-        # Windows, so two 30 Hz iterations could read the same value -- a zero
-        # dt that crashed the real_freq division below. (now also feeds the
-        # feedback-age math; last_valid stores the same clock, so it stays
-        # self-consistent.)
-        t0 = time.perf_counter()
+        # PacedLoop uses perf_counter(): the highest-resolution monotonic
+        # clock, meant for measuring short intervals. time()/monotonic() are
+        # ~15 ms coarse on Windows, so two 30 Hz iterations could read the
+        # same value -- a zero dt that crashed the real_freq division below.
+        # (now also feeds the feedback-age math; last_valid stores the same
+        # clock, so it stays self-consistent.)
+        pace = PacedLoop(rate_hz)
+        t0 = pace.t0
         end_time = t0 + seconds
-        next_command = t0
         last_loop_time: float | None = None
         # Per-motor last *valid* feedback so we can show last-known + age
         # instead of a bare NaN when a reply is momentarily stale.
         last_valid: dict[int, tuple[float, float]] = {}
 
         while not g.stop:
-            now = time.perf_counter()
-            if not run_indefinitely and now >= end_time:
+            if not run_indefinitely and time.perf_counter() >= end_time:
                 break
-            if now < next_command:
-                time.sleep(1e-5)
+            if not pace.ready():
                 continue
-            next_command += period
+            now = time.perf_counter()
 
             t = now - t0
             real_freq = (
@@ -250,6 +209,10 @@ def run_actuation(
                 )
             logger.scalar(name="loop_freq_hz", value=real_freq, step=step)
 
+            # A deliberate print: this 30 Hz console ticker would flood the
+            # structured goggles sinks (see docs/standards/
+            # code-organization.md, "Logging vs. print"); the measurements
+            # go to goggles as the scalars above.
             print(
                 f"t={t:6.2f}s  {real_freq:5.1f} Hz  |  "
                 + "  |  ".join(motor_parts)
@@ -258,19 +221,8 @@ def run_actuation(
         _decelerate_to_stop(actuator, specs, period)
 
 
-if __name__ == "__main__":
-    # Resolve the config relative to this file so the script works from
-    # any working directory (ops people don't always run from repo root).
-    _config_path = os.path.normpath(
-        os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "configs",
-            "myactuator.yaml",
-        )
-    )
-    config = gg.load_configuration(_config_path)
-
+def main() -> None:
+    """Parse arguments, build the actuator, and run the diagnostic."""
     parser = argparse.ArgumentParser(
         description="Hardware diagnostic for MyActuator CAN bus motors"
     )
@@ -299,46 +251,48 @@ if __name__ == "__main__":
         help="Command loop rate in Hz (default: 30.0)",
     )
     parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="Path to the MyActuator config YAML (default: the copy next "
+        "to this script's directory, so any working directory works).",
+    )
+    parser.add_argument(
         "--detect-channel",
         action="store_true",
         help="Auto-detect Kvaser CAN channel (overrides config)",
+    )
+    parser.add_argument(
+        "--no-wandb",
+        action="store_true",
+        help="Do not attach the W&B handler (console output only).",
     )
 
     args = parser.parse_args()
     specs: list[MotorSpec] = args.motor
 
+    attach_console_logger()
+    config = gg.load_configuration(args.config)
+
     if args.detect_channel:
-        channels = ActuatorMyActuator.detect_port()
-        if not channels:
-            logger.error("No Kvaser CAN device detected.")
-            gg.finish()
-            raise SystemExit(1)
-        config["channel"] = int(channels[0])
-        logger.info(f"Detected Kvaser channel: {channels[0]}")
+        config["channel"] = int(
+            resolve_device_or_exit(ActuatorMyActuator, "Kvaser CAN channel")
+        )
 
     # Override motor_ids so the actuator addresses exactly the motors under
     # test.
     config["motor_ids"] = [s.motor_id for s in specs]
 
-    # Setup WandB logging
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    gg.attach(
-        gg.WandBHandler(
-            project=WANDB_PROJECT,
-            config={
-                "experiment": "actuation_myactuator",
-                "motors": str(
-                    {
-                        s.motor_id: f"{s.bias_rpm}:{s.ampl_rpm}:{s.freq_hz}"
-                        for s in specs
-                    }
-                ),
-                "seconds": str(args.seconds),
-                "rate_hz": str(args.rate_hz),
-                "run": timestamp,
+    attach_wandb(
+        "actuation_myactuator",
+        {
+            "motors": {
+                s.motor_id: f"{s.bias_rpm}:{s.ampl_rpm}:{s.freq_hz}"
+                for s in specs
             },
-        ),
-        scopes=["flowgames"],
+            "seconds": args.seconds,
+            "rate_hz": args.rate_hz,
+        },
+        enabled=not args.no_wandb,
     )
 
     actuator = None
@@ -354,14 +308,24 @@ if __name__ == "__main__":
         if actuator is not None:
             try:
                 actuator.stop()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(
+                    f"Failed to stop the motors ({e!r}) -- they may still "
+                    "be spinning."
+                )
             # Explicitly release the CAN channel; stop() only zeroes
             # speed and does not busOff/close the Kvaser handle, so
             # rapid re-runs would otherwise fail to reopen it.
             try:
                 # concrete actuator defines close()
                 actuator.close()  # pyright: ignore[reportAttributeAccessIssue]
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(
+                    f"Failed to release the CAN channel ({e!r}) -- the next "
+                    "run may fail to reopen it."
+                )
         gg.finish()
+
+
+if __name__ == "__main__":
+    main()

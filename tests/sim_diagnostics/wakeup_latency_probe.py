@@ -19,9 +19,18 @@ import argparse
 import datetime
 import time
 
+import goggles as gg
+
+from tests.hw_diagnostics._harness import attach_console_logger
+
+logger = gg.get_logger(
+    "flowgames.sim_diagnostics.wakeup_latency_probe",
+    scope="flowgames.sim_diagnostics",
+)
+
 
 def main() -> None:
-    """Run the paced-sleep loop and print the overshoot report."""
+    """Run the paced-sleep loop and log the overshoot report."""
     ap = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument(
@@ -34,9 +43,11 @@ def main() -> None:
         "--warn-ms",
         type=float,
         default=50.0,
-        help="print every overshoot above this",
+        help="log every overshoot above this",
     )
     args = ap.parse_args()
+
+    attach_console_logger()
 
     period = args.period_ms / 1000.0
     warn = args.warn_ms / 1000.0
@@ -48,11 +59,12 @@ def main() -> None:
         over = time.perf_counter() - t0 - period
         overshoots.append(over)
         if over > warn:
+            # The wall-clock timestamp lets a stall here be correlated with
+            # coincident stalls logged by other processes.
             now = datetime.datetime.now().strftime("%H:%M:%S")
-            print(
+            logger.warning(
                 f"[{now}] overshoot {over * 1000:7.1f}ms "
-                f"(t={t0 - t_start:7.2f}s)",
-                flush=True,
+                f"(t={t0 - t_start:7.2f}s)"
             )
 
     s = sorted(overshoots)
@@ -61,17 +73,18 @@ def main() -> None:
     def pq(q: float) -> float:
         return s[min(n - 1, int(q * n))] * 1000
 
-    print(
-        f"\n{n} sleeps of {args.period_ms:.0f}ms over {args.seconds:.0f}s: "
+    logger.info(
+        f"{n} sleeps of {args.period_ms:.0f}ms over {args.seconds:.0f}s: "
         f"overshoot p50={pq(.5):.2f}ms p99={pq(.99):.2f}ms "
         f"p99.9={pq(.999):.2f}ms max={s[-1] * 1000:.1f}ms; "
         f">{args.warn_ms:.0f}ms events: "
         f"{sum(1 for x in s if x > warn)}"
     )
-    print(
+    logger.info(
         "healthy bare-metal: p99.9 < 1ms and zero events; "
         "100ms+ events mean machine-level wakeup latency."
     )
+    gg.finish()
 
 
 if __name__ == "__main__":
