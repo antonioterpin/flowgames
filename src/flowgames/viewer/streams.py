@@ -13,19 +13,28 @@ stream families are buffered:
 from __future__ import annotations
 
 import threading
-import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+
+# Bound to module attributes (not looked up through the shared stdlib module)
+# so tests can monkeypatch the buffer's clock without touching other modules.
+from time import monotonic, perf_counter
 from typing import Any, ClassVar
 
 import cv2
 import goggles as gg
 import numpy as np
 
-# Cap on samples kept per numeric series (window_seconds * publish_hz, with
-# headroom). Old samples fall off; the frontend clips to its own window.
+# Hard cap on samples kept per numeric series, behind the time-based
+# ``retention_s`` eviction: a bound on memory even if retention is disabled
+# or a topic bursts far above its nominal publish rate.
 _SERIES_MAXLEN = 4000
+
+# Cap on samples served per get_series call: the frontend draws a panel a few
+# hundred pixels wide, so more points only inflate the JSON payload. Bounds
+# the /api/state cost regardless of a topic's publish rate (e.g. 100 Hz).
+_SERIES_MAX_POINTS = 1000
 
 
 @dataclass(frozen=True)
@@ -108,14 +117,25 @@ class TopicStreamBuffer:
     viewer just pulls less often and skips frames.
     """
 
-    def __init__(self, *, stream_config: StreamConfig) -> None:
+    def __init__(
+        self,
+        *,
+        stream_config: StreamConfig,
+        retention_s: float | None = None,
+    ) -> None:
         """Initialize the buffer from a StreamConfig.
 
         Args:
             stream_config: StreamConfig defining the streams and series.
+            retention_s: Drop samples older than this once newer ones arrive
+                (None keeps everything up to the per-series cap). The readers
+                only ever need the frontend's plot window plus the rate
+                window, so serving more just inflates every ``/api/state``
+                copy and its JSON payload.
         """
         self.stopping = False
         self.stream_config = stream_config
+        self._retention_s = retention_s
 
         # Keep all specs for each topic so multiple visualizations can be
         # derived from the same incoming message (e.g. flow vorticity +
@@ -128,6 +148,8 @@ class TopicStreamBuffer:
             self._series_by_topic.setdefault(s.topic, []).append(s)
 
         self._lock = threading.Lock()
+        # Wakes MJPEG clients blocked in next_jpeg when a new frame arrives.
+        self._cond = threading.Condition(self._lock)
         # Raw frames as received. The (potentially expensive) transform/resize
         # is applied lazily in get_latest -- on the serving thread, cached per
         # frame -- so ingest stays cheap and the measured frame rate reflects
@@ -135,6 +157,9 @@ class TopicStreamBuffer:
         self._raw: dict[str, np.ndarray] = {}
         self._frame_seq: dict[str, int] = {}
         self._tx_cache: dict[str, tuple[int, np.ndarray]] = {}
+        # Encoded JPEG per stream, keyed by frame seq: encoding happens once
+        # per frame no matter how many MJPEG clients are connected.
+        self._jpg_cache: dict[str, tuple[int, bytes]] = {}
         self._spec_by_name: dict[str, StreamSpec] = {
             s.name: s for s in stream_config.streams
         }
@@ -163,18 +188,31 @@ class TopicStreamBuffer:
             new_topics: Topics with a fresh value this poll (derived from
                 ``feedback.obs_freshness``); None ingests everything.
         """
-        now = time.perf_counter()
+        now = perf_counter()
+        cutoff = None if self._retention_s is None else now - self._retention_s
         with self._lock:
+            stored_frame = False
             for topic, value in obs.items():
                 if new_topics is not None and topic not in new_topics:
                     continue
                 for spec in self._specs_by_topic.get(topic, []):
                     self._store_frame(spec, value)
-                    self._frame_ts[spec.name].append(now)
+                    stored_frame = True
+                    ts = self._frame_ts[spec.name]
+                    ts.append(now)
+                    if cutoff is not None:
+                        while ts and ts[0] < cutoff:
+                            ts.popleft()
                 for s in self._series_by_topic.get(topic, []):
                     extracted = _extract_scalar(s, value)
                     if extracted is not None:
-                        self._series[s.name].append((now, extracted))
+                        samples = self._series[s.name]
+                        samples.append((now, extracted))
+                        if cutoff is not None:
+                            while samples and samples[0][0] < cutoff:
+                                samples.popleft()
+            if stored_frame:
+                self._cond.notify_all()
 
     def _store_frame(self, spec: StreamSpec, msg: Any) -> None:
         """Store the raw frame (transform is deferred to get_latest)."""
@@ -220,17 +258,93 @@ class TopicStreamBuffer:
             self._tx_cache[name] = (seq, frame)
         return frame
 
-    def get_series(self, name: str) -> list[list[float]]:
+    def next_jpeg(
+        self, name: str, last_seq: int, timeout_s: float
+    ) -> tuple[int, bytes] | None:
+        """Block until the stream has a frame newer than ``last_seq``.
+
+        The MJPEG loop serves through this instead of polling get_latest on
+        a timer: clients sleep between frames and every frame is encoded
+        once (cached per seq, shared across clients), so serving costs the
+        source frame rate -- not clients x timer -- in transform/encode work.
+
+        Args:
+            name: Name of the stream.
+            last_seq: Frame seq the client has already served (0 = none).
+            timeout_s: Give up after this long without a newer frame.
+
+        Returns:
+            ``(seq, jpeg_bytes)`` for the newest frame, or None on timeout
+            or on stop().
+        """
+        deadline = monotonic() + timeout_s
+        while True:
+            with self._cond:
+                while (
+                    not self.stopping
+                    and self._frame_seq.get(name, 0) == last_seq
+                ):
+                    remaining = deadline - monotonic()
+                    if remaining <= 0 or not self._cond.wait(remaining):
+                        return None
+                if self.stopping:
+                    return None
+                seq = self._frame_seq.get(name, 0)
+                cached = self._jpg_cache.get(name)
+            if cached is not None and cached[0] == seq:
+                return cached
+            # Transform + encode outside the lock; a concurrent client may
+            # duplicate this work for the same frame, which is benign.
+            frame = self.get_latest(name)
+            if frame is not None:
+                ok, jpg = cv2.imencode(".jpg", frame)
+                if ok:
+                    entry = (seq, jpg.tobytes())
+                    with self._lock:
+                        self._jpg_cache[name] = entry
+                    return entry
+            # This frame can't be served (unknown stream or a failed
+            # encode): skip it and block for a newer one instead of handing
+            # the caller a None it would immediately retry in a hot loop.
+            last_seq = seq
+
+    def has_frame(self, name: str) -> bool:
+        """Whether the stream has received at least one frame."""
+        with self._lock:
+            return name in self._raw
+
+    def stop(self) -> None:
+        """Stop serving and wake blocked clients so their threads exit."""
+        with self._cond:
+            self.stopping = True
+            self._cond.notify_all()
+
+    def get_series(
+        self, name: str, max_points: int = _SERIES_MAX_POINTS
+    ) -> list[list[float]]:
         """Return the sliding window of ``[t, v]`` samples for a series.
+
+        At most ``max_points`` samples are returned: a high-rate series is
+        thinned by striding (newest sample always kept, for the readouts),
+        which bounds the serialization cost per poll no matter how fast the
+        topic publishes.
 
         Args:
             name: Series key (``"<panel>/<label>"``).
+            max_points: Cap on the number of samples returned.
 
         Returns:
-            List of ``[perf_counter, value]`` pairs (possibly empty).
+            List of ``[perf_counter, value]`` pairs (possibly empty),
+            oldest first.
         """
+        # Snapshot under the lock (a C-speed copy); thin and build the
+        # JSON-able pairs outside it so ingest never waits on the conversion.
         with self._lock:
-            return [[t, v] for t, v in self._series.get(name, ())]
+            samples = list(self._series.get(name, ()))
+        if len(samples) > max_points:
+            stride = -(-len(samples) // max_points)
+            samples = samples[::-1][::stride][::-1]
+        return [[t, v] for t, v in samples]
 
     def get_hz(self, name: str, window_s: float = 5.0) -> float:
         """Measured arrival rate (Hz) over the last ``window_s`` seconds.
@@ -246,12 +360,18 @@ class TopicStreamBuffer:
         Returns:
             Measured rate in Hz, or ``0.0`` with fewer than two samples.
         """
+        # Snapshot under the lock (a C-speed copy); unpack outside it so
+        # ingest never waits on the conversion.
+        pairs: list[tuple[float, float]] | None = None
         with self._lock:
-            now = time.perf_counter()
-            if name in self._series:
-                times = [t for t, _ in self._series[name]]
+            now = perf_counter()
+            series = self._series.get(name)
+            if series is not None:
+                pairs = list(series)
+                frame_times: list[float] = []
             else:
-                times = list(self._frame_ts.get(name, ()))
+                frame_times = list(self._frame_ts.get(name, ()))
+        times = [t for t, _ in pairs] if pairs is not None else frame_times
         # Anchor the window at *now*, not the last sample, so the badge decays
         # to 0 (and auto-hides) once a stream goes quiet -- a dead node should
         # read 0 Hz, not freeze at its last measured rate.

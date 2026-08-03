@@ -13,10 +13,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from flowgames.viewer import transforms as transforms_mod
 from flowgames.viewer.transforms import (
     TRANSFORMS,
     flow_magnitude_heatmap,
     visualize_flow,
+    visualize_flow_live,
 )
 
 
@@ -36,32 +38,27 @@ def test_visualize_flow_returns_rgb_array() -> None:
 
     assert isinstance(frame, np.ndarray), "expected a rendered array"
     assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
-    assert frame.ndim == 3, f"expected a 3-D image, got shape {frame.shape}"
     assert (
-        frame.shape[-1] == 3
-    ), f"expected three colour channels, got shape {frame.shape}"
+        frame.ndim == 3 and frame.shape[-1] == 3
+    ), f"expected an RGB image (H, W, 3), got shape {frame.shape}"
 
 
 def test_visualize_flow_autoscale_matches_fixed_clip_shape() -> None:
     """``vorticity_clip=None`` auto-scales instead of clipping at 0.7."""
     frame = visualize_flow(_vortex_flow(), step=4, vorticity_clip=None)
 
-    assert isinstance(
-        frame, np.ndarray
-    ), "auto-scaled render must still be an array"
     assert (
-        frame.dtype == np.uint8
-    ), f"auto-scaled render must still be uint8, got {frame.dtype}"
+        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    ), "auto-scaled render must still be a uint8 array"
 
 
 def test_flow_magnitude_heatmap_default_normalizes_to_full_range() -> None:
     """Without ``maxrad`` the field's own range spans the colormap."""
     rgb = flow_magnitude_heatmap(_vortex_flow())
 
-    assert rgb.dtype == np.uint8, f"expected uint8, got {rgb.dtype}"
     assert (
-        rgb.shape[-1] == 3
-    ), f"expected three colour channels, got shape {rgb.shape}"
+        rgb.dtype == np.uint8 and rgb.shape[-1] == 3
+    ), f"expected an RGB uint8 image, got {rgb.dtype} {rgb.shape}"
 
 
 def test_flow_magnitude_heatmap_maxrad_gives_stable_scale() -> None:
@@ -101,9 +98,73 @@ def test_registry_entries_accept_single_argument(name: str) -> None:
     """The viewer registry keeps calling the transforms with one argument."""
     frame = TRANSFORMS[name](_vortex_flow())
 
-    assert isinstance(
-        frame, np.ndarray
-    ), f"registry transform {name} must return an array"
     assert (
-        frame.dtype == np.uint8
-    ), f"registry transform {name} must return uint8, got {frame.dtype}"
+        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    ), f"registry transform {name} must return a uint8 array"
+
+
+def test_visualize_flow_live_never_builds_a_figure(monkeypatch) -> None:
+    """The live renderer must not run the matplotlib figure pipeline.
+
+    A figure render costs ~35 ms of GIL-held work per frame; on the live
+    MJPEG path that starves the viewer's pull loop and drops the measured
+    topic rates whenever the page is open (issue #107).
+    """
+
+    def figure_bomb(*_args, **_kwargs):
+        raise AssertionError("the live flow renderer must not build figures")
+
+    monkeypatch.setattr(transforms_mod.plt, "subplots", figure_bomb)
+    monkeypatch.setattr(transforms_mod.plt, "figure", figure_bomb)
+
+    frame = visualize_flow_live(_vortex_flow())
+
+    assert (
+        isinstance(frame, np.ndarray)
+        and frame.dtype == np.uint8
+        and frame.ndim == 3
+        and frame.shape[-1] == 3
+    ), f"expected an RGB uint8 image, got {frame.dtype} {frame.shape}"
+
+
+def test_visualize_flow_live_autoscales_without_clip() -> None:
+    """``vorticity_clip=None`` auto-scales to the field's own peak."""
+    frame = visualize_flow_live(_vortex_flow(), vorticity_clip=None)
+
+    assert (
+        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    ), "auto-scaled live render must still be a uint8 array"
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, 1e12])
+def test_visualize_flow_live_survives_non_finite_values(bad: float) -> None:
+    """Non-finite or extreme flow values must render, not raise.
+
+    matplotlib masked these on the old path; the live renderer must not
+    kill the MJPEG stream because one estimator output contained a NaN.
+    """
+    flow = _vortex_flow()
+    flow[0, 0, 0] = bad
+    flow[4, 4, 1] = bad
+
+    frame = visualize_flow_live(flow, step=4)
+
+    assert (
+        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    ), f"a field containing {bad} must still render to a uint8 array"
+
+
+def test_visualize_flow_live_renders_a_zero_field() -> None:
+    """An all-zero field renders the neutral background with no arrows."""
+    frame = visualize_flow_live(np.zeros((16, 16, 2), dtype=np.float32))
+
+    assert (
+        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    ), "a zero field must render (background only)"
+
+
+def test_flow_viz_registry_serves_the_live_renderer() -> None:
+    """The viewer's ``flow_viz`` entry is the figure-free live renderer."""
+    assert (
+        TRANSFORMS["flow_viz"] is visualize_flow_live
+    ), "the live path must never route through the matplotlib renderer"
