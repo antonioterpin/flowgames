@@ -49,6 +49,23 @@ def my_water_sim(sim_params, actuators, sensors, state):
 - Handle `None` actuator values during initialization
 - `state` persists across calls, allowing accumulation of internal history
 
+### Built-in laws
+
+Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAWS`
+(selectable by name from a YAML/Hydra config):
+
+- **`resonant_drag`** — deterministic matched filter; the known optimum is a
+  sinusoid at `resonant_freq_hz` at maximum amplitude.
+- **`factored_drag`** — deterministic torque factoring into an amplitude gain
+  and a frequency sign; the published torque is maximal at (full amplitude,
+  `f_low`) and minimal at (full amplitude, `f_high`), with an optional
+  propeller actuator sliding the whole band.
+- **`wake_mode`** — stochastic minimal wake model (complex shedding-mode
+  amplitude, drag `|a|^2`, noisy `drag`/`flow` channels) from A. Terpin and
+  R. D'Andrea, *The value of feedback for learning*, preprint, July 24, 2026
+  (Example 2.1). The input is bounded by `u_max` on the normalized command
+  rather than penalized. Model documentation is tracked in issue #56.
+
 ---
 
 ## 2. Configure simulation in environment config

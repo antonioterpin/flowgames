@@ -1,4 +1,4 @@
-"""Reusable deterministic toy torque laws for the simulated water channel.
+"""Reusable benchmark laws for the simulated water channel.
 
 These are ``UpdateStateFn``s (see :mod:`flowgames.sim_water_channel.channel`):
 ``(sim_params, actuator_values, sensor_values, state_values)`` ->
@@ -7,6 +7,11 @@ These are ``UpdateStateFn``s (see :mod:`flowgames.sim_water_channel.channel`):
 open-loop optimization (does the solver find the optimum?) and RL (does the
 agent learn it?). All state lives in ``state_values`` (the channel deep-copies
 it under a lock), so the laws are pure and reproducible.
+
+The registry also carries the stochastic wake model of
+:mod:`flowgames.sim_water_channel.wake_mode` (``"wake_mode"``), whose optimum
+is *not* known in closed form step by step -- it is the benchmark for learning
+under a deceptive transient rather than for a static optimum.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from typing import Any
 import numpy as np
 
 from flowgames.sim_water_channel.channel import UpdateStateFn
+from flowgames.sim_water_channel.wake_mode import wake_mode_law
 
 
 def resonant_drag_law(
@@ -302,6 +308,7 @@ def factored_drag_law(
 LAWS: dict[str, UpdateStateFn] = {
     "resonant_drag": resonant_drag_law,
     "factored_drag": factored_drag_law,
+    "wake_mode": wake_mode_law,
 }
 
 
