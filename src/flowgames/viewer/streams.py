@@ -171,9 +171,23 @@ class TopicStreamBuffer:
         self._series: dict[str, deque[tuple[float, float]]] = {
             s.name: deque(maxlen=_SERIES_MAXLEN) for s in stream_config.series
         }
+        # Cumulative env-side arrival counts per stream/series, sampled at
+        # each poll. The freshness protocol delivers at most one sample per
+        # poll, so bursty arrivals coalesce and sample counting undercounts;
+        # count deltas measure the true topic rate at any publish rate.
+        self._counts: dict[str, deque[tuple[float, int]]] = {
+            name: deque(maxlen=_SERIES_MAXLEN)
+            for name in (
+                *(s.name for s in stream_config.streams),
+                *(s.name for s in stream_config.series),
+            )
+        }
 
     def ingest(
-        self, obs: dict[str, Any], new_topics: set[str] | None = None
+        self,
+        obs: dict[str, Any],
+        new_topics: set[str] | None = None,
+        counts: dict[str, int] | None = None,
     ) -> None:
         """Feed one get_obs observation (topic -> value) into the buffer.
 
@@ -187,11 +201,21 @@ class TopicStreamBuffer:
             obs: Observation dict mapping topic name to its latest value.
             new_topics: Topics with a fresh value this poll (derived from
                 ``feedback.obs_freshness``); None ingests everything.
+            counts: Cumulative env-side arrival count per topic (from
+                ``feedback.obs_counts``). Recorded every poll so
+                :meth:`get_hz` can measure the true topic rate even when
+                bursty arrivals coalesce into one fresh sample.
         """
         now = perf_counter()
         cutoff = None if self._retention_s is None else now - self._retention_s
         with self._lock:
             stored_frame = False
+            if counts is not None:
+                for topic, count in counts.items():
+                    for spec in self._specs_by_topic.get(topic, []):
+                        self._append_count(spec.name, now, count, cutoff)
+                    for s in self._series_by_topic.get(topic, []):
+                        self._append_count(s.name, now, count, cutoff)
             for topic, value in obs.items():
                 if new_topics is not None and topic not in new_topics:
                     continue
@@ -213,6 +237,16 @@ class TopicStreamBuffer:
                                 samples.popleft()
             if stored_frame:
                 self._cond.notify_all()
+
+    def _append_count(
+        self, name: str, now: float, count: int, cutoff: float | None
+    ) -> None:
+        """Record one cumulative-arrival-count sample (lock held)."""
+        samples = self._counts[name]
+        samples.append((now, count))
+        if cutoff is not None:
+            while samples and samples[0][0] < cutoff:
+                samples.popleft()
 
     def _store_frame(self, spec: StreamSpec, msg: Any) -> None:
         """Store the raw frame (transform is deferred to get_latest)."""
@@ -347,11 +381,14 @@ class TopicStreamBuffer:
         return [[t, v] for t, v in samples]
 
     def get_hz(self, name: str, window_s: float = 5.0) -> float:
-        """Measured arrival rate (Hz) over the last ``window_s`` seconds.
+        """Measured topic rate (Hz) over the last ``window_s`` seconds.
 
-        Works for both numeric series (``self._series``) and image streams
-        (``self._frame_ts``), computed from sample inter-arrival times so it
-        reflects the real rate at which the pull loop delivered the stream.
+        Preferred source: env-side arrival-count deltas (see
+        :meth:`ingest`'s ``counts``), which measure the true publish rate
+        even when bursty arrivals coalesce into one fresh sample per poll.
+        Without counts, falls back to sample inter-arrival times -- the
+        rate at which the pull loop delivered the stream. Works for both
+        numeric series and image streams.
 
         Args:
             name: Series key (``"<panel>/<label>"``) or image-stream name.
@@ -365,17 +402,23 @@ class TopicStreamBuffer:
         pairs: list[tuple[float, float]] | None = None
         with self._lock:
             now = perf_counter()
+            count_samples = list(self._counts.get(name, ()))
             series = self._series.get(name)
             if series is not None:
                 pairs = list(series)
                 frame_times: list[float] = []
             else:
                 frame_times = list(self._frame_ts.get(name, ()))
-        times = [t for t, _ in pairs] if pairs is not None else frame_times
         # Anchor the window at *now*, not the last sample, so the badge decays
         # to 0 (and auto-hides) once a stream goes quiet -- a dead node should
         # read 0 Hz, not freeze at its last measured rate.
-        recent = [t for t in times if t >= now - window_s]
+        horizon = now - window_s
+        recent_counts = [(t, c) for t, c in count_samples if t >= horizon]
+        if len(recent_counts) >= 2:
+            (t0, c0), (t1, c1) = recent_counts[0], recent_counts[-1]
+            return (c1 - c0) / (t1 - t0) if t1 > t0 else 0.0
+        times = [t for t, _ in pairs] if pairs is not None else frame_times
+        recent = [t for t in times if t >= horizon]
         if len(recent) < 2:
             return 0.0
         span = recent[-1] - recent[0]

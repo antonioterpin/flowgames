@@ -321,17 +321,23 @@ def launch_viewer_agent(
                 return 0
             if flag_to_bool(feedback.get("ready", False)):
                 obs_freshness = feedback.get("obs_freshness")
-                # Count only fresh topics toward the per-stream rate; re-polled
-                # (pending / stale) values must not inflate it.
+                # Ingest only fresh topics; re-polled (pending / stale)
+                # values must not masquerade as new samples.
                 fresh = ObsFreshness.FRESH.value
                 new_topics = (
                     {t for t, s in obs_freshness if s == fresh}
                     if obs_freshness is not None
                     else None
                 )
+                # Env-side arrival counts: the true per-topic rate, immune
+                # to burst coalescing in the freshness protocol.
+                obs_counts = feedback.get("obs_counts")
                 buffer.ingest(
                     feedback.get("observation") or {},
                     new_topics=new_topics,
+                    counts=(
+                        dict(obs_counts) if obs_counts is not None else None
+                    ),
                 )
             elif period <= 0.0:
                 time.sleep(POLLING_TIME_S)

@@ -151,6 +151,64 @@ def test_get_series_thins_to_max_points_keeping_newest(monkeypatch) -> None:
     assert thinned == sorted(thinned), "samples must stay oldest-first"
 
 
+def test_get_hz_prefers_env_arrival_counts(monkeypatch) -> None:
+    """Arrival-count deltas beat sample counting for the measured rate.
+
+    The env's freshness protocol delivers at most one sample per poll, so
+    two publishes landing in one poll gap coalesce and sample counting
+    undercounts (issue #107 at 100 Hz: a bursty 100 Hz topic read ~60 Hz).
+    The env-side cumulative counts recover the true rate.
+    """
+    clock = {"now": 0.0}
+    monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
+    buffer = TopicStreamBuffer(
+        stream_config=StreamConfig(streams=[], series=[_series("scalar")])
+    )
+    # 4 s of polls at 10 Hz: the topic publishes at 100 Hz (counts advance
+    # by 10 per poll) but every poll delivers only one fresh sample.
+    for i in range(40):
+        clock["now"] = i * 0.1
+        buffer.ingest({"t": 0.5}, new_topics={"t"}, counts={"t": 10 * i})
+
+    assert buffer.get_hz("p/s") == pytest.approx(
+        100.0
+    ), "the measured rate must come from count deltas, not poll counting"
+
+
+def test_get_hz_counts_decay_to_zero_for_a_quiet_topic(monkeypatch) -> None:
+    """A topic whose count stops advancing must read 0 Hz."""
+    clock = {"now": 0.0}
+    monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
+    buffer = TopicStreamBuffer(
+        stream_config=StreamConfig(streams=[], series=[_series("scalar")])
+    )
+    for i in range(40):
+        clock["now"] = i * 0.1
+        # The publisher dies at t=2: the cumulative count freezes.
+        count = 10 * min(i, 20)
+        buffer.ingest({"t": 0.5}, new_topics={"t"}, counts={"t": count})
+
+    assert buffer.get_hz("p/s", window_s=1.5) == pytest.approx(
+        0.0
+    ), "a frozen arrival count must read as a dead topic"
+
+
+def test_get_hz_without_counts_falls_back_to_samples(monkeypatch) -> None:
+    """Without env counts the rate comes from sample arrivals (old path)."""
+    clock = {"now": 0.0}
+    monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
+    buffer = TopicStreamBuffer(
+        stream_config=StreamConfig(streams=[], series=[_series("scalar")])
+    )
+    for i in range(21):
+        clock["now"] = i * 0.05
+        buffer.ingest({"t": 0.5})
+
+    assert buffer.get_hz("p/s") == pytest.approx(
+        20.0
+    ), "sample-based measurement must survive as the fallback"
+
+
 def test_next_jpeg_serves_each_new_frame_encoded_once(monkeypatch) -> None:
     """One ingested frame -> one encode, shared by all stream clients.
 

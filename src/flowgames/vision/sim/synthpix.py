@@ -90,6 +90,10 @@ class CameraSim(Camera):
         self._image_w = image_shape[1]
         self._lock = threading.Lock()
         self._flow_field: jnp.ndarray | None = None
+        # Unbatched numpy copy of the current flow, kept as one stable object
+        # per set_flow_field call: ground_truth_flow consumers cache by
+        # identity, so it must not be rebuilt per call.
+        self._flow_field_np: np.ndarray | None = None
         self._pending_second: np.ndarray | None = None
         self._closed = False
 
@@ -185,6 +189,7 @@ class CameraSim(Camera):
             if self._closed:
                 raise RuntimeError("CameraSim is closed.")
             self._flow_field = jax.device_put(flow_field)
+            self._flow_field_np = np.array(flow_field[0])
             if self._pregen_pairs is not None:
                 # Pool no longer matches the flow; fall back to live frames.
                 self._pregen_pairs = None
@@ -193,6 +198,28 @@ class CameraSim(Camera):
                         "Flow field updated: dropping the pre-generated pair "
                         "pool, switching to live generation."
                     )
+
+    def ground_truth_flow(self) -> np.ndarray:
+        """The flow field the camera generates its frames from (H, W, 2).
+
+        Sim ground truth for the zero-latency ``ground_truth`` flow
+        estimator. The same object is returned until :meth:`set_flow_field`
+        replaces the field, so consumers can cache derived work (e.g. a
+        resize) by identity.
+
+        Returns:
+            The current flow field (H, W, 2), dtype float32.
+
+        Raises:
+            RuntimeError: If no flow field has been set yet.
+        """
+        with self._lock:
+            if self._flow_field_np is None:
+                raise RuntimeError(
+                    "No flow field set yet; there is no ground truth to "
+                    "serve (set initial_flow or call set_flow_field)."
+                )
+            return self._flow_field_np
 
     def grab_image(self) -> np.ndarray:
         """Generates and returns the next image from the simulated camera.
@@ -278,6 +305,7 @@ class CameraSim(Camera):
         with self._lock:
             self._closed = True
             self._flow_field = None
+            self._flow_field_np = None
             self._pending_second = None
 
     def _build_generation_spec(

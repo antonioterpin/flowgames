@@ -11,6 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import goggles as gg
+
 from experiments.viewer_demo.common import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
@@ -115,14 +117,45 @@ def _apisqueen_config() -> dict[str, Any]:
     }
 
 
-def build_components() -> list[ComponentSpec]:
-    """v0 components: vision, torque, the Maxon cylinder, and the props."""
+def build_components(
+    topic_hz: float | None = None,
+) -> list[ComponentSpec]:
+    """v0 components: vision, torque, the Maxon cylinder, and the props.
+
+    Args:
+        topic_hz: Run every publisher at this rate instead of the shipped
+            defaults (a sim rate-stress run, e.g. 100 Hz for issue #107's
+            acceptance bar). Vision switches to the zero-latency
+            ground-truth flow estimator so the flow rate is not bounded by
+            estimation compute. None keeps the shipped rates.
+
+    Returns:
+        The component specs, ready for :func:`run_demo`.
+    """
+    if topic_hz is None:
+        vision_config = build_vision_config()
+        torque_config = _torque_config()
+        maxon_config = _maxon_config()
+    else:
+        vision_config = build_vision_config(
+            image_hz=topic_hz,
+            flow_hz=topic_hz,
+            ground_truth_flow=True,
+        )
+        torque_config = _torque_config()
+        torque_config["sampling_hz"] = topic_hz
+        # The sim sensor must sample faster than it publishes.
+        torque_config["measure_hz"] = max(
+            2.0 * topic_hz, torque_config["measure_hz"]
+        )
+        maxon_config = _maxon_config()
+        maxon_config["sampling_hz"] = topic_hz
     return [
         ComponentSpec(
             name=VISION,
             type="vision",
             launch_fn_name="launch_camera",
-            config=build_vision_config(),
+            config=vision_config,
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
         ),
@@ -130,7 +163,7 @@ def build_components() -> list[ComponentSpec]:
             name=TORQUE,
             type="torque",
             launch_fn_name="launch_torque_sensor",
-            config=_torque_config(),
+            config=torque_config,
             port=2004,
             data_topics={"value": TORQUE_TOPIC},
             observe_topics=[TORQUE_TOPIC],
@@ -139,7 +172,7 @@ def build_components() -> list[ComponentSpec]:
             name=MAXON,
             type="actuator",
             launch_fn_name="launch_actuator",
-            config=_maxon_config(),
+            config=maxon_config,
             port=2002,
             data_topics={"feedback": MAXON_FEEDBACK_TOPIC},
             action_topic=MAXON_ACTION_TOPIC,
@@ -191,3 +224,29 @@ def build_agents() -> list[AgentSpec]:
 def viewer_config_path() -> str:
     """Path to the v0 viewer config."""
     return str(_CFG_DIR / "viewer.yaml")
+
+
+# Pull-rate headroom over the fastest topic: the env's freshness protocol
+# delivers at most one fresh sample per poll, so the measured topic rate is
+# capped by the pull rate; the margin absorbs poll-gap jitter.
+PULL_HEADROOM = 1.6
+
+
+def build_viewer_config(
+    topic_hz: float | None = None,
+) -> str | dict[str, Any]:
+    """Viewer config for the demo, rate-adjusted for a rate-stress run.
+
+    Args:
+        topic_hz: The rate every publisher runs at (see
+            :func:`build_components`); the viewer pull rate is raised to
+            ``PULL_HEADROOM`` times it. None keeps the shipped config.
+
+    Returns:
+        The shipped config path, or a dict with ``pull_hz`` raised.
+    """
+    if topic_hz is None:
+        return viewer_config_path()
+    config = dict(gg.load_configuration(viewer_config_path()))
+    config["pull_hz"] = PULL_HEADROOM * topic_hz
+    return config

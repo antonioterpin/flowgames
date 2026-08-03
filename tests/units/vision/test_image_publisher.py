@@ -680,3 +680,120 @@ def test_camera_read_loop_does_not_start_when_already_stopping(
     assert (
         pub._frame_seq == 0
     ), f"A worker launched during shutdown must store nothing, got {pub._frame_seq}"
+
+
+class FakeGroundTruthCamera(FakeHwCamera):
+    """Sim-like camera that knows the flow its frames were generated from."""
+
+    hw = False
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        """Initialize with a fixed, known 32x32 flow field."""
+        super().__init__(*args, **kwargs)
+        y, x = np.mgrid[0:32, 0:32].astype(np.float32)
+        self._gt = np.stack([x / 8.0, -y / 8.0], axis=-1)
+
+    def ground_truth_flow(self) -> np.ndarray:
+        """Return the camera's source flow field (H, W, 2)."""
+        return self._gt
+
+
+def _ground_truth_publisher(
+    monkeypatch: pytest.MonkeyPatch,
+    minimal_config: dict[str, object],
+    camera_cls: type = FakeGroundTruthCamera,
+) -> ImagePublisher:
+    """Build an ImagePublisher wired to the ground_truth flow estimator."""
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.get_camera",
+        camera_cls,
+    )
+    config = dict(minimal_config)
+    config["ff_estimator_config"] = {"estimator": "ground_truth"}
+    return ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore[arg-type]
+        config=config,
+        autostart=False,
+    )
+
+
+def test_ground_truth_estimator_serves_the_camera_flow(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ground_truth estimator returns the sim camera's own flow.
+
+    A zero-latency stand-in for the real estimator: sim rate-stress runs
+    (e.g. 100 Hz vision topics) must not be bounded by flow-estimation
+    compute, so compute_flow serves the known synthetic field directly.
+    """
+    pub = _ground_truth_publisher(monkeypatch, minimal_config)
+
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    flow = np.asarray(pub.compute_flow(img, img))
+
+    assert flow.shape == (
+        32,
+        32,
+        2,
+    ), f"expected the configured 32x32 flow grid, got {flow.shape}"
+    np.testing.assert_allclose(
+        flow,
+        pub._gt_flow_fn(),
+        err_msg="the served flow must be the camera's ground truth",
+    )
+
+
+def test_ground_truth_estimator_caches_the_resized_field(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unchanged ground-truth field is resized once, then served cached.
+
+    This is the zero-latency contract: at a 100 Hz flow rate the per-tick
+    cost must be a cache lookup, not a per-frame resize.
+    """
+    pub = _ground_truth_publisher(monkeypatch, minimal_config)
+
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    first = pub.compute_flow(img, img)
+    second = pub.compute_flow(img, img)
+
+    assert (
+        second is first
+    ), "an unchanged ground-truth field must be served from the cache"
+
+
+def test_ground_truth_estimator_requires_a_sim_camera(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A camera without ground truth (hardware) rejects the estimator."""
+    with pytest.raises(ValueError, match="ground_truth"):
+        _ground_truth_publisher(
+            monkeypatch, minimal_config, camera_cls=FakeHwCamera
+        )
+
+
+def test_ground_truth_estimator_reset_state_is_a_noop(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """reset_state must not touch estimator state that does not exist."""
+    from flowgames.environment.types import FlowGamesCmd
+
+    pub = _ground_truth_publisher(monkeypatch, minimal_config)
+
+    pub._on_cmd(FlowGamesCmd(command="reset_state"))
+
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    assert np.asarray(pub.compute_flow(img, img)).shape == (
+        32,
+        32,
+        2,
+    ), "the ground-truth flow path must survive a reset_state command"

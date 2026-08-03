@@ -179,6 +179,10 @@ class FlowGamesFeedback:
         obs_freshness: Per-topic freshness for the delivered topics, as a tuple
         of ``(topic, "fresh" | "pending" | "stale")`` pairs (None for blocked
         requests). See :class:`ObsFreshness`.
+        obs_counts: Cumulative per-topic arrival counts at the env (async-obs
+        agents only), as a tuple of ``(topic, count)`` pairs. Freshness
+        delivers at most one sample per poll, so bursty arrivals coalesce;
+        the count deltas measure the true topic rate.
 
     Note: Not all fields need to be populated at once.
     """
@@ -201,6 +205,9 @@ class FlowGamesFeedback:
 
     # --- Per-topic freshness (topic -> fresh / pending / stale) ---
     obs_freshness: tuple[tuple[str, str], ...] | None = None
+
+    # --- Cumulative per-topic arrival counts (async-obs agents only) ---
+    obs_counts: tuple[tuple[str, int], ...] | None = None
 
     def __post_init__(self):
         """Validate the types of the fields."""
@@ -267,6 +274,19 @@ class FlowGamesFeedback:
                     "pairs or None"
                 )
 
+        if self.obs_counts is not None:
+            if not isinstance(self.obs_counts, tuple) or not all(
+                isinstance(p, tuple)
+                and len(p) == 2
+                and isinstance(p[0], str)
+                and isinstance(p[1], int)
+                for p in self.obs_counts
+            ):
+                raise ValueError(
+                    "obs_counts must be a tuple of (topic, count) pairs "
+                    "or None"
+                )
+
     def tree_flatten(self) -> tuple[tuple[Any, ...], Any]:
         """Flatten the FlowGamesFeedback for JAX tree utilities."""
         children = (
@@ -277,7 +297,7 @@ class FlowGamesFeedback:
             self.run_done,
             self.complete,
         )
-        aux_data = self.obs_freshness
+        aux_data = (self.obs_freshness, self.obs_counts)
         return children, aux_data
 
     @classmethod
@@ -286,6 +306,7 @@ class FlowGamesFeedback:
     ) -> FlowGamesFeedback:
         """Unflatten the FlowGamesFeedback from JAX tree utilities."""
         observation, reward, ready, episode_done, run_done, complete = children
+        obs_freshness, obs_counts = aux_data
         return cls(
             observation=observation,
             reward=reward,
@@ -293,7 +314,8 @@ class FlowGamesFeedback:
             episode_done=episode_done,
             run_done=run_done,
             complete=complete,
-            obs_freshness=aux_data,
+            obs_freshness=obs_freshness,
+            obs_counts=obs_counts,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -310,6 +332,7 @@ class FlowGamesFeedback:
             "run_done": self.run_done,
             "complete": self.complete,
             "obs_freshness": self.obs_freshness,
+            "obs_counts": self.obs_counts,
         }
 
     @classmethod
@@ -340,6 +363,11 @@ class FlowGamesFeedback:
             obs_freshness=(
                 tuple((str(t), str(s)) for t, s in data["obs_freshness"])
                 if data.get("obs_freshness") is not None
+                else None
+            ),
+            obs_counts=(
+                tuple((str(t), int(n)) for t, n in data["obs_counts"])
+                if data.get("obs_counts") is not None
                 else None
             ),
         )
