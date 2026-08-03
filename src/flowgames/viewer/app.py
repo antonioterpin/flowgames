@@ -30,6 +30,7 @@ from werkzeug.serving import make_server
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine import ObsFreshness
+from flowgames.logging import attach_console
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 from flowgames.viewer.streams import (
     SeriesSpec,
@@ -250,10 +251,7 @@ def launch_viewer_agent(
     pull_hz = float(viewer_config.get("pull_hz", 30.0))
     period = 1.0 / pull_hz if pull_hz > 0.0 else 0.0
 
-    gg.attach(
-        gg.ConsoleHandler(name="flowgames.viewer.console", level=gg.INFO),
-        scopes=["flowgames"],
-    )
+    attach_console()
 
     stream_config = build_stream_config(viewer_config)
     _ctx.layout = _build_layout(viewer_config)

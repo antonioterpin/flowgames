@@ -163,6 +163,41 @@ flowgames (project)
 
 ---
 
+## Console output
+
+Everything logged under the `flowgames` scope also reaches the terminal,
+through a **single** console handler. Attach it with the one helper -- never
+with a hand-rolled `gg.ConsoleHandler(...)`:
+
+```python
+from flowgames.logging import attach_console
+
+attach_console()                                     # the flowgames tree
+attach_console(scopes=["flowgames", "experiments"])  # + an experiment driver
+```
+
+`create_component_loggers` already calls it, so a node that creates its own
+loggers is done; entry points that merely *surface* other nodes' logs (viewer,
+dashboard, diagnostics, calibration) call it themselves, from inside a
+function -- attaching at import time would mutate global logging state just by
+importing the module.
+
+Why a helper: goggles identifies handlers by **name alone**, globally across
+every process sharing the socket, and the first attach of a name wins -- a
+later handler with that name is dropped, config and all. Call sites that
+spelled the name differently therefore printed every message once per
+spelling, and a call site that spelled the *level* differently silently fixed
+verbosity for the whole machine (which is how `FLOWGAMES_DEBUG` became a
+no-op in some entry points). `attach_console` builds one identical handler --
+name `flowgames.console`, level `DEBUG` under `FLOWGAMES_DEBUG` and `INFO`
+otherwise -- so the dedup is a harmless no-op. Scopes are *not* part of the
+dedup key, so widening them stays effective. The
+`no-console-handler-outside-logging` pre-commit hook
+(`scripts/check_console_handler.py`) fails any console handler built outside
+[`flowgames/logging.py`](../../src/flowgames/logging.py).
+
+---
+
 ## Process isolation (operational)
 
 goggles routes each user's logs through one shared per-user socket, so running

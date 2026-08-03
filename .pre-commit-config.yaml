@@ -57,6 +57,14 @@ repos:
         language: node
         additional_dependencies: ["prettier@3.4.2"]
         types_or: [javascript, css, html]
+      - id: no-console-handler-outside-logging
+        name: no-console-handler-outside-logging
+        # language: script (not system + `uv run`) so the check also runs in
+        # the code-style CI job, which installs pre-commit only. The scanner
+        # is stdlib-only, so it needs no project environment.
+        entry: scripts/check_console_handler.py
+        language: script
+        types: [python]
       - id: pytest
         name: pytest
         entry: uv run pytest

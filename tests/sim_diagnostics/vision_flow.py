@@ -49,6 +49,7 @@ from flowgym.make import make_estimator
 from matplotlib.figure import Figure
 
 from flowgames.logging import (
+    attach_console,
     create_component_loggers,
     set_loggers,
 )
@@ -269,10 +270,7 @@ def main() -> None:
         scope="flowgames.sim_diagnostics.vision_flow",
         with_metrics=True,
     )
-    gg.attach(
-        gg.ConsoleHandler(name="flowgames.console", level=gg.INFO),
-        scopes=["flowgames"],
-    )
+    attach_console()
     general, episodic = create_component_loggers(
         name="sim_vision_flow", first_episode_number=0
     )

@@ -18,6 +18,14 @@
 
 Rationale: goggles handlers run in a dedicated host subprocess reached over a socket, so their console output is neither ordered against the driver's own stdout nor visible to an in-process capture (`capsys`). Driver messages also straddle the logger's lifetime--they are emitted before `gg.attach` and after `gg.finish`--and teardown reapers such as `_force_kill_spawned` in [`assemble.py`](../../src/experiments/viewer_demo/common/assemble.py) SIGKILL whole process trees that can contain the goggles host. `print` is the only channel guaranteed to work at those points.
 
+## Console handlers
+
+- There is exactly **one** console-handler definition: `flowgames.logging.attach_console()`. Entry points call it (with wider `scopes` if they own another scope tree); nobody constructs `gg.ConsoleHandler(...)` directly, and a pre-commit hook enforces that.
+- **Never pass a level**: it follows `FLOWGAMES_DEBUG`. goggles deduplicates handlers by name alone, first attach wins, so a divergent level silently fixes verbosity for every process sharing the socket.
+- Attach **from a function**, never at module import: importing a module must not mutate global logging state.
+
+See [observability](../guides/observability.md#console-output) for the full rationale.
+
 ## Logging scope naming
 
 All logging goes through `goggles`. Scopes passed to `get_loggers()` MUST:

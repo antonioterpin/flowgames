@@ -25,6 +25,7 @@ from tinyros import TinyNetworkConfig, TinyNode
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd, FlowGamesInfo
+from flowgames.logging import attach_console
 from flowgames.utils import POLLING_TIME_S
 from flowgames.vision.camera_launcher import launch_camera
 from tests.node_validation.vision_launcher.configs.network import (
@@ -39,13 +40,7 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 CONFIG_DIR = Path(__file__).resolve().parent / "configs"

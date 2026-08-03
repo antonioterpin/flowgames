@@ -27,6 +27,8 @@ from typing import Any
 import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
+from flowgames.logging import attach_console
+
 from .state import DashboardState
 from .workers import (
     ActuatorWorker,
@@ -374,10 +376,7 @@ def main() -> None:
     # Surface device-level worker logs (sensor/actuator init + errors) in the
     # terminal -- by default they only go to the goggles socket, so the console
     # shows nothing about node startup.
-    gg.attach(
-        gg.ConsoleHandler(name="flowgames.dashboard.console", level=gg.INFO),
-        scopes=["flowgames"],
-    )
+    attach_console()
 
     config = gg.load_configuration(args.config)
     _autodetect_motors(config)

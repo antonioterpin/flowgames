@@ -14,6 +14,7 @@ import yaml
 from numpy.typing import NDArray
 from pupil_apriltags import Detector
 
+from flowgames.logging import attach_console
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
@@ -33,15 +34,6 @@ class _AprilTagDetection(Protocol):
 
     center: NDArray[np.float64]
     corners: NDArray[np.float64]
-
-
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
 
 
 def get_extreme_point(points: np.ndarray, position: str) -> tuple:
@@ -183,6 +175,10 @@ def compute_rectification_transform(
 
 
 if __name__ == "__main__":
+    # Only the CLI attaches the console handler: importing this module for its
+    # detection helpers must not mutate global logging state.
+    attach_console()
+
     args = argparse.ArgumentParser()
     args.add_argument(
         "--visualize", action="store_true", help="Visualize the calibration."

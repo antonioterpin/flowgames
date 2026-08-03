@@ -50,6 +50,7 @@ Our pre-commit configuration includes several automated checks:
 
 - **Ruff**: Linting, docstring checks, modern typing enforcement, and unused import detection
 - **Basedpyright**: A static type checker for Python, ensuring type correctness and adherence to type hints
+- **No console handler outside `flowgames.logging`**: console handlers must come from [`attach_console()`](observability.md#console-output) (`scripts/check_console_handler.py`)
 - **Standard hooks**: YAML validation, trailing whitespace, end-of-file fixes
 
 To run the pre-commit checks on specific files:
