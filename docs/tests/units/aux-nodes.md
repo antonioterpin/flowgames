@@ -1,6 +1,11 @@
-# Filter bank tests
+# Auxiliary node tests
 
-`tests/units/filter_bank/` covers the FlowGames filter-bank aux node.
+`tests/units/aux_nodes/` mirrors `src/flowgames/aux_nodes/`, the nodes
+that sit between sensing and control rather than owning a device.
+
+## Filter bank
+
+`tests/units/aux_nodes/filter_bank/` covers the FlowGames filter-bank aux node.
 
 | File | What it tests |
 |---|---|

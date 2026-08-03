@@ -5,6 +5,7 @@
 :hidden:
 
 core
+agents
 environment
 environment-fsm
 actuation
@@ -14,21 +15,29 @@ experiments
 sim-water-channel
 viewer
 dashboard
-filter-bank
+aux-nodes
 hw-diagnostics
 ```
 
+Every folder here mirrors the package it covers, so a test's location is
+derivable from the module path it exercises — see
+[the testing standard](../../standards/testing.md).
+
 | Subsystem | Document |
 |-----------|----------|
-| [Core](core.md) | Shared library modules: utils, settings, logging, USB discovery, Component base, replay agent/launcher, docs-extras guard |
+| [Core](core.md) | Shared library modules: utils, settings, logging, USB discovery, Component base |
+| [Agents](agents.md) | Agent configuration types and the `AgentsConfig.make` builder |
 | [Environment](environment.md) | Config validation, state/types, thread safety, sim-channel autowiring, Gym wrapper |
 | [FSM — Finite State Machine](environment-fsm.md) | Detailed FSM behavior, per-agent async modes, full cycles, thread safety |
-| [Actuation](actuation.md) | Cross-backend contracts, CAN protocol, device drivers, hardware smoke tests |
-| [Torque Sensor](torque-sensor.md) | GSV3 hardware sensor, simulated sensor, publisher |
-| [Vision](vision.md) | Camera configuration, factory pattern, singleton behavior |
-| [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup |
+| [Actuation](actuation.md) | Cross-backend contracts, CAN protocol, device drivers, bus and channel discovery, hardware smoke tests |
+| [Torque Sensor](torque-sensor.md) | Sensor config, publisher and launcher, GSV3 hardware sensor, simulated sensor |
+| [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver |
+| [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup, trajectory replay |
 | [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake mode), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |
 | [Dashboard](dashboard.md) | Dashboard web app (motor auto-detection, lifecycle, hide-what-is-not-detected) |
-| [Filter Bank](filter-bank.md) | Filter-bank launcher and publisher |
+| [Auxiliary Nodes](aux-nodes.md) | Filter-bank launcher and publisher |
 | [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics harness, machine-local config overlay, detect-port helpers, vision diagnostic imports |
+
+Repository-hygiene guards mirror no package and therefore live outside
+`tests/units/` — see [repository guards](../repo.md).

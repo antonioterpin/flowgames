@@ -1,0 +1,95 @@
+"""Tests for the Optolution camera's laser handling.
+
+``OptolutionCamera`` owns the laser that fires in step with acquisition,
+so it -- not the config -- decides whether a laser exists at all: only a
+triggered camera builds one, and ``detect_laser_port`` resolves the port
+at build time instead of trusting the configured value.
+
+The driver is imported through ``importorskip`` because it pulls in the
+vendor acquisition SDK, which is absent on machines without the camera.
+The laser itself is faked, so nothing here touches a device.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from flowgames.vision.camera import TriggeredCameraConfig
+
+optolution = pytest.importorskip("flowgames.vision.hw.optolution")
+
+
+def _triggered_cfg(**overrides: object) -> TriggeredCameraConfig:
+    """A valid TriggeredCameraConfig with the given overrides."""
+    return TriggeredCameraConfig.from_config(
+        {"camera_model": "optolution", **overrides}
+    )
+
+
+def test_build_laser_none_when_not_triggered() -> None:
+    """Free-run (non-triggered) acquisition creates no laser at all."""
+    cfg = _triggered_cfg(triggered_mode=False)
+    assert optolution.OptolutionCamera._build_laser(cfg) is None
+
+
+def test_build_laser_created_in_triggered_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A triggered camera builds its laser from the config."""
+    built: list[tuple] = []
+
+    class FakeLaser:
+        def __init__(self, port: str, name: str, baud: int) -> None:
+            built.append((port, name, baud))
+
+    monkeypatch.setattr(optolution, "Laser", FakeLaser)
+    cfg = _triggered_cfg(
+        triggered_mode=True,
+        laser_port="/dev/ttyUSB7",
+        laser_name="L",
+        laser_baud_rate=9600,
+    )
+    assert optolution.OptolutionCamera._build_laser(cfg) is not None
+    assert built == [("/dev/ttyUSB7", "L", 9600)]
+
+
+def test_build_laser_uses_detected_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """detect_laser_port resolves the port via Laser.detect_port()."""
+    used: list[str] = []
+
+    class FakeLaser:
+        def __init__(self, port: str, *_: object) -> None:
+            used.append(port)
+
+        @classmethod
+        def detect_port(cls) -> list[str]:
+            return ["/dev/ttyUSBX"]
+
+    monkeypatch.setattr(optolution, "Laser", FakeLaser)
+    optolution.OptolutionCamera._build_laser(
+        _triggered_cfg(
+            triggered_mode=True, detect_laser_port=True, laser_port="/dev/wrong"
+        )
+    )
+    assert used == ["/dev/ttyUSBX"]
+
+
+def test_build_laser_raises_when_none_detected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """detect_laser_port with no laser present raises."""
+
+    class FakeLaser:
+        def __init__(self, *_: object) -> None: ...
+
+        @classmethod
+        def detect_port(cls) -> list[str]:
+            return []
+
+    monkeypatch.setattr(optolution, "Laser", FakeLaser)
+    with pytest.raises(RuntimeError, match="no laser was detected"):
+        optolution.OptolutionCamera._build_laser(
+            _triggered_cfg(triggered_mode=True, detect_laser_port=True)
+        )

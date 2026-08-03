@@ -3,12 +3,14 @@
 Exposes a *real* ``CanNoMsg`` exception class (not a generic ``Exception``)
 so the actuator's "only a timeout is benign" contract is actually
 exercised, plus ``patch_canlib`` to point the driver's canlib references at
-a fake module so no Kvaser driver is required.
+a fake module so no Kvaser driver is required, and ``a2_reply`` to build
+the motor status payload every fake channel answers probes with.
 """
 
 from __future__ import annotations
 
 import queue
+import struct
 import threading
 import time
 from typing import Any
@@ -19,6 +21,18 @@ import pytest
 VIRTUAL_CAP = 0x00010000
 # canlib MessageFlag.ERROR_FRAME, carried on Frame.flags for bus-error frames.
 ERROR_FRAME = 0x20
+
+
+def a2_reply(
+    speed_dps: int, temp_c: int = 30, iq_raw: int = 0, angle: int = 0
+) -> bytes:
+    """Build an A2 (speed command) status payload as a motor sends it."""
+    return bytes(
+        [0xA2, temp_c & 0xFF]
+        + list(struct.pack("<h", iq_raw))
+        + list(struct.pack("<h", speed_dps))
+        + list(struct.pack("<H", angle))
+    )
 
 
 class FakeCanNoMsg(Exception):

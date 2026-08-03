@@ -1,7 +1,8 @@
 # Core tests
 
 Top-level files in `tests/units/` cover the shared `flowgames` library
-modules and cross-cutting guards that belong to no single subsystem.
+modules that belong to no single subsystem — the modules that sit
+directly in `src/flowgames/`.
 
 | File | What it tests |
 |---|---|
@@ -11,6 +12,10 @@ modules and cross-cutting guards that belong to no single subsystem.
 | `test_console_handler_guard.py` | The pre-commit scanner `scripts/check_console_handler.py`: no console handler is built outside `flowgames.logging`, direct constructions are flagged with their line, monkeypatched test doubles are not |
 | `test_usb.py` | The shared USB-serial discovery helper: VID/PID and description filtering, per-device grouping by serial number (with location fallback), data-interface selection |
 | `test_component_base.py` | `Component.register_callbacks()`: delegation of publisher calls to the component and name-collision errors |
-| `test_replay_agent.py` | The replay agent trajectory loader: fixed-rate `.npz`/`.csv` sources and per-event CSV temporization |
-| `test_replay_launcher.py` | `launch_replay_agent`'s episode loop against a scripted fake RPC client: polling gaps, episode boundaries, and trajectory-clock re-anchoring only after `episode_done` |
-| `test_docs_extras.py` | Every `--extra <name>` token in the docs names an extra actually declared in `pyproject.toml` (fails in CI instead of at provisioning time) |
+
+## Coverage notes
+
+- Only modules directly under `src/flowgames/` belong here. Anything
+  that mirrors a subpackage lives in that subpackage's folder, and
+  checks on the repository itself (rather than on a module) live in
+  [repository guards](../repo.md).

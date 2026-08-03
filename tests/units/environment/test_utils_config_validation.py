@@ -1,8 +1,9 @@
-"""Test input validation for FlowGames environment.
+"""Argument checks in ``flowgames.environment.utils.config_validation``.
 
 Each test invalidates exactly one ``config_validation`` argument through
 the ``validate`` fixture, which supplies a minimal valid default for every
-other argument.
+other argument. The validator's wiring blocks are covered by
+``test_config_validation_wiring.py``.
 """
 
 from collections.abc import Callable
