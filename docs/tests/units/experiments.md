@@ -3,13 +3,26 @@
 `tests/units/experiments/` covers the experiment-orchestration code in
 `src/experiments/` (not the hardware it drives).
 
-## open_loop_optimization / solvers
-
 | File | Covers |
 |------|--------|
-| `solvers/test_solver_registry.py` | `SOLVERS` / `SOLVER_CONFIGS` cover the same names; registry keys equal each solver's `name`; `IMPLEMENTED_SOLVERS` is a subset of the registry; the Optuna* scaffolds are registered but excluded from `IMPLEMENTED_SOLVERS` and still raise `NotImplementedError` if invoked. |
-| `solvers/test_grid_solver.py` | Full Cartesian enumeration; trial ids are deterministic regardless of `params` insertion order; JSONL log includes per-trial `extra` status (so a crashed/hung trial is distinguishable from a bad point); `direction` selects max vs min; missing `objective_team` yields a `None` objective; `GridSolverConfig` rejects an invalid `direction`. |
+| `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
+| `test_open_loop_optimizer.py` | The open-loop GridSolver finds the known optimum of the resonant benchmark, with the objective given by `resonant_drag_law` directly (no per-trial subprocess), isolating solver + benchmark from the heavy pipeline. |
+| `test_open_loop_sim_end_to_end.py` | Each grid trial drives the real `ActuatorSim` -> `ChannelStateServer(resonant_drag_law)` -> `TorqueSensorSim` chain over `settings.CHANNEL_RPC`; the GridSolver still selects the resonant frequency through the real coupling. |
+| `test_open_loop_solvers.py` | Every registered solver finds a known optimum: GridSolver with two competing teams, OptunaSolver on the resonant benchmark, and GridXOptunaSolver / NestedOptunaSolver on synthetic bilevel objectives. |
+| `test_resonance_reward.py` | `make_resonance_reward` peaks exactly at the resonant frequency, scores ~0 off-resonance, is linear in amplitude, and reads each team's own speed topic. |
+| `test_sine_spec.py` | `SineSpec` / `parse_sine`: the shared open-loop sine fields (amp, bias, freq_hz) and the `\|amp\| + \|bias\| <= 1` normalization rule shared by setup_v0 and setup_v1. |
+| `test_team_config_presets.py` | Every shipped `teams/*.yaml` preset resolves through `teams_from_config` and stays within the sine norm, so a bad preset fails here instead of crashing every trial subprocess at run time. |
+| `test_viewer_demo_cleanup.py` | Viewer-demo process-tree cleanup. |
 
 The solvers are pure orchestration (they shell out to `run_one` via an
-injected `Evaluator`), so these tests use a fake evaluator and never
-spawn a subprocess or touch hardware.
+injected `Evaluator`), so the solver tests use fake evaluators or the
+sim coupling and never touch hardware.
+
+## Coverage notes
+
+- The solver **registry** (`SOLVERS` / `SOLVER_CONFIGS` name consistency,
+  `IMPLEMENTED_SOLVERS` subset, the Optuna* scaffolds raising
+  `NotImplementedError`) and the GridSolver's bookkeeping contracts
+  (deterministic trial ids, per-trial `extra` status in the JSONL log,
+  `direction` handling) are genuinely untested — tracked in
+  [issue #85](https://github.com/antonioterpin/flowgames/issues/85).

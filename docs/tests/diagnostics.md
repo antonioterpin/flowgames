@@ -1,0 +1,80 @@
+# Diagnostics and manual tests
+
+Besides the unit tests in `tests/units/`, the `tests/` tree carries
+diagnostics and long-running tests that a plain `pytest` run must *not*
+execute: they open serial ports, drive motors, arm the laser, or run for
+minutes.
+
+## The `test_*.py` naming contract
+
+All of `tests/` sits inside pytest's `testpaths = ["tests"]`
+(`pyproject.toml`), so nothing "lives outside pytest discovery". What
+keeps the diagnostics uncollected is purely the filename convention:
+pytest only collects files matching `test_*.py`, and no diagnostic
+script uses that prefix.
+
+**This convention is load-bearing.** Renaming any script under
+`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, or
+`tests/node_validation/` to `test_*.py` would make every plain `pytest`
+run import it — and, for the hardware diagnostics, open serial ports.
+Keep diagnostic entry points *without* the `test_` prefix; conversely,
+anything named `test_*.py` must be safe to collect everywhere (long or
+disruptive tests opt out via the `run_explicitly` marker instead, as
+`tests/soak/` does).
+
+## `tests/hw_diagnostics/` — manual hardware diagnostics
+
+Interactive scripts to exercise one physical subsystem at a time.
+Documented in detail under [hardware diagnostics](../hw_diagnostics/index.md)
+and used throughout the [manual testing procedure](../guides/manual-testing.md).
+
+| Entry point | What it is |
+|---|---|
+| `python -m tests.hw_diagnostics.torque_sensor` | GSV3 torque sensor CLI: raw/filtered streams, latency, outlier scans, reset-cycle soak ([docs](../hw_diagnostics/torque-sensor.md)) |
+| `python -m tests.hw_diagnostics.actuation_apisqueen` | Apisqueen propellers: sinusoidal/constant speed profiles over serial ([docs](../hw_diagnostics/apisqueen-actuation.md)) |
+| `python -m tests.hw_diagnostics.maxon.actuation_maxon` | Maxon EPOS2 cylinder: functional sinusoid tracking ([docs](../hw_diagnostics/maxon-actuation.md)) |
+| `python -m tests.hw_diagnostics.maxon.actuation_maxon_benchmark` | Maxon command/feedback latency benchmark with W&B spike logging |
+| `python -m tests.hw_diagnostics.myactuator.actuation_myactuator` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
+| `python -m tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark` | Per-motor CAN command/feedback latency benchmark |
+| `python -m tests.hw_diagnostics.myactuator.myactuator_cli` | Low-level CAN CLI: read/set motor IDs, emergency stop |
+| `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
+| `python -m tests.hw_diagnostics.dashboard.app` | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md)) |
+| `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
+
+The dashboard has ordinary unit tests that *do* run on every `pytest`
+invocation: see [hardware-diagnostics tooling tests](units/hw-diagnostics.md).
+
+## `tests/sim_diagnostics/` — simulation-mode diagnostics
+
+Headless, file-based diagnostics that need no hardware (run with
+`FLOWGAMES_SIM=true` where applicable).
+
+| Entry point | What it is |
+|---|---|
+| `python -m tests.sim_diagnostics.vision_flow` | Sim-mode PIV verification: synthetic particle-image pair from a known flow field, reconstruction with the flowgym estimator, artifacts + metrics under `results/` |
+| `python -m tests.sim_diagnostics.preallocation_benchmark` | Finds the smallest GPU preallocation that keeps the vision flow loop stable (Hydra multirun over resolution x fraction) |
+| `python -m tests.sim_diagnostics.wakeup_latency_probe` | Measures OS sleep-wakeup overshoot — the hard floor on every pacing loop's jitter (see [realtime guide](../guides/realtime.md)) |
+
+## `tests/node_validation/` — node-level validation
+
+Multi-process validation of production launchers over TinyROS, run
+manually (not collected, same naming contract).
+
+| Entry point | What it is |
+|---|---|
+| `python -m tests.node_validation.vision_launcher.run` | Two-node camera validation: a command node monitors the vision node created by `launch_camera` (images, flow, seeding density) and exercises its lifecycle |
+
+## `tests/soak/` — soak tests
+
+Long-running stability tests for the sim pipeline. These *are* named
+`test_*.py` and are collected, but carry the `run_explicitly` marker so
+they are skipped unless selected (~20 minutes total):
+
+```bash
+uv run pytest tests/soak -m run_explicitly --no-cov
+```
+
+| File | What it is |
+|---|---|
+| `test_pipeline_soak.py` | Episodic (five ~60s episodes with gaps) and continuing (one ~10min episode) runs of the full setup-v1 demo in a subprocess: clean completion, no errors, flat memory, no pipeline death |
+| `_soak_demo.py` | Subprocess entry for the soak tests: the setup-v1 demo with episode knobs (underscore-prefixed, so not collected) |

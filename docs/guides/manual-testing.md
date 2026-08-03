@@ -94,9 +94,14 @@ uv run pre-commit run --hook-stage push --all-files
 
 **Expected:** all three commands exit `0`. `pytest` should pick up
 `tests/units/` (including the multi-process suites under
-`tests/units/{environment,sim_water_channel}/`)--but *not*
-`tests/hw_diagnostics/` (those are manual and live outside pytest
- discovery). If pytest fails before you touch the rig, fix that first.
+`tests/units/{environment,sim_water_channel}/`)--but *not* the manual
+diagnostics in `tests/hw_diagnostics/`. Those *are* inside pytest's
+`testpaths = ["tests"]`; the only thing keeping them uncollected is that
+none of their files match the `test_*.py` filename pattern. That naming
+convention is load-bearing: renaming a diagnostic to `test_*.py` would
+make every plain `pytest` run import it and open serial ports (see
+[diagnostics and manual tests](../tests/diagnostics.md)). If pytest
+fails before you touch the rig, fix that first.
 
 ### 0.1 Simulation smoke run **[v0][v1]**
 
