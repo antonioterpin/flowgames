@@ -21,6 +21,7 @@ from tests.hw_diagnostics._harness import (
     attach_console_logger,
     attach_wandb,
     default_config_path,
+    load_rig_config,
     parse_motor_spec,
     resolve_device_or_exit,
 )
@@ -271,7 +272,7 @@ def main() -> None:
     specs: list[MotorSpec] = args.motor
 
     attach_console_logger()
-    config = gg.load_configuration(args.config)
+    config = load_rig_config("myactuator", path=args.config)
 
     if args.detect_channel:
         config["channel"] = int(

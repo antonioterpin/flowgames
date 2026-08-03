@@ -9,15 +9,27 @@ from ruamel.yaml import YAML
 
 
 class HasDetectPort(Protocol):
-    """Protocol for components that can detect serial ports."""
+    """Component whose ``detect_port`` classmethod lists its serial ports."""
 
-    def detect_port(self) -> Sequence[str]:
+    @classmethod
+    def detect_port(cls) -> Sequence[str]:
         """Returns a sequence of detected serial ports for this component."""
         ...
 
 
-def detect_first_port(component: HasDetectPort) -> str:
-    """Detects the first available laser serial port."""
+def detect_first_port(component: type[HasDetectPort]) -> str:
+    """Return the first port reported by ``component.detect_port()``.
+
+    Args:
+        component: Hardware class (e.g. the laser or the torque sensor)
+            exposing a ``detect_port()`` classmethod.
+
+    Returns:
+        The first detected serial port.
+
+    Raises:
+        RuntimeError: If no port is detected.
+    """
     ports = component.detect_port()
     if not ports:
         raise RuntimeError(

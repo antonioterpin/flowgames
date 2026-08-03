@@ -88,6 +88,14 @@ The dashboard is entirely driven by a YAML layout file
 component configs it points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are
 the same ones the standalone diagnostics use.
 
+Rig-specific values (the torque amplifier serials, the calibration
+homography, port pins) are **not** in these committed files: they come from
+the git-ignored overlay `configs/local.yaml`, layered over every config the
+dashboard loads. On a fresh install, set that up first -- see
+[rig-local configuration](local-config.md); a node whose rig values are
+still unset reports `missing` with the fix in its not-detected entry and the
+server terminal.
+
 ### Top level
 
 | key              | meaning                                                  |

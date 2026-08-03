@@ -40,8 +40,10 @@ The laser controller is a USB-serial device (Silicon Labs CP2104, vid:pid
 one-off command with `sg dialout -c '<command>'`.
 
 `--detect-port` resolves the laser by its USB identity (it does **not** open or
-fire the laser while detecting). The `laser_port` in `configs/vision.yaml` is a
-fallback; the port number is not stable across replug.
+fire the laser while detecting). Without it, `laser_port` must be set in the
+git-ignored `local.yaml` ([rig-local configuration](local-config.md)); the
+committed `configs/vision.yaml` carries a `null` sentinel, and the port number
+is not stable across replug anyway.
 
 ---
 
@@ -111,7 +113,9 @@ uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
   four tags).
 - Writes `offset_x/y`, `image_width/height`, and `homography` to the
   calibration `vision.yaml`, and saves a 5-panel result to
-  `results/calibration/`.
+  `results/calibration/`. Copy the `homography` (and the crop, if it
+  changed) into your rig's `local.yaml`
+  ([rig-local configuration](local-config.md)).
 - All four tags, with their white borders, must be fully inside the frame, or
   detection fails with "Could not detect exactly 4 AprilTags" (check the
   `results/calibration/error*.png` it saves).

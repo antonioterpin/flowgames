@@ -43,7 +43,7 @@ def on_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        app.gg, "load_configuration", lambda _p: {"channel": 0, "bitrate": "1M"}
+        app, "load_node_config", lambda _p: {"channel": 0, "bitrate": "1M"}
     )
 
 

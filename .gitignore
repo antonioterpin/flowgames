@@ -218,6 +218,10 @@ wandb*/
 # zip
 *.zip
 
+# Rig-local diagnostics config overlay (one per rig, never commit;
+# see docs/hw_diagnostics/local-config.md)
+tests/hw_diagnostics/configs/local.yaml
+
 # results: experiment outputs, diagnostics artifacts, viz, etc. (never commit)
 results/
 

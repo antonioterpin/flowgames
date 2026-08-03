@@ -27,6 +27,8 @@ from typing import Any
 import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
+from tests.hw_diagnostics._harness import load_rig_config
+
 from .state import DashboardState
 from .workers import (
     ActuatorWorker,
@@ -34,6 +36,7 @@ from .workers import (
     TorqueWorker,
     Worker,
     actuator_cls,
+    load_node_config,
 )
 
 app = Flask(__name__)
@@ -167,7 +170,7 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
                 CanBitrate,
             )
 
-            acfg = gg.load_configuration(a["config"])
+            acfg = load_node_config(a["config"])
             channel = int(acfg.get("channel", 0))
             if a.get("detect_channel"):
                 channels = cls.detect_port()
@@ -375,7 +378,7 @@ def main() -> None:
         scopes=["flowgames"],
     )
 
-    config = gg.load_configuration(args.config)
+    config = load_rig_config("dashboard", path=args.config)
     _autodetect_motors(config)
     torque = config.get("torque", {})
     window_s = _window_seconds(config)

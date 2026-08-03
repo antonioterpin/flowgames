@@ -20,6 +20,7 @@ from tests.hw_diagnostics._harness import (
     attach_console_logger,
     attach_wandb,
     default_config_path,
+    load_rig_config,
     log_delay_statistics,
     replay_scalars,
     resolve_device_or_exit,
@@ -122,7 +123,9 @@ def configure_actuator_limits(
 
 def build_actuator(args: argparse.Namespace) -> tuple[ActuatorMaxon, str]:
     """Load config, optionally detect port, return an actuator with units."""
-    config = gg.load_configuration(args.config)
+    config = load_rig_config(
+        "maxon", path=args.config, require=("epos_library_path",)
+    )
 
     if args.detect_port:
         config["port"] = resolve_device_or_exit(

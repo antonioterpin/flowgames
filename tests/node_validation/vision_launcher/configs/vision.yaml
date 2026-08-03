@@ -48,20 +48,11 @@ camera_config:
   image_height: 904
   offset_x: 172
   offset_y: 168
-  homography:
-    - - 1.0361021636946817
-      - 0.017423242663027156
-      - -15.663495154061414
-    - - 0.008712782563565141
-      - 1.0639275597064384
-      - -7.578184656398546
-    - - -1.2707175764812339e-05
-      - 5.6532226061059175e-05
-      - 1.0
+  homography: null  # rig-specific: set in local.yaml (section: vision)
   pixel_format: Mono8
   triggered_mode: true
   # Laser illumination (optolution PIV system).
-  laser_port: /dev/ttyUSB0
+  laser_port: null  # rig-specific: set in local.yaml (section: vision)
   laser_name: LDPS_ETH1
   laser_baud_rate: 9600
   laser_freq: 60

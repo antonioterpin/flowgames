@@ -27,6 +27,9 @@ disruptive tests opt out via the `run_explicitly` marker instead, as
 Interactive scripts to exercise one physical subsystem at a time.
 Documented in detail under [hardware diagnostics](../hw_diagnostics/index.md)
 and used throughout the [manual testing procedure](../guides/manual-testing.md).
+Rig-specific values (serials, calibration, ports) come from a git-ignored
+`configs/local.yaml` layered over the committed configs -- see
+[rig-local configuration](../hw_diagnostics/local-config.md).
 
 | Entry point | What it is |
 |---|---|

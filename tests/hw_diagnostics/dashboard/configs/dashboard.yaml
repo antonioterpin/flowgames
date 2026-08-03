@@ -25,15 +25,14 @@ torque:
     #   port:        pin an exact /dev/ttyUSB* (NOT stable across replug)
     #   serial:      pin by USB serial number  (stable across replug)
     #   detect_port: auto-pick by slot order   (fragile if the order swaps)
-    # List serials with:
-    #   group_by_device(list_usb_serial_ports(vid=0x0403, pid=0x6010,
-    #       description_contains='GSV'))
+    # Serials are rig-specific: set them in local.yaml (see
+    # docs/hw_diagnostics/local-config.md for how to list them).
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      serial: "25456341"     # first amplifier
+      serial: null           # rig-specific: set in local.yaml
     - name: torque_2
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      serial: "24364234"     # second amplifier
+      serial: null           # rig-specific: set in local.yaml
 
 actuators:
   - name: myactuator

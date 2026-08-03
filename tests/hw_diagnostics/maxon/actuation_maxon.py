@@ -19,6 +19,7 @@ from tests.hw_diagnostics._harness import (
     PacedLoop,
     attach_console_logger,
     default_config_path,
+    load_rig_config,
     resolve_device_or_exit,
 )
 
@@ -144,7 +145,9 @@ def main() -> None:
     args = parser.parse_args()
 
     attach_console_logger()
-    config = gg.load_configuration(args.config)
+    config = load_rig_config(
+        "maxon", path=args.config, require=("epos_library_path",)
+    )
 
     try:
         if args.detect_port:

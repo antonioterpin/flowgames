@@ -18,9 +18,12 @@ from __future__ import annotations
 import math
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
+
+from tests.hw_diagnostics._harness import load_rig_config, rig_values_error
 
 from .state import DashboardState
 
@@ -33,6 +36,22 @@ logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
 # serial buffer never backs up (a backlog grows the display lag, then overflows
 # and desyncs the byte stream -- the "fine then weird after a while" symptom).
 _GSV_DATARATES = (1, 10, 50, 100, 500, 1000)
+
+
+def load_node_config(path: str) -> gg.PrettyConfig:
+    """Load a dashboard sub-config with the rig-local overlay applied.
+
+    The overlay section in ``local.yaml`` is keyed by the config file's stem
+    (``.../maxon.yaml`` -> section ``maxon``), so the dashboard workers see
+    the same layered config as the standalone diagnostics.
+
+    Args:
+        path: Path to the sub-config YAML (as given in ``dashboard.yaml``).
+
+    Returns:
+        The layered configuration.
+    """
+    return load_rig_config(Path(path).stem, path=path)
 
 
 def _nearest_datarate(hz: float) -> int:
@@ -153,7 +172,7 @@ class TorqueWorker(Worker):
         from flowgames.torque.hw.gsv3 import TorqueSensorGSV
         from flowgames.torque.torque_sensor import TorqueSensorConfig
 
-        config = gg.load_configuration(self._cfg["config"])
+        config = load_node_config(self._cfg["config"])
         if self._cfg.get("port"):
             config["port"] = self._cfg["port"]
         elif self._cfg.get("serial") and RUN_ON_HARDWARE:
@@ -172,6 +191,13 @@ class TorqueWorker(Worker):
                     f"sensor #{self._index} not found ({len(ports)} detected)"
                 )
             config["port"] = ports[self._index]
+        elif RUN_ON_HARDWARE and "port" not in config:
+            # Nothing resolves this amplifier: no per-sensor port/serial/
+            # detect_port in dashboard.yaml and no fallback port in the
+            # sensor config.
+            raise rig_values_error(
+                [f"dashboard.torque.sensors[{self._index}].serial"]
+            )
         self._sensor = get_torque_sensor(TorqueSensorConfig.from_config(config))
         # Configure like the torque diagnostic (set rate, tare, start), but
         # stream at our display rate -- not the config's 1000 Hz -- so the
@@ -297,7 +323,18 @@ class ActuatorWorker(Worker):
             get_actuator_config_from_dict,
         )
 
-        config = gg.load_configuration(self._cfg["config"])
+        config = load_node_config(self._cfg["config"])
+        if (
+            not self._sim
+            and config.get("actuator_model") == "Maxon"
+            and "epos_library_path" not in config
+        ):
+            # ActuatorConfigMaxon has a default library path, but silently
+            # falling back to it would hide an unconfigured rig; hardware
+            # runs require the explicit local.yaml value.
+            raise rig_values_error(
+                [f"{Path(self._cfg['config']).stem}.epos_library_path"]
+            )
         # Address motors the way this actuator expects: a positional ESC (the
         # apisqueen) counts actuators; the CAN/EPOS motors are keyed by id.
         # Injecting motor_ids into a positional config is rejected with a
@@ -456,7 +493,7 @@ class CameraWorker(Worker):
         )
         set_loggers(general, episodic)
 
-        config = gg.load_configuration(self._cfg["config"])
+        config = load_node_config(self._cfg["config"])
         cam_cfg = dict(config["camera_config"])
 
         if RUN_ON_HARDWARE:
@@ -465,6 +502,14 @@ class CameraWorker(Worker):
             # The camera owns its laser: start() resolves the port (when
             # detect_laser_port is set), opens it, and enables illumination.
             cam_cfg["detect_laser_port"] = bool(self._cfg.get("detect_port"))
+            stem = Path(self._cfg["config"]).stem
+            required = []
+            if "homography" not in cam_cfg:
+                required.append(f"{stem}.camera_config.homography")
+            if not cam_cfg["detect_laser_port"] and "laser_port" not in cam_cfg:
+                required.append(f"{stem}.camera_config.laser_port")
+            if required:
+                raise rig_values_error(required)
             camera_config = get_camera_config_from_dict(cam_cfg)
             assert isinstance(
                 camera_config, TriggeredCameraConfig
@@ -495,7 +540,7 @@ class CameraWorker(Worker):
             self._camera.set_flow_field(make_known_flow((h, w), "vortex", 4.0))
             image_shape = (h, w)
 
-        est_cfg = gg.load_configuration(self._cfg["flow_estimator"])
+        est_cfg = load_node_config(self._cfg["flow_estimator"])
         flow_shape = flow_shape_from_config(image_shape, est_cfg)
         self._step, self._make_state = build_flow_estimator(
             image_shape, flow_shape, est_cfg

@@ -46,6 +46,7 @@ from tests.hw_diagnostics._harness import (
     attach_console_logger,
     attach_wandb,
     default_config_path,
+    load_rig_config,
     log_delay_statistics,
     parse_motor_spec,
     replay_scalars,
@@ -73,7 +74,7 @@ def build_actuator(
     args: argparse.Namespace, motor_ids: list[int]
 ) -> ActuatorMyActuator:
     """Load the config, optionally detect the channel, return the actuator."""
-    config = gg.load_configuration(args.config)
+    config = load_rig_config("myactuator", path=args.config)
 
     if args.detect_channel:
         config["channel"] = int(

@@ -44,8 +44,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor raw --all
 ```
 
-The `port` in `configs/torque_sensor.yaml` is only a fallback used when neither
-`--detect-port` nor `--port` is given.
+The fallback `port` used when neither `--detect-port` nor `--port` is given
+is rig-specific: it is `null` in `configs/torque_sensor.yaml` and comes from
+the git-ignored `local.yaml` ([rig-local configuration](local-config.md)).
 
 ## Basic usage
 
