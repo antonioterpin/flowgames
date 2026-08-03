@@ -9,6 +9,7 @@ and hardware genuinely differ -- the camera backend and the laser.
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 from typing import Any
 
 from flowgames.settings import RUN_ON_HARDWARE
@@ -79,8 +80,9 @@ def build_vision_config(
     # Resolution + GPU preallocation are env-tunable (FLOWGAMES_VISION_*);
     # default preallocates a small bounded fraction (see the benchmark).
     sim_image = int(os.environ.get("FLOWGAMES_VISION_RESOLUTION", "256"))
-    _FF_ESTIMATOR["config"]["preprocess"][0]["target_height"] = sim_image
-    _FF_ESTIMATOR["config"]["preprocess"][0]["target_width"] = sim_image
+    ff_estimator = deepcopy(_FF_ESTIMATOR)
+    ff_estimator["config"]["preprocess"][0]["target_height"] = sim_image
+    ff_estimator["config"]["preprocess"][0]["target_width"] = sim_image
     _prealloc = (
         os.environ.get("FLOWGAMES_VISION_PREALLOCATE", "true").lower() == "true"
     )
@@ -97,21 +99,11 @@ def build_vision_config(
         # The estimator resizes flow to 64x64 (see _FF_ESTIMATOR postprocess).
         "flow_width": 64,
         "flow_height": 64,
-        "ff_estimator_config": _FF_ESTIMATOR,
+        "ff_estimator_config": ff_estimator,
         # Preallocate a bounded GPU fraction to avoid on-demand alloc stalls.
         "gpu": 0,
         "preallocate": _prealloc,
         "preallocate_fraction": _frac,
-        # Laser keys are required by the camera launcher's input checks; they
-        # are only used on hardware (no laser in sim). The port renumbers
-        # across replugs, so detect it at launch rather than trust this value.
-        "detect_laser_port": True,
-        "laser_port": "/dev/ttyUSB2",
-        "laser_name": "LDPS_ETH1",
-        "laser_baud_rate": 9600,
-        "laser_freq": 60,
-        "laser_ener_percent": 100,
-        "laser_interf": 2500,
     }
     if RUN_ON_HARDWARE:
         config["image_width"] = 1156
@@ -127,6 +119,16 @@ def build_vision_config(
             "offset_y": 168,
             "pixel_format": "Mono8",
             "triggered_mode": True,
+            # Laser illumination belongs to this triggered camera. The port
+            # renumbers across replugs, so detect it at launch rather than trust
+            # the fallback value.
+            "detect_laser_port": True,
+            "laser_port": "/dev/ttyUSB2",
+            "laser_name": "LDPS_ETH1",
+            "laser_baud_rate": 9600,
+            "laser_freq": 60,
+            "laser_ener_percent": 100,
+            "laser_interf": 2500,
         }
     else:
         config["image_width"] = sim_image
