@@ -157,9 +157,16 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
 
 ### Parameters
 
-- `--mode`: One of `command_delay`, `feedback_delay`, or `measurement`
-- `--actuation-mode`: Speed or position control (default: speed)
-- `--max-value`: Max command value in RPM or encoder counts
+- `--mode`: One of `command_delay`, `feedback_delay`, or `measurement` (default: `measurement`)
+- `--actuation-mode`: One of `speed`, `current`, or `position` (default: `speed`)
+- `--max-value`: Mode-dependent max command value in RPM, mA, or encoder counts (default: 150)
+- `--command-profile`: One of `none`, `constant`, or `sinusoid` (default: `none`). `command_delay` uses it in the main loop; `measurement` uses it for the optional background command thread
 - `--command-freq`: Frequency of sinusoidal command in Hz (default: 10)
-- `--rpm`: RPM setpoint for feedback delay measurement
-- `--max-measurements`: Max iterations before stopping
+- `--command-rate`: Command send rate in Hz for background measurement mode (default: 30)
+- `--rpm`: RPM setpoint for feedback delay measurement (default: 0)
+- `--total-measurements`: Number of iterations to record before stopping (default: 15000)
+- `--delay`: Delay in seconds between iterations (default: 0)
+- `--config`: Path to the Maxon config YAML (default: the copy next to the script)
+- `--detect-port`: Detect the port automatically
+- `--no-wandb`: Do not attach the W&B handler (console output only)
+- `--verbose`: Enable verbose logging

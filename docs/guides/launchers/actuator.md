@@ -21,6 +21,14 @@ This launcher runs the actuation controller and (optionally) publishes the curre
 - `sim_publish_delay_min_s` (float, SIM only): Minimum random delay after each publish
 - `sim_publish_delay_max_s` (float, SIM only): Maximum random delay after each publish (adds up to configured jitter)
 
+```{note}
+Key names must match the fields of the concrete actuator config class
+(`ActuatorConfigApisqueen`, `ActuatorConfigMaxon`, `ActuatorConfigMyActuator`)
+or the launcher-level keys listed above. `get_actuator_config_from_dict` drops
+anything else and logs a warning naming the known fields, so a typo leaves the
+default in force rather than raising.
+```
+
 ### Example: SIM configuration
 
 ```python
@@ -43,7 +51,8 @@ config = {
     "port": "/dev/ttyUSB0",
     "baud_rate": 115200,
     "n_actuators": 3,
-    "max_actuation": 0.30,
+    "max_actuation_speed": 0.30,            # unnormalized max speed command
+                                             # (default 0.25)
     "max_attempts": 10,
     "publish_feedback": True,               # enable publishing on HW
     "sampling_hz": 10.0,

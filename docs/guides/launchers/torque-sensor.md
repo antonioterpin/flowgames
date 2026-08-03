@@ -16,6 +16,7 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 #### Required (both SIM and HW)
 - `name` (str): TinyROS node name. Used to look up publisher topics.
 - `sampling_hz` (float): Sampling/acquisition rate in Hz (> 0).
+- `first_episode_number` (int): First episode index for the episodic logger. Hard-indexed by the launcher, so omitting it raises `KeyError` at startup.
 
 #### Optional (both SIM and HW)
 - `publish_torque` (bool): Whether to publish torque measurements.
@@ -38,6 +39,7 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 ```python
 config = {
     "name": "flowgames.torque.torque",
+    "first_episode_number": 0,
     "sampling_hz": 50.0,
     "measure_hz": 200.0,
     "sim_config": {
@@ -53,6 +55,7 @@ config = {
 ```python
 config = {
     "name": "flowgames.torque.torque",
+    "first_episode_number": 0,
     "port": "/dev/ttyUSB1",
     "baud_rate": 38400,
     "timeout": 1.0,
