@@ -16,22 +16,36 @@ from pathlib import Path
 
 import pytest
 
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Collection modifier
+
+# Test locations that talk to physical devices when hardware is attached.
+# Items under these paths are auto-marked ``live_hw`` during collection.
+_LIVE_HW_PATHS = (
+    "tests/units/torque/hw/",
+    "tests/units/actuation/hw/test_myactuator_hardware.py",
+)
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     """Skip opt-in tests unless explicitly selected.
 
-    Two opt-in gates:
+    Three opt-in gates:
 
     - ``run_explicitly``: skipped unless the ``-m`` expression mentions the
       marker.
     - ``integration``: skipped unless ``FLOWGAMES_RUN_SIM_INTEGRATION=1`` is
       set or the ``-m`` expression mentions the marker (the behavior the
       marker description in pyproject.toml documents).
+    - ``live_hw``: tests that command physical devices when hardware is
+      attached. Auto-applied by path (``_LIVE_HW_PATHS``) so a new hardware
+      test file cannot forget the marker; skipped unless
+      ``FLOWGAMES_RUN_HW_TESTS=1`` is set or the ``-m`` expression mentions
+      the marker. Keeps blanket runs (CI, the pre-push pytest hook, parallel
+      local suites) from re-taring or reconfiguring lab devices.
     """
     selected = config.getoption("-m")
     # The substring checks below are deliberate, not exact matches: any -m
@@ -44,6 +58,8 @@ def pytest_collection_modifyitems(
     run_explicitly_selected = bool(selected) and "run_explicitly" in selected
     integration_selected = bool(selected) and "integration" in selected
     integration_env = os.environ.get("FLOWGAMES_RUN_SIM_INTEGRATION") == "1"
+    live_hw_selected = bool(selected) and "live_hw" in selected
+    live_hw_env = os.environ.get("FLOWGAMES_RUN_HW_TESTS") == "1"
 
     skip_run_explicitly = pytest.mark.skip(
         reason="Skipped unless explicitly selected with -m run_explicitly"
@@ -54,7 +70,17 @@ def pytest_collection_modifyitems(
             "selected with -m integration"
         )
     )
+    skip_live_hw = pytest.mark.skip(
+        reason=(
+            "Commands physical devices; skipped unless "
+            "FLOWGAMES_RUN_HW_TESTS=1 is set or selected with -m live_hw"
+        )
+    )
+    rootpath = config.rootpath
     for item in items:
+        rel_path = item.path.relative_to(rootpath).as_posix()
+        if any(rel_path.startswith(prefix) for prefix in _LIVE_HW_PATHS):
+            item.add_marker(pytest.mark.live_hw)
         if "run_explicitly" in item.keywords and not run_explicitly_selected:
             item.add_marker(skip_run_explicitly)
         if (
@@ -63,6 +89,12 @@ def pytest_collection_modifyitems(
             and not integration_env
         ):
             item.add_marker(skip_integration)
+        if (
+            "live_hw" in item.keywords
+            and not live_hw_selected
+            and not live_hw_env
+        ):
+            item.add_marker(skip_live_hw)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
