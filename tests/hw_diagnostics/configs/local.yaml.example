@@ -1,0 +1,67 @@
+# Machine-local configuration overlay -- template.
+#
+# Copy this file to local.yaml (same directory, git-ignored) and fill in the
+# values for YOUR tabletop water channel and the machine driving it. Each
+# top-level section is deep-merged over the committed config with the same
+# name (vision -> configs/vision.yaml, dashboard ->
+# dashboard/configs/dashboard.yaml, ...): nested dicts merge key by key,
+# scalars and lists are replaced whole, and a null value counts as
+# "not set". The overlay also applies when a script is run with an explicit
+# --config.
+#
+# Fresh-install walkthrough with the discovery command for every value:
+# docs/hw_diagnostics/local-config.md
+
+dashboard:
+  torque:
+    # Lists are replaced whole: repeat the full entry for every sensor.
+    # List the USB serial number of each connected GSV-3USB amplifier with:
+    #   uv run python -c "from flowgames.usb import find_devices
+    #   for p in find_devices(vid=0x0403, pid=0x6010, description_contains='GSV'):
+    #       print(p.serial_number, p.device)"
+    sensors:
+      - name: torque_1
+        config: tests/hw_diagnostics/configs/torque_sensor.yaml
+        serial: "12345678"
+      - name: torque_2
+        config: tests/hw_diagnostics/configs/torque_sensor.yaml
+        serial: "87654321"
+
+vision:
+  camera_config:
+    # Laser serial port. Discover it with:
+    #   uv run python -m tests.hw_diagnostics.detect_port.laser
+    # (Or skip pinning it and pass --detect-port to the vision diagnostic;
+    # the dashboard camera section already sets detect_port: true.)
+    laser_port: /dev/ttyUSB3
+    # Homography from the AprilTag calibration workflow (see
+    # docs/guides/manual-testing.md, "Vision -- camera + laser"):
+    #   uv run --extra dev python -m flowgames.vision.hw.calibration.calibration
+    # It writes homography (and the matching offset_x/y, image_width/height
+    # crop) into src/flowgames/vision/hw/calibration/vision.yaml; copy the
+    # matrix here. If your calibrated crop differs from the committed
+    # defaults, also override offset_x/y and image_width/height here.
+    homography:
+      - [1.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0]
+      - [0.0, 0.0, 1.0]
+
+maxon:
+  # Absolute path to Maxon's EPOS Command Library, installed from
+  # maxongroup.com (see docs/hw_diagnostics/maxon-actuation.md for the
+  # install steps). The installer's target is under /opt; find it with:
+  #   ls /opt/EposCmdLib_*/lib/x86_64/libEposCmd.so.*
+  epos_library_path: /opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0
+
+torque_sensor:
+  # Fallback data port used only when neither --detect-port nor --port is
+  # given. /dev/ttyUSB* numbering is not stable across replug, so prefer
+  # --detect-port; to fill this in anyway:
+  #   uv run python -m tests.hw_diagnostics.detect_port.torque_sensor
+  port: /dev/ttyUSB0
+
+apisqueen:
+  # Serial port of the Apisqueen ESC (an STM32 virtual COM port, typically
+  # /dev/ttyACM*). Check `ls /dev/ttyACM*`, or skip pinning it and pass
+  # --detect-port to the diagnostic (the dashboard already detects it).
+  port: /dev/ttyACM0

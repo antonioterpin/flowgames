@@ -18,6 +18,7 @@ from flowgames.logging import attach_console
 from tests.hw_diagnostics._harness import (
     PacedLoop,
     default_config_path,
+    load_local_config,
     resolve_device_or_exit,
 )
 
@@ -150,7 +151,11 @@ def main() -> None:
     args = parser.parse_args()
 
     attach_console()
-    config = gg.load_configuration(args.config)
+    config = load_local_config(
+        "apisqueen",
+        path=args.config,
+        require=() if args.detect_port else ("port",),
+    )
 
     actuator = None
     try:

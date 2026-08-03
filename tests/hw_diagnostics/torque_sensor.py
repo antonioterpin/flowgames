@@ -39,6 +39,7 @@ from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from tests.hw_diagnostics._harness import (
     default_config_path,
+    load_local_config,
     validate_ranges,
 )
 
@@ -282,7 +283,12 @@ def _init_sensor(
     datarate: int | None = None,
 ) -> SensorSession:
     """Initialize one torque sensor and return its session."""
-    config = gg.load_configuration(config_path)
+    # The config's fallback port is only consumed when neither --detect-port
+    # nor --port resolves the device.
+    require = () if (detect_port or port is not None) else ("port",)
+    config = load_local_config(
+        "torque_sensor", path=config_path, require=require
+    )
     _resolve_port(config, detect_port, port)
     if datarate is not None:
         config["measure_hz"] = datarate
@@ -301,7 +307,7 @@ def _init_all_sensors(
     Raises:
         SystemExit: If no sensor is detected.
     """
-    config = gg.load_configuration(config_path)
+    config = load_local_config("torque_sensor", path=config_path)
     if datarate is not None:
         config["measure_hz"] = datarate
     ports = TorqueSensorGSV.detect_port()

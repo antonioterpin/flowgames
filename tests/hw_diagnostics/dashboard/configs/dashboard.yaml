@@ -3,9 +3,9 @@
 # Every section is enabled: the dashboard is DYNAMIC, so a node that is not
 # detected at startup (unplugged, powered off, unreachable) is simply hidden
 # in the UI and listed in its "not detected" strip -- enabling everything
-# costs nothing on a rig that only has some of the hardware. Disable a section
-# (enabled: false) only to keep the dashboard away from hardware that IS
-# connected. Every enabled node runs in its own background worker; the web UI
+# costs nothing on a setup that only has some of the hardware. Disable a
+# section (enabled: false) only to keep the dashboard away from hardware that
+# IS connected. Every enabled node runs in its own worker; the web UI
 # polls their state and (for actuators) pushes per-motor sinusoid commands.
 # Motor commands are in RPM: the commanded value
 # clip(bias + amplitude * sin(2*pi*freq*t)) is clamped to the motor's max.
@@ -25,15 +25,14 @@ torque:
     #   port:        pin an exact /dev/ttyUSB* (NOT stable across replug)
     #   serial:      pin by USB serial number  (stable across replug)
     #   detect_port: auto-pick by slot order   (fragile if the order swaps)
-    # List serials with:
-    #   group_by_device(list_usb_serial_ports(vid=0x0403, pid=0x6010,
-    #       description_contains='GSV'))
+    # Serials are machine-local: set them in local.yaml (see
+    # docs/hw_diagnostics/local-config.md for how to list them).
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      serial: "25456341"     # first amplifier
+      serial: null           # machine-local: set in local.yaml
     - name: torque_2
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
-      serial: "24364234"     # second amplifier
+      serial: null           # machine-local: set in local.yaml
 
 actuators:
   - name: myactuator

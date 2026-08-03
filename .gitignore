@@ -218,6 +218,10 @@ wandb*/
 # zip
 *.zip
 
+# Machine-local diagnostics config overlay (one per install, never commit;
+# see docs/hw_diagnostics/local-config.md)
+tests/hw_diagnostics/configs/local.yaml
+
 # results: experiment outputs, diagnostics artifacts, viz, etc. (never commit)
 results/
 
