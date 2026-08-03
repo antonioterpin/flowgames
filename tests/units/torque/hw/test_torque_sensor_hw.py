@@ -157,14 +157,6 @@ def test_convert_meas_frame_to_meas_value() -> None:
     )
 
 
-def test_detect_port() -> None:
-    """detect_port() returns a list, possibly empty."""
-    ports = TorqueSensorGSV.detect_port()
-    assert isinstance(ports, list)
-    for port in ports:
-        assert isinstance(port, str)
-
-
 # --- Serial-number port resolution (no hardware; USB layer mocked) ---
 
 

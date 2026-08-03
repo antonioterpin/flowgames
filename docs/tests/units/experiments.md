@@ -6,9 +6,8 @@
 | File | Covers |
 |------|--------|
 | `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
-| `test_open_loop_optimizer.py` | The open-loop GridSolver finds the known optimum of the resonant benchmark, with the objective given by `resonant_drag_law` directly (no per-trial subprocess), isolating solver + benchmark from the heavy pipeline. |
 | `test_open_loop_sim_end_to_end.py` | Each grid trial drives the real `ActuatorSim` -> `ChannelStateServer(resonant_drag_law)` -> `TorqueSensorSim` chain over `settings.CHANNEL_RPC`; the GridSolver still selects the resonant frequency through the real coupling. |
-| `test_open_loop_solvers.py` | Every registered solver finds a known optimum: GridSolver with two competing teams, OptunaSolver on the resonant benchmark, and GridXOptunaSolver / NestedOptunaSolver on synthetic bilevel objectives. |
+| `test_open_loop_solvers.py` | Every registered solver finds a known optimum: GridSolver single-team on the resonant benchmark's (freq, amp) grid (objective = `resonant_drag_law` directly, no per-trial subprocess) and with two competing teams, OptunaSolver on the resonant benchmark, and GridXOptunaSolver / NestedOptunaSolver on synthetic bilevel objectives. |
 | `test_resonance_reward.py` | `make_resonance_reward` peaks exactly at the resonant frequency, scores ~0 off-resonance, is linear in amplitude, and reads each team's own speed topic. |
 | `test_sine_spec.py` | `SineSpec` / `parse_sine`: the shared open-loop sine fields (amp, bias, freq_hz) and the `\|amp\| + \|bias\| <= 1` normalization rule shared by setup_v0 and setup_v1. |
 | `test_team_config_presets.py` | Every shipped `teams/*.yaml` preset resolves through `teams_from_config` and stays within the sine norm, so a bad preset fails here instead of crashing every trial subprocess at run time. |

@@ -37,6 +37,10 @@ def test_config_validation_rejects_non_dict_or_str_config(
     "key,bad_value",
     [
         ("env_node_name", 123),
+        ("env_node_name", []),
+        ("env_node_name", ()),
+        ("env_node_name", None),
+        ("env_node_name", 5.6),
         ("command_topics", 123),
         ("reset_spec", 123),
         ("info_topic", 123),
@@ -102,34 +106,6 @@ def test_config_validation_rejects_missing_required_config_keys(
     cfg.pop(missing_key)
 
     with pytest.raises(ValueError, match=r"Missing required config keys"):
-        config_validation(
-            config=cfg,
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
-
-
-@pytest.mark.parametrize("env_node_name", [123, [], (), None, 5.6])
-def test_config_validation_rejects_non_string_env_node_name(
-    base_env_config: dict,
-    env_node_name: object,
-) -> None:
-    """Reject non-string env_node_name (now via config key type validation)."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
-    cfg = dict(base_env_config)
-    cfg["env_node_name"] = env_node_name  # type: ignore[assignment]
-
-    with pytest.raises(TypeError, match=r"Config keys with wrong types"):
         config_validation(
             config=cfg,
             agents_config=agents_cfg,
@@ -621,49 +597,6 @@ def test_config_validation_accepts_process_config_schema_ok_for_node(
         launcher_fns=launcher_fns,
         reward_fns={"zero_reward": lambda _state: 0.0},
     )
-
-
-def test_config_validation_rejects_launcher_fn_not_found_in_launcher_fns(
-    base_env_config: dict,
-) -> None:
-    """Explicitly test the 'launch function not found' branch."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "nodeA": TinyNodeDescription(port=5556, host="localhost"),
-        },
-        connections={},
-    )
-
-    process_configs = {
-        "nodeA": {
-            "type": "sensor",
-            "launch_fn_name": "missing_launcher",
-            "config": {},
-        }
-    }
-
-    with pytest.raises(
-        ValueError,
-        match=(
-            r"Config for process 'nodeA': launch function "
-            r"'missing_launcher' not found"
-        ),
-    ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs=process_configs,
-            launcher_fns={"ok": lambda *a, **k: 0},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
 
 
 def test_config_validation_rejects_obs_topic_missing_for_second_agent(

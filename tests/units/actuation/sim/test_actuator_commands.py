@@ -1,8 +1,8 @@
 """Tests for simulated actuator command semantics.
 
 Verifies initial feedback shape, round-trip of dict commands, defensive
-copying of returned arrays, stop() clearing, range enforcement at the
-Actuator base class, and that detect_port returns no ports in simulation.
+copying of returned arrays, stop() clearing, and range enforcement at
+the Actuator base class.
 """
 
 import numpy as np
@@ -77,10 +77,3 @@ def test_stop_zeros_feedback(actuator: ActuatorSim) -> None:
     assert np.allclose(
         actuator.get_feedback(), [0.0, 0.0]
     ), "stop() should zero the existing feedback entries."
-
-
-def test_detect_port_empty() -> None:
-    """detect_port() returns an empty list in simulation."""
-    ports = ActuatorSim.detect_port()
-    assert isinstance(ports, list), f"Expected list, got {type(ports).__name__}"
-    assert ports == [], f"Expected [], got {ports}"

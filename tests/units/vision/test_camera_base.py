@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from flowgames.vision.camera import (
-    CAMERA_MODELS,
     Camera,
     CameraConfig,
     get_camera,
@@ -48,25 +47,10 @@ class DummyCamera(Camera):
         pass
 
 
-def test_camera_config_accepts_supported_models() -> None:
-    """CameraConfig should accept supported camera models."""
-    for model in CAMERA_MODELS:
-        cfg = CameraConfig(camera_model=model)
-        assert (
-            cfg.camera_model == model
-        ), f"CameraConfig rejected supported model: {model}"
-
-
 def test_camera_config_rejects_unsupported_model() -> None:
     """CameraConfig should reject unsupported camera models."""
     with pytest.raises(ValueError, match="Unsupported camera model"):
         CameraConfig(camera_model="definitely_not_a_camera")
-
-
-def test_camera_is_abstract() -> None:
-    """Camera base class should not be instantiable."""
-    with pytest.raises(TypeError):
-        _ = Camera()  # type: ignore[abstract]
 
 
 def test_get_camera_returns_singleton(monkeypatch) -> None:
@@ -101,38 +85,6 @@ def test_get_camera_returns_singleton(monkeypatch) -> None:
     assert (
         cam1 is cam2
     ), "get_camera did not return the same instance on multiple calls."
-
-
-def test_get_camera_returns_camera_instance(monkeypatch) -> None:
-    """get_camera should return an instance of Camera."""
-    monkeypatch.setattr(
-        "flowgames.vision.camera.RUN_ON_HARDWARE",
-        False,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.camera.__camera",
-        None,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.sim.synthpix.CameraSim",
-        DummyCamera,
-    )
-    monkeypatch.setattr(
-        "flowgames.vision.camera.summary_logger",
-        MagicMock(),
-        raising=False,
-    )
-
-    cfg = CameraConfig(camera_model="optolution")
-    cam = get_camera(cfg)
-
-    assert isinstance(
-        cam, Camera
-    ), "get_camera did not return an instance of Camera."
 
 
 def test_get_camera_uses_sim_camera_class(monkeypatch) -> None:

@@ -1,8 +1,9 @@
 """Every registered open-loop solver finds a known optimum (incl. multi-team).
 
-test_open_loop_optimizer covers only GridSolver on a single team. This exercises
-all four registered solvers and the multi-team / bilevel machinery:
+Exercises all four registered solvers and the multi-team / bilevel machinery:
 
+- GridSolver on a single team over the resonant benchmark's (freq, amp) grid
+  (objective given by ``resonant_drag_law`` directly, no per-trial subprocess).
 - GridSolver with two competing teams scored per trial (optimises only the
   configured ``objective_team``).
 - OptunaSolver searching the sine frequency for the resonant benchmark's 1 Hz
@@ -208,4 +209,52 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
 
     # Outer reaches the bilevel optimum value 4 (a=0, b=1; see docstring).
     assert result.objective_value == pytest.approx(4.0, abs=1e-3)
+    assert (tmp_path / "trials.jsonl").exists()
+
+
+def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
+    """Single-team grid over (freq, amp) selects the resonant point.
+
+    Composes the GridSolver with an objective given by resonant_drag_law
+    (torque maximized by a 1 Hz, max-amplitude sinusoid) and asserts the
+    optimizer selects that grid point. Fast: the objective is the law
+    evaluated directly, not a per-trial subprocess sim run.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+    """
+    freq_key = "teams.motor.sine.freq_hz"
+    amp_key = "teams.motor.sine.amp"
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Score one grid point by the resonant torque it produces.
+
+        Args:
+            params: Grid point mapping the freq and amp keys to candidate
+                sinusoid values.
+
+        Returns:
+            A mapping from the objective team to its resonant torque score.
+        """
+        return {
+            "team_motor": _resonant_torque(params[freq_key], params[amp_key])
+        }
+
+    cfg = GridSolverConfig(
+        params={
+            freq_key: [0.0, 0.5, 1.0, 2.0, 3.0],
+            amp_key: [0.5, 1.0],
+        },
+        objective_team="team_motor",
+        artifacts_dir=tmp_path,
+        direction="maximize",
+    )
+    result = GridSolver(cfg).run(evaluator)
+
+    best = max(result.trials, key=lambda t: t.scores["team_motor"])
+    assert best.params[freq_key] == 1.0
+    assert best.params[amp_key] == 1.0
+    assert result.objective_value == pytest.approx(1.0)
+    # All 10 grid points were enumerated and logged.
+    assert len(result.trials) == 10
     assert (tmp_path / "trials.jsonl").exists()
