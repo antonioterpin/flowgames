@@ -5,12 +5,14 @@ retries on failure up to max_attempts, stops cleanly, and ignores commands
 after stopping.
 """
 
+from collections.abc import Generator
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
 
+import flowgames.logging as fg_logging
 from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.controller import ActuationController
 from flowgames.actuation.sim.ideal import ActuatorSim
@@ -39,7 +41,7 @@ def controller(
     actuator_config: ActuatorConfig,
     monkeypatch: pytest.MonkeyPatch,
     tiny_network_config: TinyNetworkConfig,
-) -> ActuationController:
+) -> Generator[ActuationController, None, None]:
     """Controller with ActuatorSim injected and ComponentNode init bypassed."""
 
     def fake_componentnode_init(self, **kwargs) -> None:
@@ -51,7 +53,11 @@ def controller(
         fake_componentnode_init,
     )
 
-    # Ensure episodic log_value calls in the controller have a start time set.
+    # Ensure episodic log_value calls in the controller have a start time set,
+    # on a fresh state so the mutation cannot leak into other tests; the
+    # previously installed global state is restored on teardown.
+    saved_logging_state = fg_logging.logging_state
+    fg_logging.logging_state = fg_logging.LoggingState()
     start_episode_logging(episode_start_time=0.0)
 
     sim_actuator = ActuatorSim(actuator_config)
@@ -66,7 +72,8 @@ def controller(
         network_config=tiny_network_config,
     )
     controller.publish = MagicMock()  # type: ignore[attr-defined]
-    return controller
+    yield controller
+    fg_logging.logging_state = saved_logging_state
 
 
 def test_on_actuation_command_sets_feedback(

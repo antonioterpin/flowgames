@@ -3,6 +3,7 @@
 import sys
 import threading
 import time
+from collections.abc import Generator
 
 import pytest
 
@@ -15,6 +16,20 @@ from flowgames.environment.finite_state_machine.types import (
     AgentPhase,
     FSMOutcomeType,
 )
+
+
+@pytest.fixture(autouse=True)
+def _tiny_switch_interval() -> Generator[None, None, None]:
+    """Lower the thread switch interval for the test, then restore it.
+
+    A very low switch interval amplifies race conditions in these tests;
+    restoring the saved value keeps the rest of the pytest session from
+    running with a degraded interpreter scheduling interval.
+    """
+    original = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    yield
+    sys.setswitchinterval(original)
 
 
 class YieldingDict(dict):
@@ -77,11 +92,10 @@ def test_sync_actions_concurrent_barrier_releases_once(
     # production code.
     # This is done by replacing internal containers with versions that yield on
     # writes
-    # and setting a very low thread switch interval.
+    # (the autouse fixture already sets a very low thread switch interval).
     fsm._phase = YieldingDict(fsm._phase)
     fsm._pending_actions = YieldingDict(fsm._pending_actions)
     fsm._obs_ready_agents = YieldingDict(fsm._obs_ready_agents)
-    sys.setswitchinterval(1e-6)
 
     # Prepare: both agents must be in COMPUTING_ACTION before they can submit
     # actions.
@@ -211,8 +225,6 @@ def test_sync_obs_concurrent_release_happens_once(
     """
     cfg = sync_obs_cfg
 
-    sys.setswitchinterval(1e-6)
-
     rounds = 200
     for r in range(rounds):
         fsm = FlowGamesFSM(cfg, lock_strategy=lock_strategy)
@@ -306,8 +318,6 @@ def test_sync_actions_concurrent_submit_then_apply_has_no_phantom_deny(
     - If both then apply, the second apply of the same agent will hit DENY.
     """
     cfg = sync_actions_all_no_obs_cfg
-
-    sys.setswitchinterval(1e-6)
 
     rounds = 200
     for r in range(rounds):

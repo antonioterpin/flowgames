@@ -7,6 +7,7 @@ shapes, done flag propagates, and close forwards to client.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import gym
@@ -78,18 +79,27 @@ def obs_shapes() -> dict[str, tuple[int, ...]]:
 
 
 @pytest.fixture
-def ready_feedback() -> dict[str, Any]:
-    """A ready FlowGamesFeedback dictionary."""
-    return {
-        "ready": True,
-        "observation": {
-            "velocity": np.array([1.0, 2.0], dtype=np.float32),
-            "pressure": 0.5,
-        },
-        "reward": 1.0,
-        "episode_done": False,
-        "run_done": False,
-    }
+def make_ready_feedback() -> Callable[[], dict[str, Any]]:
+    """Factory producing fresh ready FlowGamesFeedback dictionaries.
+
+    The wrapper mutates feedback observations in place, so each call
+    returns a brand-new deep structure: sharing one dict between reset()
+    and step() would silently change which branch step() exercises.
+    """
+
+    def _make() -> dict[str, Any]:
+        return {
+            "ready": True,
+            "observation": {
+                "velocity": np.array([1.0, 2.0], dtype=np.float32),
+                "pressure": 0.5,
+            },
+            "reward": 1.0,
+            "episode_done": False,
+            "run_done": False,
+        }
+
+    return _make
 
 
 @pytest.fixture
@@ -112,10 +122,10 @@ def monkeypatched_env(
     monkeypatch: pytest.MonkeyPatch,
     action_descriptions: dict[str, dict[str, Any]],
     obs_shapes: dict[str, tuple[int, ...]],
-    ready_feedback: dict[str, Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
 ) -> FlowGamesGymEnv:
     """FlowGamesGymEnv with RPC fully monkeypatched."""
-    dummy_client = DummyClient(obs_sequence=[ready_feedback])
+    dummy_client = DummyClient(obs_sequence=[make_ready_feedback()])
 
     monkeypatch.setattr(
         "flowgames.environment.wrappers.base_wrapper.portal.Client",
@@ -160,10 +170,12 @@ def test_step_accepts_valid_action(
     monkeypatch: pytest.MonkeyPatch,
     action_descriptions: dict[str, dict[str, Any]],
     obs_shapes: dict[str, tuple[int, ...]],
-    ready_feedback: dict[str, Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
 ) -> None:
     """step() accepts a valid structured action and returns expected types."""
-    dummy_client = DummyClient(obs_sequence=[ready_feedback, ready_feedback])
+    dummy_client = DummyClient(
+        obs_sequence=[make_ready_feedback(), make_ready_feedback()]
+    )
     monkeypatch.setattr(
         "flowgames.environment.wrappers.base_wrapper.portal.Client",
         lambda *args, **kwargs: dummy_client,
@@ -196,11 +208,13 @@ def test_step_propagates_done_flag(
     monkeypatch: pytest.MonkeyPatch,
     action_descriptions: dict[str, dict[str, Any]],
     obs_shapes: dict[str, tuple[int, ...]],
-    ready_feedback: dict[str, Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
     done_feedback: dict[str, Any],
 ) -> None:
     """episode_done in feedback propagates to done=True."""
-    dummy_client = DummyClient(obs_sequence=[ready_feedback, done_feedback])
+    dummy_client = DummyClient(
+        obs_sequence=[make_ready_feedback(), done_feedback]
+    )
     monkeypatch.setattr(
         "flowgames.environment.wrappers.base_wrapper.portal.Client",
         lambda *args, **kwargs: dummy_client,
