@@ -9,8 +9,6 @@ writers can copy the same snapshot and one writer's key silently vanishes
 asserts every key survives.
 """
 
-# ruff: noqa: PLC0415
-
 import sys
 import threading
 from typing import Any
@@ -18,6 +16,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+import flowgames.environment.env as env_module
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.finite_state_machine import FlowGamesFSM
 from flowgames.environment.state import FlowGamesEnvironmentState
@@ -78,8 +77,6 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
     the same snapshot and drop each other's keys, so this assertion fails
     (verified by replacing the lock with a no-op context manager).
     """
-    import flowgames.environment.env as env_module
-
     ENV_NAME = "test-env"
     monkeypatch.setattr(
         env_module,
