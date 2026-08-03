@@ -17,6 +17,48 @@
 
 ---
 
+## Comment width and wrapping
+
+A comment must not push its line past the 80-column limit that
+`[tool.ruff] line-length` sets in `pyproject.toml`, and a comment that wraps
+continues at the column of the `#` it continues:
+
+```python
+    "max_actuation_speed": 0.30,            # unnormalized max speed command
+                                            # (default 0.25)
+```
+
+This holds inside markdown code fences too. ruff cannot see there, so
+annotated config examples are where the rule drifts: they had reached 130
+columns, and every continuation comment in the launcher docs sat one column
+right of its anchor because each new one matched its neighbours.
+
+Two things are exempt, because wrapping them would break working code:
+
+- **Tool directives** — `# type: ignore[...]`, `# noqa: ...`,
+  `# pyright: ignore[...]`, `# pragma: no cover`. These bind to the line they
+  sit on and silence nothing once moved off it.
+- **Comments holding an unbreakable token** longer than the space available,
+  typically a URL.
+
+When a block's comment column is so deep that wrapping would double its
+height, move the annotation above the line instead, or shorten it:
+
+```python
+    # output topic for seeding density
+    "seeding_density_topic": "vision.seeding_density",
+```
+
+The `comment-hygiene` pre-commit hook
+([`scripts/check_comment_hygiene.py`](../../scripts/check_comment_hygiene.py))
+enforces both rules. Run it over the whole repository with:
+
+```bash
+uv run python scripts/check_comment_hygiene.py
+```
+
+---
+
 ## American English
 
 - All prose in this repository uses **American English** spelling.
