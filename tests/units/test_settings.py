@@ -23,29 +23,32 @@ def _restore_settings_module() -> Any:
     importlib.reload(settings_module)
 
 
-def test_wandb_project_default_is_lowercase_flowgames(
+@pytest.mark.parametrize(
+    "override, expected",
+    [
+        pytest.param(None, "flowgames", id="default"),
+        pytest.param("my-custom-project", "my-custom-project", id="override"),
+    ],
+)
+def test_wandb_project_follows_override_env_var(
     monkeypatch: pytest.MonkeyPatch,
+    override: str | None,
+    expected: str,
 ) -> None:
-    """Without the override, the project defaults to ``flowgames``.
+    """``FLOWGAMES_WANDB_PROJECT`` overrides the ``flowgames`` default.
 
-    This matches the project the environment's W&B handler actually logs to,
-    so the default is unified across code paths.
+    The default matches the project the environment's W&B handler actually
+    logs to, so the default is unified across code paths.
     """
     monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
-    monkeypatch.delenv("FLOWGAMES_WANDB_PROJECT", raising=False)
+    if override is None:
+        monkeypatch.delenv("FLOWGAMES_WANDB_PROJECT", raising=False)
+    else:
+        monkeypatch.setenv("FLOWGAMES_WANDB_PROJECT", override)
 
     reloaded = importlib.reload(settings_module)
 
-    assert reloaded.WANDB_PROJECT == "flowgames"
-
-
-def test_wandb_project_honors_override_env_var(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``FLOWGAMES_WANDB_PROJECT`` overrides the default project name."""
-    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
-    monkeypatch.setenv("FLOWGAMES_WANDB_PROJECT", "my-custom-project")
-
-    reloaded = importlib.reload(settings_module)
-
-    assert reloaded.WANDB_PROJECT == "my-custom-project"
+    assert reloaded.WANDB_PROJECT == expected, (
+        f"With FLOWGAMES_WANDB_PROJECT={override!r} the project must be "
+        f"{expected!r}, got {reloaded.WANDB_PROJECT!r}"
+    )

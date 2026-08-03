@@ -31,16 +31,10 @@ def actuator_config() -> ActuatorConfig:
 
 
 @pytest.fixture()
-def tiny_network_config() -> TinyNetworkConfig:
-    """Empty TinyNetworkConfig since the node-init path is bypassed."""
-    return TinyNetworkConfig(nodes={}, connections={})
-
-
-@pytest.fixture()
 def controller(
     actuator_config: ActuatorConfig,
     monkeypatch: pytest.MonkeyPatch,
-    tiny_network_config: TinyNetworkConfig,
+    empty_network_config: TinyNetworkConfig,
 ) -> Generator[ActuationController, None, None]:
     """Controller with ActuatorSim injected and ComponentNode init bypassed."""
 
@@ -69,7 +63,7 @@ def controller(
 
     controller = ActuationController(
         actuator_config=actuator_config,
-        network_config=tiny_network_config,
+        network_config=empty_network_config,
     )
     controller.publish = MagicMock()  # type: ignore[attr-defined]
     yield controller

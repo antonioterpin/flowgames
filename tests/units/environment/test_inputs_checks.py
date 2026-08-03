@@ -1,5 +1,11 @@
-"""Test input validation for FlowGames environment."""
+"""Test input validation for FlowGames environment.
 
+Each test invalidates exactly one ``config_validation`` argument through
+the ``validate`` fixture, which supplies a minimal valid default for every
+other argument.
+"""
+
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -9,28 +15,75 @@ from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.utils import config_validation
 
 
-@pytest.mark.parametrize("config", [123, [], (), None])
-def test_config_validation_rejects_non_dict_or_str_config(
-    config: object,
-) -> None:
-    """config_validation rejects a non-dict / non-str config."""
-    agents_cfg = AgentsConfig(
+def _agents_cfg(agents: dict[str, AgentConfig] | None = None) -> AgentsConfig:
+    """AgentsConfig pointing at the env RPC server, agent-less by default."""
+    return AgentsConfig(
         obs_barrier=False,
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
-        agents={},
+        agents=agents if agents is not None else {},
     )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
 
+
+def _network(
+    *extra_nodes: str, connections: dict | None = None
+) -> TinyNetworkConfig:
+    """A network with the env node plus ``extra_nodes``, ports from 5555 up."""
+    names = ("env", *extra_nodes)
+    return TinyNetworkConfig(
+        nodes={
+            name: TinyNodeDescription(port=5555 + i, host="localhost")
+            for i, name in enumerate(names)
+        },
+        connections=connections if connections is not None else {},
+    )
+
+
+def _camera_network() -> TinyNetworkConfig:
+    """Env + sensor network where env subscribes to the 'camera' topic."""
+    return _network(
+        "sensor",
+        connections={
+            "sensor": {
+                "camera": [TinySubscription(actor="env", cb_name="on_camera")],
+            },
+        },
+    )
+
+
+@pytest.fixture
+def validate(
+    base_env_config: dict, empty_network_config: TinyNetworkConfig
+) -> Callable[..., None]:
+    """Run config_validation with a minimal valid default per argument.
+
+    Keyword overrides replace the corresponding ``config_validation``
+    arguments, so each test states only the input it invalidates.
+    """
+
+    def _validate(**overrides: Any) -> None:
+        kwargs: dict[str, Any] = {
+            "config": dict(base_env_config),
+            "agents_config": _agents_cfg(),
+            "network_config": empty_network_config,
+            "process_configs": {},
+            "launcher_fns": {},
+            "reward_fns": {"zero_reward": lambda _state: 0.0},
+        }
+        kwargs.update(overrides)
+        config_validation(**kwargs)
+
+    return _validate
+
+
+@pytest.mark.parametrize("config", [123, [], (), None])
+def test_config_validation_rejects_non_dict_or_str_config(
+    validate: Callable[..., None],
+    config: object,
+) -> None:
+    """config_validation rejects a non-dict / non-str config."""
     with pytest.raises(ValueError, match=r"config must be a dict"):
-        config_validation(
-            config=config,  # type: ignore[arg-type]
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(config=config)
 
 
 @pytest.mark.parametrize(
@@ -50,31 +103,14 @@ def test_config_validation_rejects_non_dict_or_str_config(
     ],
 )
 def test_config_validation_rejects_wrong_types_for_required_config_keys(
+    validate: Callable[..., None],
     base_env_config: dict,
     key: str,
     bad_value: object,
 ) -> None:
     """config_validation rejects wrong types for required keys."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
-    cfg = dict(base_env_config)
-    cfg[key] = bad_value  # type: ignore[assignment]
-
     with pytest.raises(TypeError, match=r"Config keys with wrong types"):
-        config_validation(
-            config=cfg,
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(config={**base_env_config, key: bad_value})
 
 
 @pytest.mark.parametrize(
@@ -90,30 +126,16 @@ def test_config_validation_rejects_wrong_types_for_required_config_keys(
     ],
 )
 def test_config_validation_rejects_missing_required_config_keys(
+    validate: Callable[..., None],
     base_env_config: dict,
     missing_key: str,
 ) -> None:
     """config_validation rejects missing required config keys."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     cfg = dict(base_env_config)
     cfg.pop(missing_key)
 
     with pytest.raises(ValueError, match=r"Missing required config keys"):
-        config_validation(
-            config=cfg,
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(config=cfg)
 
 
 @pytest.mark.parametrize(
@@ -121,23 +143,14 @@ def test_config_validation_rejects_missing_required_config_keys(
     [123, [], (), None, {"A": "not_an_agent_config"}],
 )
 def test_config_validation_rejects_invalid_agents_config(
-    base_env_config: dict,
+    validate: Callable[..., None],
     agents_config: object,
 ) -> None:
     """Reject invalid agents_config."""
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     with pytest.raises(
         ValueError, match=r"agents_config must be an instance of AgentsConfig"
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_config,  # type: ignore[arg-type]
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(agents_config=agents_config)
 
 
 @pytest.mark.parametrize(
@@ -145,29 +158,15 @@ def test_config_validation_rejects_invalid_agents_config(
     [123, [], (), None, {"nodes": {}, "connections": {}}],
 )
 def test_config_validation_rejects_invalid_network_config(
-    base_env_config: dict,
+    validate: Callable[..., None],
     network_config: object,
 ) -> None:
     """Reject invalid network_config."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-
     with pytest.raises(
         ValueError,
         match=r"network_config must be an instance of TinyNetworkConfig",
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_config,  # type: ignore[arg-type]
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(network_config=network_config)
 
 
 @pytest.mark.parametrize(
@@ -175,27 +174,12 @@ def test_config_validation_rejects_invalid_network_config(
     [123, [], (), None, "not_a_dict"],
 )
 def test_config_validation_rejects_invalid_process_configs(
-    base_env_config: dict,
+    validate: Callable[..., None],
     process_configs: object,
 ) -> None:
     """Reject invalid process_configs."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     with pytest.raises(ValueError, match=r"process_configs must be a dict"):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs=process_configs,  # type: ignore[arg-type]
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(process_configs=process_configs)
 
 
 @pytest.mark.parametrize(
@@ -209,47 +193,22 @@ def test_config_validation_rejects_invalid_process_configs(
     ],
 )
 def test_config_validation_rejects_invalid_launcher_fns(
-    base_env_config: dict,
+    validate: Callable[..., None],
     launcher_fns: object,
 ) -> None:
     """Reject invalid launcher_fns."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     with pytest.raises(
         ValueError, match=r"launcher_fns must be a dict of str to callable"
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns=launcher_fns,  # type: ignore[arg-type]
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        validate(launcher_fns=launcher_fns)
 
 
 def test_config_validation_rejects_missing_env_subscription_for_agent_obs(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Reject when env doesn't subscribe to all agent obs topics."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={
-            "A": AgentConfig(obs_spec=["camera"], reward_fn="zero_reward"),
-        },
-    )
-
-    network_cfg = TinyNetworkConfig(
-        nodes={"env": TinyNodeDescription(port=5555, host="localhost")},
-        connections={},  # env subscribes to nothing
+    agents_cfg = _agents_cfg(
+        {"A": AgentConfig(obs_spec=["camera"], reward_fn="zero_reward")}
     )
 
     with pytest.raises(
@@ -259,74 +218,29 @@ def test_config_validation_rejects_missing_env_subscription_for_agent_obs(
             r"'camera' required by agent 'A'"
         ),
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        # env subscribes to nothing in the default env-only network.
+        validate(agents_config=agents_cfg, network_config=_network())
 
 
 def test_config_validation_rejects_process_config_for_unknown_node(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Reject process_configs entries that refer to unknown nodes/agents."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-
-    network_cfg = TinyNetworkConfig(
-        nodes={"env": TinyNodeDescription(port=5555, host="localhost")},
-        connections={},
-    )
-
-    process_configs: dict[str, dict] = {
-        "unknown_node": {},
-    }
-
     with pytest.raises(
         ValueError,
         match=r"Process config for unknown node/agent 'unknown_node'\.",
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs=process_configs,
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
+        validate(
+            network_config=_network(),
+            process_configs={"unknown_node": {}},
         )
 
 
 def test_config_validation_accepts_minimal_valid_configuration(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Accept minimal valid configuration."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-
-    network_cfg = TinyNetworkConfig(
-        nodes={"env": TinyNodeDescription(port=5555, host="localhost")},
-        connections={},
-    )
-
-    config_validation(
-        config=dict(base_env_config),
-        agents_config=agents_cfg,
-        network_config=network_cfg,
-        process_configs={},
-        launcher_fns={},
-        reward_fns={"zero_reward": lambda _state: 0.0},
-    )
+    validate(network_config=_network())
 
 
 @pytest.mark.parametrize(
@@ -341,30 +255,15 @@ def test_config_validation_accepts_minimal_valid_configuration(
     ],
 )
 def test_config_validation_rejects_invalid_reward_fns_type_or_empty(
-    base_env_config: dict,
+    validate: Callable[..., None],
     reward_fns: Any,
 ) -> None:
     """reward_fns must be a non-empty dict[str, callable]."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     with pytest.raises(
         ValueError,
         match=r"reward_fns must be a non-empty dict of str to callable",
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns=reward_fns,  # type: ignore[arg-type]
-        )
+        validate(reward_fns=reward_fns)
 
 
 @pytest.mark.parametrize(
@@ -376,55 +275,22 @@ def test_config_validation_rejects_invalid_reward_fns_type_or_empty(
     ],
 )
 def test_config_validation_rejects_reward_fns_not_str_to_callable(
-    base_env_config: dict,
+    validate: Callable[..., None],
     reward_fns: dict[Any, Any],
 ) -> None:
     """reward_fns must be dict[str, callable] when non-empty."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(nodes={}, connections={})
-
     with pytest.raises(
         ValueError, match=r"reward_fns must be a dict of str to callable"
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns=reward_fns,  # type: ignore[arg-type]
-        )
+        validate(reward_fns=reward_fns)
 
 
 def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Reject an agent reward_fn that's not present in reward_fns."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={
-            "A": AgentConfig(obs_spec=["camera"], reward_fn="missing_reward"),
-        },
-    )
-
-    # Make a network where env subscribes to "camera" to pass that check
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "sensor": TinyNodeDescription(port=5556, host="localhost"),
-        },
-        connections={
-            "sensor": {
-                "camera": [TinySubscription(actor="env", cb_name="on_camera")],
-            },
-        },
+    agents_cfg = _agents_cfg(
+        {"A": AgentConfig(obs_spec=["camera"], reward_fn="missing_reward")}
     )
 
     with pytest.raises(
@@ -434,14 +300,8 @@ def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
             r"is not defined in reward_fns"
         ),
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        # env subscribes to "camera" so the obs-topic check passes first.
+        validate(agents_config=agents_cfg, network_config=_camera_network())
 
 
 @pytest.mark.parametrize(
@@ -465,165 +325,76 @@ def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
     ],
 )
 def test_config_validation_rejects_bad_process_config(
-    base_env_config: dict,
+    validate: Callable[..., None],
     bad_cfg: dict,
     match: str,
 ) -> None:
     """Reject process_configs entries with invalid schema."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "nodeA": TinyNodeDescription(port=5556, host="localhost"),
-        },
-        connections={},
-    )
-
-    process_configs = {"nodeA": bad_cfg}
-    launcher_fns = {"ok": lambda *a, **k: 0}
-
     with pytest.raises(ValueError, match=match):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs=process_configs,
-            launcher_fns=launcher_fns,
-            reward_fns={"zero_reward": lambda _state: 0.0},
+        validate(
+            network_config=_network("nodeA"),
+            process_configs={"nodeA": bad_cfg},
+            launcher_fns={"ok": lambda *a, **k: 0},
         )
 
 
 @pytest.mark.parametrize("process_cfg", [123, [], None, "not_a_dict"])
 def test_config_validation_rejects_process_cfg_value_not_a_dict(
-    base_env_config: dict,
+    validate: Callable[..., None],
     process_cfg: object,
 ) -> None:
     """Each process config value must itself be a dict."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "nodeA": TinyNodeDescription(port=5556, host="localhost"),
-        },
-        connections={},
-    )
-
     with pytest.raises(
         ValueError, match=r"Config for process 'nodeA' must be a dict"
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={"nodeA": process_cfg},  # type: ignore[dict-item]
+        validate(
+            network_config=_network("nodeA"),
+            process_configs={"nodeA": process_cfg},
             launcher_fns={"ok": lambda *a, **k: 0},
-            reward_fns={"zero_reward": lambda _state: 0.0},
         )
 
 
 def test_config_validation_accepts_process_config_for_agent_name(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """process_configs keys may refer to agents, not only nodes."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={"A": AgentConfig(obs_spec=[], reward_fn="zero_reward")},
+    agents_cfg = _agents_cfg(
+        {"A": AgentConfig(obs_spec=[], reward_fn="zero_reward")}
     )
-    network_cfg = TinyNetworkConfig(
-        nodes={"env": TinyNodeDescription(port=5555, host="localhost")},
-        connections={},
-    )
-
-    process_configs = {
-        "A": {
-            "type": "agent",
-            "launch_fn_name": "ok",
-            "config": {},
-        }
-    }
-    launcher_fns = {"ok": lambda *a, **k: 0}
 
     # should not raise
-    config_validation(
-        config=dict(base_env_config),
+    validate(
         agents_config=agents_cfg,
-        network_config=network_cfg,
-        process_configs=process_configs,
-        launcher_fns=launcher_fns,
-        reward_fns={"zero_reward": lambda _state: 0.0},
+        network_config=_network(),
+        process_configs={
+            "A": {"type": "agent", "launch_fn_name": "ok", "config": {}}
+        },
+        launcher_fns={"ok": lambda *a, **k: 0},
     )
 
 
 def test_config_validation_accepts_process_config_schema_ok_for_node(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Happy-path for process config schema."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={},
-    )
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "nodeA": TinyNodeDescription(port=5556, host="localhost"),
+    validate(
+        network_config=_network("nodeA"),
+        process_configs={
+            "nodeA": {"type": "sensor", "launch_fn_name": "ok", "config": {}}
         },
-        connections={},
-    )
-    process_configs = {
-        "nodeA": {"type": "sensor", "launch_fn_name": "ok", "config": {}}
-    }
-    launcher_fns = {"ok": lambda *a, **k: 0}
-
-    config_validation(
-        config=dict(base_env_config),
-        agents_config=agents_cfg,
-        network_config=network_cfg,
-        process_configs=process_configs,
-        launcher_fns=launcher_fns,
-        reward_fns={"zero_reward": lambda _state: 0.0},
+        launcher_fns={"ok": lambda *a, **k: 0},
     )
 
 
 def test_config_validation_rejects_obs_topic_missing_for_second_agent(
-    base_env_config: dict,
+    validate: Callable[..., None],
 ) -> None:
     """Extra coverage: multiple agents, one has an unsubscribed obs topic."""
-    agents_cfg = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=5555,
-        env_agent_server_name="env",
-        agents={
+    agents_cfg = _agents_cfg(
+        {
             "A": AgentConfig(obs_spec=["camera"], reward_fn="zero_reward"),
             "B": AgentConfig(obs_spec=["missing"], reward_fn="zero_reward"),
-        },
-    )
-
-    network_cfg = TinyNetworkConfig(
-        nodes={
-            "env": TinyNodeDescription(port=5555, host="localhost"),
-            "sensor": TinyNodeDescription(port=5556, host="localhost"),
-        },
-        connections={
-            "sensor": {
-                "camera": [TinySubscription(actor="env", cb_name="on_camera")],
-                # NOTE: no "missing" subscription
-            },
-        },
+        }
     )
 
     with pytest.raises(
@@ -633,11 +404,5 @@ def test_config_validation_rejects_obs_topic_missing_for_second_agent(
             r"'missing' required by agent 'B'"
         ),
     ):
-        config_validation(
-            config=dict(base_env_config),
-            agents_config=agents_cfg,
-            network_config=network_cfg,
-            process_configs={},
-            launcher_fns={},
-            reward_fns={"zero_reward": lambda _state: 0.0},
-        )
+        # The camera network subscribes env to "camera" but not "missing".
+        validate(agents_config=agents_cfg, network_config=_camera_network())

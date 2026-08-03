@@ -7,6 +7,7 @@ nothing. The loop is driven deterministically by having the sensor
 side effect clear ``_running`` after one iteration (no sleeps).
 """
 
+from collections.abc import Callable
 from typing import cast
 from unittest.mock import MagicMock, patch
 
@@ -17,30 +18,36 @@ from flowgames.torque.publisher import TorquePublisher
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 
-def _make_publisher(filter_configs: list[dict]) -> TorquePublisher:
-    """Build a TorquePublisher isolated from TinyROS with a mocked sensor."""
-    torque_config = TorqueSensorConfig.from_config(
-        {
-            "name": "test_node",
-            "sim_config": {},
-            "timeout": 1.0,
-            "filter_configs": filter_configs,
-        }
-    )
-    network_config = TinyNetworkConfig(nodes={}, connections={})
-    with (
-        patch(
-            "flowgames.torque.publisher.ComponentNode.__init__",
-            return_value=None,
-        ),
-        patch(
-            "flowgames.torque.publisher.get_torque_sensor",
-            return_value=MagicMock(),
-        ),
-    ):
-        pub = TorquePublisher(torque_config, network_config)
-    pub.name = "test_node"
-    return pub
+@pytest.fixture
+def make_publisher(
+    empty_network_config: TinyNetworkConfig,
+) -> Callable[[list[dict]], TorquePublisher]:
+    """Factory: TorquePublisher isolated from TinyROS with a mocked sensor."""
+
+    def _make(filter_configs: list[dict]) -> TorquePublisher:
+        torque_config = TorqueSensorConfig.from_config(
+            {
+                "name": "test_node",
+                "sim_config": {},
+                "timeout": 1.0,
+                "filter_configs": filter_configs,
+            }
+        )
+        with (
+            patch(
+                "flowgames.torque.publisher.ComponentNode.__init__",
+                return_value=None,
+            ),
+            patch(
+                "flowgames.torque.publisher.get_torque_sensor",
+                return_value=MagicMock(),
+            ),
+        ):
+            pub = TorquePublisher(torque_config, empty_network_config)
+        pub.name = "test_node"
+        return pub
+
+    return _make
 
 
 def _run_loop_once(pub: TorquePublisher, read_result: object) -> None:
@@ -62,9 +69,11 @@ def _run_loop_once(pub: TorquePublisher, read_result: object) -> None:
     pub._read_loop()
 
 
-def test_read_loop_stores_filtered_measurement() -> None:
+def test_read_loop_stores_filtered_measurement(
+    make_publisher: Callable[[list[dict]], TorquePublisher],
+) -> None:
     """A sensor reading lands in get_torque after passing the filter."""
-    pub = _make_publisher(
+    pub = make_publisher(
         [{"type": "ScaleFilter", "parameters": {"scale": -1.0}}]
     )
 
@@ -76,9 +85,11 @@ def test_read_loop_stores_filtered_measurement() -> None:
     )
 
 
-def test_read_loop_sets_first_measurement_event() -> None:
+def test_read_loop_sets_first_measurement_event(
+    make_publisher: Callable[[list[dict]], TorquePublisher],
+) -> None:
     """The first stored measurement sets the first-measurement event."""
-    pub = _make_publisher([])
+    pub = make_publisher([])
     assert (
         not pub._first_measurement_event.is_set()
     ), "Event must start unset before any measurement arrives."
@@ -93,9 +104,11 @@ def test_read_loop_sets_first_measurement_event() -> None:
     ), "wait_for_first_measurement should report the event as set."
 
 
-def test_read_loop_unfiltered_measurement_is_passed_through() -> None:
+def test_read_loop_unfiltered_measurement_is_passed_through(
+    make_publisher: Callable[[list[dict]], TorquePublisher],
+) -> None:
     """Without filters the raw sensor value is stored unchanged."""
-    pub = _make_publisher([])
+    pub = make_publisher([])
 
     _run_loop_once(pub, 0.75)
 
@@ -105,9 +118,11 @@ def test_read_loop_unfiltered_measurement_is_passed_through() -> None:
     )
 
 
-def test_read_loop_sensor_failure_warns_and_stores_nothing() -> None:
+def test_read_loop_sensor_failure_warns_and_stores_nothing(
+    make_publisher: Callable[[list[dict]], TorquePublisher],
+) -> None:
     """A raising sensor logs a warning and leaves the state untouched."""
-    pub = _make_publisher([])
+    pub = make_publisher([])
     pub._episodic_logger = MagicMock()
 
     _run_loop_once(pub, RuntimeError("sensor exploded"))
@@ -127,9 +142,11 @@ def test_read_loop_sensor_failure_warns_and_stores_nothing() -> None:
     ), "A failed read must not set the first-measurement event."
 
 
-def test_get_torque_asserts_before_first_measurement() -> None:
+def test_get_torque_asserts_before_first_measurement(
+    make_publisher: Callable[[list[dict]], TorquePublisher],
+) -> None:
     """get_torque refuses to run before any measurement was stored."""
-    pub = _make_publisher([])
+    pub = make_publisher([])
 
     with pytest.raises(
         AssertionError,

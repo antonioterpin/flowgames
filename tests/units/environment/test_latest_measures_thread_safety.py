@@ -11,6 +11,7 @@ asserts every key survives.
 
 import sys
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -43,7 +44,7 @@ class NullFSM(FlowGamesFSM):
 
 
 def _build_stub_env(
-    env_name: str, topics: list[str], sync_obs_cfg: Any
+    env_name: str, topics: list[str], agents_cfg: Any
 ) -> FlowGamesEnvironment:
     """Construct a bare FlowGamesEnvironment with only what on_topic needs."""
     env = FlowGamesEnvironment.__new__(FlowGamesEnvironment)
@@ -55,7 +56,7 @@ def _build_stub_env(
         topic: threading.Lock() for topic in topics
     }
     env.state_lock = threading.Lock()
-    env.state = FlowGamesEnvironmentState.initialize(sync_obs_cfg)
+    env.state = FlowGamesEnvironmentState.initialize(agents_cfg)
     env.fsm = NullFSM()
     # Avoid any logging side-effects during the hot path.
     env._sanitize_log_dict = lambda values: {}  # type: ignore[method-assign]
@@ -64,7 +65,7 @@ def _build_stub_env(
 
 
 def test_latest_measurements_concurrent_writes_do_not_lose_keys(
-    sync_obs_cfg: Any,
+    make_agents_config: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Concurrent on_topic writers must not lose each other's keys.
@@ -78,6 +79,7 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
     (verified by replacing the lock with a no-op context manager).
     """
     ENV_NAME = "test-env"
+    agents_cfg = make_agents_config(sync_actions=False, sync_obs=True)
     monkeypatch.setattr(
         env_module,
         "loggers",
@@ -99,7 +101,7 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
                 for i in range(_N_WRITERS)
             ]
             all_topics = [t for ts in topics_by_writer for t in ts]
-            env = _build_stub_env(ENV_NAME, all_topics, sync_obs_cfg)
+            env = _build_stub_env(ENV_NAME, all_topics, agents_cfg)
 
             start = threading.Barrier(_N_WRITERS)
             errors: list[str] = []

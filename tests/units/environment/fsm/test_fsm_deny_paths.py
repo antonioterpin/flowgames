@@ -7,6 +7,8 @@ whose phase is not OBS_AVAILABLE: before any observation arrives
 ``test_fsm_actions.py``.
 """
 
+from collections.abc import Callable
+
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import (
@@ -132,10 +134,10 @@ def test_on_obs_requested_returns_obs_when_available(
 
 
 def test_sync_obs_barrier_denies_partial_readiness(
-    sync_obs_cfg: AgentsConfig,
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """With the obs barrier, a ready agent is still denied until release."""
-    fsm = FlowGamesFSM(sync_obs_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=True))
     # B's full spec (obs2) arrived, but A still misses obs1: barrier holds.
     fsm.on_observation_received("obs2")
 

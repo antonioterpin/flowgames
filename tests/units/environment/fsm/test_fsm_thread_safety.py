@@ -3,7 +3,7 @@
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 
 import pytest
 
@@ -57,7 +57,8 @@ class YieldingSet(set):
 
 @pytest.mark.parametrize("lock_strategy", ["global", "per_agent"])
 def test_sync_actions_concurrent_barrier_releases_once(
-    sync_actions_all_no_obs_cfg: AgentsConfig, lock_strategy: LockStrategies
+    make_agents_config: Callable[..., AgentsConfig],
+    lock_strategy: LockStrategies,
 ) -> None:
     """Sync-actions barrier releases exactly once under concurrency.
 
@@ -85,7 +86,9 @@ def test_sync_actions_concurrent_barrier_releases_once(
     locked, this increases the chance of hitting the bad interleaving (e.g.
     double barrier release).
     """
-    cfg = sync_actions_all_no_obs_cfg
+    cfg = make_agents_config(
+        sync_actions=True, sync_obs=False, obs_specs={"A": [], "B": []}
+    )
     fsm = FlowGamesFSM(cfg, lock_strategy=lock_strategy)
 
     # Amplify thread switches inside on_action_received without touching
@@ -194,7 +197,8 @@ def test_sync_actions_concurrent_barrier_releases_once(
 
 @pytest.mark.parametrize("lock_strategy", ["global", "per_agent"])
 def test_sync_obs_concurrent_release_happens_once(
-    sync_obs_cfg: AgentsConfig, lock_strategy: LockStrategies
+    make_agents_config: Callable[..., AgentsConfig],
+    lock_strategy: LockStrategies,
 ) -> None:
     """Sync-obs barrier must be released exactly once under concurrent delivery.
 
@@ -223,7 +227,7 @@ def test_sync_obs_concurrent_release_happens_once(
       locked, this increases the chance of hitting the bad interleaving (e.g.
       double release).
     """
-    cfg = sync_obs_cfg
+    cfg = make_agents_config(sync_actions=False, sync_obs=True)
 
     rounds = 200
     for r in range(rounds):
@@ -301,7 +305,8 @@ def test_sync_obs_concurrent_release_happens_once(
 
 @pytest.mark.parametrize("lock_strategy", ["global", "per_agent"])
 def test_sync_actions_concurrent_submit_then_apply_has_no_phantom_deny(
-    sync_actions_all_no_obs_cfg: AgentsConfig, lock_strategy: LockStrategies
+    make_agents_config: Callable[..., AgentsConfig],
+    lock_strategy: LockStrategies,
 ) -> None:
     """Two threads submitting concurrently must not produce a phantom DENY.
 
@@ -317,7 +322,9 @@ def test_sync_actions_concurrent_submit_then_apply_has_no_phantom_deny(
       as satisfied and both return APPLY_ACTION for all agents.
     - If both then apply, the second apply of the same agent will hit DENY.
     """
-    cfg = sync_actions_all_no_obs_cfg
+    cfg = make_agents_config(
+        sync_actions=True, sync_obs=False, obs_specs={"A": [], "B": []}
+    )
 
     rounds = 200
     for r in range(rounds):

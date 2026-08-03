@@ -2,12 +2,14 @@
 
 import threading
 import time
+from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
 from tinyros import TinyNetworkConfig
 
 from flowgames.aux_nodes.filter_bank import launch_filter_bank
+from tests.support.null_logger import NullLogger
 
 
 @pytest.fixture
@@ -25,17 +27,12 @@ def config() -> dict:
 
 
 @pytest.fixture
-def network_config(pick_free_port) -> TinyNetworkConfig:
+def network_config(
+    make_node_network_config: Callable[..., TinyNetworkConfig],
+) -> TinyNetworkConfig:
     """TinyROS network config on a free port for the tests."""
-    port = pick_free_port()
-    return TinyNetworkConfig(
-        nodes={"filter_bank_node": MagicMock(port=port, host="localhost")},
-        connections={
-            "filter_bank_node": {
-                "/filter/output": [],
-                "/info": [],
-            }
-        },
+    return make_node_network_config(
+        "filter_bank_node", ["/filter/output", "/info"]
     )
 
 
@@ -55,7 +52,7 @@ def test_launch_filter_bank_runs(
             "flowgames.aux_nodes.filter_bank.filter_bank_launcher.create_component_loggers"
         ) as create_logs,
     ):
-        create_logs.return_value = (MagicMock(), MagicMock())
+        create_logs.return_value = (NullLogger(), NullLogger())
         pub = pub_cls.return_value
         pub.is_stopping = True
         pub.publish = MagicMock()
@@ -130,7 +127,7 @@ def test_launch_filter_bank_without_sampling_hz_uses_event_mode(
         ) as gs,
         patch(
             "flowgames.aux_nodes.filter_bank.filter_bank_launcher.create_component_loggers",
-            return_value=(MagicMock(), MagicMock()),
+            return_value=(NullLogger(), NullLogger()),
         ),
     ):
         pub = pub_cls.return_value
@@ -176,7 +173,7 @@ def test_event_mode_past_run_start_time_does_not_spin(
         ) as gs,
         patch(
             "flowgames.aux_nodes.filter_bank.filter_bank_launcher.create_component_loggers",
-            return_value=(MagicMock(), MagicMock()),
+            return_value=(NullLogger(), NullLogger()),
         ),
     ):
         pub = pub_cls.return_value

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.common.solvers.grid import (
@@ -35,33 +34,7 @@ from experiments.open_loop_optimization.common.solvers.optuna import (
     OptunaSolver,
     OptunaSolverConfig,
 )
-from flowgames.sim_water_channel.laws import resonant_drag_law
-
-_HZ = 30.0
-_PARAMS = {"resonant_freq_hz": 1.0, "update_hz": _HZ, "window_s": 2.0}
-_N = int(2.0 * _HZ) * 2
-
-
-def _resonant_torque(freq: float, amp: float = 1.0) -> float:
-    """Steady-state torque the resonant law yields for a freq/amp sinusoid.
-
-    Args:
-        freq: Sine frequency in Hz of the driving command.
-        amp: Sine amplitude of the driving command.
-
-    Returns:
-        The last non-None torque the law emits over a two-window drive.
-    """
-    state: dict = {}
-    last = 0.0
-    for k in range(_N):
-        u = amp * np.sin(2.0 * np.pi * freq * k / _HZ)
-        sensors, state = resonant_drag_law(
-            _PARAMS, {"m": [float(u)]}, {}, state
-        )
-        if sensors["torque"] is not None:
-            last = float(sensors["torque"])
-    return last
+from tests.support.resonant import resonant_torque
 
 
 def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
@@ -114,7 +87,7 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
         Returns:
             A single-team score equal to the resonant torque at that freq.
         """
-        return {"motor": _resonant_torque(params["freq_hz"])}
+        return {"motor": resonant_torque(params["freq_hz"])}
 
     cfg = OptunaSolverConfig(
         search_space={"freq_hz": {"type": "float", "low": 0.3, "high": 3.0}},
@@ -130,7 +103,7 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     # resonance (off-resonance scores ~0). A meets-or-beats bound against
     # the analytic optimum would flip on any Optuna sampler change and
     # masquerade as a physics regression.
-    reference = _resonant_torque(1.0)
+    reference = resonant_torque(1.0)
     best = max(result.trials, key=lambda t: t.scores.get("motor", -1.0))
     assert best.params["freq_hz"] == pytest.approx(1.0, abs=0.05), (
         "TPE must converge to the 1 Hz resonant frequency, best trial was "
@@ -247,7 +220,7 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
             A mapping from the objective team to its resonant torque score.
         """
         return {
-            "team_motor": _resonant_torque(params[freq_key], params[amp_key])
+            "team_motor": resonant_torque(params[freq_key], params[amp_key])
         }
 
     cfg = GridSolverConfig(

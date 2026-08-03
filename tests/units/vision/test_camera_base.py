@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import pytest
 
 from flowgames.vision.camera import (
@@ -11,15 +9,21 @@ from flowgames.vision.camera import (
     CameraConfig,
     get_camera,
 )
+from tests.support.null_logger import NullLogger
 
 
-class DummyCamera(Camera):
-    """Minimal dummy camera for factory tests."""
+class FakeCameraSim(Camera):
+    """Minimal ``Camera`` subclass standing in for CameraSim in factory tests.
+
+    Distinct from the duck-typed ``FakeHwCamera`` in test_image_publisher:
+    this one implements the ``Camera`` abstract interface so ``get_camera``
+    can construct it.
+    """
 
     hw = False
 
     def __init__(self, _: CameraConfig) -> None:
-        """Initializes the dummy camera."""
+        """Initializes the fake camera."""
         pass
 
     def grab_image(self) -> None:
@@ -47,36 +51,44 @@ class DummyCamera(Camera):
         pass
 
 
+@pytest.fixture
+def sim_camera_factory(
+    monkeypatch: pytest.MonkeyPatch, null_logger: NullLogger
+) -> None:
+    """Route ``get_camera`` to ``FakeCameraSim``.
+
+    Selects the sim path, resets the module's camera singleton, and
+    silences the module logger so the factory can run without hardware.
+    """
+    monkeypatch.setattr(
+        "flowgames.vision.camera.RUN_ON_HARDWARE",
+        False,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "flowgames.vision.camera.__camera",
+        None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "flowgames.vision.sim.synthpix.CameraSim",
+        FakeCameraSim,
+    )
+    monkeypatch.setattr(
+        "flowgames.vision.camera.summary_logger",
+        null_logger,
+        raising=False,
+    )
+
+
 def test_camera_config_rejects_unsupported_model() -> None:
     """CameraConfig should reject unsupported camera models."""
     with pytest.raises(ValueError, match="Unsupported camera model"):
         CameraConfig(camera_model="definitely_not_a_camera")
 
 
-def test_get_camera_returns_singleton(monkeypatch) -> None:
+def test_get_camera_returns_singleton(sim_camera_factory: None) -> None:
     """get_camera should return the same instance on multiple calls."""
-    monkeypatch.setattr(
-        "flowgames.vision.camera.RUN_ON_HARDWARE",
-        False,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.camera.__camera",
-        None,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.sim.synthpix.CameraSim",
-        DummyCamera,
-    )
-    monkeypatch.setattr(
-        "flowgames.vision.camera.summary_logger",
-        MagicMock(),
-        raising=False,
-    )
-
     cfg = CameraConfig(camera_model="optolution")
 
     cam1 = get_camera(cfg)
@@ -87,33 +99,11 @@ def test_get_camera_returns_singleton(monkeypatch) -> None:
     ), "get_camera did not return the same instance on multiple calls."
 
 
-def test_get_camera_uses_sim_camera_class(monkeypatch) -> None:
+def test_get_camera_uses_sim_camera_class(sim_camera_factory: None) -> None:
     """get_camera should use CameraSim when not running on hardware."""
-    monkeypatch.setattr(
-        "flowgames.vision.camera.RUN_ON_HARDWARE",
-        False,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.camera.__camera",
-        None,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "flowgames.vision.sim.synthpix.CameraSim",
-        DummyCamera,
-    )
-    monkeypatch.setattr(
-        "flowgames.vision.camera.summary_logger",
-        MagicMock(),
-        raising=False,
-    )
-
     cfg = CameraConfig(camera_model="optolution")
     cam = get_camera(cfg)
 
     assert isinstance(
-        cam, DummyCamera
+        cam, FakeCameraSim
     ), "get_camera did not use CameraSim when not running on hardware."

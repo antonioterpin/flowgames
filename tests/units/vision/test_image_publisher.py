@@ -19,13 +19,18 @@ import yaml
 from flowgames.vision.publisher import ImagePublisher
 
 
-class DummyCamera:
-    """Minimal dummy camera implementation for ImagePublisher tests."""
+class FakeHwCamera:
+    """Duck-typed hardware camera stand-in for ImagePublisher tests.
+
+    Distinct from ``FakeCameraSim`` in test_camera_base: this one only
+    mimics the attributes/methods ImagePublisher reads off ``get_camera``'s
+    result, without subclassing ``Camera``.
+    """
 
     hw: bool = True
 
     def __init__(self, *args: object, **kwargs: object) -> None:
-        """Initialize the dummy camera."""
+        """Initialize the fake camera."""
         self.callbacks_registered = False
         self.width = 256
         self.height = 256
@@ -93,7 +98,7 @@ def patch_image_publisher_deps(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(
         "flowgames.vision.publisher.get_camera",
-        DummyCamera,
+        FakeHwCamera,
     )
 
     monkeypatch.setattr(
@@ -123,7 +128,7 @@ def patch_image_publisher_for_real_estimators(monkeypatch) -> None:
     """Patch only hardware / ROS pieces, keep real estimators."""
     monkeypatch.setattr(
         "flowgames.vision.publisher.get_camera",
-        DummyCamera,
+        FakeHwCamera,
     )
 
     monkeypatch.setattr(

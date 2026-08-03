@@ -1,5 +1,7 @@
 """Tests for FSM actions."""
 
+from collections.abc import Callable
+
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import (
@@ -8,20 +10,13 @@ from flowgames.environment.finite_state_machine.types import (
 )
 
 
-def _set_to_computing_action(fsm: FlowGamesFSM, agent_id: str) -> None:
-    """Force the agent into COMPUTING_ACTION and clear related bookkeeping."""
-    fsm._phase[agent_id] = AgentPhase.COMPUTING_ACTION
-    fsm._obs_received[agent_id].clear()
-    fsm._pending_actions[agent_id] = False
-    fsm._obs_ready_agents[agent_id] = False
-
-
 def test_async_action_applies_immediately(
-    async_async_cfg: AgentsConfig,
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
 ) -> None:
     """In async-actions mode, action is applied immediately upon receipt."""
-    fsm = FlowGamesFSM(async_async_cfg)
-    _set_to_computing_action(fsm, "A")
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=False))
+    set_to_computing_action(fsm, "A")
 
     out = fsm.on_action_received("A")
 
@@ -37,11 +32,14 @@ def test_async_action_applies_immediately(
     ), "Submitting an action should move the agent to ACTION_SUBMITTED."
 
 
-def test_sync_actions_wait_for_all(sync_actions_cfg: AgentsConfig) -> None:
+def test_sync_actions_wait_for_all(
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
+) -> None:
     """In sync-actions mode, action is held until all agents have submitted."""
-    fsm = FlowGamesFSM(sync_actions_cfg)
-    _set_to_computing_action(fsm, "A")
-    _set_to_computing_action(fsm, "B")
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=True, sync_obs=False))
+    set_to_computing_action(fsm, "A")
+    set_to_computing_action(fsm, "B")
 
     out = fsm.on_action_received("A")
 
@@ -57,11 +55,14 @@ def test_sync_actions_wait_for_all(sync_actions_cfg: AgentsConfig) -> None:
     ), "B should remain in COMPUTING_ACTION until it submits its action."
 
 
-def test_sync_actions_release_on_last(sync_actions_cfg: AgentsConfig) -> None:
+def test_sync_actions_release_on_last(
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
+) -> None:
     """In sync-actions mode, actions release when the last agent submits."""
-    fsm = FlowGamesFSM(sync_actions_cfg)
-    _set_to_computing_action(fsm, "A")
-    _set_to_computing_action(fsm, "B")
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=True, sync_obs=False))
+    set_to_computing_action(fsm, "A")
+    set_to_computing_action(fsm, "B")
 
     out_a = fsm.on_action_received("A")
     out_b = fsm.on_action_received("B")
@@ -93,10 +94,13 @@ def test_sync_actions_release_on_last(sync_actions_cfg: AgentsConfig) -> None:
     ), "B should be ACTION_SUBMITTED until its action is applied."
 
 
-def test_double_action_denied(async_async_cfg: AgentsConfig) -> None:
+def test_double_action_denied(
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
+) -> None:
     """An agent cannot submit a second action before the first is applied."""
-    fsm = FlowGamesFSM(async_async_cfg)
-    _set_to_computing_action(fsm, "A")
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=False))
+    set_to_computing_action(fsm, "A")
 
     fsm.on_action_received("A")
     out = fsm.on_action_received("A")
@@ -112,10 +116,13 @@ def test_double_action_denied(async_async_cfg: AgentsConfig) -> None:
     ), "DENY reason should match the invalid-phase error."
 
 
-def test_action_applied_advances_agent(async_async_cfg: AgentsConfig) -> None:
+def test_action_applied_advances_agent(
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
+) -> None:
     """After an action is applied, the agent waits for observation."""
-    fsm = FlowGamesFSM(async_async_cfg)
-    _set_to_computing_action(fsm, "A")
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=False))
+    set_to_computing_action(fsm, "A")
 
     out = fsm.on_action_received("A")
 
@@ -134,10 +141,10 @@ def test_action_applied_advances_agent(async_async_cfg: AgentsConfig) -> None:
 
 
 def test_action_applied_without_pending_is_denied(
-    async_async_cfg: AgentsConfig,
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """Calling on_action_applied without a pending action is denied."""
-    fsm = FlowGamesFSM(async_async_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=False))
 
     out = fsm.on_action_applied("A")
 
