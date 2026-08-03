@@ -10,14 +10,7 @@ from tinyros import TinyNetworkConfig
 from experiments.drag_control.common.agents.dreamer.dreamerv3.main import main
 from experiments.drag_control.common.agents.dreamer.utils import input_checks
 from flowgames.agents.types import AgentsConfig
-
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+from flowgames.logging import attach_console
 
 
 def launch_dreamer_agent(
@@ -48,6 +41,8 @@ def launch_dreamer_agent(
         network_config: FlowGames network configuration
     """
     input_checks(config)
+
+    attach_console()
 
     logger = gg.get_logger(
         "flowgames.experiments.dreamer_drag_control",

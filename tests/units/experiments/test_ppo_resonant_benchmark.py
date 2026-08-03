@@ -25,7 +25,7 @@ with ``-m rl``.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 import pytest
@@ -63,7 +63,9 @@ class ResonantBenchmarkEnv(gym.Env):
     ``resonant_drag_law`` (verified against the law itself in the test).
     """
 
-    metadata: ClassVar[dict[str, Any]] = {"render_modes": []}
+    # Mirrors ``gymnasium.Env.metadata``, which upstream declares as a plain
+    # (non-ClassVar) annotation; a ClassVar override is an incompatible one.
+    metadata: dict[str, Any] = {"render_modes": []}
 
     def __init__(self) -> None:
         """Initialize the observation/action spaces and the step counter."""
