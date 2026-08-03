@@ -142,7 +142,7 @@ def build_vision_config(
             "triggered_mode": False,
             "sim_config": {
                 "image_shape": [sim_image, sim_image],
-                "seeding_density_range": [0.005, 0.005],
+                "seeding_density_range": [0.02, 0.04],
                 "diameter_ranges": [[2, 4]],
                 "intensity_ranges": [[120, 255]],
                 "initial_flow": {"kind": "vortex", "shift": 4.0},
