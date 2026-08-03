@@ -2,7 +2,7 @@
 
 | File / Folder | What it tests |
 |---|---|
-| `test_state.py` | `FlowGamesEnvironmentState` immutability, structural sharing, GC behavior |
+| `test_state.py` | `FlowGamesEnvironmentState` immutability and structural sharing |
 | `test_types.py` | JAX PyTree compatibility of `FlowGamesAction`/`FlowGamesFeedback`, `FlowGamesInfo` state semantics, `FlowGamesCmd` roundtrips |
 | `test_inputs_checks.py` | Environment config validation: rejection of missing/ill-typed config keys, invalid agents/network/process configs, launcher and reward-fn wiring errors |
 | `test_agents_config_make.py` | `AgentsConfig.make` async-agent handling: async obs and/or actions per agent, sync defaults, unknown-agent rejection |

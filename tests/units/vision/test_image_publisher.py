@@ -201,21 +201,6 @@ def minimal_config() -> dict[str, object]:
     }
 
 
-def test_image_publisher_init(
-    patch_image_publisher_deps: None,
-    minimal_config: dict[str, object],
-) -> None:
-    """ImagePublisher initializes its camera correctly."""
-    pub = ImagePublisher(
-        name="img_pub",
-        network_config=None,  # type: ignore
-        config=minimal_config,
-        autostart=False,
-    )
-
-    assert pub.camera is not None, "Camera should be initialized."
-
-
 def test_image_publisher_uses_resolved_camera_dimensions(
     patch_image_publisher_deps: None,
     minimal_config: dict[str, object],

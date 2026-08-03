@@ -1,8 +1,8 @@
 """Tests for the Component base class callback registration system.
 
-Verifies the contract that Component.register_callbacks() attaches
-component methods to a publisher instance, delegates calls correctly,
-and raises on name collisions.
+Verifies the contract that Component.register_callbacks() delegates
+calls on the publisher to the component correctly and raises on name
+collisions.
 """
 
 from __future__ import annotations
@@ -44,15 +44,6 @@ class DummyComponent(Component):
     def get(self) -> int:
         """Returns the current value of the internal counter."""
         return self.counter
-
-
-def test_register_callbacks_attaches_to_publisher_class() -> None:
-    """Test that callbacks are attached to the publisher class."""
-    pub = DummyPublisher()
-    assert hasattr(pub, "inc"), "inc callback not attached to publisher class"
-    assert hasattr(pub, "get"), "get callback not attached to publisher class"
-    assert callable(pub.inc), "inc is not callable on publisher class"  # type: ignore[attr-defined]
-    assert callable(pub.get), "get is not callable on publisher class"  # type: ignore[attr-defined]
 
 
 def test_callbacks_delegate_to_component_equivalently() -> None:

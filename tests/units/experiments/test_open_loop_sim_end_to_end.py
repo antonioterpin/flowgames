@@ -1,6 +1,6 @@
 """End-to-end: the open-loop GridSolver drives the real sim coupling.
 
-Unlike test_open_loop_optimizer (objective = the law called directly), here
+Unlike test_open_loop_solvers (objective = the law called directly), here
 each grid trial drives the actual ``ActuatorSim`` ->
 ``ChannelStateServer(resonant_drag_law)`` -> ``TorqueSensorSim`` chain over
 ``settings.CHANNEL_RPC`` -- the same push/pull RPC coupling a sim run uses. The

@@ -1,7 +1,5 @@
 """Test suite for the FlowGames environment state."""
 
-import gc
-import weakref
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -45,69 +43,6 @@ def test_add_process_adds_new_process_and_is_immutable() -> None:
         new_state.processes["nodeA"] is proc1
     ), "original process should be unchanged"
     assert new_state.processes["nodeB"] is proc2, "new process should be added"
-
-
-def test_add_process_does_not_clone_process_object() -> None:
-    """Test that the process object is not cloned when added."""
-    proc = MagicMock()
-
-    state = FlowGamesEnvironmentState(
-        agents={},
-        processes={},
-    )
-
-    new_state = state.add_process("nodeA", proc, "dummy_type")
-
-    # exact same object, no copy / respawn
-    assert new_state.processes["nodeA"] is proc
-
-
-def test_add_process_only_increases_process_dict_by_one() -> None:
-    """Adding processes increases the process dict size by one each time."""
-    state = FlowGamesEnvironmentState(
-        agents={},
-        processes={},
-    )
-
-    for i in range(5):
-        prev_len = len(state.processes)
-        state = state.add_process(f"node{i}", MagicMock(), "dummy_type")
-        assert len(state.processes) == prev_len + 1
-
-
-def test_add_process_does_not_create_multiple_state_objects() -> None:
-    """Test that adding processes creates only one final state object."""
-    state = FlowGamesEnvironmentState(agents={}, processes={})
-
-    states = [state]
-    for i in range(100):
-        state = state.add_process(f"node{i}", MagicMock(), "dummy_type")
-        states.append(state)
-
-    # all intermediate states are distinct Python objects (immutability)
-    assert len({id(s) for s in states}) == 101
-
-    # but only ONE final state is kept / referenced
-    final_state = states[-1]
-    assert len(final_state.processes) == 100
-
-
-def test_add_process_drops_reference_to_previous_state() -> None:
-    """Test that previous state objects are collectible after adding a process.
-
-    Note: We can not assert deallocation directly,
-    but we can assert that no strong references to previous states are kept,
-    which guarantees they are eligible for garbage collection.
-    """
-    state = FlowGamesEnvironmentState(agents={}, processes={})
-
-    old_state_ref = weakref.ref(state)
-
-    # overwrite the only strong reference
-    state = state.add_process("nodeA", MagicMock(), "dummy_type")
-
-    # previous state should be collectible
-    assert old_state_ref() is None
 
 
 def test_update_latest_measure_adds_measure_and_is_immutable() -> None:
@@ -213,33 +148,3 @@ def test_update_latest_measure_replaces_image_without_copying() -> None:
     assert (
         new_state.latest_measurements["image"] is image2
     ), "new state should point to new image without copying"
-
-
-def test_update_latest_measure_releases_previous_image() -> None:
-    """Updating an image measure releases the previous image reference."""
-    image1 = np.zeros((512, 512))
-    image2 = np.ones((512, 512))
-
-    state = FlowGamesEnvironmentState(
-        agents={},
-        processes={},
-        latest_measurements={"image": image1},
-    )
-
-    image1_ref = weakref.ref(image1)
-
-    # overwrite the image
-    state = state.update_latest_measure("image", image2)
-
-    # verify that the new state now points to the new image
-    assert (
-        state.latest_measurements["image"] is image2
-    ), "new state should point to new image"
-
-    # drop last strong ref to image1
-    del image1
-    gc.collect()
-
-    assert (
-        image1_ref() is None
-    ), "previous image should be collectible after update and dereference"

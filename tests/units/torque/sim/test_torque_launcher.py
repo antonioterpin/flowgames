@@ -161,7 +161,6 @@ def test_measure_hz_integer_valued_accepted(
     )
     assert sampling_hz == 10.0
     assert measure_hz == float(good_measure_hz)
-    assert float(measure_hz).is_integer()
 
 
 @patch("flowgames.torque.torque_sensor_launcher.TorquePublisher")

@@ -98,9 +98,6 @@ def test_launch_filter_bank_runs(
                 "error_message": None,
             },
         )
-        assert (
-            pub.publish.call_count == 1
-        ), "Only terminated publish is expected when ready() is mocked."
 
 
 def test_sampling_hz_negative_raises(

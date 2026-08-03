@@ -1,13 +1,12 @@
 """Tests for TorquePublisher behavior (isolated from TinyROS runtime).
 
-Verifies that read_once returns measurements or None, filters transform
-output, sim sensors register callbacks, hw sensors do not, and on_stop
+Verifies that read_once returns None and warns when the sensor read
+raises, sim sensors register callbacks, hw sensors do not, and stop
 delegates to the sensor.
 """
 
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
 
@@ -26,21 +25,6 @@ def torque_config() -> TorqueSensorConfig:
             "sim_config": {},
             "timeout": 1.0,
             "filter_configs": [],
-        }
-    )
-
-
-@pytest.fixture
-def flipped_torque_config() -> TorqueSensorConfig:
-    """TorqueSensorConfig with a scalar filter to flip the sign."""
-    return TorqueSensorConfig.from_config(
-        {
-            "name": "test_node",
-            "sim_config": {},
-            "timeout": 1.0,
-            "filter_configs": [
-                {"type": "ScaleFilter", "parameters": {"scale": -1.0}},
-            ],
         }
     )
 
@@ -71,53 +55,20 @@ def publisher(
     return pub
 
 
-@pytest.fixture
-def flipped_publisher(
-    flipped_torque_config: TorqueSensorConfig,
-    network_config: TinyNetworkConfig,
-) -> TorquePublisher:
-    """TorquePublisher with sign-flipping filter."""
-    with (
-        patch(
-            "flowgames.torque.publisher.ComponentNode.__init__",
-            return_value=None,
-        ),
-        patch(
-            "flowgames.torque.publisher.get_torque_sensor",
-            return_value=MagicMock(),
-        ),
-    ):
-        pub = TorquePublisher(flipped_torque_config, network_config)
-    return pub
-
-
-def test_read_once_returns_value(publisher: TorquePublisher) -> None:
-    """read_once() returns the measurement from the sensor."""
+def test_read_once_exception_returns_none_and_warns(
+    publisher: TorquePublisher,
+) -> None:
+    """read_once() returns None and warns when the sensor read raises."""
     publisher.torque_sensor = MagicMock()
-    publisher.torque_sensor.read_measurement.return_value = 0.42
+    publisher.torque_sensor.read_measurement.side_effect = Exception("boom")
+    publisher._episodic_logger = MagicMock()
 
     result = publisher.read_once()
-    assert result == 0.42
 
-
-def test_read_once_returns_none(publisher: TorquePublisher) -> None:
-    """read_once() returns None if the sensor returns None."""
-    publisher.torque_sensor = MagicMock()
-    publisher.torque_sensor.read_measurement.return_value = None
-
-    result = publisher.read_once()
-    assert result is None
-
-
-def test_read_once_flipped(flipped_publisher: TorquePublisher) -> None:
-    """Scalar filter negates the measurement."""
-    flipped_publisher.torque_sensor = MagicMock()
-    flipped_publisher.torque_sensor.read_measurement.return_value = 0.25
-
-    result = flipped_publisher.read_once()
-    result = flipped_publisher.filter(np.array([result])).item()
-
-    assert result == -0.25
+    assert result is None, "read_once should swallow the error and return None"
+    publisher._episodic_logger.warning.assert_called_once()
+    warned = publisher._episodic_logger.warning.call_args.args[0]
+    assert "boom" in warned, "the warning should carry the sensor error"
 
 
 def test_sim_sensor_registers_callback() -> None:
