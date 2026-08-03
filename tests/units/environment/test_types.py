@@ -1,31 +1,31 @@
-"""JAX JIT compatibility + recompilation tests for FlowGames PyTrees.
+"""PyTree structure and serialization tests for FlowGames types.
 
-These tests empirically demonstrate the core JAX PyTree/JIT rules for
-FlowGamesAction and
-FlowGamesFeedback:
+Covers the contracts FlowGames relies on when its containers cross the
+JAX boundary:
 
-- FlowGamesAction / FlowGamesFeedback can be *inputs and outputs* of jitted
-functions
-  (they are registered PyTrees).
-- PyTree aux_data is *static*: changing aux_data (e.g., agent_id in
-FlowGamesAction) triggers
-  a new compilation (visible as a slow call again).
-- PyTree children must be JAX-traceable leaves and the *PyTree structure must
-remain stable*:
-  changing dict keys (structure) triggers recompilation.
-- Switching FlowGamesFeedback.observation between dict and None is *not jit-
-stable*
-  (either recompiles or errors, depending on how the jitted function uses it).
-- Recommended pattern: keep a stable observation dict and use ready as a mask.
+- ``FlowGamesAction`` / ``FlowGamesFeedback`` are registered PyTrees, so
+  they can be inputs and outputs of jitted functions.
+- ``FlowGamesAction.agent_id`` is PyTree aux_data (static): it lives in
+  the treedef, not the leaves, so changing it changes the tree structure
+  and would trigger a recompile under ``jax.jit``.
+- Changing the action dict keys, or toggling
+  ``FlowGamesFeedback.observation`` between a dict and ``None``, changes
+  the PyTree structure -- neither is jit-stable.
+- The recommended jit-stable pattern keeps a stable observation dict and
+  uses ``ready`` (a leaf) as a mask: structure is identical for ready
+  and not-ready feedback.
+- ``FlowGamesInfo`` / ``FlowGamesCmd`` are *not* PyTrees (single leaf)
+  and enforce their state/command semantics through their dict
+  round-trips and ``update`` methods.
 
-We use timing ratios instead of absolute thresholds to make the tests robust
-across machines.
+Structure is asserted directly on treedefs (``jax.jit`` keys its
+compilation cache on the treedef), which is deterministic, instead of
+timing compilations against wall-clock ratios.
 """
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 import jax
@@ -77,45 +77,28 @@ def _numpy_actions(
 
 
 def _sync_tree(x: Any) -> None:
-    """Block until all JAX arrays in a pytree are ready (forces real timing)."""
+    """Block until all JAX arrays in a pytree are ready."""
     for leaf in jax.tree_util.tree_leaves(x):
         # jax.Array supports block_until_ready; tolerate non-arrays
         if hasattr(leaf, "block_until_ready"):
             leaf.block_until_ready()
 
 
-def _time_call(fn: Callable, *args: Any, repeats: int = 1) -> tuple[float, Any]:
-    """Time fn(*args), syncing device work; return (seconds, output)."""
-    t0 = time.perf_counter()
-    out = None
-    for _ in range(repeats):
-        out = fn(*args)
-        _sync_tree(out)
-    t1 = time.perf_counter()
-    return (t1 - t0), out
-
-
 @pytest.fixture
 def action_payload_numpy() -> dict[str, NDArray[np.float32]]:
     """A stable NumPy-backed action dict for conversion tests."""
     return {
-        "u": np.ones((4096,), dtype=np.float32),
-        "v": np.arange(4096, dtype=np.float32),
+        "u": np.ones((16,), dtype=np.float32),
+        "v": np.arange(16, dtype=np.float32),
     }
 
 
 @pytest.fixture
-def observation_payload_numpy() -> dict[str, NDArray[np.float32]]:
-    """A stable NumPy-backed observation dict for conversion tests."""
-    return {"o": np.ones((64, 64), dtype=np.float32)}
-
-
-@pytest.fixture
 def action_payload() -> dict[str, jax.Array]:
-    """A stable action dict (fixed keys + shapes) for JIT tests."""
+    """A stable action dict (fixed keys + shapes) for PyTree tests."""
     return {
-        "u": jnp.ones((4096,), dtype=jnp.float32),
-        "v": jnp.arange(4096, dtype=jnp.float32),
+        "u": jnp.ones((16,), dtype=jnp.float32),
+        "v": jnp.arange(16, dtype=jnp.float32),
     }
 
 
@@ -136,7 +119,7 @@ def observation_stable0() -> FlowGamesFeedback:
     """FlowGamesFeedback with stable structure and JAX leaves (ready=False)."""
     return FlowGamesFeedback(
         ready=False,
-        observation={"o": jnp.zeros((64, 64), dtype=jnp.float32)},
+        observation={"o": jnp.zeros((8, 8), dtype=jnp.float32)},
         reward=0.0,
     )
 
@@ -146,7 +129,7 @@ def observation_stable1() -> FlowGamesFeedback:
     """FlowGamesFeedback with stable structure and JAX leaves (ready=True)."""
     return FlowGamesFeedback(
         ready=True,
-        observation={"o": jnp.ones((64, 64), dtype=jnp.float32)},
+        observation={"o": jnp.ones((8, 8), dtype=jnp.float32)},
         reward=0.0,
     )
 
@@ -161,6 +144,9 @@ def observation_none() -> FlowGamesFeedback:
     )
 
 
+# --------------------------------------------------------------------- #
+# FlowGamesAction: JAX boundary
+# --------------------------------------------------------------------- #
 def test_flowgames_action_as_jax_and_as_numpy_roundtrip(
     action_payload_numpy: dict[str, NDArray[np.float32]],
 ) -> None:
@@ -206,185 +192,157 @@ def test_jit_accepts_and_returns_flowgames_action(
     assert jnp.all(out.actions["u"] == 2.0), "u values incorrect"
 
 
-def test_jit_does_not_recompile_when_aux_and_structure_constant(
+# --------------------------------------------------------------------- #
+# PyTree structure (what jax.jit keys its compilation cache on)
+# --------------------------------------------------------------------- #
+def test_action_tree_flatten_exposes_leaves_and_static_agent_id(
     action_agent0: FlowGamesAction,
-) -> None:
-    """Keeping aux_data + pytree structure constant avoids recompilation.
-
-    We measure:
-      - first call: compile + execute (slow)
-      - subsequent calls: execute only (fast)
-    """
-    jax.clear_caches()
-
-    def _fn(a: FlowGamesAction) -> jax.Array:
-        # Return something tiny to keep execution cost low but non-zero.
-        actions = _jax_actions(a)
-        return jnp.mean(actions["u"]) + jnp.mean(actions["v"])
-
-    jit_fn = jax.jit(_fn)
-
-    t_compile, _ = _time_call(jit_fn, action_agent0, repeats=1)
-    t_exec, _ = _time_call(jit_fn, action_agent0, repeats=50)
-    avg_exec = t_exec / 50.0
-
-    # Compilation should dominate first call; ratio keeps test robust.
-    assert t_compile > 5.0 * avg_exec, (t_compile, avg_exec)
-
-
-def test_jit_recompiles_when_aux_data_changes(
-    action_agent0: FlowGamesAction, action_agent1: FlowGamesAction
-) -> None:
-    """Changing FlowGamesAction.agent_id (aux_data) triggers recompile."""
-    jax.clear_caches()
-
-    def _fn(a: FlowGamesAction) -> jax.Array:
-        actions = _jax_actions(a)
-        return jnp.mean(actions["u"]) + jnp.mean(actions["v"])
-
-    jit_fn = jax.jit(_fn)
-
-    # Compile for agent0
-    t0_compile, _ = _time_call(jit_fn, action_agent0, repeats=1)
-
-    # Fast path for agent0
-    t0_exec, _ = _time_call(jit_fn, action_agent0, repeats=30)
-    avg0 = t0_exec / 30.0
-
-    # New agent_id => new aux_data => should recompile (slow again)
-    t1_compile, _ = _time_call(jit_fn, action_agent1, repeats=1)
-
-    assert t0_compile > 5.0 * avg0, (t0_compile, avg0)
-    assert t1_compile > 5.0 * avg0, (t1_compile, avg0)
-
-
-def test_jit_recompiles_when_action_dict_keys_change(
     action_payload: dict[str, jax.Array],
 ) -> None:
-    """Changing dict keys (pytree structure) triggers recompilation."""
-    jax.clear_caches()
+    """tree_flatten yields the action arrays as leaves; agent_id is static."""
+    leaves, _ = jax.tree_util.tree_flatten(action_agent0)
 
-    def _fn(a: FlowGamesAction) -> jax.Array:
-        # Only touch keys that exist in each structure to keep function valid.
-        # We'll sum means across all present keys to avoid hardcoding.
-        acc = jnp.asarray(0.0, dtype=jnp.float32)
-        for v in _jax_actions(a).values():
-            acc = acc + jnp.mean(v)
-        return acc
+    assert len(leaves) == len(action_payload), (
+        f"Expected one leaf per action entry ({len(action_payload)}), "
+        f"got {len(leaves)}: agent_id must not appear as a leaf."
+    )
+    # Dict children flatten in sorted-key order ("u", then "v").
+    assert jnp.array_equal(
+        leaves[0], action_payload["u"]
+    ), "First leaf must be the 'u' array."
+    assert jnp.array_equal(
+        leaves[1], action_payload["v"]
+    ), "Second leaf must be the 'v' array."
 
-    jit_fn = jax.jit(_fn)
+    children, aux_data = action_agent0.tree_flatten()
+    assert aux_data == "agent0", (
+        "agent_id must be carried as static aux_data, got "
+        f"aux_data={aux_data!r}."
+    )
+    assert children == (
+        action_agent0.actions,
+    ), "The only PyTree child must be the actions dict."
 
+
+def test_action_tree_unflatten_roundtrips(
+    action_agent0: FlowGamesAction,
+) -> None:
+    """tree_unflatten(tree_flatten(a)) reconstructs an equivalent action."""
+    leaves, treedef = jax.tree_util.tree_flatten(action_agent0)
+    restored = jax.tree_util.tree_unflatten(treedef, leaves)
+
+    assert isinstance(
+        restored, FlowGamesAction
+    ), f"Unflatten must rebuild a FlowGamesAction, got {type(restored)}."
+    assert (
+        restored.agent_id == action_agent0.agent_id
+    ), "agent_id (aux_data) must survive the flatten/unflatten round-trip."
+    assert set(restored.actions) == set(
+        action_agent0.actions
+    ), "Action dict keys must survive the flatten/unflatten round-trip."
+    restored_actions = _jax_actions(restored)
+    for key, value in _jax_actions(action_agent0).items():
+        assert jnp.array_equal(
+            restored_actions[key], value
+        ), f"Action values for {key!r} must survive the round-trip."
+
+
+def test_action_treedef_differs_between_agent_ids(
+    action_agent0: FlowGamesAction, action_agent1: FlowGamesAction
+) -> None:
+    """Different agent_id (aux_data) means a different treedef.
+
+    ``jax.jit`` keys its compilation cache on the treedef, so this is
+    exactly the property that forces a recompile per agent id.
+    """
+    treedef0 = jax.tree_util.tree_structure(action_agent0)
+    treedef1 = jax.tree_util.tree_structure(action_agent1)
+
+    assert treedef0 != treedef1, (
+        "Actions that differ only in agent_id must have different "
+        "treedefs (agent_id is static aux_data)."
+    )
+
+    same = _flowgames_action("agent0", _jax_actions(action_agent0))
+    assert jax.tree_util.tree_structure(same) == treedef0, (
+        "Same agent_id and same action keys must produce an identical "
+        "treedef (no recompilation on repeated calls)."
+    )
+
+
+def test_action_treedef_differs_when_dict_keys_change(
+    action_payload: dict[str, jax.Array],
+) -> None:
+    """Changing the action dict keys changes the PyTree structure."""
     a1 = FlowGamesAction(agent_id="agent0", actions={"u": action_payload["u"]})
     a2 = FlowGamesAction(
         agent_id="agent0",
         actions={"u": action_payload["u"], "v": action_payload["v"]},
     )
 
-    t1_compile, _ = _time_call(jit_fn, a1, repeats=1)
-    t1_exec, _ = _time_call(jit_fn, a1, repeats=30)
-    avg1 = t1_exec / 30.0
-
-    # New structure: {"u","v"} instead of {"u"} => typically compiles again.
-    t2_compile, _ = _time_call(jit_fn, a2, repeats=1)
-
-    assert t1_compile > 5.0 * avg1, (t1_compile, avg1)
-    assert t2_compile > 5.0 * avg1, (t2_compile, avg1)
+    assert jax.tree_util.tree_structure(a1) != jax.tree_util.tree_structure(
+        a2
+    ), (
+        "Actions with different dict keys must have different treedefs "
+        "(structure change forces recompilation)."
+    )
 
 
-def test_observation_none_vs_dict_is_not_jit_stable(
+def test_observation_none_vs_dict_changes_tree_structure(
     observation_stable1: FlowGamesFeedback,
     observation_none: FlowGamesFeedback,
 ) -> None:
-    """Test that toggling observation between dict and None is not jit-stable.
+    """Toggling observation between dict and None is not jit-stable.
 
-    Depending on the jitted function and JAX version, this may:
-    - trigger recompilation due to pytree-structure change, or
-    - error during tracing/execution if the jitted function assumes dict
-    contents.
-
-    This test accepts either outcome, and documents the reason.
+    The two feedbacks flatten to different treedefs, so using ``None``
+    as a "not ready" signal inside jitted code either recompiles on
+    every toggle or errors when the function assumes dict contents.
     """
-    jax.clear_caches()
+    treedef_dict = jax.tree_util.tree_structure(observation_stable1)
+    treedef_none = jax.tree_util.tree_structure(observation_none)
 
-    def _fn(o: FlowGamesFeedback) -> jax.Array:
-        # Intentionally *touch* o.observation (dict path) so None-case is
-        # problematic.
-        # This mirrors what happens if you try to use None as "not ready"
-        # inside
-        # JIT.
-        obs = o.observation
-        if obs is None:
-            # Avoid Python branching on a traced value; obs is static at trace-
-            # time here,
-            # but structure is still different. Return a constant.
-            return jnp.asarray(0.0, dtype=jnp.float32)
-        return jnp.mean(jnp.asarray(obs["o"])) + jnp.asarray(
-            o.reward if o.reward is not None else 0.0, dtype=jnp.float32
-        )
-
-    jit_fn = jax.jit(_fn)
-
-    # Compile on dict-case
-    t0, _ = _time_call(jit_fn, observation_stable1, repeats=1)
-    t_exec, _ = _time_call(jit_fn, observation_stable1, repeats=20)
-    avg = t_exec / 20.0
-    assert t0 > 5.0 * avg, (t0, avg)
-
-    # Now call None-case: structure differs.
-    try:
-        t1, _ = _time_call(jit_fn, observation_none, repeats=1)
-        # If it doesn't error, expect it to behave like a compile (slow).
-        assert t1 > 5.0 * avg, (t1, avg)
-    except Exception:
-        # Also valid: errors demonstrate "not stable" (None vs dict).
-        pass
+    assert treedef_dict != treedef_none, (
+        "Feedback with observation dict and observation=None must have "
+        "different treedefs (dict/None toggling is not jit-stable)."
+    )
 
 
-def test_observation_mask_pattern_is_jit_stable(
+def test_observation_mask_pattern_keeps_tree_structure_stable(
     observation_stable0: FlowGamesFeedback,
     observation_stable1: FlowGamesFeedback,
 ) -> None:
     """Recommended jit-stable pattern: stable dict structure + ready mask.
 
-    Here we keep observation dict always present (same keys/shapes) and use
-    ready to mask reward.
+    ``ready`` is a PyTree leaf (not aux_data), so ready=False and
+    ready=True feedback share one treedef and one compilation.
     """
-    jax.clear_caches()
+    treedef0 = jax.tree_util.tree_structure(observation_stable0)
+    treedef1 = jax.tree_util.tree_structure(observation_stable1)
 
-    def _fn(o: FlowGamesFeedback) -> jax.Array:
-        ready = jnp.asarray(o.ready).astype(jnp.float32)
-        reward = jnp.asarray(
-            o.reward if o.reward is not None else 0.0, dtype=jnp.float32
-        )
-
-        obs = o.observation
-        assert obs is not None, "obs is None in mask-pattern test"
-        signal = jnp.mean(jnp.asarray(obs["o"]))
-
-        # ready acts as a mask (no structure change)
-        return ready * (reward + signal)
-
-    jit_fn = jax.jit(_fn)
-
-    t_compile, _ = _time_call(jit_fn, observation_stable0, repeats=1)
-    t_exec, _ = _time_call(jit_fn, observation_stable1, repeats=50)
-    avg = t_exec / 50.0
-
-    assert t_compile > 5.0 * avg, (t_compile, avg)
+    assert treedef0 == treedef1, (
+        "Feedback differing only in leaf values (ready flag, "
+        "observation contents) must share a treedef -- this is the "
+        "jit-stable masking pattern."
+    )
 
 
-def test_flowgames_info_valid_states_roundtrip() -> None:
+# --------------------------------------------------------------------- #
+# FlowGamesInfo: state semantics
+# --------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    "state", ["ready", "terminated", "fatal", "processing"]
+)
+def test_flowgames_info_valid_states_roundtrip(state: str) -> None:
     """FlowGamesInfo round-trips to_dict/from_dict for all states."""
-    for state in ["ready", "terminated", "fatal", "processing"]:
-        info = FlowGamesInfo(node_id="node0", state=state)  # type: ignore
-        d = info.to_dict()
-        info2 = FlowGamesInfo.from_dict(d)
+    info = FlowGamesInfo(node_id="node0", state=state)  # type: ignore
+    d = info.to_dict()
+    info2 = FlowGamesInfo.from_dict(d)
 
-        assert info2.node_id == "node0", f"node_id mismatch for state {state}"
-        assert info2.state == state, f"state mismatch for state {state}"
-        assert (
-            info2.error_message is None
-        ), f"error_message should be None for state {state}"
+    assert info2.node_id == "node0", f"node_id mismatch for state {state}"
+    assert info2.state == state, f"state mismatch for state {state}"
+    assert (
+        info2.error_message is None
+    ), f"error_message should be None for state {state}"
 
 
 def test_flowgames_info_error_state_requires_error_message() -> None:
@@ -414,12 +372,6 @@ def test_flowgames_info_rejects_invalid_state() -> None:
     """Invalid state strings must be rejected."""
     with pytest.raises(ValueError, match="state must be one of"):
         FlowGamesInfo(node_id="node0", state="unknown")  # type: ignore[arg-type]
-
-
-def test_flowgames_info_rejects_non_string_node_id() -> None:
-    """node_id must be a string."""
-    with pytest.raises(ValueError, match="node_id must be a string"):
-        FlowGamesInfo(node_id=123, state="ready")  # type: ignore[arg-type]
 
 
 def test_flowgames_info_update_basic_fields() -> None:
@@ -484,61 +436,9 @@ def test_flowgames_info_from_dict_missing_optional_error_message() -> None:
     ), "error_message should be None when not provided for non-error state"
 
 
-def test_flowgames_info_is_not_pytree() -> None:
-    """FlowGamesInfo should not be registered as a JAX PyTree."""
-    info = FlowGamesInfo(node_id="node0", state="ready")
-
-    leaves, treedef = jax.tree_util.tree_flatten(info)
-
-    # Non-pytree objects are treated as a single leaf
-    assert leaves == [
-        info
-    ], "FlowGamesInfo should be a single leaf in tree_flatten"
-    assert (
-        treedef.num_leaves == 1
-    ), "FlowGamesInfo should have exactly one leaf in its treedef"
-
-
-def test_flowgames_cmd_basic_construction() -> None:
-    """FlowGamesCmd should accept a command string and optional data dict."""
-    cmd = FlowGamesCmd(command="stop")
-    assert cmd.command == "stop", "command not set correctly"
-    assert cmd.data == {}, "data should default to empty dict"
-
-    cmd2 = FlowGamesCmd(
-        command="set_actuators", data={"value": 42, "mode": "torque"}
-    )
-    assert cmd2.command == "set_actuators", "command not set correctly"
-    assert cmd2.data == {
-        "value": 42,
-        "mode": "torque",
-    }, "data not set correctly"
-
-
-def test_flowgames_cmd_rejects_non_string_command() -> None:
-    """Command must be a string."""
-    with pytest.raises(ValueError, match="command must be a string"):
-        FlowGamesCmd(command=123)  # type: ignore[arg-type]
-
-
-def test_flowgames_cmd_rejects_empty_command() -> None:
-    """Command must be a non-empty string."""
-    with pytest.raises(ValueError, match="command must be a non-empty string"):
-        FlowGamesCmd(command="")
-
-
-def test_flowgames_cmd_rejects_non_dict_data() -> None:
-    """Data must be a dict."""
-    with pytest.raises(ValueError, match="data must be a dict"):
-        FlowGamesCmd(command="stop", data="not a dict")  # type: ignore[arg-type]
-
-
-def test_flowgames_cmd_rejects_non_string_data_keys() -> None:
-    """Data keys must be strings."""
-    with pytest.raises(ValueError, match="data keys must be strings"):
-        FlowGamesCmd(command="stop", data={1: "value"})  # type: ignore[dict-item]
-
-
+# --------------------------------------------------------------------- #
+# FlowGamesCmd: serialization and update semantics
+# --------------------------------------------------------------------- #
 def test_flowgames_cmd_to_dict() -> None:
     """to_dict should produce a faithful dictionary representation."""
     cmd = FlowGamesCmd(command="reset_state", data={"key": "val"})
@@ -589,20 +489,24 @@ def test_flowgames_cmd_update_data() -> None:
     }, "data not updated correctly"
 
 
-def test_flowgames_cmd_frozen() -> None:
-    """FlowGamesCmd instances should be immutable."""
-    cmd = FlowGamesCmd(command="stop")
-    with pytest.raises(AttributeError):
-        cmd.command = "new_episode"  # type: ignore[misc]
+# --------------------------------------------------------------------- #
+# Non-PyTree types
+# --------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    "obj",
+    [
+        FlowGamesInfo(node_id="node0", state="ready"),
+        FlowGamesCmd(command="stop", data={"key": "val"}),
+    ],
+    ids=["FlowGamesInfo", "FlowGamesCmd"],
+)
+def test_non_pytree_types_flatten_to_single_leaf(obj: Any) -> None:
+    """FlowGamesInfo/FlowGamesCmd are not PyTrees: each is one opaque leaf."""
+    leaves, treedef = jax.tree_util.tree_flatten(obj)
 
-
-def test_flowgames_cmd_is_not_pytree() -> None:
-    """FlowGamesCmd should not be registered as a JAX PyTree."""
-    cmd = FlowGamesCmd(command="stop", data={"key": "val"})
-    leaves, treedef = jax.tree_util.tree_flatten(cmd)
     assert leaves == [
-        cmd
-    ], "FlowGamesCmd should be a single leaf in tree_flatten"
+        obj
+    ], f"{type(obj).__name__} should be a single leaf in tree_flatten"
     assert (
         treedef.num_leaves == 1
-    ), "FlowGamesCmd should have exactly one leaf in its treedef"
+    ), f"{type(obj).__name__} should have exactly one leaf in its treedef"

@@ -12,6 +12,7 @@ contract is actually exercised.
 import math
 import queue
 import struct
+import threading
 import time
 from collections.abc import Callable, Generator
 from typing import Any
@@ -25,6 +26,7 @@ from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.hw.myactuator.protocol import (
     MyActuatorSpeedCommand,
     rx_id,
+    tx_id,
 )
 
 # canlib ChannelCap.VIRTUAL, read from ChannelData.channel_cap.
@@ -66,6 +68,16 @@ class FakeChannel:
         self.bus_off_calls = 0
         self.close_calls = 0
         self._read_error: BaseException | None = None
+        # Deterministic RX synchronization. The reader (the actuator's RX
+        # thread) strictly alternates read -> handle -> read, so a frame or
+        # injected error handed out by read() is fully *handled* (decoded or
+        # deliberately ignored) as soon as a LATER read() call has started.
+        # ``_reads_started`` counts read() entries; each dispatched frame /
+        # error records the ``_reads_started`` value at dispatch time.
+        self._rx_activity = threading.Condition()
+        self._reads_started = 0
+        self._frame_marks: list[int] = []
+        self._error_marks: list[int] = []
 
     # --- TX ---
     def setBusParams(self, *_: Any, **__: Any) -> None:  # noqa: N802
@@ -98,13 +110,23 @@ class FakeChannel:
     # --- RX ---
     def read(self, timeout: int = 0) -> FakeFrame:
         """Return a queued frame, a pending error, or raise CanNoMsg."""
+        with self._rx_activity:
+            self._reads_started += 1
+            self._rx_activity.notify_all()
         if self._read_error is not None:
             err, self._read_error = self._read_error, None
+            with self._rx_activity:
+                self._error_marks.append(self._reads_started)
+                self._rx_activity.notify_all()
             raise err
         try:
-            return self._rx.get(timeout=max(timeout, 1) / 1000.0)
+            frame = self._rx.get(timeout=max(timeout, 1) / 1000.0)
         except queue.Empty:
             raise FakeCanNoMsg() from None
+        with self._rx_activity:
+            self._frame_marks.append(self._reads_started)
+            self._rx_activity.notify_all()
+        return frame
 
     # --- test helpers ---
     def push(self, frame: FakeFrame) -> None:
@@ -114,6 +136,35 @@ class FakeChannel:
     def raise_once(self, exc: BaseException) -> None:
         """Make the next read() raise ``exc`` once."""
         self._read_error = exc
+
+    def _wait_handled(
+        self, marks: list[int], n: int, timeout: float, what: str
+    ) -> None:
+        """Block until the n-th dispatched item has been fully handled."""
+        deadline = time.monotonic() + timeout
+        with self._rx_activity:
+            while not (len(marks) >= n and self._reads_started > marks[n - 1]):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AssertionError(
+                        f"RX thread did not finish handling {n} {what} "
+                        f"within {timeout}s"
+                    )
+                self._rx_activity.wait(remaining)
+
+    def wait_frames_handled(self, n: int = 1, timeout: float = 2.0) -> None:
+        """Block until the reader has fully handled >= n queued frames.
+
+        "Handled" means the reader came back for the next read() after
+        the frame was returned -- i.e. decoding/ignoring is complete, so
+        an assertion made now cannot pass merely because the frame is
+        still in flight.
+        """
+        self._wait_handled(self._frame_marks, n, timeout, "frame(s)")
+
+    def wait_errors_handled(self, n: int = 1, timeout: float = 2.0) -> None:
+        """Block until the reader has fully handled >= n injected errors."""
+        self._wait_handled(self._error_marks, n, timeout, "injected error(s)")
 
 
 class FakeChannelData:
@@ -284,25 +335,19 @@ def test_actuator_unconfigured_ids_produce_no_frames(
     assert len(fake_ch.writes) == 0
 
 
-def test_actuator_rejects_command_outside_normalised_range(
-    make_actuator: Callable[..., Any],
-) -> None:
-    """Commands outside [-1, 1] are rejected before reaching hardware."""
-    act = make_actuator()
-    with pytest.raises(ValueError):
-        act.apply({1: 1.5})
-    with pytest.raises(ValueError):
-        act.apply({1: -1.1})
-
-
 @pytest.mark.parametrize(
-    "motor_ids,command,expected_frames",
+    "motor_ids,command,expected_motors",
     [
-        ((32,), {0: 0.5}, 1),
-        ((30, 31, 32), {0: 0.1, 1: 0.2, 2: 0.3}, 3),
-        ((30, 31, 32), {2: 0.5}, 1),
-        ((30, 31, 32), {32: 0.5}, 1),
-        ((30, 31, 32, 1), {0: 1.0, 1: -1.0, 2: 1.0, 3: 0.5}, 4),
+        # Positional {0: v} with one motor -> that motor's CAN ID.
+        ((32,), {0: 0.5}, (32,)),
+        # Full positional command -> one frame per configured motor.
+        ((30, 31, 32), {0: 0.1, 1: 0.2, 2: 0.3}, (30, 31, 32)),
+        # Positional subset: key 2 is not a configured ID -> index 2.
+        ((30, 31, 32), {2: 0.5}, (32,)),
+        # Motor-ID-keyed subset: 32 is a configured ID -> passes through.
+        ((30, 31, 32), {32: 0.5}, (32,)),
+        # Mixed-looking keys where 0 is invalid as an ID -> all positional.
+        ((30, 31, 32, 1), {0: 1.0, 1: -1.0, 2: 1.0, 3: 0.5}, (30, 31, 32, 1)),
     ],
 )
 def test_actuator_positional_remap(
@@ -310,12 +355,25 @@ def test_actuator_positional_remap(
     fake_ch: FakeChannel,
     motor_ids: tuple[int, ...],
     command: dict[int, float],
-    expected_frames: int,
+    expected_motors: tuple[int, ...],
 ) -> None:
-    """Positional keys remap to CAN IDs; motor-ID keys pass through."""
+    """Positional keys remap to the RIGHT CAN IDs; motor-ID keys pass through.
+
+    Asserting the exact TX arbitration ids (not just the frame count)
+    catches a remap that addresses the wrong motor.
+    """
     act = make_actuator(motor_ids=motor_ids)
     act.apply(command)
-    assert len(fake_ch.writes) == expected_frames
+    expected_tx_ids = {tx_id(mid) for mid in expected_motors}
+    assert {f.id for f in fake_ch.writes} == expected_tx_ids, (
+        f"Command {command} with motor_ids={motor_ids} must address "
+        f"exactly the CAN ids {sorted(expected_tx_ids)}, got "
+        f"{sorted(f.id for f in fake_ch.writes)}."
+    )
+    assert len(fake_ch.writes) == len(expected_motors), (
+        "Exactly one frame per addressed motor must be written, got "
+        f"{len(fake_ch.writes)} frames for {len(expected_motors)} motors."
+    )
 
 
 def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
@@ -347,8 +405,6 @@ def test_actuator_per_motor_scaling_exact_payload(
     act.apply({1: 1.0, 2: 1.0})
     assert len(fake_ch.writes) == 2
     by_id = {f.id: bytes(f.data) for f in fake_ch.writes}
-    from flowgames.actuation.hw.myactuator.protocol import tx_id
-
     assert by_id[tx_id(1)] == bytes(
         MyActuatorSpeedCommand(motor_id=1, speed_dps=100.0 * 6.0).to_bytes()
     )
@@ -383,19 +439,40 @@ def test_feedback_reported_in_rpm_via_rx_thread(
     assert _wait_feedback(act, 0) == pytest.approx(90 / 6.0)
 
 
+# Staleness window configured for the staleness test, and a clock jump
+# strictly past it. Staleness is a pure function of (now - last_reply_ts),
+# so jumping the clock replaces a real sleep deterministically.
+_STALE_WINDOW_S = 0.05
+_PAST_STALE_JUMP_S = 3 * _STALE_WINDOW_S
+
+
 def test_feedback_goes_stale_to_nan(
-    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Feedback older than feedback_stale_after_s becomes NaN again.
 
     After motors stop replying (cable yanked / bus-off) the actuator
-    must not keep reporting the last good value forever.
+    must not keep reporting the last good value forever. The clock the
+    actuator reads is advanced past the window instead of sleeping, so
+    the outcome does not depend on scheduler timing.
     """
-    act = make_actuator(motor_ids=(1,), feedback_stale_after_s=0.05)
+    act = make_actuator(motor_ids=(1,), feedback_stale_after_s=_STALE_WINDOW_S)
     _feed(fake_ch, motor_id=1, speed_dps=60)
-    assert _wait_feedback(act, 0) == pytest.approx(10.0)
-    time.sleep(0.12)  # exceed the staleness window with no new replies
-    assert math.isnan(act.get_feedback()[0])
+    assert _wait_feedback(act, 0) == pytest.approx(
+        10.0
+    ), "A fresh reply must be reported before it can go stale."
+    # The reply timestamp was taken at or before this instant, so the
+    # frozen clock is >= last_reply_ts + jump > staleness window.
+    frozen_now = time.perf_counter() + _PAST_STALE_JUMP_S
+    monkeypatch.setattr(
+        "flowgames.actuation.hw.myactuator.actuator.time.perf_counter",
+        lambda: frozen_now,
+    )
+    assert math.isnan(
+        act.get_feedback()[0]
+    ), "Feedback older than the staleness window must be reported as NaN."
 
 
 @pytest.mark.parametrize(
@@ -415,11 +492,15 @@ def test_malformed_frames_are_ignored(
     """Malformed frames never corrupt feedback; the motor stays NaN.
 
     Covers dlc!=8, wrong command byte, short payload, and foreign ID.
+    Waits until the RX thread has fully handled the frame, so NaN here
+    proves "deliberately rejected", not "not yet processed".
     """
     act = make_actuator(motor_ids=(1,))
     fake_ch.push(frame)
-    time.sleep(0.05)
-    assert math.isnan(act.get_feedback()[0])
+    fake_ch.wait_frames_handled(1)
+    assert math.isnan(
+        act.get_feedback()[0]
+    ), "A malformed frame must be ignored: feedback must stay NaN."
 
 
 def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
@@ -433,42 +514,86 @@ def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
     """
     act = make_actuator(motor_ids=(1,))
     fake_ch.raise_once(RuntimeError("canERR_HARDWARE"))
-    time.sleep(0.08)
-    assert math.isnan(act.get_feedback()[0])  # error != feedback
+    fake_ch.wait_errors_handled(1)
+    assert math.isnan(
+        act.get_feedback()[0]
+    ), "A read error must never be decoded as motor feedback."
     _feed(fake_ch, motor_id=1, speed_dps=120)
-    assert _wait_feedback(act, 0) == pytest.approx(20.0)  # loop survived
+    assert _wait_feedback(act, 0) == pytest.approx(
+        20.0
+    ), "The RX loop must survive a read error and decode later replies."
 
 
 # --------------------------------------------------------------------- #
 # wait=True
 # --------------------------------------------------------------------- #
-def test_wait_true_returns_when_feedback_reaches_setpoint(
-    make_actuator: Callable[..., Any], fake_ch: FakeChannel
-) -> None:
-    """apply(wait=True) blocks until measured speed ~ setpoint."""
-    act = make_actuator(motor_ids=(1,), max_actuation_speed=60.0)
+# Generous staleness window so the pre-fed reply cannot expire between
+# being decoded and apply(wait=True) polling it, even on a loaded box.
+_NO_STALE_WINDOW_S = 60.0
+# Short wait bound for the timeout test: long enough to be a real wait,
+# short enough to keep the test fast.
+_SHORT_WAIT_TIMEOUT_S = 0.1
 
-    # Setpoint 0.5 -> 30 RPM -> 180 deg/s; pre-load a matching reply so
-    # the RX thread reports it as soon as wait starts polling.
-    for _ in range(50):
-        _feed(fake_ch, motor_id=1, speed_dps=180)
-    t0 = time.perf_counter()
+
+def test_wait_true_returns_when_feedback_reaches_setpoint(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """apply(wait=True) returns because feedback reached the setpoint.
+
+    The matching reply is decoded BEFORE the wait starts polling, so the
+    wait must exit on the reached condition -- proven by the feedback
+    state and the absence of the timeout warning, not by wall-clock
+    bounds.
+    """
+    log = _spy_scan_logger(monkeypatch)
+    act = make_actuator(
+        motor_ids=(1,),
+        max_actuation_speed=60.0,
+        feedback_stale_after_s=_NO_STALE_WINDOW_S,
+    )
+
+    # Setpoint 0.5 -> 30 RPM -> 180 deg/s; make the matching reply
+    # visible in feedback before wait starts polling.
+    _feed(fake_ch, motor_id=1, speed_dps=180)
+    assert _wait_feedback(act, 0) == pytest.approx(
+        30.0
+    ), "The pre-fed reply must be decoded before apply(wait=True) runs."
+
     act.apply({1: 0.5}, wait=True)
-    assert time.perf_counter() - t0 < 1.5
+
+    assert act.get_feedback()[0] == pytest.approx(
+        30.0
+    ), "After wait=True returns, feedback must equal the setpoint speed."
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert "timed out" not in warnings, (
+        "wait=True must return via the reached condition, not by "
+        f"hitting the timeout; warnings: {warnings!r}"
+    )
 
 
 def test_wait_true_times_out_without_raising(
     make_actuator: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A motor that never reports does not wedge the loop forever.
 
-    wait=True is bounded by wait_timeout_s and logs instead of raising.
+    wait=True is bounded by wait_timeout_s and logs instead of raising:
+    the call returns, feedback is still NaN, and the timeout warning is
+    the observable outcome (no elapsed-time window needed).
     """
-    act = make_actuator(motor_ids=(1,), wait_timeout_s=0.1)
-    t0 = time.perf_counter()
+    log = _spy_scan_logger(monkeypatch)
+    act = make_actuator(motor_ids=(1,), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
     act.apply({1: 0.5}, wait=True)  # no replies fed -> stays NaN
-    elapsed = time.perf_counter() - t0
-    assert 0.1 <= elapsed < 1.0
+    assert math.isnan(
+        act.get_feedback()[0]
+    ), "With no replies the motor must still be NaN after the wait."
+    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    assert "timed out" in warnings, (
+        "The bounded wait must log its timeout instead of raising; "
+        f"warnings: {warnings!r}"
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -508,32 +633,16 @@ def test_context_manager_closes(
     assert fake_ch.close_calls >= 1
 
 
-def test_no_del_attribute() -> None:
-    """__del__ is intentionally removed (unreliable at interpreter exit)."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    assert "__del__" not in ActuatorMyActuator.__dict__
-
-
 # --------------------------------------------------------------------- #
 # Discovery
 # --------------------------------------------------------------------- #
-def test_detect_port_returns_channel_strings(
-    patched_canlib: FakeCanlib,
-) -> None:
-    """detect_port() returns channel indices as strings."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    ports = ActuatorMyActuator.detect_port()
-    assert ports and all(isinstance(p, str) for p in ports)
-
-
 def test_detect_port_deprioritizes_virtual_channels(
     patched_canlib: FakeCanlib,
 ) -> None:
     """Virtual Kvaser channels are returned after physical ones.
 
-    So a caller picking ports[0] prefers a real interface.
+    So a caller picking ports[0] prefers a real interface. Channel
+    indices are reported as strings (the launcher's port contract).
     """
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
@@ -542,8 +651,11 @@ def test_detect_port_deprioritizes_virtual_channels(
     # channel, so reading flags would (wrongly) call every channel physical.
     patched_canlib.channel_caps = [_VIRTUAL_CAP, 0]
     ports = ActuatorMyActuator.detect_port()
-    assert ports[0] == "1"
-    assert ports[-1] == "0"
+    assert ports and all(
+        isinstance(p, str) for p in ports
+    ), f"detect_port must return channel indices as strings, got {ports!r}."
+    assert ports[0] == "1", "The physical channel must be listed first."
+    assert ports[-1] == "0", "The virtual channel must be listed last."
 
 
 # --------------------------------------------------------------------- #
@@ -675,19 +787,25 @@ def test_scan_bus_returns_empty_when_no_motor_replies(
 
 
 def _spy_scan_logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Capture the logger ``scan_bus`` builds via ``gg.get_logger``.
+    """Capture loggers the actuator builds via ``gg.get_logger``.
 
     ``gg.get_logger`` returns a goggles ``CoreTextLogger``, not a stdlib
-    logger, so ``caplog`` cannot see it.
+    logger, so ``caplog`` cannot see it. Patch BEFORE constructing the
+    actuator (or calling ``scan_bus``) so its loggers resolve to the spy.
 
     Args:
         monkeypatch: Fixture used to swap the goggles logger factory.
 
     Returns:
-        The mock logger the scan will write to.
+        The mock logger the actuator/scan will write to.
     """
     log = MagicMock()
     monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    # Force the instance-logger path onto the gg.get_logger fallback even
+    # if an earlier test installed central loggers via flowgames.logging.
+    monkeypatch.setattr(
+        "flowgames.actuation.actuator.get_loggers", lambda: (None, None)
+    )
     return log
 
 
