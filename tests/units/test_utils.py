@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from flowgames.utils import align_to_period_grid
@@ -70,22 +68,21 @@ def test_future_start_returned_unchanged() -> None:
     assert result == start, "A future start_time must be returned unchanged."
 
 
-def test_huge_gap_tiny_period_is_o1_and_exact() -> None:
-    """A huge past gap with a tiny period stays O(1) and lands on the grid.
+def test_huge_gap_tiny_period_lands_exactly_on_grid() -> None:
+    """A huge past gap with a tiny period lands exactly on the grid.
 
-    The naive catch-up loop would need ~2**41 float additions here; the closed
-    form must return immediately. ``now`` is chosen exactly representable and on
-    the grid so we can assert exact alignment (no float slack needed).
+    A naive catch-up loop would need ~2**41 float additions here, so the
+    test completing at all demonstrates the closed form; the assertion
+    checks the distinguishing property -- exact grid alignment. ``now``
+    is chosen exactly representable and on the grid so no float slack is
+    needed.
     """
     start = 0.0
     period = 0.5
     now = float(2**40)  # ~1.1e12, exactly representable and a grid multiple
 
-    t0 = time.perf_counter()
     result = align_to_period_grid(start_time=start, now=now, period=period)
-    elapsed = time.perf_counter() - t0
 
-    assert elapsed < 0.1, "Closed form must not do O(n) catch-up iterations."
     assert (
         result == now
     ), "now is on the grid, so the first point >= now is now."
@@ -97,11 +94,8 @@ def test_huge_gap_offset_now_stays_within_one_period() -> None:
     period = 1e-3
     now = 1e9 + 0.3  # ~1e12 periods in the past, off the grid
 
-    t0 = time.perf_counter()
     result = align_to_period_grid(start_time=start, now=now, period=period)
-    elapsed = time.perf_counter() - t0
 
-    assert elapsed < 0.1, "Closed form must not do O(n) catch-up iterations."
     # First grid point >= now: within one period above now (tight tolerance for
     # the large magnitudes involved).
     tol = period + 1e-6

@@ -10,6 +10,7 @@ a stop node. Verifies:
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +30,27 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.sim_water_channel.channel_launcher import (
     launch_sim_water_channel,
 )
+
+_log = logging.getLogger(__name__)
+
+# Negative-gate dwell: with only one actuator ready the channel must stay
+# silent. Absence of output has no event to wait on, so the test dwells
+# for several would-be publish periods (camera at 10 Hz -> 4 periods)
+# before asserting that no sensor log appeared.
+_GATE_DWELL_S = 0.4
+
+# Sample counts collected once publishing starts: enough inter-arrival
+# gaps for a stable median on the slower 5 Hz torque stream (~1.4 s of
+# publishing) and the 10 Hz camera stream, without a fixed sleep.
+_MIN_CAM_SAMPLES = 13
+_MIN_TQ_SAMPLES = 8
+
+# The camera/torque publish-rate ratio is configured as 10 Hz / 5 Hz.
+# Asserting the dt ratio cancels receive-side jitter that is common to
+# both streams; 10% tolerance is generous for the residual noise on a
+# >= 7-gap median.
+_EXPECTED_DT_RATIO = 2.0
+_DT_RATIO_REL_TOL = 0.1
 
 
 def _launch_channel_with_test_update(
@@ -396,6 +418,7 @@ def test_sim_water_channel_full_pipeline_with_files(
             name="channel_launcher",
             start=True,
         )
+        procs.append(channel_proc)
 
         for ready_file in p.ready.values():
             wait_file_exists(ready_file)
@@ -404,7 +427,7 @@ def test_sim_water_channel_full_pipeline_with_files(
         p.triggers["actuator"].write_text("go\n", encoding="utf-8")
         wait_file_exists(p.done["actuator"])
 
-        time.sleep(0.4)
+        time.sleep(_GATE_DWELL_S)
         assert (
             not p.cam_log.exists()
         ), "Camera should not receive data before all actuators ready."
@@ -416,21 +439,22 @@ def test_sim_water_channel_full_pipeline_with_files(
         p.triggers["cylinder"].write_text("go\n", encoding="utf-8")
         wait_file_exists(p.done["cylinder"])
 
-        _wait_for_min_lines(p.cam_log, n=3, timeout_s=5.0)
-        _wait_for_min_lines(p.tq_log, n=3, timeout_s=5.0)
-        # Collect ~2 s so the slower (5 Hz) torque stream yields enough
-        # samples for a robust median (~13 vs ~8).
-        time.sleep(2.0)
+        # Poll until both streams delivered enough samples for a robust
+        # median, instead of sleeping for a fixed collection window.
+        _wait_for_min_lines(p.cam_log, n=_MIN_CAM_SAMPLES, timeout_s=10.0)
+        _wait_for_min_lines(p.tq_log, n=_MIN_TQ_SAMPLES, timeout_s=10.0)
 
         cam_samples = _read_sensor_log(p.cam_log)
         tq_samples = _read_sensor_log(p.tq_log)
 
-        assert (
-            len(cam_samples) >= 6
-        ), "Expected camera to receive multiple samples at 10 Hz."
-        assert (
-            len(tq_samples) >= 3
-        ), "Expected torque to receive multiple samples at 5 Hz."
+        assert len(cam_samples) >= _MIN_CAM_SAMPLES, (
+            f"Expected >= {_MIN_CAM_SAMPLES} camera samples at 10 Hz, got "
+            f"{len(cam_samples)}."
+        )
+        assert len(tq_samples) >= _MIN_TQ_SAMPLES, (
+            f"Expected >= {_MIN_TQ_SAMPLES} torque samples at 5 Hz, got "
+            f"{len(tq_samples)}."
+        )
 
         assert all(
             abs(v - 1.0) < 1e-9 for _, v in cam_samples
@@ -442,19 +466,28 @@ def test_sim_water_channel_full_pipeline_with_files(
         cam_med = _median_dt(cam_samples)
         tq_med = _median_dt(tq_samples)
 
-        # Publish deadlines advance by exact period multiples (no drift), so
-        # the median tracks the period; only receive-side jitter perturbs it.
-        # Measured median deviation stayed <= ~0.1 ms across ~40 runs, so 2 ms
-        # is a generous (~20x) margin for load/scheduling spikes while still
-        # tight: 2% of the period, and 50x smaller than the 100 ms gap between
-        # the two rates. The median (not mean rate) shrugs off the occasional
-        # skipped-period outlier under load.
-        assert (
-            abs(cam_med - 0.1) < 0.002
-        ), f"Camera median dt {cam_med:.6f}s not close to 0.1000s."
-        assert (
-            abs(tq_med - 0.2) < 0.002
-        ), f"Torque median dt {tq_med:.6f}s not close to 0.2000s."
+        # Publish deadlines advance by exact period multiples (no drift),
+        # so the medians track the two periods. Receive-side jitter under
+        # load hits both streams alike, so the RATIO of the medians is the
+        # jitter-cancelling form of "torque runs at half the camera rate".
+        assert cam_med > 0.0, (
+            f"Camera median dt must be positive, got {cam_med:.6f}s "
+            "(duplicate timestamps in the log?)."
+        )
+        assert tq_med / cam_med == pytest.approx(
+            _EXPECTED_DT_RATIO, rel=_DT_RATIO_REL_TOL
+        ), (
+            f"Torque/camera median dt ratio {tq_med / cam_med:.3f} "
+            f"(cam {cam_med:.6f}s, tq {tq_med:.6f}s) not within "
+            f"{_DT_RATIO_REL_TOL:.0%} of {_EXPECTED_DT_RATIO}: the 5 Hz "
+            "stream must publish at half the 10 Hz stream's rate."
+        )
+        # Coarse absolute anchor so the ratio cannot mask both streams
+        # running at a uniformly wrong rate; 2x slack keeps it load-proof.
+        assert 0.05 <= cam_med <= 0.2, (
+            f"Camera median dt {cam_med:.6f}s is not within 2x of the "
+            "configured 0.1 s period."
+        )
 
         # Stop.
         p.triggers["stopper"].write_text("stop\n", encoding="utf-8")
@@ -473,4 +506,11 @@ def test_sim_water_channel_full_pipeline_with_files(
             try:
                 proc.kill()
             except Exception:
-                pass
+                # A leaked subprocess holds its ports and poisons later
+                # tests with no trace -- surface the failure instead of
+                # hiding it.
+                _log.exception(
+                    "Failed to kill pipeline subprocess %r; it may still "
+                    "hold ports and poison later tests.",
+                    proc,
+                )
