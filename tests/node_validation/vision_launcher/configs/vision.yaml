@@ -28,7 +28,9 @@ image_topic: /vision/images
 flow_topic: /vision/flow
 seeding_density_topic: /vision/seeding_density
 ff_estimator_config: tests/node_validation/vision_launcher/configs/flow_estimator.yaml
-seeding_estimator_config: tests/node_validation/vision_launcher/configs/seeding_estimator.yaml
+# Single canonical copy shared with the hardware diagnostics -- the two
+# files were byte-identical, so node validation references it directly.
+seeding_estimator_config: tests/hw_diagnostics/configs/seeding_estimator.yaml
 warmup_iters: 5
 flow_width: 64
 flow_height: 64

@@ -14,8 +14,8 @@ remotely (no GUI / display needed):
 The image size and the estimator output flow shape are both read from the
 config (``--config``); the flow shape follows the estimator's ``resize_flow``
 postprocess (else the full image resolution). Flow visualization reuses the
-feat-canbus ``visualize_flow`` / ``flow_magnitude_heatmap`` helpers, rendered
-to arrays via ``flowgames.utils.figure_to_numpy`` and saved with OpenCV.
+shipped ``flowgames.viewer.transforms`` helpers (``visualize_flow`` /
+``flow_magnitude_heatmap``), saved with OpenCV.
 
 Example:
     GOGGLES_SOCKET=/run/user/$UID/gg-8300.sock \
@@ -36,26 +36,25 @@ import argparse
 import json
 
 import cv2
+import goggles as gg
 import jax
 import jax.numpy as jnp
-import matplotlib
-
-matplotlib.use("Agg")  # headless: render to buffers, never to a display
-
-import goggles as gg
-import matplotlib.pyplot as plt
 import numpy as np
 from flowgym.make import make_estimator
-from matplotlib.figure import Figure
 
 from flowgames.logging import (
     attach_console,
     create_component_loggers,
     set_loggers,
 )
-from flowgames.utils import EPS, figure_to_numpy
+from flowgames.utils import EPS
+from flowgames.viewer.transforms import (
+    flow_magnitude_heatmap,
+    visualize_flow,
+)
 from flowgames.vision.camera import CameraConfig
 from flowgames.vision.sim.synthpix import CameraSim
+from tests.hw_diagnostics._harness import save_gray
 
 DEFAULT_CONFIG = "tests/sim_diagnostics/configs/vision_sim.yaml"
 
@@ -160,72 +159,6 @@ def make_known_flow(
     raise ValueError(f"Unknown flow kind: {kind}")
 
 
-def visualize_flow(
-    flow_field: np.ndarray, step: int = 8, cmap: str = "RdBu"
-) -> Figure:
-    """Visualize a flow field with a vorticity background and quiver overlay.
-
-    Args:
-        flow_field: Flow field (H, W, 2) with u and v components.
-        step: Step size for the quiver overlay.
-        cmap: Colormap for the vorticity background.
-
-    Returns:
-        The matplotlib figure containing the plot.
-    """
-    u = flow_field[..., 0]
-    v = flow_field[..., 1]
-    height, width = u.shape
-    vorticity = np.gradient(v, axis=1) - np.gradient(u, axis=0)
-    mag = float(np.max(np.abs(vorticity))) + EPS
-    y, x = np.mgrid[0:height, 0:width]
-
-    fig, ax = plt.subplots(figsize=(7, 7))
-    ax.imshow(
-        vorticity,
-        origin="lower",
-        cmap=cmap,
-        vmin=-mag,
-        vmax=mag,
-        interpolation="bilinear",
-    )
-    ax.quiver(
-        x[::step, ::step],
-        y[::step, ::step],
-        u[::step, ::step],
-        v[::step, ::step],
-        pivot="mid",
-        color="black",
-        angles="xy",
-        scale_units="xy",
-        width=0.002,
-    )
-    ax.set_aspect("equal")
-    ax.set_title("Estimated flow + vorticity")
-    plt.tight_layout()
-    return fig
-
-
-def flow_magnitude_heatmap(flow: np.ndarray) -> np.ndarray:
-    """Convert flow magnitude to an RGB heatmap (blue low -> red high).
-
-    Args:
-        flow: Optical flow field (H, W, 2).
-
-    Returns:
-        RGB image (H, W, 3), dtype uint8.
-    """
-    mag = np.linalg.norm(flow, axis=-1)
-    norm = (mag - mag.min()) / ((mag.max() - mag.min()) + EPS)
-    rgb = plt.get_cmap("jet")(norm)[..., :3]
-    return (rgb * 255).astype(np.uint8)
-
-
-def _save_gray(path: str, image: np.ndarray) -> None:
-    """Save a grayscale image as an 8-bit PNG."""
-    cv2.imwrite(path, np.clip(image, 0, 255).astype(np.uint8))
-
-
 def _save_rgb(path: str, rgb: np.ndarray) -> None:
     """Save an RGB uint8 image as PNG (converting to OpenCV's BGR)."""
     cv2.imwrite(path, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -301,8 +234,8 @@ def main() -> None:
     img1 = camera.grab_image()
     img2 = camera.grab_image()
     camera.close()
-    _save_gray(os.path.join(args.out, "image1.png"), img1)
-    _save_gray(os.path.join(args.out, "image2.png"), img2)
+    save_gray(os.path.join(args.out, "image1.png"), img1)
+    save_gray(os.path.join(args.out, "image2.png"), img2)
     logger.info(f"Saved PIV pair ({img1.shape}) to {args.out}")
 
     # 2. Reconstruct the flow with the estimator.
@@ -320,11 +253,12 @@ def main() -> None:
     # 3. Save flow artifacts for remote inspection.
     np.save(os.path.join(args.out, "flow_known.npy"), known_flow)
     np.save(os.path.join(args.out, "flow_estimated.npy"), estimated_flow)
-    fig = visualize_flow(estimated_flow)
     _save_rgb(
-        os.path.join(args.out, "flow_estimated_viz.png"), figure_to_numpy(fig)
+        os.path.join(args.out, "flow_estimated_viz.png"),
+        # Auto-scale the vorticity: the reconstructed field's range depends
+        # on the configured shift, so the shipped fixed clip could saturate.
+        visualize_flow(estimated_flow, vorticity_clip=None),
     )
-    plt.close(fig)
     _save_rgb(
         os.path.join(args.out, "flow_estimated_mag.png"),
         flow_magnitude_heatmap(estimated_flow),

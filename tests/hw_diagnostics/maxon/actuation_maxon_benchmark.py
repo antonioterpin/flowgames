@@ -1,7 +1,6 @@
 """Maxon actuation benchmark diagnostics."""
 
 import argparse
-import datetime
 import threading
 import time
 from statistics import mean, median, stdev
@@ -17,84 +16,26 @@ from flowgames.actuation.actuator import (
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
 from flowgames.logging import attach_console
-from flowgames.settings import WANDB_PROJECT
+from tests.hw_diagnostics._harness import (
+    PacedLoop,
+    attach_wandb,
+    default_config_path,
+    log_delay_statistics,
+    log_series,
+    resolve_device_or_exit,
+    validate_ranges,
+)
+
+DEFAULT_CONFIG = default_config_path(__file__, "..", "configs", "maxon.yaml")
 
 logger = gg.get_logger(
-    "flowgames.hw_diagnostics.actuation_maxon_diagnostics_merged",
-    scope="flowgames.hw_diagnostics.actuation_maxon_diagnostics_merged",
+    "flowgames.hw_diagnostics.actuation_maxon_benchmark",
+    scope="flowgames.hw_diagnostics",
     with_metrics=True,
 )
 
-attach_console()
-
 COMMAND_DELAY_RANGES = [0.0001, 0.008]
 FEEDBACK_DELAY_RANGES = [0.001, 0.01]
-
-
-def validate_ranges(ranges: list[float]) -> None:
-    """Raise ValueError if delay ranges are not sorted in ascending order."""
-    if ranges != sorted(ranges):
-        raise ValueError(
-            f"Delay ranges must be sorted in ascending order. Got: {ranges}"
-        )
-
-
-def classify_delays(delays: list[float], ranges: list[float]) -> list[int]:
-    """Bin delays into buckets defined by the given threshold ranges."""
-    counters = [0] * (len(ranges) + 1)
-    for delay in delays:
-        idx = len(ranges)
-        for i, threshold in enumerate(ranges):
-            if delay < threshold:
-                idx = i
-                break
-        counters[idx] += 1
-    return counters
-
-
-def log_delay_statistics(
-    *,
-    title: str,
-    delays: list[float],
-    ranges: list[float],
-    metric_name: str,
-) -> None:
-    """Log delay stats and range distribution; emit WandB scalars."""
-    logger.info("\n\n")
-    logger.info(f"=== {title} ===")
-    logger.info(f"Total measurements: {len(delays)}")
-
-    if not delays:
-        return
-
-    min_delay = min(delays)
-    max_delay = max(delays)
-    mean_delay = mean(delays)
-    median_delay = median(delays)
-    stdev_delay = stdev(delays) if len(delays) > 1 else 0.0
-
-    logger.info(f"Min delay: {min_delay * 1000:.6f} ms")
-    logger.info(f"Max delay: {max_delay * 1000:.6f} ms")
-    logger.info(f"Mean delay: {mean_delay * 1000:.6f} ms")
-    logger.info(f"Median delay: {median_delay * 1000:.6f} ms")
-    logger.info(f"Std dev: {stdev_delay * 1000:.6f} ms")
-
-    counters = classify_delays(delays, ranges)
-    logger.info("\n\n")
-    logger.info("=== Delay Range Distribution ===")
-    for i, threshold in enumerate(ranges):
-        if i == 0:
-            logger.info(f"  < {threshold * 1000:.6f} ms: {counters[i]}")
-        else:
-            logger.info(
-                f"  [{ranges[i - 1] * 1000:.6f}, {threshold * 1000:.6f}) ms: {counters[i]}"
-            )
-    logger.info(f"  >= {ranges[-1] * 1000:.6f} ms: {counters[-1]}")
-
-    logger.info("\n\n")
-    logger.info(f"=== Logging {metric_name} to WandB ===")
-    for idx, delay in enumerate(delays):
-        logger.scalar(name=metric_name, value=delay * 1000, step=idx)
 
 
 def log_feedback_statistics(
@@ -104,7 +45,6 @@ def log_feedback_statistics(
     units: str,
 ) -> None:
     """Log feedback value summary statistics and emit WandB scalars."""
-    logger.info("\n\n")
     logger.info("=== Feedback Value Statistics ===")
     logger.info(f"Total feedback measurements: {len(feedback_values)}")
 
@@ -123,13 +63,11 @@ def log_feedback_statistics(
     logger.info(f"Median feedback: {median_feedback:.6f}")
     logger.info(f"Std dev: {stdev_feedback:.6f}")
 
-    logger.info("\n\n")
-    logger.info("=== Logging feedback values to WandB ===")
-    for idx, feedback in enumerate(feedback_values):
-        value = (
-            feedback if actuation_mode != "position" else feedback * 2 * np.pi
-        )
-        logger.scalar(name=f"feedback_value_{units}", value=value, step=idx)
+    values = [
+        (fb if actuation_mode != "position" else fb * 2 * np.pi)
+        for fb in feedback_values
+    ]
+    log_series(logger, f"feedback_value_{units}", values)
 
 
 def command_value(profile: str, freq_hz: float, elapsed_s: float) -> float:
@@ -149,18 +87,13 @@ def command_worker(
     stop_event: threading.Event,
 ) -> None:
     """Send commands to the actuator at a fixed rate until stop_event is set."""
-    period = 1.0 / rate_hz
-    next_tick = time.perf_counter()
-    t0 = time.perf_counter()
+    pace = PacedLoop(rate_hz)
 
     while not stop_event.is_set():
-        now = time.perf_counter()
-        if now < next_tick:
-            time.sleep(1e-5)
+        if not pace.ready():
             continue
 
-        next_tick += period
-        value = command_value(profile, freq_hz, time.perf_counter() - t0)
+        value = command_value(profile, freq_hz, time.perf_counter() - pace.t0)
         try:
             actuator.apply({actuator.NodeID: value})
         except SerialException as exc:
@@ -189,16 +122,12 @@ def configure_actuator_limits(
 
 def build_actuator(args: argparse.Namespace) -> tuple[ActuatorMaxon, str]:
     """Load config, optionally detect port, return an actuator with units."""
-    config = gg.load_configuration("tests/hw_diagnostics/configs/maxon.yaml")
+    config = gg.load_configuration(args.config)
 
     if args.detect_port:
-        ports = ActuatorMaxon.detect_port()
-        if not ports:
-            logger.error("No Maxon USB device detected.")
-            gg.finish()
-            raise SystemExit(1)
-        config["port"] = ports[0]
-        logger.info(f"Detected Maxon device on port: {config['port']}")
+        config["port"] = resolve_device_or_exit(
+            ActuatorMaxon, "Maxon USB device"
+        )
 
     units = configure_actuator_limits(
         config, args.actuation_mode, args.max_value
@@ -213,28 +142,15 @@ def build_actuator(args: argparse.Namespace) -> tuple[ActuatorMaxon, str]:
     return cast(ActuatorMaxon, actuator), units
 
 
-def setup_wandb(args: argparse.Namespace) -> None:
-    """Attach a WandB handler configured with the current run parameters."""
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    gg.attach(
-        gg.WandBHandler(
-            project=WANDB_PROJECT,
-            config={
-                "experiment": "actuation_maxon_diagnostics_merged",
-                "mode": args.mode,
-                "total_measurements": str(args.total_measurements),
-                "actuation_mode": args.actuation_mode,
-                "max_value": str(args.max_value),
-                "delay_between_iterations": str(args.delay),
-                "command_profile": args.command_profile,
-                "command_frequency_hz": str(args.command_freq),
-                "command_rate_hz": str(args.command_rate),
-                "rpm": str(args.rpm),
-                "run": timestamp,
-            },
-        ),
-        scopes=["flowgames"],
-    )
+def _stop_motor(actuator: ActuatorMaxon) -> None:
+    """Zero the motor command; log (never swallow) a failure to do so."""
+    try:
+        actuator.apply({actuator.NodeID: 0.0})
+        logger.info("Motor stopped.")
+    except Exception as exc:
+        logger.error(
+            f"Failed to stop motor ({exc!r}) -- it may still be spinning."
+        )
 
 
 def run_command_delay(
@@ -287,18 +203,17 @@ def run_command_delay(
             "Stopping Maxon command delay measurement (KeyboardInterrupt)."
         )
     finally:
-        try:
-            actuator.apply({actuator.NodeID: 0.0})
-            logger.info("Motor stopped.")
-        except Exception as exc:
-            logger.warning(f"Failed to stop motor: {exc}")
+        # Teardown only -- the (W&B-replaying) statistics are logged after
+        # the safe-off, not inside it.
+        _stop_motor(actuator)
 
-        log_delay_statistics(
-            title="Command Delay Statistics",
-            delays=delays,
-            ranges=COMMAND_DELAY_RANGES,
-            metric_name="command_delay_ms",
-        )
+    log_delay_statistics(
+        logger,
+        title="Command Delay Statistics",
+        delays=delays,
+        ranges=COMMAND_DELAY_RANGES,
+        metric_name="command_delay_ms",
+    )
 
 
 def run_feedback_delay(
@@ -359,18 +274,15 @@ def run_feedback_delay(
             "Stopping Maxon feedback delay measurement (KeyboardInterrupt)."
         )
     finally:
-        try:
-            actuator.apply({actuator.NodeID: 0.0})
-            logger.info("Motor stopped.")
-        except Exception as exc:
-            logger.warning(f"Failed to stop motor: {exc}")
+        _stop_motor(actuator)
 
-        log_delay_statistics(
-            title="Feedback Delay Statistics",
-            delays=delays,
-            ranges=FEEDBACK_DELAY_RANGES,
-            metric_name="feedback_delay_ms",
-        )
+    log_delay_statistics(
+        logger,
+        title="Feedback Delay Statistics",
+        delays=delays,
+        ranges=FEEDBACK_DELAY_RANGES,
+        metric_name="feedback_delay_ms",
+    )
 
 
 def run_measurement(
@@ -450,23 +362,20 @@ def run_measurement(
             command_thread.join(timeout=2.0)
             logger.info("Command thread stopped.")
 
-        try:
-            actuator.apply({actuator.NodeID: 0.0})
-            logger.info("Motor stopped.")
-        except Exception as exc:
-            logger.warning(f"Failed to stop motor: {exc}")
+        _stop_motor(actuator)
 
-        log_delay_statistics(
-            title="Measurement Delay Statistics",
-            delays=delays,
-            ranges=FEEDBACK_DELAY_RANGES,
-            metric_name="measurement_delay_ms",
-        )
-        log_feedback_statistics(
-            feedback_values=feedback_values,
-            actuation_mode=args.actuation_mode,
-            units=units,
-        )
+    log_delay_statistics(
+        logger,
+        title="Measurement Delay Statistics",
+        delays=delays,
+        ranges=FEEDBACK_DELAY_RANGES,
+        metric_name="measurement_delay_ms",
+    )
+    log_feedback_statistics(
+        feedback_values=feedback_values,
+        actuation_mode=args.actuation_mode,
+        units=units,
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -538,9 +447,20 @@ def parse_args() -> argparse.Namespace:
         help="Fixed speed preset for feedback_delay mode; applied once before reading feedback.",
     )
     parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="Path to the Maxon config YAML (default: the copy next to "
+        "this script's directory, so any working directory works).",
+    )
+    parser.add_argument(
         "--detect-port",
         action="store_true",
         help="Detect the port automatically.",
+    )
+    parser.add_argument(
+        "--no-wandb",
+        action="store_true",
+        help="Do not attach the W&B handler (console output only).",
     )
     args = parser.parse_args()
 
@@ -565,9 +485,25 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Parse arguments, build the actuator, and run the selected mode."""
     args = parse_args()
-    setup_wandb(args)
+    attach_console()
+    attach_wandb(
+        "actuation_maxon_benchmark",
+        {
+            "mode": args.mode,
+            "total_measurements": args.total_measurements,
+            "actuation_mode": args.actuation_mode,
+            "max_value": args.max_value,
+            "delay_between_iterations": args.delay,
+            "command_profile": args.command_profile,
+            "command_frequency_hz": args.command_freq,
+            "command_rate_hz": args.command_rate,
+            "rpm": args.rpm,
+        },
+        enabled=not args.no_wandb,
+    )
     actuator, units = build_actuator(args)
 
     try:
@@ -581,3 +517,7 @@ if __name__ == "__main__":
             raise ValueError(f"Unsupported mode: {args.mode}")
     finally:
         gg.finish()
+
+
+if __name__ == "__main__":
+    main()

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 
+import goggles as gg
+
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
     to_canlib_bitrate,
 )
+from flowgames.logging import attach_console
 
 from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop
 from .helpers import parse_bitrate, parse_motor_speed
@@ -97,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_speed.add_argument(
         "--monitor",
         action="store_true",
-        help="Print motor replies while running",
+        help="Log motor replies while running",
     )
     p_speed.add_argument(
         "--no-stop",
@@ -153,7 +156,11 @@ def main() -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args()
-    return args.func(args)
+    attach_console()
+    try:
+        return args.func(args)
+    finally:
+        gg.finish()
 
 
 __all__ = ["build_parser", "main"]

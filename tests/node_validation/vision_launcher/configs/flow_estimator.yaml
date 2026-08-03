@@ -18,12 +18,6 @@ config:
     - name: resize_flow
       target_height: 16
       target_width: 16
-    # - name: universal_median_test
-    #   epsilon: 0.001
-    #   r_threshold: 2.0
-    #   radius: 1
-    # - name: laplace_interpolation
-    #   num_iter: 16
     - name: temporal_smoothing_ema
       alpha: 0.5
   preprocess:

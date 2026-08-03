@@ -30,12 +30,9 @@ Example (cylinders 1-3, +-150 RPM, a different frequency each):
 """
 
 import argparse
-import datetime
 import math
-import os
 import time
-from dataclasses import dataclass
-from statistics import mean, median, stdev
+from statistics import mean
 from typing import cast
 
 import goggles as gg
@@ -44,15 +41,27 @@ import numpy as np
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorMyActuator
 from flowgames.logging import attach_console
-from flowgames.settings import WANDB_PROJECT
+from tests.hw_diagnostics._harness import (
+    MotorSpec,
+    PacedLoop,
+    attach_wandb,
+    default_config_path,
+    log_delay_statistics,
+    log_series,
+    parse_motor_spec,
+    resolve_device_or_exit,
+    validate_ranges,
+)
+
+DEFAULT_CONFIG = default_config_path(
+    __file__, "..", "configs", "myactuator.yaml"
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_myactuator_benchmark",
-    scope="flowgames.hw_diagnostics.actuation_myactuator_benchmark",
+    scope="flowgames.hw_diagnostics",
     with_metrics=True,
 )
-
-attach_console()
 
 # Histogram thresholds (seconds), kept relaxed like the Maxon benchmark: a
 # single-digit-ms delay is fine, so only >= 10 ms lands in the top bucket.
@@ -60,140 +69,20 @@ COMMAND_DELAY_RANGES = [0.001, 0.01]
 FEEDBACK_READ_RANGES = [0.001, 0.01]
 
 
-@dataclass
-class MotorSpec:
-    """Per-motor sinusoid: ``bias + ampl * sin(2*pi*freq*t)`` in RPM."""
-
-    motor_id: int
-    bias_rpm: float
-    ampl_rpm: float = 0.0
-    freq_hz: float = 0.0
-
-
-def parse_motor_spec(item: str) -> MotorSpec:
-    """Parse 'ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]' into a MotorSpec."""
-    if "=" not in item:
-        raise argparse.ArgumentTypeError(
-            "Expected MOTOR_ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]], "
-            "e.g. 1=60 or 1=0:150:0.5"
-        )
-    motor_s, rest = item.split("=", 1)
-    parts = rest.split(":")
-    try:
-        return MotorSpec(
-            motor_id=int(motor_s),
-            bias_rpm=float(parts[0]),
-            ampl_rpm=float(parts[1]) if len(parts) > 1 else 0.0,
-            freq_hz=float(parts[2]) if len(parts) > 2 else 0.0,
-        )
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(
-            f"Invalid motor spec '{item}': {e}"
-        ) from e
-
-
-def validate_ranges(ranges: list[float]) -> None:
-    """Raise ValueError if delay ranges are not sorted in ascending order."""
-    if ranges != sorted(ranges):
-        raise ValueError(
-            f"Delay ranges must be sorted in ascending order. Got: {ranges}"
-        )
-
-
-def classify_delays(delays: list[float], ranges: list[float]) -> list[int]:
-    """Bin delays into buckets defined by the given threshold ranges."""
-    counters = [0] * (len(ranges) + 1)
-    for delay in delays:
-        idx = len(ranges)
-        for i, threshold in enumerate(ranges):
-            if delay < threshold:
-                idx = i
-                break
-        counters[idx] += 1
-    return counters
-
-
-def log_delay_statistics(
-    *,
-    title: str,
-    delays: list[float],
-    ranges: list[float],
-    metric_name: str,
-) -> None:
-    """Log delay stats + range distribution; emit a W&B scalar per sample."""
-    logger.info("\n")
-    logger.info(f"=== {title} ===")
-    logger.info(f"Total measurements: {len(delays)}")
-    if not delays:
-        logger.info("No measurements recorded.")
-        return
-
-    logger.info(f"Min: {min(delays) * 1000:.3f} ms")
-    logger.info(f"Max: {max(delays) * 1000:.3f} ms")
-    logger.info(f"Mean: {mean(delays) * 1000:.3f} ms")
-    logger.info(f"Median: {median(delays) * 1000:.3f} ms")
-    std_ms = (stdev(delays) if len(delays) > 1 else 0.0) * 1000
-    logger.info(f"Std dev: {std_ms:.3f} ms")
-
-    counters = classify_delays(delays, ranges)
-    logger.info("--- Range distribution ---")
-    for i, threshold in enumerate(ranges):
-        if i == 0:
-            logger.info(f"  < {threshold * 1000:.3f} ms: {counters[i]}")
-        else:
-            logger.info(
-                f"  [{ranges[i - 1] * 1000:.3f}, "
-                f"{threshold * 1000:.3f}) ms: {counters[i]}"
-            )
-    logger.info(f"  >= {ranges[-1] * 1000:.3f} ms: {counters[-1]}")
-
-    for idx, delay in enumerate(delays):
-        logger.scalar(name=metric_name, value=delay * 1000, step=idx)
-
-
 def build_actuator(
     args: argparse.Namespace, motor_ids: list[int]
 ) -> ActuatorMyActuator:
     """Load the config, optionally detect the channel, return the actuator."""
-    config_path = os.path.normpath(
-        os.path.join(
-            os.path.dirname(__file__), "..", "configs", "myactuator.yaml"
-        )
-    )
-    config = gg.load_configuration(config_path)
+    config = gg.load_configuration(args.config)
 
     if args.detect_channel:
-        channels = ActuatorMyActuator.detect_port()
-        if not channels:
-            logger.error("No Kvaser CAN device detected.")
-            gg.finish()
-            raise SystemExit(1)
-        config["channel"] = int(channels[0])
-        logger.info(f"Detected Kvaser channel: {channels[0]}")
+        config["channel"] = int(
+            resolve_device_or_exit(ActuatorMyActuator, "Kvaser CAN channel")
+        )
 
     config["motor_ids"] = motor_ids
     actuator = get_actuator(get_actuator_config_from_dict(config))
     return cast(ActuatorMyActuator, actuator)
-
-
-def setup_wandb(args: argparse.Namespace, specs: list[MotorSpec]) -> None:
-    """Attach a W&B handler tagged with the run parameters."""
-    motors = {
-        s.motor_id: f"{s.bias_rpm}:{s.ampl_rpm}:{s.freq_hz}" for s in specs
-    }
-    gg.attach(
-        gg.WandBHandler(
-            project=WANDB_PROJECT,
-            config={
-                "experiment": "actuation_myactuator_benchmark",
-                "motors": str(motors),
-                "seconds": str(args.seconds),
-                "rate_hz": str(args.rate_hz),
-                "run": datetime.datetime.now().strftime("%Y%m%d_%H%M%S"),
-            },
-        ),
-        scopes=["flowgames"],
-    )
 
 
 def _command_for(
@@ -273,7 +162,6 @@ def _log_loop(
 
 def _report(motor_ids: list[int], health: FeedbackHealth) -> None:
     """Log per-motor feedback-loss summary (stale loops + stale stretches)."""
-    logger.info("\n")
     logger.info("=== Feedback health (via get_feedback) ===")
     for mid in motor_ids:
         stretches = health.stale_stretches[mid]
@@ -286,12 +174,11 @@ def _report(motor_ids: list[int], health: FeedbackHealth) -> None:
             f"stretch(es) -- max {max(stretches) * 1000:.0f} ms, "
             f"mean {mean(stretches) * 1000:.0f} ms"
         )
-        for idx, dur in enumerate(stretches):
-            logger.scalar(
-                name=f"stale_stretch_ms_motor_{mid}",
-                value=dur * 1000,
-                step=idx,
-            )
+        log_series(
+            logger,
+            f"stale_stretch_ms_motor_{mid}",
+            [dur * 1000 for dur in stretches],
+        )
 
 
 def _decelerate_to_stop(
@@ -312,11 +199,14 @@ def run_benchmark(
     specs: list[MotorSpec],
 ) -> None:
     """Drive the sinusoids and time the high-level apply/get_feedback calls."""
+    # config.__post_init__ normalizes both fields to concrete per-motor
+    # tuples; the declared (caller-permissive) config types do not capture
+    # that, so narrow them here.
     cfg = actuator.config
     max_speed: dict[int, float] = dict(
         zip(
-            cfg.motor_ids,  # pyright: ignore[reportArgumentType]
-            cfg.max_actuation_speed,  # pyright: ignore[reportArgumentType]
+            cast("tuple[int, ...]", cfg.motor_ids),
+            cast("tuple[float, ...]", cfg.max_actuation_speed),
         )
     )
     period = 1.0 / args.rate_hz
@@ -331,16 +221,15 @@ def run_benchmark(
 
     now = time.perf_counter()
     with gg.GracefulShutdown() as g:
-        t0 = time.perf_counter()
+        # pace to the real control cadence
+        pace = PacedLoop(args.rate_hz)
+        t0 = pace.t0
         end_time = t0 + args.seconds
-        next_tick = t0
         step = 0
         while not g.stop and time.perf_counter() < end_time:
-            now = time.perf_counter()
-            if now < next_tick:  # pace to the real control cadence
-                time.sleep(1e-4)
+            if not pace.ready():
                 continue
-            next_tick += period
+            now = time.perf_counter()
             t = now - t0
             command = _command_for(specs, t, max_speed)
 
@@ -363,7 +252,7 @@ def run_benchmark(
                 now,
                 step,
             )
-            print(
+            logger.info(
                 f"t={t:6.2f}s  apply={cmd_delays[-1] * 1000:5.2f}ms  "
                 f"read={fb_delays[-1] * 1000:6.3f}ms  {line}"
             )
@@ -372,15 +261,15 @@ def run_benchmark(
 
     _decelerate_to_stop(actuator, period)
 
-    validate_ranges(COMMAND_DELAY_RANGES)
-    validate_ranges(FEEDBACK_READ_RANGES)
     log_delay_statistics(
+        logger,
         title="Command delay -- apply() for all motors",
         delays=cmd_delays,
         ranges=COMMAND_DELAY_RANGES,
         metric_name="command_delay_ms_summary",
     )
     log_delay_statistics(
+        logger,
         title="Feedback read delay -- get_feedback()",
         delays=fb_delays,
         ranges=FEEDBACK_READ_RANGES,
@@ -415,6 +304,12 @@ def main() -> None:
         help="Command loop rate in Hz (default: 30).",
     )
     parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="Path to the MyActuator config YAML (default: the copy next "
+        "to this script's directory, so any working directory works).",
+    )
+    parser.add_argument(
         "--detect-channel",
         action="store_true",
         help="Auto-detect the Kvaser CAN channel (overrides config).",
@@ -427,8 +322,21 @@ def main() -> None:
     args = parser.parse_args()
     specs: list[MotorSpec] = args.motor
 
-    if not args.no_wandb:
-        setup_wandb(args, specs)
+    attach_console()
+    validate_ranges(COMMAND_DELAY_RANGES)
+    validate_ranges(FEEDBACK_READ_RANGES)
+    attach_wandb(
+        "actuation_myactuator_benchmark",
+        {
+            "motors": {
+                s.motor_id: f"{s.bias_rpm}:{s.ampl_rpm}:{s.freq_hz}"
+                for s in specs
+            },
+            "seconds": args.seconds,
+            "rate_hz": args.rate_hz,
+        },
+        enabled=not args.no_wandb,
+    )
 
     actuator = build_actuator(args, [s.motor_id for s in specs])
     try:
@@ -436,9 +344,19 @@ def main() -> None:
     finally:
         try:
             actuator.stop()
-        finally:
+        except Exception as e:
+            logger.error(
+                f"Failed to stop the motors ({e!r}) -- they may still be "
+                "spinning."
+            )
+        try:
             actuator.close()
-            gg.finish()
+        except Exception as e:
+            logger.error(
+                f"Failed to release the CAN channel ({e!r}) -- the next "
+                "run may fail to reopen it."
+            )
+        gg.finish()
 
 
 if __name__ == "__main__":
