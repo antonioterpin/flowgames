@@ -34,6 +34,11 @@ __all__ = [
 ]
 
 _RewardFn: TypeAlias = Callable[[FlowGamesEnvironmentState], float]
+# ``build_base_configs`` hands back one reward factory per mode; calling it with
+# a team's agent id yields that team's own reward instance (a fresh matched-
+# filter state for the stateful ``resonance`` mode), so no two teams share
+# reward state.
+_RewardFactory: TypeAlias = Callable[[str], _RewardFn]
 
 
 def _flatten_config(prefix: str, obj: Any) -> dict[str, Any]:
@@ -146,7 +151,7 @@ def run_trial(
             dict[str, dict[str, Any]],
             dict[str, Any],
             dict[str, Callable[..., None]],
-            dict[str, _RewardFn],
+            dict[str, _RewardFactory],
         ],
     ],
     teams_from_config: Callable[[dict[str, Any]], list[Any]],
@@ -163,7 +168,11 @@ def run_trial(
         network_config: Setup-specific tiny network config.
         agent_server: Setup-specific agent-server wiring constants.
         build_base_configs: Setup-specific factory returning
-            (process_configs, env_config, launcher_fns, base_reward_fns).
+            (process_configs, env_config, launcher_fns, base_reward_fns),
+            where ``base_reward_fns`` maps each reward mode to a per-team
+            factory ``agent_id -> reward`` (see
+            :func:`experiments.open_loop_optimization.common.reward_fns.build_open_loop_reward_fns`),
+            so each team is bound to its own reward instance.
         teams_from_config: Setup-specific parser turning the ``teams``
             dict block into a list of team specs.
         team_agent_id: Setup-specific mapping from team name to agent id.
@@ -219,8 +228,11 @@ def run_trial(
     for team in teams:
         aid = team_agent_id(team.name)
         key = f"{aid}__{team.reward}"
+        # Instantiate a fresh reward per team from its mode factory: two teams
+        # sharing the stateful resonance mode must not share matched-filter
+        # state (see build_open_loop_reward_fns).
         reward_fns[key] = _wrap_reward(
-            base_reward_fns[team.reward], team_totals[aid]
+            base_reward_fns[team.reward](aid), team_totals[aid]
         )
         reward_fn_keys[aid] = key
 
