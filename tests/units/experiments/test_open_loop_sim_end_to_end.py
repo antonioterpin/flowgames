@@ -93,6 +93,7 @@ def _measure_resonant_torque(
     return float(torque) if torque is not None else 0.0
 
 
+@pytest.mark.integration
 def test_grid_solver_drives_real_sim_to_resonant_optimum(
     pick_free_port: Callable[[], int],
     monkeypatch: pytest.MonkeyPatch,
