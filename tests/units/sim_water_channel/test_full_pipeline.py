@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import portal
+import pytest
 from tinyros import (
     TinyNetworkConfig,
     TinyNode,
@@ -332,6 +333,7 @@ def _build_pipeline(
     )
 
 
+@pytest.mark.integration
 def test_sim_water_channel_full_pipeline_with_files(
     tmp_path: Path,
     pick_free_port: Callable[[], int],

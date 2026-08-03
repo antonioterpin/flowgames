@@ -23,16 +23,46 @@ import pytest
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Skip tests unless explicitly selected with -m run_explicitly."""
+    """Skip opt-in tests unless explicitly selected.
+
+    Two opt-in gates:
+
+    - ``run_explicitly``: skipped unless the ``-m`` expression mentions the
+      marker.
+    - ``integration``: skipped unless ``FLOWGAMES_RUN_SIM_INTEGRATION=1`` is
+      set or the ``-m`` expression mentions the marker (the behavior the
+      marker description in pyproject.toml documents).
+    """
     selected = config.getoption("-m")
-    if selected and "run_explicitly" in selected:
-        return
-    skip = pytest.mark.skip(
+    # The substring checks below are deliberate, not exact matches: any -m
+    # expression mentioning a marker (e.g. "run_explicitly and slow", or
+    # "not run_explicitly") hands control to pytest's own marker-expression
+    # filtering instead of adding a skip. For negations like
+    # "not run_explicitly" the net result is the same — pytest deselects the
+    # marked tests — while positive selections keep working for compound
+    # expressions, where an exact-match check would wrongly skip.
+    run_explicitly_selected = bool(selected) and "run_explicitly" in selected
+    integration_selected = bool(selected) and "integration" in selected
+    integration_env = os.environ.get("FLOWGAMES_RUN_SIM_INTEGRATION") == "1"
+
+    skip_run_explicitly = pytest.mark.skip(
         reason="Skipped unless explicitly selected with -m run_explicitly"
     )
+    skip_integration = pytest.mark.skip(
+        reason=(
+            "Skipped unless FLOWGAMES_RUN_SIM_INTEGRATION=1 is set or "
+            "selected with -m integration"
+        )
+    )
     for item in items:
-        if "run_explicitly" in item.keywords:
-            item.add_marker(skip)
+        if "run_explicitly" in item.keywords and not run_explicitly_selected:
+            item.add_marker(skip_run_explicitly)
+        if (
+            "integration" in item.keywords
+            and not integration_selected
+            and not integration_env
+        ):
+            item.add_marker(skip_integration)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
