@@ -1,6 +1,8 @@
-"""Tests for hardware torque sensor (GSV3) communication and timing.
+"""Tests for the GSV3 torque sensor driver: communication and timing.
 
-Config validation tests run without hardware. Live device tests are
+Covers ``flowgames.torque.hw.gsv3`` only; the backend-independent
+``TorqueSensorConfig`` validation it is configured with lives one level
+up in ``test_torque_sensor_config.py``. Live device tests are
 auto-skipped when no GSV3 sensor is detected.
 """
 
@@ -17,21 +19,7 @@ from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from flowgames.usb import UsbSerialPort
 
-# --- Config validation (no hardware) ---
-
-
-@pytest.mark.parametrize("baudrate", [-1, 10, 115200.5, "9600", None])
-def test_gsv_sensor_invalid_baudrate(baudrate: Any) -> None:
-    """Invalid baudrate is rejected at config creation time."""
-    with pytest.raises(ValueError):
-        TorqueSensorConfig.from_config({"baud_rate": baudrate})
-
-
-@pytest.mark.parametrize("timeout", [-1, 0, "1", None])
-def test_gsv_sensor_invalid_timeout(timeout: Any) -> None:
-    """Invalid timeout raises ValueError."""
-    with pytest.raises(ValueError):
-        TorqueSensorConfig.from_config({"port": "tmp", "timeout": timeout})
+# --- Driver construction (no hardware) ---
 
 
 def test_gsv_sensor_invalid_port() -> None:

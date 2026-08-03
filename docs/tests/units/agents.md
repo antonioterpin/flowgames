@@ -1,0 +1,14 @@
+# Agent tests
+
+`tests/units/agents/` mirrors `src/flowgames/agents/`, the configuration
+types every launcher and the FSM are built from.
+
+| File | What it tests |
+|---|---|
+| `test_types.py` | `AgentsConfig.make` async-agent handling: async obs and/or actions per agent, sync defaults, unknown-agent rejection |
+
+## Coverage notes
+
+- How the FSM *acts* on `async_obs` / `async_actions` is covered by the
+  [FSM tests](environment-fsm.md); this folder covers only how the
+  config that drives it is built and validated.

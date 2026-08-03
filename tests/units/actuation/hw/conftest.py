@@ -2,11 +2,32 @@
 
 from collections.abc import Callable, Generator
 from typing import Any
+from unittest.mock import MagicMock
 
+import goggles as gg
 import pytest
 
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from tests.support.fake_canlib import FakeCanlib, FakeChannel, patch_canlib
+
+
+@pytest.fixture
+def spy_logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Capture loggers the actuator builds via ``gg.get_logger``.
+
+    ``gg.get_logger`` returns a goggles ``CoreTextLogger``, not a stdlib
+    logger, so ``caplog`` cannot see it. Requesting this fixture patches
+    the factory before the test body constructs an actuator (or calls
+    ``scan_bus``), so those loggers resolve to the returned mock.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    # Force the instance-logger path onto the gg.get_logger fallback even
+    # if an earlier test installed central loggers via flowgames.logging.
+    monkeypatch.setattr(
+        "flowgames.actuation.actuator.get_loggers", lambda: (None, None)
+    )
+    return log
 
 
 @pytest.fixture

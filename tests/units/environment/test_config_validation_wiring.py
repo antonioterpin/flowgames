@@ -1,7 +1,7 @@
 """Tests for the wiring blocks of the environment config validator.
 
 Covers the ``config_validation`` branches not exercised by
-``test_inputs_checks.py``: the ``command_topics`` block (agent
+``test_utils_config_validation.py``: the ``command_topics`` block (agent
 references, unknown processes, topic values, topic-not-published), the
 ``reset_spec`` block (step shape, ``(node, cmd)`` pairs, node routing,
 ``data_collection`` payload requirements), the ``filters_config``

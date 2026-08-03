@@ -13,6 +13,16 @@
 | `test_team_config_presets.py` | Every shipped `teams/*.yaml` preset resolves through `teams_from_config` and stays within the sine norm, so a bad preset fails here instead of crashing every trial subprocess at run time. |
 | `test_viewer_demo_cleanup.py` | Viewer-demo process-tree cleanup. |
 
+## Replay
+
+`tests/units/experiments/replay/` mirrors `src/experiments/replay/`.
+
+| File | Covers |
+|------|--------|
+| `test_loader.py` | `load_trajectory`: which source maps onto which motors (fixed-rate `.npz`/`.csv`, per-event CSV), motor selection and ordering, and every input the loader rejects. |
+| `test_trajectory.py` | `ReplayTrajectory` temporization: fixed-rate indexing and hold-past-end, per-motor event advance, `duration` / `is_exhausted`, direct `from_dense` construction. |
+| `test_launcher.py` | `launch_replay_agent`'s episode loop against a scripted fake RPC client: polling gaps, episode boundaries, and trajectory-clock re-anchoring only after `episode_done`. |
+
 The solvers are pure orchestration (they shell out to `run_one` via an
 injected `Evaluator`), so the solver tests use fake evaluators or the
 sim coupling and never touch hardware.

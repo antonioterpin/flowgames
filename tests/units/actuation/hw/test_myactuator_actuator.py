@@ -1,8 +1,10 @@
-"""Runtime tests for MyActuator with a fake CAN bus.
+"""Runtime tests for a single MyActuator on a fake CAN bus.
 
 Covers command routing & exact payloads, the background RX thread,
-staleness-aware feedback, malformed-frame handling, real-vs-timeout
-read errors, lifecycle/close, and discovery.
+staleness-aware feedback, malformed-frame handling, real-vs-timeout read
+errors, and lifecycle/close. Bus-wide motor discovery lives in
+``test_myactuator_scan_bus.py`` and channel discovery in
+``test_myactuator_discovery.py``.
 
 The fake canlib stack (``tests/support/fake_canlib.py``) exposes a *real*
 ``CanNoMsg`` exception class (not a generic ``Exception``) so the
@@ -10,13 +12,11 @@ actuator's "only a timeout is benign" contract is actually exercised.
 """
 
 import math
-import struct
 import time
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
-import goggles as gg
 import numpy as np
 import pytest
 
@@ -27,29 +27,16 @@ from flowgames.actuation.hw.myactuator.protocol import (
     tx_id,
 )
 from tests.support.fake_canlib import (
-    ERROR_FRAME,
-    VIRTUAL_CAP,
     FakeCanlib,
     FakeChannel,
     FakeFrame,
-    patch_canlib,
+    a2_reply,
 )
-
-
-def _a2_reply(
-    speed_dps: int, temp_c: int = 30, iq_raw: int = 0, angle: int = 0
-) -> bytes:
-    return bytes(
-        [0xA2, temp_c & 0xFF]
-        + list(struct.pack("<h", iq_raw))
-        + list(struct.pack("<h", speed_dps))
-        + list(struct.pack("<H", angle))
-    )
 
 
 def _feed(ch: FakeChannel, motor_id: int, speed_dps: int, **kw: Any) -> None:
     ch.push(
-        FakeFrame(id_=rx_id(motor_id), data=_a2_reply(speed_dps, **kw), dlc=8)
+        FakeFrame(id_=rx_id(motor_id), data=a2_reply(speed_dps, **kw), dlc=8)
     )
 
 
@@ -304,7 +291,7 @@ _SHORT_WAIT_TIMEOUT_S = 0.1
 def test_wait_true_returns_when_feedback_reaches_setpoint(
     make_actuator: Callable[..., Any],
     fake_ch: FakeChannel,
-    monkeypatch: pytest.MonkeyPatch,
+    spy_logger: MagicMock,
 ) -> None:
     """apply(wait=True) returns because feedback reached the setpoint.
 
@@ -313,7 +300,6 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     state and the absence of the timeout warning, not by wall-clock
     bounds.
     """
-    log = _spy_scan_logger(monkeypatch)
     act = make_actuator(
         motor_ids=(1,),
         max_actuation_speed=60.0,
@@ -332,7 +318,7 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     assert act.get_feedback()[0] == pytest.approx(
         30.0
     ), "After wait=True returns, feedback must equal the setpoint speed."
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
     assert "timed out" not in warnings, (
         "wait=True must return via the reached condition, not by "
         f"hitting the timeout; warnings: {warnings!r}"
@@ -341,7 +327,7 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
 
 def test_wait_true_times_out_without_raising(
     make_actuator: Callable[..., Any],
-    monkeypatch: pytest.MonkeyPatch,
+    spy_logger: MagicMock,
 ) -> None:
     """A motor that never reports does not wedge the loop forever.
 
@@ -349,13 +335,12 @@ def test_wait_true_times_out_without_raising(
     the call returns, feedback is still NaN, and the timeout warning is
     the observable outcome (no elapsed-time window needed).
     """
-    log = _spy_scan_logger(monkeypatch)
     act = make_actuator(motor_ids=(1,), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
     act.apply({1: 0.5}, wait=True)  # no replies fed -> stays NaN
     assert math.isnan(
         act.get_feedback()[0]
     ), "With no replies the motor must still be NaN after the wait."
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
+    warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
     assert "timed out" in warnings, (
         "The bounded wait must log its timeout instead of raising; "
         f"warnings: {warnings!r}"
@@ -399,452 +384,3 @@ def test_context_manager_closes(
     with ActuatorMyActuator(make_actuator_config(motor_ids=(1,))) as act:
         assert act._rx_thread.is_alive()
     assert fake_ch.close_calls >= 1
-
-
-# --------------------------------------------------------------------- #
-# Discovery
-# --------------------------------------------------------------------- #
-def test_detect_channel_deprioritizes_virtual_channels(
-    patched_canlib: FakeCanlib,
-) -> None:
-    """Virtual Kvaser channels are returned after physical ones.
-
-    So a caller picking the first prefers a real interface. Channel
-    indices are reported as strings.
-    """
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    # Channel 0 virtual, channel 1 physical -> physical must come first. The
-    # virtual marker lives in channel_cap; channel_flags is 0 on a closed
-    # channel, so reading flags would (wrongly) call every channel physical.
-    patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
-    ports = ActuatorMyActuator.detect_channel()
-    assert ports and all(
-        isinstance(p, str) for p in ports
-    ), f"detect_channel must return channel indices as strings, got {ports!r}."
-    assert ports[0] == "1", "The physical channel must be listed first."
-    assert ports[-1] == "0", "The virtual channel must be listed last."
-
-
-# --------------------------------------------------------------------- #
-# Bus scan (motor auto-detection)
-# --------------------------------------------------------------------- #
-class FakeScanChannel(FakeChannel):
-    """Fake channel that answers scan probes the way real motors do.
-
-    ``write`` decodes the probe's tx id and, for a *present* motor, enqueues
-    an A2 reply once that motor has been probed ``reply_after`` times -- a
-    model of firmware that ignores the first frame(s) after bus-on, which is
-    the exact failure mode the old single-shot scan tripped over. Ids in
-    ``error_ids`` instead emit a reply-shaped frame carrying the ERROR_FRAME
-    flag, so the scan's error-frame filtering is exercised.
-    """
-
-    def __init__(
-        self,
-        present_ids: set[int],
-        reply_after: int = 1,
-        error_ids: tuple[int, ...] = (),
-    ) -> None:
-        """Configure which ids reply, after how many probes, and which error."""
-        super().__init__()
-        self._present = set(present_ids)
-        self._reply_after = reply_after
-        self._error_ids = set(error_ids)
-        self._probe_counts: dict[int, int] = {}
-
-    def write(self, frame: FakeFrame) -> None:
-        """Log the probe and enqueue a (real or error) reply when due."""
-        super().write(frame)
-        mid = frame.id - 0x140  # tx_id(mid) == 0x140 + mid
-        if mid in self._error_ids:
-            self.push(
-                FakeFrame(
-                    id_=rx_id(mid), data=_a2_reply(0), dlc=8, flags=ERROR_FRAME
-                )
-            )
-        if mid in self._present:
-            self._probe_counts[mid] = self._probe_counts.get(mid, 0) + 1
-            if self._probe_counts[mid] >= self._reply_after:
-                self.push(FakeFrame(id_=rx_id(mid), data=_a2_reply(0), dlc=8))
-
-
-def _scan(channel: FakeChannel, monkeypatch: pytest.MonkeyPatch, **kw: Any):
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    patch_canlib(monkeypatch, FakeCanlib(channel))
-    kw.setdefault("inter_frame_delay_s", 0.0)
-    kw.setdefault("reply_window_ms", 20)
-    return ActuatorMyActuator.scan_bus(channel=0, **kw)
-
-
-def test_scan_bus_detects_only_responding_ids(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Probing 1..32 returns exactly the powered motors, sorted.
-
-    Mirrors the rig where 5, 30, 31, 32 are wired: the scan must surface
-    those (incl. the unlisted 5) so the dashboard can drop the configured
-    ids that never reply.
-    """
-    ch = FakeScanChannel(present_ids={5, 30, 31, 32})
-    found = _scan(ch, monkeypatch, ids=range(1, 33), rounds=2)
-    assert found == [5, 30, 31, 32]
-
-
-def test_scan_bus_recovers_motor_that_ignores_first_probe(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A motor that answers only the second probe is still detected.
-
-    This is the real-hardware regression: a single command per id was
-    unreliable, so the scan returned empty and nothing got dropped.
-    """
-    ch = FakeScanChannel(present_ids={5}, reply_after=2)
-    found = _scan(ch, monkeypatch, ids=[5], rounds=3)
-    assert found == [5]
-
-
-def test_scan_bus_single_round_misses_first_probe_ignorer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One round is not enough for first-probe-ignoring firmware.
-
-    Documents *why* the scan re-probes: with rounds=1 the same motor is
-    missed, which is precisely the old behaviour.
-    """
-    ch = FakeScanChannel(present_ids={5}, reply_after=2)
-    found = _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert found == []
-
-
-def test_scan_bus_filters_error_frames_but_keeps_real_replies(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A reply-shaped ERROR_FRAME is never counted as a present motor."""
-    ch = FakeScanChannel(present_ids={5}, error_ids=(7,))
-    found = _scan(ch, monkeypatch, ids=[5, 7], rounds=2)
-    assert found == [5]
-
-
-def test_scan_bus_returns_empty_when_no_motor_replies(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An empty bus yields an empty list (dashboard then hides the node)."""
-    ch = FakeScanChannel(present_ids=set())
-    found = _scan(ch, monkeypatch, ids=[1, 2, 3], rounds=2)
-    assert found == []
-
-
-def _spy_scan_logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Capture loggers the actuator builds via ``gg.get_logger``.
-
-    ``gg.get_logger`` returns a goggles ``CoreTextLogger``, not a stdlib
-    logger, so ``caplog`` cannot see it. Patch BEFORE constructing the
-    actuator (or calling ``scan_bus``) so its loggers resolve to the spy.
-
-    Args:
-        monkeypatch: Fixture used to swap the goggles logger factory.
-
-    Returns:
-        The mock logger the actuator/scan will write to.
-    """
-    log = MagicMock()
-    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
-    # Force the instance-logger path onto the gg.get_logger fallback even
-    # if an earlier test installed central loggers via flowgames.logging.
-    monkeypatch.setattr(
-        "flowgames.actuation.actuator.get_loggers", lambda: (None, None)
-    )
-    return log
-
-
-def test_scan_bus_real_read_error_is_reported_not_swallowed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A genuine read error is logged, not silently taken for "no reply".
-
-    ``CanNoMsg`` means "nothing on the bus yet"; anything else is a real
-    fault. Catching both alike would hide a broken channel behind an empty
-    scan result, which is the failure this guards against.
-    """
-    log = _spy_scan_logger(monkeypatch)
-    ch = FakeScanChannel(present_ids={5})
-    ch.raise_once(RuntimeError("canERR_HARDWARE"))
-    found = _scan(ch, monkeypatch, ids=[5], rounds=2)
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
-    assert "canERR_HARDWARE" in warnings
-    # One bad read must not abort discovery: the motor is still found.
-    assert found == [5]
-
-
-class _ErrorOnReplyScanChannel(FakeScanChannel):
-    """Scan channel whose failure lands in the *reply* window, not the drain.
-
-    ``raise_once`` alone is consumed by the pre-scan drain, so it never
-    reaches the reply-collection read. Arming the error when the first
-    probe is written puts it in the window instead, covering the other
-    read site.
-    """
-
-    def __init__(self, present_ids: set[int], exc: BaseException) -> None:
-        """Store the error to arm once probing starts."""
-        super().__init__(present_ids=present_ids)
-        self._armed = exc
-
-    def write(self, frame: FakeFrame) -> None:
-        """Write the probe, then arm the error for the reply read."""
-        super().write(frame)
-        if self._armed is not None:
-            self.raise_once(self._armed)
-            self._armed = None
-
-
-def test_scan_bus_read_error_in_reply_window_is_reported(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A read fault while collecting replies is surfaced and survivable.
-
-    Covers the reply-window read specifically -- the pre-scan drain is a
-    separate read site with its own handler.
-    """
-    log = _spy_scan_logger(monkeypatch)
-    ch = _ErrorOnReplyScanChannel({5}, RuntimeError("canERR_NOMSG_FAKE"))
-    found = _scan(ch, monkeypatch, ids=[5], rounds=3)
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
-    assert "canERR_NOMSG_FAKE" in warnings
-    assert found == [5]  # scan continued past the bad read
-
-
-def test_scan_bus_no_msg_during_scan_is_not_logged_as_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An empty bus is silent -- CanNoMsg must not be reported as a fault.
-
-    The counterpart to the test above: read timeouts are the normal idle
-    signal and would otherwise flood the log on every quiet scan.
-    """
-    log = _spy_scan_logger(monkeypatch)
-    ch = FakeScanChannel(present_ids=set())
-    found = _scan(ch, monkeypatch, ids=[1, 2], rounds=2)
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
-    assert found == []
-    assert "read error" not in warnings
-
-
-def test_scan_bus_returns_empty_when_channel_open_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A channel that cannot be opened returns empty rather than raising."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    fake = patch_canlib(
-        monkeypatch, FakeCanlib(FakeScanChannel(present_ids={5}))
-    )
-
-    def _boom(*_a: Any, **_k: Any) -> FakeChannel:
-        raise RuntimeError("channel busy")
-
-    monkeypatch.setattr(fake, "openChannel", _boom)
-    assert ActuatorMyActuator.scan_bus(channel=0, ids=[5]) == []
-
-
-def test_scan_bus_closes_channel_after_scan(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The scan releases its own channel (busOff + close) when done."""
-    ch = FakeScanChannel(present_ids={5})
-    _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert ch.bus_off_calls >= 1
-    assert ch.close_calls >= 1
-
-
-def test_scan_bus_closes_channel_when_bus_on_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A partial open (bus-on raising) still closes the channel, no leak.
-
-    Kvaser channels are typically exclusive: if openChannel succeeds but
-    busOn raises, the handle must be released (else the next scan or an
-    actuator construction hits "channel busy"). The scan still returns an
-    empty list rather than propagating the error.
-    """
-    ch = FakeScanChannel(present_ids={5})
-
-    def _boom() -> None:
-        raise RuntimeError("bus-on failed")
-
-    monkeypatch.setattr(ch, "busOn", _boom)
-    found = _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert found == []
-    assert ch.close_calls >= 1
-
-
-# --------------------------------------------------------------------------- #
-# Silent-scan classification: dead bus vs quiet bus
-# --------------------------------------------------------------------------- #
-
-
-class _DeadBusScanChannel(FakeChannel):
-    """Fake channel modeling a physically broken bus.
-
-    Writes queue but are never acknowledged (``writeSync`` always times
-    out), every TX attempt surfaces a bus-error frame on RX, and the
-    controller reports BUS_OFF -- exactly what a shorted / unterminated /
-    bitrate-mismatched bus looks like through canlib.
-    """
-
-    def __init__(self) -> None:
-        """Start with a BUS_OFF controller status."""
-        super().__init__()
-        self.status = 0x2  # canlib Stat.BUS_OFF
-
-    def write(self, frame: FakeFrame) -> None:
-        """Queue the write and emit a bus-error frame, like a faulted bus."""
-        super().write(frame)
-        self.push(FakeFrame(id_=0, data=b"\x00" * 4, dlc=4, flags=ERROR_FRAME))
-
-    def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
-        """Time out: nothing ever ACKs, so the TX queue never drains."""
-        raise RuntimeError("canERR_TIMEOUT")
-
-    def readStatus(self) -> int:  # noqa: N802
-        """Report the faulted controller status."""
-        return self.status
-
-
-def test_scan_bus_dead_bus_is_logged_as_wiring_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Probes never ACKed -> ERROR with the physical-layer checklist.
-
-    "Motors are powered" and "the scan heard nothing" can both be true
-    when the wiring is broken; without this classification that state is
-    indistinguishable from an unpowered bus and gets misdiagnosed.
-    """
-    log = _spy_scan_logger(monkeypatch)
-    found = _scan(_DeadBusScanChannel(), monkeypatch, ids=[1, 2], rounds=2)
-    assert found == []
-    errors = " ".join(str(c[0][0]) for c in log.error.call_args_list)
-    assert "no probe was ever acknowledged" in errors
-    assert "termination" in errors
-
-
-def test_scan_bus_acked_but_silent_is_logged_as_alive(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """ACKed probes with zero replies -> WARNING that the bus is alive."""
-    log = _spy_scan_logger(monkeypatch)
-    found = _scan(FakeScanChannel(present_ids=set()), monkeypatch, ids=[7])
-    assert found == []
-    warnings = " ".join(str(c[0][0]) for c in log.warning.call_args_list)
-    assert "alive" in warnings
-    assert not log.error.call_args_list
-
-
-def test_scan_bus_success_emits_no_bus_diagnosis(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A scan that finds motors logs neither fault nor alive-but-silent."""
-    log = _spy_scan_logger(monkeypatch)
-    found = _scan(FakeScanChannel(present_ids={5}), monkeypatch, ids=[5])
-    assert found == [5]
-    assert not log.error.call_args_list
-
-
-# --------------------------------------------------------------------------- #
-# No-channel diagnosis: Kvaser adapter present but unusable by canlib
-# --------------------------------------------------------------------------- #
-
-
-def _fake_sysfs(tmp_path: Any, driver: str | None) -> str:
-    """Build a sysfs skeleton with one Kvaser interface bound to ``driver``."""
-    root = tmp_path / "usb"
-    dev = root / "1-12.2"
-    iface = dev / "1-12.2:1.0"
-    iface.mkdir(parents=True)
-    (dev / "idVendor").write_text("0bfd\n")
-    if driver is not None:
-        target = tmp_path / "drivers" / driver
-        target.mkdir(parents=True)
-        (iface / "driver").symlink_to(target)
-    return str(root)
-
-
-def test_diagnose_reports_socketcan_conflict(tmp_path: Any) -> None:
-    """The in-kernel driver claiming the adapter names the fix script."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    msg = ActuatorMyActuator.diagnose_missing_channels(
-        _fake_sysfs(tmp_path, "kvaser_usb")
-    )
-    assert msg is not None
-    assert "kvaser_usb" in msg
-    assert "fix-kvaser-driver.sh" in msg
-
-
-def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
-    """An adapter with no driver bound points at linuxcan + the script."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    msg = ActuatorMyActuator.diagnose_missing_channels(
-        _fake_sysfs(tmp_path, None)
-    )
-    assert msg is not None
-    assert "no USB driver" in msg
-    assert "fix-kvaser-driver.sh" in msg
-
-
-def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
-    """Bound to mhydra yet zero channels -> canlib/linuxcan skew message."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    msg = ActuatorMyActuator.diagnose_missing_channels(
-        _fake_sysfs(tmp_path, "mhydra")
-    )
-    assert msg is not None
-    assert "mhydra" in msg
-    assert "linuxcan" in msg
-
-
-def test_diagnose_none_without_kvaser_hardware(tmp_path: Any) -> None:
-    """No Kvaser on USB: zero channels is the truth, nothing to explain."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    root = tmp_path / "usb"
-    root.mkdir()
-    assert ActuatorMyActuator.diagnose_missing_channels(str(root)) is None
-
-
-def test_diagnose_reports_missing_canlib(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """A missing canlib package is its own actionable message."""
-    import flowgames.actuation.hw.myactuator.actuator as m
-
-    monkeypatch.setattr(m, "_canlib_module", None)
-    msg = m.ActuatorMyActuator.diagnose_missing_channels(str(tmp_path))
-    assert msg is not None
-    assert "canlib" in msg
-
-
-def test_detect_channel_zero_channels_logs_diagnosis_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """detect_channel with no channels ERROR-logs the diagnosis, once."""
-    import flowgames.actuation.hw.myactuator.actuator as m
-
-    log = _spy_scan_logger(monkeypatch)
-    monkeypatch.setattr(
-        m, "_canlib_module", FakeCanlib(FakeChannel(), n_channels=0)
-    )
-    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", False)
-    monkeypatch.setattr(
-        m.ActuatorMyActuator,
-        "diagnose_missing_channels",
-        staticmethod(lambda sysfs_usb_root="": "adapter stolen -- run it"),
-    )
-    assert m.ActuatorMyActuator.detect_channel() == []
-    assert m.ActuatorMyActuator.detect_channel() == []
-    assert log.error.call_count == 1
-    assert "adapter stolen" in str(log.error.call_args_list[0][0][0])

@@ -10,21 +10,29 @@ actuator backend.
 | `test_actuator_contract.py` | Actuator API contract across backends: normalized-range guard (NaN/inf), empty-dict contract, `ActuatorSim` key-aligned feedback, unknown-config-key warning, public re-exports |
 | `test_actuator_launcher.py` | Actuator-launcher configuration contracts |
 | `test_config_validation.py` | Every concrete config chains the base `ActuatorConfig` validation (subclass `__post_init__` used to silently bypass it); Maxon config rejects values that previously only blew up on the bench |
+| `test_controller.py` | ActuationController state machine and retry logic, command forwarding, retry on failure, clean shutdown, post-stop command handling |
 
 ## Hardware actuation tests
+
+`tests/units/actuation/hw/` covers the MyActuator CAN driver. All but the
+live smoke tests run against the fake canlib stack in
+`tests/support/fake_canlib.py`, wired in by `hw/conftest.py`.
 
 | File | What it tests |
 |---|---|
 | `test_myactuator_protocol.py` | CAN message serialization/deserialization, arbitration IDs, bitrate enum |
 | `test_myactuator_config.py` | Parameter validation, coercion (lists to tuples), range checks |
-| `test_myactuator_actuator.py` | Runtime behavior with mocked CAN bus, command routing, feedback, scaling |
+| `test_myactuator_actuator.py` | One actuator's runtime on a fake bus: command routing and exact payloads, the RX thread, staleness-aware feedback, malformed frames, real-vs-timeout read errors, `wait=True`, lifecycle/close |
+| `test_myactuator_scan_bus.py` | `scan_bus` motor auto-detection: re-probing firmware that ignores the first probe, error-frame filtering, read faults at either read site, channel release, and dead-bus vs quiet-bus classification when nothing replies |
+| `test_myactuator_discovery.py` | `detect_channel` ordering (physical before virtual) and `diagnose_missing_channels`: socketcan conflict, unbound adapter, canlib/linuxcan skew, no Kvaser hardware, missing canlib |
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
 
-**Note:** `test_myactuator_hardware.py` requires Kvaser CAN interface and MyActuator device. Skipped automatically when unavailable.
+**Note:** `test_myactuator_hardware.py` requires a Kvaser CAN interface
+and a MyActuator device. It is auto-marked `live_hw` and skipped unless
+`FLOWGAMES_RUN_HW_TESTS=1` is set or `-m live_hw` is selected.
 
 ## Simulation tests
 
 | File | What it tests |
 |---|---|
 | `test_actuator_commands.py` | Simulated actuator command semantics, initial feedback shape, round-trip dict commands, defensive copying, stop() clearing, range enforcement |
-| `test_controller.py` | ActuationController state machine and retry logic, command forwarding, retry on failure, clean shutdown, post-stop command handling |

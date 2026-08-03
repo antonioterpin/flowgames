@@ -133,7 +133,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 
 ### macOS
 
-> **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that mock the bus (`test_myactuator_actuator.py`, `test_myactuator_protocol.py`, `test_myactuator_config.py`) still run on macOS — `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
+> **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that fake the bus (every `tests/units/actuation/hw/test_myactuator_*.py` except `test_myactuator_hardware.py`) still run on macOS — `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
 
 ## Troubleshooting (Linux)
 

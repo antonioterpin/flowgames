@@ -8,30 +8,42 @@ Test structure mirrors `src/flowgames/` so you can find tests by module path.
 tests/
   units/                    Pure unit tests (no network, no processes)
     test_*.py               Core library modules (utils, settings, logging,
-                            USB, Component base, replay, docs-extras guard)
-    actuation/              Cross-backend actuator contracts and config validation
-      hw/                   MyActuator CAN driver (protocol, config, mocked bus)
-      sim/                  Simulated actuator commands and controller logic
+                            USB, Component base)
+    actuation/              Cross-backend actuator contracts, config
+                            validation, actuation controller
+      hw/                   MyActuator CAN driver (protocol, config, fake-bus
+                            runtime, bus and channel discovery)
+      sim/                  Simulated actuator commands
+    agents/                 Agent configuration types (AgentsConfig.make)
+    aux_nodes/
+      filter_bank/          Filter bank launcher and publisher behavior
     environment/            Env config validation, state/types, autowiring
       fsm/                  Finite state machine transitions and thread safety
       wrappers/             Gym wrapper API contract
     dashboard/              Dashboard web app (motor auto-detection, lifecycle)
     experiments/            Experiment orchestration (solvers, rewards, presets)
-    filter_bank/            Filter bank launcher and publisher behavior
+      replay/               Trajectory loading, temporization, replay launcher
     hw_diagnostics/         Diagnostics tooling (harness, local config,
                             detect-port, vision diagnostic)
-    torque/
+    torque/                 Sensor config, publisher, launcher
       hw/                   Hardware torque sensor (GSV3)
-      sim/                  Simulated torque sensor and publisher
+      sim/                  Simulated torque sensor and read loop
     vision/                 Camera factory, config, and image publisher pipeline
+      hw/                   Camera driver logic that needs no camera
     viewer/                 Viewer numeric-series stream helpers
     sim_water_channel/      Channel laws, RPC coupling, multi-process pipeline
+  repo/                     Repository-hygiene guards (mirror no package)
   node_validation/          Node-level validation scripts (manual)
   sim_diagnostics/          Simulation diagnostics (manual, headless)
   hw_diagnostics/           Manual hardware diagnostic scripts
   soak/                     Long-running soak / stability tests (run_explicitly)
   support/                  Shared test helpers and fixtures
 ```
+
+Under `units/`, a test's folder is the source package it covers, so
+`src/flowgames/aux_nodes/filter_bank/` is tested by
+`tests/units/aux_nodes/filter_bank/` and nowhere else. `repo/` is the
+deliberate exception: it checks the repository, not a package.
 
 The diagnostics folders (`hw_diagnostics/`, `sim_diagnostics/`,
 `node_validation/`) sit inside pytest's `testpaths` but are never

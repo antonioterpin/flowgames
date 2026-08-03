@@ -7,7 +7,7 @@ from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import AgentPhase
 
 
-def test_fsm_initializes_agents_in_computing_action(
+def test_fsm_initializes_agents_in_waiting_for_obs(
     make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """Test that FSM initializes agents in WAITING_FOR_OBS phase."""

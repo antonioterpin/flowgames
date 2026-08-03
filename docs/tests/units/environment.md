@@ -4,8 +4,8 @@
 |---|---|
 | `test_state.py` | `FlowGamesEnvironmentState` immutability and structural sharing |
 | `test_types.py` | JAX PyTree compatibility of `FlowGamesAction`/`FlowGamesFeedback`, `FlowGamesInfo` state semantics, `FlowGamesCmd` roundtrips |
-| `test_inputs_checks.py` | Environment config validation: rejection of missing/ill-typed config keys, invalid agents/network/process configs, launcher and reward-fn wiring errors |
-| `test_agents_config_make.py` | `AgentsConfig.make` async-agent handling: async obs and/or actions per agent, sync defaults, unknown-agent rejection |
+| `test_utils_config_validation.py` | `flowgames.environment.utils.config_validation` argument checks: rejection of missing/ill-typed config keys, invalid agents/network/process configs, launcher and reward-fn wiring errors |
+| `test_config_validation_wiring.py` | The same validator's wiring blocks: `command_topics`, `reset_spec`, `filters_config`, optional-key typing, and the config-as-path branch |
 | `test_latest_measures_thread_safety.py` | Concurrent `on_topic` writes never produce torn arrays |
 | `test_sim_channel_autolauncher.py` | Automatic simulated water channel wiring: command/info topic autowiring and network updates from the channel config |
 | `test_wandb_handler_project.py` | The environment's W&B handler honors `flowgames.settings.WANDB_PROJECT` (the `FLOWGAMES_WANDB_PROJECT` override) instead of a hardcoded project name |
@@ -18,3 +18,5 @@
 - The **Gymnasium** wrapper
   (`src/flowgames/environment/wrappers/gymnasium_env/`) currently has no
   unit tests; only the Gym wrapper is covered.
+- The agent **configuration types** the environment consumes live in
+  `flowgames.agents` and are covered by [agent tests](agents.md).
