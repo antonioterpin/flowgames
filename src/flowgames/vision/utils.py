@@ -275,12 +275,6 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     info_topic = config["info_topic"]
     command_topic = config["command_topic"]
     sampling_hz = config["sampling_hz"]
-    laser_port = config["laser_port"]
-    laser_name = config["laser_name"]
-    laser_baud_rate = config["laser_baud_rate"]
-    laser_freq = config["laser_freq"]
-    laser_ener_percent = config["laser_ener_percent"]
-    laser_interf = config["laser_interf"]
     camera_config = config["camera_config"]
     image_topic = config.get("image_topic", None)
     flow_topic = config.get("flow_topic", None)
@@ -508,21 +502,6 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         if not isinstance(image_height, int) or image_height <= 0:
             raise ValueError("'image_height' must be a positive integer.")
 
-    # Validate other config parameters
-    if not isinstance(laser_port, str) or laser_port == "":
-        raise ValueError("'laser_port' must be a non-empty string.")
-    if not isinstance(laser_name, str) or laser_name == "":
-        raise ValueError("'laser_name' must be a non-empty string.")
-    if not isinstance(laser_baud_rate, int) or laser_baud_rate <= 0:
-        raise ValueError("'laser_baud_rate' must be a positive integer.")
-    if not isinstance(laser_freq, (int, float)) or laser_freq <= 0:
-        raise ValueError("'laser_freq' must be a positive number.")
-    if not isinstance(laser_ener_percent, (int, float)) or not (
-        0 < laser_ener_percent <= 100
-    ):
-        raise ValueError("'laser_ener_percent' must be a number in (0, 100].")
-    if not isinstance(laser_interf, (int, float)):
-        raise ValueError("'laser_interf' must be a number.")
     if not isinstance(camera_config, dict):
         raise ValueError("'camera_config' must be a dictionary.")
 
