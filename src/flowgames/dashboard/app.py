@@ -6,8 +6,8 @@ sensor, per-motor sinusoid controls (bias / amplitude / frequency, each
 independent) with an overlaid commanded-vs-feedback speed plot, and a live
 camera + flow stream.
 
-    uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
-        --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml
+    uv run --extra dev python -m flowgames.dashboard.app \
+        --config tests/hw_diagnostics/configs/dashboard.yaml
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
 from flowgames.logging import attach_console
-from tests.hw_diagnostics._harness import load_local_config
 
 from .state import DashboardState
 from .workers import (
@@ -266,8 +265,8 @@ def index() -> str:
 
 
 # Shared frontend assets (plotting JS + activefluidcontrol theme) have a single
-# canonical copy in the shipped flowgames.viewer package; the dashboard (a
-# tests/ diagnostic) re-serves them here rather than duplicating them.
+# canonical copy in the flowgames.viewer package; the dashboard re-serves them
+# here rather than duplicating them.
 _SHARED_ASSETS = {"plot.js": "application/javascript", "theme.css": "text/css"}
 
 
@@ -365,7 +364,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="FlowGames dashboard server.")
     parser.add_argument(
         "--config",
-        default="tests/hw_diagnostics/dashboard/configs/dashboard.yaml",
+        default=None,
+        help=(
+            "Base dashboard YAML; defaults to the committed "
+            "tests/hw_diagnostics/configs/dashboard.yaml"
+        ),
     )
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
@@ -375,6 +378,12 @@ def main() -> None:
     # terminal -- by default they only go to the goggles socket, so the console
     # shows nothing about node startup.
     attach_console()
+
+    # Checkout-only config layering; imported lazily -- see the package
+    # docstring. Deliberately trips PLC0415.
+    from tests.hw_diagnostics._harness import (  # noqa: PLC0415
+        load_local_config,
+    )
 
     config = load_local_config("dashboard", path=args.config)
     _autodetect_motors(config)

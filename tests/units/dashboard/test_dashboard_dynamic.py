@@ -13,9 +13,9 @@ Three layers cooperate so absent hardware never shows up:
 
 import pytest
 
-from tests.hw_diagnostics.dashboard import app
-from tests.hw_diagnostics.dashboard.state import DashboardState
-from tests.hw_diagnostics.dashboard.workers import (
+from flowgames.dashboard import app
+from flowgames.dashboard.state import DashboardState
+from flowgames.dashboard.workers import (
     ActuatorWorker,
     CameraWorker,
     TorqueWorker,

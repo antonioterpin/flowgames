@@ -1,7 +1,7 @@
 """Command implementations for MyActuator CLI.
 
-All reporting goes through the ``flowgames.hw_diagnostics`` goggles logger;
-the CLI entry attaches a console handler.
+All reporting goes through the package's ``flowgames.myactuator_cli``
+goggles logger; the CLI entry attaches a console handler.
 """
 
 from __future__ import annotations
@@ -21,13 +21,13 @@ from flowgames.actuation.hw.myactuator.protocol import (
     rx_id,
     tx_id,
 )
-from tests.hw_diagnostics._harness import logger
 
 from .bus import MyActuatorBus, monotonic_time
 from .helpers import (
     _DEG_S_PER_RPM,
     format_can_status,
     log_motor_status,
+    logger,
 )
 
 

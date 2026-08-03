@@ -352,15 +352,15 @@ Low-level CAN connectivity and CAN-ID management:
 ```bash
 # a. Read the CAN ID of the only motor on the bus
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli read-id
+    flowgames.actuation.hw.myactuator.cli read-id
 
 # b. Re-address a motor (use only when a single motor is on the bus)
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
+    flowgames.actuation.hw.myactuator.cli set-id 11
 
 # c. Emergency stop (two motors shown, extend as needed)
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli \
+    flowgames.actuation.hw.myactuator.cli \
     stop --motor-id 31 --motor-id 32
 ```
 
@@ -495,7 +495,7 @@ For a single live view of every subsystem at once, use the diagnostics
 dashboard (see [dashboard](../hw_diagnostics/dashboard.md)):
 
 ```bash
-uv run --extra dev python -m tests.hw_diagnostics.dashboard.app
+uv run --extra dev python -m flowgames.dashboard.app
 ```
 
 **What to check:**

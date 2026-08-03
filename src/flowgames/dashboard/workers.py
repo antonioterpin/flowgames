@@ -10,7 +10,9 @@ normalized by the actuator's max for apply().
 
 # Hardware drivers (canlib, pypylon, serial) and jax are imported lazily inside
 # each worker so the dashboard never loads a driver for a disabled node, or one
-# whose library is absent -- which deliberately trips PLC0415 (import-not-top).
+# whose library is absent; the checkout-only config layering (see the package
+# docstring) is imported lazily for the same reason -- which deliberately
+# trips PLC0415 (import-not-top).
 # ruff: noqa: PLC0415
 
 from __future__ import annotations
@@ -22,8 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import goggles as gg
-
-from tests.hw_diagnostics._harness import load_local_config, local_values_error
 
 from .state import DashboardState
 
@@ -52,6 +52,8 @@ def load_node_config(path: str) -> gg.PrettyConfig:
     Returns:
         The layered configuration.
     """
+    from tests.hw_diagnostics._harness import load_local_config
+
     return load_local_config(Path(path).stem, path=path)
 
 
@@ -172,6 +174,7 @@ class TorqueWorker(Worker):
         from flowgames.torque.factory import get_torque_sensor
         from flowgames.torque.hw.gsv3 import TorqueSensorGSV
         from flowgames.torque.torque_sensor import TorqueSensorConfig
+        from tests.hw_diagnostics._harness import local_values_error
 
         config = load_node_config(self._cfg["config"])
         if self._cfg.get("port"):
@@ -323,6 +326,7 @@ class ActuatorWorker(Worker):
             get_actuator,
             get_actuator_config_from_dict,
         )
+        from tests.hw_diagnostics._harness import local_values_error
 
         config = load_node_config(self._cfg["config"])
         if (
@@ -484,6 +488,7 @@ class CameraWorker(Worker):
             TriggeredCameraConfig,
             get_camera_config_from_dict,
         )
+        from tests.hw_diagnostics._harness import local_values_error
         from tests.sim_diagnostics.vision_flow import (
             build_flow_estimator,
             flow_shape_from_config,

@@ -11,7 +11,7 @@ recorded (``detect_note``) and the web server still comes up.
 
 import pytest
 
-from tests.hw_diagnostics.dashboard import app
+from flowgames.dashboard import app
 
 
 class _FakeActuator:

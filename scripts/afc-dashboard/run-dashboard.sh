@@ -11,7 +11,8 @@
 #
 # The dashboard is dynamic: every node is enabled in the config, and whatever
 # is not detected at startup is hidden in the UI (and listed in its
-# "not detected" strip), so the same launcher works on any subset of the rig.
+# "not detected" strip), so the same launcher works on any subset of the
+# tabletop water channel's hardware.
 #
 #   Usage:  ~/run-dashboard.sh [port]     or     ./dashboard.sh [port]
 #   Open:   http://<host-tailscale-ip>:<port>   (printed on start)
@@ -34,7 +35,7 @@ else
   exit 1
 fi
 PY="$REPO/.venv/bin/python"
-CONFIG="tests/hw_diagnostics/dashboard/configs/dashboard.yaml"
+CONFIG="tests/hw_diagnostics/configs/dashboard.yaml"
 
 # --- Port arbitration --------------------------------------------------------
 # Without root, `ss` only reveals the PID/owner of OUR OWN sockets. So:
@@ -73,7 +74,7 @@ HOST_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
 echo "Starting FlowGames dashboard on http://$HOST_IP:$PORT  (Ctrl-C to stop)..."
 
 if [ -x "$PY" ]; then
-  exec "$PY" -m tests.hw_diagnostics.dashboard.app --config "$CONFIG" --port "$PORT"
+  exec "$PY" -m flowgames.dashboard.app --config "$CONFIG" --port "$PORT"
 fi
 
 # No prebuilt .venv (a bare checkout): fall back to uv.
@@ -86,5 +87,5 @@ if [ ! -x "$UV" ]; then
 fi
 export TMPDIR="${TMPDIR:-$HOME/uvtmp}"
 mkdir -p "$TMPDIR"
-exec "$UV" run --extra dev python -m tests.hw_diagnostics.dashboard.app \
+exec "$UV" run --extra dev python -m flowgames.dashboard.app \
   --config "$CONFIG" --port "$PORT"
