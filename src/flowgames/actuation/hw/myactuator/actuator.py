@@ -602,12 +602,21 @@ class ActuatorMyActuator(Actuator):
 
     @classmethod
     def detect_port(cls) -> list[str]:
+        """Return no ports: this controller is addressed by CAN channel.
+
+        Returns:
+            Always empty; see :meth:`detect_channel`.
+        """
+        return []
+
+    @classmethod
+    def detect_channel(cls) -> list[str]:
         """Detect Kvaser CAN channel indices, physical channels first.
 
         Virtual / simulated Kvaser channels are returned *after* physical
-        ones so a caller that picks ``ports[0]`` prefers a real
-        interface. When no channel is found but a Kvaser adapter is
-        attached, an ERROR log explains why and what to run (see
+        ones so a caller that picks the first prefers a real interface.
+        When no channel is found but a Kvaser adapter is attached, an ERROR
+        log explains why and what to run (see
         :meth:`diagnose_missing_channels`).
 
         Returns:

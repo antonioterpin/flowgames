@@ -404,13 +404,13 @@ def test_context_manager_closes(
 # --------------------------------------------------------------------- #
 # Discovery
 # --------------------------------------------------------------------- #
-def test_detect_port_deprioritizes_virtual_channels(
+def test_detect_channel_deprioritizes_virtual_channels(
     patched_canlib: FakeCanlib,
 ) -> None:
     """Virtual Kvaser channels are returned after physical ones.
 
-    So a caller picking ports[0] prefers a real interface. Channel
-    indices are reported as strings (the launcher's port contract).
+    So a caller picking the first prefers a real interface. Channel
+    indices are reported as strings.
     """
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
@@ -418,10 +418,10 @@ def test_detect_port_deprioritizes_virtual_channels(
     # virtual marker lives in channel_cap; channel_flags is 0 on a closed
     # channel, so reading flags would (wrongly) call every channel physical.
     patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
-    ports = ActuatorMyActuator.detect_port()
+    ports = ActuatorMyActuator.detect_channel()
     assert ports and all(
         isinstance(p, str) for p in ports
-    ), f"detect_port must return channel indices as strings, got {ports!r}."
+    ), f"detect_channel must return channel indices as strings, got {ports!r}."
     assert ports[0] == "1", "The physical channel must be listed first."
     assert ports[-1] == "0", "The virtual channel must be listed last."
 
@@ -828,10 +828,10 @@ def test_diagnose_reports_missing_canlib(
     assert "canlib" in msg
 
 
-def test_detect_port_zero_channels_logs_diagnosis_once(
+def test_detect_channel_zero_channels_logs_diagnosis_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """detect_port with zero channels ERROR-logs the diagnosis, only once."""
+    """detect_channel with no channels ERROR-logs the diagnosis, once."""
     import flowgames.actuation.hw.myactuator.actuator as m
 
     log = _spy_scan_logger(monkeypatch)
@@ -844,7 +844,7 @@ def test_detect_port_zero_channels_logs_diagnosis_once(
         "diagnose_missing_channels",
         staticmethod(lambda sysfs_usb_root="": "adapter stolen -- run it"),
     )
-    assert m.ActuatorMyActuator.detect_port() == []
-    assert m.ActuatorMyActuator.detect_port() == []
+    assert m.ActuatorMyActuator.detect_channel() == []
+    assert m.ActuatorMyActuator.detect_channel() == []
     assert log.error.call_count == 1
     assert "adapter stolen" in str(log.error.call_args_list[0][0][0])

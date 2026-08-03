@@ -19,7 +19,7 @@ def myactuator_hw() -> Generator[Any, Any, Any]:
     """Provide a live ActuatorMyActuator, skipping if no motor replies."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
-    ports = ActuatorMyActuator.detect_port()
+    ports = ActuatorMyActuator.detect_channel()
     if not ports:
         pytest.skip("No Kvaser CAN channel detected.")
 

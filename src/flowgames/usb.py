@@ -82,9 +82,11 @@ def group_by_device(
     """Group ports by physical device.
 
     Ports of the same multi-interface device share a ``serial_number``; when
-    that is missing we fall back to the USB location prefix (the path without
-    the trailing ``:1.x`` interface segment) so the two interfaces of one
-    device still group together. Insertion order follows the sorted ports, and
+    that is missing or empty (some CH340/PL2303-class adapters report ``""``)
+    we fall back to the USB location prefix (the path without the trailing
+    ``:1.x`` interface segment) so the two interfaces of one device still group
+    together -- and, crucially, two adapters both reporting ``""`` do not
+    collapse into a single group. Insertion order follows the sorted ports, and
     each group keeps its ports sorted, so ``group[key][0]`` is the lowest
     interface (interface 0) of that device.
 
@@ -96,7 +98,7 @@ def group_by_device(
     """
     groups: OrderedDict[str, list[UsbSerialPort]] = OrderedDict()
     for port in ports:
-        if port.serial_number is not None:
+        if port.serial_number:
             key = port.serial_number
         elif port.location is not None:
             key = port.location.split(":")[0]

@@ -54,6 +54,10 @@ def _torque_config() -> dict[str, Any]:
     }
     if RUN_ON_HARDWARE:
         config.update(
+            # The amp's /dev/ttyUSB* index renumbers across replugs, so it is
+            # pinned by USB identity at launch; `port` applies when detection
+            # is unavailable.
+            detect_port=True,
             port="/dev/ttyUSB0",
             baud_rate=38400,
             timeout=1,
@@ -76,7 +80,10 @@ def _maxon_config() -> dict[str, Any]:
         "device_name": "EPOS2",
         "node_id": 1,
         "protocol_stack_name": "MAXON SERIAL V2",
-        "port": "/dev/ttyUSB0",
+        # EPOS D2XX port name, not a device path; detection resolves it
+        # through the EPOS library at launch.
+        "detect_port": True,
+        "port": "USB0",
         "epos_library_path": (
             "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
         ),
