@@ -75,7 +75,8 @@ _NETWORK_CONFIG: dict = {
             ],
             Topics.ACTUATOR_ACTION: [
                 {"actor": Nodes.ACTUATOR, "cb_name": "on_actuation_command"},
-                {"actor": Nodes.SENSOR, "cb_name": "on_input"},  # Multiple subscribers
+                # Multiple subscribers
+                {"actor": Nodes.SENSOR, "cb_name": "on_input"},
             ],
         },
         # From SENSOR perspective: what topics does it publish?
@@ -177,7 +178,8 @@ _NETWORK_CONFIG: dict = {
             ],
             Topics.MOTOR_ACTION: [
                 {"actor": Nodes.MOTOR, "cb_name": "on_actuation_command"},
-                {"actor": Nodes.FILTER, "cb_name": "on_input"},  # Filter gets motor commands
+                # Filter gets motor commands
+                {"actor": Nodes.FILTER, "cb_name": "on_input"},
             ],
         },
         Nodes.PROP: {

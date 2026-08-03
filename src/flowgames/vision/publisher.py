@@ -26,7 +26,8 @@ summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 
 VALID_CMDS = [
-    "reset_state",  # reset state of flow estimator and/or seeding density estimator
+    # reset state of flow estimator and/or seeding density estimator
+    "reset_state",
 ]
 
 

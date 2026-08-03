@@ -40,45 +40,42 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 
 ```python
 config = {
-    "name": "flowgames.vision.publisher",          # required launcher name
-    "command_topic": "vision.command",             # command topic for
-                                                   # start/stop/episode commands
-    "info_topic": "system.info",                   # node lifecycle/status topic
-    "first_episode_number": 0,                     # first episode index for
-                                                   # the episodic logger
-    "camera_config": {                             # backend camera parameters
+    "name": "flowgames.vision.publisher",   # required launcher name
+    "command_topic": "vision.command",      # start/stop/episode commands
+    "info_topic": "system.info",            # node lifecycle/status topic
+    "first_episode_number": 0,              # first episode for the logger
+    "camera_config": {                      # backend camera parameters
         "camera_model": "optolution",
         "image_width": 512,
         "image_height": 512,
-        "triggered_mode": False,                   # True on the triggered
-                                                   # hardware camera, which
-                                                   # also carries the laser_*
-                                                   # keys here
+        # True on the triggered hardware camera, which also carries the
+        # laser_* keys here
+        "triggered_mode": False,
     },
     "sampling_hz": {
-        "image": 20.0,                             # image acquisition/publish-log rate
-        "flow": 30.0,                              # flow computation/publish-log rate
-        "seeding_density": 5.0,                    # seeding computation/publish-log rate
+        "image": 20.0,                      # image acquisition rate
+        "flow": 30.0,                       # flow computation rate
+        "seeding_density": 5.0,             # seeding computation rate
     },
     "publish": {
-        "image": True,                             # publish image pair to image_topic
-        "flow": True,                              # publish flow tensor to flow_topic
-        "seeding_density": False,                  # publish seeding density to
-                                                   # seeding_density_topic
+        "image": True,                      # publish pair to image_topic
+        "flow": True,                       # publish tensor to flow_topic
+        "seeding_density": False,           # publish to its own topic
     },
     "log": {
-        "image": True,                             # log image min/mean/max
-        "flow": True,                              # log flow x/y min/mean/max
-        "seeding_density": True,                   # log seeding density payload
+        "image": True,                      # log image min/mean/max
+        "flow": True,                       # log flow x/y min/mean/max
+        "seeding_density": True,            # log seeding density payload
     },
     "log_full_s": {
-        "image": 1.0,                              # full image payload logging every 1 second
-                                                   # (None to disable)
-        "flow": None,                              # full flow payload logging disabled
+        "image": 1.0,                       # full payload every 1 s (None
+                                            # to disable)
+        "flow": None,                       # full flow payload disabled
     },
-    "image_topic": "vision.images",                # output topic for images
-    "flow_topic": "vision.flow",                   # output topic for flow
-    "seeding_density_topic": "vision.seeding_density",  # output topic for seeding density
+    "image_topic": "vision.images",         # output topic for images
+    "flow_topic": "vision.flow",            # output topic for flow
+    # output topic for seeding density
+    "seeding_density_topic": "vision.seeding_density",
 }
 ```
 
