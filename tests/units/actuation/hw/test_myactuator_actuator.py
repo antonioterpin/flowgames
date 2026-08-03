@@ -4,17 +4,15 @@ Covers command routing & exact payloads, the background RX thread,
 staleness-aware feedback, malformed-frame handling, real-vs-timeout
 read errors, lifecycle/close, and discovery.
 
-The fake canlib here exposes a *real* ``CanNoMsg`` exception class (not a
-generic ``Exception``) so the actuator's "only a timeout is benign"
-contract is actually exercised.
+The fake canlib stack (``tests/support/fake_canlib.py``) exposes a *real*
+``CanNoMsg`` exception class (not a generic ``Exception``) so the
+actuator's "only a timeout is benign" contract is actually exercised.
 """
 
 import math
-import queue
 import struct
-import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -28,222 +26,14 @@ from flowgames.actuation.hw.myactuator.protocol import (
     rx_id,
     tx_id,
 )
-
-# canlib ChannelCap.VIRTUAL, read from ChannelData.channel_cap.
-_VIRTUAL_CAP = 0x00010000
-# canlib MessageFlag.ERROR_FRAME, carried on Frame.flags for bus-error frames.
-_ERROR_FRAME = 0x20
-
-
-class FakeCanNoMsg(Exception):
-    """Stand-in for canlib.canlib.CanNoMsg (the read-timeout signal)."""
-
-
-class FakeFrame:
-    """Minimal canlib.Frame: stores the fields the actuator/RX read."""
-
-    def __init__(
-        self,
-        id_: int = 0,
-        data: Any = b"",
-        dlc: int = 0,
-        flags: int = 0,
-        **_: Any,
-    ) -> None:
-        """Store the frame's arbitration id, payload, dlc, and flags."""
-        self.id = id_
-        self.data = data
-        self.dlc = dlc
-        self.flags = flags
-
-
-class FakeChannel:
-    """Thread-safe fake Kvaser channel backed by an RX queue."""
-
-    def __init__(self) -> None:
-        """Initialize an empty RX queue and write log."""
-        self._rx: queue.Queue[FakeFrame] = queue.Queue()
-        self.writes: list[FakeFrame] = []
-        self.bus_on = False
-        self.bus_off_calls = 0
-        self.close_calls = 0
-        self._read_error: BaseException | None = None
-        # Deterministic RX synchronization. The reader (the actuator's RX
-        # thread) strictly alternates read -> handle -> read, so a frame or
-        # injected error handed out by read() is fully *handled* (decoded or
-        # deliberately ignored) as soon as a LATER read() call has started.
-        # ``_reads_started`` counts read() entries; each dispatched frame /
-        # error records the ``_reads_started`` value at dispatch time.
-        self._rx_activity = threading.Condition()
-        self._reads_started = 0
-        self._frame_marks: list[int] = []
-        self._error_marks: list[int] = []
-
-    # --- TX ---
-    def setBusParams(self, *_: Any, **__: Any) -> None:  # noqa: N802
-        """No-op (bus params are irrelevant to the fake)."""
-
-    def busOn(self) -> None:  # noqa: N802
-        """Mark the channel as bus-on."""
-        self.bus_on = True
-
-    def busOff(self) -> None:  # noqa: N802
-        """Record a bus-off and mark the channel bus-off."""
-        self.bus_off_calls += 1
-        self.bus_on = False
-
-    def close(self) -> None:
-        """Record a channel close."""
-        self.close_calls += 1
-
-    def write(self, frame: FakeFrame) -> None:
-        """Append a written frame to the write log."""
-        self.writes.append(frame)
-
-    def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
-        """No-op TX flush."""
-
-    def readStatus(self) -> int:  # noqa: N802
-        """Return a clean bus status (no-op flag clear for the fake)."""
-        return 0
-
-    # --- RX ---
-    def read(self, timeout: int = 0) -> FakeFrame:
-        """Return a queued frame, a pending error, or raise CanNoMsg."""
-        with self._rx_activity:
-            self._reads_started += 1
-            self._rx_activity.notify_all()
-        if self._read_error is not None:
-            err, self._read_error = self._read_error, None
-            with self._rx_activity:
-                self._error_marks.append(self._reads_started)
-                self._rx_activity.notify_all()
-            raise err
-        try:
-            frame = self._rx.get(timeout=max(timeout, 1) / 1000.0)
-        except queue.Empty:
-            raise FakeCanNoMsg() from None
-        with self._rx_activity:
-            self._frame_marks.append(self._reads_started)
-            self._rx_activity.notify_all()
-        return frame
-
-    # --- test helpers ---
-    def push(self, frame: FakeFrame) -> None:
-        """Enqueue a frame for the RX thread to read."""
-        self._rx.put(frame)
-
-    def raise_once(self, exc: BaseException) -> None:
-        """Make the next read() raise ``exc`` once."""
-        self._read_error = exc
-
-    def _wait_handled(
-        self, marks: list[int], n: int, timeout: float, what: str
-    ) -> None:
-        """Block until the n-th dispatched item has been fully handled."""
-        deadline = time.monotonic() + timeout
-        with self._rx_activity:
-            while not (len(marks) >= n and self._reads_started > marks[n - 1]):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise AssertionError(
-                        f"RX thread did not finish handling {n} {what} "
-                        f"within {timeout}s"
-                    )
-                self._rx_activity.wait(remaining)
-
-    def wait_frames_handled(self, n: int = 1, timeout: float = 2.0) -> None:
-        """Block until the reader has fully handled >= n queued frames.
-
-        "Handled" means the reader came back for the next read() after
-        the frame was returned -- i.e. decoding/ignoring is complete, so
-        an assertion made now cannot pass merely because the frame is
-        still in flight.
-        """
-        self._wait_handled(self._frame_marks, n, timeout, "frame(s)")
-
-    def wait_errors_handled(self, n: int = 1, timeout: float = 2.0) -> None:
-        """Block until the reader has fully handled >= n injected errors."""
-        self._wait_handled(self._error_marks, n, timeout, "injected error(s)")
-
-
-class FakeChannelData:
-    """canlib.ChannelData stand-in exposing channel_cap."""
-
-    def __init__(self, cap: int) -> None:
-        """Store the channel capability bitmask."""
-        self.channel_cap = cap
-
-
-class FakeCanlib:
-    """canlib module stand-in returning a single shared channel."""
-
-    CanNoMsg = FakeCanNoMsg
-
-    def __init__(self, channel: FakeChannel, n_channels: int = 2) -> None:
-        """Wire the fake module to a single shared channel."""
-        self._channel = channel
-        self._n = n_channels
-        self.channel_caps: list[int] = [0] * n_channels
-
-    def openChannel(self, *_: Any, **__: Any) -> FakeChannel:  # noqa: N802
-        """Return the single shared fake channel."""
-        return self._channel
-
-    def getNumberOfChannels(self) -> int:  # noqa: N802
-        """Return the configured number of channels."""
-        return self._n
-
-    def ChannelData(self, index: int) -> FakeChannelData:  # noqa: N802
-        """Return channel data exposing channel_cap for ``index``."""
-        return FakeChannelData(self.channel_caps[index])
-
-
-@pytest.fixture
-def fake_ch() -> FakeChannel:
-    """A fresh fake CAN channel."""
-    return FakeChannel()
-
-
-@pytest.fixture
-def fake_canlib(fake_ch: FakeChannel) -> FakeCanlib:
-    """A fake canlib module wired to the fake channel."""
-    return FakeCanlib(fake_ch)
-
-
-@pytest.fixture
-def patched_canlib(
-    monkeypatch: pytest.MonkeyPatch, fake_canlib: FakeCanlib
-) -> FakeCanlib:
-    """Patch canlib refs so no Kvaser driver is required."""
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._canlib_module",
-        fake_canlib,
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._Frame", FakeFrame
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator.to_canlib_bitrate",
-        lambda _: -1,
-    )
-    return fake_canlib
-
-
-def _make_config(
-    motor_ids: tuple[int, ...] = (1,),
-    max_actuation_speed: float | tuple[float, ...] = 60.0,
-    **kwargs: Any,
-) -> ActuatorConfigMyActuator:
-    return ActuatorConfigMyActuator(
-        name="myactuator",
-        actuator_model="MyActuator",
-        motor_ids=motor_ids,
-        max_actuation_speed=max_actuation_speed,
-        read_timeout_ms=10,
-        inter_frame_delay_s=0.0,
-        **kwargs,
-    )
+from tests.support.fake_canlib import (
+    ERROR_FRAME,
+    VIRTUAL_CAP,
+    FakeCanlib,
+    FakeChannel,
+    FakeFrame,
+    patch_canlib,
+)
 
 
 def _a2_reply(
@@ -271,30 +61,6 @@ def _wait_feedback(actuator: Any, index: int, timeout: float = 2.0) -> float:
             return float(val)
         time.sleep(0.005)
     raise AssertionError(f"feedback[{index}] still NaN after {timeout}s")
-
-
-@pytest.fixture
-def make_actuator(
-    patched_canlib: FakeCanlib,
-) -> Generator[Callable[..., Any], None, None]:
-    """Factory building actuators on the fake bus, closed in teardown.
-
-    Depending on ``patched_canlib`` guarantees construction hits the fake
-    channel, and every actuator built through the factory is closed even
-    when the test body fails, so no RX thread outlives its test.
-    """
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-
-    created: list[Any] = []
-
-    def _make(**cfg_kw: Any) -> Any:
-        act = ActuatorMyActuator(_make_config(**cfg_kw))
-        created.append(act)
-        return act
-
-    yield _make
-    for act in created:
-        act.close()
 
 
 # --------------------------------------------------------------------- #
@@ -623,12 +389,14 @@ def test_close_is_idempotent(
 
 
 def test_context_manager_closes(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    patched_canlib: FakeCanlib,
+    fake_ch: FakeChannel,
+    make_actuator_config: Callable[..., ActuatorConfigMyActuator],
 ) -> None:
     """The actuator is usable as a context manager."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
-    with ActuatorMyActuator(_make_config(motor_ids=(1,))) as act:
+    with ActuatorMyActuator(make_actuator_config(motor_ids=(1,))) as act:
         assert act._rx_thread.is_alive()
     assert fake_ch.close_calls >= 1
 
@@ -649,7 +417,7 @@ def test_detect_port_deprioritizes_virtual_channels(
     # Channel 0 virtual, channel 1 physical -> physical must come first. The
     # virtual marker lives in channel_cap; channel_flags is 0 on a closed
     # channel, so reading flags would (wrongly) call every channel physical.
-    patched_canlib.channel_caps = [_VIRTUAL_CAP, 0]
+    patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
     ports = ActuatorMyActuator.detect_port()
     assert ports and all(
         isinstance(p, str) for p in ports
@@ -692,7 +460,7 @@ class FakeScanChannel(FakeChannel):
         if mid in self._error_ids:
             self.push(
                 FakeFrame(
-                    id_=rx_id(mid), data=_a2_reply(0), dlc=8, flags=_ERROR_FRAME
+                    id_=rx_id(mid), data=_a2_reply(0), dlc=8, flags=ERROR_FRAME
                 )
             )
         if mid in self._present:
@@ -701,28 +469,10 @@ class FakeScanChannel(FakeChannel):
                 self.push(FakeFrame(id_=rx_id(mid), data=_a2_reply(0), dlc=8))
 
 
-def _patch_scan(
-    monkeypatch: pytest.MonkeyPatch, channel: FakeChannel
-) -> FakeCanlib:
-    """Patch the driver's canlib refs to a fake wired to ``channel``."""
-    fake = FakeCanlib(channel)
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._canlib_module", fake
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._Frame", FakeFrame
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator.to_canlib_bitrate",
-        lambda _: -1,
-    )
-    return fake
-
-
 def _scan(channel: FakeChannel, monkeypatch: pytest.MonkeyPatch, **kw: Any):
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
-    _patch_scan(monkeypatch, channel)
+    patch_canlib(monkeypatch, FakeCanlib(channel))
     kw.setdefault("inter_frame_delay_s", 0.0)
     kw.setdefault("reply_window_ms", 20)
     return ActuatorMyActuator.scan_bus(channel=0, **kw)
@@ -888,7 +638,9 @@ def test_scan_bus_returns_empty_when_channel_open_fails(
     """A channel that cannot be opened returns empty rather than raising."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
-    fake = _patch_scan(monkeypatch, FakeScanChannel(present_ids={5}))
+    fake = patch_canlib(
+        monkeypatch, FakeCanlib(FakeScanChannel(present_ids={5}))
+    )
 
     def _boom(*_a: Any, **_k: Any) -> FakeChannel:
         raise RuntimeError("channel busy")
@@ -950,7 +702,7 @@ class _DeadBusScanChannel(FakeChannel):
     def write(self, frame: FakeFrame) -> None:
         """Queue the write and emit a bus-error frame, like a faulted bus."""
         super().write(frame)
-        self.push(FakeFrame(id_=0, data=b"\x00" * 4, dlc=4, flags=_ERROR_FRAME))
+        self.push(FakeFrame(id_=0, data=b"\x00" * 4, dlc=4, flags=ERROR_FRAME))
 
     def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
         """Time out: nothing ever ACKs, so the TX queue never drains."""

@@ -17,59 +17,15 @@ import numpy as np
 import pytest
 
 from experiments.replay.common.agents.replay import launch_replay_agent
+from tests.support.fake_portal import FakePortalClient
 
 _LAUNCHER = "experiments.replay.common.agents.replay.launcher"
 _MOTOR_ID = "7"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Fakes / harness
+# Harness
 # ──────────────────────────────────────────────────────────────────────────────
-
-
-class _Future:
-    """Minimal stand-in for a portal RPC future."""
-
-    def __init__(self, value: Any) -> None:
-        self._value = value
-
-    def result(self) -> Any:
-        return self._value
-
-
-class _FakeClient:
-    """Scriptable portal.Client replacement.
-
-    ``get_obs`` pops feedback dicts from ``feedbacks`` in order; a
-    ``"_advance_to"`` key (consumed, not forwarded) sets the fake clock
-    before the feedback is returned. Once the script is exhausted a
-    ``run_done`` feedback is returned as a safety net so no test can spin
-    forever. ``perform_action`` records the raw action dict.
-    """
-
-    def __init__(
-        self,
-        feedbacks: list[dict[str, Any]],
-        clock: dict[str, float],
-        actions: list[dict[str, Any]],
-    ) -> None:
-        self._feedbacks = [dict(fb) for fb in feedbacks]
-        self._clock = clock
-        self._actions = actions
-
-    def get_obs(self, _agent_id: str) -> _Future:
-        if self._feedbacks:
-            feedback = self._feedbacks.pop(0)
-        else:
-            feedback = {"run_done": True}
-        advance = feedback.pop("_advance_to", None)
-        if advance is not None:
-            self._clock["value"] = float(advance)
-        return _Future(feedback)
-
-    def perform_action(self, action_dict: dict[str, Any]) -> _Future:
-        self._actions.append(action_dict)
-        return _Future(None)
 
 
 def _trajectory(tmp_path: Path) -> Path:
@@ -96,8 +52,11 @@ def _run(
     paths raise and are covered by the validation tests below.
     """
     clock: dict[str, float] = {"value": 0.0}
-    raw_actions: list[dict[str, Any]] = []
-    fake = _FakeClient(feedbacks, clock, raw_actions)
+    # The run_done exhaustion feedback is a safety net so no test can spin
+    # forever if its script under-counts the launcher's polls.
+    fake = FakePortalClient(
+        feedbacks, clock=clock, exhausted_feedback={"run_done": True}
+    )
 
     config: dict[str, Any] = {
         "agent_id": "replay",
@@ -120,7 +79,7 @@ def _run(
     ):
         launch_replay_agent(config, agents_config, MagicMock())
 
-    return [a["actions"]["/action"][_MOTOR_ID] for a in raw_actions]
+    return [a["actions"]["/action"][_MOTOR_ID] for a in fake.actions]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

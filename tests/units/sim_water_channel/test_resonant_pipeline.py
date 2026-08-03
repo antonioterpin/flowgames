@@ -25,23 +25,21 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import portal
 import pytest
-from tinyros import (
-    TinyNetworkConfig,
-    TinyNode,
-    TinyNodeDescription,
-    TinySubscription,
-)
+from tinyros import TinyNetworkConfig, TinySubscription
 
-from flowgames.agents.types import AgentsConfig
-from flowgames.sim_water_channel.channel_launcher import (
-    launch_sim_water_channel,
-)
 from flowgames.sim_water_channel.laws import resonant_drag_law
+from tests.support.sim_pipeline import (
+    launch_actuator_drive,
+    launch_sensor_logger,
+    local_nodes,
+    process_group,
+    read_sensor_log,
+    run_channel_launcher,
+)
 
 # The actuator publishes at _ACTUATOR_HZ; the channel ticks (and the law's time
 # base advances) at the faster _CHANNEL_HZ, so each command is held as a clean
@@ -77,98 +75,7 @@ def _launch_resonant_channel(
     Returns:
         Exit status ``0`` after the launcher returns.
     """
-    agent_config = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=0,
-        env_agent_server_name="",
-        agents={},
-    )
-    launch_sim_water_channel(
-        config,
-        agent_config,
-        network_config=network_config,
-        update_state_fn=resonant_drag_law,
-    )
-    return 0
-
-
-def _launch_actuator_drive(
-    config: dict, network_config: TinyNetworkConfig
-) -> int:
-    """Actuator node: on trigger, publish a paced command sequence.
-
-    Args:
-        config: Actuator config dict with the publish ``topic``, the
-            ``samples`` to send, the publish ``rate_hz``, and the
-            ready/trigger/done sentinel file paths.
-        network_config: TinyROS network the actuator node joins to publish
-            its command topic.
-
-    Returns:
-        Never returns; spins forever after sending so the process stays
-        alive until killed.
-    """
-    topic = config["topic"]
-    samples = config["samples"]
-    period = 1.0 / config["rate_hz"]
-    ready_file = Path(config["ready_file"])
-    trigger_file = Path(config["trigger_file"])
-    done_file = Path(config["done_file"])
-
-    node = TinyNode(name=config["name"], network_config=network_config)
-    ready_file.write_text("ready\n", encoding="utf-8")
-    while not trigger_file.exists():
-        time.sleep(0.02)
-
-    next_t = time.perf_counter()
-    for value in samples:
-        for f in node.publish(topic, float(value)):
-            f.result(timeout=2.0)
-        next_t += period
-        dt = next_t - time.perf_counter()
-        if dt > 0:
-            time.sleep(dt)
-
-    done_file.write_text("sent\n", encoding="utf-8")
-    while True:
-        time.sleep(1)
-
-
-def _launch_torque_logger(
-    config: dict, network_config: TinyNetworkConfig
-) -> int:
-    """Sensor node: subscribe to the torque topic, append each value.
-
-    Args:
-        config: Sensor config dict with the torque-callback name
-            (``cb_name``), the node ``name``, and the ready/log file paths.
-        network_config: TinyROS network the sensor node joins to receive
-            torque messages.
-
-    Returns:
-        Never returns; spins forever so the process stays alive until
-        killed.
-    """
-    log_file = Path(config["log_file"])
-
-    class Sensor(TinyNode):
-        """Logs received torque messages."""
-
-    def _on_torque(self: TinyNode, msg: Any) -> None:
-        """Append one received torque value to the log file.
-
-        Args:
-            self: The bound ``Sensor`` node instance.
-            msg: The received torque message, coerced to ``float``.
-        """
-        with log_file.open("a", encoding="utf-8") as fh:
-            fh.write(f"{float(msg)}\n")
-
-    setattr(Sensor, config["cb_name"], _on_torque)
-    _ = Sensor(name=config["name"], network_config=network_config)
-    Path(config["ready_file"]).write_text("ready\n", encoding="utf-8")
-    while True:
-        time.sleep(1)
+    return run_channel_launcher(config, network_config, resonant_drag_law)
 
 
 def _build_network(pick_free_port: Callable[[], int]) -> TinyNetworkConfig:
@@ -182,11 +89,7 @@ def _build_network(pick_free_port: Callable[[], int]) -> TinyNetworkConfig:
         A ``TinyNetworkConfig`` mapping the motor command and torque topics
         to their channel/torque subscribers.
     """
-    nodes = {
-        "channel": TinyNodeDescription(port=pick_free_port(), host="127.0.0.1"),
-        "motor": TinyNodeDescription(port=pick_free_port(), host="127.0.0.1"),
-        "torque": TinyNodeDescription(port=pick_free_port(), host="127.0.0.1"),
-    }
+    nodes = local_nodes(pick_free_port, ("channel", "motor", "torque"))
     connections = {
         "motor": {
             _MOTOR_TOPIC: [
@@ -262,11 +165,10 @@ def _run_pipeline(
         "log_file": str(log_file),
     }
 
-    procs: list[portal.Process] = []
-    try:
+    with process_group() as procs:
         procs.append(
             portal.Process(
-                _launch_torque_logger,
+                launch_sensor_logger,
                 torque_cfg,
                 network,
                 name="torque",
@@ -275,7 +177,7 @@ def _run_pipeline(
         )
         procs.append(
             portal.Process(
-                _launch_actuator_drive,
+                launch_actuator_drive,
                 motor_cfg,
                 network,
                 name="motor",
@@ -297,19 +199,7 @@ def _run_pipeline(
         trigger.write_text("go\n", encoding="utf-8")
         wait_file_exists(done, len(samples) / _ACTUATOR_HZ + 3.0)
         time.sleep(0.5)
-        if not log_file.exists():
-            return []
-        return [
-            float(line)
-            for line in log_file.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-    finally:
-        for proc in procs:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+        return [v for _, v in read_sensor_log(log_file)]
 
 
 @pytest.mark.run_explicitly

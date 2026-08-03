@@ -11,10 +11,14 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import socket
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+from tinyros import TinyNetworkConfig
+
+from tests.support.null_logger import NullLogger
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Collection modifier
@@ -112,6 +116,43 @@ def pick_free_port() -> Callable[[], int]:
             return int(s.getsockname()[1])
 
     return _pick_free_port
+
+
+@pytest.fixture
+def empty_network_config() -> TinyNetworkConfig:
+    """An empty TinyNetworkConfig, for tests that bypass the node runtime."""
+    return TinyNetworkConfig(nodes={}, connections={})
+
+
+@pytest.fixture
+def make_node_network_config(
+    pick_free_port: Callable[[], int],
+) -> Callable[..., TinyNetworkConfig]:
+    """Factory for a single-node TinyNetworkConfig on a free port.
+
+    ``_make(name, topics)`` registers ``name`` on a free localhost port and
+    declares one subscriber-less publication per topic; ``topics=None``
+    declares no connections at all for the node.
+    """
+
+    def _make(
+        name: str, topics: Iterable[str] | None = None
+    ) -> TinyNetworkConfig:
+        connections = (
+            {} if topics is None else {name: {topic: [] for topic in topics}}
+        )
+        return TinyNetworkConfig(
+            nodes={name: MagicMock(port=pick_free_port(), host="localhost")},
+            connections=connections,
+        )
+
+    return _make
+
+
+@pytest.fixture
+def null_logger() -> NullLogger:
+    """A no-op GogglesLogger, for tests that only need logging silenced."""
+    return NullLogger()
 
 
 @pytest.fixture

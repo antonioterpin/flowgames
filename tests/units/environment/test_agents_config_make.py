@@ -52,11 +52,8 @@ def test_make_defaults_all_agents_sync() -> None:
     )
 
 
-def test_make_rejects_unknown_async_agent() -> None:
+@pytest.mark.parametrize("kwarg", ["async_obs_agents", "async_action_agents"])
+def test_make_rejects_unknown_async_agent(kwarg: str) -> None:
     """Async sets referencing an unknown agent are rejected."""
-    with pytest.raises(ValueError, match=r"async_obs_agents contains unknown"):
-        _make(async_obs_agents={"ghost"})
-    with pytest.raises(
-        ValueError, match=r"async_action_agents contains unknown"
-    ):
-        _make(async_action_agents={"ghost"})
+    with pytest.raises(ValueError, match=rf"{kwarg} contains unknown"):
+        _make(**{kwarg: {"ghost"}})

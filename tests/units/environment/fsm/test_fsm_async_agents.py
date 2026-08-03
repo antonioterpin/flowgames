@@ -9,36 +9,39 @@ driving only 'A' to ready distinguishes the per-agent barrier subsets from the
 old all-agents check.
 """
 
-from flowgames.agents.types import AgentConfig, AgentsConfig
+from collections.abc import Callable
+
+import pytest
+
+from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import (
     AgentPhase,
     FSMOutcomeType,
 )
 
+# The sync-agent-plus-viewer obs shape: sync 'A' and fully-async 'V' need
+# different topics, so driving only 'A' to ready exercises the per-agent
+# barrier subsets.
+_WITH_ASYNC_SPECS = {"A": ["obs1"], "V": ["obs2"]}
 
-def _agents_config(
-    agents: dict[str, AgentConfig], *, obs_barrier: bool = True
+
+@pytest.fixture
+def sync_actions_with_async_cfg(
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> AgentsConfig:
-    """Build the minimal supported configuration needed by the FSM."""
-    return AgentsConfig(
-        obs_barrier=obs_barrier,
-        env_agent_rpc_port=0,
-        env_agent_server_name="test",
-        agents=agents,
+    """Sync actions; one sync agent 'A' and one fully-async agent 'V'."""
+    return make_agents_config(
+        sync_actions=True,
+        sync_obs=False,
+        obs_specs=_WITH_ASYNC_SPECS,
+        async_obs_agents={"V"},
+        async_action_agents={"V"},
     )
 
 
-def _set_to_computing_action(fsm: FlowGamesFSM, agent_id: str) -> None:
-    """Force the agent into COMPUTING_ACTION and clear related bookkeeping."""
-    fsm._phase[agent_id] = AgentPhase.COMPUTING_ACTION
-    fsm._obs_received[agent_id].clear()
-    fsm._pending_actions[agent_id] = False
-    fsm._obs_ready_agents[agent_id] = False
-
-
 def test_async_agent_excluded_from_both_barrier_subsets(
-    sync_actions_with_async_cfg,
+    sync_actions_with_async_cfg: AgentsConfig,
 ) -> None:
     """A fully-async agent is absent from both barrier subsets."""
     fsm = FlowGamesFSM(sync_actions_with_async_cfg)
@@ -47,14 +50,16 @@ def test_async_agent_excluded_from_both_barrier_subsets(
     assert "V" in fsm._agent_ids, "The async agent must still be tracked."
 
 
-def test_async_split_flags_select_their_barrier() -> None:
+def test_async_split_flags_select_their_barrier(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """async_obs / async_actions exclude only the matching barrier."""
-    cfg = _agents_config(
-        {
-            "A": AgentConfig(obs_spec=["obs1"]),
-            "V": AgentConfig(obs_spec=["obs2"], async_obs=True),
-            "W": AgentConfig(obs_spec=["obs3"], async_actions=True),
-        }
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"A": ["obs1"], "V": ["obs2"], "W": ["obs3"]},
+        async_obs_agents={"V"},
+        async_action_agents={"W"},
     )
     fsm = FlowGamesFSM(cfg)
     assert fsm._obs_sync_agent_ids == ("A", "W")
@@ -62,11 +67,12 @@ def test_async_split_flags_select_their_barrier() -> None:
 
 
 def test_sync_action_barrier_releases_without_async_agent(
-    sync_actions_with_async_cfg,
+    sync_actions_with_async_cfg: AgentsConfig,
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
 ) -> None:
     """Action barrier releases on the sync agent alone (async never acts)."""
     fsm = FlowGamesFSM(sync_actions_with_async_cfg)
-    _set_to_computing_action(fsm, "A")
+    set_to_computing_action(fsm, "A")
     # The async agent "V" never submits.
 
     out = fsm.on_action_received("A")
@@ -75,16 +81,19 @@ def test_sync_action_barrier_releases_without_async_agent(
     assert {o.agent_id for o in out} == {"A"}
 
 
-def test_async_action_agent_applies_immediately_in_sync_mode() -> None:
+def test_async_action_agent_applies_immediately_in_sync_mode(
+    make_agents_config: Callable[..., AgentsConfig],
+    set_to_computing_action: Callable[[FlowGamesFSM, str], None],
+) -> None:
     """An async-actions agent's action applies without the barrier."""
-    cfg = _agents_config(
-        {
-            "A": AgentConfig(obs_spec=["obs1"]),
-            "W": AgentConfig(obs_spec=["obs2"], async_actions=True),
-        }
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"A": ["obs1"], "W": ["obs2"]},
+        async_action_agents={"W"},
     )
     fsm = FlowGamesFSM(cfg)
-    _set_to_computing_action(fsm, "W")
+    set_to_computing_action(fsm, "W")
 
     out = fsm.on_action_received("W")
 
@@ -93,16 +102,24 @@ def test_async_action_agent_applies_immediately_in_sync_mode() -> None:
     ], "The async-actions agent must not wait for the sync agent."
     assert out[0].agent_id == "W"
     # The sync agent's own barrier is unaffected by W's submission.
-    _set_to_computing_action(fsm, "A")
+    set_to_computing_action(fsm, "A")
     out_a = fsm.on_action_received("A")
     assert [o.type for o in out_a] == [FSMOutcomeType.APPLY_ACTION]
 
 
 def test_sync_obs_barrier_releases_without_async_agent(
-    sync_obs_with_async_cfg,
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """Obs barrier releases for the sync agent; async obs need not arrive."""
-    fsm = FlowGamesFSM(sync_obs_with_async_cfg)
+    fsm = FlowGamesFSM(
+        make_agents_config(
+            sync_actions=False,
+            sync_obs=True,
+            obs_specs=_WITH_ASYNC_SPECS,
+            async_obs_agents={"V"},
+            async_action_agents={"V"},
+        )
+    )
     # "A" needs obs1, async "V" needs obs2. Only obs1 arrives.
     out = fsm.on_observation_received("obs1")
 
@@ -113,7 +130,7 @@ def test_sync_obs_barrier_releases_without_async_agent(
 
 
 def test_async_obs_agent_stays_out_of_phase_cycle(
-    sync_actions_with_async_cfg,
+    sync_actions_with_async_cfg: AgentsConfig,
 ) -> None:
     """The async-obs agent's phase never flips when its obs spec completes."""
     fsm = FlowGamesFSM(sync_actions_with_async_cfg)
@@ -124,14 +141,19 @@ def test_async_obs_agent_stays_out_of_phase_cycle(
     )
 
 
-def test_async_obs_three_state_freshness() -> None:
+def test_async_obs_three_state_freshness(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """An async-obs agent needing {a, b} sees genuinely-new/old-but-new/old.
 
     Traces the canonical case: a partial poll on 'a', then the completing poll
     on 'a'+'b' where 'a' is pending (not stale), then a stale re-poll.
     """
-    cfg = _agents_config(
-        {"V": AgentConfig(obs_spec=["a", "b"], async_obs=True)}
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"V": ["a", "b"]},
+        async_obs_agents={"V"},
     )
     fsm = FlowGamesFSM(cfg)
 
@@ -163,14 +185,19 @@ def test_async_obs_three_state_freshness() -> None:
     assert out.fresh == () and out.pending == ()
 
 
-def test_async_obs_rearrival_counts_as_new_again() -> None:
+def test_async_obs_rearrival_counts_as_new_again(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """A fresh value un-marks 'seen' so a re-polled topic is new again.
 
     This is what lets a monitor count only ``new`` and still measure each
     topic's true update rate even when the package never completes.
     """
-    cfg = _agents_config(
-        {"V": AgentConfig(obs_spec=["a", "b"], async_obs=True)}
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"V": ["a", "b"]},
+        async_obs_agents={"V"},
     )
     fsm = FlowGamesFSM(cfg)
 
@@ -185,9 +212,11 @@ def test_async_obs_rearrival_counts_as_new_again() -> None:
     assert out.pending == ()
 
 
-def test_sync_obs_request_reports_complete_full_set(sync_sync_cfg) -> None:
+def test_sync_obs_request_reports_complete_full_set(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """A sync agent's delivery is complete with the full set genuinely new."""
-    fsm = FlowGamesFSM(sync_sync_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=True, sync_obs=True))
     fsm.on_observation_received("obs1")
     fsm.on_observation_received("obs2")  # releases the barrier
     out = fsm.on_obs_requested("A")
@@ -198,10 +227,18 @@ def test_sync_obs_request_reports_complete_full_set(sync_sync_cfg) -> None:
 
 
 def test_all_async_run_has_empty_barrier_subsets(
-    sync_sync_all_async_cfg,
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """All-async (viewer-only): both barrier subsets are empty, no blocking."""
-    fsm = FlowGamesFSM(sync_sync_all_async_cfg)
+    fsm = FlowGamesFSM(
+        make_agents_config(
+            sync_actions=True,
+            sync_obs=True,
+            obs_specs={"V1": ["obs1"], "V2": ["obs2"]},
+            async_obs_agents={"V1", "V2"},
+            async_action_agents={"V1", "V2"},
+        )
+    )
     assert fsm._obs_sync_agent_ids == ()
     assert fsm._action_sync_agent_ids == ()
     # Async agents are served via on_obs_requested freshness, not the phase.

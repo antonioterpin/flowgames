@@ -1,14 +1,13 @@
 """Unit tests for the filter bank publisher."""
 
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from tinyros import TinyNetworkConfig
 
 from flowgames.aux_nodes.filter_bank.publisher import FilterBankPublisher
-
-
-def _network_config() -> TinyNetworkConfig:
-    return TinyNetworkConfig(nodes={}, connections={})
 
 
 def _config() -> dict:
@@ -21,7 +20,34 @@ def _config() -> dict:
     }
 
 
-def test_stop_episode_does_not_reset_stateful_filter() -> None:
+@pytest.fixture
+def make_publisher(
+    empty_network_config: TinyNetworkConfig,
+) -> Callable[..., FilterBankPublisher]:
+    """Factory building publishers with the TinyROS node init bypassed."""
+
+    def _make(
+        filter_fn_factory: Callable[[], Callable[[Any], Any]],
+        **kwargs: Any,
+    ) -> FilterBankPublisher:
+        with patch(
+            "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
+            return_value=None,
+        ):
+            return FilterBankPublisher(
+                name="filter_bank_node",
+                network_config=empty_network_config,
+                config=_config(),
+                filter_fn_factory=filter_fn_factory,
+                **kwargs,
+            )
+
+    return _make
+
+
+def test_stop_episode_does_not_reset_stateful_filter(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
     """stop_episode should not reset filter state automatically."""
     created = {"n": 0}
 
@@ -34,16 +60,7 @@ def test_stop_episode_does_not_reset_stateful_filter() -> None:
 
         return fn
 
-    with patch(
-        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
-        return_value=None,
-    ):
-        pub = FilterBankPublisher(
-            name="filter_bank_node",
-            network_config=_network_config(),
-            config=_config(),
-            filter_fn_factory=factory,
-        )
+    pub = make_publisher(factory)
 
     pub.on_input(1.0)
     has_value, out = pub.get_filtered_output()
@@ -68,7 +85,9 @@ def test_stop_episode_does_not_reset_stateful_filter() -> None:
     ), "Filter state should not reset automatically on stop_episode."
 
 
-def test_reset_filter_bank_command_recreates_filter() -> None:
+def test_reset_filter_bank_command_recreates_filter(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
     """reset_filter_bank command should recreate the stateful filter."""
     created = {"n": 0}
 
@@ -77,16 +96,7 @@ def test_reset_filter_bank_command_recreates_filter() -> None:
         offset = float(created["n"])
         return lambda x: x + offset
 
-    with patch(
-        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
-        return_value=None,
-    ):
-        pub = FilterBankPublisher(
-            name="filter_bank_node",
-            network_config=_network_config(),
-            config=_config(),
-            filter_fn_factory=factory,
-        )
+    pub = make_publisher(factory)
 
     pub.on_input(0.0)
     assert pub.get_filtered_output() == (
@@ -103,19 +113,11 @@ def test_reset_filter_bank_command_recreates_filter() -> None:
     ), "Filter output should reflect the recreated filter after reset."
 
 
-def test_on_input_publishes_immediately_in_event_mode() -> None:
+def test_on_input_publishes_immediately_in_event_mode(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
     """publish_on_input=True should publish from on_input callback."""
-    with patch(
-        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
-        return_value=None,
-    ):
-        pub = FilterBankPublisher(
-            name="filter_bank_node",
-            network_config=_network_config(),
-            config=_config(),
-            filter_fn_factory=lambda: (lambda x: x + 1.0),
-            publish_on_input=True,
-        )
+    pub = make_publisher(lambda: (lambda x: x + 1.0), publish_on_input=True)
 
     pub.publish = MagicMock()
     pub.on_input(2.0)
@@ -123,19 +125,11 @@ def test_on_input_publishes_immediately_in_event_mode() -> None:
     pub.publish.assert_called_once_with("/filter/output", 3.0)
 
 
-def test_on_input_can_publish_none_output() -> None:
+def test_on_input_can_publish_none_output(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
     """None is a valid filtered output and should still be published."""
-    with patch(
-        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
-        return_value=None,
-    ):
-        pub = FilterBankPublisher(
-            name="filter_bank_node",
-            network_config=_network_config(),
-            config=_config(),
-            filter_fn_factory=lambda: (lambda _x: None),
-            publish_on_input=True,
-        )
+    pub = make_publisher(lambda: (lambda _x: None), publish_on_input=True)
 
     pub.publish = MagicMock()
     pub.on_input(2.0)
@@ -143,7 +137,9 @@ def test_on_input_can_publish_none_output() -> None:
     pub.publish.assert_called_once_with("/filter/output", None)
 
 
-def test_start_episode_bootstraps_initial_output() -> None:
+def test_start_episode_bootstraps_initial_output(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
     """start_episode should publish an initial output from filter_fn(None)."""
 
     def factory():
@@ -154,16 +150,7 @@ def test_start_episode_bootstraps_initial_output() -> None:
 
         return f
 
-    with patch(
-        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
-        return_value=None,
-    ):
-        pub = FilterBankPublisher(
-            name="filter_bank_node",
-            network_config=_network_config(),
-            config=_config(),
-            filter_fn_factory=factory,
-        )
+    pub = make_publisher(factory)
 
     pub.publish = MagicMock()
     pub.on_cmd(

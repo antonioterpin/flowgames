@@ -5,20 +5,21 @@ reads ``FLOWGAMES_WANDB_PROJECT``), not a hardcoded literal -- otherwise the
 documented override is a no-op for experiment runs.
 
 Rather than stand up the whole environment process machinery, we drive the
-``_init_loggers`` seam directly with a lightweight stub ``self`` and spy on the
-goggles calls it makes, mirroring the approach in ``tests/units/test_logging``.
+``_init_loggers`` seam directly with a lightweight stub ``self`` and spy on
+the goggles calls it makes via the shared ``tests/support/goggles_spy``
+helper.
 """
 
 from __future__ import annotations
 
 import types
-from typing import Any, cast
-from unittest.mock import MagicMock
+from typing import cast
 
 import pytest
 
 import flowgames.environment.env as env_module
 from flowgames.environment.env import FlowGamesEnvironment
+from tests.support.goggles_spy import GogglesSpy, spy_goggles
 
 
 def _stub_env(*, use_wandb: bool) -> FlowGamesEnvironment:
@@ -41,45 +42,30 @@ def _stub_env(*, use_wandb: bool) -> FlowGamesEnvironment:
 
 
 @pytest.fixture
-def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
     """Patch goggles so ``_init_loggers`` records instead of really logging."""
-    captured: dict[str, Any] = {"wandb_calls": []}
-
-    def fake_wandb_handler(
-        *, project: str, config: dict[str, Any]
-    ) -> MagicMock:
-        captured["wandb_calls"].append({"project": project, "config": config})
-        return MagicMock()
-
-    monkeypatch.setattr(
-        env_module.gg, "get_logger", lambda *a, **k: MagicMock()
-    )
-    monkeypatch.setattr(env_module.gg, "WandBHandler", fake_wandb_handler)
-    monkeypatch.setattr(env_module.gg, "attach", lambda *a, **k: None)
-    # The console attach is covered by test_console_attach; stub it out so
-    # this test never reaches goggles' transport.
-    monkeypatch.setattr(env_module, "attach_console", lambda **k: None)
+    spy = spy_goggles(monkeypatch, env_module)
     # Isolate the module-global loggers registry from other tests.
     monkeypatch.setattr(env_module, "loggers", {})
-    return captured
+    return spy
 
 
 def test_init_loggers_uses_wandb_project_from_settings(
-    monkeypatch: pytest.MonkeyPatch, _spy_goggles: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, _spy_goggles: GogglesSpy
 ) -> None:
     """The W&B handler's project comes from ``settings.WANDB_PROJECT``."""
     monkeypatch.setattr(env_module, "WANDB_PROJECT", "custom-proj")
 
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
 
-    assert len(_spy_goggles["wandb_calls"]) == 1
-    assert _spy_goggles["wandb_calls"][0]["project"] == "custom-proj"
+    assert len(_spy_goggles.wandb) == 1
+    assert _spy_goggles.wandb[0]["project"] == "custom-proj"
 
 
 def test_init_loggers_skips_wandb_handler_when_disabled(
-    _spy_goggles: dict[str, Any],
+    _spy_goggles: GogglesSpy,
 ) -> None:
     """No W&B handler is constructed when ``use_wandb`` is False."""
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=False))
 
-    assert _spy_goggles["wandb_calls"] == []
+    assert _spy_goggles.wandb == []

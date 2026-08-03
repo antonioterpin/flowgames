@@ -35,6 +35,50 @@ def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> Path:
     return path
 
 
+def _write_fixed_rate(fmt: str, tmp_path: Path, values: list[float]) -> Path:
+    """Write a one-motor fixed-rate trajectory in the given format."""
+    if fmt == "npz":
+        path = tmp_path / "traj.npz"
+        np.savez(file=path, a=np.array(values))
+        return path
+    return _write_csv(
+        path=tmp_path / "traj.csv",
+        header=["a"],
+        rows=[[str(v)] for v in values],
+    )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Cross-format validation
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("fmt", ["npz", "csv-fixed"])
+def test_fixed_rate_requires_rate_hz(tmp_path: Path, fmt: str) -> None:
+    """A fixed-rate trajectory without rate_hz is rejected."""
+    path = _write_fixed_rate(fmt, tmp_path, [0.0, 0.1])
+    with pytest.raises(ValueError, match="rate_hz"):
+        load_trajectory(path)
+
+
+@pytest.mark.parametrize("fmt", ["npz", "csv-fixed", "csv-event"])
+def test_rejects_values_outside_unit_interval(tmp_path: Path, fmt: str) -> None:
+    """Values outside [-1, 1] are rejected in every trajectory format."""
+    if fmt == "csv-event":
+        # Per-event CSVs carry their own timestamps, so no rate_hz.
+        path = _write_csv(
+            path=tmp_path / "traj.csv",
+            header=["t", "motor", "value"],
+            rows=[["0.0", "a", "2.0"]],
+        )
+        rate_hz = None
+    else:
+        path = _write_fixed_rate(fmt, tmp_path, [0.0, 1.5])
+        rate_hz = 10.0
+    with pytest.raises(ValueError, match=r"\[-1, 1\]"):
+        load_trajectory(path, rate_hz=rate_hz)
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixed-rate NPZ
 # ──────────────────────────────────────────────────────────────────────────────
@@ -64,22 +108,6 @@ def test_npz_fixed_rate_basic(tmp_path: Path) -> None:
     cmd = traj.command_at(t=5.0)
     assert cmd["prop_0"] == pytest.approx(expected=1.0)
     assert cmd["prop_1"] == pytest.approx(expected=-1.0)
-
-
-def test_npz_requires_rate_hz(tmp_path: Path) -> None:
-    """NPZ without rate_hz is rejected."""
-    path: Path = tmp_path / "traj.npz"
-    np.savez(file=path, a=np.zeros(3))
-    with pytest.raises(ValueError, match="rate_hz"):
-        load_trajectory(path)
-
-
-def test_npz_rejects_values_outside_unit_interval(tmp_path: Path) -> None:
-    """Values outside [-1, 1] are rejected."""
-    path: Path = tmp_path / "traj.npz"
-    np.savez(file=path, a=np.array([0.0, 1.5]))
-    with pytest.raises(ValueError, match=r"\[-1, 1\]"):
-        load_trajectory(path, rate_hz=10.0)
 
 
 def test_npz_duration_and_exhaustion(tmp_path: Path) -> None:
@@ -142,24 +170,6 @@ def test_csv_fixed_rate_basic(tmp_path: Path) -> None:
     assert traj.command_at(t=1.0)["prop_0"] == pytest.approx(expected=1.0)
     # Past end: hold
     assert traj.command_at(t=10.0)["prop_1"] == pytest.approx(expected=-1.0)
-
-
-def test_csv_fixed_rate_requires_rate_hz(tmp_path: Path) -> None:
-    """Fixed-rate CSV without rate_hz is rejected."""
-    path: Path = _write_csv(
-        path=tmp_path / "traj.csv", header=["a"], rows=[["0.0"], ["0.1"]]
-    )
-    with pytest.raises(ValueError, match="rate_hz"):
-        load_trajectory(path)
-
-
-def test_csv_fixed_rate_rejects_out_of_range(tmp_path: Path) -> None:
-    """Out-of-range values in fixed-rate CSV are rejected."""
-    path: Path = _write_csv(
-        path=tmp_path / "traj.csv", header=["a"], rows=[["0.0"], ["1.5"]]
-    )
-    with pytest.raises(ValueError, match=r"\[-1, 1\]"):
-        load_trajectory(path, rate_hz=10.0)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -236,17 +246,6 @@ def test_csv_event_rejects_negative_time(tmp_path: Path) -> None:
         rows=[["-0.1", "a", "0.0"]],
     )
     with pytest.raises(ValueError, match="negative"):
-        load_trajectory(path)
-
-
-def test_csv_event_rejects_out_of_range(tmp_path: Path) -> None:
-    """Per-event CSV values must be in [-1, 1]."""
-    path: Path = _write_csv(
-        path=tmp_path / "traj.csv",
-        header=["t", "motor", "value"],
-        rows=[["0.0", "a", "2.0"]],
-    )
-    with pytest.raises(ValueError, match=r"\[-1, 1\]"):
         load_trajectory(path)
 
 

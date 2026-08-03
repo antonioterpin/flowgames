@@ -1,5 +1,6 @@
 """Unit tests for the torque launcher logic."""
 
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,9 @@ from flowgames.torque.torque_sensor_launcher import (
     _resolve_rates,
     launch_torque_sensor,
 )
+
+# Sentinel: the parametrized mutation deletes the key instead of setting it.
+_REMOVE = object()
 
 
 @pytest.fixture
@@ -31,13 +35,11 @@ def minimal_config() -> dict[str, Any]:
 
 
 @pytest.fixture
-def network_config(pick_free_port) -> TinyNetworkConfig:
+def network_config(
+    make_node_network_config: Callable[..., TinyNetworkConfig],
+) -> TinyNetworkConfig:
     """Basic TinyNetworkConfig for testing, with dynamic free port."""
-    port = pick_free_port()
-    return TinyNetworkConfig(
-        nodes={"test_node": MagicMock(port=port, host="localhost")},
-        connections={"test_node": {"topic": []}},
-    )
+    return make_node_network_config("test_node", ["topic"])
 
 
 @pytest.fixture
@@ -71,66 +73,68 @@ def test_launch_torque_sensor_runs_and_stops(
     instance.terminated.assert_called_once()
 
 
-def test_missing_sampling_hz_raises(
+@pytest.mark.parametrize(
+    "key, value, match",
+    [
+        pytest.param(
+            "sampling_hz",
+            _REMOVE,
+            "sampling_hz must be > 0",
+            id="missing-sampling_hz",
+        ),
+        pytest.param(
+            "sampling_hz",
+            0.0,
+            "sampling_hz must be > 0",
+            id="zero-sampling_hz",
+        ),
+        pytest.param(
+            "measure_hz", 0.0, "measure_hz must be > 0", id="zero-measure_hz"
+        ),
+        pytest.param(
+            "first_measurement_timeout_s",
+            0.0,
+            "first_measurement_timeout_s must be > 0",
+            id="zero-first_measurement_timeout_s",
+        ),
+    ],
+)
+def test_invalid_rate_or_timeout_config_raises(
     minimal_config: dict[str, Any],
     network_config: TinyNetworkConfig,
     agents_config: AgentsConfig,
+    key: str,
+    value: Any,
+    match: str,
 ) -> None:
-    """Missing sampling_hz should raise ValueError."""
-    del minimal_config["sampling_hz"]
-    with pytest.raises(ValueError, match="sampling_hz must be > 0"):
+    """Missing or non-positive rate/timeout config values are rejected."""
+    if value is _REMOVE:
+        del minimal_config[key]
+    else:
+        minimal_config[key] = value
+    with pytest.raises(ValueError, match=match):
         launch_torque_sensor(minimal_config, agents_config, network_config)
 
 
-def test_sampling_hz_zero_raises(
-    minimal_config: dict[str, Any],
-    network_config: TinyNetworkConfig,
-    agents_config: AgentsConfig,
-) -> None:
-    """sampling_hz of 0 should raise ValueError."""
-    minimal_config["sampling_hz"] = 0.0
-    with pytest.raises(ValueError, match="sampling_hz must be > 0"):
-        launch_torque_sensor(minimal_config, agents_config, network_config)
-
-
-def test_measure_hz_zero_raises(
-    minimal_config: dict[str, Any],
-    network_config: TinyNetworkConfig,
-    agents_config: AgentsConfig,
-) -> None:
-    """measure_hz of 0 should raise ValueError."""
-    minimal_config["measure_hz"] = 0.0
-    with pytest.raises(ValueError, match="measure_hz must be > 0"):
-        launch_torque_sensor(minimal_config, agents_config, network_config)
-
-
-def test_missing_publishers_raises(
+@pytest.mark.parametrize(
+    "topics, match",
+    [
+        pytest.param(None, "must publish, but no publisher", id="none"),
+        pytest.param(
+            ["topic1", "topic2"], "must publish on exactly one", id="multiple"
+        ),
+    ],
+)
+def test_wrong_publisher_count_raises(
     minimal_config: dict[str, Any],
     agents_config: AgentsConfig,
-    pick_free_port: Any,
+    make_node_network_config: Callable[..., TinyNetworkConfig],
+    topics: list[str] | None,
+    match: str,
 ) -> None:
-    """No publishers in network config should raise ValueError."""
-    port = pick_free_port()
-    net_config = TinyNetworkConfig(
-        nodes={"test_node": MagicMock(port=port, host="localhost")},
-        connections={},
-    )
-    with pytest.raises(ValueError, match="must publish, but no publisher"):
-        launch_torque_sensor(minimal_config, agents_config, net_config)
-
-
-def test_multiple_publishers_raises(
-    minimal_config: dict[str, Any],
-    agents_config: AgentsConfig,
-    pick_free_port: Any,
-) -> None:
-    """Multiple publishers in network config should raise ValueError."""
-    port = pick_free_port()
-    net_config = TinyNetworkConfig(
-        nodes={"test_node": MagicMock(port=port, host="localhost")},
-        connections={"test_node": {"topic1": [], "topic2": []}},
-    )
-    with pytest.raises(ValueError, match="must publish on exactly one"):
+    """A publisher count other than exactly one is rejected."""
+    net_config = make_node_network_config("test_node", topics)
+    with pytest.raises(ValueError, match=match):
         launch_torque_sensor(minimal_config, agents_config, net_config)
 
 
@@ -192,16 +196,3 @@ def test_launch_torque_sensor_first_measurement_timeout(
     instance.ready.assert_not_called()
     instance.stop.assert_called_once()
     instance.terminated.assert_called_once()
-
-
-def test_first_measurement_timeout_non_positive_raises(
-    minimal_config: dict[str, Any],
-    network_config: TinyNetworkConfig,
-    agents_config: AgentsConfig,
-) -> None:
-    """A non-positive first_measurement_timeout_s is rejected."""
-    minimal_config["first_measurement_timeout_s"] = 0.0
-    with pytest.raises(
-        ValueError, match="first_measurement_timeout_s must be > 0"
-    ):
-        launch_torque_sensor(minimal_config, agents_config, network_config)

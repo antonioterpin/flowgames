@@ -1,5 +1,7 @@
 """Tests for FSM observations."""
 
+from collections.abc import Callable
+
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import (
@@ -21,9 +23,11 @@ def test_partial_observation_does_nothing(fsm: FlowGamesFSM) -> None:
     ), "Agent B should remain WAITING_FOR_OBS until its required topic arrives."
 
 
-def test_async_obs_releases_immediately(async_async_cfg: AgentsConfig) -> None:
+def test_async_obs_releases_immediately(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """In async-obs mode, observation is released immediately upon receipt."""
-    fsm = FlowGamesFSM(async_async_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=False))
 
     out = list(fsm.on_observation_received("obs2"))
 
@@ -43,9 +47,11 @@ def test_async_obs_releases_immediately(async_async_cfg: AgentsConfig) -> None:
     )
 
 
-def test_sync_obs_waits_for_all(sync_obs_cfg: AgentsConfig) -> None:
+def test_sync_obs_waits_for_all(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """In sync-obs mode, observation is held until all agents are ready."""
-    fsm = FlowGamesFSM(sync_obs_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=True))
 
     out = list(fsm.on_observation_received("obs2"))
 
@@ -61,9 +67,11 @@ def test_sync_obs_waits_for_all(sync_obs_cfg: AgentsConfig) -> None:
     ), "Agent B should remain WAITING_FOR_OBS until the sync barrier releases."
 
 
-def test_sync_obs_releases_all(sync_obs_cfg: AgentsConfig) -> None:
+def test_sync_obs_releases_all(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
     """In sync-obs mode, observation is released when all agents are ready."""
-    fsm = FlowGamesFSM(sync_obs_cfg)
+    fsm = FlowGamesFSM(make_agents_config(sync_actions=False, sync_obs=True))
 
     fsm.on_observation_received("obs1")
     out = list(fsm.on_observation_received("obs2"))
@@ -87,10 +95,16 @@ def test_sync_obs_releases_all(sync_obs_cfg: AgentsConfig) -> None:
 
 
 def test_sync_obs_with_empty_agent_releases_both_on_topic(
-    sync_obs_no_obs_cfg: AgentsConfig,
+    make_agents_config: Callable[..., AgentsConfig],
 ) -> None:
     """In sync-obs mode, an empty-obs agent is released with others."""
-    fsm = FlowGamesFSM(sync_obs_no_obs_cfg)
+    fsm = FlowGamesFSM(
+        make_agents_config(
+            sync_actions=False,
+            sync_obs=True,
+            obs_specs={"A": [], "B": ["obs1"]},
+        )
+    )
 
     out = list(fsm.on_observation_received("obs1"))
 

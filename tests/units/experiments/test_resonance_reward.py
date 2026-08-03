@@ -11,7 +11,6 @@ team (each reads its own speed topic) keeps it multi-team ready.
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.common.reward_fns import (
@@ -19,10 +18,9 @@ from experiments.open_loop_optimization.common.reward_fns import (
     make_resonance_reward,
 )
 from flowgames.environment.state import FlowGamesEnvironmentState
+from tests.support.resonant import HZ, WINDOW_S, N, sine
 
-_HZ = 30.0
 _TOPIC = "cylinder.speed"
-_N = int(2.0 * _HZ) * 2
 
 
 def _steady_reward(freq: float, amp: float = 1.0) -> float:
@@ -36,13 +34,15 @@ def _steady_reward(freq: float, amp: float = 1.0) -> float:
         The reward after a two-window sine drive at ``(freq, amp)``.
     """
     reward = make_resonance_reward(
-        speed_topic=_TOPIC, resonant_freq_hz=1.0, update_hz=_HZ, window_s=2.0
+        speed_topic=_TOPIC,
+        resonant_freq_hz=1.0,
+        update_hz=HZ,
+        window_s=WINDOW_S,
     )
     last = 0.0
-    for k in range(_N):
-        u = amp * np.sin(2.0 * np.pi * freq * k / _HZ)
+    for u in sine(freq, amp):
         state = FlowGamesEnvironmentState(
-            agents={}, latest_measurements={_TOPIC: u}
+            agents={}, latest_measurements={_TOPIC: float(u)}
         )
         last = reward(state)
     return last
@@ -65,10 +65,13 @@ def test_resonance_reward_is_linear_in_amplitude() -> None:
 def test_resonance_reward_zero_without_a_speed_measurement() -> None:
     """A missing speed measurement yields ~0 reward (no resonant content)."""
     reward = make_resonance_reward(
-        speed_topic=_TOPIC, resonant_freq_hz=1.0, update_hz=_HZ, window_s=2.0
+        speed_topic=_TOPIC,
+        resonant_freq_hz=1.0,
+        update_hz=HZ,
+        window_s=WINDOW_S,
     )
     last = 0.0
-    for _ in range(_N):
+    for _ in range(N):
         last = reward(FlowGamesEnvironmentState(agents={}))
     assert last == pytest.approx(0.0)
 
@@ -97,11 +100,10 @@ def test_two_resonance_teams_keep_independent_state_and_topics() -> None:
 
     freq_a, freq_b = 1.0, 2.0
     last_a = last_b = 0.0
-    for k in range(_N):
-        u_a = np.sin(2.0 * np.pi * freq_a * k / _HZ)
-        u_b = np.sin(2.0 * np.pi * freq_b * k / _HZ)
+    for u_a, u_b in zip(sine(freq_a), sine(freq_b), strict=True):
         state = FlowGamesEnvironmentState(
-            agents={}, latest_measurements={topic_a: u_a, topic_b: u_b}
+            agents={},
+            latest_measurements={topic_a: float(u_a), topic_b: float(u_b)},
         )
         last_a = reward_a(state)
         last_b = reward_b(state)

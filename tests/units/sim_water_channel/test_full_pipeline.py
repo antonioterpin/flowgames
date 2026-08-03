@@ -10,7 +10,6 @@ a stop node. Verifies:
 
 from __future__ import annotations
 
-import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,19 +18,16 @@ from typing import Any
 
 import portal
 import pytest
-from tinyros import (
-    TinyNetworkConfig,
-    TinyNode,
-    TinyNodeDescription,
-    TinySubscription,
-)
+from tinyros import TinyNetworkConfig, TinyNode, TinySubscription
 
-from flowgames.agents.types import AgentsConfig
-from flowgames.sim_water_channel.channel_launcher import (
-    launch_sim_water_channel,
+from tests.support.sim_pipeline import (
+    launch_actuator_drive,
+    launch_sensor_logger,
+    local_nodes,
+    process_group,
+    read_sensor_log,
+    run_channel_launcher,
 )
-
-_log = logging.getLogger(__name__)
 
 # Negative-gate dwell: with only one actuator ready the channel must stay
 # silent. Absence of output has no event to wait on, so the test dwells
@@ -73,77 +69,7 @@ def _launch_channel_with_test_update(
             return {"camera": None, "torque": None}, state_values
         return {"camera": float(a), "torque": float(c)}, state_values
 
-    agent_config = AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=0,
-        env_agent_server_name="",
-        agents={},
-    )
-    launch_sim_water_channel(
-        config,
-        agent_config,
-        network_config=network_config,
-        update_state_fn=_match_update,
-    )
-    return 0
-
-
-def _launch_actuator_publisher(
-    config: dict, network_config: TinyNetworkConfig
-) -> int:
-    """Actuator node: waits for trigger file then publishes one value."""
-    name = config["name"]
-    topic = config["topic"]
-    value = config["value"]
-    ready_file = Path(config["ready_file"])
-    trigger_file = Path(config["trigger_file"])
-    done_file = Path(config["done_file"])
-
-    node = TinyNode(name=name, network_config=network_config)
-    ready_file.write_text("ready\n", encoding="utf-8")
-
-    while not trigger_file.exists():
-        time.sleep(0.02)
-
-    futures = node.publish(topic, value)
-    for f in futures:
-        f.result(timeout=2.0)
-
-    done_file.write_text("sent\n", encoding="utf-8")
-
-    while True:
-        time.sleep(1)
-
-
-def _launch_sensor_logger(
-    config: dict, network_config: TinyNetworkConfig
-) -> int:
-    """Sensor node: subscribes to one topic, logs (time, value) per message."""
-    name = config["name"]
-    cb_name = config["cb_name"]
-    ready_file = Path(config["ready_file"])
-    log_file = Path(config["log_file"])
-
-    class Sensor(TinyNode):
-        """Sensor node that logs received messages."""
-
-    def _cb(self: TinyNode, msg: Any) -> None:
-        # Stamp arrival BEFORE any I/O and append (O(1)). Rewriting the whole
-        # file per message took longer as it grew and -- since the timestamp
-        # was sampled after that read -- injected file-size-dependent latency
-        # into the measured publish interval.
-        t = time.perf_counter()
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        with log_file.open("a", encoding="utf-8") as fh:
-            fh.write(f"{t:.9f}\t{msg}\n")
-
-    setattr(Sensor, cb_name, _cb)
-
-    _ = Sensor(name=name, network_config=network_config)
-    ready_file.write_text("ready\n", encoding="utf-8")
-
-    while True:
-        time.sleep(1)
+    return run_channel_launcher(config, network_config, _match_update)
 
 
 def _launch_stop_publisher(
@@ -168,17 +94,6 @@ def _launch_stop_publisher(
 
     done_file.write_text("stop_sent\n", encoding="utf-8")
     return 0
-
-
-def _read_sensor_log(path: Path) -> list[tuple[float, float]]:
-    r"""Parse log file lines: '<t_perf_counter>\\t<value>'."""
-    if not path.exists():
-        return []
-    out: list[tuple[float, float]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        t_s, v_s = line.split("\t", 1)
-        out.append((float(t_s), float(v_s)))
-    return out
 
 
 def _wait_for_min_lines(path: Path, n: int, timeout_s: float = 5.0) -> None:
@@ -225,13 +140,6 @@ def _build_pipeline(
     pick_free_port: Callable[[], int],
 ) -> _Pipeline:
     """Build the network, files, and per-node configs for the pipeline test."""
-    channel_port = pick_free_port()
-    prop_port = pick_free_port()
-    cyl_port = pick_free_port()
-    camera_port = pick_free_port()
-    torque_port = pick_free_port()
-    stop_port = pick_free_port()
-
     prop_topic = "act.actuator"
     cyl_topic = "act.cylinder"
     camera_topic = "camera"
@@ -239,14 +147,10 @@ def _build_pipeline(
     stop_topic = "stop"
     info_topic = "system.info"
 
-    nodes = {
-        "channel": TinyNodeDescription(port=channel_port, host="127.0.0.1"),
-        "actuator": TinyNodeDescription(port=prop_port, host="127.0.0.1"),
-        "cylinder": TinyNodeDescription(port=cyl_port, host="127.0.0.1"),
-        "camera": TinyNodeDescription(port=camera_port, host="127.0.0.1"),
-        "torque": TinyNodeDescription(port=torque_port, host="127.0.0.1"),
-        "stopper": TinyNodeDescription(port=stop_port, host="127.0.0.1"),
-    }
+    nodes = local_nodes(
+        pick_free_port,
+        ("channel", "actuator", "cylinder", "camera", "torque", "stopper"),
+    )
     connections = {
         "actuator": {
             prop_topic: [
@@ -299,7 +203,7 @@ def _build_pipeline(
         "actuator": {
             "name": "actuator",
             "topic": prop_topic,
-            "value": 1.0,
+            "samples": [1.0],
             "ready_file": str(ready["actuator"]),
             "trigger_file": str(triggers["actuator"]),
             "done_file": str(done["actuator"]),
@@ -307,7 +211,7 @@ def _build_pipeline(
         "cylinder": {
             "name": "cylinder",
             "topic": cyl_topic,
-            "value": 2.0,
+            "samples": [2.0],
             "ready_file": str(ready["cylinder"]),
             "trigger_file": str(triggers["cylinder"]),
             "done_file": str(done["cylinder"]),
@@ -364,11 +268,10 @@ def test_sim_water_channel_full_pipeline_with_files(
     """Full pipeline: actuators -> channel -> sensors with gating and stop."""
     p = _build_pipeline(tmp_path, pick_free_port)
 
-    procs: list[portal.Process] = []
-    try:
+    with process_group() as procs:
         procs.append(
             portal.Process(
-                _launch_sensor_logger,
+                launch_sensor_logger,
                 p.configs["camera"],
                 p.network_cfg,
                 name="camera",
@@ -377,7 +280,7 @@ def test_sim_water_channel_full_pipeline_with_files(
         )
         procs.append(
             portal.Process(
-                _launch_sensor_logger,
+                launch_sensor_logger,
                 p.configs["torque"],
                 p.network_cfg,
                 name="torque",
@@ -386,7 +289,7 @@ def test_sim_water_channel_full_pipeline_with_files(
         )
         procs.append(
             portal.Process(
-                _launch_actuator_publisher,
+                launch_actuator_drive,
                 p.configs["actuator"],
                 p.network_cfg,
                 name="actuator",
@@ -395,7 +298,7 @@ def test_sim_water_channel_full_pipeline_with_files(
         )
         procs.append(
             portal.Process(
-                _launch_actuator_publisher,
+                launch_actuator_drive,
                 p.configs["cylinder"],
                 p.network_cfg,
                 name="cylinder",
@@ -444,8 +347,8 @@ def test_sim_water_channel_full_pipeline_with_files(
         _wait_for_min_lines(p.cam_log, n=_MIN_CAM_SAMPLES, timeout_s=10.0)
         _wait_for_min_lines(p.tq_log, n=_MIN_TQ_SAMPLES, timeout_s=10.0)
 
-        cam_samples = _read_sensor_log(p.cam_log)
-        tq_samples = _read_sensor_log(p.tq_log)
+        cam_samples = read_sensor_log(p.cam_log)
+        tq_samples = read_sensor_log(p.tq_log)
 
         assert len(cam_samples) >= _MIN_CAM_SAMPLES, (
             f"Expected >= {_MIN_CAM_SAMPLES} camera samples at 10 Hz, got "
@@ -500,17 +403,3 @@ def test_sim_water_channel_full_pipeline_with_files(
                     "Channel launcher did not stop after stop signal."
                 )
             time.sleep(0.01)
-
-    finally:
-        for proc in procs:
-            try:
-                proc.kill()
-            except Exception:
-                # A leaked subprocess holds its ports and poisons later
-                # tests with no trace -- surface the failure instead of
-                # hiding it.
-                _log.exception(
-                    "Failed to kill pipeline subprocess %r; it may still "
-                    "hold ports and poison later tests.",
-                    proc,
-                )

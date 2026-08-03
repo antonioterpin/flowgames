@@ -5,6 +5,7 @@ raises, sim sensors register callbacks, hw sensors do not, and stop
 delegates to the sensor.
 """
 
+from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -30,29 +31,34 @@ def torque_config() -> TorqueSensorConfig:
 
 
 @pytest.fixture
-def network_config() -> TinyNetworkConfig:
-    """Minimal TinyNetworkConfig."""
-    return TinyNetworkConfig(nodes={}, connections={})
+def make_publisher(
+    torque_config: TorqueSensorConfig,
+    empty_network_config: TinyNetworkConfig,
+) -> Callable[..., TorquePublisher]:
+    """Factory building publishers around a given sensor, node init bypassed."""
+
+    def _make(sensor: object) -> TorquePublisher:
+        with (
+            patch(
+                "flowgames.torque.publisher.ComponentNode.__init__",
+                return_value=None,
+            ),
+            patch(
+                "flowgames.torque.publisher.get_torque_sensor",
+                return_value=sensor,
+            ),
+        ):
+            return TorquePublisher(torque_config, empty_network_config)
+
+    return _make
 
 
 @pytest.fixture
 def publisher(
-    torque_config: TorqueSensorConfig,
-    network_config: TinyNetworkConfig,
+    make_publisher: Callable[..., TorquePublisher],
 ) -> TorquePublisher:
     """TorquePublisher instance with mocked sensor."""
-    with (
-        patch(
-            "flowgames.torque.publisher.ComponentNode.__init__",
-            return_value=None,
-        ),
-        patch(
-            "flowgames.torque.publisher.get_torque_sensor",
-            return_value=MagicMock(),
-        ),
-    ):
-        pub = TorquePublisher(torque_config, network_config)
-    return pub
+    return make_publisher(MagicMock())
 
 
 def test_read_once_exception_returns_none_and_warns(
@@ -71,64 +77,29 @@ def test_read_once_exception_returns_none_and_warns(
     assert "boom" in warned, "the warning should carry the sensor error"
 
 
-def test_sim_sensor_registers_callback() -> None:
+def test_sim_sensor_registers_callback(
+    torque_config: TorqueSensorConfig,
+    make_publisher: Callable[..., TorquePublisher],
+) -> None:
     """TorquePublisher registers on_torque_measurement for sim sensors."""
-    torque_config = TorqueSensorConfig.from_config(
-        {
-            "name": "test_node",
-            "sim_config": {},
-            "timeout": 1.0,
-            "filter_configs": [],
-        }
-    )
-    network_config = TinyNetworkConfig(nodes={}, connections={})
     sim_sensor = TorqueSensorSim(torque_config)
 
-    with (
-        patch(
-            "flowgames.torque.publisher.ComponentNode.__init__",
-            return_value=None,
-        ),
-        patch(
-            "flowgames.torque.publisher.get_torque_sensor",
-            return_value=sim_sensor,
-        ),
-    ):
-        pub = TorquePublisher(torque_config, network_config)
+    pub = make_publisher(sim_sensor)
 
     assert hasattr(pub, "on_torque_measurement")
     pub.on_torque_measurement(1.23)  # type: ignore[attr-defined]
     assert sim_sensor.avg_torque == 1.23
 
 
-def test_hw_sensor_does_not_register_callback() -> None:
+def test_hw_sensor_does_not_register_callback(
+    make_publisher: Callable[..., TorquePublisher],
+) -> None:
     """TorquePublisher does NOT add on_torque_measurement for hw sensors."""
 
     class FakeHWSensor(Component):
         hw = True
 
-    torque_config = TorqueSensorConfig.from_config(
-        {
-            "name": "test_node",
-            "sim_config": {},
-            "timeout": 1.0,
-            "filter_configs": [],
-        }
-    )
-    network_config = TinyNetworkConfig(nodes={}, connections={})
-    hw_sensor = FakeHWSensor()
-
-    with (
-        patch(
-            "flowgames.torque.publisher.ComponentNode.__init__",
-            return_value=None,
-        ),
-        patch(
-            "flowgames.torque.publisher.get_torque_sensor",
-            return_value=hw_sensor,
-        ),
-    ):
-        pub = TorquePublisher(torque_config, network_config)
+    pub = make_publisher(FakeHWSensor())
 
     assert not hasattr(pub, "on_torque_measurement")
     with pytest.raises(AttributeError):
