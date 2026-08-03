@@ -83,13 +83,11 @@ def launch_sine_agent(  # noqa: PLR0912
         maxinflight=1,  # Ensure the agent sends only one request at a time.
     )
 
-    # The sine phase is anchored to the *ready* transition, not to the
-    # agent process start. The reset / torque-reference window before an
-    # episode starts is jitter-dependent; anchoring to ready makes every
-    # trial (and every episode) start at phase 0 so the same freq_hz is
-    # reproducible across runs.
+    # Anchor the sine phase to the first ready observation of each episode.
+    # The reset / torque-reference window before an episode starts is
+    # jitter-dependent, so this keeps every episode reproducible from phase 0.
     t_start: float | None = None
-    was_ready = False
+    episode_terminated = True  # The first ready observation starts episode 0.
     next_tick: float | None = None
 
     while True:
@@ -103,18 +101,20 @@ def launch_sine_agent(  # noqa: PLR0912
             if run_done:
                 return 0
 
+            if flag_to_bool(feedback.get("episode_done", False)):
+                episode_terminated = True
+
             ready = flag_to_bool(feedback.get("ready", False))
             if ready:
                 break
 
-            was_ready = False
-            next_tick = None  # reset the rate schedule across episodes
             time.sleep(POLLING_TIME_S)
 
-        # Phase 0 at each not-ready -> ready transition (episode start).
-        if not was_ready or t_start is None:
+        # Consume the episode boundary exactly once, on its first ready obs.
+        if episode_terminated or t_start is None:
             t_start = time.perf_counter()
-            was_ready = True
+            next_tick = None  # Reset the rate schedule across episodes.
+            episode_terminated = False
 
         # Rate limit: pace commands to ``rate_hz`` on a steady tick schedule,
         # then sample the sine at the (post-wait) tick time.
