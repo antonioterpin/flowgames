@@ -25,13 +25,14 @@ across machines.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from flowgames.environment.types import (
     FlowGamesAction,
@@ -39,7 +40,40 @@ from flowgames.environment.types import (
     FlowGamesFeedback,
     FlowGamesInfo,
 )
-from flowgames.types import ActionValue, ObservationValue
+from flowgames.types import ActionValue
+
+ArrayAction = jax.Array | NDArray[np.float32]
+
+
+def _flowgames_action(
+    agent_id: str, actions: Mapping[str, ArrayAction]
+) -> FlowGamesAction:
+    """Build an action through the production union-typed boundary."""
+    payload: dict[str, ActionValue] = {}
+    for key, value in actions.items():
+        payload[key] = value
+    return FlowGamesAction(agent_id=agent_id, actions=payload)
+
+
+def _jax_actions(action: FlowGamesAction) -> dict[str, jax.Array]:
+    """Return this test's action payload after validating its JAX leaves."""
+    actions: dict[str, jax.Array] = {}
+    for key, value in action.actions.items():
+        assert isinstance(value, jax.Array), f"{key} is not a JAX array."
+        actions[key] = value
+    return actions
+
+
+def _numpy_actions(
+    action: FlowGamesAction,
+) -> dict[str, NDArray[np.float32]]:
+    """Return this test's action payload after validating NumPy leaves."""
+    actions: dict[str, NDArray[np.float32]] = {}
+    for key, value in action.actions.items():
+        assert isinstance(value, np.ndarray), f"{key} is not a NumPy array."
+        assert value.dtype == np.float32, f"{key} is not float32."
+        actions[key] = np.asarray(value, dtype=np.float32)
+    return actions
 
 
 def _sync_tree(x: Any) -> None:
@@ -62,7 +96,7 @@ def _time_call(fn: Callable, *args: Any, repeats: int = 1) -> tuple[float, Any]:
 
 
 @pytest.fixture
-def action_payload_numpy() -> dict[str, ActionValue]:
+def action_payload_numpy() -> dict[str, NDArray[np.float32]]:
     """A stable NumPy-backed action dict for conversion tests."""
     return {
         "u": np.ones((4096,), dtype=np.float32),
@@ -71,13 +105,13 @@ def action_payload_numpy() -> dict[str, ActionValue]:
 
 
 @pytest.fixture
-def observation_payload_numpy() -> dict[str, ObservationValue]:
+def observation_payload_numpy() -> dict[str, NDArray[np.float32]]:
     """A stable NumPy-backed observation dict for conversion tests."""
     return {"o": np.ones((64, 64), dtype=np.float32)}
 
 
 @pytest.fixture
-def action_payload() -> dict[str, ActionValue]:
+def action_payload() -> dict[str, jax.Array]:
     """A stable action dict (fixed keys + shapes) for JIT tests."""
     return {
         "u": jnp.ones((4096,), dtype=jnp.float32),
@@ -86,15 +120,15 @@ def action_payload() -> dict[str, ActionValue]:
 
 
 @pytest.fixture
-def action_agent0(action_payload: dict[str, ActionValue]) -> FlowGamesAction:
+def action_agent0(action_payload: dict[str, jax.Array]) -> FlowGamesAction:
     """FlowGamesAction for agent0 with stable dict keys/shapes."""
-    return FlowGamesAction(agent_id="agent0", actions=action_payload)
+    return _flowgames_action("agent0", action_payload)
 
 
 @pytest.fixture
-def action_agent1(action_payload: dict[str, ActionValue]) -> FlowGamesAction:
+def action_agent1(action_payload: dict[str, jax.Array]) -> FlowGamesAction:
     """FlowGamesAction for agent1 (aux_data differs only by agent_id)."""
-    return FlowGamesAction(agent_id="agent1", actions=action_payload)
+    return _flowgames_action("agent1", action_payload)
 
 
 @pytest.fixture
@@ -128,30 +162,28 @@ def observation_none() -> FlowGamesFeedback:
 
 
 def test_flowgames_action_as_jax_and_as_numpy_roundtrip(
-    action_payload_numpy: dict[str, ActionValue],
+    action_payload_numpy: dict[str, NDArray[np.float32]],
 ) -> None:
     """FlowGamesAction.as_jax()/as_numpy() round-trip device put/get."""
-    a_np = FlowGamesAction(agent_id="agent0", actions=action_payload_numpy)
+    a_np = _flowgames_action("agent0", action_payload_numpy)
 
     a_jax = a_np.as_jax()
-    assert isinstance(a_jax.actions["u"], jax.Array), "u not jax.Array"
-    assert isinstance(a_jax.actions["v"], jax.Array), "v not jax.Array"
+    jax_actions = _jax_actions(a_jax)
 
     # Values preserved
     assert jnp.all(
-        a_jax.actions["u"] == jnp.asarray(action_payload_numpy["u"])
+        jax_actions["u"] == jnp.asarray(action_payload_numpy["u"])
     ), "u values differ"
     assert jnp.all(
-        a_jax.actions["v"] == jnp.asarray(action_payload_numpy["v"])
+        jax_actions["v"] == jnp.asarray(action_payload_numpy["v"])
     ), "v values differ"
 
     a_np2 = a_jax.as_numpy()
-    assert isinstance(a_np2.actions["u"], np.ndarray), "u not np.ndarray"
-    assert isinstance(a_np2.actions["v"], np.ndarray), "v not np.ndarray"
+    numpy_actions = _numpy_actions(a_np2)
 
     # Back on host and equal
-    np.testing.assert_allclose(a_np2.actions["u"], action_payload_numpy["u"])
-    np.testing.assert_allclose(a_np2.actions["v"], action_payload_numpy["v"])
+    np.testing.assert_allclose(numpy_actions["u"], action_payload_numpy["u"])
+    np.testing.assert_allclose(numpy_actions["v"], action_payload_numpy["v"])
 
 
 def test_jit_accepts_and_returns_flowgames_action(
@@ -160,8 +192,8 @@ def test_jit_accepts_and_returns_flowgames_action(
     """FlowGamesAction works as input and output of a jitted function."""
 
     def _fn(a: FlowGamesAction) -> FlowGamesAction:
-        scaled = {k: v * 2.0 for k, v in a.actions.items()}
-        return FlowGamesAction(agent_id=a.agent_id, actions=scaled)
+        scaled = {k: v * 2.0 for k, v in _jax_actions(a).items()}
+        return _flowgames_action(a.agent_id, scaled)
 
     jit_fn = jax.jit(_fn)
 
@@ -187,7 +219,8 @@ def test_jit_does_not_recompile_when_aux_and_structure_constant(
 
     def _fn(a: FlowGamesAction) -> jax.Array:
         # Return something tiny to keep execution cost low but non-zero.
-        return jnp.mean(a.actions["u"]) + jnp.mean(a.actions["v"])
+        actions = _jax_actions(a)
+        return jnp.mean(actions["u"]) + jnp.mean(actions["v"])
 
     jit_fn = jax.jit(_fn)
 
@@ -206,7 +239,8 @@ def test_jit_recompiles_when_aux_data_changes(
     jax.clear_caches()
 
     def _fn(a: FlowGamesAction) -> jax.Array:
-        return jnp.mean(a.actions["u"]) + jnp.mean(a.actions["v"])
+        actions = _jax_actions(a)
+        return jnp.mean(actions["u"]) + jnp.mean(actions["v"])
 
     jit_fn = jax.jit(_fn)
 
@@ -225,7 +259,7 @@ def test_jit_recompiles_when_aux_data_changes(
 
 
 def test_jit_recompiles_when_action_dict_keys_change(
-    action_payload: dict[str, ActionValue],
+    action_payload: dict[str, jax.Array],
 ) -> None:
     """Changing dict keys (pytree structure) triggers recompilation."""
     jax.clear_caches()
@@ -234,7 +268,7 @@ def test_jit_recompiles_when_action_dict_keys_change(
         # Only touch keys that exist in each structure to keep function valid.
         # We'll sum means across all present keys to avoid hardcoding.
         acc = jnp.asarray(0.0, dtype=jnp.float32)
-        for v in a.actions.values():
+        for v in _jax_actions(a).values():
             acc = acc + jnp.mean(v)
         return acc
 

@@ -1,4 +1,4 @@
-"""Tests for the dashboard's dynamic hide-what-is-not-detected behavior.
+"""Tests for dashboard lifecycle and hide-what-is-not-detected behavior.
 
 Three layers cooperate so absent hardware never shows up:
 
@@ -11,9 +11,16 @@ Three layers cooperate so absent hardware never shows up:
   that WAS there and broke must not silently disappear).
 """
 
+import pytest
+
 from tests.hw_diagnostics.dashboard import app
 from tests.hw_diagnostics.dashboard.state import DashboardState
-from tests.hw_diagnostics.dashboard.workers import Worker
+from tests.hw_diagnostics.dashboard.workers import (
+    ActuatorWorker,
+    CameraWorker,
+    TorqueWorker,
+    Worker,
+)
 
 
 def _state() -> DashboardState:
@@ -213,3 +220,31 @@ def test_loop_failure_after_setup_reports_error() -> None:
     state = _state()
     _LoopFails("torque_1", state).run()
     assert state.status_snapshot()["torque_1"] == "error: cable pulled"
+
+
+def test_torque_loop_rejects_use_before_setup() -> None:
+    """Torque acquisition fails clearly when setup has not run."""
+    worker = TorqueWorker("torque_1", _state(), {"rate_hz": 50})
+
+    with pytest.raises(RuntimeError, match="requires successful setup"):
+        worker.loop()
+
+
+def test_actuator_loop_rejects_use_before_setup() -> None:
+    """Actuator commands fail clearly when setup has not run."""
+    worker = ActuatorWorker(
+        "maxon", _state(), {"rate_hz": 30, "motors": [{"id": 1}]}
+    )
+
+    with pytest.raises(RuntimeError, match="requires successful setup"):
+        worker.loop()
+
+
+def test_camera_loops_reject_use_before_setup() -> None:
+    """Camera acquisition and estimation require successful setup."""
+    worker = CameraWorker("camera", _state(), {"rate_hz": 5})
+
+    with pytest.raises(RuntimeError, match="requires successful setup"):
+        worker._grab_loop()
+    with pytest.raises(RuntimeError, match="requires successful setup"):
+        worker.loop()

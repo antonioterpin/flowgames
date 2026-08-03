@@ -53,7 +53,12 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
         "Maxon": ActuatorMaxon,
         "MyActuator": ActuatorMyActuator,
     }
-    cls = classes.get(config.get("actuator_model"))
+    actuator_model = config.get("actuator_model")
+    if not isinstance(actuator_model, str):
+        raise ValueError(
+            "actuator_model must be a string when detection is enabled."
+        )
+    cls = classes.get(actuator_model)
     if cls is None:
         return
     detected = cls.detect_port()

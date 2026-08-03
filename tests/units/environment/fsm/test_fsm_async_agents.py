@@ -9,20 +9,24 @@ driving only 'A' to ready distinguishes the per-agent barrier subsets from the
 old all-agents check.
 """
 
+from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
 from flowgames.environment.finite_state_machine.types import (
     AgentPhase,
     FSMOutcomeType,
 )
-from tests.units.environment.conftest import DummyAgentConfig
 
 
-class _Cfg:
-    """Minimal agents-config stand-in with explicit per-agent flags."""
-
-    def __init__(self, agents, *, obs_barrier=True) -> None:
-        self.obs_barrier = obs_barrier
-        self.agents = agents
+def _agents_config(
+    agents: dict[str, AgentConfig], *, obs_barrier: bool = True
+) -> AgentsConfig:
+    """Build the minimal supported configuration needed by the FSM."""
+    return AgentsConfig(
+        obs_barrier=obs_barrier,
+        env_agent_rpc_port=0,
+        env_agent_server_name="test",
+        agents=agents,
+    )
 
 
 def _set_to_computing_action(fsm: FlowGamesFSM, agent_id: str) -> None:
@@ -45,11 +49,11 @@ def test_async_agent_excluded_from_both_barrier_subsets(
 
 def test_async_split_flags_select_their_barrier() -> None:
     """async_obs / async_actions exclude only the matching barrier."""
-    cfg = _Cfg(
+    cfg = _agents_config(
         {
-            "A": DummyAgentConfig(obs_spec=["obs1"]),
-            "V": DummyAgentConfig(obs_spec=["obs2"], async_obs=True),
-            "W": DummyAgentConfig(obs_spec=["obs3"], async_actions=True),
+            "A": AgentConfig(obs_spec=["obs1"]),
+            "V": AgentConfig(obs_spec=["obs2"], async_obs=True),
+            "W": AgentConfig(obs_spec=["obs3"], async_actions=True),
         }
     )
     fsm = FlowGamesFSM(cfg)
@@ -73,10 +77,10 @@ def test_sync_action_barrier_releases_without_async_agent(
 
 def test_async_action_agent_applies_immediately_in_sync_mode() -> None:
     """An async-actions agent's action applies without the barrier."""
-    cfg = _Cfg(
+    cfg = _agents_config(
         {
-            "A": DummyAgentConfig(obs_spec=["obs1"]),
-            "W": DummyAgentConfig(obs_spec=["obs2"], async_actions=True),
+            "A": AgentConfig(obs_spec=["obs1"]),
+            "W": AgentConfig(obs_spec=["obs2"], async_actions=True),
         }
     )
     fsm = FlowGamesFSM(cfg)
@@ -126,7 +130,9 @@ def test_async_obs_three_state_freshness() -> None:
     Traces the canonical case: a partial poll on 'a', then the completing poll
     on 'a'+'b' where 'a' is pending (not stale), then a stale re-poll.
     """
-    cfg = _Cfg({"V": DummyAgentConfig(obs_spec=["a", "b"], async_obs=True)})
+    cfg = _agents_config(
+        {"V": AgentConfig(obs_spec=["a", "b"], async_obs=True)}
+    )
     fsm = FlowGamesFSM(cfg)
 
     # Poll 0: nothing has arrived; never denied, but incomplete and empty.
@@ -163,7 +169,9 @@ def test_async_obs_rearrival_counts_as_new_again() -> None:
     This is what lets a monitor count only ``new`` and still measure each
     topic's true update rate even when the package never completes.
     """
-    cfg = _Cfg({"V": DummyAgentConfig(obs_spec=["a", "b"], async_obs=True)})
+    cfg = _agents_config(
+        {"V": AgentConfig(obs_spec=["a", "b"], async_obs=True)}
+    )
     fsm = FlowGamesFSM(cfg)
 
     fsm.on_observation_received("a")

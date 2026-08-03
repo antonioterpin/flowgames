@@ -4,15 +4,20 @@ import argparse
 import os
 import sys
 import time
+from typing import Protocol, cast
 
 import cv2
 import goggles as gg
 import matplotlib.pyplot as plt
 import numpy as np
 import yaml
+from numpy.typing import NDArray
 from pupil_apriltags import Detector
 
-from flowgames.vision.camera import CameraConfig
+from flowgames.vision.camera import (
+    TriggeredCameraConfig,
+    get_camera_config_from_dict,
+)
 from flowgames.vision.hw.optolution import OptolutionCamera
 from flowgames.vision.utils import rectify_image, round_up_to_multiple
 
@@ -21,6 +26,13 @@ logger = gg.get_logger(
     scope="flowgames.vision.hw",
     with_metrics=True,
 )
+
+
+class _AprilTagDetection(Protocol):
+    """Fields populated on detections returned by ``Detector.detect``."""
+
+    center: NDArray[np.float64]
+    corners: NDArray[np.float64]
 
 
 gg.attach(
@@ -81,13 +93,19 @@ def detect_apriltags(image: np.ndarray) -> dict:
         dict: A dictionary containing the corners of the detected AprilTags.
     """
     # Convert the image to grayscale
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    gray: NDArray[np.uint8] = np.ascontiguousarray(
+        cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), dtype=np.uint8
+    )
+    if gray.ndim != 2:
+        raise ValueError("AprilTag detection requires a 2-D grayscale image.")
 
     # Create an AprilTag detector
     detector = Detector(families="tag36h11")
 
     # Detect the tags in the image
-    results = detector.detect(gray)
+    # The stub declares one optionally populated Detection, but detect()
+    # returns a list whose center and corners fields are always populated.
+    results = cast(list[_AprilTagDetection], detector.detect(gray))
 
     if len(results) != 4:
         logger.error(f"Detected corners: {results}")
@@ -180,9 +198,11 @@ if __name__ == "__main__":
     )
 
     # Start receiving images
-    camera = OptolutionCamera(
-        config=CameraConfig.from_config(config["camera_config"])
-    )
+    camera_config = get_camera_config_from_dict(config["camera_config"])
+    assert isinstance(
+        camera_config, TriggeredCameraConfig
+    ), "OptolutionCamera requires a TriggeredCameraConfig."
+    camera = OptolutionCamera(config=camera_config)
 
     # Capture an image
     image = camera.grab_image()

@@ -41,7 +41,7 @@ class CameraConfig(gg.PrettyConfig):
     triggered_mode: bool = True
     device: str = "/dev/video0"
     rotate: int = 0
-    sim_config: str = ""
+    sim_config: str | dict = ""
 
     def __post_init__(self) -> None:
         """Validate the CameraConfig fields."""

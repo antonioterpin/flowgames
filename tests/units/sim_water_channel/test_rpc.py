@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from flowgames.sim_water_channel import rpc
 from flowgames.sim_water_channel.rpc import (
     ChannelStateClient,
     ChannelStateServer,
@@ -68,3 +69,36 @@ def test_latest_command_wins(channel_rpc: Any) -> None:
     assert channel_rpc.get_state()["torque"] == 2.0
     channel_rpc.set_actuators({"cmd": -0.25})
     assert channel_rpc.get_state()["torque"] == -0.5
+
+
+@pytest.mark.parametrize("result", [None, "not-a-state", 3])
+def test_get_state_rejects_invalid_rpc_response(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    """Reject a response that violates the channel RPC dictionary contract."""
+
+    class FakeFuture:
+        """A fake future for testing."""
+
+        def result(self) -> object:
+            """Return the result."""
+            return result
+
+    class FakeClient:
+        """A fake client for testing."""
+
+        def connect(self, *, timeout: float) -> bool:
+            """Connect to the server."""
+            return True
+
+        def get_state(self) -> FakeFuture:
+            """Get the state."""
+            return FakeFuture()
+
+    monkeypatch.setattr(
+        rpc.portal, "Client", lambda *_args, **_kwargs: FakeClient()
+    )
+    client = ChannelStateClient("unused:0")
+
+    with pytest.raises(RuntimeError, match="expected a dict"):
+        client.get_state()

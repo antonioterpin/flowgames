@@ -227,12 +227,13 @@ class FeedbackHealth:
 
     def update(self, mid: int, fb_rpm: float, now: float) -> None:
         """Record whether this motor's latest feedback is fresh or stale."""
+        stale_since = self._stale_since[mid]
         if math.isnan(fb_rpm):
             self.nan_loops[mid] += 1
-            if self._stale_since[mid] is None:
+            if stale_since is None:
                 self._stale_since[mid] = now
-        elif self._stale_since[mid] is not None:
-            self.stale_stretches[mid].append(now - self._stale_since[mid])
+        elif stale_since is not None:
+            self.stale_stretches[mid].append(now - stale_since)
             self._stale_since[mid] = None
 
     def close(self, now: float) -> None:

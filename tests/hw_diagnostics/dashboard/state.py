@@ -110,7 +110,11 @@ class DashboardState:
 
     # ---- per-motor history (workers -> UI plots) ------------------------
     def push_motor(
-        self, actuator: str, motor_id: int, target: float, feedback: float
+        self,
+        actuator: str,
+        motor_id: int,
+        target: float,
+        feedback: float | None,
     ) -> None:
         """Append one (commanded, feedback) sample for a motor's window."""
         key = f"{actuator}/{motor_id}"

@@ -300,7 +300,9 @@ def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
         "clock": lambda: clk["t"],
     }
     state: dict = {}
-    for step in range(int(_WINDOW_S * _HZ) + 5):
+    clk["t"] = 0.0
+    out, state = factored_drag_law(sim_params, {"m": [0.0]}, {}, state)
+    for step in range(1, int(_WINDOW_S * _HZ) + 5):
         clk["t"] = step / _HZ
         u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
         out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)

@@ -278,5 +278,7 @@ def launch_sim_water_channel_noop(
     channel_config = ChannelConfig.from_config(config)
     run_start_time = config.get("run_start_time")
 
-    summary_logger, _ = _setup_loggers(channel_config, run_start_time)
+    summary_logger, _episodic_logger = _setup_loggers(
+        channel_config, run_start_time
+    )
     summary_logger.info("FLOWGAMES_SIM disabled: water channel in noop mode.")

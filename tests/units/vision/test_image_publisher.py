@@ -27,6 +27,8 @@ class DummyCamera:
     def __init__(self, *args: object, **kwargs: object) -> None:
         """Initialize the dummy camera."""
         self.callbacks_registered = False
+        self.width = 256
+        self.height = 256
 
     def start(self) -> None:
         """Begin acquisition (no-op)."""
@@ -212,6 +214,30 @@ def test_image_publisher_init(
     )
 
     assert pub.camera is not None, "Camera should be initialized."
+
+
+def test_image_publisher_uses_resolved_camera_dimensions(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Full-sensor configs use the concrete dimensions exposed by the camera."""
+    camera_config = minimal_config["camera_config"]
+    assert isinstance(
+        camera_config, dict
+    ), "The test requires a mutable camera configuration."
+    camera_config.update(image_width=None, image_height=None)
+
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+
+    assert pub.example_img.shape == (
+        pub.camera.height,
+        pub.camera.width,
+    ), "Example image must use the camera's resolved dimensions."
 
 
 def test_get_images_returns_pair(

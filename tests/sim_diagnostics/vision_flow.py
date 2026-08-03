@@ -46,6 +46,7 @@ import goggles as gg
 import matplotlib.pyplot as plt
 import numpy as np
 from flowgym.make import make_estimator
+from matplotlib.figure import Figure
 
 from flowgames.logging import (
     create_component_loggers,
@@ -160,7 +161,7 @@ def make_known_flow(
 
 def visualize_flow(
     flow_field: np.ndarray, step: int = 8, cmap: str = "RdBu"
-) -> plt.Figure:
+) -> Figure:
     """Visualize a flow field with a vorticity background and quiver overlay.
 
     Args:

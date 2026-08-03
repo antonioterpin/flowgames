@@ -184,19 +184,24 @@ class TorqueWorker(Worker):
         flush to realign, and carry on. A sustained run of unreadable frames
         also triggers a flush so the stream re-syncs.
         """
-        conn = getattr(self._sensor, "serial_connection", None)
+        sensor = self._sensor
+        if sensor is None:
+            raise RuntimeError(
+                "TorqueWorker.loop() requires successful setup()."
+            )
+        conn = getattr(sensor, "serial_connection", None)
         misses = 0
         ok = True
         while not self._stop_event.is_set():
             self._tick()
             try:
-                value = self._sensor.read_measurement()
+                value = sensor.read_measurement()
                 # Drain backlog to the latest sample so the plot stays
                 # real-time; bounded so a flooding sensor can't trap us.
                 if conn is not None:
                     guard = 0
                     while conn.in_waiting >= 3 and guard < 4000:
-                        latest = self._sensor.read_measurement()
+                        latest = sensor.read_measurement()
                         if latest is not None:
                             value = latest
                         guard += 1
@@ -340,6 +345,11 @@ class ActuatorWorker(Worker):
 
     def loop(self) -> None:
         """Apply each motor's sinusoid and publish feedback every tick."""
+        actuator = self._actuator
+        if actuator is None:
+            raise RuntimeError(
+                "ActuatorWorker.loop() requires successful setup()."
+            )
         t0 = time.perf_counter()
         while not self._stop_event.is_set():
             self._tick()
@@ -360,10 +370,8 @@ class ActuatorWorker(Worker):
                 targets[mid] = speed
                 norm = self._norm_max.get(mid, 1.0)
                 command[mid] = speed / norm if norm else 0.0
-            self._actuator.apply(command)
-            feedback = (
-                self._actuator.get_feedback() if self._read_feedback else []
-            )
+            actuator.apply(command)
+            feedback = actuator.get_feedback() if self._read_feedback else []
             for i, mid in enumerate(self._motor_ids):
                 # None (not NaN) for missing/disabled feedback: NaN serializes
                 # to an invalid-JSON token that breaks the browser's parser.
@@ -425,6 +433,7 @@ class CameraWorker(Worker):
         from flowgames.settings import RUN_ON_HARDWARE
         from flowgames.vision.camera import (
             CameraConfig,
+            TriggeredCameraConfig,
             get_camera_config_from_dict,
         )
         from tests.sim_diagnostics.vision_flow import (
@@ -446,9 +455,11 @@ class CameraWorker(Worker):
             # The camera owns its laser: start() resolves the port (when
             # detect_laser_port is set), opens it, and enables illumination.
             cam_cfg["detect_laser_port"] = bool(self._cfg.get("detect_port"))
-            self._camera = OptolutionCamera(
-                config=get_camera_config_from_dict(cam_cfg)
-            )
+            camera_config = get_camera_config_from_dict(cam_cfg)
+            assert isinstance(
+                camera_config, TriggeredCameraConfig
+            ), "OptolutionCamera requires a TriggeredCameraConfig."
+            self._camera = OptolutionCamera(config=camera_config)
             self._camera.start()
             image_shape = (
                 int(cam_cfg["image_height"]),
@@ -501,12 +512,17 @@ class CameraWorker(Worker):
         (an overflow is what drops frames). The badge shows this acquisition
         rate; the display loop samples the pair at its own, slower pace.
         """
+        camera = self._camera
+        if camera is None:
+            raise RuntimeError(
+                "CameraWorker._grab_loop() requires successful setup()."
+            )
         while not self._stop_event.is_set():
             self._tick()  # camera badge reports the acquisition rate
             if self._sim:  # sim grab is instant -> pace to a realistic rate
                 time.sleep(1.0 / 60.0)
             try:
-                img = self._camera.grab_image()
+                img = camera.grab_image()
             except Exception as exc:  # transient grab error: warn, keep going
                 self._set_cam_status(f"warn: grab failed ({exc})", ok=False)
                 time.sleep(0.005)
@@ -532,6 +548,12 @@ class CameraWorker(Worker):
         import jax.numpy as jnp
         import numpy as np
 
+        step = self._step
+        make_state = self._make_state
+        if step is None or make_state is None:
+            raise RuntimeError(
+                "CameraWorker.loop() requires successful setup()."
+            )
         est_state = None
         while not self._stop_event.is_set():
             with self._frame_lock:
@@ -542,8 +564,8 @@ class CameraWorker(Worker):
             i1 = jnp.asarray(np.asarray(prev), dtype=jnp.float32)[None]
             i2 = jnp.asarray(np.asarray(curr), dtype=jnp.float32)[None]
             if est_state is None:
-                est_state = self._make_state(i1)
-            flow = np.asarray(self._step(i1, i2, est_state))
+                est_state = make_state(i1)
+            flow = np.asarray(step(i1, i2, est_state))
             self.state.set_camera(
                 _compose_jpeg(
                     np.asarray(curr), flow, target_h=self._display_height

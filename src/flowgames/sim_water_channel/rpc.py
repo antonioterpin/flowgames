@@ -125,7 +125,13 @@ class ChannelStateClient:
         Returns:
             Mapping of sensor topic name to its latest value.
         """
-        return self._client.get_state().result()
+        result = self._client.get_state().result()
+        if not isinstance(result, dict):
+            raise RuntimeError(
+                "Invalid sim water channel RPC response: expected a dict, "
+                f"got {type(result).__name__}."
+            )
+        return result
 
     def close(self) -> None:
         """Close the client; safe to call more than once."""

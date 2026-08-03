@@ -41,7 +41,10 @@ import goggles as gg
 import numpy as np
 
 from flowgames.utils import EPS, figure_to_numpy
-from flowgames.vision.camera import get_camera_config_from_dict
+from flowgames.vision.camera import (
+    TriggeredCameraConfig,
+    get_camera_config_from_dict,
+)
 from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
@@ -69,13 +72,14 @@ MAX_RADIUS = 2.5
 LOOP_PERIOD_S = 0.5
 
 
-def _require_matplotlib() -> None:
-    """Fail with a clear message if matplotlib is missing."""
+def _require_matplotlib():
+    """Return pyplot or fail if the optional dependency is unavailable."""
     if plt is None:
         raise RuntimeError(
             "This mode needs matplotlib; install the 'dev' extra "
             "(uv run --extra dev ...)."
         )
+    return plt
 
 
 def detect_laser_port(config: dict[str, Any]) -> None:
@@ -94,6 +98,7 @@ def visualize_flow(
     flow_field: np.ndarray, step: int = 8, cmap: str = "RdBu"
 ) -> Any:
     """Render a flow field as vorticity + quiver; returns a figure."""
+    plot = _require_matplotlib()
     u = flow_field[..., 0]
     v = flow_field[..., 1]
     height, width = u.shape
@@ -101,7 +106,7 @@ def visualize_flow(
     mag = float(np.max(np.abs(vorticity))) + EPS
     y, x = np.mgrid[0:height, 0:width]
 
-    fig, ax = plt.subplots(figsize=(7, 7))
+    fig, ax = plot.subplots(figsize=(7, 7))
     ax.imshow(
         vorticity,
         origin="lower",
@@ -123,7 +128,7 @@ def visualize_flow(
     )
     ax.set_aspect("equal")
     ax.set_title("Flow field and vorticity")
-    plt.tight_layout()
+    plot.tight_layout()
     return fig
 
 
@@ -131,10 +136,11 @@ def flow_magnitude_heatmap(
     flow: np.ndarray, maxrad: float | None = None
 ) -> np.ndarray:
     """Convert flow magnitude to an RGB heatmap (blue low -> red high)."""
+    plot = _require_matplotlib()
     mag = np.linalg.norm(flow, axis=-1)
     maxrad = float(np.max(mag) + EPS) if maxrad is None else maxrad
     norm = np.clip(mag / (maxrad + EPS), 0.0, 1.0)
-    rgb = plt.get_cmap("jet")(norm)[..., :3]
+    rgb = plot.get_cmap("jet")(norm)[..., :3]
     return (rgb * 255).astype(np.uint8)
 
 
@@ -165,9 +171,11 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Grab image pairs with the laser on; optionally store frames to disk."""
     # The camera owns its laser: creating it and calling start() resolves the
     # port, opens it, and enables illumination.
-    camera = OptolutionCamera(
-        config=get_camera_config_from_dict(config["camera_config"])
-    )
+    camera_config = get_camera_config_from_dict(config["camera_config"])
+    assert isinstance(
+        camera_config, TriggeredCameraConfig
+    ), "OptolutionCamera requires a TriggeredCameraConfig."
+    camera = OptolutionCamera(config=camera_config)
     camera.start()
 
     if args.store_viz > 0:
@@ -243,9 +251,10 @@ def _save_dashboard(
     max_flow: float,
 ) -> None:
     """Overwrite a labeled composite dashboard for headless/remote viewing."""
+    plot = _require_matplotlib()
     os.makedirs(STORE_DIR, exist_ok=True)
     _save_gray(str(STORE_DIR / "image_latest.png"), image1)
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6))
+    fig, axes = plot.subplots(1, 3, figsize=(18, 6))
     axes[0].imshow(image1, cmap="gray", vmin=0, vmax=255)
     axes[0].set_title("Image")
     axes[1].imshow(flow_heatmap)
@@ -259,12 +268,12 @@ def _save_dashboard(
     )
     fig.tight_layout()
     fig.savefig(STORE_DIR / "dashboard_latest.png", dpi=120)
-    plt.close(fig)
+    plot.close(fig)
 
 
 def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
-    _require_matplotlib()
+    plot = _require_matplotlib()
     import jax
 
     from flowgames.vision.publisher import ImagePublisher
@@ -314,7 +323,7 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
                 heatmap = flow_magnitude_heatmap(flow, maxrad=MAX_RADIUS)
                 fig = visualize_flow(flow)
                 viz = figure_to_numpy(fig)
-                plt.close(fig)
+                plot.close(fig)
                 _save_dashboard(
                     image1=img1,
                     flow_heatmap=heatmap,

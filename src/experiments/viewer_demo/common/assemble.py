@@ -472,6 +472,9 @@ def _force_kill_spawned(env: FlowGamesEnvironment) -> None:
     processes = getattr(getattr(env, "state", None), "processes", {}) or {}
     if not processes:
         return
+    # stdout, not goggles: the reap below SIGKILLs process trees that can
+    # contain the goggles host, and ``gg.finish()`` runs right after. See
+    # the logging rule in docs/standards/code-organization.md.
     print(f"[viewer_demo] reaping {len(processes)} spawned process(es)...")
     for name, process in processes.items():
         pid = getattr(process, "pid", None)
@@ -487,13 +490,20 @@ def _sigkill_tree(pid: int, name: str) -> None:
     """SIGKILL ``pid`` and all its descendants directly (idempotent)."""
     try:
         proc = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return  # already gone; nothing to kill
+    except psutil.Error as exc:
+        print(f"[viewer_demo] accessing process '{name}' failed: {exc}")
+        return  # no valid process handle; let the outer reap continue
+
+    try:
         # ``children()`` re-validates the process, so it raises NoSuchProcess
         # when ``pid`` exits between the lookup and here -- a normal teardown
         # race. Guard it: an unhandled raise here escapes the run's finally
         # and skips ``gg.finish()``, leaving the W&B run unflushed.
         children = proc.children(recursive=True)
     except psutil.NoSuchProcess:
-        return  # already gone; nothing to kill
+        return  # exited after lookup; nothing remains to kill
     except psutil.Error as exc:  # AccessDenied/Zombie: still kill the root
         print(f"[viewer_demo] enumerating tree of '{name}' failed: {exc}")
         children = []
