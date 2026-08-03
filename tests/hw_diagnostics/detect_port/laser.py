@@ -23,6 +23,7 @@ from pathlib import Path
 
 import goggles as gg
 
+from flowgames.logging import attach_console
 from flowgames.vision.hw.laser import Laser
 from tests.hw_diagnostics.detect_port.utils import (
     detect_first_port,
@@ -35,13 +36,7 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 
 def main() -> int:

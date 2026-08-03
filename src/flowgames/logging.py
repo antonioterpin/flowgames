@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -17,6 +18,11 @@ summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
 logging_state: LoggingState
 LogValue = NDArray[np.generic] | int | float | np.number
+
+#: Name of the one console handler FlowGames attaches. goggles keys handlers
+#: by this string alone, so it doubles as the global dedup key (see
+#: ``attach_console``).
+CONSOLE_HANDLER_NAME = "flowgames.console"
 
 
 @dataclass
@@ -45,6 +51,41 @@ class LoggingState:
 
 # Initialize logging_state
 logging_state = LoggingState()
+
+
+def attach_console(*, scopes: Sequence[str] = ("flowgames",)) -> None:
+    """Attach the FlowGames console handler to the goggles transport.
+
+    This is the single place a console handler may be configured -- every
+    entry point (nodes, experiments, diagnostics) calls it instead of building
+    its own. goggles identifies handlers by name alone, globally across every
+    process sharing the socket, and the first attach of a given name wins: a
+    later handler carrying the same name is dropped, config and all. So a name
+    that differs between call sites duplicates console output, and a level that
+    differs silently fixes the verbosity of the whole machine according to
+    whichever process attached first. Routing every attach through here keeps
+    the handler byte-identical, which makes that dedup a harmless no-op.
+
+    For the same reason the level is not a parameter: it always follows
+    ``flowgames.settings.DEBUG`` (``FLOWGAMES_DEBUG``), so the environment
+    variable stays meaningful no matter which call site attaches first.
+
+    Scopes are *not* part of the dedup key -- goggles adds them to the handler
+    on every attach -- so widening them is safe and takes effect even when the
+    handler itself is deduplicated.
+
+    Args:
+        scopes: Scope trees the console handler subscribes to. Defaults to the
+            whole ``flowgames`` tree; pass a wider list to also cover another
+            root (e.g. ``experiments``).
+    """
+    gg.attach(
+        gg.ConsoleHandler(
+            name=CONSOLE_HANDLER_NAME,
+            level=gg.DEBUG if DEBUG else gg.INFO,
+        ),
+        scopes=list(scopes),
+    )
 
 
 def create_component_loggers(
@@ -97,13 +138,7 @@ def create_component_loggers(
         config_wandb={"node_id": name, "type": "episodes"},
     )
 
-    gg.attach(
-        gg.ConsoleHandler(
-            name="flowgames.console",
-            level=gg.DEBUG if DEBUG else gg.INFO,
-        ),
-        scopes=["flowgames"],
-    )
+    attach_console()
     return summary_logger, episodic_logger
 
 

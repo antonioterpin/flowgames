@@ -43,6 +43,7 @@ import numpy as np
 
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorMyActuator
+from flowgames.logging import attach_console
 from flowgames.settings import WANDB_PROJECT
 
 logger = gg.get_logger(
@@ -51,10 +52,7 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-gg.attach(
-    gg.ConsoleHandler(name="flowgames.console", level=gg.INFO),
-    scopes=["flowgames"],
-)
+attach_console()
 
 # Histogram thresholds (seconds), kept relaxed like the Maxon benchmark: a
 # single-digit-ms delay is fine, so only >= 10 ms lands in the top bucket.

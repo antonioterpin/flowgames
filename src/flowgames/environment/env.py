@@ -45,8 +45,8 @@ from flowgames.environment.utils import (
     convert_reset_spec_dicts_to_cmd,
     prepare_video,
 )
-from flowgames.logging import LoggingState
-from flowgames.settings import DEBUG, RUN_ON_HARDWARE, WANDB_PROJECT
+from flowgames.logging import LoggingState, attach_console
+from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.types import ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
@@ -2608,14 +2608,9 @@ class FlowGamesEnvironment(TinyNode):
             handler.name = self._wandb_handler_name
             gg.attach(handler, scopes=["flowgames"])
 
-            # Attach console handler for logging to stdout
-            gg.attach(
-                gg.ConsoleHandler(
-                    name="flowgames.console",
-                    level=gg.DEBUG if DEBUG else gg.INFO,
-                ),
-                scopes=["flowgames"],
-            )
+        # Console output is independent of W&B: the node reports on stdout
+        # whether or not metrics are also streamed to a W&B run.
+        attach_console()
 
         # Step counter and lock
         self.log_state = {

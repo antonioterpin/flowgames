@@ -40,6 +40,7 @@ import cv2
 import goggles as gg
 import numpy as np
 
+from flowgames.logging import attach_console
 from flowgames.utils import EPS, figure_to_numpy
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
@@ -59,10 +60,6 @@ logger = gg.get_logger(
     "flowgames.hw_diagnostics.vision",
     scope="flowgames.hw_diagnostics.vision",
     with_metrics=True,
-)
-gg.attach(
-    gg.ConsoleHandler(name="flowgames.console", level=gg.INFO),
-    scopes=["flowgames"],
 )
 
 CONFIG_PATH = "tests/hw_diagnostics/configs/vision.yaml"
@@ -343,6 +340,10 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 def main() -> None:
     """Parse arguments and dispatch to the selected camera mode."""
+    # Attached here, not at import: the unit tests import this module for its
+    # plotting helpers and must not spin up the goggles transport.
+    attach_console()
+
     parser = argparse.ArgumentParser(
         description="Camera (Basler) + laser PIV diagnostic."
     )

@@ -14,6 +14,7 @@ import serial
 
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorApisqueen
+from flowgames.logging import attach_console
 
 # Safety limit: maximum allowed motor speed
 MAX_SPEED = 0.25
@@ -24,13 +25,7 @@ logger = gg.get_logger(
     scope="flowgames.hw_diagnostics.actuation_apisqueen_sinusoidal",
 )
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 
 def run_sinusoidal_actuation(

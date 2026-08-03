@@ -26,6 +26,7 @@ from experiments.shared.agents.sine import launch_sine_agent
 from flowgames.actuation.actuator_launcher import launch_actuator
 from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
+from flowgames.logging import attach_console
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 from flowgames.vision.camera_launcher import launch_camera
 
@@ -379,10 +380,7 @@ def run_demo(
     results_dir = Path("results") / "viewer_demo" / run_name
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    gg.attach(
-        gg.ConsoleHandler(name="flowgames.viewer_demo.console", level=gg.INFO),
-        scopes=["flowgames", "experiments"],
-    )
+    attach_console(scopes=["flowgames", "experiments"])
     gg.attach(
         gg.LocalStorageHandler(path=results_dir, name="jsonl"),
         scopes=["flowgames", "experiments"],

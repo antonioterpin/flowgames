@@ -56,7 +56,9 @@ def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
     monkeypatch.setattr(env_module.gg, "WandBHandler", fake_wandb_handler)
     monkeypatch.setattr(env_module.gg, "attach", lambda *a, **k: None)
-    monkeypatch.setattr(env_module.gg, "ConsoleHandler", lambda **k: object())
+    # The console attach is covered by test_console_attach; stub it out so
+    # this test never reaches goggles' transport.
+    monkeypatch.setattr(env_module, "attach_console", lambda **k: None)
     # Isolate the module-global loggers registry from other tests.
     monkeypatch.setattr(env_module, "loggers", {})
     return captured

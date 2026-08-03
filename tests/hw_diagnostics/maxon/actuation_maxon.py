@@ -15,19 +15,14 @@ from serial import SerialException
 
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorMaxon
+from flowgames.logging import attach_console
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_maxon_sinusoidal",
     scope="flowgames.hw_diagnostics.actuation_maxon_sinusoidal",
 )
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 
 def run_sinusoidal_actuation(

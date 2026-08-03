@@ -33,6 +33,7 @@ import goggles as gg
 import numpy as np
 from serial import SerialException
 
+from flowgames.logging import attach_console
 from flowgames.settings import WANDB_PROJECT
 from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
@@ -44,13 +45,7 @@ logger = gg.get_logger(
 )
 
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 # Global variable: delay ranges in seconds (must be sorted)
 # Example: [0.0003, 0.01] creates ranges: <0.0003, [0.0003-0.01), >=0.01

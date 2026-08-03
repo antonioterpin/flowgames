@@ -16,6 +16,7 @@ from flowgames.actuation.actuator import (
     get_actuator_config_from_dict,
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.logging import attach_console
 from flowgames.settings import WANDB_PROJECT
 
 logger = gg.get_logger(
@@ -24,13 +25,7 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-gg.attach(
-    gg.ConsoleHandler(
-        name="flowgames.console",
-        level=gg.INFO,
-    ),
-    scopes=["flowgames"],
-)
+attach_console()
 
 COMMAND_DELAY_RANGES = [0.0001, 0.008]
 FEEDBACK_DELAY_RANGES = [0.001, 0.01]
