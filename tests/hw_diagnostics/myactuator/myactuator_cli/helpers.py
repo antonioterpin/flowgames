@@ -70,7 +70,12 @@ def format_can_status(status) -> str:
 
 
 def print_motor_status(feedback: MyActuatorFeedback) -> None:
-    """Print a one-line summary of motor feedback in human-readable units."""
+    """Print a one-line summary of motor feedback in human-readable units.
+
+    A deliberate print: ``--monitor`` streams this at the CAN reply rate, a
+    high-rate console ticker that would flood the structured goggles sinks
+    (see docs/standards/code-organization.md, "Logging vs. print").
+    """
     speed_rpm = feedback.speed_dps / _DEG_S_PER_RPM
     print(
         f"motor={feedback.motor_id} "

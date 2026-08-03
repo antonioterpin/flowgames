@@ -37,15 +37,18 @@ from flowgames.logging import attach_console
 from flowgames.settings import WANDB_PROJECT
 from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
+from tests.hw_diagnostics._harness import (
+    default_config_path,
+    validate_ranges,
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.torque_sensor",
-    scope="flowgames.hw_diagnostics.torque_sensor",
+    scope="flowgames.hw_diagnostics",
     with_metrics=True,
 )
 
-
-attach_console()
+DEFAULT_CONFIG = default_config_path(__file__, "configs", "torque_sensor.yaml")
 
 # Global variable: delay ranges in seconds (must be sorted)
 # Example: [0.0003, 0.01] creates ranges: <0.0003, [0.0003-0.01), >=0.01
@@ -61,6 +64,15 @@ class _StopRequest:
     def __call__(self, _signum: int, _frame: Any) -> None:
         """Request a graceful stop."""
         self.requested = True
+
+
+@dataclass
+class SensorSession:
+    """Everything a single-sensor CLI handler needs to run its mode."""
+
+    sensor: TorqueSensorGSV
+    config: dict
+    torque_config: TorqueSensorConfig
 
 
 @dataclass(frozen=True)
@@ -240,8 +252,14 @@ def _resolve_port(config: dict, detect_port: bool, port: str | None) -> None:
         logger.info(f"Detected torque sensor port: {ports[0]}")
 
 
-def _start_sensor(config: dict) -> TorqueSensorGSV:
-    """Open, configure, zero, and start a sensor on config["port"]."""
+def _start_sensor(config: dict) -> tuple[TorqueSensorGSV, TorqueSensorConfig]:
+    """Open, configure, zero, and start a sensor on config["port"].
+
+    Returns:
+        The started sensor together with the ``TorqueSensorConfig`` it was
+        built from -- one object, so callers never filter through a config
+        different from the sensor's own.
+    """
     torque_config = TorqueSensorConfig.from_config(config)
     try:
         sensor = TorqueSensorGSV(torque_config)
@@ -254,26 +272,28 @@ def _start_sensor(config: dict) -> TorqueSensorGSV:
     sensor.set_datarate(config["measure_hz"])
     sensor.set_zero()
     sensor.start()
-    return sensor
+    return sensor, torque_config
 
 
 def _init_sensor(
+    config_path: str,
     detect_port: bool = False,
     port: str | None = None,
     datarate: int | None = None,
-):
-    """Initialize one torque sensor; return sensor, config, torque_config."""
-    config = gg.load_configuration(
-        "tests/hw_diagnostics/configs/torque_sensor.yaml"
-    )
+) -> SensorSession:
+    """Initialize one torque sensor and return its session."""
+    config = gg.load_configuration(config_path)
     _resolve_port(config, detect_port, port)
     if datarate is not None:
         config["measure_hz"] = datarate
-    sensor = _start_sensor(config)
-    return sensor, config, TorqueSensorConfig.from_config(config)
+    sensor, torque_config = _start_sensor(config)
+    return SensorSession(
+        sensor=sensor, config=config, torque_config=torque_config
+    )
 
 
 def _init_all_sensors(
+    config_path: str,
     datarate: int | None = None,
 ) -> list[tuple[str, TorqueSensorGSV]]:
     """Start every detected sensor; return (port, sensor) pairs.
@@ -281,9 +301,7 @@ def _init_all_sensors(
     Raises:
         SystemExit: If no sensor is detected.
     """
-    config = gg.load_configuration(
-        "tests/hw_diagnostics/configs/torque_sensor.yaml"
-    )
+    config = gg.load_configuration(config_path)
     if datarate is not None:
         config["measure_hz"] = datarate
     ports = TorqueSensorGSV.detect_port()
@@ -293,7 +311,8 @@ def _init_all_sensors(
     logger.info(f"Detected {len(ports)} torque sensor(s): {ports}")
     sensors: list[tuple[str, TorqueSensorGSV]] = []
     for port in ports:
-        sensors.append((port, _start_sensor({**config, "port": port})))
+        sensor, _ = _start_sensor({**config, "port": port})
+        sensors.append((port, sensor))
     return sensors
 
 
@@ -314,30 +333,19 @@ def cmd_all_raw(sensors: list[tuple[str, TorqueSensorGSV]]) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        for _, sensor in sensors:
+        for port, sensor in sensors:
             try:
                 sensor.stop()
-            except SerialException:
-                pass
+            except SerialException as e:
+                logger.error(
+                    f"Failed to stop the sensor on {port}: {e} -- its "
+                    "stream may still be running."
+                )
 
 
-def validate_ranges(ranges: list) -> None:
-    """Validate that ranges are sorted in ascending order.
-
-    Args:
-        ranges: List of delay thresholds in seconds.
-
-    Raises:
-        ValueError: If ranges are not sorted.
-    """
-    if ranges != sorted(ranges):
-        raise ValueError(
-            f"DELAY_RANGES must be sorted in ascending order. Got: {ranges}"
-        )
-
-
-def cmd_raw(sensor, _, __, ___) -> None:
+def cmd_raw(session: SensorSession, args: argparse.Namespace) -> None:
     """Read raw torque measurements continuously."""
+    sensor = session.sensor
     logger.info("Starting raw torque read loop.")
 
     try:
@@ -361,9 +369,12 @@ def cmd_raw(sensor, _, __, ___) -> None:
         sensor.stop()
 
 
-def cmd_filtered(sensor, _, torque_config, __) -> None:
+def cmd_filtered(session: SensorSession, args: argparse.Namespace) -> None:
     """Read filtered torque measurements continuously."""
-    filter_fn = gg.filters.create_concat_filter(torque_config.filter_configs)
+    sensor = session.sensor
+    filter_fn = gg.filters.create_concat_filter(
+        session.torque_config.filter_configs
+    )
 
     logger.info("Starting filtered torque read loop.")
 
@@ -390,9 +401,12 @@ def cmd_filtered(sensor, _, torque_config, __) -> None:
         sensor.stop()
 
 
-def cmd_raw_filtered(sensor, _, torque_config, __) -> None:
+def cmd_raw_filtered(session: SensorSession, args: argparse.Namespace) -> None:
     """Read raw and filtered torque measurements on separate lines."""
-    filter_fn = gg.filters.create_concat_filter(torque_config.filter_configs)
+    sensor = session.sensor
+    filter_fn = gg.filters.create_concat_filter(
+        session.torque_config.filter_configs
+    )
 
     logger.info("Starting raw+filtered torque read loop.")
 
@@ -417,8 +431,9 @@ def cmd_raw_filtered(sensor, _, torque_config, __) -> None:
         sensor.stop()
 
 
-def cmd_delay(sensor, _, __, args) -> None:
+def cmd_delay(session: SensorSession, args: argparse.Namespace) -> None:
     """Measure delay statistics of torque readings."""
+    sensor = session.sensor
     validate_ranges(DELAY_RANGES)
 
     logger.info("Starting torque sensor delay measurement.")
@@ -513,8 +528,11 @@ def _rolling_sigma_outliers(
     return outlier_counts
 
 
-def cmd_outliers_statistics(sensor, _, __, args) -> None:
+def cmd_outliers_statistics(
+    session: SensorSession, args: argparse.Namespace
+) -> None:
     """Rolling-buffer sigma-based outlier analysis."""
+    sensor = session.sensor
     logger.info("Starting rolling-buffer outlier statistics.")
     logger.info(f"Buffer size: {args.buffer_size}")
     logger.info(f"Total measurements: {args.total_measurements}")
@@ -565,8 +583,11 @@ def cmd_outliers_statistics(sensor, _, __, args) -> None:
         print_basic_stats("Measurement", measurements)
 
 
-def cmd_outliers_threshold(sensor, _, __, args) -> None:
+def cmd_outliers_threshold(
+    session: SensorSession, args: argparse.Namespace
+) -> None:
     """Detect outliers using absolute threshold."""
+    sensor = session.sensor
     logger.info("Starting torque measurement collection (threshold-based).")
     logger.info(f"Threshold: {args.threshold}")
     logger.info(f"Total measurements: {args.total_measurements}")
@@ -610,7 +631,6 @@ def cmd_outliers_threshold(sensor, _, __, args) -> None:
     finally:
         sensor.stop()
 
-        logger.info("\n\n")
         logger.info("=== Threshold-Based Outlier Analysis ===")
         logger.info(f"Total measurements: {len(measurements)}")
         logger.info(f"None values: {none_count}")
@@ -630,7 +650,6 @@ def cmd_outliers_threshold(sensor, _, __, args) -> None:
                 f"Total outliers: {total_outliers} ({outlier_percentage:.2f}%)"
             )
 
-            logger.info("\n\n")
             print_basic_stats("Measurement", measurements)
         else:
             logger.info(
@@ -702,8 +721,9 @@ def _log_cycle(stats: CycleStats) -> None:
     logger.scalar("error", 1 if stats.error else 0, step=step)
 
 
-def cmd_reset_cycle(sensor: TorqueSensorGSV, _, __, args) -> None:
+def cmd_reset_cycle(session: SensorSession, args: argparse.Namespace) -> None:
     """Reset-cycle soak test (complex version)."""
+    sensor = session.sensor
     stop = _StopRequest()
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
@@ -723,8 +743,7 @@ def cmd_reset_cycle(sensor: TorqueSensorGSV, _, __, args) -> None:
     logger.info(
         "[reset-cycle] "
         f"hours={args.hours} period={args.period}s "
-        f"sample={args.sample_seconds}s datarate={args.datarate}Hz "
-        f"timeout={args.timeout}s"
+        f"sample={args.sample_seconds}s datarate={args.datarate}Hz"
     )
 
     while time.perf_counter() < t_end and not stop.requested:
@@ -825,13 +844,16 @@ def _print_record(args, raw: float, filtered: float) -> None:
         logger.info(f"Raw: {raw}")
 
 
-def cmd_record(sensor, config, torque_config, args) -> None:
+def cmd_record(session: SensorSession, args: argparse.Namespace) -> None:
     """Record raw torque (and optionally filtered), optionally to CSV."""
-    filter_fn = gg.filters.create_concat_filter(torque_config.filter_configs)
+    sensor = session.sensor
+    filter_fn = gg.filters.create_concat_filter(
+        session.torque_config.filter_configs
+    )
     file, writer = _open_record_csv(args)
 
     buffer: list[list[float]] = []
-    dt = 1.0 / float(config["measure_hz"])
+    dt = 1.0 / float(session.config["measure_hz"])
 
     try:
         with gg.GracefulShutdown() as g:
@@ -899,6 +921,14 @@ if __name__ == "__main__":
             "(raw mode only)."
         ),
     )
+    parent_parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help=(
+            "Path to the torque-sensor config YAML (default: the copy "
+            "next to this script, so any working directory works)."
+        ),
+    )
 
     parser = argparse.ArgumentParser(prog="torque_sensor")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -954,7 +984,6 @@ if __name__ == "__main__":
     p_reset.add_argument("--period", type=float, default=3600.0)
     p_reset.add_argument("--sample-seconds", type=float, default=60.0)
     p_reset.add_argument("--datarate", type=int, default=1000)
-    p_reset.add_argument("--timeout", type=float, default=0.2)
     p_reset.add_argument("--set-zero", action="store_true")
     p_reset.add_argument("--no-wandb", action="store_true")
     p_reset.add_argument("--wandb-project", type=str, default=WANDB_PROJECT)
@@ -998,21 +1027,26 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
+    attach_console()
+
     if args.all:
         if args.cmd != "raw":
             parser.error("--all is only supported with the 'raw' mode.")
-        sensors = _init_all_sensors(datarate=getattr(args, "datarate", None))
+        sensors = _init_all_sensors(
+            args.config, datarate=getattr(args, "datarate", None)
+        )
         try:
             cmd_all_raw(sensors)
         finally:
             gg.finish()
     else:
-        sensor, config, torque_config = _init_sensor(
+        session = _init_sensor(
+            args.config,
             detect_port=args.detect_port,
             port=args.port,
             datarate=getattr(args, "datarate", None),
         )
         try:
-            args.func(sensor, config, torque_config, args)
+            args.func(session, args)
         finally:
             gg.finish()

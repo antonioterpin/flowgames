@@ -15,7 +15,6 @@ Example usage:
 
 import argparse
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +27,7 @@ from flowgames.environment.types import FlowGamesCmd, FlowGamesInfo
 from flowgames.logging import attach_console
 from flowgames.utils import POLLING_TIME_S
 from flowgames.vision.camera_launcher import launch_camera
+from tests.hw_diagnostics._harness import attach_wandb
 from tests.node_validation.vision_launcher.configs.network import (
     NETWORK_CONFIG,
     Nodes,
@@ -40,21 +40,7 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-attach_console()
-
-timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 CONFIG_DIR = Path(__file__).resolve().parent / "configs"
-
-gg.attach(
-    gg.WandBHandler(
-        project="flowgames",
-        config={
-            "experiment": "vision_launcher_analysis",
-            "training_run": f"vision_{timestamp}",
-        },
-    ),
-    scopes=["flowgames"],
-)
 
 
 class CommandNode(TinyNode):
@@ -138,8 +124,20 @@ def worker_camera() -> None:
     launch_camera(vision_config, agents_config, NETWORK_CONFIG)
 
 
-def main(duration: float = 30.0, verbose: bool = False) -> None:
+def main(
+    duration: float = 30.0, verbose: bool = False, no_wandb: bool = False
+) -> None:
     """Start worker process, monitor outputs, and stop camera node."""
+    # Attached here rather than at import time so importing this module
+    # (e.g. for --help) never starts a goggles host or a W&B run.
+    attach_console()
+    attach_wandb(
+        "vision_launcher_analysis",
+        {"duration": duration},
+        enabled=not no_wandb,
+    )
+    logger.info("Starting Vision Launcher Analysis...")
+
     worker = portal.Process(
         worker_camera,
         name="vision_camera_worker",
@@ -208,8 +206,16 @@ if __name__ == "__main__":
         default=30.0,
         help="Duration to run the analysis (seconds).",
     )
+    parser.add_argument(
+        "--no-wandb",
+        action="store_true",
+        help="Do not attach the W&B handler (console output only).",
+    )
     args = parser.parse_args()
 
-    logger.info("Starting Vision Launcher Analysis...")
-    main(duration=args.duration, verbose=args.verbose)
+    main(
+        duration=args.duration,
+        verbose=args.verbose,
+        no_wandb=args.no_wandb,
+    )
     gg.finish()

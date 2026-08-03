@@ -24,6 +24,11 @@ import goggles as gg
 
 from .state import DashboardState
 
+# The app attaches a ConsoleHandler for the "flowgames" scope at startup, so
+# everything logged here reaches the terminal as well as the goggles sinks
+# (socket / W&B / log files) -- hardware failures must land in all of them.
+logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
+
 # Valid GSV-3 stream rates (Hz). We stream no faster than we display, so the
 # serial buffer never backs up (a backlog grows the display lag, then overflows
 # and desyncs the byte stream -- the "fine then weird after a while" symptom).
@@ -86,32 +91,33 @@ class Worker(threading.Thread):
         broke mid-run: the node reports ``error`` and stays visible so the
         operator sees what died.
         """
-        print(f"[dashboard] {self.node_name}: starting...", flush=True)
+        logger.info(f"{self.node_name}: starting...")
         try:
             self.setup()
             self.state.set_status(self.node_name, "ok")
-            print(f"[dashboard] {self.node_name}: online", flush=True)
+            logger.info(f"{self.node_name}: online")
         except Exception as exc:  # hardware/init failure: report, don't crash
             self.state.set_status(self.node_name, f"missing: {exc}")
-            print(
-                f"[dashboard] {self.node_name}: NOT DETECTED ({exc!r}) -- "
-                "hidden in the UI",
-                flush=True,
+            logger.warning(
+                f"{self.node_name}: NOT DETECTED ({exc!r}) -- hidden in "
+                "the UI"
             )
             return
         try:
             self.loop()
         except Exception as exc:
             self.state.set_status(self.node_name, f"error: {exc}")
-            print(
-                f"[dashboard] {self.node_name}: LOOP FAILED: {exc!r}",
-                flush=True,
-            )
+            logger.error(f"{self.node_name}: LOOP FAILED: {exc!r}")
         finally:
             try:
                 self.teardown()
-            except Exception:
-                pass
+            except Exception as exc:
+                # A failed teardown can leave the hardware live (a spinning
+                # motor, a lit laser); the operator must see it.
+                logger.error(
+                    f"{self.node_name}: teardown failed ({exc!r}) -- the "
+                    "node may not have reached its safe-off state."
+                )
 
     def setup(self) -> None:
         """Acquire hardware. Override in subclasses."""
@@ -212,8 +218,12 @@ class TorqueWorker(Worker):
                 if conn is not None:
                     try:
                         conn.reset_input_buffer()
-                    except Exception:
-                        pass
+                    except Exception as flush_exc:
+                        logger.error(
+                            f"{self.node_name}: failed to flush the serial "
+                            f"input buffer after a read error "
+                            f"({flush_exc!r})."
+                        )
             if value is None:
                 misses += 1
                 if conn is not None and misses >= 50:  # ~1s desync -> realign
@@ -581,8 +591,11 @@ class CameraWorker(Worker):
             try:
                 # Closes the camera and its laser.
                 self._camera.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.error(
+                    f"{self.node_name}: camera close failed ({exc!r}) -- "
+                    "the laser may still be lit."
+                )
 
 
 def _compose_jpeg(image: Any, flow: Any, target_h: int = 360) -> bytes:

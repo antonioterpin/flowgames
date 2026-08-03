@@ -17,7 +17,7 @@ Example usage:
         --store-viz 10 --detect-port
     GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
         uv run --extra dev python -m tests.hw_diagnostics.vision \
-        --flow --save-files --detect-port
+        --flow --detect-port
     GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
         uv run python -m tests.hw_diagnostics.vision --stop \
         --detect-port
@@ -36,17 +36,19 @@ import time
 from pathlib import Path
 from typing import Any
 
-import cv2
 import goggles as gg
 import numpy as np
 
 from flowgames.logging import attach_console
-from flowgames.utils import EPS, figure_to_numpy
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
 )
 from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
+from tests.hw_diagnostics._harness import (
+    default_config_path,
+    save_gray,
+)
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
     import matplotlib
@@ -58,11 +60,11 @@ except ImportError:
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.vision",
-    scope="flowgames.hw_diagnostics.vision",
+    scope="flowgames.hw_diagnostics",
     with_metrics=True,
 )
 
-CONFIG_PATH = "tests/hw_diagnostics/configs/vision.yaml"
+DEFAULT_CONFIG = default_config_path(__file__, "configs", "vision.yaml")
 STORE_DIR = Path("results/viz/hw_vision_flow_debug")
 GRAB_STORE_DIR = "results/viz/debug_vision"
 MAX_RADIUS = 2.5
@@ -89,61 +91,6 @@ def detect_laser_port(config: dict[str, Any]) -> None:
     cam["laser_port"] = ports[0]
     cam["detect_laser_port"] = False  # already resolved
     logger.info(f"Detected laser on port: {ports[0]}")
-
-
-def visualize_flow(
-    flow_field: np.ndarray, step: int = 8, cmap: str = "RdBu"
-) -> Any:
-    """Render a flow field as vorticity + quiver; returns a figure."""
-    plot = _require_matplotlib()
-    u = flow_field[..., 0]
-    v = flow_field[..., 1]
-    height, width = u.shape
-    vorticity = np.gradient(v, axis=1) - np.gradient(u, axis=0)
-    mag = float(np.max(np.abs(vorticity))) + EPS
-    y, x = np.mgrid[0:height, 0:width]
-
-    fig, ax = plot.subplots(figsize=(7, 7))
-    ax.imshow(
-        vorticity,
-        origin="lower",
-        cmap=cmap,
-        vmin=-mag,
-        vmax=mag,
-        interpolation="bilinear",
-    )
-    ax.quiver(
-        x[::step, ::step],
-        y[::step, ::step],
-        u[::step, ::step],
-        v[::step, ::step],
-        pivot="mid",
-        color="black",
-        angles="xy",
-        scale_units="xy",
-        width=0.002,
-    )
-    ax.set_aspect("equal")
-    ax.set_title("Flow field and vorticity")
-    plot.tight_layout()
-    return fig
-
-
-def flow_magnitude_heatmap(
-    flow: np.ndarray, maxrad: float | None = None
-) -> np.ndarray:
-    """Convert flow magnitude to an RGB heatmap (blue low -> red high)."""
-    plot = _require_matplotlib()
-    mag = np.linalg.norm(flow, axis=-1)
-    maxrad = float(np.max(mag) + EPS) if maxrad is None else maxrad
-    norm = np.clip(mag / (maxrad + EPS), 0.0, 1.0)
-    rgb = plot.get_cmap("jet")(norm)[..., :3]
-    return (rgb * 255).astype(np.uint8)
-
-
-def _save_gray(path: str, image: np.ndarray) -> None:
-    """Save a grayscale image as 8-bit PNG (headless, no display)."""
-    cv2.imwrite(path, np.clip(image, 0, 255).astype(np.uint8))
 
 
 def run_stop(config: dict[str, Any]) -> None:
@@ -199,8 +146,8 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
                 frame_count = 0
 
             if n_viz < args.store_viz:
-                _save_gray(f"{GRAB_STORE_DIR}/{n_viz}_1.png", img)
-                _save_gray(f"{GRAB_STORE_DIR}/{n_viz}_2.png", img2)
+                save_gray(f"{GRAB_STORE_DIR}/{n_viz}_1.png", img)
+                save_gray(f"{GRAB_STORE_DIR}/{n_viz}_2.png", img2)
                 n_viz += 1
 
     logger.info("Shutting down PIV system.")
@@ -228,11 +175,11 @@ def _build_publisher_config(config: dict[str, Any]) -> dict[str, Any]:
     config["first_episode_number"] = 0
     config["flow_width"] = 64
     config["flow_height"] = 64
-    config["ff_estimator_config"] = (
-        "tests/hw_diagnostics/configs/flow_estimator.yaml"
+    config["ff_estimator_config"] = default_config_path(
+        __file__, "configs", "flow_estimator.yaml"
     )
-    config["seeding_estimator_config"] = (
-        "tests/hw_diagnostics/configs/seeding_estimator.yaml"
+    config["seeding_estimator_config"] = default_config_path(
+        __file__, "configs", "seeding_estimator.yaml"
     )
     config["seeding_input_width"] = int(camera_cfg["image_width"])
     config["seeding_input_height"] = int(camera_cfg["image_height"])
@@ -250,7 +197,7 @@ def _save_dashboard(
     """Overwrite a labeled composite dashboard for headless/remote viewing."""
     plot = _require_matplotlib()
     os.makedirs(STORE_DIR, exist_ok=True)
-    _save_gray(str(STORE_DIR / "image_latest.png"), image1)
+    save_gray(str(STORE_DIR / "image_latest.png"), image1)
     fig, axes = plot.subplots(1, 3, figsize=(18, 6))
     axes[0].imshow(image1, cmap="gray", vmin=0, vmax=255)
     axes[0].set_title("Image")
@@ -268,11 +215,17 @@ def _save_dashboard(
     plot.close(fig)
 
 
-def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
+def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
-    plot = _require_matplotlib()
+    _require_matplotlib()
     import jax
 
+    # The shipped transforms import matplotlib at module scope; deferring
+    # them keeps the grab/stop modes usable without the dev extra.
+    from flowgames.viewer.transforms import (
+        flow_magnitude_heatmap,
+        visualize_flow,
+    )
     from flowgames.vision.publisher import ImagePublisher
 
     config = _build_publisher_config(config)
@@ -318,9 +271,7 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
                 )
 
                 heatmap = flow_magnitude_heatmap(flow, maxrad=MAX_RADIUS)
-                fig = visualize_flow(flow)
-                viz = figure_to_numpy(fig)
-                plot.close(fig)
+                viz = visualize_flow(flow, vorticity_clip=None)
                 _save_dashboard(
                     image1=img1,
                     flow_heatmap=heatmap,
@@ -340,10 +291,6 @@ def run_flow(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 def main() -> None:
     """Parse arguments and dispatch to the selected camera mode."""
-    # Attached here, not at import: the unit tests import this module for its
-    # plotting helpers and must not spin up the goggles transport.
-    attach_console()
-
     parser = argparse.ArgumentParser(
         description="Camera (Basler) + laser PIV diagnostic."
     )
@@ -362,9 +309,10 @@ def main() -> None:
         help="Grab mode: store this many image pairs to results/.",
     )
     parser.add_argument(
-        "--save-files",
-        action="store_true",
-        help="Flow mode: overwrite the dashboard composite (headless).",
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="Path to the vision config YAML (default: the copy next to "
+        "this script, so any working directory works).",
     )
     parser.add_argument(
         "--detect-port",
@@ -373,14 +321,15 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    config = gg.load_configuration(CONFIG_PATH)
+    attach_console()
+    config = gg.load_configuration(args.config)
     if args.detect_port:
         detect_laser_port(config)
 
     if args.stop:
         run_stop(config)
     elif args.flow:
-        run_flow(config, args)
+        run_flow(config)
     else:
         run_grab(config, args)
 

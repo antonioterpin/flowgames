@@ -1,5 +1,0 @@
-estimator: simple
-estimate_type: density
-config:
-  jit: true
-  threshold: 120
