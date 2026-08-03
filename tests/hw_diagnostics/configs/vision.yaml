@@ -12,21 +12,12 @@ camera_config:
   offset_x: 172
   offset_y: 168
   # Laser configuration
-  laser_port: /dev/ttyUSB3
+  laser_port: null  # machine-local: set in local.yaml (or pass --detect-port)
   laser_name: LDPS_ETH1
   laser_baud_rate: 9600
   laser_freq: 60
   laser_ener_percent: 100
   laser_interf: 2500
-  homography:
-  - - 1.0361021636946817
-    - 0.017423242663027156
-    - -15.663495154061414
-  - - 0.008712782563565141
-    - 1.0639275597064384
-    - -7.578184656398546
-  - - -1.2707175764812339e-05
-    - 5.6532226061059175e-05
-    - 1.0
+  homography: null  # machine-local: set in local.yaml
   pixel_format: Mono8
   triggered_mode: true

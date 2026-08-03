@@ -6,9 +6,10 @@ Direct hardware test for the Maxon EPOS2 cylinder motor control. This tool tests
 
 The Maxon EPOS2 is driven through Maxon's proprietary **EPOS Command Library**, loaded at
 runtime via `ctypes`. It is **not** on PyPI and must be installed on the host — the actuator
-raises `FileNotFoundError` at construction if the shared library is missing. The expected
-path is configured by `epos_library_path` in `tests/hw_diagnostics/configs/maxon.yaml`
-(and `ActuatorConfigMaxon`), defaulting to:
+raises `FileNotFoundError` at construction if the shared library is missing. The library
+path is machine-local: set `maxon.epos_library_path` in the git-ignored
+`tests/hw_diagnostics/configs/local.yaml` (see
+[local configuration](local-config.md)). The installer's target is:
 
 ```
 /opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0

@@ -1,10 +1,11 @@
 """Shared conventions for the diagnostic scripts under ``tests/``.
 
-Every hardware/sim diagnostic repeats the same scaffolding: detect a
-device or die, pace a command loop without busy-spinning, parse per-motor
-CLI specs, summarize a delay series, and attach W&B. This module is the
-single copy of that scaffolding; the scripts import from here instead of
-drifting apart. (Console attachment is not here: that single site is
+Every hardware/sim diagnostic repeats the same scaffolding: load its YAML
+config with the machine-local overlay layered on top, detect a device or
+die, pace a command loop without busy-spinning, parse per-motor CLI specs,
+summarize a delay series, and attach W&B. This module is the single copy of
+that scaffolding; the scripts import from here instead of drifting apart.
+(Console attachment is not here: that single site is
 ``flowgames.logging.attach_console``, shared by the whole repo.)
 
 Importing this module has no side effects (no goggles attach, no W&B run,
@@ -18,6 +19,7 @@ import argparse
 import datetime
 import os
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, median, stdev
@@ -89,6 +91,160 @@ def default_config_path(script_file: str, *parts: str) -> str:
     return os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(script_file)), *parts)
     )
+
+
+class LocalConfigError(RuntimeError):
+    """A machine-local config value is needed but not set on this machine."""
+
+
+# Local overlay: one git-ignored file per install holding the values that
+# identify the tabletop water channel and the machine driving it (device
+# serials, calibration results, vendor install paths). The committed configs
+# carry ``null`` sentinels for these keys.
+_CONFIGS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "configs"
+)
+LOCAL_CONFIG_PATH = os.path.join(_CONFIGS_DIR, "local.yaml")
+
+
+def local_values_error(dotted_keys: Sequence[str]) -> LocalConfigError:
+    """Build the error for machine-local keys not set on this machine.
+
+    Args:
+        dotted_keys: Fully qualified keys, config name first
+            (e.g. ``'vision.camera_config.laser_port'``).
+
+    Returns:
+        The error to raise; its message names every key and points at the
+        overlay example file and the setup walkthrough.
+    """
+    quoted = ", ".join(f"'{key}'" for key in dotted_keys)
+    plural = len(dotted_keys) > 1
+    return LocalConfigError(
+        f"Local value{'s' if plural else ''} {quoted} for this tabletop "
+        f"water channel {'are' if plural else 'is'} not set. Copy "
+        "tests/hw_diagnostics/configs/local.yaml.example to "
+        "tests/hw_diagnostics/configs/local.yaml and fill it in -- see "
+        "docs/hw_diagnostics/local-config.md."
+    )
+
+
+def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Merge ``overlay`` over ``base`` without mutating either.
+
+    Nested dicts merge key by key; any other value -- scalars and lists
+    alike -- is replaced by the overlay's.
+
+    Args:
+        base: Mapping providing the defaults.
+        overlay: Mapping whose values win on conflict.
+
+    Returns:
+        The merged mapping.
+    """
+    merged = dict(base)
+    for key, value in overlay.items():
+        current = merged.get(key)
+        if isinstance(value, dict) and isinstance(current, dict):
+            merged[key] = deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _prune_nulls(value: Any) -> Any:
+    """Drop dict keys whose value is None, recursively (lists included)."""
+    if isinstance(value, dict):
+        return {
+            key: _prune_nulls(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_prune_nulls(item) for item in value]
+    return value
+
+
+def require_local_values(
+    config: dict[str, Any], name: str, keys: Sequence[str]
+) -> None:
+    """Raise unless every dotted key resolves to a value in ``config``.
+
+    Args:
+        config: The layered config to check.
+        name: The config's logical name; prefixes the keys in the error.
+        keys: Dotted key paths relative to the config root, e.g.
+            ``'camera_config.laser_port'``.
+
+    Raises:
+        LocalConfigError: Naming every key that is missing or None.
+    """
+    missing = []
+    for dotted in keys:
+        node: Any = config
+        for part in dotted.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+            if node is None:
+                break
+        if node is None:
+            missing.append(f"{name}.{dotted}")
+    if missing:
+        raise local_values_error(missing)
+
+
+def load_local_config(
+    name: str,
+    *,
+    path: str | None = None,
+    require: Sequence[str] = (),
+) -> gg.PrettyConfig:
+    """Load a diagnostics config with the machine-local overlay on top.
+
+    The values identifying the tabletop water channel and the machine
+    driving it -- device serials, calibration results, vendor install
+    paths -- live in the git-ignored per-install overlay
+    ``tests/hw_diagnostics/configs/local.yaml``. The overlay's top-level
+    ``name`` section is deep-merged over the base file: nested dicts merge
+    key by key, scalars and lists are replaced whole. After the merge, keys
+    whose value is still ``null`` are dropped, so consumers see an unset key
+    as absent (dataclass defaults apply where they exist) rather than as
+    ``None``.
+
+    The overlay applies to every load, including a script's explicit
+    ``--config``: the local values belong to the machine, not to the chosen
+    base config, so a variant config still picks them up and the overlay
+    wins on conflict.
+
+    Args:
+        name: Logical config name -- the overlay section key, and the stem
+            of the default base file ``configs/<name>.yaml``.
+        path: Base YAML path; defaults to the committed
+            ``configs/<name>.yaml`` next to this module.
+        require: Dotted key paths (relative to the config root) that this
+            caller needs, e.g. ``'camera_config.laser_port'``.
+
+    Returns:
+        The layered configuration.
+
+    Raises:
+        LocalConfigError: If a required key is missing or unset, or if the
+            overlay's ``name`` section is not a mapping.
+    """
+    base_path = path or os.path.join(_CONFIGS_DIR, f"{name}.yaml")
+    config = dict(gg.load_configuration(base_path))
+    if os.path.exists(LOCAL_CONFIG_PATH):
+        overlay = dict(gg.load_configuration(LOCAL_CONFIG_PATH)).get(name)
+        if overlay is not None:
+            if not isinstance(overlay, dict):
+                raise LocalConfigError(
+                    f"Section '{name}' in {LOCAL_CONFIG_PATH} must be a "
+                    "mapping mirroring the base config, got "
+                    f"{type(overlay).__name__}."
+                )
+            config = deep_merge(config, overlay)
+    config = _prune_nulls(config)
+    require_local_values(config, name, require)
+    return gg.PrettyConfig(config)
 
 
 def resolve_device_or_exit(cls: type, kind: str) -> str:

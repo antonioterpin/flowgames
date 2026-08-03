@@ -5,6 +5,9 @@ End-to-end smoke checklist for verifying that the full FlowGames software stack 
 > [!NOTE]
 > For **manual testing of individual components** (actuators, sensors, cameras, etc.), see [Hardware Diagnostics](../hw_diagnostics/index.md). Those scripts let you test each subsystem in isolation without running a full experiment. There are also integrated demos available and remote streaming features.
 
+> [!NOTE]
+> **Fresh install**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `tests/hw_diagnostics/configs/local.yaml`. Set it up once before the first hardware run -- see [local configuration](../hw_diagnostics/local-config.md).
+
 ```{toctree}
 :maxdepth: 2
 :hidden:
@@ -461,7 +464,10 @@ uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
   logs `seeding_density` and `max_flow`.
 - (d) detects exactly 4 tags (all fully in frame, borders included) and writes
   `offset_x/y`, `image_width/height`, `homography` into the calibration
-  `vision.yaml` plus a 5-panel image in `results/calibration/`.
+  `vision.yaml` plus a 5-panel image in `results/calibration/`. Copy the
+  `homography` (and the crop, if it changed) into your machine's `local.yaml`
+  ([local configuration](../hw_diagnostics/local-config.md)) so the
+  vision diagnostics and the dashboard use it.
 
 > [!WARNING]
 > **Laser safety requirement**: Always re-run (c) (or let the script exit cleanly) before walking away. Laser must not remain armed when nobody is watching.

@@ -47,6 +47,7 @@ from flowgames.vision.camera import (
 from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
 from tests.hw_diagnostics._harness import (
     default_config_path,
+    load_local_config,
     save_gray,
 )
 
@@ -322,7 +323,15 @@ def main() -> None:
     args = parser.parse_args()
 
     attach_console()
-    config = gg.load_configuration(args.config)
+    # Each mode only needs the local keys it actually consumes: the laser port
+    # is resolvable at runtime with --detect-port, and only --flow (a PIV
+    # measurement) depends on the calibration homography.
+    require = []
+    if not args.detect_port:
+        require.append("camera_config.laser_port")
+    if args.flow:
+        require.append("camera_config.homography")
+    config = load_local_config("vision", path=args.config, require=require)
     if args.detect_port:
         detect_laser_port(config)
 

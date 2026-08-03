@@ -25,9 +25,10 @@ from tinyros import TinyNetworkConfig, TinyNode
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd, FlowGamesInfo
 from flowgames.logging import attach_console
+from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.utils import POLLING_TIME_S
 from flowgames.vision.camera_launcher import launch_camera
-from tests.hw_diagnostics._harness import attach_wandb
+from tests.hw_diagnostics._harness import attach_wandb, load_local_config
 from tests.node_validation.vision_launcher.configs.network import (
     NETWORK_CONFIG,
     Nodes,
@@ -109,7 +110,16 @@ class CommandNode(TinyNode):
 
 def worker_camera() -> None:
     """Worker process that runs the camera launcher."""
-    vision_config = gg.load_configuration(str(CONFIG_DIR / "vision.yaml"))
+    # The hardware camera drives the laser and rectifies with the
+    # calibration homography; the sim backend needs neither.
+    require = (
+        ("camera_config.laser_port", "camera_config.homography")
+        if RUN_ON_HARDWARE
+        else ()
+    )
+    vision_config = load_local_config(
+        "vision", path=str(CONFIG_DIR / "vision.yaml"), require=require
+    )
     vision_config["name"] = Nodes.VISION
     vision_config["run_start_time"] = time.perf_counter()
     vision_config["info_topic"] = Topics.INFO
