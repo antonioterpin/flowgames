@@ -492,7 +492,7 @@ class CameraWorker(Worker):
             get_camera_config_from_dict,
         )
         from tests.hw_diagnostics._harness import local_values_error
-        from tests.sim_diagnostics.vision_flow import (
+        from tests.support.flow_estimator import (
             build_flow_estimator,
             flow_shape_from_config,
         )

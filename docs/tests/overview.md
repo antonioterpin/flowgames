@@ -33,6 +33,7 @@ tests/
     viewer/                 Viewer numeric-series stream helpers
     sim_water_channel/      Channel laws, RPC coupling, multi-process pipeline
   repo/                     Repository-hygiene guards (mirror no package)
+  benchmarks/               Timing budgets (benchmark marker)
   node_validation/          Node-level validation scripts (manual)
   sim_diagnostics/          Simulation diagnostics (manual, headless)
   hw_diagnostics/           Manual hardware diagnostic scripts
@@ -42,8 +43,10 @@ tests/
 
 Under `units/`, a test's folder is the source package it covers, so
 `src/flowgames/aux_nodes/filter_bank/` is tested by
-`tests/units/aux_nodes/filter_bank/` and nowhere else. `repo/` is the
-deliberate exception: it checks the repository, not a package.
+`tests/units/aux_nodes/filter_bank/` and nowhere else. `repo/` and
+`benchmarks/` are the deliberate exceptions: one checks the repository
+rather than a package, the other asserts a timing budget rather than a
+behavior.
 
 The diagnostics folders (`hw_diagnostics/`, `sim_diagnostics/`,
 `node_validation/`) sit inside pytest's `testpaths` but are never
@@ -74,5 +77,7 @@ uv run pytest
 **Unit tests** (`tests/units/`) are fast, isolated, and test single elements (no network, no multi-processes).
 
 **Multi-process tests** (e.g. `tests/units/sim_water_channel/`, `tests/units/environment/`) test realistic interactions between multiple processes.
+
+**Benchmarks** (`tests/benchmarks/`) assert a timing budget and are skipped unless selected with `-m benchmark` — see [benchmarks.md](benchmarks.md).
 
 **Diagnostics and manual tests** (`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, `tests/node_validation/`, `tests/soak/`) are run explicitly — see [diagnostics.md](diagnostics.md).

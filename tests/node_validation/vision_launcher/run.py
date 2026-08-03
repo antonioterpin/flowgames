@@ -1,9 +1,14 @@
 """Vision Launcher Analysis - Validate camera node outputs and lifecycle.
 
-This script demonstrates a two-node setup:
+This script drives a two-node setup:
   1. CommandNode: Monitors vision outputs and sends commands to camera node.
   2. VisionNode: Created by launch_camera, publishes images/flow/seeding
      density.
+
+It exits non-zero when the camera node never reports ready, when any
+monitored stream delivers fewer than ``--min-messages`` messages, or when
+the worker process outlives its join timeout, so a run can gate a
+release instead of only printing counts.
 
 Example usage:
     >>> GOGGLES_SOCKET=/run/user/$UID/gg-7774.sock \
@@ -134,10 +139,31 @@ def worker_camera() -> None:
     launch_camera(vision_config, agents_config, NETWORK_CONFIG)
 
 
+def _silent_streams(commander: CommandNode, minimum: int) -> list[str]:
+    """Name the monitored streams that stayed below ``minimum`` messages."""
+    counts = {
+        "images": commander.image_count,
+        "flow": commander.flow_count,
+        "seeding_density": commander.seeding_density_count,
+    }
+    return [name for name, count in counts.items() if count < minimum]
+
+
 def main(
-    duration: float = 30.0, verbose: bool = False, no_wandb: bool = False
-) -> None:
-    """Start worker process, monitor outputs, and stop camera node."""
+    duration: float = 30.0,
+    verbose: bool = False,
+    no_wandb: bool = False,
+    min_messages: int = 1,
+) -> int:
+    """Start worker process, monitor outputs, and stop camera node.
+
+    Returns:
+        ``0`` when the camera node came up, every monitored stream
+        delivered at least ``min_messages`` messages, and the worker
+        terminated within its join timeout; ``1`` otherwise. The exit
+        code is what makes this script usable as a gate -- a run that
+        receives no images must fail, not report success.
+    """
     # Attached here rather than at import time so importing this module
     # (e.g. for --help) never starts a goggles host or a W&B run.
     attach_console()
@@ -155,48 +181,65 @@ def main(
     )
     logger.info(f"Camera worker started pid={worker.pid}")
 
+    failures: list[str] = []
     try:
         commander = CommandNode(network_config=NETWORK_CONFIG, verbose=verbose)
         logger.info("Commander node initialized")
 
         if not commander.wait_for_ready(timeout=15.0):
             logger.error("Camera node failed to reach ready state")
-            return
+            failures.append("camera node never reported ready")
+        else:
+            start_episode_cmd = FlowGamesCmd(
+                command="start_episode",
+                data={"episode_start_time": time.perf_counter()},
+            )
+            commander.send_command(command_data=start_episode_cmd.to_dict())
+            logger.info("Sent start_episode command to camera node")
 
-        start_episode_cmd = FlowGamesCmd(
-            command="start_episode",
-            data={"episode_start_time": time.perf_counter()},
-        )
-        commander.send_command(command_data=start_episode_cmd.to_dict())
-        logger.info("Sent start_episode command to camera node")
+            start_time = time.perf_counter()
+            while time.perf_counter() - start_time < duration:
+                logger.info(
+                    "Validation running... "
+                    f"images={commander.image_count}, "
+                    f"flow={commander.flow_count}, "
+                    f"seeding_density={commander.seeding_density_count}"
+                )
+                time.sleep(5)
 
-        start_time = time.perf_counter()
-        while time.perf_counter() - start_time < duration:
             logger.info(
-                "Validation running... "
-                f"images={commander.image_count}, "
+                "Validation complete. "
+                f"received images={commander.image_count}, "
                 f"flow={commander.flow_count}, "
                 f"seeding_density={commander.seeding_density_count}"
             )
-            time.sleep(5)
 
-        logger.info(
-            "Validation complete. "
-            f"received images={commander.image_count}, "
-            f"flow={commander.flow_count}, "
-            f"seeding_density={commander.seeding_density_count}"
-        )
+            silent = _silent_streams(commander, min_messages)
+            if silent:
+                logger.error(
+                    f"Streams below {min_messages} message(s): "
+                    f"{', '.join(silent)}"
+                )
+                failures.append(f"silent streams: {', '.join(silent)}")
 
-        stop_cmd = FlowGamesCmd.from_dict({"command": "stop"})
-        commander.send_command(command_data=stop_cmd.to_dict())
+            stop_cmd = FlowGamesCmd.from_dict({"command": "stop"})
+            commander.send_command(command_data=stop_cmd.to_dict())
 
     except KeyboardInterrupt:
         logger.info("Interrupted by user")
+        failures.append("interrupted by user")
     finally:
         worker.join(timeout=30)
         if worker.running:
             logger.warning("Worker process did not terminate gracefully.")
+            failures.append("worker did not terminate within 30s")
         logger.info("Worker process terminated")
+
+    if failures:
+        logger.error(f"Validation FAILED: {'; '.join(failures)}")
+        return 1
+    logger.info("Validation PASSED")
+    return 0
 
 
 if __name__ == "__main__":
@@ -221,11 +264,19 @@ if __name__ == "__main__":
         action="store_true",
         help="Do not attach the W&B handler (console output only).",
     )
+    parser.add_argument(
+        "--min-messages",
+        type=int,
+        default=1,
+        help="Messages each monitored stream must deliver to pass.",
+    )
     args = parser.parse_args()
 
-    main(
+    exit_code = main(
         duration=args.duration,
         verbose=args.verbose,
         no_wandb=args.no_wandb,
+        min_messages=args.min_messages,
     )
     gg.finish()
+    raise SystemExit(exit_code)

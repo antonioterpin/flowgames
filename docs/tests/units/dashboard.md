@@ -7,4 +7,8 @@
 | File | What it tests |
 |---|---|
 | `test_dashboard_autodetect.py` | Startup CAN motor auto-detection: a bus scan decides the myactuator motor set (label responders, add unlisted ones, hide silent ones); empty/failed scans hide the actuator without taking the web server down |
-| `test_dashboard_dynamic.py` | Dashboard lifecycle and hide-what-is-not-detected behavior: `_build_layout` drops empty actuators, `_start_workers` reports `missing`, and `Worker.run` classifies setup failures as `missing` but post-setup failures as `error` |
+| `test_dashboard_layout.py` | What renders: `_build_layout` drops actuators with no motors, buckets the rest into the configured id-range groups (leftovers land in "other", empty groups are dropped), and passes the scan's hidden ids through for the panel note |
+| `test_dashboard_workers.py` | What runs and what it reports: `_start_workers` spawns nothing for a motorless actuator and reports `missing` with the reason, `Worker.run` classifies setup failures as `missing` (frontend hides them) but post-setup failures as `error` (hardware that broke stays visible), and every worker loop refuses to run before setup |
+
+Together these are the three layers that keep absent hardware from ever
+showing up as a dead panel.
