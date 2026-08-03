@@ -7,24 +7,35 @@ Test structure mirrors `src/flowgames/` so you can find tests by module path.
 ```
 tests/
   units/                    Pure unit tests (no network, no processes)
-    actuation/
-      hw/                   Hardware actuator drivers (MyActuator, Maxon, Apisqueen)
+    test_*.py               Core library modules (utils, settings, logging,
+                            USB, Component base, replay, docs-extras guard)
+    actuation/              Cross-backend actuator contracts and config validation
+      hw/                   MyActuator CAN driver (protocol, config, mocked bus)
       sim/                  Simulated actuator commands and controller logic
-    environment/
+    environment/            Env config validation, state/types, autowiring
       fsm/                  Finite state machine transitions and thread safety
-      wrappers/             Gym/Gymnasium wrapper API contracts
+      wrappers/             Gym wrapper API contract
+    experiments/            Experiment orchestration (solvers, rewards, presets)
     filter_bank/            Filter bank launcher and publisher behavior
+    hw_diagnostics/         Unit tests for the diagnostics dashboard tooling
     torque/
       hw/                   Hardware torque sensor (GSV3)
       sim/                  Simulated torque sensor and publisher
     vision/                 Camera factory, config, and image publisher pipeline
-    sim_water_channel/      Full multi-process pipeline (actuators -> channel -> sensors)
-  node_validation/          Node-level validation tests
-  sim_diagnostics/          Simulation diagnostics
+    viewer/                 Viewer numeric-series stream helpers
+    sim_water_channel/      Channel laws, RPC coupling, multi-process pipeline
+  node_validation/          Node-level validation scripts (manual)
+  sim_diagnostics/          Simulation diagnostics (manual, headless)
   hw_diagnostics/           Manual hardware diagnostic scripts
-  soak/                     Long-running soak / stability tests
+  soak/                     Long-running soak / stability tests (run_explicitly)
   support/                  Shared test helpers and fixtures
 ```
+
+The diagnostics folders (`hw_diagnostics/`, `sim_diagnostics/`,
+`node_validation/`) sit inside pytest's `testpaths` but are never
+collected because their files do not match `test_*.py` — see
+[diagnostics and manual tests](diagnostics.md) for that naming contract
+and each script's entry point.
 
 ## Running tests
 
@@ -49,3 +60,5 @@ uv run pytest
 **Unit tests** (`tests/units/`) are fast, isolated, and test single elements (no network, no multi-processes).
 
 **Multi-process tests** (e.g. `tests/units/sim_water_channel/`, `tests/units/environment/`) test realistic interactions between multiple processes.
+
+**Diagnostics and manual tests** (`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, `tests/node_validation/`, `tests/soak/`) are run explicitly — see [diagnostics.md](diagnostics.md).

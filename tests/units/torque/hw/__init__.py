@@ -1,4 +1,5 @@
-"""Tests for hardware torque sensors.
+"""Tests for the hardware torque sensor (GSV3).
 
-Requires physical GSV3 sensor; auto-skipped when not detected.
+Config validation tests run without hardware; only the live-device
+tests require a GSV3 sensor and are auto-skipped when none is detected.
 """

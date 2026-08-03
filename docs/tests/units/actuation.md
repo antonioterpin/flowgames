@@ -1,6 +1,17 @@
-# Actuation Tests
+# Actuation tests
 
-## Hardware Actuation Tests
+## Cross-backend tests
+
+Files at `tests/units/actuation/` cover contracts shared by every
+actuator backend.
+
+| File | What it tests |
+|---|---|
+| `test_actuator_contract.py` | Actuator API contract across backends: normalized-range guard (NaN/inf), empty-dict contract, `ActuatorSim` key-aligned feedback, unknown-config-key warning, public re-exports |
+| `test_actuator_launcher.py` | Actuator-launcher configuration contracts |
+| `test_config_validation.py` | Every concrete config chains the base `ActuatorConfig` validation (subclass `__post_init__` used to silently bypass it); Maxon config rejects values that previously only blew up on the bench |
+
+## Hardware actuation tests
 
 | File | What it tests |
 |---|---|
@@ -11,7 +22,7 @@
 
 **Note:** `test_myactuator_hardware.py` requires Kvaser CAN interface and MyActuator device. Skipped automatically when unavailable.
 
-## Simulation Tests
+## Simulation tests
 
 | File | What it tests |
 |---|---|

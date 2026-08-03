@@ -1,0 +1,8 @@
+# Filter bank tests
+
+`tests/units/filter_bank/` covers the FlowGames filter-bank aux node.
+
+| File | What it tests |
+|---|---|
+| `test_filter_bank_launcher.py` | Launcher configuration contracts: invalid `sampling_hz` rejection, periodic vs event mode selection, no spinning on past `run_start_time` in event mode, publish/log gating |
+| `test_filter_bank_publisher.py` | Publisher behavior: event-mode publishing (including `None` outputs), episode start bootstrapping, stop-episode not resetting stateful filters, filter-reset commands recreating filters |
