@@ -47,8 +47,12 @@ def test_gsv_sensor_invalid_port() -> None:
 
 
 @pytest.fixture(scope="session")
-def gsv_sensor() -> Generator[TorqueSensorGSV, Any, Any]:
-    """Provides a TorqueSensorGSV instance if a sensor is detected."""
+def gsv_sensor_connection() -> Generator[TorqueSensorGSV, Any, Any]:
+    """Provides a TorqueSensorGSV connection if a sensor is detected.
+
+    Session-scoped: opening the serial connection is expensive, so it is
+    shared. Per-test lifecycle (start/stop) is handled by ``gsv_sensor``.
+    """
     ports = TorqueSensorGSV.detect_port()
     if not ports:
         pytest.skip("No GSV3 sensor detected.")
@@ -61,6 +65,21 @@ def gsv_sensor() -> Generator[TorqueSensorGSV, Any, Any]:
         yield sensor
     finally:
         sensor.stop()
+
+
+@pytest.fixture
+def gsv_sensor(
+    gsv_sensor_connection: TorqueSensorGSV,
+) -> Generator[TorqueSensorGSV, Any, Any]:
+    """Hands the shared sensor to each test in a known (stopped) state.
+
+    Stopping before and after every test removes the dependence on
+    collection order: a test that starts the sensor (or fails mid-way)
+    cannot change the precondition of the next one.
+    """
+    gsv_sensor_connection.stop()
+    yield gsv_sensor_connection
+    gsv_sensor_connection.stop()
 
 
 def test_sensor_start(gsv_sensor: TorqueSensorGSV) -> None:

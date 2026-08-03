@@ -21,15 +21,19 @@ import flowgames.logging as L
 
 @pytest.fixture(autouse=True)
 def _isolate_logging_state() -> Any:
-    """Reset the module-global loggers / state between tests."""
+    """Reset the module-global loggers / state around each test.
+
+    A fresh ``LoggingState()`` is installed both before (so no state left
+    over by other test modules leaks in) and after (so nothing this module
+    mutates leaks out), covering every field with its dataclass default.
+    """
+    L.summary_logger = None
+    L.episodic_logger = None
+    L.logging_state = L.LoggingState()
     yield
     L.summary_logger = None
     L.episodic_logger = None
-    L.logging_state.episodic_enabled = False
-    L.logging_state.episode_start_time = None
-    L.logging_state.summary_start_time = None
-    L.logging_state.summary_step = 0
-    L.logging_state.episodic_step = 0
+    L.logging_state = L.LoggingState()
 
 
 def _spy_get_logger(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:

@@ -13,6 +13,7 @@ import math
 import queue
 import struct
 import time
+from collections.abc import Callable, Generator
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -221,64 +222,77 @@ def _wait_feedback(actuator: Any, index: int, timeout: float = 2.0) -> float:
     raise AssertionError(f"feedback[{index}] still NaN after {timeout}s")
 
 
-def _new(patched_canlib: FakeCanlib, **cfg_kw: Any) -> Any:
+@pytest.fixture
+def make_actuator(
+    patched_canlib: FakeCanlib,
+) -> Generator[Callable[..., Any], None, None]:
+    """Factory building actuators on the fake bus, closed in teardown.
+
+    Depending on ``patched_canlib`` guarantees construction hits the fake
+    channel, and every actuator built through the factory is closed even
+    when the test body fails, so no RX thread outlives its test.
+    """
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
-    return ActuatorMyActuator(_make_config(**cfg_kw))
+    created: list[Any] = []
+
+    def _make(**cfg_kw: Any) -> Any:
+        act = ActuatorMyActuator(_make_config(**cfg_kw))
+        created.append(act)
+        return act
+
+    yield _make
+    for act in created:
+        act.close()
 
 
 # --------------------------------------------------------------------- #
 # Construction & command routing
 # --------------------------------------------------------------------- #
 def test_actuator_opens_can_channel_on_init(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Construction opens the CAN channel and goes bus-on."""
-    act = _new(patched_canlib)
+    make_actuator()
     assert fake_ch.bus_on is True
-    act.close()
 
 
 def test_actuator_sends_one_frame_per_motor(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """A command addressing two motors transmits one frame each."""
-    act = _new(patched_canlib, motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2))
     act.apply({1: 0.5, 2: -0.3})
     assert len(fake_ch.writes) == 2
-    act.close()
 
 
 def test_actuator_subset_command_leaves_others_untouched(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Addressing a subset emits frames only for the keyed motors."""
-    act = _new(patched_canlib, motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2))
     act.apply({1: 0.5})
     assert len(fake_ch.writes) == 1
-    act.close()
 
 
 def test_actuator_unconfigured_ids_produce_no_frames(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Motor IDs not in motor_ids are ignored, not sent."""
-    act = _new(patched_canlib, motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2))
     act.apply({99: 0.5})
     assert len(fake_ch.writes) == 0
-    act.close()
 
 
 def test_actuator_rejects_command_outside_normalised_range(
-    patched_canlib: FakeCanlib,
+    make_actuator: Callable[..., Any],
 ) -> None:
     """Commands outside [-1, 1] are rejected before reaching hardware."""
-    act = _new(patched_canlib)
+    act = make_actuator()
     with pytest.raises(ValueError):
         act.apply({1: 1.5})
     with pytest.raises(ValueError):
         act.apply({1: -1.1})
-    act.close()
 
 
 @pytest.mark.parametrize(
@@ -292,21 +306,20 @@ def test_actuator_rejects_command_outside_normalised_range(
     ],
 )
 def test_actuator_positional_remap(
-    patched_canlib: FakeCanlib,
+    make_actuator: Callable[..., Any],
     fake_ch: FakeChannel,
     motor_ids: tuple[int, ...],
     command: dict[int, float],
     expected_frames: int,
 ) -> None:
     """Positional keys remap to CAN IDs; motor-ID keys pass through."""
-    act = _new(patched_canlib, motor_ids=motor_ids)
+    act = make_actuator(motor_ids=motor_ids)
     act.apply(command)
     assert len(fake_ch.writes) == expected_frames
-    act.close()
 
 
 def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Pin the documented (ambiguous) remap rule.
 
@@ -315,25 +328,22 @@ def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
     1 (which would be motor 2). This asserts the fixed, documented
     behaviour so a future change to the heuristic is caught.
     """
-    act = _new(patched_canlib, motor_ids=(1, 2, 30))
+    act = make_actuator(motor_ids=(1, 2, 30))
     act.apply({1: 1.0})
     assert len(fake_ch.writes) == 1
     # tx_id(1) == 0x141; motor 2 (positional) would be 0x142.
     assert fake_ch.writes[0].id == 0x141
-    act.close()
 
 
 def test_actuator_per_motor_scaling_exact_payload(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Each motor scales by its own max RPM; assert exact wire bytes.
 
     {1: 1.0, 2: 1.0} with max (100, 200) RPM must encode 600 and 1200
     deg/s -- verified at the byte level, not just by frame count.
     """
-    act = _new(
-        patched_canlib, motor_ids=(1, 2), max_actuation_speed=(100.0, 200.0)
-    )
+    act = make_actuator(motor_ids=(1, 2), max_actuation_speed=(100.0, 200.0))
     act.apply({1: 1.0, 2: 1.0})
     assert len(fake_ch.writes) == 2
     by_id = {f.id: bytes(f.data) for f in fake_ch.writes}
@@ -345,51 +355,47 @@ def test_actuator_per_motor_scaling_exact_payload(
     assert by_id[tx_id(2)] == bytes(
         MyActuatorSpeedCommand(motor_id=2, speed_dps=200.0 * 6.0).to_bytes()
     )
-    act.close()
 
 
 # --------------------------------------------------------------------- #
 # Feedback (background RX thread)
 # --------------------------------------------------------------------- #
 def test_feedback_is_nan_before_first_reply(
-    patched_canlib: FakeCanlib,
+    make_actuator: Callable[..., Any],
 ) -> None:
     """A motor that has never replied reports NaN, not a fake 0.0.
 
     0.0 is indistinguishable from "stopped"; NaN tells the controller
     the motor has not been heard from.
     """
-    act = _new(patched_canlib, motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2))
     fb = act.get_feedback()
     assert fb.shape == (2,)
     assert np.all(np.isnan(fb))
-    act.close()
 
 
 def test_feedback_reported_in_rpm_via_rx_thread(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """The RX thread decodes a reply; speed is converted deg/s -> RPM."""
-    act = _new(patched_canlib, motor_ids=(1,))
+    act = make_actuator(motor_ids=(1,))
     _feed(fake_ch, motor_id=1, speed_dps=90)
     assert _wait_feedback(act, 0) == pytest.approx(90 / 6.0)
-    act.close()
 
 
 def test_feedback_goes_stale_to_nan(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Feedback older than feedback_stale_after_s becomes NaN again.
 
     After motors stop replying (cable yanked / bus-off) the actuator
     must not keep reporting the last good value forever.
     """
-    act = _new(patched_canlib, motor_ids=(1,), feedback_stale_after_s=0.05)
+    act = make_actuator(motor_ids=(1,), feedback_stale_after_s=0.05)
     _feed(fake_ch, motor_id=1, speed_dps=60)
     assert _wait_feedback(act, 0) == pytest.approx(10.0)
     time.sleep(0.12)  # exceed the staleness window with no new replies
     assert math.isnan(act.get_feedback()[0])
-    act.close()
 
 
 @pytest.mark.parametrize(
@@ -404,21 +410,20 @@ def test_feedback_goes_stale_to_nan(
     ],
 )
 def test_malformed_frames_are_ignored(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel, frame: FakeFrame
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel, frame: FakeFrame
 ) -> None:
     """Malformed frames never corrupt feedback; the motor stays NaN.
 
     Covers dlc!=8, wrong command byte, short payload, and foreign ID.
     """
-    act = _new(patched_canlib, motor_ids=(1,))
+    act = make_actuator(motor_ids=(1,))
     fake_ch.push(frame)
     time.sleep(0.05)
     assert math.isnan(act.get_feedback()[0])
-    act.close()
 
 
 def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """A non-CanNoMsg read error is not mistaken for a timeout/frame.
 
@@ -426,23 +431,22 @@ def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
     subsequent valid reply is still decoded -- it does not busy-loop or
     die, and the error is not treated as feedback.
     """
-    act = _new(patched_canlib, motor_ids=(1,))
+    act = make_actuator(motor_ids=(1,))
     fake_ch.raise_once(RuntimeError("canERR_HARDWARE"))
     time.sleep(0.08)
     assert math.isnan(act.get_feedback()[0])  # error != feedback
     _feed(fake_ch, motor_id=1, speed_dps=120)
     assert _wait_feedback(act, 0) == pytest.approx(20.0)  # loop survived
-    act.close()
 
 
 # --------------------------------------------------------------------- #
 # wait=True
 # --------------------------------------------------------------------- #
 def test_wait_true_returns_when_feedback_reaches_setpoint(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """apply(wait=True) blocks until measured speed ~ setpoint."""
-    act = _new(patched_canlib, motor_ids=(1,), max_actuation_speed=60.0)
+    act = make_actuator(motor_ids=(1,), max_actuation_speed=60.0)
 
     # Setpoint 0.5 -> 30 RPM -> 180 deg/s; pre-load a matching reply so
     # the RX thread reports it as soon as wait starts polling.
@@ -451,32 +455,30 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     t0 = time.perf_counter()
     act.apply({1: 0.5}, wait=True)
     assert time.perf_counter() - t0 < 1.5
-    act.close()
 
 
 def test_wait_true_times_out_without_raising(
-    patched_canlib: FakeCanlib,
+    make_actuator: Callable[..., Any],
 ) -> None:
     """A motor that never reports does not wedge the loop forever.
 
     wait=True is bounded by wait_timeout_s and logs instead of raising.
     """
-    act = _new(patched_canlib, motor_ids=(1,), wait_timeout_s=0.1)
+    act = make_actuator(motor_ids=(1,), wait_timeout_s=0.1)
     t0 = time.perf_counter()
     act.apply({1: 0.5}, wait=True)  # no replies fed -> stays NaN
     elapsed = time.perf_counter() - t0
     assert 0.1 <= elapsed < 1.0
-    act.close()
 
 
 # --------------------------------------------------------------------- #
 # Lifecycle
 # --------------------------------------------------------------------- #
 def test_close_stops_rx_thread_and_releases_channel(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """close() joins the RX thread and busOff+close the channel."""
-    act = _new(patched_canlib, motor_ids=(1,))
+    act = make_actuator(motor_ids=(1,))
     rx_thread = act._rx_thread
     act.close()
     assert not rx_thread.is_alive()
@@ -485,10 +487,10 @@ def test_close_stops_rx_thread_and_releases_channel(
 
 
 def test_close_is_idempotent(
-    patched_canlib: FakeCanlib, fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
     """Calling close() twice does not double-close the channel."""
-    act = _new(patched_canlib, motor_ids=(1,))
+    act = make_actuator(motor_ids=(1,))
     act.close()
     after_first = fake_ch.close_calls
     act.close()
