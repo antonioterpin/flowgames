@@ -133,14 +133,47 @@ def monkeypatched_env(
 
 
 def test_env_initialization(monkeypatched_env: FlowGamesGymEnv) -> None:
-    """Environment initializes and exposes a valid action space."""
+    """A discrete action description maps to the documented quantized space.
+
+    The ``propeller_speeds`` description (``n_actions=2``, ``size=3``) must
+    yield a ``MultiDiscrete`` space with ``2 * n_actions + 1`` choices per
+    component, and the encoder must map index vectors onto the uniform
+    quantization grid over [-1, 1] under the action's topic key.
+    """
     assert isinstance(
         monkeypatched_env.action_space, gym.spaces.Dict
     ), "Action space should be a gym.spaces.Dict"
-    sample = monkeypatched_env.action_space.sample()
-    assert monkeypatched_env.action_space.contains(
-        sample
-    ), "Sampled action should be valid"
+
+    # Pinned to the action_descriptions fixture: n_actions=2, size=3.
+    n_actions = 2
+    size = 3
+    n_choices = 2 * n_actions + 1
+    space = monkeypatched_env.action_space["propeller_speeds"]
+    assert isinstance(space, gym.spaces.MultiDiscrete), (
+        "A 'discrete' action description must map to a MultiDiscrete "
+        f"space, got {type(space).__name__}"
+    )
+    assert space.nvec.tolist() == [n_choices] * size, (
+        f"Each of the {size} components must offer 2 * n_actions + 1 = "
+        f"{n_choices} quantized choices, got nvec={space.nvec.tolist()}"
+    )
+
+    # The encoder maps indices [0, 1, n_choices - 1] onto the uniform grid
+    # linspace(-1, 1, n_choices) = [-1, -0.5, 0, 0.5, 1] under the topic key.
+    encoder = monkeypatched_env._action_encoders["propeller_speeds"]
+    encoded = encoder(np.array([0, 1, n_choices - 1], dtype=np.int64))
+    assert set(encoded) == {"propeller_speeds"}, (
+        "The discrete encoder must emit values under the action's topic "
+        f"key, got keys {sorted(encoded)}"
+    )
+    np.testing.assert_allclose(
+        np.asarray(encoded["propeller_speeds"], dtype=np.float32),
+        np.array([-1.0, -0.5, 1.0], dtype=np.float32),
+        err_msg=(
+            "Discrete indices must map to the uniform quantization grid "
+            "linspace(-1, 1, 2 * n_actions + 1)"
+        ),
+    )
 
 
 def test_reset_returns_valid_observation(

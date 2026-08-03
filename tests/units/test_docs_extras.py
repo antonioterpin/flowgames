@@ -13,7 +13,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
 import tomllib
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -62,5 +61,9 @@ def test_doc_extra_references_are_defined() -> None:
 
 def test_some_extra_reference_exists() -> None:
     """Sanity check: the scan actually finds ``--extra`` usage in the docs."""
-    if not _extra_references():
-        pytest.skip("No --extra usage documented; nothing to guard.")
+    assert _extra_references(), (
+        "No --extra references found in docs/ or README.md. Either _EXTRA_RE "
+        "or the doc scan broke (which would make "
+        "test_doc_extra_references_are_defined pass vacuously), or the docs "
+        "genuinely dropped all '--extra' snippets -- update this guard if so."
+    )

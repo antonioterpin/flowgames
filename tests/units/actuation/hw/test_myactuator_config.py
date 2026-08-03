@@ -85,22 +85,34 @@ def test_config_rejects_non_positive_wait_timeout(value: float) -> None:
 
 @pytest.mark.parametrize("channel", [-1, -100])
 def test_config_rejects_negative_channel(channel: int) -> None:
-    """A negative CAN channel index is meaningless and is caught early."""
-    with pytest.raises(ValueError):
+    """A negative CAN channel index is meaningless and is caught early.
+
+    All other kwargs (including the required ``motor_ids``) are valid so
+    the channel rule is the only one that can fire, regardless of the
+    validation order in ``__post_init__``.
+    """
+    with pytest.raises(ValueError, match="channel must be a non-negative"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             channel=channel,
         )
 
 
 @pytest.mark.parametrize("bitrate", ["invalid", "2M", "0", ""])
 def test_config_rejects_unknown_bitrate(bitrate: str) -> None:
-    """An unrecognised bitrate string cannot be mapped to a Kvaser constant."""
-    with pytest.raises(ValueError):
+    """An unrecognised bitrate string cannot be mapped to a Kvaser constant.
+
+    All other kwargs (including the required ``motor_ids``) are valid so
+    the bitrate rule is the only one that can fire, regardless of the
+    validation order in ``__post_init__``.
+    """
+    with pytest.raises(ValueError, match="Unsupported bitrate"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             bitrate=bitrate,  # type: ignore[arg-type]
         )
 
@@ -140,11 +152,20 @@ def test_config_rejects_non_positive_max_speed(speed: float) -> None:
 
 @pytest.mark.parametrize("mode", ["current", "position"])
 def test_config_rejects_unsupported_actuation_mode(mode: str) -> None:
-    """MyActuator L-series only supports closed-loop speed control over CAN."""
-    with pytest.raises(ValueError):
+    """MyActuator L-series only supports closed-loop speed control over CAN.
+
+    All other kwargs (including the required ``motor_ids``) are valid so
+    the actuation-mode rule is the only one that can fire, regardless of
+    the validation order in ``__post_init__``. The matched message is the
+    MyActuator-specific one (the base config accepts these modes).
+    """
+    with pytest.raises(
+        ValueError, match="MyActuator only supports 'speed' mode"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             # intentional: passes bad mode to assert it is rejected
             actuation_mode=mode,  # pyright: ignore[reportArgumentType]
         )
