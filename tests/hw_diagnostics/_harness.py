@@ -16,14 +16,15 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import math
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from statistics import mean, median, stdev
 from typing import Any
 
 import goggles as gg
+import numpy as np
 
 from flowgames.settings import WANDB_PROJECT
 
@@ -32,18 +33,14 @@ logger = gg.get_logger(
     scope="flowgames.hw_diagnostics",
 )
 
-# One pacing sleep for every polling loop in the diagnostics family. The
-# scripts historically diverged between 1e-5 and 1e-4 with no rationale;
-# 1e-4 s is the single value: Linux wakeup granularity is ~50-100 us, so a
-# shorter sleep only multiplies syscalls without improving timing, while
-# 100 us of pacing slack is negligible against the 30 Hz control periods
-# these loops run at.
+# One pacing sleep for every polling loop in the diagnostics family.
+# 1e-4 s: Linux wakeup granularity is ~50-100 us, so a shorter sleep only
+# multiplies syscalls without improving timing, while 100 us of pacing
+# slack is negligible against the 30 Hz control periods these loops run at.
 PACING_SLEEP_S = 1e-4
 
-# Cap on per-sample scalar replays to W&B. Runs collect up to 15k samples
-# per metric; replaying every one floods W&B, so series are subsampled to
-# at most this many evenly-strided points.
-MAX_SCALAR_SAMPLES = 1000
+# Where full measurement series are persisted (see ``log_series``).
+SERIES_DIR = Path("results/hw_diagnostics")
 
 
 def attach_wandb(
@@ -131,6 +128,13 @@ class PacedLoop:
     tick is due, then advances the schedule and returns True. The schedule
     is absolute (each tick is ``period`` after the previous one), so a slow
     iteration does not shift every later tick.
+
+    All timestamps (``t0``, the tick schedule) come from
+    ``time.perf_counter()``, the highest-resolution monotonic clock:
+    ``time()``/``monotonic()`` are ~15 ms coarse on Windows, so two ticks
+    of a 30 Hz loop could read identical values -- a zero dt for any rate
+    math a caller derives from consecutive ticks. Callers deriving per-tick
+    timings should read the same clock.
     """
 
     def __init__(self, rate_hz: float) -> None:
@@ -242,23 +246,36 @@ def classify_delays(delays: list[float], ranges: list[float]) -> list[int]:
     return counters
 
 
-def replay_scalars(
+def log_series(
     metrics_logger: Any, metric_name: str, values: list[float]
 ) -> None:
-    """Replay a sample series to W&B, subsampled to a bounded count.
+    """Record a complete measurement series without a per-sample replay.
 
-    An evenly-strided subsample keeps the shape of the series while capping
-    the upload at ``MAX_SCALAR_SAMPLES`` points; ``step`` stays the original
-    sample index so the x-axis is unchanged.
+    Every sample is kept: the series is emitted once as a goggles
+    histogram (a single event carrying all samples; the W&B handler bins
+    it), persisted verbatim as ``SERIES_DIR/<timestamp>_<metric_name>.npy``,
+    and that file is uploaded as a run artifact. This replaces logging one
+    scalar per sample, which floods W&B at the 15k samples a run collects.
 
     Args:
         metrics_logger: A goggles logger created with ``with_metrics=True``.
-        metric_name: Scalar metric name.
-        values: The sample series, in the unit to be logged.
+        metric_name: Series name (also the artifact/file stem).
+        values: The sample series, in the unit to be recorded.
     """
-    stride = max(1, math.ceil(len(values) / MAX_SCALAR_SAMPLES))
-    for idx in range(0, len(values), stride):
-        metrics_logger.scalar(name=metric_name, value=values[idx], step=idx)
+    series = np.asarray(values, dtype=np.float64)
+    metrics_logger.histogram(series, step=0, name=metric_name)
+
+    SERIES_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = SERIES_DIR / f"{stamp}_{metric_name}.npy"
+    np.save(path, series)
+    metrics_logger.artifact(
+        {"path": str(path), "name": metric_name, "type": "measurement_series"},
+        step=0,
+    )
+    metrics_logger.info(
+        f"Full {metric_name} series ({series.size} samples) saved to {path}"
+    )
 
 
 def log_delay_statistics(
@@ -269,14 +286,14 @@ def log_delay_statistics(
     ranges: list[float],
     metric_name: str,
 ) -> None:
-    """Log delay summary stats + range distribution; replay scalars to W&B.
+    """Log delay summary stats + range distribution; record the full series.
 
     Args:
         metrics_logger: A goggles logger created with ``with_metrics=True``.
         title: Section title for the summary block.
         delays: Delay samples in seconds.
         ranges: Sorted bucket thresholds in seconds.
-        metric_name: Scalar metric name for the (subsampled) replay, in ms.
+        metric_name: Series name for ``log_series``, recorded in ms.
 
     Raises:
         ValueError: If ``ranges`` is not sorted.
@@ -307,9 +324,7 @@ def log_delay_statistics(
             )
     metrics_logger.info(f"  >= {ranges[-1] * 1000:.3f} ms: {counters[-1]}")
 
-    replay_scalars(
-        metrics_logger, metric_name, [delay * 1000 for delay in delays]
-    )
+    log_series(metrics_logger, metric_name, [delay * 1000 for delay in delays])
 
 
 def save_gray(path: str, image: Any) -> None:
@@ -320,8 +335,7 @@ def save_gray(path: str, image: Any) -> None:
         image: Image array; values are clipped to [0, 255].
     """
     # Imported lazily so harness users without the vision stack never load
-    # OpenCV/numpy just to pace a motor loop -- deliberately trips PLC0415.
+    # OpenCV just to pace a motor loop -- deliberately trips PLC0415.
     import cv2  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
 
     cv2.imwrite(path, np.clip(image, 0, 255).astype(np.uint8))

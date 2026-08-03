@@ -11,9 +11,9 @@ from .commands import (
 )
 from .helpers import (
     format_can_status,
+    log_motor_status,
     parse_bitrate,
     parse_motor_speed,
-    print_motor_status,
 )
 
 __all__ = [
@@ -28,5 +28,5 @@ __all__ = [
     "format_can_status",
     "parse_bitrate",
     "parse_motor_speed",
-    "print_motor_status",
+    "log_motor_status",
 ]

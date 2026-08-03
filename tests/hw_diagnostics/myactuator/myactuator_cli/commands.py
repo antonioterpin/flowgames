@@ -1,8 +1,7 @@
 """Command implementations for MyActuator CLI.
 
-All status/result reporting goes through the ``flowgames.hw_diagnostics``
-goggles logger (the CLI entry attaches a console handler); the only prints
-left are the ``--monitor`` feedback ticker (see ``print_motor_status``).
+All reporting goes through the ``flowgames.hw_diagnostics`` goggles logger;
+the CLI entry attaches a console handler.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from .bus import MyActuatorBus, monotonic_time
 from .helpers import (
     _DEG_S_PER_RPM,
     format_can_status,
-    print_motor_status,
+    log_motor_status,
 )
 
 
@@ -263,7 +262,7 @@ def cmd_speed(args) -> int:
                         feedback = MyActuatorFeedback.from_bytes(
                             motor_id=motor_id, data=bytes(f.data)
                         )
-                        print_motor_status(feedback)
+                        log_motor_status(feedback)
                         break
             else:
                 time.sleep(0.001)

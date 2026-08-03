@@ -21,7 +21,7 @@ from tests.hw_diagnostics._harness import (
     attach_wandb,
     default_config_path,
     log_delay_statistics,
-    replay_scalars,
+    log_series,
     resolve_device_or_exit,
     validate_ranges,
 )
@@ -67,7 +67,7 @@ def log_feedback_statistics(
         (fb if actuation_mode != "position" else fb * 2 * np.pi)
         for fb in feedback_values
     ]
-    replay_scalars(logger, f"feedback_value_{units}", values)
+    log_series(logger, f"feedback_value_{units}", values)
 
 
 def command_value(profile: str, freq_hz: float, elapsed_s: float) -> float:

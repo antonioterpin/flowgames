@@ -100,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_speed.add_argument(
         "--monitor",
         action="store_true",
-        help="Print motor replies while running",
+        help="Log motor replies while running",
     )
     p_speed.add_argument(
         "--no-stop",
@@ -156,9 +156,6 @@ def main() -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args()
-    # Attach the console handler here (not at import time) so the commands'
-    # goggles records reach the terminal without `--help` starting a
-    # goggles host.
     attach_console()
     try:
         return args.func(args)

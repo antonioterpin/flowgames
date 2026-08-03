@@ -341,7 +341,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 - `--send-rate-hz N`: Re-send commands at this rate (0 = send-once)
 - `--startup-burst N`: Repeat initial command batch N times (default: 3)
 - `--inter-frame-delay-ms N`: Delay between writes to different motors (default: 2.0 ms)
-- `--monitor`: Print motor replies while running
+- `--monitor`: Log motor replies while running
 - `--no-stop`: Do not send stop command at the end
 - `--read-timeout-ms N`: CAN read timeout (default: 50 ms)
 - `--stop-ack-timeout N`: Wait time for stop acknowledgements (default: 1.0 s)

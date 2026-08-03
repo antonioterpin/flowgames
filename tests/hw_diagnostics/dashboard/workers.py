@@ -24,9 +24,10 @@ import goggles as gg
 
 from .state import DashboardState
 
-# The app attaches a ConsoleHandler for the "flowgames" scope at startup, so
-# everything logged here reaches the terminal as well as the goggles sinks
-# (socket / W&B / log files) -- hardware failures must land in all of them.
+# The app attaches the shared console handler (attach_console) at
+# startup, so everything logged here reaches the terminal as well as the
+# goggles sinks (socket / W&B / log files) -- hardware failures must land
+# in all of them.
 logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
 
 # Valid GSV-3 stream rates (Hz). We stream no faster than we display, so the

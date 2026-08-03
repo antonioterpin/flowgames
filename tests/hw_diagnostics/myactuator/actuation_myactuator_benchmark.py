@@ -47,8 +47,8 @@ from tests.hw_diagnostics._harness import (
     attach_wandb,
     default_config_path,
     log_delay_statistics,
+    log_series,
     parse_motor_spec,
-    replay_scalars,
     resolve_device_or_exit,
     validate_ranges,
 )
@@ -174,7 +174,7 @@ def _report(motor_ids: list[int], health: FeedbackHealth) -> None:
             f"stretch(es) -- max {max(stretches) * 1000:.0f} ms, "
             f"mean {mean(stretches) * 1000:.0f} ms"
         )
-        replay_scalars(
+        log_series(
             logger,
             f"stale_stretch_ms_motor_{mid}",
             [dur * 1000 for dur in stretches],
@@ -199,11 +199,14 @@ def run_benchmark(
     specs: list[MotorSpec],
 ) -> None:
     """Drive the sinusoids and time the high-level apply/get_feedback calls."""
+    # config.__post_init__ normalizes both fields to concrete per-motor
+    # tuples; the declared (caller-permissive) config types do not capture
+    # that, so narrow them here.
     cfg = actuator.config
     max_speed: dict[int, float] = dict(
         zip(
-            cfg.motor_ids,  # pyright: ignore[reportArgumentType]
-            cfg.max_actuation_speed,  # pyright: ignore[reportArgumentType]
+            cast("tuple[int, ...]", cfg.motor_ids),
+            cast("tuple[float, ...]", cfg.max_actuation_speed),
         )
     )
     period = 1.0 / args.rate_hz
@@ -249,11 +252,7 @@ def run_benchmark(
                 now,
                 step,
             )
-            # A deliberate print: this per-loop console ticker would flood
-            # the structured goggles sinks (see docs/standards/
-            # code-organization.md, "Logging vs. print"); the measurements
-            # go to goggles in _log_loop.
-            print(
+            logger.info(
                 f"t={t:6.2f}s  apply={cmd_delays[-1] * 1000:5.2f}ms  "
                 f"read={fb_delays[-1] * 1000:6.3f}ms  {line}"
             )

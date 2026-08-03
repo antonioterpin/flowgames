@@ -60,11 +60,6 @@ def run_sinusoidal_actuation(
                 f"Starting sinusoidal control | freq={freq_hz} Hz | ampl={ampl_rpm} RPM"
             )
 
-            # PacedLoop uses perf_counter(): the highest-resolution monotonic
-            # clock, meant for measuring short intervals. time()/monotonic()
-            # are ~15 ms coarse on Windows, so two 30 Hz iterations could
-            # read the same value -- a zero dt that crashed the real_freq
-            # division below.
             pace = PacedLoop(rate_hz=30.0)
             last_loop_time = None  # for measuring real frequency
 
@@ -97,10 +92,7 @@ def run_sinusoidal_actuation(
 
                 feedback_rpm = motor.get_feedback()[0]
 
-                # A deliberate print: this 30 Hz console ticker would flood
-                # the structured goggles sinks (see docs/standards/
-                # code-organization.md, "Logging vs. print").
-                print(
+                logger.info(
                     f"t={t:6.2f}s | "
                     f"cmd_freq={real_freq:5.1f} Hz | "
                     f"target={rpm:7.2f} RPM | "

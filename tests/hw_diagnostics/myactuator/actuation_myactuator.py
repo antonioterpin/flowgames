@@ -105,12 +105,14 @@ def run_actuation(
         seconds: Total run duration in seconds. Use <= 0 for indefinite.
         rate_hz: Command loop rate in Hz.
     """
-    # post-init guarantees concrete tuples on both config fields
+    # config.__post_init__ normalizes both fields to concrete per-motor
+    # tuples; the declared (caller-permissive) config types do not capture
+    # that, so narrow them here.
     cfg = actuator.config
     max_speed_per_motor: dict[int, float] = dict(
         zip(
-            cfg.motor_ids,  # pyright: ignore[reportArgumentType]
-            cfg.max_actuation_speed,  # pyright: ignore[reportArgumentType]
+            cast("tuple[int, ...]", cfg.motor_ids),
+            cast("tuple[float, ...]", cfg.max_actuation_speed),
         )
     )
 
@@ -141,12 +143,6 @@ def run_actuation(
         )
         logger.info(f"Starting | {summary}")
 
-        # PacedLoop uses perf_counter(): the highest-resolution monotonic
-        # clock, meant for measuring short intervals. time()/monotonic() are
-        # ~15 ms coarse on Windows, so two 30 Hz iterations could read the
-        # same value -- a zero dt that crashed the real_freq division below.
-        # (now also feeds the feedback-age math; last_valid stores the same
-        # clock, so it stays self-consistent.)
         pace = PacedLoop(rate_hz)
         t0 = pace.t0
         end_time = t0 + seconds
@@ -209,11 +205,7 @@ def run_actuation(
                 )
             logger.scalar(name="loop_freq_hz", value=real_freq, step=step)
 
-            # A deliberate print: this 30 Hz console ticker would flood the
-            # structured goggles sinks (see docs/standards/
-            # code-organization.md, "Logging vs. print"); the measurements
-            # go to goggles as the scalars above.
-            print(
+            logger.info(
                 f"t={t:6.2f}s  {real_freq:5.1f} Hz  |  "
                 + "  |  ".join(motor_parts)
             )
@@ -297,8 +289,10 @@ def main() -> None:
 
     actuator = None
     try:
-        actuator = get_actuator(get_actuator_config_from_dict(config))
-        actuator = cast(ActuatorMyActuator, actuator)
+        actuator = cast(
+            ActuatorMyActuator,
+            get_actuator(get_actuator_config_from_dict(config)),
+        )
         run_actuation(specs, actuator, args.seconds, args.rate_hz)
     except ValueError as e:
         logger.error(f"Invalid actuation parameters: {e}")
@@ -317,8 +311,7 @@ def main() -> None:
             # speed and does not busOff/close the Kvaser handle, so
             # rapid re-runs would otherwise fail to reopen it.
             try:
-                # concrete actuator defines close()
-                actuator.close()  # pyright: ignore[reportAttributeAccessIssue]
+                actuator.close()
             except Exception as e:
                 logger.error(
                     f"Failed to release the CAN channel ({e!r}) -- the next "

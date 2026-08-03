@@ -9,6 +9,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     MyActuatorFeedback,
     to_canlib_bitrate,
 )
+from tests.hw_diagnostics._harness import logger
 
 # Wire unit is deg/s; CLI uses RPM.  1 RPM = 360 deg / 60 s = 6 deg/s.
 _DEG_S_PER_RPM = 6.0
@@ -69,15 +70,10 @@ def format_can_status(status) -> str:
     return " | ".join(flags) if flags else raw
 
 
-def print_motor_status(feedback: MyActuatorFeedback) -> None:
-    """Print a one-line summary of motor feedback in human-readable units.
-
-    A deliberate print: ``--monitor`` streams this at the CAN reply rate, a
-    high-rate console ticker that would flood the structured goggles sinks
-    (see docs/standards/code-organization.md, "Logging vs. print").
-    """
+def log_motor_status(feedback: MyActuatorFeedback) -> None:
+    """Log a one-line summary of motor feedback in human-readable units."""
     speed_rpm = feedback.speed_dps / _DEG_S_PER_RPM
-    print(
+    logger.info(
         f"motor={feedback.motor_id} "
         f"temp={feedback.temp_c}C "
         f"iq={feedback.iq_a:.2f}A "
@@ -90,6 +86,6 @@ __all__ = [
     "parse_bitrate",
     "parse_motor_speed",
     "format_can_status",
-    "print_motor_status",
+    "log_motor_status",
     "_DEG_S_PER_RPM",
 ]
