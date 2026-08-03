@@ -87,8 +87,14 @@ def _run(
     mode: str,
     trajectory_path: Path,
     feedbacks: list[dict[str, Any]],
-) -> tuple[int, list[float]]:
-    """Drive the launcher with a scripted client; return (rc, motor values)."""
+) -> list[float]:
+    """Drive the launcher with a scripted client; return the motor values.
+
+    ``launch_replay_agent`` has exactly one return path (``return 0`` on
+    ``run_done``), so its return code carries no information beyond "did
+    not raise" and is deliberately not returned or asserted on; error
+    paths raise and are covered by the validation tests below.
+    """
     clock: dict[str, float] = {"value": 0.0}
     raw_actions: list[dict[str, Any]] = []
     fake = _FakeClient(feedbacks, clock, raw_actions)
@@ -112,10 +118,9 @@ def _run(
         ),
         patch(f"{_LAUNCHER}.time.sleep", return_value=None),
     ):
-        rc = launch_replay_agent(config, agents_config, MagicMock())
+        launch_replay_agent(config, agents_config, MagicMock())
 
-    values = [a["actions"]["/action"][_MOTOR_ID] for a in raw_actions]
-    return rc, values
+    return [a["actions"]["/action"][_MOTOR_ID] for a in raw_actions]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -145,9 +150,8 @@ def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
         {"run_done": True},  # exit
     ]
 
-    rc, values = _run(mode, _trajectory(tmp_path), feedbacks)
+    values = _run(mode, _trajectory(tmp_path), feedbacks)
 
-    assert rc == 0
     assert len(values) == 3, (
         "Both episodes must be played (stop must not tear the process down "
         "at the first episode's boundary)."
@@ -182,9 +186,8 @@ def test_stop_does_not_exit_when_trajectory_exhausts_mid_episode(
         {"run_done": True},  # exit
     ]
 
-    rc, values = _run("stop", _trajectory(tmp_path), feedbacks)
+    values = _run("stop", _trajectory(tmp_path), feedbacks)
 
-    assert rc == 0
     assert values == [pytest.approx(0.0), pytest.approx(0.0)], (
         "stop should emit the ep1 t=0 command, idle through exhaustion, "
         "then emit the ep2 t=0 command after re-anchoring."
@@ -211,15 +214,14 @@ def test_polling_gaps_do_not_restart_until_episode_done(
         {"run_done": True, "ready": True, "episode_done": True},
     ]
 
-    rc, values = _run("hold", _trajectory(tmp_path), feedbacks)
+    values = _run("hold", _trajectory(tmp_path), feedbacks)
 
-    assert rc == 0
     assert values == [
         pytest.approx(0.0),
         pytest.approx(0.5),
         pytest.approx(0.0),
         pytest.approx(0.5),
-    ]
+    ], "Polling gaps must not re-anchor the trajectory clock mid-episode."
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -236,11 +238,45 @@ def test_single_episode_plays_trajectory_from_t0(tmp_path: Path) -> None:
         {"run_done": True},  # exit
     ]
 
-    rc, values = _run("stop", _trajectory(tmp_path), feedbacks)
+    values = _run("stop", _trajectory(tmp_path), feedbacks)
 
-    assert rc == 0
     assert values == [
         pytest.approx(0.0),
         pytest.approx(0.5),
         pytest.approx(1.0),
-    ]
+    ], "The single-episode default must replay the full trajectory once."
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Error paths (the launcher raises; it never returns non-zero)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def test_unknown_on_exhausted_mode_raises(tmp_path: Path) -> None:
+    """An unrecognized ``on_exhausted`` mode is rejected before launch."""
+    config: dict[str, Any] = {
+        "agent_id": "replay",
+        "action_topic": "/action",
+        "trajectory_path": str(_trajectory(tmp_path)),
+        "motor_names": ["m"],
+        "motor_ids": [int(_MOTOR_ID)],
+        "rate_hz": 1.0,
+        "on_exhausted": "explode",
+    }
+    with pytest.raises(ValueError, match="'on_exhausted' must be one of"):
+        launch_replay_agent(config, MagicMock(), MagicMock())
+
+
+def test_motor_names_ids_length_mismatch_raises(tmp_path: Path) -> None:
+    """Mismatched motor_names/motor_ids lengths are rejected before launch."""
+    config: dict[str, Any] = {
+        "agent_id": "replay",
+        "action_topic": "/action",
+        "trajectory_path": str(_trajectory(tmp_path)),
+        "motor_names": ["m", "n"],
+        "motor_ids": [int(_MOTOR_ID)],
+        "rate_hz": 1.0,
+        "on_exhausted": "stop",
+    }
+    with pytest.raises(ValueError, match="'motor_names' length"):
+        launch_replay_agent(config, MagicMock(), MagicMock())

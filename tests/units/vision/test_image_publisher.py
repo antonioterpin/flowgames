@@ -272,8 +272,14 @@ def test_publish_images_shape_check(
 def test_publish_flow_resizes(
     patch_image_publisher_deps: None,
     minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """publish_flow accepts smaller flow fields and resizes them."""
+    """publish_flow resizes smaller flow fields to the configured grid.
+
+    Captures the payload handed to the underlying ``publish`` and asserts
+    the flow was resized to the configured ``flow_height x flow_width``
+    grid (32 x 32 in ``minimal_config``) before publication.
+    """
     pub = ImagePublisher(
         name="img_pub",
         network_config=None,  # type: ignore
@@ -281,10 +287,30 @@ def test_publish_flow_resizes(
         autostart=False,
     )
 
+    published: list[tuple[str, np.ndarray]] = []
+
+    def capture_publish(
+        self: object, *, topic: str, message: np.ndarray
+    ) -> None:
+        published.append((topic, message))
+
+    monkeypatch.setattr(
+        "flowgames.component.ComponentNode.publish", capture_publish
+    )
+
     flow = np.ones((16, 16, 2), dtype=np.float32)
     pub.publish_flow(topic="/flow", flow=flow)
 
-    assert True, "publish_flow should not raise for resizable flow inputs."
+    assert len(published) == 1, (
+        "publish_flow must publish exactly one message, "
+        f"published {len(published)}."
+    )
+    topic, message = published[0]
+    assert topic == "/flow", f"Flow published on wrong topic {topic!r}."
+    assert message.shape == (32, 32, 2), (
+        "publish_flow must resize the flow to the configured "
+        f"flow_height x flow_width grid (32, 32, 2); got {message.shape}."
+    )
 
 
 def test_compute_flow_disabled_raises(

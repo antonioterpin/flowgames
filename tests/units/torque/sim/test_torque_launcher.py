@@ -1,6 +1,5 @@
 """Unit tests for the torque launcher logic."""
 
-import time
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -172,9 +171,12 @@ def test_launch_torque_sensor_first_measurement_timeout(
 ) -> None:
     """A first measurement that never arrives triggers fatal + teardown.
 
-    The launcher must wait with a bounded timeout, signal ``fatal`` on
-    expiry, never publish ``ready``, and still tear the node down cleanly
-    (stop the read thread + ``terminated``) instead of hanging forever.
+    The launcher must wait with a bounded timeout (pinned by the
+    ``wait_for_first_measurement(timeout=...)`` call below; the publisher
+    is mocked, so wall-clock timing is not observable here), signal
+    ``fatal`` on expiry, never publish ``ready``, and still tear the node
+    down cleanly (stop the read thread + ``terminated``) instead of
+    hanging forever.
     """
     minimal_config["first_measurement_timeout_s"] = 0.05
     instance = mock_publisher.return_value
@@ -182,9 +184,7 @@ def test_launch_torque_sensor_first_measurement_timeout(
     instance.is_stopping = False
     instance.wait_for_first_measurement.return_value = False
 
-    start = time.perf_counter()
     launch_torque_sensor(minimal_config, agents_config, network_config)
-    elapsed = time.perf_counter() - start
 
     instance.startup.assert_called_once_with(20.0)
     instance.wait_for_first_measurement.assert_called_once_with(timeout=0.05)
@@ -192,8 +192,6 @@ def test_launch_torque_sensor_first_measurement_timeout(
     instance.ready.assert_not_called()
     instance.stop.assert_called_once()
     instance.terminated.assert_called_once()
-    # The bounded wait must not hang the node.
-    assert elapsed < 5.0
 
 
 def test_first_measurement_timeout_non_positive_raises(

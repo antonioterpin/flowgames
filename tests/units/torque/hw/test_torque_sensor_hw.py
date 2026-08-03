@@ -45,6 +45,13 @@ def test_gsv_sensor_invalid_port() -> None:
 
 # --- Live device tests ---
 
+# Bounded wait for the first decoded frame in test_read_measurement_type;
+# a sensor that never yields a reading must fail, not pass vacuously.
+_FIRST_READING_TIMEOUT_S = 2.0
+# Two-sided bound on the post-set_zero() mean: |mean| must stay below this
+# (a large negative bias is exactly what set_zero() exists to remove).
+_MEAN_ABS_TOL = 1e-3
+
 
 @pytest.fixture(scope="session")
 def gsv_sensor_connection() -> Generator[TorqueSensorGSV, Any, Any]:
@@ -121,12 +128,26 @@ def test_get_datarate(gsv_sensor: TorqueSensorGSV, rate: int) -> None:
 def test_read_measurement_type(
     gsv_sensor: TorqueSensorGSV,
 ) -> None:
-    """read_measurement() returns a float or None."""
+    """read_measurement() yields a float once the sensor is started.
+
+    ``None`` is a legal transient (no frame decoded yet), so poll with a
+    bounded deadline for the first real reading; a sensor that never
+    produces one fails here instead of passing vacuously.
+    """
     gsv_sensor.set_zero()
     gsv_sensor.start()
-    reading = gsv_sensor.read_measurement()
+    deadline = time.perf_counter() + _FIRST_READING_TIMEOUT_S
+    reading = None
+    while reading is None and time.perf_counter() < deadline:
+        reading = gsv_sensor.read_measurement()
     gsv_sensor.stop()
-    assert reading is None or isinstance(reading, float)
+    assert reading is not None, (
+        "read_measurement() never yielded a measurement within "
+        f"{_FIRST_READING_TIMEOUT_S}s of start()."
+    )
+    assert isinstance(
+        reading, float
+    ), f"read_measurement() must return a float, got {type(reading).__name__}."
 
 
 @pytest.mark.parametrize("datarate", [10, 100, 1000])
@@ -150,9 +171,11 @@ def test_gsv_sensor_data_collection(
     gsv_sensor.stop()
 
     assert np.sum(np.isnan(data)) < 0.05 * n_samples, "Too many NaNs."
-    assert (
-        np.nanmean(data) < 0.001
-    ), f"Mean torque over {duration_s}s is not close to 0."
+    mean_torque = float(np.nanmean(data))
+    assert abs(mean_torque) < _MEAN_ABS_TOL, (
+        f"Mean torque over {duration_s}s after set_zero() is "
+        f"{mean_torque:.6f}, outside +/-{_MEAN_ABS_TOL} of zero."
+    )
     assert (
         abs(elapsed - expected_time) < 0.2 * expected_time
     ), f"Elapsed {elapsed:.2f}s deviates >20% from {expected_time:.2f}s."

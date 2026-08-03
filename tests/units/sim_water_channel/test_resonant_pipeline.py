@@ -353,17 +353,40 @@ def test_resonant_law_pins_time_base_through_real_pipeline(
         tmp_path / "const", pick_free_port, wait_file_exists, constant
     )
 
-    assert len(resonant_torque) >= 5, "pipeline produced no torque samples"
-    peak_resonant = max(resonant_torque)
-    peak_double_advance = (
-        max(double_advance_torque) if double_advance_torque else 0.0
+    # Every sub-pipeline must actually produce samples: a dead arm (port
+    # clash, spawn failure, missing log) would otherwise default its peak
+    # to 0.0 and let the comparisons below pass vacuously.
+    min_samples = 5
+    assert len(resonant_torque) >= min_samples, (
+        f"resonant sub-pipeline produced {len(resonant_torque)} torque "
+        f"samples (< {min_samples}); the peak comparison would be vacuous"
     )
-    peak_constant = max(constant_torque) if constant_torque else 0.0
+    assert len(double_advance_torque) >= min_samples, (
+        f"double-advance sub-pipeline produced {len(double_advance_torque)} "
+        f"torque samples (< {min_samples}); the peak comparison would be "
+        "vacuous"
+    )
+    assert len(constant_torque) >= min_samples, (
+        f"constant sub-pipeline produced {len(constant_torque)} torque "
+        f"samples (< {min_samples}); the peak comparison would be vacuous"
+    )
+    peak_resonant = max(resonant_torque)
+    peak_double_advance = max(double_advance_torque)
+    peak_constant = max(constant_torque)
 
     # Time base pinned: a unit drive at the true resonant frequency is recovered
     # at ~unit amplitude (observed ~1.0; a double-advancing clock suppresses it
     # to ~0.73), and its peak beats both an off-resonant drive at the
     # double-advance-favored frequency and a (resonance-free) constant command.
-    assert peak_constant < 0.15
-    assert peak_resonant == pytest.approx(1.0, abs=0.15)
-    assert peak_resonant > 1.15 * peak_double_advance
+    assert (
+        peak_constant < 0.15
+    ), f"constant drive must show no resonance, got peak {peak_constant:.3f}"
+    assert peak_resonant == pytest.approx(1.0, abs=0.15), (
+        "unit drive at the resonant frequency must be recovered at ~unit "
+        f"amplitude (a double-advancing clock suppresses it), got "
+        f"{peak_resonant:.3f}"
+    )
+    assert peak_resonant > 1.15 * peak_double_advance, (
+        "the resonant drive must outscore the double-advance-favored drive "
+        f"(got {peak_resonant:.3f} vs {peak_double_advance:.3f})"
+    )

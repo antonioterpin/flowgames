@@ -126,10 +126,20 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     )
     result = OptunaSolver(cfg).run(evaluator)
 
-    # Must match or beat the nominal 1 Hz torque (off-resonance scores ~0).
+    # Convergence, not sampler luck: the best trial must sit at the 1 Hz
+    # resonance (off-resonance scores ~0). A meets-or-beats bound against
+    # the analytic optimum would flip on any Optuna sampler change and
+    # masquerade as a physics regression.
     reference = _resonant_torque(1.0)
     best = max(result.trials, key=lambda t: t.scores.get("motor", -1.0))
-    assert best.scores["motor"] >= reference
+    assert best.params["freq_hz"] == pytest.approx(1.0, abs=0.05), (
+        "TPE must converge to the 1 Hz resonant frequency, best trial was "
+        f"at {best.params['freq_hz']:.3f} Hz"
+    )
+    assert best.scores["motor"] > 0.9 * reference, (
+        f"Best torque {best.scores['motor']:.3f} is not within 10% of the "
+        f"nominal 1 Hz reference {reference:.3f}"
+    )
     assert (tmp_path / "trials.jsonl").exists()
 
 

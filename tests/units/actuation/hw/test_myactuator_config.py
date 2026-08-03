@@ -86,10 +86,11 @@ def test_config_rejects_non_positive_wait_timeout(value: float) -> None:
 @pytest.mark.parametrize("channel", [-1, -100])
 def test_config_rejects_negative_channel(channel: int) -> None:
     """A negative CAN channel index is meaningless and is caught early."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="channel must be a non-negative"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             channel=channel,
         )
 
@@ -97,10 +98,11 @@ def test_config_rejects_negative_channel(channel: int) -> None:
 @pytest.mark.parametrize("bitrate", ["invalid", "2M", "0", ""])
 def test_config_rejects_unknown_bitrate(bitrate: str) -> None:
     """An unrecognised bitrate string cannot be mapped to a Kvaser constant."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsupported bitrate"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             bitrate=bitrate,  # type: ignore[arg-type]
         )
 
@@ -141,10 +143,13 @@ def test_config_rejects_non_positive_max_speed(speed: float) -> None:
 @pytest.mark.parametrize("mode", ["current", "position"])
 def test_config_rejects_unsupported_actuation_mode(mode: str) -> None:
     """MyActuator L-series only supports closed-loop speed control over CAN."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="MyActuator only supports 'speed' mode"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
+            motor_ids=(1,),
             # intentional: passes bad mode to assert it is rejected
             actuation_mode=mode,  # pyright: ignore[reportArgumentType]
         )

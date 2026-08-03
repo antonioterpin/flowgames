@@ -1,24 +1,33 @@
 """Thread-safety tests for FlowGamesEnvironment.latest_measurements updates.
 
 Stress tests the environment callback path (on_topic) under concurrent
-delivery to detect torn / partially-updated matrices in
-state.latest_measurements.
+delivery. ``update_latest_measure`` is a read-copy-rebind: it copies
+``latest_measurements`` into a fresh dict, adds one key, and rebinds an
+immutable state. Without ``state_lock`` serializing that sequence, two
+writers can copy the same snapshot and one writer's key silently vanishes
+(a lost update). The test delivers a distinct topic key per write and
+asserts every key survives.
 """
-
-# ruff: noqa: N803, N806, PLC0415, PLR0915
 
 import sys
 import threading
-import time
 from typing import Any
 
 import numpy as np
 import pytest
 
+import flowgames.environment.env as env_module
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.finite_state_machine import FlowGamesFSM
 from flowgames.environment.state import FlowGamesEnvironmentState
 from tests.support.null_logger import NullLogger
+
+# Concurrency stress parameters: enough contending writers, writes, and
+# rounds to make a lost update near-certain without state_lock, while
+# staying cheap (scalar payloads, not multi-MB matrices).
+_N_WRITERS = 16
+_WRITES_PER_WRITER = 25
+_ROUNDS = 3
 
 
 class NullFSM(FlowGamesFSM):
@@ -34,15 +43,17 @@ class NullFSM(FlowGamesFSM):
 
 
 def _build_stub_env(
-    env_name: str, topic: str, sync_obs_cfg: Any
+    env_name: str, topics: list[str], sync_obs_cfg: Any
 ) -> FlowGamesEnvironment:
     """Construct a bare FlowGamesEnvironment with only what on_topic needs."""
     env = FlowGamesEnvironment.__new__(FlowGamesEnvironment)
     env.name = env_name
     env.topic_filters = {}
     env._episode_transition = threading.Event()
-    env._last_on_topic_time = {topic: None}
-    env._last_on_topic_time_locks = {topic: threading.Lock()}
+    env._last_on_topic_time = {topic: None for topic in topics}
+    env._last_on_topic_time_locks = {
+        topic: threading.Lock() for topic in topics
+    }
     env.state_lock = threading.Lock()
     env.state = FlowGamesEnvironmentState.initialize(sync_obs_cfg)
     env.fsm = NullFSM()
@@ -52,21 +63,20 @@ def _build_stub_env(
     return env
 
 
-@pytest.mark.parametrize("H,W", [(512, 512), (1024, 1024), (2048, 2048)])
-def test_latest_measurements_concurrent_writes_never_produce_torn_arrays(
+def test_latest_measurements_concurrent_writes_do_not_lose_keys(
     sync_obs_cfg: Any,
     monkeypatch: pytest.MonkeyPatch,
-    H: int,
-    W: int,
 ) -> None:
-    """Concurrent on_topic writers must not expose partially-updated matrices.
+    """Concurrent on_topic writers must not lose each other's keys.
 
-    Multiple writer threads call on_topic() on the same topic key with HxW
-    constant matrices. A reader thread continuously checks that no matrix
-    contains mixed values (indicating a torn / partially-written array).
+    ``update_latest_measure`` copies the current measurement dict and
+    rebinds the state (read-copy-rebind). Writer threads each deliver a
+    distinct set of topic keys through on_topic(); afterwards every key
+    must be present in ``state.latest_measurements``. Without
+    ``env.state_lock`` serializing the copy+rebind, concurrent writers copy
+    the same snapshot and drop each other's keys, so this assertion fails
+    (verified by replacing the lock with a no-op context manager).
     """
-    import flowgames.environment.env as env_module
-
     ENV_NAME = "test-env"
     monkeypatch.setattr(
         env_module,
@@ -83,80 +93,56 @@ def test_latest_measurements_concurrent_writes_never_produce_torn_arrays(
     old_switch = sys.getswitchinterval()
     sys.setswitchinterval(1e-6)
     try:
-        rounds = 5
-        n_writers = 16
-        iters_per_writer = 20
+        for r in range(_ROUNDS):
+            topics_by_writer = [
+                [f"obs-{i}-{k}" for k in range(_WRITES_PER_WRITER)]
+                for i in range(_N_WRITERS)
+            ]
+            all_topics = [t for ts in topics_by_writer for t in ts]
+            env = _build_stub_env(ENV_NAME, all_topics, sync_obs_cfg)
 
-        topic = "obs1"
-
-        for r in range(rounds):
-            env = _build_stub_env(ENV_NAME, topic, sync_obs_cfg)
-
-            start = threading.Barrier(n_writers + 1)
-            stop = threading.Event()
+            start = threading.Barrier(_N_WRITERS)
             errors: list[str] = []
 
-            def writer(i: int) -> None:
+            def writer(
+                env: FlowGamesEnvironment,
+                topics: list[str],
+                start: threading.Barrier,
+                errors: list[str],
+                r: int,
+            ) -> None:
                 try:
                     start.wait(timeout=5)
-                    val = np.int32(i + 1)
-                    for _ in range(iters_per_writer):
-                        data = np.full((H, W), val, dtype=np.int32)
-                        FlowGamesEnvironment.on_topic(env, topic, data)
-                        time.sleep(0)
+                    for topic in topics:
+                        FlowGamesEnvironment.on_topic(
+                            env, topic, np.float32(1.0)
+                        )
                 except Exception as e:
-                    errors.append(f"Round {r}, writer {i}: {e}")
-                    stop.set()
-
-            def reader() -> None:
-                try:
-                    while not stop.is_set():
-                        lm = getattr(env.state, "latest_measurements", None)
-                        if not isinstance(lm, dict):
-                            continue
-                        arr = lm.get(topic, None)
-                        if arr is None or not isinstance(arr, np.ndarray):
-                            continue
-                        if arr.size == 0:
-                            continue
-
-                        mn = int(arr.min())
-                        mx = int(arr.max())
-                        if mn != mx:
-                            errors.append(
-                                f"Round {r}: torn matrix for {topic}: "
-                                f"min={mn}, max={mx}"
-                            )
-                            stop.set()
-                            return
-                        time.sleep(0)
-                except Exception as e:
-                    errors.append(f"Round {r}, reader: {e}")
-                    stop.set()
+                    errors.append(f"Round {r}, writer of {topics[0]}: {e}")
 
             threads = [
-                threading.Thread(target=writer, args=(i,))
-                for i in range(n_writers)
+                threading.Thread(
+                    target=writer, args=(env, ts, start, errors, r)
+                )
+                for ts in topics_by_writer
             ]
-            t_reader = threading.Thread(target=reader)
-
-            t_reader.start()
             for t in threads:
                 t.start()
-            start.wait(timeout=5)
-
             for t in threads:
                 t.join(timeout=20)
                 if t.is_alive():
-                    stop.set()
                     errors.append(f"Round {r}: writer thread did not finish.")
-
-            stop.set()
-            t_reader.join(timeout=5)
-            if t_reader.is_alive():
-                errors.append(f"Round {r}: reader thread did not finish.")
 
             assert errors == [], "Errors:\n" + "\n".join(errors)
 
+            missing = sorted(
+                set(all_topics) - set(env.state.latest_measurements)
+            )
+            assert not missing, (
+                f"Round {r}: {len(missing)}/{len(all_topics)} topic keys "
+                "were lost by concurrent read-copy-rebind updates -- "
+                "state_lock failed to serialize update_latest_measure. "
+                f"First missing: {missing[:10]}"
+            )
     finally:
         sys.setswitchinterval(old_switch)
