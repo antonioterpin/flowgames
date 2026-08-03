@@ -37,6 +37,9 @@ class ActuatorMaxon(Actuator):
 
     hw: bool = True
     manufacturer_name: str = "FTDI"
+    # Longest a position read may take for its sample to still be trusted;
+    # 5 ms is an empirically chosen threshold.
+    MAX_POSITION_READ_DELAY_S: float = 0.005
 
     def __init__(
         self,
@@ -262,6 +265,21 @@ class ActuatorMaxon(Actuator):
         """Handle hardware errors of the Maxon motor."""
         self.clear_faults()
 
+    def _get_position_timed(self) -> tuple[float, float]:
+        """Read the motor position, timing how long the read took.
+
+        Returns:
+            The position normalized in range [0, 1], and how long the read
+            took, in seconds.
+        """
+        # perf_counter(), not time(): we gate on a 5 ms threshold, but time()
+        # is ~15 ms coarse on Windows -- it can't resolve a 5 ms interval, so
+        # a fast read could measure as 0 or ~15 ms and the gate would misfire.
+        # perf_counter is sub-microsecond.
+        t = time.perf_counter()
+        position = float(self._get_position()[0])
+        return position, time.perf_counter() - t
+
     def set_position_using_velocity_mode(
         self, target_position: float, tolerance: float = 0.01
     ) -> None:
@@ -290,16 +308,9 @@ class ActuatorMaxon(Actuator):
             # measurement,
             # if a measurement takes too long, we ignore it and keep applying
             # the velocity command.
-            while True:
-                # perf_counter(), not time(): we gate on a 5 ms threshold, but
-                # time() is ~15 ms coarse on Windows -- it can't resolve a 5 ms
-                # interval, so a fast read could measure as 0 or ~15 ms and the
-                # gate would misfire. perf_counter is sub-microsecond.
-                t = time.perf_counter()
-                current_position = self._get_position()[0]
-                delay = time.perf_counter() - t
-                if delay <= 0.005:  # 5 ms is an empirically chosen threshold
-                    break
+            current_position, delay = self._get_position_timed()
+            while delay > self.MAX_POSITION_READ_DELAY_S:
+                current_position, delay = self._get_position_timed()
 
             error = target_position - current_position
 
