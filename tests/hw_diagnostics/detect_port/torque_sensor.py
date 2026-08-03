@@ -59,7 +59,7 @@ def main() -> int:
         if not cfg_path.exists():
             raise FileNotFoundError(f"Config not found: {cfg_path}")
 
-        patch_config_port(cfg_path, port)
+        patch_config_port(cfg_path, port, key="port")
         logger.info(f"Updated config: {cfg_path} (port={port})")
 
     gg.finish()

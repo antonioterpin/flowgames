@@ -5,8 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-import goggles as gg
-import yaml
+from ruamel.yaml import YAML
 
 
 class HasDetectPort(Protocol):
@@ -28,16 +27,6 @@ def detect_first_port(component: HasDetectPort) -> str:
     return ports[0]
 
 
-def dump_yaml(path: Path, data: dict[str, Any]) -> None:
-    """Dumps data to a YAML file."""
-    with path.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(
-            data,
-            f,
-            sort_keys=False,
-        )
-
-
 def load_json(path: Path) -> dict[str, Any]:
     """Loads data from a JSON file."""
     with path.open("r", encoding="utf-8") as f:
@@ -54,18 +43,31 @@ def dump_json(path: Path, data: dict[str, Any]) -> None:
         f.write("\n")
 
 
-def patch_config_port(config_path: Path, port: str) -> None:
-    """Patches the laser port field in a YAML or JSON config file."""
+def patch_config_port(config_path: Path, port: str, key: str) -> None:
+    """Patches the serial-port field in a YAML or JSON config file.
+
+    YAML files are round-tripped with ruamel so comments and formatting
+    survive the rewrite.
+
+    Args:
+        config_path: Path to the config file (``.yaml``/``.yml`` or ``.json``).
+        port: Serial port device path to write, e.g. ``/dev/ttyUSB0``.
+        key: Top-level config key holding the port, e.g. ``laser_port``
+            for the laser or ``port`` for the torque sensor.
+    """
     suffix = config_path.suffix.lower()
 
     if suffix in {".yaml", ".yml"}:
-        data = gg.load_configuration(str(config_path))
-        # Match Laser.from_config expectations
-        data["PORT"] = port
-        dump_yaml(config_path, data)
+        yaml_rt = YAML(typ="rt")
+        yaml_rt.preserve_quotes = True
+        with config_path.open("r", encoding="utf-8") as f:
+            data = yaml_rt.load(f) or {}
+        data[key] = port
+        with config_path.open("w", encoding="utf-8") as f:
+            yaml_rt.dump(data, f)
     elif suffix == ".json":
         data = load_json(config_path)
-        data["PORT"] = port
+        data[key] = port
         dump_json(config_path, data)
     else:
         raise ValueError(

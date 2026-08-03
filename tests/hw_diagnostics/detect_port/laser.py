@@ -51,7 +51,10 @@ def main() -> int:
         "--config",
         type=str,
         default=None,
-        help="Optional path to a YAML/JSON config file. If provided, overwrites its 'PORT' field.",
+        help=(
+            "Optional path to a YAML/JSON config file. If provided, "
+            "overwrites its 'laser_port' field."
+        ),
     )
     args = parser.parse_args()
 
@@ -63,8 +66,8 @@ def main() -> int:
         if not cfg_path.exists():
             raise FileNotFoundError(f"Config not found: {cfg_path}")
 
-        patch_config_port(cfg_path, port)
-        logger.info(f"Updated config: {cfg_path} (PORT={port})")
+        patch_config_port(cfg_path, port, key="laser_port")
+        logger.info(f"Updated config: {cfg_path} (laser_port={port})")
 
     return 0
 
