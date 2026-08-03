@@ -131,6 +131,23 @@ Phases are stable until an explicit FSM event triggers a transition.
 
 **Special case (agents with empty `obs_spec`):** Agents that do not require observations may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `obs_barrier = false`, or when `obs_barrier = true` and all agents have empty `obs_spec`.
 
+**Special case (`async_obs` agents):** these agents never enter the phase cycle at all. They are initialized to `WAITING_FOR_OBS` and never leave it: `on_obs_requested` answers them before the readiness check and returns `RETURN_OBS` unconditionally, and the environment skips `on_obs_consumed` for them. Two consequences:
+
+- Repeated `get_obs` calls are always valid. An `async_obs` agent may request consecutive observations **without calling `perform_action` in between**; a sync-obs agent doing the same is denied with reason `observation not available`. (Outside the FSM, both are still answered `ready=false` during an episode transition or shutdown.)
+- The phase table above does not describe them, so an `async_obs` agent's phase carries no information about its progress.
+
+### Barrier participation
+
+| Barrier | Quorum | Excluded |
+|---|---|---|
+| Cross-agent obs barrier (`obs_barrier`) | agents with `async_obs = false` | `async_obs` agents |
+| Sync-action barrier | agents with `async_actions = false` | `async_actions` agents |
+| Episode transition (`episode_done` delivery) | **every** configured agent | none |
+| Shutdown (`run_done` delivery) | **every** configured agent | none |
+| Component readiness, reset steps, `start_episode` / `stop_episode`, `stop` | processes with a command topic | all agents (they have none) |
+
+Each async flag excludes an agent from its own barrier only: an `async_obs = true, async_actions = false` agent still holds the action barrier for everyone else. The two done-flag barriers apply no filter, so agents that hold no step barrier -- including non-acting ones such as the viewer -- still participate in them. Both are bounded by a 2 s delivery timeout, after which the environment logs the agents still missing and proceeds. See [communication.md](communication.md) for the agent-facing view.
+
 ### State diagram
 
 ```{mermaid}
@@ -193,7 +210,11 @@ The environment implements only minimal, instantaneous logic:
 
 - Observations are produced only from incoming TinyROS topics.
 - When the FSM approves, the environment constructs the observation dict from `state.latest_measurements`.
-- If any required topic is missing when the FSM approves, the environment raises an error.
+- If any required topic is missing when the FSM approves, the environment raises an error. For `async_obs` agents, missing topics are omitted rather than raised on, which is what makes a partial delivery possible.
+
+**The environment subscribes on every agent's behalf.** It subscribes to the topics the network config assigns to it, caches the latest value per topic in `state.latest_measurements`, and serves `get_obs` out of that cache. Agents hold no bus subscription of their own -- they reach these values only through the agent RPC interface. Actions the environment publishes are echoed into the same cache, so an agent can list another agent's action topic in its `obs_spec` and observe the commanded value alongside the measured one.
+
+The cache holds one slot per topic, with no TTL: a value stays until it is overwritten or until the cache is cleared at an episode boundary. Rather than evicting, the environment reports each topic's `obs_freshness` (`fresh` / `pending` / `stale`) relative to the agent's last complete delivery -- see [communication.md](communication.md).
 
 ### Rewards
 
@@ -249,7 +270,7 @@ Shutdown is performed via `close()` and follows a fixed sequence:
 
 1. **Stop accepting new RPC calls and drain active calls**: Sets `_closing` flag to reject new `perform_action` and `get_obs` calls. Waits (with 0.5s timeout checks) for all in-flight RPC calls to complete.
 
-2. **Ensure agents observed run_done**: Waits (bounded by timeout) for all agents to observe `run_done=True` via at least one `get_obs` call, ensuring graceful agent termination.
+2. **Ensure agents observed run_done**: Waits up to 2.0s for **every** configured agent to observe `run_done=True` via at least one `get_obs` call, ensuring graceful agent termination. No agent is exempt: the quorum is the full agents config, with no `async_obs` / `async_actions` filtering, so non-acting agents are counted too. Only `get_obs` acknowledges -- `perform_action` is rejected during shutdown without marking the caller as seen. On timeout the environment logs the agents still missing and proceeds.
 
 3. **Publish stop command**: Sends `stop` command to all components with command topics that are currently running and not in error/fatal/terminated state. Skips failed components gracefully. Waits up to 5.0s per future for all stop publishes to complete.
 

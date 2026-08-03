@@ -117,11 +117,11 @@ These aren't tied to physical hardware—they transform data, manage filtering, 
 
 ### 📡 Remote streaming
 
-**What it does**: Subscribes to experiment topics and keeps the latest frame per named stream. Great for live dashboards and remote monitoring.
+**What it does**: Keeps the latest frame per named stream and serves those frames over HTTP. Great for live dashboards and remote monitoring. It does not subscribe to the topics it displays: the viewer runs as a non-acting FlowGames agent and pulls them from the environment via `get_obs`, so it can never back-pressure a publisher. See [viewer demo](../../experiments/setup_v0/viewer_demo.md#the-viewer-is-an-agent).
 
 **Location**: `viewer/`
 
-**Key class**: `TopicStreamBuffer` — manages multiple named streams, each mapping to a topic with optional transformations.
+**Key class**: `TopicStreamBuffer` -- manages multiple named streams, each mapping to a topic with optional transformations. It is a plain object, not a bus node.
 
 ---
 
