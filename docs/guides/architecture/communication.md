@@ -29,6 +29,10 @@ The agent-environment interface consists of two RPC calls:
 
 - **`get_obs(agent_id)`**: the agent polls the environment for new data. The environment returns `{observation, reward, ready}`. If `ready=false`, the environment has not produced new data and both `observation` and `reward` are `None`. If `ready=true`, the returned observation and reward are valid.
 
+These two calls are the *entire* agent-facing surface: there is no separate acknowledgment channel, so episode and shutdown acknowledgments ride on `get_obs` (see [Lifecycle barriers](#lifecycle-barriers)).
+
+`get_obs` never blocks waiting for data -- unavailability is reported as `ready=false` and the agent polls again. The two calls are also **not paired at the RPC surface**: nothing rejects two `get_obs` calls in a row, and nothing requires an agent to ever act at all. Whether a second consecutive poll actually yields data is decided by the agent's synchronization flags, and whether it acts at all is decided by its launcher -- see [Agent workflow](#3--agent-workflow).
+
 This polling-based design is chosen for:
 - **Compatibility**: the environment can be wrapped to behave like a traditional step-based API (see [wrappers.md](wrappers.md)), enabling reuse of existing agent implementations.
 - **Simplicity**: polling avoids callback registration and agent-side message handling.
@@ -38,7 +42,7 @@ This polling-based design is chosen for:
 
 ## 3. 🤖 Agent workflow
 
-Each agent follows the same loop:
+A fully synchronized agent (the default: `async_obs = false`, `async_actions = false`) follows this loop:
 
 1. **Poll** `get_obs(agent_id)` until the environment returns `ready=true`.
 2. **Receive** the new observation and reward.
@@ -49,7 +53,17 @@ Each agent follows the same loop:
 Agents that do not require observations (e.g. open-loop agents) still participate by calling `get_obs` and waiting for `ready=true` before issuing the next action.
 
 > [!WARNING]
-> **Synchronization requirement**: Agents that have no action to submit for a given cycle must still participate in synchronization by submitting an action with no topics (`actions={}`), so sync-actions barriers can be satisfied.
+> **Synchronization requirement**: A **sync-action** agent (`async_actions = false`) that has no action to submit for a given cycle must still participate in synchronization by submitting an action with no topics (`actions={}`), so sync-actions barriers can be satisfied. An `async_actions = true` agent holds no barrier and carries no such obligation.
+
+### Deviations from the loop
+
+The loop above is a consequence of the default flags, not a contract every agent must honor. Two deviations are supported, and the viewer uses both.
+
+**Consecutive observations.** An `async_obs` agent is never gated on the observation phase: the FSM answers its `get_obs` before the readiness check and never advances its phase, so it may call `get_obs` any number of times **without submitting an action in between**. Each poll returns whatever has arrived so far; only a *complete* delivery (full spec present) is a logical step and carries a reward. A sync-obs agent that polls twice without acting is instead denied: it gets `ready=false`, and the environment logs the reason `observation not available`.
+
+**Non-acting agents.** An agent may simply never call `perform_action`. There is no "actionless" flag: being non-acting is a property of what the launcher does, not of what its config declares. The in-tree example is the viewer launcher, which calls `get_obs` and nothing else -- not even `perform_action` with an empty `actions={}` dictionary. A non-acting agent never advances `n_steps` -- the counter the environment increments when an action is applied, distinct from the logical step above -- and therefore can never trigger `max_steps_per_episode`.
+
+The two are independent: `async_obs` makes consecutive polls legal without making an agent non-acting. See [`viewer_demo`](../../experiments/setup_v0/viewer_demo.md) for an agent that combines both.
 
 > The wrapper interfaces expose a standard `reset` / `step` API compatible with algorithms such as DreamerV3 and the ones in Stable Baselines. See [wrappers.md](wrappers.md).
 
@@ -78,6 +92,9 @@ Actions are configured **per agent** (`async_actions`); there is no global actio
 - **Sync action (`async_actions = false`, the default)**: the agent's action is held until every *sync-action* agent has submitted, then they are applied together.
 - **Async action (`async_actions = true`)**: the action applies as soon as it arrives, without waiting for (or blocking) the other agents.
 
+> [!WARNING]
+> **`async_actions = true` does not mean actionless.** An agent becomes non-acting only by never calling `perform_action`, which is a launcher behavior independent of both flags. The flag changes *when* an action is applied and nothing else: an async-action agent still submits actions, still has them published to the components, still advances `n_steps`, and is still rejected if it submits again before its previous action has been applied.
+
 > [!NOTE]
 > **Why no global action flag?** Observations have a third mode — wait for your own full spec but not for the other agents — which is exactly what `obs_barrier = false` selects. Actions have no such middle ground: an action is either applied immediately or held for the sync group, both per-agent. Nothing is left for a global flag to decide.
 
@@ -95,6 +112,14 @@ Two knobs: the per-agent `async_obs`, and the global `obs_barrier` (whether the 
 Each delivered topic carries a **freshness** state (`obs_freshness`) relative to the agent's last complete delivery: `fresh` (has a value not yet shown — a fresh arrival un-marks "shown", so a re-arriving topic is fresh again), `pending` (shown in a prior incomplete poll and unchanged since, not yet completed), or `stale` (a carry-over from the last complete package). A monitor counts only `fresh` to measure each topic's true update rate.
 
 Observations have a global cross-agent barrier (`obs_barrier`) plus a per-agent `async_obs`; actions are per-agent only (`async_actions`, set via `async_action_agents`). Obs and actions are independent: an agent can be async on one and sync on the other.
+
+Each flag excludes an agent from **its own barrier only**: `async_obs` drops it from the obs barrier and leaves it in the action barrier, `async_actions` drops it from the action barrier and leaves it in the obs barrier. An agent that must hold neither -- a passive monitor such as the viewer -- has to set both.
+
+### Lifecycle barriers
+
+The sync flags govern the *per-step* barriers only. Two episode-scoped barriers -- the episode transition and shutdown done-flag deliveries -- count **every configured agent, with no exclusion**. An agent is counted as having acknowledged once it calls `get_obs` inside the window: during a transition that call returns `ready=false, episode_done=true`, and during shutdown `ready=false, run_done=true`. **Only `get_obs` acknowledges**, since `perform_action` is rejected outright in both windows. A non-acting agent therefore participates in both barriers exactly like any other agent, and for the viewer the `run_done` reply is its normal exit signal; conversely, an agent that acts but never polls is cleared only by the timeout.
+
+Agents are also outside every barrier keyed on *component* command topics: the startup readiness wait, the reset steps, `start_episode` / `stop_episode`, and the `stop` command at shutdown. This follows from configuration rather than from a flag -- no experiment gives an agent a command topic, so none of these commands ever reach one. See [environment.md](environment.md) for the full barrier matrix and the delivery timeout.
 
 ### Use cases
 
@@ -131,6 +156,11 @@ The environment does not expose a `step()` function. Instead, a logical step for
 4. **Observation retrieval**: the agent retrieves its data via `get_obs(agent_id)` once marked ready.
 
 In synchronized configurations, these phases define a shared logical step across agents. In fully asynchronous configurations, agents progress independently and no meaningful global step exists--the notion is per agent.
+
+The four phases describe a sync-obs, acting agent. They are not universal:
+
+- For an `async_obs` agent a step is a **complete delivery**, not a call. Consecutive polls that return an incomplete observation carry no reward and do not close a step, so there may be many `get_obs` calls per step. A step can therefore close without any action having been submitted.
+- A non-acting agent never performs phases 1-2 at all. It has no step count, but the environment's per-episode bookkeeping still reports it, with a zero score.
 
 ---
 

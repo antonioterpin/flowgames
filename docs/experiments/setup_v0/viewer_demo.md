@@ -3,15 +3,21 @@
 A minimal end-to-end demo: every component node (vision, the Maxon-driven
 cylinder, the torque sensor) runs on the bus under a `FlowGamesEnvironment`
 while a sinusoidal agent commands the cylinder, and the browser
-[viewer](../../guides/architecture/subsystems.md) taps the bus to show what is
-flowing through it. The same command runs against simulation or hardware —
-`FLOWGAMES_SIM` selects each node's backend — so you can confirm the wiring
+[viewer](../../guides/architecture/subsystems.md) -- registered as one more,
+non-acting agent -- pulls those signals back out of the environment and
+displays them. The same command runs against simulation or hardware --
+`FLOWGAMES_SIM` selects each node's backend -- so you can confirm the wiring
 (bus, agent loop, viewer) in sim before touching the real setup.
 
 It is intentionally not a full experiment (no reward, no reset sequence, no
 Hydra): it streams, it does not optimize.
 
 ## What the viewer shows
+
+The `Source topic` column names the bus topic each value originates from, not a
+subscription the viewer holds: the environment subscribes and caches, and the
+viewer reads through the agent interface (see
+[How it is wired](#how-it-is-wired)).
 
 | Panel | Source topic | Content |
 |---|---|---|
@@ -55,8 +61,55 @@ shutdown that stops every component and viewer process. Avoid `kill -9`
 ## How it is wired
 
 `run.py` is a thin entry point: it passes the v0 component list and the sine
-agent (from `components.py`) to the shared assembler in
+agents (from `components.py`) to the shared assembler in
 `experiments.viewer_demo.common`, which builds the network, the env config
-(zero reward, no reset), and the launcher registry. `--viewer` adds the viewer
-node via `enable_viewer`, which subscribes it to each panel's topic. `setup_v1`
-specializes the same assembler with a different component list.
+(zero reward, no reset), and the launcher registry. `setup_v1` specializes the
+same assembler with a different component list.
+
+`--viewer` does not add a bus node: it appends one more entry to the agents
+config and registers `launch_viewer_agent` as that agent's launcher.
+
+### The viewer is an agent
+
+The viewer is registered as a regular agent, with the agent id `viewer` and its
+own demo-level `AgentSpec`. Its `obs_spec` is the sorted union of every topic
+named in the viewer YAML (image streams and panel series alike), and it is
+declared `is_async=True`, which the assembler expands into `async_obs` and
+`async_actions` on the environment's agent config. Three properties follow, and
+together they are why the viewer never blocks or perturbs the agents it
+displays.
+
+**It does not subscribe to the component bus.** `launch_viewer_agent` receives
+the network config and discards it -- the viewer process is not a TinyROS node
+at all. Instead, the assembler appends each viewer topic to the publishing
+component's `observe_topics`, which subscribes the *environment* to it; the
+environment caches the latest value per topic and serves it through `get_obs`.
+Topics the environment publishes itself (the action topics) need no
+subscription -- it caches them as it dispatches them, so an agent's command is
+observable the same way a measurement is. Holding no subscription is what keeps
+the viewer from ever back-pressuring a publisher: a slow viewer just pulls less
+often and skips frames.
+
+**It pulls its observations over the environment RPC.** Its loop calls
+`get_obs(agent_id)` on a steady tick at `pull_hz` (30 Hz by default) and feeds
+each delivery into the stream buffer, ingesting only the topics the environment
+marked `fresh` so that re-polled values do not inflate the displayed per-stream
+rates. The Flask layer re-serves that buffer to the browser, which refreshes on
+its own schedule at `poll_hz`.
+
+**It never acts.** The launcher never calls `perform_action` -- not even with
+an empty `actions={}` dictionary. Async actions are not what make it
+non-acting: that flag only keeps it out of the sync-action barrier. The viewer
+is non-acting because its loop has no action step at all, and so it never
+advances a step counter. Async observations keep it out of the observation
+phase cycle as well, so it may request consecutive observations without
+submitting anything in between -- which is exactly what a display loop does.
+
+Those two flags exclude the viewer from the per-step barriers. No agent has a
+command topic, so the viewer also never receives `reset`, `start_episode` /
+`stop_episode`, or `stop`. It still takes part in the episode-transition and
+shutdown acknowledgment barriers exactly like any other agent: a
+`run_done=True` reply to one of its own `get_obs` calls is what ends the viewer
+process. For the general semantics, see
+[communication](../../guides/architecture/communication.md) and
+[environment lifecycle](../../guides/architecture/environment.md).
