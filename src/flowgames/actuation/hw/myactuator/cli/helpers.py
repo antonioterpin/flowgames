@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import argparse
 
+import goggles as gg
+
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
     MyActuatorFeedback,
     to_canlib_bitrate,
 )
-from tests.hw_diagnostics._harness import logger
+
+# The CLI's single logger, shared by every module of the package; the CLI
+# entry attaches the console handler so it reaches the terminal too.
+logger = gg.get_logger(
+    "flowgames.myactuator_cli", scope="flowgames.myactuator_cli"
+)
 
 # Wire unit is deg/s; CLI uses RPM.  1 RPM = 360 deg / 60 s = 6 deg/s.
 _DEG_S_PER_RPM = 6.0
@@ -83,6 +90,7 @@ def log_motor_status(feedback: MyActuatorFeedback) -> None:
 
 
 __all__ = [
+    "logger",
     "parse_bitrate",
     "parse_motor_speed",
     "format_can_status",

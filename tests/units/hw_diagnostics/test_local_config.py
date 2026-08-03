@@ -257,12 +257,6 @@ def _committed_configs() -> list[tuple[str, Path]]:
         for path in sorted(CONFIGS_DIR.glob("*.yaml"))
         if path.stem != "local"  # the git-ignored overlay itself
     ]
-    pairs.append(
-        (
-            "dashboard",
-            REPO_ROOT / "tests/hw_diagnostics/dashboard/configs/dashboard.yaml",
-        )
-    )
     # The node-validation camera config shares the "vision" overlay section.
     pairs.append(
         (

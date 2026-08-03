@@ -39,13 +39,17 @@ Machine-local values (serials, calibration, ports) come from a git-ignored
 | `python -m tests.hw_diagnostics.maxon.actuation_maxon_benchmark` | Maxon command/feedback latency benchmark with W&B spike logging |
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark` | Per-motor CAN command/feedback latency benchmark |
-| `python -m tests.hw_diagnostics.myactuator.myactuator_cli` | Low-level CAN CLI: read/set motor IDs, emergency stop |
 | `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
-| `python -m tests.hw_diagnostics.dashboard.app` | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md)) |
 | `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
 
-The dashboard has ordinary unit tests that *do* run on every `pytest`
-invocation: see [hardware-diagnostics tooling tests](units/hw-diagnostics.md).
+Two former residents of this tree are shipped applications, not
+diagnostics, and live in the `flowgames` package (with ordinary unit tests
+that *do* run on every `pytest` invocation):
+
+| Entry point | What it is |
+|---|---|
+| `python -m flowgames.dashboard.app` (or `./dashboard.sh`) | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md), [tests](units/dashboard.md)); its committed configs stay in `tests/hw_diagnostics/configs/` |
+| `python -m flowgames.actuation.hw.myactuator.cli` | Low-level CAN provisioning CLI: read/set motor IDs, emergency stop ([docs](../hw_diagnostics/myactuator.md)) |
 
 ## `tests/sim_diagnostics/` — simulation-mode diagnostics
 

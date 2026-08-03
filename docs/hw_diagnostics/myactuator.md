@@ -273,6 +273,12 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 
 Lower-level CLI for direct motor control, CAN ID configuration, and debugging. Conservative multi-motor strategy: refreshes setpoints periodically, repeats initial commands, inserts delays between writes, and flushes TX after each write.
 
+It is a shipped provisioning tool (its `set-id` permanently rewrites motor
+firmware CAN IDs), living next to the protocol it wraps in
+`src/flowgames/actuation/hw/myactuator/cli/`. Besides `python -m
+flowgames.actuation.hw.myactuator.cli` shown below, an installed
+environment also exposes it as the `flowgames-myactuator` console script.
+
 ### Commands
 
 #### Read CAN ID of connected motor
@@ -281,7 +287,7 @@ Reads the CAN ID of the only motor powered on the bus.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli read-id
+    flowgames.actuation.hw.myactuator.cli read-id
 ```
 
 #### Set CAN ID
@@ -291,11 +297,11 @@ Sets the CAN ID of the only powered motor on the bus. **Warning: only one motor 
 ```bash
 # Set motor CAN ID to 11
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11
+    flowgames.actuation.hw.myactuator.cli set-id 11
 
 # Set and verify
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli set-id 11 --verify
+    flowgames.actuation.hw.myactuator.cli set-id 11 --verify
 ```
 
 #### Run motors at constant speed
@@ -305,17 +311,17 @@ Send speed commands to one or more motors for a fixed duration.
 ```bash
 # Run two motors for 10 seconds, then stop
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli \
+    flowgames.actuation.hw.myactuator.cli \
     speed --motor 31=200 --motor 32=500 --seconds 10
 
 # Monitor motor replies while running
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli \
+    flowgames.actuation.hw.myactuator.cli \
     speed --motor 31=200 --motor 32=500 --seconds 10 --monitor
 
 # Send once and keep running (no automatic stop)
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli \
+    flowgames.actuation.hw.myactuator.cli \
     speed --motor 31=200 --motor 32=500 --seconds 0 --no-stop --send-rate-hz 0
 ```
 
@@ -325,7 +331,7 @@ Send stop command to one or more motors.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.myactuator_cli \
+    flowgames.actuation.hw.myactuator.cli \
     stop --motor-id 31 --motor-id 32
 ```
 

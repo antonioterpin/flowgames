@@ -4,7 +4,7 @@
 # values for YOUR tabletop water channel and the machine driving it. Each
 # top-level section is deep-merged over the committed config with the same
 # name (vision -> configs/vision.yaml, dashboard ->
-# dashboard/configs/dashboard.yaml, ...): nested dicts merge key by key,
+# configs/dashboard.yaml, ...): nested dicts merge key by key,
 # scalars and lists are replaced whole, and a null value counts as
 # "not set". The overlay also applies when a script is run with an explicit
 # --config.

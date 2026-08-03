@@ -38,6 +38,7 @@ src/
     torque/                       # Torque/drag sensing
     aux_nodes/                    # Auxiliary processing nodes
     viewer/                       # Live streaming
+    dashboard/                    # Hardware dashboard web app
     sim_water_channel/            # Physics simulation node
 
   experiments/                    # Concrete experimental setups (not part of the library)

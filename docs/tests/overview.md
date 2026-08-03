@@ -15,9 +15,11 @@ tests/
     environment/            Env config validation, state/types, autowiring
       fsm/                  Finite state machine transitions and thread safety
       wrappers/             Gym wrapper API contract
+    dashboard/              Dashboard web app (motor auto-detection, lifecycle)
     experiments/            Experiment orchestration (solvers, rewards, presets)
     filter_bank/            Filter bank launcher and publisher behavior
-    hw_diagnostics/         Unit tests for the diagnostics dashboard tooling
+    hw_diagnostics/         Diagnostics tooling (harness, local config,
+                            detect-port, vision diagnostic)
     torque/
       hw/                   Hardware torque sensor (GSV3)
       sim/                  Simulated torque sensor and publisher

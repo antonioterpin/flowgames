@@ -13,6 +13,7 @@ vision
 experiments
 sim-water-channel
 viewer
+dashboard
 filter-bank
 hw-diagnostics
 ```
@@ -28,5 +29,6 @@ hw-diagnostics
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup |
 | [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake mode), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |
+| [Dashboard](dashboard.md) | Dashboard web app (motor auto-detection, lifecycle, hide-what-is-not-detected) |
 | [Filter Bank](filter-bank.md) | Filter-bank launcher and publisher |
-| [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics dashboard (auto-detection, lifecycle), vision diagnostic imports |
+| [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics harness, machine-local config overlay, detect-port helpers, vision diagnostic imports |

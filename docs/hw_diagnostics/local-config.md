@@ -75,7 +75,7 @@ template is self-describing.
 
 - **One section per config.** Each top-level `local.yaml` section is named
   after the config it overlays: `vision` -> `configs/vision.yaml`,
-  `dashboard` -> `dashboard/configs/dashboard.yaml`, and so on. For
+  `dashboard` -> `configs/dashboard.yaml`, and so on. For
   dashboard sub-configs the section is the config file's stem, so a custom
   `config:` path named `maxon.yaml` still picks up the `maxon` section. The
   node-validation camera config

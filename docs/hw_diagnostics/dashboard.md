@@ -6,9 +6,11 @@ sliding-window torque plots, per-motor sinusoid controls with an overlaid
 commanded-vs-feedback plot, a live camera + flow stream, and a measured loop
 frequency and status badge per component.
 
-It lives in `tests/hw_diagnostics/dashboard/` and is the all-in-one successor
-to the individual diagnostic scripts — use it to drive and watch the whole
-setup at once.
+It is a shipped app: the code lives in `src/flowgames/dashboard/` (a sibling
+of the `flowgames.viewer` Flask app), its committed configs live with the
+diagnostics family in `tests/hw_diagnostics/configs/`, and it is the
+all-in-one successor to the individual diagnostic scripts — use it to drive
+and watch the whole setup at once.
 
 The dashboard is **dynamic**: every node is enabled in the default config,
 and whatever is not detected at startup simply does not show up. A node whose
@@ -51,8 +53,8 @@ The equivalent manual invocation:
 ```bash
 # hardware
 GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock TMPDIR=$HOME/uvtmp \
-  uv run --extra dev python -m tests.hw_diagnostics.dashboard.app \
-  --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml --port 4321
+  uv run --extra dev python -m flowgames.dashboard.app \
+  --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 
 Then open <http://localhost:4321> on the host machine. The server binds
@@ -66,8 +68,8 @@ backend (simulated torque/actuators, a synthetic camera, no laser):
 ```bash
 FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
   TMPDIR=$HOME/uvtmp uv run --extra dev python -m \
-  tests.hw_diagnostics.dashboard.app \
-  --config tests/hw_diagnostics/dashboard/configs/dashboard.yaml --port 4321
+  flowgames.dashboard.app \
+  --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 
 Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
@@ -83,15 +85,16 @@ that, leaving motors spinning / the laser lit, so avoid it.
 ## Configuration
 
 The dashboard is entirely driven by a YAML layout file
-(`configs/dashboard.yaml`). Each section can be turned off with
+(`tests/hw_diagnostics/configs/dashboard.yaml`). Each section can be turned
+off with
 `enabled: false`; every enabled node is started in its own worker. The
 component configs it points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are
 the same ones the standalone diagnostics use.
 
 Machine-local values (the torque amplifier serials, the calibration
 homography, port pins) are **not** in these committed files: they come from
-the git-ignored overlay `configs/local.yaml`, layered over every config the
-dashboard loads. On a fresh install, set that up first -- see
+the git-ignored overlay `tests/hw_diagnostics/configs/local.yaml`, layered
+over every config the dashboard loads. On a fresh install, set that up first -- see
 [local configuration](local-config.md); a node whose local values are
 still unset reports `missing` with the fix in its not-detected entry and the
 server terminal.

@@ -12,6 +12,12 @@ package-dir = { "" = "src" }
 where = ["src"]
 include = ["flowgames*"]
 
+# Non-Python assets the Flask apps serve at runtime; without this the wheel
+# would ship the packages but not their pages.
+[tool.setuptools.package-data]
+"flowgames.dashboard" = ["templates/*.html", "static/*"]
+"flowgames.viewer" = ["templates/*.html", "static/*"]
+
 [project]
 name = "flowgames"
 version = "0.1.0"
@@ -129,6 +135,10 @@ Homepage = "https://github.com/antonioterpin/flowgames"
 Repository = "https://github.com/antonioterpin/flowgames"
 Documentation = "https://github.com/antonioterpin/flowgames#readme"
 Issues = "https://github.com/antonioterpin/flowgames/issues"
+
+[project.scripts]
+flowgames-dashboard = "flowgames.dashboard.app:main"
+flowgames-myactuator = "flowgames.actuation.hw.myactuator.cli.cli:main"
 
 # Optional dependencies
 [project.optional-dependencies]
