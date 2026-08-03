@@ -11,7 +11,8 @@
 ## Good comment example
 
 ```python
-# Keep gradient magnitudes comparable across resolutions to prevent training instability.
+# Keep gradient magnitudes comparable across resolutions to prevent training
+# instability.
 ```
 
 ---

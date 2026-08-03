@@ -53,7 +53,8 @@ forever.
 # configs/config.yaml
 spec:
   trajectory_path: ???                 # path to .csv or .npz file
-  rate_hz: 30.0                        # float for fixed-rate; null for per-event CSV
+  rate_hz: 30.0                        # float for fixed-rate; null for
+                                       # per-event CSV
   on_exhausted: stop                   # stop | hold | loop
   motors:
     - { id: 30, name: prop_0, max_rpm: 350.0 }

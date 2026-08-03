@@ -261,19 +261,29 @@ All parameters:
 ```python
 agents_config = AgentsConfig.make(
     # Synchronization
-    obs_barrier: bool,                     # Do the sync-obs agents wait for each other?
+    obs_barrier: bool,                     # Do the sync-obs agents wait for
+                                           # each other?
 
     # RPC communication
-    env_agent_rpc_port: int,               # Port for agent-environment communication
-    env_agent_server_name: str,            # Server name (usually "flowgames.agent.server")
+    env_agent_rpc_port: int,               # Port for agent-environment
+                                           # communication
+    env_agent_server_name: str,            # Server name (usually
+                                           # "flowgames.agent.server")
 
     # Configuration
-    game: str | dict[str, str],            # Path to YAML file or dict mapping agent IDs to reward fns
-    obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to observation topics
-    filters_config: dict | str | None = None,      # Path to YAML file or dict (optional)
-    video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,     # Dict mapping agent IDs to VideoLogSpec mappings (optional)
-    async_obs_agents: set[str] | None = None,        # Agent IDs that take partial obs (per-agent)
-    async_action_agents: set[str] | None = None,     # Agent IDs whose actions apply immediately (per-agent)
+    game: str | dict[str, str],            # Path to YAML file or dict mapping
+                                           # agent IDs to reward fns
+    obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to
+                                           # observation topics
+    filters_config: dict | str | None = None,      # Path to YAML file or dict
+                                                   # (optional)
+    # Dict mapping agent IDs to VideoLogSpec mappings (optional)
+    video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
+    async_obs_agents: set[str] | None = None,        # Agent IDs that take
+                                                     # partial obs (per-agent)
+    async_action_agents: set[str] | None = None,     # Agent IDs whose actions
+                                                     # apply immediately
+                                                     # (per-agent)
 )
 ```
 

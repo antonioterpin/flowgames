@@ -141,7 +141,8 @@ actuators:
   - name: myactuator                  # maxon | apisqueen | myactuator
     enabled: true
     config: tests/hw_diagnostics/configs/myactuator.yaml
-    detect_channel: true              # CAN channel (myactuator); else detect_port
+    detect_channel: true              # CAN channel (myactuator); else
+                                      # detect_port
     rate_hz: 30                       # command/feedback loop rate
     groups:                           # optional id-range sub-sections
       - {label: "cylinders", motor_label: "cylinder", min: 1, max: 18}

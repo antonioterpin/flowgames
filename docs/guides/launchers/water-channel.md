@@ -64,7 +64,8 @@ config = {
 ```python
 def update_state_fn(sim_params, actuator_values, sensor_values, state_values):
     # sim_params is the state_update_config
-    # actuator_values is a dict mapping topic -> latest message (or None if not received yet)
+    # actuator_values is a dict mapping topic -> latest message (or None if not
+    # received yet)
     propeller_cmd = actuator_values["propeller"]
     if propeller_cmd is None:
         propeller_cmd = 0.0

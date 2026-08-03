@@ -852,15 +852,12 @@ class ActuatorMaxon(Actuator):
         ret = self.epos.VCS_SetPositionProfile(
             self.keyhandle,
             self.NodeID,
-            c_int(
-                300
-            ),  # velocity in rpm at which the motor will approach the target position
-            c_int(
-                600
-            ),  # acceleration in rpm/s at which the motor will approach the target position
-            c_int(
-                600
-            ),  # deceleration in rpm/s at which the motor will approach the target position
+            # velocity (rpm) at which the motor approaches the target position
+            c_int(300),
+            # acceleration (rpm/s) at which the motor approaches the target
+            c_int(600),
+            # deceleration (rpm/s) at which the motor approaches the target
+            c_int(600),
             byref(self.error_code),
         )
         self.handle_maxon_returns(

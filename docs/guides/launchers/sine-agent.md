@@ -6,7 +6,8 @@ This launcher runs agents that generate sinusoidal control signals as open-loop 
 
 ### Rules
 
-- The agent starts time tracking from launch and maintains continuous elapsed time.
+- The sine phase anchors to each episode's first ready observation.
+- It is not tracked continuously from launch: every episode starts at phase 0.
 - The command output is normalized in [-1.0, 1.0] per actuator.
 - Physical amplitude scaling is applied by the actuator configuration.
 - The agent polls continuously and sends actions whenever ready.

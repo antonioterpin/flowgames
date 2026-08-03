@@ -16,7 +16,8 @@ uv run pre-commit run --hook-stage push --all-files
 
 # Add dependency
 uv add <package>                   # Runtime
-uv add --optional dev <package>    # Dev dep -> [project.optional-dependencies].dev
+uv add --optional dev <package>    # Dev dep ->
+                                   # [project.optional-dependencies].dev
 ```
 
 > Dev dependencies live in the `dev` **extra**
