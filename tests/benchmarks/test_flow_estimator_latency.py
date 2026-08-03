@@ -6,12 +6,13 @@ practice); on a CPU-only jax install it is skipped, since the CPU fallback is
 ~40x too slow and not representative. Run with the GPU jaxlib, e.g.:
 
     uv run --extra cuda13 \
-        pytest tests/units/vision/test_flow_estimator_latency.py
+        pytest tests/benchmarks -m benchmark
 """
 
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import goggles as gg
 import jax
@@ -19,13 +20,16 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from tests.sim_diagnostics.vision_flow import (
-    DEFAULT_CONFIG,
+from tests.support.flow_estimator import (
     build_flow_estimator,
     flow_shape_from_config,
 )
 
+CONFIG = Path(__file__).resolve().parent / "configs" / "flow_estimator.yaml"
 LATENCY_THRESHOLDS_S = [0.003]
+# Timed steps after the compile warm-up. The median of these is compared
+# against the threshold, so a single scheduler hiccup cannot fail the run.
+_N_STEPS = 20
 
 
 def _has_gpu() -> bool:
@@ -41,7 +45,7 @@ def _has_gpu() -> bool:
 @pytest.mark.parametrize("threshold_s", LATENCY_THRESHOLDS_S)
 def test_flow_estimator_latency_under_threshold(threshold_s: float) -> None:
     """The jitted flow estimate must run under the latency threshold (GPU)."""
-    cfg = gg.load_configuration(DEFAULT_CONFIG)
+    cfg = gg.load_configuration(str(CONFIG))
     image_shape = tuple(cfg["camera"]["image_shape"])
     estimator_config = cfg["ff_estimator_config"]
     flow_shape = flow_shape_from_config(image_shape, estimator_config)
@@ -58,7 +62,7 @@ def test_flow_estimator_latency_under_threshold(threshold_s: float) -> None:
     step_fn(i1, i2, state).block_until_ready()
 
     times = []
-    for _ in range(20):
+    for _ in range(_N_STEPS):
         start = time.perf_counter()
         step_fn(i1, i2, state).block_until_ready()
         times.append(time.perf_counter() - start)

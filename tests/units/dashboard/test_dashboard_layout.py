@@ -1,43 +1,14 @@
-"""Tests for dashboard lifecycle and hide-what-is-not-detected behavior.
+"""Tests for the dashboard layout built from the config.
 
-Three layers cooperate so absent hardware never shows up:
-
-* ``_build_layout`` drops actuators whose motor list is empty (nothing
-  configured or the startup scan found nothing), so no dead panel renders.
-* ``_start_workers`` spawns no worker for them and reports ``missing`` so the
-  UI's not-detected strip can say why.
-* ``Worker.run`` classifies a *setup* failure as ``missing`` (hidden by the
-  frontend) but a failure after setup as ``error`` (stays visible: hardware
-  that WAS there and broke must not silently disappear).
+``_build_layout`` decides what renders: it drops actuators whose motor
+list is empty (nothing configured, or the startup scan found nothing) so
+no dead panel appears, buckets the remaining motors into the configured
+id-range groups, and passes the scan's hidden ids through for the panel
+note. Which workers then start, and what status they report, is covered
+by ``test_dashboard_workers.py``.
 """
 
-import pytest
-
 from flowgames.dashboard import app
-from flowgames.dashboard.state import DashboardState
-from flowgames.dashboard.workers import (
-    ActuatorWorker,
-    CameraWorker,
-    TorqueWorker,
-    Worker,
-)
-
-
-def _state() -> DashboardState:
-    return DashboardState(torque_window=8, motor_window=8)
-
-
-class _SetupFails(Worker):
-    def setup(self) -> None:
-        raise RuntimeError("no such device")
-
-
-class _LoopFails(Worker):
-    def loop(self) -> None:
-        raise RuntimeError("cable pulled")
-
-
-# ---- _build_layout -------------------------------------------------------
 
 
 def test_layout_drops_actuators_without_motors() -> None:
@@ -168,83 +139,3 @@ def test_layout_without_groups_yields_one_unlabeled_group() -> None:
     assert layout["actuators"][0]["groups"] == [
         {"label": None, "motors": motors}
     ]
-
-
-# ---- _start_workers ------------------------------------------------------
-
-
-def test_start_workers_skips_motorless_actuator_and_reports_missing(
-    monkeypatch,
-) -> None:
-    """No worker spawns for a motorless actuator; its status says why."""
-    spawned: list[str] = []
-    monkeypatch.setattr(app, "_spawn", lambda w: spawned.append(w.node_name))
-    state = _state()
-    app._start_workers(
-        {
-            "actuators": [
-                {
-                    "name": "myactuator",
-                    "enabled": True,
-                    "motors": [],
-                    "detect_note": "no motors answered on CAN ch 0",
-                },
-                {
-                    "name": "maxon",
-                    "enabled": True,
-                    "motors": [{"id": 1, "label": "m"}],
-                },
-                {"name": "apisqueen", "enabled": False, "motors": []},
-            ]
-        },
-        state,
-    )
-    assert spawned == ["maxon"]
-    status = state.status_snapshot()
-    assert status["myactuator"] == "missing: no motors answered on CAN ch 0"
-    assert status["apisqueen"] == "off"
-
-
-# ---- Worker.run status classification ------------------------------------
-
-
-def test_setup_failure_reports_missing() -> None:
-    """A worker whose setup raises reports ``missing`` (frontend hides it)."""
-    state = _state()
-    _SetupFails("maxon", state).run()
-    assert state.status_snapshot()["maxon"] == "missing: no such device"
-
-
-def test_loop_failure_after_setup_reports_error() -> None:
-    """A worker that breaks after coming online stays visible as an error."""
-    state = _state()
-    _LoopFails("torque_1", state).run()
-    assert state.status_snapshot()["torque_1"] == "error: cable pulled"
-
-
-def test_torque_loop_rejects_use_before_setup() -> None:
-    """Torque acquisition fails clearly when setup has not run."""
-    worker = TorqueWorker("torque_1", _state(), {"rate_hz": 50})
-
-    with pytest.raises(RuntimeError, match="requires successful setup"):
-        worker.loop()
-
-
-def test_actuator_loop_rejects_use_before_setup() -> None:
-    """Actuator commands fail clearly when setup has not run."""
-    worker = ActuatorWorker(
-        "maxon", _state(), {"rate_hz": 30, "motors": [{"id": 1}]}
-    )
-
-    with pytest.raises(RuntimeError, match="requires successful setup"):
-        worker.loop()
-
-
-def test_camera_loops_reject_use_before_setup() -> None:
-    """Camera acquisition and estimation require successful setup."""
-    worker = CameraWorker("camera", _state(), {"rate_hz": 5})
-
-    with pytest.raises(RuntimeError, match="requires successful setup"):
-        worker._grab_loop()
-    with pytest.raises(RuntimeError, match="requires successful setup"):
-        worker.loop()

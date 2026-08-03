@@ -30,6 +30,10 @@ _LIVE_HW_PATHS = (
     "tests/units/actuation/hw/test_myactuator_hardware.py",
 )
 
+# Test locations that assert a timing budget rather than a behavior.
+# Items under these paths are auto-marked ``benchmark`` during collection.
+_BENCHMARK_PATHS = ("tests/benchmarks/",)
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 def pytest_collection_modifyitems(
@@ -37,7 +41,7 @@ def pytest_collection_modifyitems(
 ) -> None:
     """Skip opt-in tests unless explicitly selected.
 
-    Three opt-in gates:
+    Four opt-in gates:
 
     - ``run_explicitly``: skipped unless the ``-m`` expression mentions the
       marker.
@@ -50,6 +54,10 @@ def pytest_collection_modifyitems(
       ``FLOWGAMES_RUN_HW_TESTS=1`` is set or the ``-m`` expression mentions
       the marker. Keeps blanket runs (CI, the pre-push pytest hook, parallel
       local suites) from re-taring or reconfiguring lab devices.
+    - ``benchmark``: tests asserting a timing budget. Auto-applied by path
+      (``_BENCHMARK_PATHS``); skipped unless the ``-m`` expression mentions
+      the marker, since a threshold measured on a loaded machine reports
+      noise rather than a regression.
     """
     selected = config.getoption("-m")
     # The substring checks below are deliberate, not exact matches: any -m
@@ -64,6 +72,7 @@ def pytest_collection_modifyitems(
     integration_env = os.environ.get("FLOWGAMES_RUN_SIM_INTEGRATION") == "1"
     live_hw_selected = bool(selected) and "live_hw" in selected
     live_hw_env = os.environ.get("FLOWGAMES_RUN_HW_TESTS") == "1"
+    benchmark_selected = bool(selected) and "benchmark" in selected
 
     skip_run_explicitly = pytest.mark.skip(
         reason="Skipped unless explicitly selected with -m run_explicitly"
@@ -80,11 +89,17 @@ def pytest_collection_modifyitems(
             "FLOWGAMES_RUN_HW_TESTS=1 is set or selected with -m live_hw"
         )
     )
+    skip_benchmark = pytest.mark.skip(
+        reason="Asserts a timing budget; skipped unless selected with "
+        "-m benchmark"
+    )
     rootpath = config.rootpath
     for item in items:
         rel_path = item.path.relative_to(rootpath).as_posix()
         if any(rel_path.startswith(prefix) for prefix in _LIVE_HW_PATHS):
             item.add_marker(pytest.mark.live_hw)
+        if any(rel_path.startswith(prefix) for prefix in _BENCHMARK_PATHS):
+            item.add_marker(pytest.mark.benchmark)
         if "run_explicitly" in item.keywords and not run_explicitly_selected:
             item.add_marker(skip_run_explicitly)
         if (
@@ -99,6 +114,8 @@ def pytest_collection_modifyitems(
             and not live_hw_env
         ):
             item.add_marker(skip_live_hw)
+        if "benchmark" in item.keywords and not benchmark_selected:
+            item.add_marker(skip_benchmark)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

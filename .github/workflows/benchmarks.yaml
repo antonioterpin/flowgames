@@ -28,11 +28,11 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      # The heavier end-to-end benchmark smoke tests are marked
-      # ``@pytest.mark.benchmark`` and opted out of by default via
-      # ``pytest.ini`` (``-m "not benchmark"``). Run them explicitly here to
-      # catch bitrot in the benchmark code paths (data loaders, model setup,
-      # a few projection/training steps). Tests skip gracefully when the
-      # in-repo datasets are absent, so this stays green on a clean runner.
+      # Everything under ``tests/benchmarks/`` is auto-marked ``benchmark``
+      # by ``tests/conftest.py`` and skipped unless selected, so a blanket
+      # ``pytest`` run never times anything. Selecting the marker here
+      # catches bitrot in the benchmark code paths. A benchmark whose
+      # target accelerator is absent skips itself (the flow-estimator
+      # latency check is a GPU target), so this stays green on a CPU runner.
       - name: Run benchmarks
-        run: uv run pytest -m benchmark
+        run: uv run pytest -m benchmark --no-cov

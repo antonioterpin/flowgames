@@ -18,9 +18,10 @@ script uses that prefix.
 `tests/node_validation/` to `test_*.py` would make every plain `pytest`
 run import it — and, for the hardware diagnostics, open serial ports.
 Keep diagnostic entry points *without* the `test_` prefix; conversely,
-anything named `test_*.py` must be safe to collect everywhere (long or
-disruptive tests opt out via the `run_explicitly` marker instead, as
-`tests/soak/` does).
+anything named `test_*.py` must be safe to collect everywhere. Long,
+disruptive, or timing-sensitive tests opt out via a marker instead:
+`run_explicitly` for `tests/soak/`, `benchmark` for
+[`tests/benchmarks/`](benchmarks.md).
 
 ## `tests/hw_diagnostics/` — manual hardware diagnostics
 
@@ -65,11 +66,23 @@ Headless, file-based diagnostics that need no hardware (run with
 ## `tests/node_validation/` — node-level validation
 
 Multi-process validation of production launchers over TinyROS, run
-manually (not collected, same naming contract).
+manually (not collected, same naming contract). Unlike the diagnostics
+above, these **gate**: the entry point exits non-zero on failure, so a
+run can be wired into a release check instead of only printing counts.
 
 | Entry point | What it is |
 |---|---|
 | `python -m tests.node_validation.vision_launcher.run` | Two-node camera validation: a command node monitors the vision node created by `launch_camera` (images, flow, seeding density) and exercises its lifecycle |
+
+`vision_launcher.run` exits `1` when the camera node never reports ready,
+when any monitored stream delivers fewer than `--min-messages` messages
+(default 1), or when the worker process outlives its 30 s join timeout;
+`0` otherwise. Raise the bar for a longer run:
+
+```bash
+python -m tests.node_validation.vision_launcher.run \
+    --duration 60 --min-messages 100
+```
 
 ## `tests/soak/` — soak tests
 
