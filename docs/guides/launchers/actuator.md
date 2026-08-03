@@ -39,7 +39,8 @@ config = {
     "sim_publish_delay_min_s": 0.000,     # optional
     "sim_publish_delay_max_s": 0.002,     # optional (adds up to 2ms jitter)
     "info_topic": "system.info",          # needed to communicate to the
-                                          # environment the state of the actuators (e.g. "ready")
+                                          # environment the state of the
+                                          # actuators (e.g. "ready")
 }
 ```
 
@@ -57,7 +58,8 @@ config = {
     "publish_feedback": True,               # enable publishing on HW
     "sampling_hz": 10.0,
     "info_topic": "system.info",            # needed to communicate to the
-                                            # environment the state of the actuators (e.g. "ready")
+                                            # environment the state of the
+                                            # actuators (e.g. "ready")
 }
 ```
 

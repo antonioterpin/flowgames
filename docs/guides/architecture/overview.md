@@ -41,18 +41,22 @@ src/
     dashboard/                    # Hardware dashboard web app
     sim_water_channel/            # Physics simulation node
 
-  experiments/                    # Concrete experimental setups (not part of the library)
+  experiments/                    # Concrete experimental setups (not part of
+                                  # the library)
     drag_control/                 # Closed-loop drag control (PPO / Dreamer)
       common/                     #   shared agents, rewards, filters
       setup_v0/                   #   version-0 physical setup
       setup_v1/                   #   version-1 physical setup
-    open_loop_optimization/       # Open-loop sine-sweep optimisation (same common/setup_v0/setup_v1 layout)
+    open_loop_optimization/       # Open-loop sine-sweep optimisation (same
+                                  # common/setup_v0/setup_v1 layout)
     replay/                       # Trajectory replay (same layout)
     viewer_demo/                  # Live-viewer demo (same layout)
-    shared/                       # Configs and helpers shared across all experiments
+    shared/                       # Configs and helpers shared across all
+                                  # experiments
 
 tests/
-  units/                          # Fast, isolated unit tests (environment, FSM, sim, hw, vision, ...)
+  units/                          # Fast, isolated unit tests (environment, FSM,
+                                  # sim, hw, vision, ...)
   node_validation/                # Node-level validation tests
   sim_diagnostics/                # Simulation diagnostics
   hw_diagnostics/                 # Manual hardware bring-up scripts
@@ -63,8 +67,10 @@ docs/
   agents/                         # Agent design and configuration
   experiments/                    # Experiment documentation by setup
   guides/
-    architecture/                 # Description of code structure, design patterns
-    launchers/                    # Launcher scripts and operational entry points
+    architecture/                 # Description of code structure, design
+                                  # patterns
+    launchers/                    # Launcher scripts and operational entry
+                                  # points
   hw_diagnostics/                 # User guides for hardware diagnostic scripts
   standards/                      # Coding standards (one file per topic)
   tests/                          # Test suite documentation

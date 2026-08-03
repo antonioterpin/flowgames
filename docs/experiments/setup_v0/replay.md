@@ -53,8 +53,10 @@ forever.
 
 ```yaml
 # configs/config.yaml
-props: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz, on_exhausted} block
-motor: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz, on_exhausted} block
+props: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz,
+              # on_exhausted} block
+motor: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz,
+              # on_exhausted} block
 
 n_episodes: 1
 max_steps_per_episode: 1800

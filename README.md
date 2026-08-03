@@ -46,7 +46,8 @@ of control algorithms**.
 ```bash
 git clone https://github.com/antonioterpin/flowgames.git
 cd flowgames
-uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU support
+uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU
+                             # support
 ```
 
 Developing FlowGames itself? See the
@@ -59,7 +60,8 @@ FlowGames ships two interchangeable backends — `hardware` for deployment and
 environment variable (e.g. via a `.env` file):
 
 ```bash
-FLOWGAMES_SIM=true          # swap every hardware module for its sim counterpart on import
+FLOWGAMES_SIM=true          # swap every hardware module for its sim counterpart
+                            # on import
 ```
 
 ## Documentation

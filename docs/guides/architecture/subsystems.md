@@ -14,7 +14,8 @@ Hardware components follow this standard structure:
 
 ```text
 <subsystem>/
-  <abstract>.py        # Abstract base class + config + factory (get_<subsystem>)
+  <abstract>.py        # Abstract base class + config + factory
+                       # (get_<subsystem>)
   publisher.py         # or controller.py--ComponentNode wrapping the driver
   <launcher>.py        # Process launcher function
   hw/

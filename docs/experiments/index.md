@@ -35,12 +35,14 @@ code for all of its setups, so editing one experiment across `setup_v0` and
 ```
 src/experiments/
 ├── shared/                       # imported by MORE THAN ONE experiment
-│   ├── configs/                  # base hardware YAMLs + Hydra groups (see below)
+│   ├── configs/                  # base hardware YAMLs + Hydra groups (see
+                                  # below)
 │   ├── agents/sine.py            # open-loop sinusoidal reference agent
 │   ├── data_collection.py        # offline dataset collection
 │   ├── rewards.py                # reusable reward implementations
 │   └── experiment_lifecycle.py   # env setup + shutdown coordination
-└── <experiment>/                 # open_loop_optimization · drag_control · replay · viewer_demo
+└── <experiment>/                 # open_loop_optimization · drag_control ·
+                                  # replay · viewer_demo
     ├── common/                   # shared across this experiment's setups
     ├── setup_v0/                 # serial-rig wiring
     └── setup_v1/                 # CAN-rig wiring
