@@ -22,8 +22,11 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 - `command_topic` (str): Command topic for start/stop/episode commands.
 - `info_topic` (str): Node lifecycle/status topic.
 - `sampling_hz` (dict[str, float]): Per-stream sampling frequencies in Hz. Each stream is scheduled independently according to its frequency. A stream must appear here if it is either published or logged.
-- `camera_config` (dict): Backend camera parameters (`camera_model`, resolution, `triggered_mode`, ...). On hardware with the Optolution camera this is also where the laser keys live (`laser_port`, `laser_name`, `laser_baud_rate`, `laser_freq`, `laser_ener_percent`, `laser_interf`, `detect_laser_port`); in simulation they are not required.
-- `first_episode_number` (int): First episode index for the episodic logger. Not in `REQUIRED_CONFIG_KEYS`, but hard-indexed by the launcher, so omitting it raises `KeyError` at startup rather than a validation error.
+- `camera_config` (dict): Backend camera parameters (`camera_model`, resolution, `triggered_mode`, ...).
+  - On hardware with the Optolution camera this is also where the laser keys live: `laser_port`, `laser_name`, `laser_baud_rate`, `laser_freq`, `laser_ener_percent`, `laser_interf`, `detect_laser_port`.
+  - In simulation the laser keys are not required.
+- `first_episode_number` (int): First episode index for the episodic logger.
+  - Not in `REQUIRED_CONFIG_KEYS`, but hard-indexed by the launcher, so omitting it raises `KeyError` at startup rather than the `ValueError` above.
 
 #### Optional
 - `publish` (dict[str, bool]): Per-stream publish flags. For `image` and `flow`, publishing records summary statistics (min/mean/max) for each channel rather than the full payload. For `seeding_density`, the payload value itself is published.
@@ -39,18 +42,18 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 config = {
     "name": "flowgames.vision.publisher",          # required launcher name
     "command_topic": "vision.command",             # command topic for
-                                                    # start/stop/episode commands
+                                                   # start/stop/episode commands
     "info_topic": "system.info",                   # node lifecycle/status topic
     "first_episode_number": 0,                     # first episode index for
-                                                    # the episodic logger
+                                                   # the episodic logger
     "camera_config": {                             # backend camera parameters
         "camera_model": "optolution",
         "image_width": 512,
         "image_height": 512,
         "triggered_mode": False,                   # True on the triggered
-                                                    # hardware camera, which
-                                                    # also carries the laser_*
-                                                    # keys here
+                                                   # hardware camera, which
+                                                   # also carries the laser_*
+                                                   # keys here
     },
     "sampling_hz": {
         "image": 20.0,                             # image acquisition/publish-log rate
@@ -61,7 +64,7 @@ config = {
         "image": True,                             # publish image pair to image_topic
         "flow": True,                              # publish flow tensor to flow_topic
         "seeding_density": False,                  # publish seeding density to
-                                                    # seeding_density_topic
+                                                   # seeding_density_topic
     },
     "log": {
         "image": True,                             # log image min/mean/max
@@ -70,7 +73,7 @@ config = {
     },
     "log_full_s": {
         "image": 1.0,                              # full image payload logging every 1 second
-                                                    # (None to disable)
+                                                   # (None to disable)
         "flow": None,                              # full flow payload logging disabled
     },
     "image_topic": "vision.images",                # output topic for images

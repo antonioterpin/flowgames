@@ -6,7 +6,8 @@ This launcher runs agents that generate sinusoidal control signals as open-loop 
 
 ### Rules
 
-- The sine phase is anchored to the first ready observation of each episode, not to launch: `t_start` is re-seeded on every not-ready-to-ready transition, so each episode restarts from phase 0. The reset / torque-reference window before an episode starts is jitter-dependent, and re-anchoring keeps every episode reproducible.
+- The sine phase anchors to each episode's first ready observation.
+- It is not tracked continuously from launch: every episode starts at phase 0.
 - The command output is normalized in [-1.0, 1.0] per actuator.
 - Physical amplitude scaling is applied by the actuator configuration.
 - The agent polls continuously and sends actions whenever ready.

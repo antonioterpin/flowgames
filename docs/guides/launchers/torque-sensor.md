@@ -16,7 +16,8 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 #### Required (both SIM and HW)
 - `name` (str): TinyROS node name. Used to look up publisher topics.
 - `sampling_hz` (float): Sampling/acquisition rate in Hz (> 0).
-- `first_episode_number` (int): First episode index for the episodic logger. Hard-indexed by the launcher, so omitting it raises `KeyError` at startup.
+- `first_episode_number` (int): First episode index for the episodic logger.
+  - Hard-indexed by the launcher, so omitting it raises `KeyError` at startup.
 
 #### Optional (both SIM and HW)
 - `publish_torque` (bool): Whether to publish torque measurements.
