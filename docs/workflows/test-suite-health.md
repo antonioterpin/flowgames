@@ -113,15 +113,26 @@ mutant is equivalent, and the answer is to move on. `flag_to_bool`'s
 mutants also survive, and there the reading is the opposite: nothing in
 the suite calls it at all.
 
-## Periodic deep review
+## Periodic review
 
-Mirror violations, duplicated fixtures, tests that assert what a mock was
-told to return — no gate recognises these; they need a reader. Twice a year,
-or after a burst of test-writing, re-run the audit that produced issues
-[#76–#88](https://github.com/antonioterpin/flowgames/issues/89): read the
-test folders next to the implementations they cover and ask what does not
-look professional. File what it finds as issues rather than fixing it in
-place, so each class of finding can be fixed and closed on its own.
+Every gate above answers a question about whether the suite *runs*. The
+defects it cannot see are the ones about how the suite is *written*: a test
+asserting what a mock was told to return, a fixture copied into four files,
+a folder that has stopped mirroring the package it covers. All of them pass
+green, so only a reader finds them.
+
+A reader on a schedule, not on memory. `.github/workflows/test-suite-review.yaml`
+opens an issue on the first day of each quarter carrying
+[the checklist](https://github.com/antonioterpin/flowgames/blob/main/.github/test-suite-review-checklist.md)
+— assertions that cannot fail, mirror structure, duplicated fixtures,
+determinism, untested modules, and whether the test docs still say
+something true. It opens nothing while a previous review is still open, so
+an unfinished pass is extended rather than forked.
+
+Work the checklist against the current tree and file what it finds as
+separate issues, one per class, so each can be fixed and closed on its own
+instead of becoming a single unbounded cleanup. `workflow_dispatch` starts
+a pass early — after a burst of test-writing, say.
 
 For a single pull request, `/code-review ultra` covers the same ground on
 the diff.
