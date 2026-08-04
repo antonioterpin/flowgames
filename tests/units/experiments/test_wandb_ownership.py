@@ -54,7 +54,7 @@ class _FakeEnv:
 
 
 @pytest.fixture
-def _fake_env() -> type[_FakeEnv]:
+def fake_env() -> type[_FakeEnv]:
     """A fresh ``_FakeEnv``, so recorded configs never leak between tests."""
 
     class _Fresh(_FakeEnv):
@@ -74,10 +74,10 @@ def _spy(
 
 
 def test_run_flowgames_experiment_attaches_no_wandb_handler(
-    monkeypatch: pytest.MonkeyPatch, _fake_env: type[_FakeEnv]
+    monkeypatch: pytest.MonkeyPatch, fake_env: type[_FakeEnv]
 ) -> None:
     """The lifecycle driver hands its W&B fields to the env, attaching none."""
-    spy = _spy(monkeypatch, lifecycle_module, _fake_env)
+    spy = _spy(monkeypatch, lifecycle_module, fake_env)
 
     run_flowgames_experiment(
         experiment_name="replay_v1",
@@ -95,10 +95,16 @@ def test_run_flowgames_experiment_attaches_no_wandb_handler(
     assert (
         spy.wandb == []
     ), f"The lifecycle driver must attach no W&B handler, got {spy.wandb}"
-    config = _fake_env.configs[0]
-    assert config["experiment"] == "replay_v1"
-    assert config["training_run_name"] == "replay_v1_20260804"
-    assert config["wandb_extras"] == {"n_motors": 4}
+    config = fake_env.configs[0]
+    assert (
+        config["experiment"] == "replay_v1"
+    ), f"The driver must hand its experiment to the env, got {config['experiment']}"
+    assert (
+        config["training_run_name"] == "replay_v1_20260804"
+    ), f"The driver must hand its run name to the env, got {config['training_run_name']}"
+    assert config["wandb_extras"] == {
+        "n_motors": 4
+    }, f"The driver must hand its extras to the env, got {config['wandb_extras']}"
 
 
 def _trial_cfg(tmp_path: Path) -> str:
@@ -119,7 +125,7 @@ def _trial_cfg(tmp_path: Path) -> str:
 
 
 def test_run_trial_attaches_no_wandb_handler(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _fake_env: type[_FakeEnv]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_env: type[_FakeEnv]
 ) -> None:
     """A trial hands its identity and swept params to the env, attaching none.
 
@@ -127,7 +133,7 @@ def test_run_trial_attaches_no_wandb_handler(
     evaluator distinguishes trials by, plus the flattened team parameters
     that make a W&B run identifiable as its grid/optuna point.
     """
-    spy = _spy(monkeypatch, run_one_module, _fake_env)
+    spy = _spy(monkeypatch, run_one_module, fake_env)
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260804_120000")
 
     team = SimpleNamespace(name="motor", reward="resonance")
@@ -158,8 +164,10 @@ def test_run_trial_attaches_no_wandb_handler(
     assert (
         spy.wandb == []
     ), f"A trial must attach no W&B handler, got {spy.wandb}"
-    config = _fake_env.configs[0]
-    assert config["experiment"] == "open_loop_optimization"
+    config = fake_env.configs[0]
+    assert (
+        config["experiment"] == "open_loop_optimization"
+    ), f"A trial must hand its experiment to the env, got {config['experiment']}"
     assert (
         config["training_run_name"] == "olo_trial7_20260804_120000"
     ), f"Got {config['training_run_name']!r}"
@@ -167,4 +175,4 @@ def test_run_trial_attaches_no_wandb_handler(
         "trial_id": 7,
         "teams.motor.reward": "resonance",
         "solver": "grid",
-    }
+    }, f"A trial must hand its swept params to the env, got {config['wandb_extras']}"

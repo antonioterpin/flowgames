@@ -12,7 +12,7 @@ from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.sim.ideal import ActuatorSim
 
 
-@pytest.fixture()
+@pytest.fixture
 def actuator() -> ActuatorSim:
     """Returns a simulated actuator with the new (minimal) ActuatorConfig."""
     cfg = ActuatorConfig(
@@ -66,7 +66,7 @@ def test_apply_rejects_out_of_range(
     actuator: ActuatorSim, bad_value: float
 ) -> None:
     """Base Actuator.apply() rejects values with abs > 1.0."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not within the valid range"):
         actuator.apply({0: bad_value})
 
 

@@ -197,7 +197,7 @@ def test_huge_gap_offset_now_stays_within_one_period() -> None:
 
 
 @pytest.mark.parametrize(
-    "value, expected",
+    ("value", "expected"),
     [
         pytest.param(True, True, id="bool"),
         pytest.param(0, False, id="int"),
@@ -247,7 +247,7 @@ def test_flag_to_bool_rejects_non_single_element_sequences(
 
 
 @pytest.mark.parametrize(
-    "value, expected",
+    ("value", "expected"),
     [
         pytest.param(1.5, 1.5, id="float"),
         pytest.param(2, 2.0, id="int"),
@@ -264,7 +264,9 @@ def test_to_scalar_normalizes_every_accepted_shape(
     """Measurements collapse to a float whatever container they arrive in."""
     result = to_scalar(value)
 
-    assert result == pytest.approx(expected)
+    assert result == pytest.approx(
+        expected
+    ), f"Every accepted container must collapse to the same float, got {result}"
     assert isinstance(result, float), "The result must be a plain float"
 
 
@@ -302,7 +304,9 @@ def test_to_scalar_falls_back_to_float_when_not_array_convertible() -> None:
             """Convert to the underlying float."""
             return 8.5
 
-    assert to_scalar(NotArrayLike()) == pytest.approx(8.5)
+    assert to_scalar(NotArrayLike()) == pytest.approx(
+        8.5
+    ), f"A value numpy cannot ingest must still convert through float, got {to_scalar(NotArrayLike())}"
 
 
 # --------------------------------------------------------------------------
@@ -364,7 +368,9 @@ def test_synchronized_locks_are_per_instance() -> None:
     first.work()
     second.work()
 
-    assert first._synchronization_lock is not second._synchronization_lock
+    assert (
+        first._synchronization_lock is not second._synchronization_lock
+    ), "Each instance must hold its own lock, or two objects would block each other."
 
 
 def test_synchronized_is_reentrant() -> None:
@@ -374,7 +380,9 @@ def test_synchronized_is_reentrant() -> None:
     """
     guarded = _Guarded()
 
-    assert guarded.outer() == 1
+    assert (
+        guarded.outer() == 1
+    ), "A synchronized method must be able to call another one on the same instance."
 
 
 def test_synchronized_serializes_concurrent_callers() -> None:
@@ -388,7 +396,9 @@ def test_synchronized_serializes_concurrent_callers() -> None:
         thread.join(timeout=10.0)
 
     assert all(not t.is_alive() for t in threads), "All callers must finish"
-    assert guarded.calls == 4
+    assert (
+        guarded.calls == 4
+    ), f"Every caller must get through exactly once, got {guarded.calls}"
     assert guarded.max_concurrent == 1, (
         "Synchronized calls must never run concurrently, saw "
         f"{guarded.max_concurrent} at once"
@@ -397,9 +407,15 @@ def test_synchronized_serializes_concurrent_callers() -> None:
 
 def test_synchronized_preserves_the_wrapped_identity() -> None:
     """The decorator keeps the method's name and docstring."""
-    assert _Guarded.work.__name__ == "work"
-    assert _Guarded.work.__doc__ is not None
-    assert "peak concurrency" in _Guarded.work.__doc__
+    assert (
+        _Guarded.work.__name__ == "work"
+    ), f"The decorator must keep the method's name, got {_Guarded.work.__name__}"
+    assert (
+        _Guarded.work.__doc__ is not None
+    ), "The decorator must keep the method's docstring."
+    assert (
+        "peak concurrency" in _Guarded.work.__doc__
+    ), f"The kept docstring must be the original one, got {_Guarded.work.__doc__}"
 
 
 # --------------------------------------------------------------------------
@@ -422,7 +438,9 @@ def test_timeout_none_runs_without_a_deadline() -> None:
     def compute() -> str:
         return "value"
 
-    assert compute() == "value"
+    assert (
+        compute() == "value"
+    ), "milliseconds=None must disable the decorator, not the call."
 
 
 def test_timeout_dynamic_none_runs_without_a_deadline() -> None:
@@ -437,7 +455,9 @@ def test_timeout_dynamic_none_runs_without_a_deadline() -> None:
     def compute(self: Node) -> str:
         return "value"
 
-    assert compute(Node()) == "value"
+    assert (
+        compute(Node()) == "value"
+    ), "A dynamic timeout resolving to None must disable the deadline."
 
 
 def test_timeout_dynamic_requires_a_positional_argument() -> None:
@@ -476,7 +496,9 @@ def test_timeout_trace_returns_within_budget(restore_trace: None) -> None:
     def compute() -> str:
         return "value"
 
-    assert compute() == "value"
+    assert (
+        compute() == "value"
+    ), "A call inside a generous budget must return its value."
 
 
 def test_timeout_trace_raises_once_the_deadline_has_passed(
@@ -537,7 +559,9 @@ def test_timeout_trace_restores_the_trace_function_after_returning(
         return "value"
 
     sys.settrace(sentinel)
-    assert compute() == "value"
+    assert (
+        compute() == "value"
+    ), "A call inside its budget must return its value."
 
     assert (
         sys.gettrace() is sentinel
@@ -551,7 +575,9 @@ def test_timeout_thread_returns_the_value_within_budget() -> None:
     def compute(a: int, b: int) -> int:
         return a + b
 
-    assert compute(2, 3) == 5
+    assert (
+        compute(2, 3) == 5
+    ), f"The thread strategy must forward the worker's return value, got {compute(2, 3)}"
 
 
 def test_timeout_thread_raises_when_the_worker_outlives_the_budget() -> None:
@@ -599,8 +625,12 @@ def test_timeout_preserves_the_wrapped_identity() -> None:
         """Do the thing."""
         return "value"
 
-    assert compute.__name__ == "compute"
-    assert compute.__doc__ == "Do the thing."
+    assert (
+        compute.__name__ == "compute"
+    ), f"The decorator must keep the function's name, got {compute.__name__}"
+    assert (
+        compute.__doc__ == "Do the thing."
+    ), f"The decorator must keep the function's docstring, got {compute.__doc__}"
 
 
 # --------------------------------------------------------------------------
@@ -618,7 +648,7 @@ def recorded_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 @pytest.mark.parametrize(
-    "duration, expected",
+    ("duration", "expected"),
     [
         pytest.param(2.0, [1.0, 1.0], id="whole-seconds-tick-at-1s"),
         pytest.param(3, [1.0, 1.0, 1.0], id="int-duration"),
@@ -637,7 +667,9 @@ def test_sleep_with_progress_sleeps_for_the_requested_duration(
     """
     sleep_with_progress(duration)
 
-    assert recorded_sleeps == pytest.approx(expected)
+    assert recorded_sleeps == pytest.approx(
+        expected
+    ), f"Ticks must decompose into whole seconds plus the residual, got {recorded_sleeps}"
     assert sum(recorded_sleeps) == pytest.approx(
         max(float(duration), 0.0)
     ), "The ticks plus the residual must add up to the requested duration"
@@ -658,8 +690,12 @@ def test_sleep_with_progress_labels_the_progress_bar(
 
     sleep_with_progress(1.0, desc="Filling the channel")
 
-    assert seen["desc"] == "Filling the channel"
-    assert seen["unit"] == "s"
+    assert (
+        seen["desc"] == "Filling the channel"
+    ), f"The caller's description must reach the progress bar, got {seen['desc']}"
+    assert (
+        seen["unit"] == "s"
+    ), f"The progress bar counts seconds, got {seen['unit']}"
 
 
 # --------------------------------------------------------------------------
@@ -682,8 +718,12 @@ def test_load_network_config_returns_the_modules_config(
 
     config = load_network_config(str(path))
 
-    assert isinstance(config, TinyNetworkConfig)
-    assert config.nodes == {}
+    assert isinstance(
+        config, TinyNetworkConfig
+    ), f"A well-formed module must yield its NETWORK_CONFIG, got {type(config)}"
+    assert (
+        config.nodes == {}
+    ), f"The loaded config must be the module's own, got {config.nodes}"
 
 
 def test_load_network_config_rejects_a_missing_file(tmp_path: Path) -> None:
@@ -757,7 +797,9 @@ def test_figure_to_numpy_returns_rgb_pixels_at_figure_resolution() -> None:
         "A 2x1 inch figure at 50 dpi must render 100x50 RGB, got "
         f"{image.shape}"
     )
-    assert image.dtype == np.uint8
+    assert (
+        image.dtype == np.uint8
+    ), f"A rendered figure must come back as uint8 pixels, got {image.dtype}"
     np.testing.assert_array_equal(
         image[0, 0],
         np.array([255, 0, 0], dtype=np.uint8),
@@ -827,7 +869,9 @@ def test_main_process_timestamp_stops_at_the_first_non_python_ancestor(
     current = _FakeProcess("python3.11", 300.0, parent=parent)
     monkeypatch.setattr(utils.psutil, "Process", lambda _pid: current)
 
-    assert main_process_timestamp() == _expect(200.0)
+    assert main_process_timestamp() == _expect(
+        200.0
+    ), "The walk must stop at the first non-Python ancestor."
 
 
 def test_main_process_timestamp_treats_pt_main_thread_as_python(
@@ -839,7 +883,9 @@ def test_main_process_timestamp_treats_pt_main_thread_as_python(
     current = _FakeProcess("python3.11", 300.0, parent=parent)
     monkeypatch.setattr(utils.psutil, "Process", lambda _pid: current)
 
-    assert main_process_timestamp() == _expect(200.0)
+    assert main_process_timestamp() == _expect(
+        200.0
+    ), "pt_main_thread is still the interpreter, so the walk must continue."
 
 
 def test_main_process_timestamp_stops_at_the_top_of_the_tree(
@@ -849,7 +895,9 @@ def test_main_process_timestamp_stops_at_the_top_of_the_tree(
     current = _FakeProcess("python3.11", 300.0, parent=None)
     monkeypatch.setattr(utils.psutil, "Process", lambda _pid: current)
 
-    assert main_process_timestamp() == _expect(300.0)
+    assert main_process_timestamp() == _expect(
+        300.0
+    ), "A process with no parent must stamp its own creation time."
 
 
 @pytest.mark.parametrize(
@@ -866,7 +914,9 @@ def test_main_process_timestamp_stops_when_the_parent_is_unreachable(
     current = _FakeProcess("python3.11", 300.0, parent_error=error)
     monkeypatch.setattr(utils.psutil, "Process", lambda _pid: current)
 
-    assert main_process_timestamp() == _expect(300.0)
+    assert main_process_timestamp() == _expect(
+        300.0
+    ), "An unreachable parent must end the walk instead of raising."
 
 
 def test_main_process_timestamp_honors_the_format(
@@ -878,4 +928,6 @@ def test_main_process_timestamp_honors_the_format(
 
     assert main_process_timestamp("%Y-%m-%d") == datetime.fromtimestamp(
         300.0
-    ).strftime("%Y-%m-%d")
+    ).strftime(
+        "%Y-%m-%d"
+    ), "The caller's strftime format must be applied to the resolved time."

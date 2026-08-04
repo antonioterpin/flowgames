@@ -58,7 +58,7 @@ def _stub_env(
 
 
 @pytest.fixture
-def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
+def goggles_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
     """Patch goggles so ``_init_loggers`` records instead of really logging."""
     spy = spy_goggles(monkeypatch, env_module)
     # Isolate the module-global loggers registry from other tests.
@@ -67,39 +67,45 @@ def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
 
 
 def test_init_loggers_uses_wandb_project_from_settings(
-    monkeypatch: pytest.MonkeyPatch, _spy_goggles: GogglesSpy
+    monkeypatch: pytest.MonkeyPatch, goggles_spy: GogglesSpy
 ) -> None:
     """The W&B handler's project comes from ``settings.WANDB_PROJECT``."""
     monkeypatch.setattr(env_module, "WANDB_PROJECT", "custom-proj")
 
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
 
-    assert len(_spy_goggles.wandb) == 1
-    assert _spy_goggles.wandb[0]["project"] == "custom-proj"
+    assert (
+        len(goggles_spy.wandb) == 1
+    ), f"Exactly one W&B handler is expected, got {goggles_spy.wandb}"
+    assert (
+        goggles_spy.wandb[0]["project"] == "custom-proj"
+    ), f"The project must come from settings, got {goggles_spy.wandb[0]}"
 
 
 def test_init_loggers_skips_wandb_handler_when_disabled(
-    _spy_goggles: GogglesSpy,
+    goggles_spy: GogglesSpy,
 ) -> None:
     """No W&B handler is constructed when ``use_wandb`` is False."""
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=False))
 
-    assert _spy_goggles.wandb == []
+    assert (
+        goggles_spy.wandb == []
+    ), f"use_wandb=False must build no handler, got {goggles_spy.wandb}"
 
 
 def test_init_loggers_attaches_one_handler_under_its_detach_name(
-    _spy_goggles: GogglesSpy,
+    goggles_spy: GogglesSpy,
 ) -> None:
     """One handler reaches the ``flowgames`` scope, named at construction."""
     stub = _stub_env(use_wandb=True)
 
     env_module.FlowGamesEnvironment._init_loggers(stub)
 
-    assert len(_spy_goggles.wandb) == 1, (
+    assert len(goggles_spy.wandb) == 1, (
         f"Expected exactly one W&B handler on the flowgames scope, got "
-        f"{_spy_goggles.wandb}"
+        f"{goggles_spy.wandb}"
     )
-    attached = _spy_goggles.wandb[0]
+    attached = goggles_spy.wandb[0]
     assert attached.get("scopes") == [
         "flowgames"
     ], f"Expected ['flowgames'], got {attached.get('scopes')}"
@@ -111,7 +117,7 @@ def test_init_loggers_attaches_one_handler_under_its_detach_name(
 
 
 def test_init_loggers_merges_wandb_extras_into_the_run_config(
-    _spy_goggles: GogglesSpy,
+    goggles_spy: GogglesSpy,
 ) -> None:
     """``wandb_extras`` reach the run config alongside the run identity."""
     env_module.FlowGamesEnvironment._init_loggers(
@@ -120,12 +126,12 @@ def test_init_loggers_merges_wandb_extras_into_the_run_config(
         )
     )
 
-    assert _spy_goggles.wandb[0]["config"] == {
+    assert goggles_spy.wandb[0]["config"] == {
         "experiment": "exp",
         "training_run": "run",
         "trial_id": 3,
         "solver": "grid",
-    }
+    }, f"wandb_extras must join the run identity in the config, got {goggles_spy.wandb[0]['config']}"
 
 
 def test_the_detach_name_has_a_single_writer() -> None:

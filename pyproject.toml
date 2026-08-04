@@ -145,6 +145,8 @@ flowgames-myactuator = "flowgames.actuation.hw.myactuator.cli.cli:main"
 dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
+    "pytest-randomly>=4.1.0",
+    "diff-cover>=10.4.1",
     "pre_commit==4.6.1",
     "basedpyright>=1.37.1",
     "sphinx>=8.1.3",
@@ -176,6 +178,11 @@ addopts = [
         "--cov-report=term-missing",
         "--cov-report=html",
         "--cov-report=xml",
+        # pytest-randomly is installed but off by default, so a local run
+        # keeps a stable order and a failure is reproducible by re-running
+        # the same command. The pre-push gate re-enables it with
+        # ``-p randomly`` -- see docs/workflows/test-suite-health.md.
+        "-p", "no:randomly",
 ]
 testpaths = ["tests"]
 markers = [
@@ -191,6 +198,26 @@ filterwarnings = [
         # Benign einops<->torch import probe (torch is present); 3rd-party noise.
         "ignore:allow_ops_in_compiled_graph failed to import torch:ImportWarning",
 ]
+
+# Mutation testing, run by hand one subsystem at a time -- see
+# docs/workflows/test-suite-health.md. mutmut is deliberately not a dev
+# dependency: it is an occasional audit tool, so the workflow pulls it in
+# ephemerally with `uv run --with mutmut` rather than pinning it in the lock.
+[tool.mutmut]
+source_paths = ["src/flowgames"]
+# mutmut runs the suite against its own copy of the tree, and puts that
+# copy's src/ ahead of the checkout. Neither of these is mutated, but the
+# tests read them -- src/experiments is imported by the experiment tests,
+# scripts/ is loaded by the pre-commit scanner guards -- so they have to
+# travel along or collection fails before a single mutant is scored.
+also_copy = ["src/experiments", "scripts"]
+# Only tests/units can kill a mutant. The repository guards read docs/ and
+# pyproject.toml relative to their own root, which inside the copy is the
+# copy, so they fail there for reasons that have nothing to do with mutants.
+pytest_add_cli_args_test_selection = ["tests/units"]
+# Coverage instrumentation costs more than the mutants it would inform:
+# mutmut re-runs the suite once per surviving candidate.
+pytest_add_cli_args = ["--no-cov"]
 
 # Ruff configuration for linting and modern typing enforcement
 [tool.ruff]
@@ -209,6 +236,7 @@ select = [
     "N",      # pep8-naming
     "D",      # pydocstyle
     "PL",     # pylint
+    "PT",     # flake8-pytest-style (parametrize, fixtures, raises)
     "RUF",    # ruff-specific rules
 ]
 
@@ -227,6 +255,10 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Allow magic values in tests
 "examples/*" = ["D"]          # Ignore docstring rules in examples
+# flake8-pytest-style describes test code; shipped modules and the
+# pre-commit scanners assert for their own reasons.
+"src/*" = ["PT"]
+"scripts/*" = ["PT"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

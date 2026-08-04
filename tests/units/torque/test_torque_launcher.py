@@ -171,7 +171,7 @@ def test_launch_torque_sensor_runs_and_stops(
 
 
 @pytest.mark.parametrize(
-    "key, value, match",
+    ("key", "value", "match"),
     [
         pytest.param(
             "sampling_hz",
@@ -214,7 +214,7 @@ def test_invalid_rate_or_timeout_config_raises(
 
 
 @pytest.mark.parametrize(
-    "topics, match",
+    ("topics", "match"),
     [
         pytest.param(None, "must publish, but no publisher", id="none"),
         pytest.param(
@@ -259,8 +259,12 @@ def test_measure_hz_integer_valued_accepted(
     sampling_hz, measure_hz = _resolve_rates(
         config, should_publish=True, should_log=True
     )
-    assert sampling_hz == 10.0
-    assert measure_hz == float(good_measure_hz)
+    assert (
+        sampling_hz == 10.0
+    ), f"sampling_hz must pass through unchanged, got {sampling_hz}"
+    assert measure_hz == float(
+        good_measure_hz
+    ), f"An integer-valued measure_hz must be accepted as float, got {measure_hz}"
 
 
 @patch("flowgames.torque.torque_sensor_launcher.TorquePublisher")
@@ -307,7 +311,9 @@ def test_resolve_torque_port_noop_without_detect_flag(
     config = {"port": "/dev/ttyUSB7"}
     _resolve_torque_port(config)
     mock_detect.assert_not_called()
-    assert config == {"port": "/dev/ttyUSB7"}
+    assert config == {
+        "port": "/dev/ttyUSB7"
+    }, f"Without detect_port the config must be untouched, got {config}"
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", False)
@@ -319,8 +325,12 @@ def test_resolve_torque_port_sim_pops_flag_without_detecting(
     config = {"detect_port": True, "port": "/dev/ttyUSB0"}
     _resolve_torque_port(config)
     mock_detect.assert_not_called()
-    assert "detect_port" not in config
-    assert config["port"] == "/dev/ttyUSB0"
+    assert (
+        "detect_port" not in config
+    ), f"The detect_port flag must be consumed, got {config}"
+    assert (
+        config["port"] == "/dev/ttyUSB0"
+    ), f"In sim no detection runs, so the port stays, got {config['port']}"
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
@@ -335,8 +345,12 @@ def test_resolve_torque_port_detects_on_hardware(
     config = {"detect_port": True, "port": "/dev/ttyUSB0"}
     _resolve_torque_port(config)
     mock_detect.assert_called_once_with()
-    assert config["port"] == "/dev/ttyUSB3"
-    assert "detect_port" not in config
+    assert (
+        config["port"] == "/dev/ttyUSB3"
+    ), f"The detected port must override the fallback, got {config['port']}"
+    assert (
+        "detect_port" not in config
+    ), f"The detect_port flag must be consumed, got {config}"
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
@@ -383,6 +397,10 @@ def test_launch_torque_sensor_resolves_port_before_config(
     launch_torque_sensor(minimal_config, agents_config, network_config)
 
     mock_detect.assert_called_once_with()
-    assert "detect_port" not in minimal_config
+    assert (
+        "detect_port" not in minimal_config
+    ), f"The launcher must consume the detect_port flag, got {minimal_config}"
     torque_config = mock_publisher.call_args.kwargs["torque_sensor_config"]
-    assert torque_config.port == "/dev/ttyUSB3"
+    assert (
+        torque_config.port == "/dev/ttyUSB3"
+    ), f"The sensor config must carry the detected port, got {torque_config.port}"

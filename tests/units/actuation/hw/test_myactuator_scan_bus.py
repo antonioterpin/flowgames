@@ -85,7 +85,12 @@ def test_scan_bus_detects_only_responding_ids(
     """
     ch = FakeScanChannel(present_ids={5, 30, 31, 32})
     found = _scan(ch, monkeypatch, ids=range(1, 33), rounds=2)
-    assert found == [5, 30, 31, 32]
+    assert found == [
+        5,
+        30,
+        31,
+        32,
+    ], f"The scan must return exactly the powered motors, sorted, got {found}"
 
 
 def test_scan_bus_recovers_motor_that_ignores_first_probe(
@@ -98,7 +103,9 @@ def test_scan_bus_recovers_motor_that_ignores_first_probe(
     """
     ch = FakeScanChannel(present_ids={5}, reply_after=2)
     found = _scan(ch, monkeypatch, ids=[5], rounds=3)
-    assert found == [5]
+    assert found == [
+        5
+    ], f"A motor answering only the second probe must still be found, got {found}"
 
 
 def test_scan_bus_single_round_misses_first_probe_ignorer(
@@ -111,7 +118,9 @@ def test_scan_bus_single_round_misses_first_probe_ignorer(
     """
     ch = FakeScanChannel(present_ids={5}, reply_after=2)
     found = _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert found == []
+    assert (
+        found == []
+    ), f"One round cannot find first-probe-ignoring firmware, got {found}"
 
 
 def test_scan_bus_filters_error_frames_but_keeps_real_replies(
@@ -120,7 +129,9 @@ def test_scan_bus_filters_error_frames_but_keeps_real_replies(
     """A reply-shaped ERROR_FRAME is never counted as a present motor."""
     ch = FakeScanChannel(present_ids={5}, error_ids=(7,))
     found = _scan(ch, monkeypatch, ids=[5, 7], rounds=2)
-    assert found == [5]
+    assert found == [
+        5
+    ], f"An error frame must never count as a present motor, got {found}"
 
 
 def test_scan_bus_returns_empty_when_no_motor_replies(
@@ -129,7 +140,7 @@ def test_scan_bus_returns_empty_when_no_motor_replies(
     """An empty bus yields an empty list (dashboard then hides the node)."""
     ch = FakeScanChannel(present_ids=set())
     found = _scan(ch, monkeypatch, ids=[1, 2, 3], rounds=2)
-    assert found == []
+    assert found == [], f"An empty bus must yield an empty list, got {found}"
 
 
 def test_scan_bus_real_read_error_is_reported_not_swallowed(
@@ -145,9 +156,13 @@ def test_scan_bus_real_read_error_is_reported_not_swallowed(
     ch.raise_once(RuntimeError("canERR_HARDWARE"))
     found = _scan(ch, monkeypatch, ids=[5], rounds=2)
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
-    assert "canERR_HARDWARE" in warnings
+    assert (
+        "canERR_HARDWARE" in warnings
+    ), f"A genuine read error must be reported, got {warnings}"
     # One bad read must not abort discovery: the motor is still found.
-    assert found == [5]
+    assert found == [
+        5
+    ], f"The scan must survive the read error and keep its finds, got {found}"
 
 
 class _ErrorOnReplyScanChannel(FakeScanChannel):
@@ -183,8 +198,12 @@ def test_scan_bus_read_error_in_reply_window_is_reported(
     ch = _ErrorOnReplyScanChannel({5}, RuntimeError("canERR_NOMSG_FAKE"))
     found = _scan(ch, monkeypatch, ids=[5], rounds=3)
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
-    assert "canERR_NOMSG_FAKE" in warnings
-    assert found == [5]  # scan continued past the bad read
+    assert (
+        "canERR_NOMSG_FAKE" in warnings
+    ), f"A fault while collecting replies must be surfaced, got {warnings}"
+    assert found == [
+        5
+    ], f"The scan must continue past the bad read, got {found}"
 
 
 def test_scan_bus_no_msg_during_scan_is_not_logged_as_error(
@@ -198,8 +217,10 @@ def test_scan_bus_no_msg_during_scan_is_not_logged_as_error(
     ch = FakeScanChannel(present_ids=set())
     found = _scan(ch, monkeypatch, ids=[1, 2], rounds=2)
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
-    assert found == []
-    assert "read error" not in warnings
+    assert found == [], f"An empty bus must yield an empty list, got {found}"
+    assert (
+        "read error" not in warnings
+    ), f"CanNoMsg is silence, not a fault, got {warnings}"
 
 
 def test_scan_bus_returns_empty_when_channel_open_fails(
@@ -216,7 +237,9 @@ def test_scan_bus_returns_empty_when_channel_open_fails(
         raise RuntimeError("channel busy")
 
     monkeypatch.setattr(fake, "openChannel", _boom)
-    assert ActuatorMyActuator.scan_bus(channel=0, ids=[5]) == []
+    assert (
+        ActuatorMyActuator.scan_bus(channel=0, ids=[5]) == []
+    ), "A channel that cannot be opened must return empty, not raise."
 
 
 def test_scan_bus_closes_channel_after_scan(
@@ -225,8 +248,12 @@ def test_scan_bus_closes_channel_after_scan(
     """The scan releases its own channel (busOff + close) when done."""
     ch = FakeScanChannel(present_ids={5})
     _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert ch.bus_off_calls >= 1
-    assert ch.close_calls >= 1
+    assert (
+        ch.bus_off_calls >= 1
+    ), f"The scan must take its channel bus-off when done, got {ch.bus_off_calls}"
+    assert (
+        ch.close_calls >= 1
+    ), f"The scan must close its own channel, got {ch.close_calls}"
 
 
 def test_scan_bus_closes_channel_when_bus_on_fails(
@@ -246,8 +273,10 @@ def test_scan_bus_closes_channel_when_bus_on_fails(
 
     monkeypatch.setattr(ch, "busOn", _boom)
     found = _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert found == []
-    assert ch.close_calls >= 1
+    assert found == [], f"A failed bus-on must yield an empty scan, got {found}"
+    assert (
+        ch.close_calls >= 1
+    ), f"A partial open must still close the channel, got {ch.close_calls}"
 
 
 # --------------------------------------------------------------------------- #
@@ -293,10 +322,14 @@ def test_scan_bus_dead_bus_is_logged_as_wiring_error(
     indistinguishable from an unpowered bus and gets misdiagnosed.
     """
     found = _scan(_DeadBusScanChannel(), monkeypatch, ids=[1, 2], rounds=2)
-    assert found == []
+    assert found == [], f"A dead bus must yield an empty scan, got {found}"
     errors = " ".join(str(c[0][0]) for c in spy_logger.error.call_args_list)
-    assert "no probe was ever acknowledged" in errors
-    assert "termination" in errors
+    assert (
+        "no probe was ever acknowledged" in errors
+    ), f"An unACKed bus must be named as a wiring fault, got {errors}"
+    assert (
+        "termination" in errors
+    ), f"The wiring checklist must mention termination, got {errors}"
 
 
 def test_scan_bus_acked_but_silent_is_logged_as_alive(
@@ -304,10 +337,14 @@ def test_scan_bus_acked_but_silent_is_logged_as_alive(
 ) -> None:
     """ACKed probes with zero replies -> WARNING that the bus is alive."""
     found = _scan(FakeScanChannel(present_ids=set()), monkeypatch, ids=[7])
-    assert found == []
+    assert found == [], f"An alive but silent bus finds no motors, got {found}"
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
-    assert "alive" in warnings
-    assert not spy_logger.error.call_args_list
+    assert (
+        "alive" in warnings
+    ), f"ACKed probes with no replies must be reported as alive, got {warnings}"
+    assert (
+        not spy_logger.error.call_args_list
+    ), f"An alive bus is a warning, not an error, got {spy_logger.error.call_args_list}"
 
 
 def test_scan_bus_success_emits_no_bus_diagnosis(
@@ -315,5 +352,9 @@ def test_scan_bus_success_emits_no_bus_diagnosis(
 ) -> None:
     """A scan that finds motors logs neither fault nor alive-but-silent."""
     found = _scan(FakeScanChannel(present_ids={5}), monkeypatch, ids=[5])
-    assert found == [5]
-    assert not spy_logger.error.call_args_list
+    assert found == [
+        5
+    ], f"A successful scan must return its motors, got {found}"
+    assert (
+        not spy_logger.error.call_args_list
+    ), f"A successful scan must diagnose nothing, got {spy_logger.error.call_args_list}"

@@ -29,7 +29,9 @@ def _triggered_cfg(**overrides: object) -> TriggeredCameraConfig:
 def test_build_laser_none_when_not_triggered() -> None:
     """Free-run (non-triggered) acquisition creates no laser at all."""
     cfg = _triggered_cfg(triggered_mode=False)
-    assert optolution.OptolutionCamera._build_laser(cfg) is None
+    assert (
+        optolution.OptolutionCamera._build_laser(cfg) is None
+    ), "Free-run acquisition must build no laser at all."
 
 
 def test_build_laser_created_in_triggered_mode(
@@ -49,8 +51,12 @@ def test_build_laser_created_in_triggered_mode(
         laser_name="L",
         laser_baud_rate=9600,
     )
-    assert optolution.OptolutionCamera._build_laser(cfg) is not None
-    assert built == [("/dev/ttyUSB7", "L", 9600)]
+    assert (
+        optolution.OptolutionCamera._build_laser(cfg) is not None
+    ), "A triggered camera must build its laser."
+    assert built == [
+        ("/dev/ttyUSB7", "L", 9600)
+    ], f"The laser must be built from the config, got {built}"
 
 
 def test_build_laser_uses_detected_port(
@@ -73,7 +79,9 @@ def test_build_laser_uses_detected_port(
             triggered_mode=True, detect_laser_port=True, laser_port="/dev/wrong"
         )
     )
-    assert used == ["/dev/ttyUSBX"]
+    assert used == [
+        "/dev/ttyUSBX"
+    ], f"detect_laser_port must resolve the port, got {used}"
 
 
 def test_build_laser_raises_when_none_detected(

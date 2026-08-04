@@ -302,7 +302,7 @@ def _json_safe(obj: Any) -> Any:
 def api_state() -> Response:
     """Return torque windows, per-motor command/feedback, and node status."""
     state = _ctx.state
-    assert state is not None
+    assert state is not None, "dashboard state is None in api_state"
     return jsonify(
         _json_safe(
             {
@@ -321,7 +321,7 @@ def api_state() -> Response:
 def api_command(name: str, motor_id: int) -> Response:
     """Set the sinusoid command (bias / amplitude / freq) for one motor."""
     state = _ctx.state
-    assert state is not None
+    assert state is not None, "dashboard state is None in api_command"
     body = request.get_json(force=True, silent=True) or {}
     state.set_command(
         name,
@@ -337,7 +337,7 @@ def api_command(name: str, motor_id: int) -> Response:
 def api_stop() -> Response:
     """Emergency: zero every motor command immediately."""
     state = _ctx.state
-    assert state is not None
+    assert state is not None, "dashboard state is None in api_stop"
     state.zero_all_commands()
     return jsonify({"ok": True})
 
@@ -346,7 +346,7 @@ def api_stop() -> Response:
 def stream_camera() -> Response:
     """MJPEG stream of the latest camera + flow composite."""
     state = _ctx.state
-    assert state is not None
+    assert state is not None, "dashboard state is None in stream_camera"
 
     def gen():
         boundary = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"

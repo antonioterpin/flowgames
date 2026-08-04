@@ -19,7 +19,7 @@ from flowgames.environment.finite_state_machine.types import AgentPhase
 
 
 @pytest.mark.parametrize(
-    "sync_actions, sync_obs, obs_order, released_per_obs",
+    ("sync_actions", "sync_obs", "obs_order", "released_per_obs"),
     [
         # Async obs: obs2 completes B alone, obs1 then completes A.
         pytest.param(

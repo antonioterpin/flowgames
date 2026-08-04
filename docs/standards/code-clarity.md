@@ -59,6 +59,22 @@ uv run python scripts/check_comment_hygiene.py
 
 ---
 
+## Assertion messages
+
+- **Every `assert` carries a message**, in shipped code as well as in tests.
+  The `assert-messages` pre-commit hook enforces it; only vendored
+  third-party code is exempt.
+- In shipped code the assert is a runtime precondition, and its traceback
+  shows the expression and nothing else. The message carries the invariant
+  the expression was protecting, and where it was relied on:
+  - ✅ `assert state is not None, "dashboard state is None in api_state"`
+  - ❌ `assert state is not None`
+- In tests the message says which contract broke, not which values
+  differed — pytest already prints the values. See
+  [the testing standard](testing.md).
+
+---
+
 ## American English
 
 - All prose in this repository uses **American English** spelling.

@@ -15,7 +15,9 @@ from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
 def test_parse_sine_resolves_valid_fields() -> None:
     """A complete, in-range sine dict parses to a SineSpec."""
     spec = parse_sine({"amp": 0.4, "bias": 0.1, "freq_hz": 1.0}, context="t")
-    assert spec == SineSpec(amp=0.4, bias=0.1, freq_hz=1.0)
+    assert spec == SineSpec(
+        amp=0.4, bias=0.1, freq_hz=1.0
+    ), f"Valid sine fields must round-trip unchanged, got {spec}"
 
 
 def test_parse_sine_rejects_missing_fields() -> None:
@@ -33,7 +35,9 @@ def test_parse_sine_enforces_amplitude_bias_normalisation() -> None:
 def test_parse_sine_accepts_normalisation_boundary() -> None:
     """``|amp| + |bias| == 1`` is on the boundary and accepted (pins ``>``)."""
     spec = parse_sine({"amp": 0.6, "bias": 0.4, "freq_hz": 1.0}, context="t")
-    assert spec == SineSpec(amp=0.6, bias=0.4, freq_hz=1.0)
+    assert spec == SineSpec(
+        amp=0.6, bias=0.4, freq_hz=1.0
+    ), f"The |amp|+|bias|==1 boundary must parse, got {spec}"
 
 
 def test_parse_sine_rejects_negative_over_boundary() -> None:

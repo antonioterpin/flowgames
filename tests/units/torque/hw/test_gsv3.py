@@ -101,7 +101,7 @@ def test_set_datarate_valid(gsv_sensor: TorqueSensorGSV, rate: int) -> None:
 @pytest.mark.parametrize("rate", [0, -1, 2, 25, 38400, "fast", None])
 def test_set_datarate_invalid(gsv_sensor: TorqueSensorGSV, rate: Any) -> None:
     """Invalid datarates raise ValueError."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid data rate"):
         gsv_sensor.set_datarate(rate)
 
 
@@ -176,15 +176,17 @@ def test_convert_meas_frame_to_meas_value() -> None:
     """_convert_meas_frame_to_meas_value converts frames correctly."""
     assert (
         TorqueSensorGSV._convert_meas_frame_to_meas_value(b"\x00\x00") == -1.0
-    )
-    assert TorqueSensorGSV._convert_meas_frame_to_meas_value(b"\x80\x00") == 0.0
+    ), "The all-zero frame is the bottom of the range, -1.0."
+    assert (
+        TorqueSensorGSV._convert_meas_frame_to_meas_value(b"\x80\x00") == 0.0
+    ), "Mid-scale (0x8000) is zero torque."
     assert (
         abs(
             TorqueSensorGSV._convert_meas_frame_to_meas_value(b"\xff\xff")
             - 0.999969482421875
         )
         < 1e-6
-    )
+    ), "The all-ones frame is the top of the range, just under 1.0."
 
 
 # --- Serial-number port resolution (no hardware; USB layer mocked) ---
@@ -213,8 +215,12 @@ def test_data_port_for_serial_resolves_interface_zero(
 ) -> None:
     """Each serial resolves to its amplifier's interface-0 data port."""
     monkeypatch.setattr(gsv3, "list_usb_serial_ports", _fake_gsv_ports)
-    assert TorqueSensorGSV.data_port_for_serial("25456341") == "/dev/ttyUSB0"
-    assert TorqueSensorGSV.data_port_for_serial("24364234") == "/dev/ttyUSB3"
+    assert (
+        TorqueSensorGSV.data_port_for_serial("25456341") == "/dev/ttyUSB0"
+    ), "Each serial must resolve to its amplifier's interface-0 port."
+    assert (
+        TorqueSensorGSV.data_port_for_serial("24364234") == "/dev/ttyUSB3"
+    ), "The second amplifier resolves to its own interface-0 port."
 
 
 def test_data_port_for_serial_unknown_raises(

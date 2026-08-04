@@ -51,6 +51,7 @@ Our pre-commit configuration includes several automated checks:
 - **Ruff**: Linting, docstring checks, modern typing enforcement, and unused import detection
 - **Basedpyright**: A static type checker for Python, ensuring type correctness and adherence to type hints
 - **No console handler outside `flowgames.logging`**: console handlers must come from [`attach_console()`](observability.md#console-output) (`scripts/check_console_handler.py`)
+- **Assert messages**: every `assert`, in `src/` as well as `tests/`, states what it was relying on (`scripts/check_assert_messages.py`); see [code clarity](../standards/code-clarity.md#assertion-messages)
 - **Standard hooks**: YAML validation, trailing whitespace, end-of-file fixes
 
 To run the pre-commit checks on specific files:
@@ -241,7 +242,8 @@ Principles:
   6. Close the branch.
 
 - `main` and `dev` branches are protected from push, and require a PR.
-- We run github actions, [code-style](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/code-style.yaml), [test](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/test.yaml), and [commit-lint](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/commit-lint.yaml) to check the test status on push on any branch. The rationale is that we want to know the state of each feature without polling the developer.
+- We run github actions, [code-style](../../.github/workflows/code-style.yaml) and [commit-lint](../../.github/workflows/commit-lint.yaml), on push on any branch. The rationale is that we want to know the state of each feature without polling the developer.
+- [test](../../.github/workflows/test.yaml) runs on pull requests to `main` instead of on every branch push: it runs the suite in shuffled order and gates patch coverage, which is worth paying for at the merge rather than on work in progress. The same two checks run locally at the pre-push hook, so you normally have the answer before you push. See [test-suite health](../workflows/test-suite-health.md) for what each gate catches.
 - We open a PR to `main` only for milestones.
 
 ---

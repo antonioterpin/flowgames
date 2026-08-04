@@ -17,8 +17,13 @@ def test_config_motor_ids_coerced_from_list() -> None:
         actuator_model="MyActuator",
         motor_ids=[1, 2],  # type: ignore[arg-type]
     )
-    assert isinstance(cfg.motor_ids, tuple)
-    assert cfg.motor_ids == (1, 2)
+    assert isinstance(
+        cfg.motor_ids, tuple
+    ), f"A YAML list must be coerced to a tuple, got {type(cfg.motor_ids)}"
+    assert cfg.motor_ids == (
+        1,
+        2,
+    ), f"motor_ids must survive coercion, got {cfg.motor_ids}"
 
 
 def test_config_bitrate_coerced_from_string() -> None:
@@ -33,7 +38,9 @@ def test_config_bitrate_coerced_from_string() -> None:
         motor_ids=(1,),
         bitrate="500K",  # type: ignore[arg-type]
     )
-    assert cfg.bitrate is CanBitrate.RATE_500K
+    assert (
+        cfg.bitrate is CanBitrate.RATE_500K
+    ), f"A string bitrate must become a CanBitrate, got {cfg.bitrate!r}"
 
 
 def test_config_requires_motor_ids() -> None:
@@ -109,7 +116,7 @@ def test_config_rejects_unknown_bitrate(bitrate: str) -> None:
 
 def test_config_rejects_empty_motor_ids() -> None:
     """At least one motor ID must be provided; an empty list is invalid."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="motor_ids must not be empty"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -120,7 +127,7 @@ def test_config_rejects_empty_motor_ids() -> None:
 @pytest.mark.parametrize("motor_id", [0, 33, -1])
 def test_config_rejects_out_of_range_motor_id(motor_id: int) -> None:
     """Motor IDs outside 1..32 are not addressable on L-series CAN."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="must be an integer in range"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -131,7 +138,7 @@ def test_config_rejects_out_of_range_motor_id(motor_id: int) -> None:
 @pytest.mark.parametrize("speed", [-1.0, 0.0])
 def test_config_rejects_non_positive_max_speed(speed: float) -> None:
     """A zero or negative max speed (RPM) makes normalization meaningless."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="entry must be a positive number"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -157,7 +164,9 @@ def test_config_rejects_unsupported_actuation_mode(mode: str) -> None:
 
 def test_config_rejects_non_positive_read_timeout() -> None:
     """A zero read timeout would prevent any CAN reply from being received."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="read_timeout_ms must be a positive integer"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -168,7 +177,9 @@ def test_config_rejects_non_positive_read_timeout() -> None:
 
 def test_config_rejects_negative_inter_frame_delay() -> None:
     """A negative inter-frame delay is physically impossible."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="inter_frame_delay_s must be a non-negative number"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -189,7 +200,10 @@ def test_config_scalar_max_speed_broadcasts_to_all_motors() -> None:
         motor_ids=(1, 2),
         max_actuation_speed=100.0,
     )
-    assert cfg.max_actuation_speed == (100.0, 100.0)
+    assert cfg.max_actuation_speed == (
+        100.0,
+        100.0,
+    ), f"A scalar speed must broadcast to every motor, got {cfg.max_actuation_speed}"
 
 
 def test_config_per_motor_max_speed_from_list() -> None:
@@ -203,13 +217,21 @@ def test_config_per_motor_max_speed_from_list() -> None:
         motor_ids=(30, 31, 32),
         max_actuation_speed=[350.0, 350.0, 150.0],  # type: ignore[arg-type]
     )
-    assert isinstance(cfg.max_actuation_speed, tuple)
-    assert cfg.max_actuation_speed == (350.0, 350.0, 150.0)
+    assert isinstance(
+        cfg.max_actuation_speed, tuple
+    ), f"A YAML list must be coerced to a tuple, got {type(cfg.max_actuation_speed)}"
+    assert cfg.max_actuation_speed == (
+        350.0,
+        350.0,
+        150.0,
+    ), f"Per-motor speeds must survive coercion, got {cfg.max_actuation_speed}"
 
 
 def test_config_rejects_max_speed_length_mismatch() -> None:
     """Per-motor max speed list must have exactly one entry per motor_id."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="must be a scalar or a sequence with one entry"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -220,7 +242,7 @@ def test_config_rejects_max_speed_length_mismatch() -> None:
 
 def test_config_rejects_any_non_positive_per_motor_speed() -> None:
     """Every per-motor max speed must be positive; zero breaks normalization."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="entry must be a positive number"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",

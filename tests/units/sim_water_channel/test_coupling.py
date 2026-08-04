@@ -63,9 +63,13 @@ def test_actuator_push_drives_torque_pull(
     sensor.start()
     try:
         actuator.apply({1: 0.25})
-        assert sensor.read_measurement() == pytest.approx(1.0)
+        assert sensor.read_measurement() == pytest.approx(
+            1.0
+        ), "The channel must carry the pushed command to the sensor."
         actuator.apply({1: -0.5})
-        assert sensor.read_measurement() == pytest.approx(-2.0)
+        assert sensor.read_measurement() == pytest.approx(
+            -2.0
+        ), "A second push must be reflected in the next reading."
     finally:
         sensor.stop()
         actuator.stop()
@@ -83,7 +87,11 @@ def test_uncoupled_backends_are_self_contained(
     )
     sensor.start()
     actuator.apply({1: 0.25})  # must not attempt any RPC connection
-    assert sensor._channel_client is None
-    assert sensor.read_measurement() == pytest.approx(0.0)
+    assert (
+        sensor._channel_client is None
+    ), f"CHANNEL_RPC unset must leave no client, got {sensor._channel_client}"
+    assert sensor.read_measurement() == pytest.approx(
+        0.0
+    ), "An uncoupled sensor still reads, and reads zero."
     sensor.stop()
     actuator.stop()

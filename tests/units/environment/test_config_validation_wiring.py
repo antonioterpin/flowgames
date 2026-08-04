@@ -72,7 +72,7 @@ def _validate(
 
 
 @pytest.mark.parametrize(
-    "key, bad_value",
+    ("key", "bad_value"),
     [
         ("use_wandb", "yes"),
         ("max_steps_per_episode", "100"),
@@ -339,7 +339,7 @@ def test_reset_spec_rejects_node_without_command_topic(
 
 
 @pytest.mark.parametrize(
-    "data, match",
+    ("data", "match"),
     [
         ({"topic": "t"}, r"must have\s+'topic' and 'fn' in data"),
         ({"fn": print}, r"must have\s+'topic' and 'fn' in data"),

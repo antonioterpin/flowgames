@@ -12,6 +12,7 @@
 | `test_sine_spec.py` | `SineSpec` / `parse_sine`: the shared open-loop sine fields (amp, bias, freq_hz) and the `\|amp\| + \|bias\| <= 1` normalization rule shared by setup_v0 and setup_v1. |
 | `test_team_config_presets.py` | Every shipped `teams/*.yaml` preset resolves through `teams_from_config` and stays within the sine norm, so a bad preset fails here instead of crashing every trial subprocess at run time. |
 | `test_viewer_demo_cleanup.py` | Viewer-demo process-tree cleanup. |
+| `test_viewer_demo_ports.py` | Serial-port allocation across the viewer-demo setups: no two components book the same `/dev/tty*` path, and a component holding a hard-coded port also resolves its device by USB identity, so a replug cannot make two nodes race for it. |
 | `test_wandb_ownership.py` | Neither shared driver (`run_flowgames_experiment`, `run_trial`) attaches a W&B handler of its own: each hands the environment its run identity and extras through `env_config`, so a run has exactly one handler and one W&B run. |
 
 ## Replay

@@ -307,7 +307,9 @@ def launch_sim_water_channel(
 
     finally:
         channel.terminated()
-        assert summary_logger is not None
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in launch_sim_water_channel teardown"
         summary_logger.info(f"Total updates performed: {update_counter}")
         for topic, count in publish_counter.items():
             log_value(

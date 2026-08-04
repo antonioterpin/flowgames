@@ -115,8 +115,12 @@ def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
         "Both episodes must be played (stop must not tear the process down "
         "at the first episode's boundary)."
     )
-    assert values[0] == pytest.approx(0.0)  # ep1 t=0
-    assert values[1] == pytest.approx(0.5)  # ep1 t=1
+    assert values[0] == pytest.approx(
+        0.0
+    ), f"Episode 2 must replay from t=0, got {values[0]}"
+    assert values[1] == pytest.approx(
+        0.5
+    ), f"Episode 2 must advance to t=1, got {values[1]}"
     assert values[2] == pytest.approx(
         0.0
     ), "Episode 2 must replay from t=0, not hold the clamped last value."

@@ -2,21 +2,37 @@ name: Python CI
 
 on:
     workflow_dispatch:
+    # Pull requests only. Every branch push would pay for work in progress;
+    # the merge into main is the moment the answer has to be right.
+    pull_request:
+        branches: [main]
+
+# A pull request that is pushed to repeatedly only needs its newest run.
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
 
 jobs:
     test:
         runs-on: ubuntu-latest
 
         steps:
-            # Step 1: Check out the repository code
+            # Full history, so the patch-coverage step can diff against the
+            # base branch; the default shallow clone has no origin/main.
             - name: Check out code
               uses: actions/checkout@v7
+              with:
+                fetch-depth: 0
 
             # Step 2: Install uv
             - name: Install uv
               uses: astral-sh/setup-uv@v3
               with:
                 version: "latest"
+                # Preparing the 148-package tree is most of this job's
+                # wall clock; caching it is what keeps the run cheap
+                # enough to afford on every pull request.
+                enable-cache: true
 
             # Step 3: Set up Python
             - name: Set up Python
@@ -34,9 +50,16 @@ jobs:
             - name: Install dependencies
               run: uv sync --extra dev
 
-            # Step 6: Run tests
+            # Step 6: Run tests. -p randomly shuffles the order, so a test
+            # that only passes in collection order fails here with its seed
+            # printed -- see docs/workflows/test-suite-health.md.
             - name: Run tests with coverage
-              run: uv run pytest
+              run: uv run pytest -p randomly
+
+            # Step 7: The same script the pre-push hook runs, so someone who
+            # pushed past the hook gets an identical verdict here.
+            - name: Check patch coverage
+              run: uv run scripts/check_patch_coverage.py
 
             # Upload the XML as a build artifact so we
             # (and Codecov) can inspect it

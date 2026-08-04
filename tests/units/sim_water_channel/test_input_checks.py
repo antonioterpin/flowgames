@@ -142,7 +142,7 @@ def test_input_checks_rejects_missing_required_keys(missing_key: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "key, bad_value",
+    ("key", "bad_value"),
     [
         ("name", 123),
         ("cmd_topic", ["channel.cmd"]),
@@ -162,7 +162,7 @@ def test_input_checks_rejects_wrong_required_key_types(
 
 
 @pytest.mark.parametrize(
-    "key, bad_value",
+    ("key", "bad_value"),
     [
         ("first_episode_number", "0"),
         ("first_episode_number", 1.5),
@@ -189,7 +189,7 @@ def test_input_checks_rejects_wrong_optional_key_types(
 
 
 @pytest.mark.parametrize(
-    "key, match",
+    ("key", "match"),
     [
         ("name", r"'name' must be a non-empty string"),
         ("cmd_topic", r"'cmd_topic' must be a non-empty string"),

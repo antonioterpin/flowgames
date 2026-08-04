@@ -20,7 +20,9 @@ def test_sigkill_tree_handles_process_access_error(
 
     assemble._sigkill_tree(1234, "vision")
 
-    assert "accessing process 'vision' failed" in capsys.readouterr().out
+    assert (
+        "accessing process 'vision' failed" in capsys.readouterr().out
+    ), "A process lookup failure must be reported, not swallowed."
 
 
 def test_sigkill_tree_kills_root_when_child_enumeration_fails(

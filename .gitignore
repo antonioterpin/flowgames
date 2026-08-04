@@ -51,6 +51,10 @@ coverage.xml
 .pytest_cache/
 cover/
 
+# Mutation testing: mutmut copies the tree into mutants/ and caches there
+mutants/
+mutmut-stats.json
+
 # Translations
 *.mo
 *.pot

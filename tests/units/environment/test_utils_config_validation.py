@@ -88,7 +88,7 @@ def test_config_validation_rejects_non_dict_or_str_config(
 
 
 @pytest.mark.parametrize(
-    "key,bad_value",
+    ("key", "bad_value"),
     [
         ("env_node_name", 123),
         ("env_node_name", []),
@@ -306,7 +306,7 @@ def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
 
 
 @pytest.mark.parametrize(
-    "bad_cfg, match",
+    ("bad_cfg", "match"),
     [
         ({}, r"missing 'type'"),
         ({"type": "sensor"}, r"missing 'launch_fn_name'"),

@@ -232,7 +232,10 @@ def test_bootstrap_output_retries_until_the_environment_accepts(
         "Publishing must be retried until accepted, got "
         f"{len(calls)} attempts"
     )
-    assert calls[-1] == ("/filter/output", 42.0)
+    assert calls[-1] == (
+        "/filter/output",
+        42.0,
+    ), f"The bootstrap value must be the one finally accepted, got {calls[-1]}"
 
 
 @pytest.mark.parametrize(
@@ -287,7 +290,9 @@ def test_bootstrap_output_requires_every_future_to_accept(
 
     pub.bootstrap_output()
 
-    assert len(rounds) == 2
+    assert (
+        len(rounds) == 2
+    ), f"One rejecting subscriber must retry the whole publish, got {len(rounds)} rounds"
 
 
 def test_bootstrap_output_reports_progress_once_per_second(
@@ -350,7 +355,9 @@ def test_bootstrap_output_does_not_publish_in_timer_mode(
 
     pub.bootstrap_output()
 
-    assert pub.publish.mock_calls == []
+    assert (
+        pub.publish.mock_calls == []
+    ), f"A timer-driven bank must leave publishing to the timer, got {pub.publish.mock_calls}"
     assert pub.get_filtered_output() == (
         True,
         42.0,
@@ -377,11 +384,16 @@ def test_on_cmd_reset_filter_bank_recreates_the_filter_and_reports_ready(
     pub._on_cmd(FlowGamesCmd(command="reset_filter_bank"))
 
     assert created["n"] == before + 1, "A fresh filter must be built"
-    assert pub.get_filtered_output() == (False, None)
+    assert pub.get_filtered_output() == (
+        False,
+        None,
+    ), f"Reset must drop the stateful filter, got {pub.get_filtered_output()}"
     published = [
         call.args[1]["state"] for call in pub.publish.mock_calls  # type: ignore[attr-defined]
     ]
-    assert "ready" in published
+    assert (
+        "ready" in published
+    ), f"The reset must be answered with ready, got {published}"
 
 
 def test_on_cmd_rejects_an_unknown_command_and_lists_the_valid_ones(

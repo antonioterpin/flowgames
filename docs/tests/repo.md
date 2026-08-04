@@ -8,3 +8,17 @@ they sit outside [`tests/units/`](units/index.md).
 | File | What it tests |
 |---|---|
 | `test_docs_extras.py` | Every `--extra <name>` token in the docs names an extra actually declared in `pyproject.toml` (fails here instead of at provisioning time) |
+| `test_docs_test_tree.py` | [`docs/tests/`](index.md) and the test tree still describe each other: every `.py` path the pages name exists, every test file has a row, and every test package `__init__.py` says what its folder covers |
+| `test_console_handler_guard.py` | The pre-commit scanner `scripts/check_console_handler.py`: no console handler is built outside `flowgames.logging`, direct constructions are flagged with their line, monkeypatched test doubles are not |
+| `test_comment_hygiene_guard.py` | The pre-commit scanner `scripts/check_comment_hygiene.py`: misaligned continuation comments and over-wide comments are flagged in both Python and markdown fences, while tool directives, unbreakable URLs, standalone comments and over-long *code* lines are not |
+| `test_assert_message_guard.py` | The pre-commit scanner `scripts/check_assert_messages.py`: a message-free assert is reported with its line in both `src/` and `tests/`, a described one is not, vendored code and paths outside those roots are skipped, and the repository itself is clean |
+
+The three scanner guards check `scripts/`, not a `flowgames` module, so
+they belong here rather than under `tests/units/`. Keeping them out of
+`tests/units/` also keeps them out of the mutation run, which works on a
+copy of the tree where a repository check can only be wrong.
+
+A page may name a test file that a pull request is still adding — the
+docs-first workflow puts the row in before the file. List such paths in
+`_FORWARD_REFERENCES` in `test_docs_test_tree.py` and drop the entry when
+the file lands.

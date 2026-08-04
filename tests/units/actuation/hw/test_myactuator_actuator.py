@@ -59,7 +59,9 @@ def test_actuator_opens_can_channel_on_init(
 ) -> None:
     """Construction opens the CAN channel and goes bus-on."""
     make_actuator()
-    assert fake_ch.bus_on is True
+    assert (
+        fake_ch.bus_on is True
+    ), "Construction must take the CAN channel bus-on."
 
 
 def test_actuator_sends_one_frame_per_motor(
@@ -68,7 +70,9 @@ def test_actuator_sends_one_frame_per_motor(
     """A command addressing two motors transmits one frame each."""
     act = make_actuator(motor_ids=(1, 2))
     act.apply({1: 0.5, 2: -0.3})
-    assert len(fake_ch.writes) == 2
+    assert (
+        len(fake_ch.writes) == 2
+    ), f"Each addressed motor must get its own frame, got {fake_ch.writes}"
 
 
 def test_actuator_subset_command_leaves_others_untouched(
@@ -77,7 +81,9 @@ def test_actuator_subset_command_leaves_others_untouched(
     """Addressing a subset emits frames only for the keyed motors."""
     act = make_actuator(motor_ids=(1, 2))
     act.apply({1: 0.5})
-    assert len(fake_ch.writes) == 1
+    assert (
+        len(fake_ch.writes) == 1
+    ), f"Only the keyed motor may be commanded, got {fake_ch.writes}"
 
 
 def test_actuator_unconfigured_ids_produce_no_frames(
@@ -86,11 +92,13 @@ def test_actuator_unconfigured_ids_produce_no_frames(
     """Motor IDs not in motor_ids are ignored, not sent."""
     act = make_actuator(motor_ids=(1, 2))
     act.apply({99: 0.5})
-    assert len(fake_ch.writes) == 0
+    assert (
+        len(fake_ch.writes) == 0
+    ), f"An unconfigured motor id must send nothing, got {fake_ch.writes}"
 
 
 @pytest.mark.parametrize(
-    "motor_ids,command,expected_motors",
+    ("motor_ids", "command", "expected_motors"),
     [
         # Positional {0: v} with one motor -> that motor's CAN ID.
         ((32,), {0: 0.5}, (32,)),
@@ -142,9 +150,13 @@ def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
     """
     act = make_actuator(motor_ids=(1, 2, 30))
     act.apply({1: 1.0})
-    assert len(fake_ch.writes) == 1
+    assert (
+        len(fake_ch.writes) == 1
+    ), f"The documented remap rule sends exactly one frame, got {fake_ch.writes}"
     # tx_id(1) == 0x141; motor 2 (positional) would be 0x142.
-    assert fake_ch.writes[0].id == 0x141
+    assert (
+        fake_ch.writes[0].id == 0x141
+    ), f"The key must be read as a motor id, not an index, got {fake_ch.writes[0].id:#05x}"
 
 
 def test_actuator_per_motor_scaling_exact_payload(
@@ -157,14 +169,16 @@ def test_actuator_per_motor_scaling_exact_payload(
     """
     act = make_actuator(motor_ids=(1, 2), max_actuation_speed=(100.0, 200.0))
     act.apply({1: 1.0, 2: 1.0})
-    assert len(fake_ch.writes) == 2
+    assert (
+        len(fake_ch.writes) == 2
+    ), f"Each motor must get its own frame, got {fake_ch.writes}"
     by_id = {f.id: bytes(f.data) for f in fake_ch.writes}
     assert by_id[tx_id(1)] == bytes(
         MyActuatorSpeedCommand(motor_id=1, speed_dps=100.0 * 6.0).to_bytes()
-    )
+    ), f"Motor 1 must scale by its own max RPM, got {by_id[tx_id(1)]!r}"
     assert by_id[tx_id(2)] == bytes(
         MyActuatorSpeedCommand(motor_id=2, speed_dps=200.0 * 6.0).to_bytes()
-    )
+    ), f"Motor 2 must scale by its own max RPM, got {by_id[tx_id(2)]!r}"
 
 
 # --------------------------------------------------------------------- #
@@ -180,8 +194,12 @@ def test_feedback_is_nan_before_first_reply(
     """
     act = make_actuator(motor_ids=(1, 2))
     fb = act.get_feedback()
-    assert fb.shape == (2,)
-    assert np.all(np.isnan(fb))
+    assert fb.shape == (
+        2,
+    ), f"Feedback must have one entry per motor, got {fb.shape}"
+    assert np.all(
+        np.isnan(fb)
+    ), f"A motor that never replied must read NaN, not a fake 0.0, got {fb}"
 
 
 def test_feedback_reported_in_rpm_via_rx_thread(
@@ -190,7 +208,9 @@ def test_feedback_reported_in_rpm_via_rx_thread(
     """The RX thread decodes a reply; speed is converted deg/s -> RPM."""
     act = make_actuator(motor_ids=(1,))
     _feed(fake_ch, motor_id=1, speed_dps=90)
-    assert _wait_feedback(act, 0) == pytest.approx(90 / 6.0)
+    assert _wait_feedback(act, 0) == pytest.approx(
+        90 / 6.0
+    ), "The RX thread must convert the reply from deg/s to RPM."
 
 
 # Staleness window configured for the staleness test, and a clock jump
@@ -358,9 +378,13 @@ def test_close_stops_rx_thread_and_releases_channel(
     act = make_actuator(motor_ids=(1,))
     rx_thread = act._rx_thread
     act.close()
-    assert not rx_thread.is_alive()
-    assert fake_ch.bus_off_calls >= 1
-    assert fake_ch.close_calls >= 1
+    assert not rx_thread.is_alive(), "close() must join the RX thread."
+    assert (
+        fake_ch.bus_off_calls >= 1
+    ), f"close() must take the channel bus-off, got {fake_ch.bus_off_calls}"
+    assert (
+        fake_ch.close_calls >= 1
+    ), f"close() must release the channel, got {fake_ch.close_calls}"
 
 
 def test_close_is_idempotent(
@@ -371,7 +395,9 @@ def test_close_is_idempotent(
     act.close()
     after_first = fake_ch.close_calls
     act.close()
-    assert fake_ch.close_calls == after_first
+    assert (
+        fake_ch.close_calls == after_first
+    ), f"A second close() must not double-close, got {fake_ch.close_calls}"
 
 
 def test_context_manager_closes(
@@ -383,8 +409,12 @@ def test_context_manager_closes(
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
     with ActuatorMyActuator(make_actuator_config(motor_ids=(1,))) as act:
-        assert act._rx_thread.is_alive()
-    assert fake_ch.close_calls >= 1
+        assert (
+            act._rx_thread.is_alive()
+        ), "Inside the context the RX thread must be running."
+    assert (
+        fake_ch.close_calls >= 1
+    ), f"Leaving the context must release the channel, got {fake_ch.close_calls}"
 
 
 # --------------------------------------------------------------------- #
@@ -396,7 +426,9 @@ def test_set_mode_accepts_speed(make_actuator: Callable[..., Any]) -> None:
 
     act.set_mode("speed")
 
-    assert act.mode == "speed"
+    assert (
+        act.mode == "speed"
+    ), f"The one supported mode must be stored, got {act.mode}"
 
 
 @pytest.mark.parametrize("mode", ["current", "position", "torque"])
@@ -423,7 +455,9 @@ def test_stop_commands_zero_speed_on_every_motor(
 
     act.stop()
 
-    assert [f.id for f in fake_ch.writes] == [tx_id(m) for m in (1, 2, 3)]
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(m) for m in (1, 2, 3)
+    ], f"stop() must reach every configured motor, got {fake_ch.writes}"
     for frame in fake_ch.writes:
         assert (
             frame.data
@@ -440,7 +474,9 @@ def test_emergency_stop_sends_one_stop_frame_per_motor(
 
     act._send_emergency_stop()
 
-    assert [f.id for f in fake_ch.writes] == [tx_id(m) for m in (1, 2, 3)]
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(m) for m in (1, 2, 3)
+    ], f"Every motor must get its own stop frame, got {fake_ch.writes}"
     for motor_id, frame in zip((1, 2, 3), fake_ch.writes):
         assert (
             frame.data == MyActuatorStopCommand(motor_id=motor_id).to_bytes()
@@ -481,7 +517,7 @@ def test_emergency_stop_aborts_on_the_first_write_failure(
     ), "The abort must be reported once, not once per remaining motor"
     assert "aborting remaining stop frames" in str(
         spy_logger.warning.call_args_list[0][0][0]
-    )
+    ), "A failed write must abort the sweep and say so."
 
 
 def test_emergency_stop_tolerates_a_channel_without_write_sync(
@@ -501,7 +537,10 @@ def test_emergency_stop_tolerates_a_channel_without_write_sync(
 
     act._send_emergency_stop()
 
-    assert [f.id for f in fake_ch.writes] == [tx_id(1), tx_id(2)]
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(1),
+        tx_id(2),
+    ], f"A backend without writeSync must still be stopped, got {fake_ch.writes}"
 
 
 # --------------------------------------------------------------------- #

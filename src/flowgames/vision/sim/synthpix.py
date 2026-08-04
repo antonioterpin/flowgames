@@ -158,7 +158,9 @@ class CameraSim(Camera):
         with self._lock:
             self._pregen_pairs = pairs
             self._pregen_idx = 0
-        assert summary_logger is not None
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in CameraSim _build_pregen_pool"
         summary_logger.info(
             f"Pre-generated {len(pairs)} image pairs; serving from memory."
         )

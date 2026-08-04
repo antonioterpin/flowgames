@@ -235,7 +235,9 @@ def test_continuous_and_moe_descriptions_map_to_their_spaces(
         "The Box shape must follow the description's size, got "
         f"{steering.shape}"
     )
-    assert steering.dtype == np.float32
+    assert (
+        steering.dtype == np.float32
+    ), f"A continuous description must yield a float32 Box, got {steering.dtype}"
 
     selector = monkeypatched_env.action_space["expert_selector"]
     assert isinstance(selector, spec.spaces.Discrete), (
@@ -248,7 +250,9 @@ def test_continuous_and_moe_descriptions_map_to_their_spaces(
     )
 
     encoded = monkeypatched_env._action_encoders["expert_selector"](np.int64(2))
-    assert encoded == {"expert_selector": 2}
+    assert encoded == {
+        "expert_selector": 2
+    }, f"A moe description must encode to its expert index, got {encoded}"
     assert isinstance(encoded["expert_selector"], int), (
         "The moe encoder must emit a plain int, got "
         f"{type(encoded['expert_selector']).__name__}"
@@ -264,7 +268,9 @@ def test_observation_space_mirrors_obs_shapes(
     assert isinstance(
         monkeypatched_env.observation_space, spec.spaces.Dict
     ), f"Observation space should be a {spec.spaces.__name__}.Dict"
-    assert set(monkeypatched_env.observation_space.spaces) == set(obs_shapes)
+    assert set(monkeypatched_env.observation_space.spaces) == set(
+        obs_shapes
+    ), f"Every configured obs topic must appear in the space, got {monkeypatched_env.observation_space.spaces}"
 
     for topic, shape in obs_shapes.items():
         box = monkeypatched_env.observation_space[topic]
@@ -276,10 +282,15 @@ def test_observation_space_mirrors_obs_shapes(
             f"Obs topic '{topic}' must keep its configured shape {shape}, "
             f"got {box.shape}"
         )
-        assert box.dtype == np.float32
-        assert np.all(np.isneginf(box.low)) and np.all(
+        assert (
+            box.dtype == np.float32
+        ), f"Each obs Box must be float32, got {box.dtype}"
+        assert np.all(
+            np.isneginf(box.low)
+        ), f"Obs topic '{topic}' must be unbounded below, got {box.low}"
+        assert np.all(
             np.isposinf(box.high)
-        ), f"Obs topic '{topic}' must be unbounded"
+        ), f"Obs topic '{topic}' must be unbounded above, got {box.high}"
 
 
 def test_unknown_action_type_is_rejected(
@@ -302,10 +313,16 @@ def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
     obs, info = monkeypatched_env.reset()
 
     assert isinstance(obs, dict), "Observation should be a dictionary"
-    assert "velocity" in obs
-    assert obs["velocity"].shape == (2,)
-    assert obs["pressure"].shape == (1,)
-    assert info == {}
+    assert (
+        "velocity" in obs
+    ), f"Every configured obs key must be present, got {obs.keys()}"
+    assert obs["velocity"].shape == (
+        2,
+    ), f"velocity must follow its configured shape, got {obs['velocity'].shape}"
+    assert obs["pressure"].shape == (
+        1,
+    ), f"pressure must follow its configured shape, got {obs['pressure'].shape}"
+    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
 
 
 def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
@@ -316,9 +333,14 @@ def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
     """
     obs, info = monkeypatched_env.reset(seed=1234)
 
-    assert monkeypatched_env.np_random is not None
-    assert set(obs) == {"velocity", "pressure"}
-    assert info == {}
+    assert (
+        monkeypatched_env.np_random is not None
+    ), "reset(seed=...) must seed the underlying Env."
+    assert set(obs) == {
+        "velocity",
+        "pressure",
+    }, f"Seeding must not alter what reset returns, got {set(obs)}"
+    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
 
 
 def test_step_accepts_valid_action(
@@ -337,10 +359,16 @@ def test_step_accepts_valid_action(
     }
     obs, reward, done, info = _unpack_step(env.step(action), spec)
 
-    assert isinstance(obs, dict)
-    assert isinstance(reward, float)
-    assert done is False
-    assert info == {}
+    assert isinstance(
+        obs, dict
+    ), f"step() must return the obs dict, got {type(obs)}"
+    assert isinstance(
+        reward, float
+    ), f"step() must return a float reward, got {type(reward)}"
+    assert (
+        done is False
+    ), "A step without episode_done must not end the episode."
+    assert info == {}, f"step() carries no info in these wrappers, got {info}"
 
 
 def test_step_forwards_the_encoded_action_over_rpc(
@@ -365,13 +393,17 @@ def test_step_forwards_the_encoded_action_over_rpc(
     )
 
     (sent,) = env._client.actions
-    assert sent["agent_id"] == "agent_0"
+    assert (
+        sent["agent_id"] == "agent_0"
+    ), f"The action must be attributed to its agent, got {sent['agent_id']}"
     np.testing.assert_allclose(
         np.asarray(sent["actions"]["propeller_speeds"], dtype=np.float32),
         np.ones(3, dtype=np.float32),
         err_msg="Discrete indices must be encoded before leaving the wrapper",
     )
-    assert sent["actions"]["expert_selector"] == 2
+    assert (
+        sent["actions"]["expert_selector"] == 2
+    ), f"The RPC layer must receive the encoded action, not the raw index, got {sent['actions']}"
 
 
 def test_step_rejects_an_action_outside_the_space(
@@ -407,14 +439,14 @@ def test_step_propagates_done_flag(
     env.reset()
 
     _, _, done, _ = _unpack_step(env.step(env.action_space.sample()), spec)
-    assert done is True
+    assert done is True, "episode_done in the feedback must propagate to done."
 
 
 def test_close_closes_rpc_client(monkeypatched_env: Any) -> None:
     """close() forwards to the RPC client."""
     client = monkeypatched_env._client
     monkeypatched_env.close()
-    assert client.closed is True
+    assert client.closed is True, "close() must forward to the RPC client."
 
 
 def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
@@ -451,10 +483,16 @@ def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
         network_config,
     )
 
-    assert isinstance(env, spec.env_cls)
+    assert isinstance(
+        env, spec.env_cls
+    ), f"make_env must build the wrapper the spec names, got {type(env)}"
     network_config.get_node_by_name.assert_called_once_with("env")
-    assert env.rpc_host == "10.0.0.7"
-    assert env.rpc_port == 5555
+    assert (
+        env.rpc_host == "10.0.0.7"
+    ), f"The host must be resolved from the network config, got {env.rpc_host}"
+    assert (
+        env.rpc_port == 5555
+    ), f"The port must be resolved from the network config, got {env.rpc_port}"
 
 
 def test_gym_step_returns_the_four_tuple(
@@ -481,7 +519,9 @@ def test_gym_step_returns_the_four_tuple(
     assert (
         len(result) == 4
     ), f"Gym's step must return a 4-tuple, got {len(result)} elements"
-    assert result[2] is False
+    assert (
+        result[2] is False
+    ), f"The Gym wrapper's third element is done, got {result[2]}"
 
 
 @pytest.mark.parametrize("episode_done", [False, True])
@@ -518,8 +558,10 @@ def test_gymnasium_step_returns_five_tuple_and_never_truncates(
         len(result) == 5
     ), f"Gymnasium's step must return a 5-tuple, got {len(result)} elements"
     _, _, terminated, truncated, info = result
-    assert terminated is episode_done
+    assert (
+        terminated is episode_done
+    ), f"Gymnasium's terminated must carry done, got {terminated}"
     assert (
         truncated is False
     ), "The wrapper imposes no time limit, so it must never truncate"
-    assert info == {}
+    assert info == {}, f"step() carries no info in these wrappers, got {info}"

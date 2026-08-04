@@ -24,24 +24,40 @@ def _make(
 def test_make_both_sets_make_an_agent_fully_async() -> None:
     """An agent listed in both sets is async on obs AND actions."""
     cfg = _make(async_obs_agents={"V"}, async_action_agents={"V"})
-    assert cfg.agents["V"].async_obs is True
-    assert cfg.agents["V"].async_actions is True
-    assert cfg.agents["A"].async_obs is False
-    assert cfg.agents["A"].async_actions is False
+    assert (
+        cfg.agents["V"].async_obs is True
+    ), "An agent in both sets is async on obs."
+    assert (
+        cfg.agents["V"].async_actions is True
+    ), "An agent in both sets is async on actions."
+    assert (
+        cfg.agents["A"].async_obs is False
+    ), "An agent in neither set stays sync on obs."
+    assert (
+        cfg.agents["A"].async_actions is False
+    ), "An agent in neither set stays sync on actions."
 
 
 def test_make_async_obs_only() -> None:
     """async_obs_agents marks only the obs side async."""
     cfg = _make(async_obs_agents={"V"})
-    assert cfg.agents["V"].async_obs is True
-    assert cfg.agents["V"].async_actions is False
+    assert (
+        cfg.agents["V"].async_obs is True
+    ), "async_obs_agents must mark the obs side async."
+    assert (
+        cfg.agents["V"].async_actions is False
+    ), "async_obs_agents must leave the action side sync."
 
 
 def test_make_async_actions_only() -> None:
     """async_action_agents marks only the action side async."""
     cfg = _make(async_action_agents={"V"})
-    assert cfg.agents["V"].async_obs is False
-    assert cfg.agents["V"].async_actions is True
+    assert (
+        cfg.agents["V"].async_obs is False
+    ), "async_action_agents must leave the obs side sync."
+    assert (
+        cfg.agents["V"].async_actions is True
+    ), "async_action_agents must mark the action side async."
 
 
 def test_make_defaults_all_agents_sync() -> None:
@@ -49,7 +65,7 @@ def test_make_defaults_all_agents_sync() -> None:
     cfg = _make()
     assert all(
         not a.async_obs and not a.async_actions for a in cfg.agents.values()
-    )
+    ), f"Without async sets every agent stays sync: {cfg.agents}"
 
 
 @pytest.mark.parametrize("kwarg", ["async_obs_agents", "async_action_agents"])

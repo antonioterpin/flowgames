@@ -86,9 +86,13 @@ def test_sim_sensor_registers_callback(
 
     pub = make_publisher(sim_sensor)
 
-    assert hasattr(pub, "on_torque_measurement")
+    assert hasattr(
+        pub, "on_torque_measurement"
+    ), "A sim sensor must get the on_torque_measurement callback."
     pub.on_torque_measurement(1.23)  # type: ignore[attr-defined]
-    assert sim_sensor.avg_torque == 1.23
+    assert (
+        sim_sensor.avg_torque == 1.23
+    ), f"The callback must reach the sensor, got {sim_sensor.avg_torque}"
 
 
 def test_hw_sensor_does_not_register_callback(
@@ -101,7 +105,9 @@ def test_hw_sensor_does_not_register_callback(
 
     pub = make_publisher(FakeHWSensor())
 
-    assert not hasattr(pub, "on_torque_measurement")
+    assert not hasattr(
+        pub, "on_torque_measurement"
+    ), "A hw sensor reads its own torque; no callback must be added."
     with pytest.raises(AttributeError):
         pub.on_torque_measurement(1.0)  # type: ignore[attr-defined]
 

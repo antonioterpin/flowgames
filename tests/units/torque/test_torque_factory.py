@@ -41,9 +41,13 @@ def test_simulation_builds_the_simulated_sensor(
 
     sensor = get_torque_sensor(config)
 
-    assert isinstance(sensor, TorqueSensorSim)
-    assert sensor.hw is False
-    assert sensor.config is config
+    assert isinstance(
+        sensor, TorqueSensorSim
+    ), f"Off hardware the factory must build the sim sensor, got {type(sensor)}"
+    assert sensor.hw is False, "The sim sensor must not claim to be hardware."
+    assert (
+        sensor.config is config
+    ), "The sensor must be built from the config it was handed."
 
 
 def test_hardware_builds_the_gsv_sensor(
@@ -68,7 +72,9 @@ def test_hardware_builds_the_gsv_sensor(
 
     sensor = get_torque_sensor(config)
 
-    assert isinstance(sensor, StubGSV)
+    assert isinstance(
+        sensor, StubGSV
+    ), f"On hardware the factory must build the GSV-3 driver, got {type(sensor)}"
     assert built == [config], "The caller's config must reach the driver"
 
 
@@ -82,7 +88,9 @@ def test_each_call_builds_a_fresh_sensor(
     """
     monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", False)
 
-    assert get_torque_sensor(config) is not get_torque_sensor(config)
+    assert get_torque_sensor(config) is not get_torque_sensor(
+        config
+    ), "The factory builds a sensor per call; it is not a cache."
 
 
 def test_the_factory_reads_its_own_module_level_flag() -> None:
@@ -91,7 +99,9 @@ def test_the_factory_reads_its_own_module_level_flag() -> None:
     Anything trying to flip the backend must patch it in this module;
     setting ``FLOWGAMES_SIM`` after import has no effect here.
     """
-    assert isinstance(factory.RUN_ON_HARDWARE, bool)
+    assert isinstance(
+        factory.RUN_ON_HARDWARE, bool
+    ), f"The flag is imported by value and bound at import time, got {factory.RUN_ON_HARDWARE!r}"
 
 
 def test_the_built_sensor_exposes_the_publisher_facing_interface(
@@ -106,7 +116,9 @@ def test_the_built_sensor_exposes_the_publisher_facing_interface(
     monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", False)
     sensor: Any = get_torque_sensor(config)
 
-    assert isinstance(sensor, TorqueSensor)
+    assert isinstance(
+        sensor, TorqueSensor
+    ), f"The publisher drives the sensor through the ABC, got {type(sensor)}"
     for method in (
         "start",
         "stop",

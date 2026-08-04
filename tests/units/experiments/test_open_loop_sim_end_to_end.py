@@ -139,9 +139,21 @@ def test_grid_solver_drives_real_sim_to_resonant_optimum(
     # 1 Hz wins; the near-resonant 0.9 Hz probe scores high-but-lower -- a
     # non-zero baseline (unlike the exactly-orthogonal 0.5/2 Hz harmonics) that
     # exercises the coupling and would catch a broadened/mislocated resonance.
-    assert scored[1.0] > scored[0.9] > 0.1
-    assert scored[1.0] > scored[0.5]
-    assert scored[1.0] > scored[2.0]
-    assert result.objective_value == pytest.approx(1.0, abs=1e-6)
-    assert len(result.trials) == 4
-    assert (tmp_path / "trials.jsonl").exists()
+    assert (
+        scored[1.0] > scored[0.9] > 0.1
+    ), f"The score must peak at resonance and stay above noise: {scored}"
+    assert (
+        scored[1.0] > scored[0.5]
+    ), f"Resonance must beat the low tone: {scored}"
+    assert (
+        scored[1.0] > scored[2.0]
+    ), f"Resonance must beat the high tone: {scored}"
+    assert result.objective_value == pytest.approx(
+        1.0, abs=1e-6
+    ), f"The solver must report the resonant optimum, got {result.objective_value}"
+    assert (
+        len(result.trials) == 4
+    ), f"Every grid point must be recorded, got {len(result.trials)}"
+    assert (
+        tmp_path / "trials.jsonl"
+    ).exists(), "The per-trial log must be written next to the results."

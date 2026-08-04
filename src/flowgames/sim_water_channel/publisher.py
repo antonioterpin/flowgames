@@ -176,7 +176,9 @@ class ChannelPublisher(ComponentNode):
 
     def stop(self) -> None:
         """Stop the channel node and cleanup resources."""
-        assert summary_logger is not None
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in ChannelPublisher stop"
         summary_logger.info("Stopping ChannelPublisher.")
         self.is_stopping = True
 

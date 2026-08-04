@@ -1,0 +1,42 @@
+name: Test-suite review
+
+on:
+  workflow_dispatch:
+  # First day of each quarter. Both triggers fire from the default branch
+  # only, so a change to this workflow takes effect once it is on main.
+  schedule:
+    - cron: '0 6 1 1,4,7,10 *' # 06:00 UTC, 1 Jan / Apr / Jul / Oct
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  open-review-issue:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Open the review issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE_PREFIX: 'chore: test-suite review'
+        run: |
+          # One review at a time. A quarter that turns over before the last
+          # pass is finished should extend that pass, not fork a second
+          # checklist nobody works through.
+          open=$(
+            gh issue list --state open --limit 200 --json number,title \
+              --jq "map(select(.title | startswith(\"$TITLE_PREFIX\")))
+                    | .[0].number // \"\""
+          )
+          if [ -n "$open" ]; then
+            echo "::notice::#$open is still open; not opening another."
+            exit 0
+          fi
+          quarter=$(( ($(date -u +%-m) + 2) / 3 ))
+          gh issue create \
+            --title "$TITLE_PREFIX ($(date -u +%Y) Q$quarter)" \
+            --body-file .github/test-suite-review-checklist.md

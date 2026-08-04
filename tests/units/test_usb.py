@@ -65,18 +65,22 @@ def test_filter_by_vid_pid(fake_comports: None) -> None:
         "/dev/ttyUSB1",
         "/dev/ttyUSB4",
         "/dev/ttyUSB5",
-    ]
+    ], f"Only ports matching both vid and pid may be returned, got {devices}"
 
 
 def test_filter_by_description(fake_comports: None) -> None:
     """description_contains narrows to matching descriptions."""
     ports = usb.list_usb_serial_ports(pid=0x374B, description_contains="STM32")
-    assert [p.device for p in ports] == ["/dev/ttyACM1"]
+    assert [p.device for p in ports] == [
+        "/dev/ttyACM1"
+    ], f"description_contains must narrow to the matching port, got {ports}"
 
 
 def test_no_match_returns_empty(fake_comports: None) -> None:
     """A vid/pid with no device yields an empty list."""
-    assert usb.list_usb_serial_ports(vid=0xDEAD, pid=0xBEEF) == []
+    assert (
+        usb.list_usb_serial_ports(vid=0xDEAD, pid=0xBEEF) == []
+    ), "An unknown vid/pid must yield an empty list, not an error."
 
 
 def test_group_by_device_uses_serial(fake_comports: None) -> None:
@@ -84,8 +88,14 @@ def test_group_by_device_uses_serial(fake_comports: None) -> None:
     groups = usb.group_by_device(
         usb.list_usb_serial_ports(vid=0x0403, pid=0x6010)
     )
-    assert list(groups.keys()) == ["AAA", "BBB"]
-    assert [p.device for p in groups["AAA"]] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert list(groups.keys()) == [
+        "AAA",
+        "BBB",
+    ], f"Ports must group by serial number, got {list(groups)}"
+    assert [p.device for p in groups["AAA"]] == [
+        "/dev/ttyUSB0",
+        "/dev/ttyUSB1",
+    ], f"Both interfaces of one amplifier belong to its serial, got {groups['AAA']}"
 
 
 def test_find_devices_returns_interface_zero_per_device(
@@ -93,7 +103,10 @@ def test_find_devices_returns_interface_zero_per_device(
 ) -> None:
     """find_devices yields one interface-0 port per physical device."""
     found = usb.find_devices(vid=0x0403, pid=0x6010, description_contains="GSV")
-    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB4"]
+    assert [p.device for p in found] == [
+        "/dev/ttyUSB0",
+        "/dev/ttyUSB4",
+    ], f"find_devices must yield one interface-0 port per device, got {found}"
 
 
 def test_group_by_device_falls_back_to_location(
@@ -106,8 +119,12 @@ def test_group_by_device_falls_back_to_location(
         usb.serial.tools.list_ports, "comports", lambda: [a0, a1]
     )
     groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x0403))
-    assert list(groups.keys()) == ["1-1"]
-    assert len(groups["1-1"]) == 2
+    assert list(groups.keys()) == [
+        "1-1"
+    ], f"Serial-less ports must group by location prefix, got {list(groups)}"
+    assert (
+        len(groups["1-1"]) == 2
+    ), f"Both interfaces share the location, got {groups['1-1']}"
 
 
 def test_group_by_device_empty_serial_falls_back_to_location(
@@ -124,12 +141,22 @@ def test_group_by_device_empty_serial_falls_back_to_location(
     b = FakePort("/dev/ttyUSB1", 0x1A86, 0x7523, "", "1-2:1.0", "USB Serial")
     monkeypatch.setattr(usb.serial.tools.list_ports, "comports", lambda: [a, b])
     groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x1A86))
-    assert list(groups.keys()) == ["1-1", "1-2"]
-    assert [p.device for p in groups["1-1"]] == ["/dev/ttyUSB0"]
-    assert [p.device for p in groups["1-2"]] == ["/dev/ttyUSB1"]
+    assert list(groups.keys()) == [
+        "1-1",
+        "1-2",
+    ], f"Two empty serials must stay two groups, got {list(groups)}"
+    assert [p.device for p in groups["1-1"]] == [
+        "/dev/ttyUSB0"
+    ], f"Each adapter keeps its own port, got {groups['1-1']}"
+    assert [p.device for p in groups["1-2"]] == [
+        "/dev/ttyUSB1"
+    ], f"Each adapter keeps its own port, got {groups['1-2']}"
     # find_devices must therefore surface both adapters, not just one.
     found = usb.find_devices(vid=0x1A86)
-    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert [p.device for p in found] == [
+        "/dev/ttyUSB0",
+        "/dev/ttyUSB1",
+    ], f"Both adapters must be discoverable, got {found}"
 
 
 def test_group_by_device_without_serial_or_location_keys_on_the_device(
@@ -149,8 +176,18 @@ def test_group_by_device_without_serial_or_location_keys_on_the_device(
 
     groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x1A86))
 
-    assert list(groups.keys()) == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
-    assert [p.device for p in groups["/dev/ttyUSB0"]] == ["/dev/ttyUSB0"]
-    assert [p.device for p in groups["/dev/ttyUSB1"]] == ["/dev/ttyUSB1"]
+    assert list(groups.keys()) == [
+        "/dev/ttyUSB0",
+        "/dev/ttyUSB1",
+    ], f"With neither identifier each port must key on its own node, got {list(groups)}"
+    assert [p.device for p in groups["/dev/ttyUSB0"]] == [
+        "/dev/ttyUSB0"
+    ], f"Each group must hold only its own port, got {groups['/dev/ttyUSB0']}"
+    assert [p.device for p in groups["/dev/ttyUSB1"]] == [
+        "/dev/ttyUSB1"
+    ], f"Each group must hold only its own port, got {groups['/dev/ttyUSB1']}"
     found = usb.find_devices(vid=0x1A86)
-    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert [p.device for p in found] == [
+        "/dev/ttyUSB0",
+        "/dev/ttyUSB1",
+    ], f"Both adapters must be discoverable without either identifier, got {found}"

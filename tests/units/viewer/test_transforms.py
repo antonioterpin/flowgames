@@ -36,27 +36,32 @@ def test_visualize_flow_returns_rgb_array() -> None:
 
     assert isinstance(frame, np.ndarray), "expected a rendered array"
     assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
+    assert frame.ndim == 3, f"expected a 3-D image, got shape {frame.shape}"
     assert (
-        frame.ndim == 3 and frame.shape[-1] == 3
-    ), f"expected an RGB image (H, W, 3), got shape {frame.shape}"
+        frame.shape[-1] == 3
+    ), f"expected three colour channels, got shape {frame.shape}"
 
 
 def test_visualize_flow_autoscale_matches_fixed_clip_shape() -> None:
     """``vorticity_clip=None`` auto-scales instead of clipping at 0.7."""
     frame = visualize_flow(_vortex_flow(), step=4, vorticity_clip=None)
 
+    assert isinstance(
+        frame, np.ndarray
+    ), "auto-scaled render must still be an array"
     assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), "auto-scaled render must still be a uint8 array"
+        frame.dtype == np.uint8
+    ), f"auto-scaled render must still be uint8, got {frame.dtype}"
 
 
 def test_flow_magnitude_heatmap_default_normalizes_to_full_range() -> None:
     """Without ``maxrad`` the field's own range spans the colormap."""
     rgb = flow_magnitude_heatmap(_vortex_flow())
 
+    assert rgb.dtype == np.uint8, f"expected uint8, got {rgb.dtype}"
     assert (
-        rgb.dtype == np.uint8 and rgb.shape[-1] == 3
-    ), f"expected an RGB uint8 image, got {rgb.dtype} {rgb.shape}"
+        rgb.shape[-1] == 3
+    ), f"expected three colour channels, got shape {rgb.shape}"
 
 
 def test_flow_magnitude_heatmap_maxrad_gives_stable_scale() -> None:
@@ -96,6 +101,9 @@ def test_registry_entries_accept_single_argument(name: str) -> None:
     """The viewer registry keeps calling the transforms with one argument."""
     frame = TRANSFORMS[name](_vortex_flow())
 
+    assert isinstance(
+        frame, np.ndarray
+    ), f"registry transform {name} must return an array"
     assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), f"registry transform {name} must return a uint8 array"
+        frame.dtype == np.uint8
+    ), f"registry transform {name} must return uint8, got {frame.dtype}"

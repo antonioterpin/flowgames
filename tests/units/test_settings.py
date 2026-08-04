@@ -24,7 +24,7 @@ def _restore_settings_module() -> Any:
 
 
 @pytest.mark.parametrize(
-    "override, expected",
+    ("override", "expected"),
     [
         pytest.param(None, "flowgames", id="default"),
         pytest.param("my-custom-project", "my-custom-project", id="override"),
@@ -55,7 +55,7 @@ def test_wandb_project_follows_override_env_var(
 
 
 @pytest.mark.parametrize(
-    "sim, expected",
+    ("sim", "expected"),
     [
         pytest.param(None, True, id="unset-means-hardware"),
         pytest.param("false", True, id="false-means-hardware"),
@@ -91,7 +91,7 @@ def test_run_on_hardware_inverts_the_sim_flag(
 
 
 @pytest.mark.parametrize(
-    "debug, expected",
+    ("debug", "expected"),
     [
         pytest.param(None, False, id="unset"),
         pytest.param("true", True, id="true"),
@@ -123,7 +123,7 @@ def test_debug_requires_the_literal_true(
 
 
 @pytest.mark.parametrize(
-    "rpc, expected",
+    ("rpc", "expected"),
     [
         pytest.param(None, None, id="unset"),
         pytest.param("", None, id="empty-is-unset"),
@@ -146,4 +146,6 @@ def test_channel_rpc_treats_an_empty_endpoint_as_unset(
 
     reloaded = importlib.reload(settings_module)
 
-    assert reloaded.CHANNEL_RPC == expected
+    assert (
+        reloaded.CHANNEL_RPC == expected
+    ), f"An empty endpoint must read as unset, got {reloaded.CHANNEL_RPC!r}"

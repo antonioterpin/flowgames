@@ -273,7 +273,7 @@ def test_publish_images_shape_check(
     )
 
     bad = np.zeros((256, 256))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"must have shape \(H, W, 2\)"):
         pub.publish_images(topic="/img", image_pair=bad)
 
 
@@ -516,11 +516,15 @@ def test_camera_read_loop_stores_each_grabbed_pair(
     pub._camera_read_loop()
 
     assert camera.start_calls == 1, "The loop must start acquisition once"
-    assert pub._latest_image_pair is not None
+    assert (
+        pub._latest_image_pair is not None
+    ), "A grabbed pair must land in the buffer."
     stored_first, stored_second = pub._latest_image_pair
     np.testing.assert_array_equal(stored_first, first)
     np.testing.assert_array_equal(stored_second, second)
-    assert pub._frame_seq == 1
+    assert (
+        pub._frame_seq == 1
+    ), f"A stored pair must bump the sequence, got {pub._frame_seq}"
 
 
 def test_camera_read_loop_keeps_going_after_a_grab_failure(
@@ -541,10 +545,16 @@ def test_camera_read_loop_keeps_going_after_a_grab_failure(
     pub._camera_read_loop()
 
     assert pub._frame_seq == 1, "Only the successful iteration may count"
-    assert pub._latest_image_pair is not None
+    assert (
+        pub._latest_image_pair is not None
+    ), "The retry after a failed grab must still store its pair."
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
-    assert "failed to grab image pair" in warnings
-    assert "USB hiccup" in warnings
+    assert (
+        "failed to grab image pair" in warnings
+    ), f"A failed grab must be warned about, got {warnings}"
+    assert (
+        "USB hiccup" in warnings
+    ), f"The warning must carry the underlying cause, got {warnings}"
 
 
 def test_camera_read_loop_stays_silent_about_failures_while_stopping(
@@ -573,11 +583,13 @@ def test_camera_read_loop_stays_silent_about_failures_while_stopping(
     assert (
         logger.warning.mock_calls == []
     ), "A grab that fails because the node is stopping is not a fault"
-    assert pub._frame_seq == 0
+    assert (
+        pub._frame_seq == 0
+    ), f"A grab failing during shutdown must store nothing, got {pub._frame_seq}"
 
 
 @pytest.mark.parametrize(
-    "script, expected_fragment",
+    ("script", "expected_fragment"),
     [
         pytest.param(
             [None, np.zeros((4, 4), dtype=np.uint8)],
@@ -610,9 +622,13 @@ def test_camera_read_loop_discards_an_incomplete_pair(
     pub._camera_read_loop()
 
     assert pub._latest_image_pair is None, "An incomplete pair must be dropped"
-    assert pub._frame_seq == 0
+    assert (
+        pub._frame_seq == 0
+    ), f"An incomplete pair must be dropped, not published, got {pub._frame_seq}"
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
-    assert expected_fragment in warnings
+    assert (
+        expected_fragment in warnings
+    ), f"The dropped pair must be warned about, got {warnings}"
 
 
 def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
@@ -623,5 +639,9 @@ def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
 
     pub._camera_read_loop()
 
-    assert camera.grabs == 0
-    assert pub._frame_seq == 0
+    assert (
+        camera.grabs == 0
+    ), f"A worker launched during shutdown must grab nothing, got {camera.grabs}"
+    assert (
+        pub._frame_seq == 0
+    ), f"A worker launched during shutdown must store nothing, got {pub._frame_seq}"

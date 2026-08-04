@@ -24,7 +24,7 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import start_episode_logging
 
 
-@pytest.fixture()
+@pytest.fixture
 def actuator_config() -> ActuatorConfig:
     """Minimal valid actuator config compatible with the simulated actuator."""
     return ActuatorConfig(
@@ -35,7 +35,7 @@ def actuator_config() -> ActuatorConfig:
     )
 
 
-@pytest.fixture()
+@pytest.fixture
 def controller(
     actuator_config: ActuatorConfig,
     monkeypatch: pytest.MonkeyPatch,
@@ -178,7 +178,7 @@ def test_actuation_command_ignored_when_stopping(
 # _to_actuation_command
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    "raw, expected",
+    ("raw", "expected"),
     [
         pytest.param({0: 0.1, 1: -0.2}, {0: 0.1, 1: -0.2}, id="int-keys"),
         pytest.param({"0": 0.1, "1": -0.2}, {0: 0.1, 1: -0.2}, id="str-keys"),
@@ -201,11 +201,15 @@ def test_to_actuation_command_normalizes_every_representation(
     """
     command = ActuationController._to_actuation_command(raw)  # type: ignore[arg-type]
 
-    assert command == pytest.approx(expected)
+    assert command == pytest.approx(
+        expected
+    ), f"Every representation must normalize to the same command, got {command}"
     assert all(
         isinstance(motor_id, int) for motor_id in command
     ), f"Motor ids must be ints, got {[type(k) for k in command]}"
-    assert all(isinstance(v, float) for v in command.values())
+    assert all(
+        isinstance(v, float) for v in command.values()
+    ), f"A normalized command holds plain floats, got {command}"
 
 
 @pytest.mark.parametrize(
@@ -263,7 +267,9 @@ def test_on_cmd_set_actuators_applies_and_reports_ready(
         )
     )
 
-    assert np.allclose(controller.actuator.get_feedback(), [0.3, -0.3])
+    assert np.allclose(
+        controller.actuator.get_feedback(), [0.3, -0.3]
+    ), f"The payload must reach the actuator, got {controller.actuator.get_feedback()}"
     published = [
         call.args[1]["state"]
         for call in cast(MagicMock, controller.publish).mock_calls
@@ -381,4 +387,6 @@ def test_on_cmd_is_ignored_while_stopping(
 
     controller._on_cmd(FlowGamesCmd(command="spin_faster"))
 
-    assert apply_command.mock_calls == []
+    assert (
+        apply_command.mock_calls == []
+    ), f"A command arriving after stop() must not reach the actuator, got {apply_command.mock_calls}"
