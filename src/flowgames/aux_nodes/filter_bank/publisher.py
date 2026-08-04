@@ -18,6 +18,7 @@ from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
 from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import get_loggers, log_value
+from flowgames.transport import wait_for_delivery
 from flowgames.utils import POLLING_TIME_S
 
 FilterFn = Callable[[Any], Any]
@@ -29,6 +30,8 @@ episodic_logger: gg.GogglesLogger | None = None
 VALID_CMDS = [
     "reset_filter_bank",  # Recreate the internal stateful filter instance.
 ]
+
+BOOTSTRAP_DELIVERY_TIMEOUT_S = 2.0
 
 
 class FilterBankPublisher(ComponentNode):
@@ -117,10 +120,9 @@ class FilterBankPublisher(ComponentNode):
     def bootstrap_output(self) -> None:
         """Initialize and publish first episode output via ``filter_fn(None)``.
 
-        For event-based mode: Includes retry logic to handle the case where the
-        environment is not yet ready to accept values at episode start. The
-        value will be retried with POLLING_TIME_S delays until the environment
-        accepts it.
+        For event-based mode: Retries rejection only within a bounded total
+        delivery budget. A disconnected or stalled environment is reported
+        through Goggles and cannot hold the lifecycle callback forever.
 
         For timer-based mode: Only performs initialization, publishing is
         handled externally.
@@ -142,21 +144,33 @@ class FilterBankPublisher(ComponentNode):
             )
 
         if self.should_publish and not self.timer_mode:
-            # Retry publishing until the environment accepts the value
-            # (event-based mode only)
+            # Retry explicit rejection within one bounded episode-start budget.
             last_log_time = time.perf_counter()
             start_time = time.perf_counter()
+            deadline = start_time + BOOTSTRAP_DELIVERY_TIMEOUT_S
 
-            while True:
+            while not self.is_stopping:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0.0:
+                    summary_logger.warning(
+                        f"Bootstrap delivery timed out for '{self.name}' "
+                        f"after {BOOTSTRAP_DELIVERY_TIMEOUT_S:.2f}s."
+                    )
+                    return
                 futures = self.publish(self.output_topic, filtered)
-
-                # Check if all futures returned True or None (accepted)
-                accepted = True
-                for future in futures:
-                    result = future.result()
-                    if result not in (None, True):
-                        accepted = False
-                        break
+                delivery = wait_for_delivery(
+                    futures,
+                    timeout_s=remaining,
+                    logger=summary_logger,
+                    context=f"{self.name} bootstrap output",
+                )
+                accepted = (
+                    delivery.failed == 0
+                    and delivery.timed_out == 0
+                    and all(
+                        result in (None, True) for result in delivery.results
+                    )
+                )
 
                 now = time.perf_counter()
                 elapsed = now - start_time
@@ -165,14 +179,16 @@ class FilterBankPublisher(ComponentNode):
                         f"Bootstrap value published successfully for '{self.name}' "
                         f"after {elapsed:.2f}s."
                     )
-                    break
-                else:
-                    if now - last_log_time >= 1.0:
-                        summary_logger.info(
-                            f"Trying to publish bootstrap value for '{self.name}' (elapsed {elapsed:.2f}s)."
-                        )
-                        last_log_time = now
-                    time.sleep(POLLING_TIME_S)
+                    return
+                if delivery.failed > 0 or delivery.timed_out > 0:
+                    return
+                if now - last_log_time >= 1.0:
+                    summary_logger.info(
+                        f"Trying to publish bootstrap value for "
+                        f"'{self.name}' (elapsed {elapsed:.2f}s)."
+                    )
+                    last_log_time = now
+                time.sleep(min(POLLING_TIME_S, max(0.0, deadline - now)))
 
     def on_input(self, value: Any) -> None:
         """Filter and store the latest value from input topic.

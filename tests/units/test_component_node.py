@@ -223,4 +223,10 @@ def test_terminated_publishes_state_and_joins_futures(
         f"Exactly one delivery future should exist, got "
         f"{len(node.publish_futures)}."
     )
-    node.publish_futures[0].result.assert_called_once_with()
+    assert (
+        node.publish_futures[0].result.call_count == 1
+    ), "terminated() must await its delivery future exactly once"
+    timeout_s = node.publish_futures[0].result.call_args.kwargs["timeout"]
+    assert (
+        0.0 < timeout_s <= 2.0
+    ), "terminated() must use the bounded lifecycle delivery budget"

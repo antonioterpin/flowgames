@@ -326,11 +326,12 @@ def launch_actuator(
                 f"Error while stopping actuator node '{controller.name}': error:{e}"
             )
         controller.terminated()
-        # Log publications per mode
+        # The producer knows enqueue attempts; confirmed delivery is logged by
+        # the transport health metrics per subscriber.
         for recorded_mode, count in publish_counter.items():
             log_value(
                 value=count,
-                prefix=f"{name}/total_{recorded_mode}_published",
+                prefix=f"{name}/total_{recorded_mode}_publish_attempts",
                 logger_type="summary",
             )
         summary_logger.info("Actuator node has been stopped.")

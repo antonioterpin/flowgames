@@ -6,10 +6,15 @@ import abc
 from collections.abc import Callable
 from typing import Any
 
-from tinyros import TinyNetworkConfig, TinyNode
+from tinyros import TinyNetworkConfig
 
 from flowgames.environment.types import FlowGamesCmd, FlowGamesInfo
 from flowgames.logging import start_episode_logging, stop_episode_logging
+from flowgames.transport import (
+    LIFECYCLE_DELIVERY_TIMEOUT_S,
+    FlowGamesNode,
+    wait_for_delivery,
+)
 
 VALID_CMDS = ["stop", "stop_episode", "start_episode"]
 
@@ -43,7 +48,7 @@ class Component(abc.ABC):
         return {}
 
 
-class ComponentNode(TinyNode, abc.ABC):
+class ComponentNode(FlowGamesNode, abc.ABC):
     """Base TinyNode handling only shared FlowGames lifecycle commands."""
 
     def __init__(
@@ -61,7 +66,11 @@ class ComponentNode(TinyNode, abc.ABC):
             info_topic: The topic to publish FlowGamesInfo messages on.
         """
         self.info_topic = info_topic
-        super().__init__(name=name, network_config=network_config)
+        super().__init__(
+            name=name,
+            network_config=network_config,
+            reliable_topics={info_topic},
+        )
 
     def on_cmd(self, cmd_dict: dict) -> None:
         """Handle shared lifecycle commands; delegate component-specific."""
@@ -121,20 +130,24 @@ class ComponentNode(TinyNode, abc.ABC):
     def terminated(self) -> None:
         """Publish a terminated state for this node.
 
-        Note: We wait for the publish to complete to ensure the terminated
-        signal is sent before returning.
-        If we return before the message is delivered,
-        other processes might observe this node as terminated (resources freed)
-        but without receiving the terminated state signal, which could be
-        misinterpreted as a crash or unexpected shutdown.
+        Delivery is awaited under one bounded deadline. A stalled subscriber
+        is reported through Goggles but cannot prevent resource cleanup.
         """
         info_msg = FlowGamesInfo(
             node_id=self.name,
             state="terminated",
         )
         futures = self.publish(self.info_topic, info_msg.to_dict())
-        for future in futures:
-            future.result()
+        wait_for_delivery(
+            futures,
+            timeout_s=LIFECYCLE_DELIVERY_TIMEOUT_S,
+            logger=getattr(self, "transport_logger", None),
+            context=f"{self.name} terminated state",
+        )
+        if hasattr(self, "_transport"):
+            # Close dispatchers before the launcher calls gg.finish() so the
+            # final completed/dropped/failed snapshot is not lost at atexit.
+            self.shutdown()
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle commands specific to subclasses.

@@ -112,6 +112,10 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
+from flowgames.transport import (
+    LIFECYCLE_DELIVERY_TIMEOUT_S,
+    wait_for_delivery,
+)
 from flowgames.utils import (
     POLLING_TIME_S,
     advance_periodic_deadline,
@@ -222,8 +226,20 @@ def _publish_lifecycle_info(
 ) -> None:
     """Publish lifecycle state without allowing cleanup to wait forever."""
     try:
-        for future in publisher.publish(topic, message.to_dict()):
-            future.result(timeout=5.0)
+        delivery = wait_for_delivery(
+            publisher.publish(topic, message.to_dict()),
+            timeout_s=LIFECYCLE_DELIVERY_TIMEOUT_S,
+            logger=logger,
+            context=f"camera {message.state} state",
+        )
+        if delivery.failed > 0 or delivery.timed_out > 0:
+            logger.error(
+                f"Camera lifecycle state '{message.state}' was not delivered "
+                f"to every subscriber: completed={delivery.completed}, "
+                f"failed={delivery.failed}, timed_out={delivery.timed_out}."
+            )
+        if hasattr(publisher, "_transport"):
+            publisher.log_transport_health(force=True)
     except Exception as e:
         logger.error(
             f"Failed to publish camera lifecycle state '{message.state}': "
@@ -482,6 +498,12 @@ def launch_camera(
                 topic=info_topic,
                 message=FlowGamesInfo(node_id=name, state="terminated"),
                 logger=summary_logger,
+            )
+        try:
+            image_publisher.shutdown()
+        except Exception as e:
+            summary_logger.error(
+                f"Error while closing camera transport after startup: {e}"
             )
         summary_logger.info("Camera node startup cleanup complete.")
         gg.finish()
@@ -856,12 +878,16 @@ def launch_camera(
                 message=FlowGamesInfo(node_id=name, state="terminated"),
                 logger=summary_logger,
             )
+        try:
+            image_publisher.shutdown()
+        except Exception as e:
+            summary_logger.error(f"Error while closing camera transport: {e}")
         for key, count in publish_counters.items():
             if not publish_enabled.get(key, False):
                 continue
             log_value(
                 count,
-                f"{name}/total_{key}_published",
+                f"{name}/total_{key}_publish_attempts",
                 logger_type="summary",
             )
         summary_logger.info("Camera node has been stopped.")
