@@ -21,7 +21,7 @@
 |------|--------|
 | `test_loader.py` | `load_trajectory`: which source maps onto which motors (fixed-rate `.npz`/`.csv`, per-event CSV), motor selection and ordering, and every input the loader rejects. |
 | `test_trajectory.py` | `ReplayTrajectory` temporization: fixed-rate indexing and hold-past-end, per-motor event advance, `duration` / `is_exhausted`, direct `from_dense` construction. |
-| `test_launcher.py` | `launch_replay_agent`'s episode loop against a scripted fake RPC client: polling gaps, episode boundaries, and trajectory-clock re-anchoring only after `episode_done`. |
+| `test_launcher.py` | `launch_replay_agent`'s episode loop against a scripted fake RPC client: polling gaps, episode boundaries, and trajectory-clock re-anchoring only after `episode_done`. All three `on_exhausted` modes, including `loop`'s re-anchor at the moment of exhaustion. |
 
 The solvers are pure orchestration (they shell out to `run_one` via an
 injected `Evaluator`), so the solver tests use fake evaluators or the
