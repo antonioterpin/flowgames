@@ -1,8 +1,11 @@
-"""Tests for AgentsConfig.make async-agent handling."""
+"""Tests for AgentsConfig.make validation and async-agent handling."""
+
+from typing import Any
 
 import pytest
 
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents import types as agent_types
+from flowgames.agents.types import AgentsConfig, VideoLogSpec
 
 
 def _make(
@@ -93,3 +96,132 @@ def test_empty_filter_chain_compiles_to_none() -> None:
     assert (
         AgentsConfig._compile_filter_step([]) is None
     ), "An empty filter chain must compile to None, not an active filter."
+
+
+def _validation_kwargs(**overrides: Any) -> dict[str, Any]:
+    """Build the complete input validator call with valid defaults."""
+    values: dict[str, Any] = {
+        "obs_barrier": True,
+        "env_agent_rpc_port": 5555,
+        "env_agent_server_name": "env",
+        "game": {"A": "zero_reward"},
+        "obs_specs": {"A": ["obs"]},
+        "filters_config": None,
+        "video_logs": None,
+        "async_obs_agents": None,
+        "async_action_agents": None,
+    }
+    values.update(overrides)
+    return values
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"obs_barrier": 1}, "obs_barrier"),
+        ({"env_agent_rpc_port": "5555"}, "env_agent_rpc_port"),
+        ({"env_agent_server_name": 1}, "env_agent_server_name"),
+        ({"game": []}, "game must"),
+        ({"obs_specs": []}, "obs_specs must"),
+        ({"obs_specs": {"A": "obs"}}, "must be lists"),
+        ({"obs_specs": {"A": [1]}}, "topics.*strings"),
+        ({"filters_config": 1}, "filters_config must"),
+    ],
+)
+def test_make_input_validator_rejects_invalid_top_level_values(
+    overrides: dict[str, Any], match: str
+) -> None:
+    """Each public input has a field-specific validation failure."""
+    with pytest.raises(ValueError, match=match):
+        agent_types._validate_agents_make_inputs(
+            **_validation_kwargs(**overrides)
+        )
+
+
+def test_make_input_validator_accepts_complete_valid_values() -> None:
+    """The extracted validation helper accepts the documented contract."""
+    agent_types._validate_agents_make_inputs(
+        **_validation_kwargs(
+            async_obs_agents={"A"},
+            async_action_agents={"A"},
+            filters_config={"A": {}},
+            video_logs={
+                "A": {"obs": VideoLogSpec(num_frames=2, frame_shape=(2, 2))}
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("video_logs", "obs_specs", "match"),
+    [
+        ([], {"A": ["obs"]}, "must be a dictionary"),
+        ({"A": []}, {"A": ["obs"]}, "must be dictionaries"),
+        ({1: {}}, {1: ["obs"]}, "Agent IDs.*strings"),
+        ({"ghost": {}}, {"A": ["obs"]}, "not found in obs_specs"),
+        ({"A": {"other": object()}}, {"A": ["obs"]}, "not found"),
+        ({"A": {1: object()}}, {"A": [1]}, "Topic names.*strings"),
+        ({"A": {"obs": object()}}, {"A": ["obs"]}, "VideoLogSpecs"),
+    ],
+)
+def test_video_log_validator_rejects_malformed_nested_values(
+    video_logs: Any,
+    obs_specs: Any,
+    match: str,
+) -> None:
+    """Nested video-log errors identify their agent/topic contract."""
+    with pytest.raises(ValueError, match=match):
+        agent_types._validate_video_logs(video_logs, obs_specs)
+
+
+def test_video_log_validator_allows_none() -> None:
+    """Omitting video logging is a valid no-op."""
+    agent_types._validate_video_logs(None, {"A": ["obs"]})
+
+
+def test_load_filters_config_loads_path_and_validates_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A path is loaded once and valid observation/action blocks survive."""
+    loaded = {
+        "A": {
+            "observation_filters": {"obs": []},
+            "action_filters": {"act": [{}]},
+        }
+    }
+
+    def _load(_: str) -> dict[str, Any]:
+        return loaded
+
+    monkeypatch.setattr(agent_types, "load_configuration", _load)
+
+    result = agent_types._load_filters_config("filters.yaml", {"A": ["obs"]})
+
+    assert result is loaded, "The validated loaded configuration was replaced."
+
+
+@pytest.mark.parametrize(
+    ("filters", "match"),
+    [
+        ({"ghost": {}}, "unknown agent IDs"),
+        ({"A": {"unknown": {}}}, "Unknown filter type"),
+        ({"A": {"observation_filters": []}}, "must be a dictionary"),
+        (
+            {"A": {"observation_filters": {"obs": {}}}},
+            "must be lists",
+        ),
+    ],
+)
+def test_load_filters_config_rejects_invalid_structure(
+    filters: dict[str, Any], match: str
+) -> None:
+    """Malformed filter trees fail before filter compilation."""
+    with pytest.raises(ValueError, match=match):
+        agent_types._load_filters_config(filters, {"A": ["obs"]})
+
+
+def test_load_filters_config_none_is_empty() -> None:
+    """Omitted filter configuration normalizes to an empty mapping."""
+    assert (
+        agent_types._load_filters_config(None, {"A": ["obs"]}) == {}
+    ), "No filter configuration should produce no agent filters."

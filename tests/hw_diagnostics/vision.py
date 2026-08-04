@@ -32,12 +32,14 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import importlib
 import time
 from pathlib import Path
 from typing import Any
 
 import goggles as gg
 import numpy as np
+from tinyros import TinyNetworkConfig
 
 from flowgames.logging import attach_console
 from flowgames.vision.camera import (
@@ -157,8 +159,6 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 def _build_network_config():
     """Build a minimal TinyROS config required by ImagePublisher."""
-    from tinyros import TinyNetworkConfig  # noqa: PLC0415
-
     return TinyNetworkConfig.load_from_config(
         config={
             "nodes": {"vision_hw_debug": {"port": 9781, "host": "localhost"}},
@@ -219,18 +219,19 @@ def _save_dashboard(
 def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
     _require_matplotlib()
-    import jax  # noqa: PLC0415
+    jax = importlib.import_module("jax")
 
-    # The shipped transforms import matplotlib at module scope; deferring
-    # them keeps the grab/stop modes usable without the dev extra.
-    from flowgames.viewer.transforms import (  # noqa: PLC0415
-        flow_magnitude_heatmap,
-        visualize_flow,
-    )
-    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
+    # The transforms import matplotlib at module scope; loading them only for
+    # --flow keeps the grab/stop modes usable without the dev extra.
+    transforms = importlib.import_module("flowgames.viewer.transforms")
+    flow_magnitude_heatmap = transforms.flow_magnitude_heatmap
+    visualize_flow = transforms.visualize_flow
+    image_publisher_class = importlib.import_module(
+        "flowgames.vision.publisher"
+    ).ImagePublisher
 
     config = _build_publisher_config(config)
-    publisher = ImagePublisher(
+    publisher = image_publisher_class(
         name=config["name"],
         network_config=_build_network_config(),
         config=config,

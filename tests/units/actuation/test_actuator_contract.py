@@ -130,7 +130,9 @@ def test_get_actuator_uses_registered_hardware_class(
     factory = MagicMock(return_value=built)
     module = SimpleNamespace(ActuatorMaxon=factory)
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(actuator_module, "summary_logger", MagicMock())
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
     monkeypatch.setattr(
         actuator_module.importlib, "import_module", lambda _name: module
     )
@@ -153,7 +155,9 @@ def test_get_actuator_uses_registered_simulation_class(
     factory = MagicMock(return_value=built)
     module = SimpleNamespace(ActuatorSimMaxon=factory)
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
-    monkeypatch.setattr(actuator_module, "summary_logger", MagicMock())
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
     monkeypatch.setattr(
         actuator_module.importlib, "import_module", lambda _name: module
     )
@@ -174,7 +178,9 @@ def test_get_actuator_falls_back_to_ideal_simulation(
     config = ActuatorConfig(name="maxon", actuator_model="Maxon")
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(actuator_module, "SIM_ACTUATOR_MODELS", {})
-    monkeypatch.setattr(actuator_module, "summary_logger", MagicMock())
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
 
     actuator = get_actuator(config)
 

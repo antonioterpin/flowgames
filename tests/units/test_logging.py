@@ -34,12 +34,12 @@ def _isolate_logging_state() -> Any:
     over by other test modules leaks in) and after (so nothing this module
     mutates leaks out), covering every field with its dataclass default.
     """
-    flowgames_logging.summary_logger = None
-    flowgames_logging.episodic_logger = None
+    flowgames_logging.logging_state.summary_logger = None
+    flowgames_logging.logging_state.episodic_logger = None
     flowgames_logging.logging_state = flowgames_logging.LoggingState()
     yield
-    flowgames_logging.summary_logger = None
-    flowgames_logging.episodic_logger = None
+    flowgames_logging.logging_state.summary_logger = None
+    flowgames_logging.logging_state.episodic_logger = None
     flowgames_logging.logging_state = flowgames_logging.LoggingState()
 
 

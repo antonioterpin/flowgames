@@ -8,6 +8,7 @@ adapter, a canlib/linuxcan version skew, or no Kvaser hardware at all --
 because "zero channels" alone is not actionable.
 """
 
+import threading
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -147,7 +148,7 @@ def test_detect_channel_zero_channels_logs_diagnosis_once(
     monkeypatch.setattr(
         m, "_canlib_module", FakeCanlib(FakeChannel(), n_channels=0)
     )
-    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", False)
+    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", threading.Event())
     monkeypatch.setattr(
         m.ActuatorMyActuator,
         "diagnose_missing_channels",

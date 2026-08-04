@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -54,6 +55,27 @@ class FakeCameraSim(Camera):
         pass
 
 
+class LoggingCamera(Camera):
+    """Concrete camera that exercises the base logger initialization."""
+
+    def grab_image(self) -> None:
+        """Return no frame for this logger-only test double."""
+        return None
+
+    def _width(self) -> int:
+        return 1
+
+    def _height(self) -> int:
+        return 1
+
+    def close(self) -> None:
+        """No hardware needs closing."""
+
+    def _set_loggers(self) -> None:
+        """Record that subclass logger propagation ran."""
+        self.subclass_loggers_set = True
+
+
 @pytest.fixture
 def sim_camera_factory(
     monkeypatch: pytest.MonkeyPatch, null_logger: NullLogger
@@ -68,19 +90,13 @@ def sim_camera_factory(
         False,
         raising=False,
     )
-    monkeypatch.setattr(
-        "flowgames.vision.camera.__camera",
-        None,
-        raising=False,
-    )
+    monkeypatch.setattr(camera_module._camera_state, "instance", None)
     monkeypatch.setattr(
         "flowgames.vision.sim.synthpix.CameraSim",
         FakeCameraSim,
     )
     monkeypatch.setattr(
-        "flowgames.vision.camera.summary_logger",
-        null_logger,
-        raising=False,
+        camera_module, "get_loggers", lambda: (null_logger, null_logger)
     )
 
 
@@ -117,8 +133,10 @@ def test_get_camera_uses_registered_hardware_class(
 ) -> None:
     """Hardware mode resolves and constructs the configured camera class."""
     monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(camera_module, "__camera", None)
-    monkeypatch.setattr(camera_module, "summary_logger", null_logger)
+    monkeypatch.setattr(camera_module._camera_state, "instance", None)
+    monkeypatch.setattr(
+        camera_module, "get_loggers", lambda: (null_logger, null_logger)
+    )
     monkeypatch.setitem(
         camera_module.CAMERA_MODELS,
         "optolution",
@@ -135,3 +153,41 @@ def test_get_camera_uses_registered_hardware_class(
         "Hardware mode must return the instance built by the registered "
         "camera class."
     )
+
+
+def test_camera_base_uses_registered_component_loggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Base initialization stores both central loggers on the instance."""
+    summary = MagicMock()
+    episodic = MagicMock()
+    monkeypatch.setattr(
+        camera_module, "get_loggers", lambda: (summary, episodic)
+    )
+
+    camera = LoggingCamera(CameraConfig())
+
+    assert camera.get_loggers() == (
+        summary,
+        episodic,
+    ), "The camera did not retain the registered component loggers."
+    assert camera.subclass_loggers_set is True, "Subclass propagation was lost."
+    summary.info.assert_called_once()
+
+
+def test_camera_base_builds_fallback_logger_when_registry_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standalone cameras share one fallback for summary and episode logs."""
+    fallback = MagicMock()
+    get_logger = MagicMock(return_value=fallback)
+    monkeypatch.setattr(camera_module, "get_loggers", lambda: (None, None))
+    monkeypatch.setattr(camera_module.gg, "get_logger", get_logger)
+
+    camera = LoggingCamera(CameraConfig())
+
+    assert camera.get_loggers() == (
+        fallback,
+        fallback,
+    ), "Fallback logger must serve both scopes until central setup exists."
+    get_logger.assert_called_once()

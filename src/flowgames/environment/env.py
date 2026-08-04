@@ -11,6 +11,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
 
 import goggles as gg
@@ -57,6 +58,14 @@ class Loggers(NamedTuple):
 
     summary: gg.GogglesLogger
     episode: gg.GogglesLogger
+
+
+@dataclass
+class _DataCollectionProgress:
+    """Mutable callback result shared with the reset wait loop."""
+
+    metrics: dict[str, Any] = field(default_factory=dict)
+    error: RuntimeError | None = None
 
 
 # general dictionary to store loggers for each environment and agent by their
@@ -1012,7 +1021,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             logger.info(f"Environment sleeping for {duration}s.")
             sleep_with_progress(duration, desc="Env reset sleep")
 
-    def _execute_data_collection(  # noqa: PLR0915
+    def _execute_data_collection(
         self, cmd: FlowGamesCmd, step_idx: int
     ) -> None:
         """Execute data collection command during reset.
@@ -1033,131 +1042,156 @@ class FlowGamesEnvironment(FlowGamesNode):
                   (updated_state, metric_dict).
             step_idx: The reset step index (for error messages).
         """
-        logger = loggers[self.name].summary
-
         topic = cmd.data["topic"]
         collection_fn = cmd.data["fn"]
-        start_time_collection = time.perf_counter()
-        deadline = start_time_collection + self.data_collection_timeout_s
-        last_metric_dict: dict[str, Any] = {}
-        collection_error: RuntimeError | None = None
-
+        started = time.perf_counter()
+        progress = _DataCollectionProgress()
+        logger = loggers[self.name].summary
         logger.info(
             f"Starting data collection on topic '{topic}' at reset step "
             f"{step_idx}."
         )
-
-        # Create a temporary callback to collect data
-        def _data_collection_callback(msg_data: Any) -> None:
-            """Apply the collection function to incoming data."""
-            nonlocal collection_fn
-            nonlocal last_metric_dict
-            nonlocal collection_error
-            try:
-                # Call the user function with state and message
-                # The function should return a tuple (modified_state,
-                # metric_dict).
-                # Use lock to ensure thread-safe read-modify-write
-                with self.state_lock:
-                    # Skip if we've already marked collection as ready
-                    if not self.state.extra.get("ready", False):
-                        result = collection_fn(self.state, msg_data)
-                        if (
-                            not isinstance(result, tuple)
-                            or len(result) != 2
-                            or not isinstance(
-                                result[0], FlowGamesEnvironmentState
-                            )
-                            or not isinstance(result[1], dict)
-                        ):
-                            raise TypeError(
-                                "data_collection fn must return "
-                                "(FlowGamesEnvironmentState, dict[str, Any])."
-                            )
-
-                        new_state, metric_dict = result
-                        self.state = new_state
-                        last_metric_dict = dict(metric_dict)
-            except Exception as e:
-                collection_error = RuntimeError(
-                    f"Error in data collection function at reset step "
-                    f"{step_idx}: {e}"
-                )
-
-        # Register the callback temporarily
         if not hasattr(self, "_data_collection_callbacks"):
             self._data_collection_callbacks = {}
-        self._data_collection_callbacks[topic] = _data_collection_callback
+        self._data_collection_callbacks[topic] = (
+            self._make_data_collection_callback(
+                collection_fn=collection_fn,
+                step_idx=step_idx,
+                progress=progress,
+            )
+        )
 
         try:
-            last_log_time = time.perf_counter()
-            while True:
-                if collection_error is not None:
-                    self._lifecycle_error = str(collection_error)
-                    logger.error(str(collection_error))
-                    raise collection_error
-                if self.state.extra.get("ready", False):
-                    break
-
-                now = time.perf_counter()
-                if now >= deadline:
-                    elapsed = now - start_time_collection
-                    last_message_time = self._last_on_topic_time.get(topic)
-                    last_message = (
-                        "never"
-                        if last_message_time is None
-                        else f"{now - last_message_time:.2f}s ago"
-                    )
-                    producers = self._topic_producer_context(topic)
-                    message = (
-                        f"Timed out waiting for data collection on topic "
-                        f"'{topic}' at reset step {step_idx} after "
-                        f"{elapsed:.2f}s "
-                        f"(budget={self.data_collection_timeout_s:.2f}s, "
-                        f"last_message={last_message}, "
-                        f"producers={producers})."
-                    )
-                    self._lifecycle_error = message
-                    self._log_wait_timeout(
-                        message=message,
-                        metric_name="data_collection_timeout_s",
-                        elapsed_s=elapsed,
-                    )
-                    raise RuntimeError(message)
-
-                if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
-                    logger.info(
-                        f"Waiting for data collection to complete on topic "
-                        f"'{topic}' at reset step {step_idx}. "
-                    )
-                    last_log_time = now
-                time.sleep(POLLING_TIME_S)
-
-            with self.state_lock:
-                self.state = self.state.remove_extra_keys(["ready"])
-
-            total_collection_s = time.perf_counter() - start_time_collection
-            self._log(
-                logger_id=self.name,
-                level="summary",
-                prefix="timing",
-                values={"data_collection_s": total_collection_s},
+            self._wait_for_data_collection(
+                topic=topic,
+                step_idx=step_idx,
+                started=started,
+                progress=progress,
             )
-
-            if last_metric_dict:
-                self._log(
-                    logger_id=self.name,
-                    level="summary",
-                    prefix="data_collection",
-                    values=last_metric_dict,
-                )
-
-            logger.info(
-                f"Data collection completed on topic '{topic}' at reset "
-                f"step {step_idx}."
+            self._complete_data_collection(
+                topic=topic,
+                step_idx=step_idx,
+                started=started,
+                metrics=progress.metrics,
             )
         finally:
             self._data_collection_callbacks.pop(topic, None)
+
+    def _make_data_collection_callback(
+        self,
+        *,
+        collection_fn: Callable[[FlowGamesEnvironmentState, Any], Any],
+        step_idx: int,
+        progress: _DataCollectionProgress,
+    ) -> Callable[[Any], None]:
+        """Build the temporary callback used by a reset collection step."""
+
+        def callback(message: Any) -> None:
+            try:
+                with self.state_lock:
+                    if self.state.extra.get("ready", False):
+                        return
+                    result = collection_fn(self.state, message)
+                    if (
+                        not isinstance(result, tuple)
+                        or len(result) != 2
+                        or not isinstance(result[0], FlowGamesEnvironmentState)
+                        or not isinstance(result[1], dict)
+                    ):
+                        raise TypeError(
+                            "data_collection fn must return "
+                            "(FlowGamesEnvironmentState, dict[str, Any])."
+                        )
+                    self.state, metric_dict = result
+                    progress.metrics = dict(metric_dict)
+            except Exception as error:
+                progress.error = RuntimeError(
+                    f"Error in data collection function at reset step "
+                    f"{step_idx}: {error}"
+                )
+
+        return callback
+
+    def _wait_for_data_collection(
+        self,
+        *,
+        topic: str,
+        step_idx: int,
+        started: float,
+        progress: _DataCollectionProgress,
+    ) -> None:
+        """Wait for callback readiness while enforcing the collection budget."""
+        logger = loggers[self.name].summary
+        deadline = started + self.data_collection_timeout_s
+        last_log_time = time.perf_counter()
+        while True:
+            if progress.error is not None:
+                self._lifecycle_error = str(progress.error)
+                logger.error(str(progress.error))
+                raise progress.error
+            if self.state.extra.get("ready", False):
+                return
+
+            now = time.perf_counter()
+            if now >= deadline:
+                elapsed = now - started
+                last_message_time = self._last_on_topic_time.get(topic)
+                last_message = (
+                    "never"
+                    if last_message_time is None
+                    else f"{now - last_message_time:.2f}s ago"
+                )
+                producers = self._topic_producer_context(topic)
+                message = (
+                    f"Timed out waiting for data collection on topic '{topic}' "
+                    f"at reset step {step_idx} after {elapsed:.2f}s "
+                    f"(budget={self.data_collection_timeout_s:.2f}s, "
+                    f"last_message={last_message}, producers={producers})."
+                )
+                self._lifecycle_error = message
+                self._log_wait_timeout(
+                    message=message,
+                    metric_name="data_collection_timeout_s",
+                    elapsed_s=elapsed,
+                )
+                raise RuntimeError(message)
+
+            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                logger.info(
+                    f"Waiting for data collection to complete on topic "
+                    f"'{topic}' at reset step {step_idx}. "
+                )
+                last_log_time = now
+            time.sleep(POLLING_TIME_S)
+
+    def _complete_data_collection(
+        self,
+        *,
+        topic: str,
+        step_idx: int,
+        started: float,
+        metrics: dict[str, Any],
+    ) -> None:
+        """Clear readiness and record a completed collection step."""
+        with self.state_lock:
+            self.state = self.state.remove_extra_keys(["ready"])
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="timing",
+            values={"data_collection_s": time.perf_counter() - started},
+        )
+        if metrics:
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="data_collection",
+                values=metrics,
+            )
+        loggers[self.name].summary.info(
+            f"Data collection completed on topic '{topic}' at reset step "
+            f"{step_idx}."
+        )
 
     def _prepare_episode_transition(
         self, *, wait_for_done_delivery: bool = True

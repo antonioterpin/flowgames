@@ -13,9 +13,6 @@ from flowgames.logging import (
 )
 from flowgames.vision.utils import is_int
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 
 class LaserStatus(Enum):
     """Enum class to define the status of the laser."""
@@ -50,9 +47,6 @@ class Laser:
             baud_rate: Baud rate for the serial communication.
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in Laser __init__"
         self.port = port
         self.name = name
 
@@ -73,7 +67,7 @@ class Laser:
             timeout=2,
         )
 
-        summary_logger.info(
+        self._summary_logger.info(
             f"""Laser initialized with parameters:
             Port: {self.port}
             Name: {self.name}
@@ -224,18 +218,17 @@ class Laser:
         self,
     ) -> None:
         """Set the loggers for the laser."""
-        global summary_logger, episodic_logger  # noqa: PLW0603
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.vision.hw.laser",
                 scope="flowgames.vision.hw.laser",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger
 
     def get_loggers(
         self,
@@ -246,4 +239,4 @@ class Laser:
             tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
                 The summary and episodic loggers.
         """
-        return summary_logger, episodic_logger
+        return self._summary_logger, self._episodic_logger

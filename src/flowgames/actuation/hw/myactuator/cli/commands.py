@@ -7,6 +7,7 @@ goggles logger; the CLI entry attaches a console handler.
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from canlib.canlib import MessageFlag
 
@@ -177,29 +178,155 @@ def cmd_set_id(args) -> int:
         return 0
 
 
-def cmd_speed(args) -> int:  # noqa: PLR0912, PLR0915
-    """Run motors at specified speeds with periodic resend and monitoring."""
+def _speed_settings(
+    args: Any,
+) -> tuple[dict[int, float], float | None, float] | None:
+    """Validate speed-command arguments and return normalized settings."""
     motor_speeds = dict(args.motor)
     if not motor_speeds:
         logger.error("at least one--motor ID=SPEED is required")
-        return 2
+        return None
 
     if args.send_rate_hz < 0:
         logger.error("--send-rate-hz must be >= 0")
-        return 2
+        return None
 
     if args.inter_frame_delay_ms < 0:
         logger.error("--inter-frame-delay-ms must be >= 0")
-        return 2
+        return None
 
     if args.startup_burst < 1:
         logger.error("--startup-burst must be >= 1")
-        return 2
+        return None
 
     resend_period = (
         None if args.send_rate_hz == 0 else (1.0 / args.send_rate_hz)
     )
     inter_frame_delay_s = args.inter_frame_delay_ms / 1000.0
+    return motor_speeds, resend_period, inter_frame_delay_s
+
+
+def _log_monitored_frame(frame: Any, motor_speeds: dict[int, float]) -> None:
+    """Decode and log one monitored status frame when it matches a motor."""
+    if frame.flags & MessageFlag.ERROR_FRAME:
+        logger.warning(
+            f"error-frame data={list(frame.data)}"
+            f" flags=0x{int(frame.flags):X}"
+        )
+        return
+    for motor_id in motor_speeds:
+        if (
+            frame.id == rx_id(motor_id)
+            and frame.dlc == 8
+            and frame.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+        ):
+            feedback = MyActuatorFeedback.from_bytes(
+                motor_id=motor_id, data=bytes(frame.data)
+            )
+            log_motor_status(feedback)
+            return
+
+
+def _run_speed_loop(
+    bus: MyActuatorBus,
+    args: Any,
+    motor_speeds: dict[int, float],
+    resend_period: float | None,
+    inter_frame_delay_s: float,
+) -> None:
+    """Resend speed commands and optionally monitor feedback until expiry."""
+    start_time = monotonic_time()
+    end_time = start_time + max(0.0, args.seconds)
+    next_send_time = (
+        None if resend_period is None else start_time + resend_period
+    )
+
+    while monotonic_time() < end_time:
+        now = monotonic_time()
+        if (
+            resend_period is not None
+            and next_send_time is not None
+            and now >= next_send_time
+        ):
+            send_speed_batch(
+                bus,
+                motor_speeds,
+                announce=False,
+                inter_frame_delay_s=inter_frame_delay_s,
+                repeats=1,
+            )
+            while next_send_time <= now:
+                next_send_time += resend_period
+
+        if not args.monitor:
+            time.sleep(0.001)
+            continue
+        next_deadline = (
+            end_time
+            if next_send_time is None
+            else min(end_time, next_send_time)
+        )
+        timeout_s = max(0.0, next_deadline - monotonic_time())
+        timeout_ms = min(args.read_timeout_ms, max(0, int(timeout_s * 1000)))
+        frame = bus.read_frame(timeout_ms=timeout_ms)
+        if frame is not None:
+            _log_monitored_frame(frame, motor_speeds)
+
+
+def _send_stop_commands(
+    bus: MyActuatorBus,
+    motor_speeds: dict[int, float],
+    inter_frame_delay_s: float,
+) -> None:
+    """Send and report one stop command per configured motor."""
+    logger.info("Stopping motors...")
+    for motor_id in motor_speeds:
+        bus.write_motor(
+            motor_id,
+            bytes(MyActuatorStopCommand(motor_id=motor_id).to_bytes()),
+        )
+        bus.flush_tx()
+        logger.info(
+            f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
+        )
+        if inter_frame_delay_s > 0:
+            time.sleep(inter_frame_delay_s)
+
+
+def _wait_for_stop_acknowledgements(
+    bus: MyActuatorBus,
+    args: Any,
+    motor_speeds: dict[int, float],
+) -> set[int]:
+    """Collect stop acknowledgements until all arrive or the budget expires."""
+    deadline = monotonic_time() + args.stop_ack_timeout
+    acknowledged: set[int] = set()
+    while monotonic_time() < deadline and len(acknowledged) < len(motor_speeds):
+        remaining_ms = max(0, int((deadline - monotonic_time()) * 1000))
+        frame = bus.read_frame(
+            timeout_ms=min(args.read_timeout_ms, remaining_ms)
+        )
+        if frame is None or frame.flags & MessageFlag.ERROR_FRAME:
+            continue
+        for motor_id in motor_speeds:
+            if (
+                motor_id not in acknowledged
+                and frame.id == rx_id(motor_id)
+                and frame.dlc == 8
+                and frame.data[0] == MyActuatorStopCommand.COMMAND_BYTE
+            ):
+                acknowledged.add(motor_id)
+                logger.info(f"motor {motor_id} stop acknowledged")
+                break
+    return acknowledged
+
+
+def cmd_speed(args) -> int:
+    """Run motors at specified speeds with periodic resend and monitoring."""
+    settings = _speed_settings(args)
+    if settings is None:
+        return 2
+    motor_speeds, resend_period, inter_frame_delay_s = settings
 
     with MyActuatorBus(args.channel, args.bitrate) as bus:
         logger.info(f"Bus status: {format_can_status(bus.read_status())}")
@@ -214,108 +341,21 @@ def cmd_speed(args) -> int:  # noqa: PLR0912, PLR0915
             repeats=args.startup_burst,
         )
 
-        start_time = monotonic_time()
-        end_time = start_time + max(0.0, args.seconds)
-        next_send_time = (
-            None if resend_period is None else (start_time + resend_period)
+        _run_speed_loop(
+            bus,
+            args,
+            motor_speeds,
+            resend_period,
+            inter_frame_delay_s,
         )
-
-        while monotonic_time() < end_time:
-            now = monotonic_time()
-
-            if next_send_time is not None and now >= next_send_time:
-                send_speed_batch(
-                    bus,
-                    motor_speeds,
-                    announce=False,
-                    inter_frame_delay_s=inter_frame_delay_s,
-                    repeats=1,
-                )
-
-                while next_send_time <= now:
-                    next_send_time += resend_period
-
-            if args.monitor:
-                next_deadline = end_time
-                if next_send_time is not None:
-                    next_deadline = min(next_deadline, next_send_time)
-
-                timeout_s = max(0.0, next_deadline - monotonic_time())
-                timeout_ms = min(
-                    args.read_timeout_ms, max(0, int(timeout_s * 1000))
-                )
-                f = bus.read_frame(timeout_ms=timeout_ms)
-
-                if f is None:
-                    continue
-
-                if f.flags & MessageFlag.ERROR_FRAME:
-                    logger.warning(
-                        f"error-frame data={list(f.data)}"
-                        f" flags=0x{int(f.flags):X}"
-                    )
-                    continue
-
-                for motor_id in motor_speeds:
-                    if (
-                        f.id == rx_id(motor_id)
-                        and f.dlc == 8
-                        and f.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
-                    ):
-                        feedback = MyActuatorFeedback.from_bytes(
-                            motor_id=motor_id, data=bytes(f.data)
-                        )
-                        log_motor_status(feedback)
-                        break
-            else:
-                time.sleep(0.001)
 
         if args.no_stop:
             logger.warning("Leaving motors running (--no-stop set).")
             logger.info(f"Bus status: {format_can_status(bus.read_status())}")
             return 0
 
-        logger.info("Stopping motors...")
-        for motor_id in motor_speeds:
-            bus.write_motor(
-                motor_id,
-                bytes(MyActuatorStopCommand(motor_id=motor_id).to_bytes()),
-            )
-            bus.flush_tx()
-            logger.info(
-                f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
-            )
-            if inter_frame_delay_s > 0:
-                time.sleep(inter_frame_delay_s)
-
-        stop_deadline = monotonic_time() + args.stop_ack_timeout
-        acknowledged = set()
-
-        while monotonic_time() < stop_deadline and len(acknowledged) < len(
-            motor_speeds
-        ):
-            remaining_ms = max(
-                0, int((stop_deadline - monotonic_time()) * 1000)
-            )
-            f = bus.read_frame(
-                timeout_ms=min(args.read_timeout_ms, remaining_ms)
-            )
-            if f is None:
-                continue
-            if f.flags & MessageFlag.ERROR_FRAME:
-                continue
-
-            for motor_id in motor_speeds:
-                if (
-                    motor_id not in acknowledged
-                    and f.id == rx_id(motor_id)
-                    and f.dlc == 8
-                    and f.data[0] == MyActuatorStopCommand.COMMAND_BYTE
-                ):
-                    acknowledged.add(motor_id)
-                    logger.info(f"motor {motor_id} stop acknowledged")
-                    break
-
+        _send_stop_commands(bus, motor_speeds, inter_frame_delay_s)
+        acknowledged = _wait_for_stop_acknowledgements(bus, args, motor_speeds)
         missing = sorted(set(motor_speeds) - acknowledged)
         if missing:
             logger.warning(

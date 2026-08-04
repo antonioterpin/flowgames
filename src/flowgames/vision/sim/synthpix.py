@@ -17,9 +17,6 @@ from synthpix.types import ImageGenerationSpecification
 from flowgames.utils import advance_periodic_deadline
 from flowgames.vision.camera import Camera, CameraConfig
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 _EPS = 1e-8
 
 
@@ -71,9 +68,6 @@ class CameraSim(Camera):
             config: The configuration for the camera.
         """
         super().__init__(config)
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in CameraSim __init__"
         if (
             not isinstance(config.sim_config, (str, dict))
             or not config.sim_config
@@ -146,7 +140,7 @@ class CameraSim(Camera):
         if self._n_pregen > 0:
             self._build_pregen_pool()
 
-        summary_logger.info("Initialized simulated camera.")
+        self._summary_logger.info("Initialized simulated camera.")
 
     def _build_pregen_pool(self) -> None:
         """Generate the pair pool once so grab_image never touches the GPU."""
@@ -165,10 +159,7 @@ class CameraSim(Camera):
         with self._lock:
             self._pregen_pairs = pairs
             self._pregen_idx = 0
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in CameraSim _build_pregen_pool"
-        summary_logger.info(
+        self._summary_logger.info(
             f"Pre-generated {len(pairs)} image pairs; serving from memory."
         )
 
@@ -197,11 +188,10 @@ class CameraSim(Camera):
             if self._pregen_pairs is not None:
                 # Pool no longer matches the flow; fall back to live frames.
                 self._pregen_pairs = None
-                if summary_logger is not None:
-                    summary_logger.warning(
-                        "Flow field updated: dropping the pre-generated pair "
-                        "pool, switching to live generation."
-                    )
+                self._summary_logger.warning(
+                    "Flow field updated: dropping the pre-generated pair "
+                    "pool, switching to live generation."
+                )
 
     def ground_truth_flow(self) -> np.ndarray:
         """The flow field the camera generates its frames from (H, W, 2).
@@ -270,8 +260,8 @@ class CameraSim(Camera):
                 t0 = time.perf_counter()
                 time.sleep(wait)
                 overshoot = time.perf_counter() - t0 - wait
-                if overshoot > 0.05 and episodic_logger is not None:
-                    episodic_logger.warning(
+                if overshoot > 0.05:
+                    self._episodic_logger.warning(
                         "grab pacing sleep overshot: requested"
                         f" {wait*1000:.1f}ms, overshot by"
                         f" {overshoot*1000:.0f}ms"
@@ -423,11 +413,3 @@ class CameraSim(Camera):
 
     def _set_loggers(self) -> None:
         """Set up the summary and episodic loggers for the camera."""
-        global summary_logger, episodic_logger
-        summary_logger, episodic_logger = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in CameraSim _set_loggers"
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in CameraSim _set_loggers"

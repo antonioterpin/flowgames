@@ -4,16 +4,12 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-import goggles as gg
 import numpy as np
 from pypylon import genicam, pylon
 
 from flowgames.vision.camera import Camera, TriggeredCameraConfig
 from flowgames.vision.hw.laser import Laser, LaserStatus
 from flowgames.vision.utils import rectify_image
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class OptolutionCamera(Camera):
@@ -44,7 +40,9 @@ class OptolutionCamera(Camera):
         200,
     ]
 
-    def __init__(  # noqa: PLR0912, PLR0915
+    # The vendor SDK requires a strictly ordered, stateful initialization
+    # sequence; keeping it linear makes partial hardware setup auditable.
+    def __init__(  # noqa: PLR0915 - ordered SDK initialization
         self,
         config: TriggeredCameraConfig,
     ) -> None:
@@ -54,9 +52,6 @@ class OptolutionCamera(Camera):
             config: The camera configuration (with laser settings).
         """
         super().__init__(config)
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in OptolutionCamera __init__"
         buffer_size = config.buffer_size
         frame_rate = config.frame_rate
         image_width = config.image_width
@@ -79,55 +74,43 @@ class OptolutionCamera(Camera):
                 raise ValueError("Invalid homography matrix.") from err
         if (
             not isinstance(pixel_format, str)
-            or pixel_format not in self.pixel_formats_data.keys()
+            or pixel_format not in self.pixel_formats_data
         ):
             raise ValueError(
                 "Invalid pixel format. Choices:"
                 f" {self.pixel_formats_data.keys()}"
             )
 
-        # Create an instant camera object with the camera device found first.
         self.camera = pylon.InstantCamera(
             pylon.TlFactory.GetInstance().CreateFirstDevice()
         )
         self.camera.Open()
-        summary_logger.info(
+        self._summary_logger.info(
             f"Using device {self.camera.GetDeviceInfo().GetModelName()}"
         )
 
         exposure_time = self.exposure_time(frame_rate, pixel_format)
         self.camera.ExposureTime.SetValue(exposure_time)
         if triggered_mode:
-            summary_logger.info("Camera configured in trigger mode.")
+            self._summary_logger.info("Camera configured in trigger mode.")
             self.camera.AcquisitionFrameRateEnable.Value = False
             self.camera.TriggerSource.Value = "Line2"
             self.camera.TriggerSelector.Value = "FrameStart"
             self.camera.TriggerMode.Value = "On"
             self.camera.ExposureMode.Value = "Timed"
         else:
-            summary_logger.info("Camera configured in free run mode.")
+            self._summary_logger.info("Camera configured in free run mode.")
             self.camera.AcquisitionFrameRateEnable.Value = True
             self.camera.AcquisitionFrameRate.Value = frame_rate
 
         self.camera.MaxNumBuffer.Value = buffer_size
-
-        # Set the pixel format
         self.set_pixel_format(pixel_format)
 
-        # Set the image width and height
-        if not image_width:
-            self.image_width = self.camera.Width.Max
-        else:
-            self.image_width = image_width
-        if not image_height:
-            self.image_height = self.camera.Height.Max
-        else:
-            self.image_height = image_height
-
+        self.image_width = image_width or self.camera.Width.Max
+        self.image_height = image_height or self.camera.Height.Max
         self.camera.Width.SetValue(self.image_width)
         self.camera.Height.SetValue(self.image_height)
 
-        # Set the offset
         self.offset_x = offset_x
         self.offset_y = offset_y
         if not offset_x:
@@ -136,7 +119,6 @@ class OptolutionCamera(Camera):
             self.offset_y = int(
                 (self.camera.Height.Max - self.image_height) / 2
             )
-
         self.camera.OffsetX.SetValue(self.offset_x)
         self.camera.OffsetY.SetValue(self.offset_y)
 
@@ -146,7 +128,7 @@ class OptolutionCamera(Camera):
                 img, homography, (self.image_width, self.image_height)
             )
 
-        summary_logger.info(
+        self._summary_logger.info(
             f"""Camera initialized with parameters:
             Real frame rate: {self.camera.ResultingFrameRate.Value} Hz,
             Exposure time: {exposure_time} µs,
@@ -156,8 +138,6 @@ class OptolutionCamera(Camera):
             Offset Y: {self.camera.OffsetY.Value},
             Buffer size: {buffer_size}"""
         )
-
-        # Start grabbing images
         self.camera.StartGrabbing()
 
         self.laser = self._build_laser(config)
@@ -189,8 +169,7 @@ class OptolutionCamera(Camera):
         """Enable the laser illumination (no-op when there is no laser)."""
         if self.laser is None:
             return
-        assert summary_logger is not None, "summary_logger is None in start"
-        summary_logger.info("Starting the laser...")
+        self._summary_logger.info("Starting the laser...")
         self.laser.send_command(
             self._laser_freq,
             self._laser_ener_percent,
@@ -220,20 +199,17 @@ class OptolutionCamera(Camera):
         Args:
             pixel_format (str): The pixel format to set.
         """
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in set_pixel_format"
         try:
             self.camera.PixelFormat.SetValue(pixel_format)
-            summary_logger.info(
+            self._summary_logger.info(
                 f"Pixel format set to: {self.camera.PixelFormat.GetValue()}"
             )
         except genicam.GenericException as e:
-            summary_logger.error(
+            self._summary_logger.error(
                 f"Failed to set pixel format to {pixel_format}: {e}"
             )
             values = self.camera.PixelFormat.GetAvailableValues()  # type: ignore
-            summary_logger.error(f"Available pixel formats: {values}")
+            self._summary_logger.error(f"Available pixel formats: {values}")
 
     def set_exposure_time(self, exposure_time: int) -> None:
         """Sets the exposure time of the camera.
@@ -241,11 +217,8 @@ class OptolutionCamera(Camera):
         Args:
             exposure_time: The exposure time in µs.
         """
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in set_exposure_time"
         self.camera.ExposureTime.SetValue(exposure_time)
-        summary_logger.info(f"Exposure time set to {exposure_time} µs.")
+        self._summary_logger.info(f"Exposure time set to {exposure_time} µs.")
 
     def grab_image(self, timeout=10000) -> np.ndarray | None:
         """Grabs an image from the camera.
@@ -253,9 +226,6 @@ class OptolutionCamera(Camera):
         Returns:
             np.ndarray | None: The image grabbed or None if failed.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in OptolutionCamera grab_image"
         if not self.camera.IsGrabbing():
             raise RuntimeError("Camera is not grabbing images.")
 
@@ -271,7 +241,7 @@ class OptolutionCamera(Camera):
             grab_result.Release()
             return self.rectify(img)
         else:
-            episodic_logger.error(
+            self._episodic_logger.error(
                 f"Error: {grab_result.ErrorCode} -"
                 f" {grab_result.ErrorDescription}"
             )
@@ -279,24 +249,13 @@ class OptolutionCamera(Camera):
 
     def close(self) -> None:
         """Closes the camera and its laser."""
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in OptolutionCamera close"
         if self.laser is not None:
             self.laser.close()
         self.camera.Close()
-        summary_logger.info("Camera closed.")
+        self._summary_logger.info("Camera closed.")
 
     def _set_loggers(self) -> None:
         """Set up the summary and episodic loggers for the camera and laser."""
-        global summary_logger, episodic_logger
-        summary_logger, episodic_logger = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in OptolutionCamera _set_loggers"
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in OptolutionCamera _set_loggers"
         # _set_loggers runs during super().__init__, before the laser exists.
         laser = getattr(self, "laser", None)
         if laser is not None:

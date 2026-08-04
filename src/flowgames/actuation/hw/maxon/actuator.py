@@ -452,7 +452,7 @@ class ActuatorMaxon(Actuator):
             success_message="Current set successfully.",
         )
 
-    def _apply_command(  # noqa: PLR0912
+    def _apply_command(
         self,
         command: ActuationCommand,
         wait: bool = False,
@@ -476,54 +476,55 @@ class ActuatorMaxon(Actuator):
             # Base contract: an empty dict is valid and produces no output.
             return {}
         u = float(next(iter(command.values())))
+        self._dispatch_normalized_command(u)
+        if wait:
+            self._wait_for_command(u, tolerance)
+        return {}
+
+    def _dispatch_normalized_command(self, command: float) -> None:
+        """Dispatch one normalized command using the configured mode."""
         if self.mode == "speed":
-            self._apply_velocity(u)
+            self._apply_velocity(command)
         elif self.mode == "current":
-            self._apply_current(u)
+            self._apply_current(command)
         elif self.mode == "position":
-            self._apply_position(u)
+            self._apply_position(command)
         else:
             raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
 
-        if wait:
-            # Wait for the motor to reach the commanded state, bounded by
-            # a wall-clock deadline so a mechanical block / encoder fault
-            # / too-tight tolerance can't wedge the TinyROS callback
-            # forever. On timeout we raise so the controller's
-            # retry/fatal path takes over.
-            deadline = time.perf_counter() + self.wait_timeout_s
-            while True:
-                feedback = self.get_feedback()[0]
-                if self.mode == "speed":
-                    if (
-                        abs(feedback - u * self.max_actuation_speed)
-                        < tolerance * self.max_actuation_speed
-                    ):
-                        break
-                elif self.mode == "current":
-                    if (
-                        abs(feedback - u * self.max_actuation_current)
-                        < tolerance * self.max_actuation_current
-                    ):
-                        break
-                elif self.mode == "position":
-                    target_position = self.position_min + (u + 1) / 2 * (
-                        self.position_max - self.position_min
-                    )
-                    if abs(feedback - target_position) < tolerance * (
-                        self.position_max - self.position_min
-                    ):
-                        break
-                if time.perf_counter() >= deadline:
-                    raise TimeoutError(
-                        "Maxon did not reach the commanded "
-                        f"{self.mode} state within "
-                        f"{self.wait_timeout_s:.2f}s (wait=True)."
-                    )
-                time.sleep(
-                    POLLING_TIME_S
-                )  # sleep briefly before checking again
-        return {}
+    def _command_reached(
+        self, feedback: float, command: float, tolerance: float
+    ) -> bool:
+        """Return whether feedback is within the mode-specific tolerance."""
+        if self.mode == "speed":
+            scale = self.max_actuation_speed
+            target = command * scale
+        elif self.mode == "current":
+            scale = self.max_actuation_current
+            target = command * scale
+        elif self.mode == "position":
+            scale = self.position_max - self.position_min
+            target = self.position_min + (command + 1) / 2 * scale
+        else:
+            raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
+        return abs(feedback - target) < tolerance * scale
+
+    def _wait_for_command(self, command: float, tolerance: float) -> None:
+        """Wait until feedback reaches a command or its deadline expires."""
+        # A deadline prevents a mechanical block, encoder fault, or too-tight
+        # tolerance from wedging the TinyROS callback forever.
+        deadline = time.perf_counter() + self.wait_timeout_s
+        while True:
+            feedback = float(self.get_feedback()[0])
+            if self._command_reached(feedback, command, tolerance):
+                return
+            if time.perf_counter() >= deadline:
+                raise TimeoutError(
+                    "Maxon did not reach the commanded "
+                    f"{self.mode} state within "
+                    f"{self.wait_timeout_s:.2f}s (wait=True)."
+                )
+            time.sleep(POLLING_TIME_S)
 
     def _apply_velocity(
         self, command_norm: float, normalized: bool = True

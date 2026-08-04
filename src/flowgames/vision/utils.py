@@ -259,7 +259,9 @@ def ensure_shape(
     )
 
 
-def input_checks(  # noqa: PLR0912, PLR0915
+# Validation follows the public config order and retains cross-field values so
+# each failure can name the exact invalid setting instead of generic subchecks.
+def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
     config: dict, network_config: TinyNetworkConfig
 ) -> None:
     """Perform input checks for camera launcher.

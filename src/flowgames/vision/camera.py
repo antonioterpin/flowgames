@@ -14,9 +14,6 @@ from flowgames.logging import (
 from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.vision.utils import is_int
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 CAMERA_MODELS = {
     "optolution": (
         "flowgames.vision.hw.optolution",
@@ -148,10 +145,7 @@ class Camera(Component):
             config: The configuration for the camera.
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in Camera __init__"
-        summary_logger.info(f"Initializing camera with config: {config}")
+        self._summary_logger.info(f"Initializing camera with config: {config}")
 
     def start(self) -> None:
         """Set up before the read loop starts. Default is a no-op."""
@@ -215,18 +209,17 @@ class Camera(Component):
         self,
     ) -> None:
         """Set the loggers for the camera."""
-        global summary_logger, episodic_logger  # noqa: PLW0603
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.vision.camera",
                 scope="flowgames.vision.camera",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger
         self._set_loggers()
 
     def get_loggers(
@@ -238,10 +231,17 @@ class Camera(Component):
             tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
                 The summary and episodic loggers.
         """
-        return summary_logger, episodic_logger
+        return self._summary_logger, self._episodic_logger
 
 
-__camera: Camera | None = None
+@dataclass
+class _CameraState:
+    """Mutable process-local holder for the lazily constructed camera."""
+
+    instance: Camera | None = None
+
+
+_camera_state = _CameraState()
 
 
 def get_camera(camera_config: CameraConfig) -> Camera:
@@ -254,32 +254,33 @@ def get_camera(camera_config: CameraConfig) -> Camera:
     Returns:
         Camera: The singleton camera instance.
     """
-    global __camera  # noqa: PLW0603
-    if __camera is None:
+    if _camera_state.instance is None:
+        summary, _ = get_loggers()
+        if summary is None:
+            summary = gg.get_logger(
+                "flowgames.vision.camera",
+                scope="flowgames.vision.camera",
+                with_metrics=True,
+            )
         if RUN_ON_HARDWARE:
             module_path, class_name = CAMERA_MODELS[camera_config.camera_model]
             camera_module = importlib.import_module(module_path)
             camera_class = getattr(camera_module, class_name)
-            __camera = camera_class(camera_config)
+            _camera_state.instance = camera_class(camera_config)
             assert (
-                __camera is not None
+                _camera_state.instance is not None
             ), f"{class_name} returned no camera in get_camera"
-            assert summary_logger is not None, (
-                "summary_logger is None in get_camera when initializing"
-                " hardware camera"
-            )
-
-            summary_logger.debug(
+            summary.debug(
                 f"Running on hardware: using {camera_config.camera_model}."
             )
         else:
-            from flowgames.vision.sim.synthpix import CameraSim  # noqa: PLC0415
-
-            __camera = CameraSim(camera_config)
-            assert summary_logger is not None, (
-                "summary_logger is None in get_camera when initializing"
-                " simulated camera"
+            camera_class = getattr(
+                importlib.import_module("flowgames.vision.sim.synthpix"),
+                "CameraSim",
             )
-
-            summary_logger.debug("Running in simulation: using CameraSim.")
-    return __camera  # type: ignore
+            _camera_state.instance = camera_class(camera_config)
+            summary.debug("Running in simulation: using CameraSim.")
+    assert (
+        _camera_state.instance is not None
+    ), "Camera construction completed without storing an instance."
+    return _camera_state.instance

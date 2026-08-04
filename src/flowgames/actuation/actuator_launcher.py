@@ -1,6 +1,7 @@
 """Launcher for the Actuator node."""
 
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import goggles as gg
@@ -22,6 +23,35 @@ from flowgames.utils import align_to_period_grid, pick_detected_device
 
 # Longest single sleep in the loop, bounding how often shutdown is re-checked.
 _MAX_SLEEP_S = 1e-3  # 1 ms
+
+
+@dataclass(frozen=True)
+class _FeedbackSettings:
+    """Validated scheduling and output settings for actuator feedback."""
+
+    name: str
+    mode: str
+    info_topic: str
+    run_start_time: float | None
+    hardware: bool
+    publish: bool
+    log: bool
+    topic: str
+    sampling_hz: float
+    period: float
+    delay_min_s: float
+    delay_max_s: float
+
+
+@dataclass
+class _FeedbackRuntime:
+    """Mutable counters and deadlines owned by one feedback loop."""
+
+    start_time: float
+    last_publish_time: float
+    sample_counter: int = 0
+    delay: float = 0.0
+    publish_counter: dict[str, int] = field(default_factory=dict)
 
 
 def _resolve_actuator_port(config: dict[str, Any]) -> None:
@@ -71,7 +101,239 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
         )
 
 
-def launch_actuator(  # noqa: PLR0912, PLR0915
+def _feedback_topic(
+    network_config: TinyNetworkConfig,
+    *,
+    node_name: str,
+    info_topic: str,
+) -> str:
+    """Return the one configured feedback topic or raise on ambiguity."""
+    publishers = network_config.get_publishers_for_node(node_name)
+    topics = [topic for topic in publishers if topic != info_topic]
+    if not topics:
+        raise ValueError(
+            f"Actuator node '{node_name}' is configured to publish "
+            "but no publisher topic is configured for this node."
+        )
+    if len(topics) != 1:
+        raise ValueError(
+            f"Actuator node '{node_name}' must publish on exactly one topic, "
+            f"other than the info topic '{info_topic}', but {len(topics)} "
+            "publisher topics are configured."
+        )
+    return topics[0]
+
+
+def _feedback_settings(
+    config: dict[str, Any],
+    controller: ActuationController,
+    network_config: TinyNetworkConfig,
+    summary_logger: gg.GogglesLogger,
+) -> _FeedbackSettings:
+    """Validate feedback configuration and report the selected mode."""
+    actuator_config = controller.actuator.config
+    hardware_value = getattr(controller.actuator, "hw", None)
+    if hardware_value is None:
+        raise ValueError(
+            "Actuator instance must have 'hw' attribute indicating "
+            "whether running on hardware or simulation."
+        )
+    hardware = bool(hardware_value)
+    publish = bool(config.get("publish_feedback", False))
+    log = bool(config.get("log_feedback", True))
+    sampling_hz = float(config.get("sampling_hz", 0.0))
+    if (publish or log) and sampling_hz <= 0.0:
+        raise ValueError(
+            "sampling_hz must be > 0.0 when publish_feedback or log_feedback "
+            "is enabled."
+        )
+
+    delay_min_s = float(config.get("sim_publish_delay_min_s", 0.0))
+    delay_max_s = float(config.get("sim_publish_delay_max_s", 0.0))
+    if not hardware and (delay_min_s < 0.0 or delay_max_s < 0.0):
+        raise ValueError("sim_publish_delay_min_s/max_s must be >= 0.0")
+    if not hardware and delay_max_s < delay_min_s:
+        raise ValueError(
+            "sim_publish_delay_max_s must be >= sim_publish_delay_min_s"
+        )
+
+    topic = (
+        _feedback_topic(
+            network_config,
+            node_name=actuator_config.name,
+            info_topic=actuator_config.info_topic,
+        )
+        if publish
+        else ""
+    )
+    period = 1.0 / sampling_hz if publish or log else 0.0
+    if publish:
+        summary_logger.info(
+            f"Actuator launcher started with publishing enabled: hw={hardware},"
+            f" topic='{topic}', sampling_hz={sampling_hz}, log_feedback={log}."
+        )
+    elif log:
+        summary_logger.info(
+            "Actuator launcher started with logging-only mode: "
+            f"hw={hardware}, sampling_hz={sampling_hz}."
+        )
+    else:
+        summary_logger.info(
+            "Actuator launcher started with publishing and logging disabled: "
+            f"hw={hardware}, mode={actuator_config.actuation_mode}."
+        )
+    return _FeedbackSettings(
+        name=actuator_config.name,
+        mode=actuator_config.actuation_mode,
+        info_topic=actuator_config.info_topic,
+        run_start_time=config.get("run_start_time"),
+        hardware=hardware,
+        publish=publish,
+        log=log,
+        topic=topic,
+        sampling_hz=sampling_hz,
+        period=period,
+        delay_min_s=delay_min_s,
+        delay_max_s=delay_max_s,
+    )
+
+
+def _new_feedback_runtime(settings: _FeedbackSettings) -> _FeedbackRuntime:
+    """Create counters aligned to the run-wide periodic grid."""
+    now = time.perf_counter()
+    anchor = now if settings.run_start_time is None else settings.run_start_time
+    return _FeedbackRuntime(
+        start_time=align_to_period_grid(anchor, now, settings.period),
+        last_publish_time=now,
+        publish_counter={settings.mode: 0},
+    )
+
+
+def _process_feedback_sample(
+    controller: ActuationController,
+    settings: _FeedbackSettings,
+    runtime: _FeedbackRuntime,
+) -> str:
+    """Read, log, and optionally publish one paced feedback sample."""
+    controller.actuator.wait_for_next_feedback()
+    loop_work_start = time.perf_counter()
+    feedback_started = time.perf_counter()
+    feedback = np.asarray(controller.actuator.get_feedback())
+    if settings.log:
+        log_value(
+            value=time.perf_counter() - feedback_started,
+            prefix=f"timing/{settings.name}/get_feedback_s",
+            logger_type="episodic",
+        )
+
+    current_mode = controller.actuator.mode
+    if settings.log:
+        log_value(
+            value=feedback,
+            prefix=f"{settings.name}/measured_{current_mode}",
+            logger_type="episodic",
+        )
+    if not settings.publish:
+        return current_mode
+
+    controller.publish(settings.topic, feedback)
+    published_at = time.perf_counter()
+    if settings.log:
+        log_value(
+            value=published_at - loop_work_start,
+            prefix=f"timing/{settings.name}/loop_work_s",
+            logger_type="episodic",
+        )
+        log_value(
+            value=published_at - runtime.last_publish_time,
+            prefix=f"timing/{settings.name}/dt_pub_feedback_s",
+            logger_type="episodic",
+        )
+    runtime.last_publish_time = published_at
+    runtime.publish_counter[current_mode] = (
+        runtime.publish_counter.get(current_mode, 0) + 1
+    )
+    return current_mode
+
+
+def _next_simulated_delay(
+    settings: _FeedbackSettings,
+    current_mode: str,
+    episodic_logger: gg.GogglesLogger,
+) -> float:
+    """Draw and log the next simulated feedback delay, when enabled."""
+    if settings.hardware or not settings.publish or settings.delay_max_s <= 0.0:
+        return 0.0
+    delay = float(np.random.uniform(settings.delay_min_s, settings.delay_max_s))
+    episodic_logger.info(
+        "Adding simulated publish delay "
+        f"U[{settings.delay_min_s}, {settings.delay_max_s}] s"
+    )
+    if settings.log:
+        log_value(
+            value=delay,
+            prefix=f"timing/{settings.name}/{current_mode}_publish_delay_s",
+            logger_type="episodic",
+        )
+    return delay
+
+
+def _run_feedback_loop(
+    controller: ActuationController,
+    settings: _FeedbackSettings,
+    runtime: _FeedbackRuntime,
+    episodic_logger: gg.GogglesLogger,
+) -> None:
+    """Run the paced feedback loop until controller or process shutdown."""
+    with gg.GracefulShutdown() as shutdown:
+        while not controller.is_stopping and not shutdown.stop:
+            if not settings.publish and not settings.log:
+                time.sleep(_MAX_SLEEP_S)
+                continue
+            elapsed = time.perf_counter() - runtime.start_time
+            time_to_next = (
+                settings.period * runtime.sample_counter
+                + runtime.delay
+                - elapsed
+            )
+            if time_to_next > 0.0:
+                time.sleep(min(time_to_next, _MAX_SLEEP_S))
+                continue
+            current_mode = _process_feedback_sample(
+                controller, settings, runtime
+            )
+            runtime.sample_counter += 1
+            runtime.delay = _next_simulated_delay(
+                settings, current_mode, episodic_logger
+            )
+
+
+def _stop_actuator_launcher(
+    controller: ActuationController,
+    settings: _FeedbackSettings,
+    runtime: _FeedbackRuntime,
+    summary_logger: gg.GogglesLogger,
+) -> None:
+    """Stop the controller, report counters, and publish termination."""
+    try:
+        if not controller.is_stopping:
+            controller.stop()
+    except Exception as error:
+        summary_logger.error(
+            f"Error while stopping actuator node '{controller.name}': "
+            f"error:{error}"
+        )
+    controller.terminated()
+    for recorded_mode, count in runtime.publish_counter.items():
+        log_value(
+            value=count,
+            prefix=f"{settings.name}/total_{recorded_mode}_publish_attempts",
+            logger_type="summary",
+        )
+    summary_logger.info("Actuator node has been stopped.")
+
+
+def launch_actuator(
     config: dict[str, Any],
     _: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -91,257 +353,57 @@ def launch_actuator(  # noqa: PLR0912, PLR0915
     """
     _resolve_actuator_port(config)
     actuator_config = get_actuator_config_from_dict(config)
-    name = actuator_config.name
-    mode = (
-        actuator_config.actuation_mode
-    )  # e.g. "speed", "current", or "position"
-    info_topic = actuator_config.info_topic
     run_start_time = config.get("run_start_time")
-
-    global summary_logger, episodic_logger
-    _summary_logger, _episodic_logger = create_component_loggers(
-        name=name,
+    created_summary, created_episodic = create_component_loggers(
+        name=actuator_config.name,
         first_episode_number=actuator_config.first_episode_number,
         run_start_time=run_start_time,
     )
-    set_loggers(_summary_logger, _episodic_logger)
+    set_loggers(created_summary, created_episodic)
     summary_logger, episodic_logger = get_loggers()
-    assert (
-        summary_logger is not None
-    ), "summary_logger is None in actuator_launcher"
-    assert (
-        episodic_logger is not None
-    ), "episodic_logger is None in actuator_launcher"
+    assert summary_logger is not None, "Actuator summary logger was not set."
+    assert episodic_logger is not None, "Actuator episodic logger was not set."
 
     if run_start_time is None:
         summary_logger.warning(
-            f"Missing 'run_start_time' in config for node '{name}'. "
+            f"Missing 'run_start_time' in config for node "
+            f"'{actuator_config.name}'. "
             "Defaulting to current time.perf_counter()."
         )
 
-    summary_logger.info(f"Starting actuator launcher for node '{name}'.")
+    summary_logger.info(
+        f"Starting actuator launcher for node '{actuator_config.name}'."
+    )
     controller = ActuationController(
         actuator_config=actuator_config,
         network_config=network_config,
     )
     summary_logger.info(
         f"Actuation controller initialized.(hw={controller.actuator.hw},"
-        f" mode={mode})"
+        f" mode={actuator_config.actuation_mode})"
     )
-
-    hw = getattr(controller.actuator, "hw", None)
-    if hw is None:
-        raise ValueError(
-            "Actuator instance must have 'hw' attribute indicating "
-            "whether running on hardware or simulation."
-        )
-    hw = bool(hw)
-    should_publish = bool(config.get("publish_feedback", False))
-    should_log = bool(config.get("log_feedback", True))
-
-    # In simulation, validate delay params
-    sim_publish_delay_min_s = float(config.get("sim_publish_delay_min_s", 0.0))
-    sim_publish_delay_max_s = float(config.get("sim_publish_delay_max_s", 0.0))
-    if not hw:
-        if sim_publish_delay_min_s < 0.0 or sim_publish_delay_max_s < 0.0:
-            raise ValueError("sim_publish_delay_min_s/max_s must be >= 0.0")
-        if sim_publish_delay_max_s < sim_publish_delay_min_s:
-            raise ValueError(
-                "sim_publish_delay_max_s must be >= sim_publish_delay_min_s"
-            )
-
-    # Determine topic if publishing is required
-    topic = ""
-    sampling_hz = float(config.get("sampling_hz", 0.0))
-    if (should_publish or should_log) and sampling_hz <= 0.0:
-        raise ValueError(
-            "sampling_hz must be > 0.0 when publish_feedback or log_feedback is"
-            " enabled."
-        )
-    period = 0.0
-    sample_counter = 0
-    publish_counter = {mode: 0}  # Track publications per mode
-
-    if should_publish:
-        pub = network_config.get_publishers_for_node(actuator_config.name)
-        topics = [t for t in pub.keys() if t != info_topic]
-
-        if not topics:
-            raise ValueError(
-                f"Actuator node '{name}' is configured to publish "
-                "but no publisher topic is configured for this node."
-            )
-        if len(topics) != 1:
-            raise ValueError(
-                f"Actuator node '{name}' must publish on exactly one topic,"
-                f" other than the info topic '{info_topic}', but {len(topics)}"
-                " publisher topics are configured."
-            )
-
-        topic: str = next(iter(topics))
-
-        period = 1.0 / sampling_hz
-        summary_logger.info(
-            f"Actuator launcher started with publishing enabled: hw={hw},"
-            f" topic='{topic}', sampling_hz={sampling_hz},"
-            f" log_feedback={should_log}."
-        )
-    elif should_log:
-        period = 1.0 / sampling_hz
-        summary_logger.info(
-            "Actuator launcher started with logging-only mode: "
-            f"hw={hw}, sampling_hz={sampling_hz}."
-        )
-    else:
-        summary_logger.info(
-            "Actuator launcher started with publishing and logging disabled:"
-            f" hw={hw}, mode={mode}."
-        )
+    settings = _feedback_settings(
+        config, controller, network_config, summary_logger
+    )
 
     # Sim-only: hand the feedback period to the backend so the periodic read
     # self-paces (sensor-paced; a stall cannot replay a burst). Hardware
     # ignores it -- it is paced by its bus I/O.
-    if not hw and period > 0.0:
-        controller.actuator.set_feedback_period(period)
+    if not settings.hardware and settings.period > 0.0:
+        controller.actuator.set_feedback_period(settings.period)
 
-    # send "ready" info message to environment
     info_msg = FlowGamesInfo(
-        node_id=name,
+        node_id=settings.name,
         state="ready",
     )
-    controller.publish(info_topic, info_msg.to_dict())
-
-    now = time.perf_counter()
-    anchor: float = run_start_time if run_start_time is not None else now
-    # Align to the next publish deadline. With no publish/log schedule period
-    # is 0, so there is no grid to align to -- the helper leaves the anchor
-    # unchanged (a 0 step would otherwise spin forever).
-    start_time: float = align_to_period_grid(anchor, now, period)
-    delay: float = 0.0
-    last_publish_time: float = time.perf_counter()
+    controller.publish(settings.info_topic, info_msg.to_dict())
+    runtime = _new_feedback_runtime(settings)
 
     try:
-        with gg.GracefulShutdown() as g:
-
-            while not controller.is_stopping and not g.stop:
-
-                if not should_publish and not should_log:
-                    time.sleep(_MAX_SLEEP_S)
-                    continue
-
-                time_elapsed = time.perf_counter() - start_time
-                time_to_next = period * sample_counter + delay - time_elapsed
-                if time_to_next > 0.0:
-                    # Step toward the deadline in bounded chunks.
-                    time.sleep(min(time_to_next, _MAX_SLEEP_S))
-                    continue
-
-                # Sim-only: block until the next feedback sample is due so the
-                # loop is sensor-paced; missed ticks after a stall are dropped
-                # (no catch-up burst). No-op on hardware (paced by bus I/O).
-                controller.actuator.wait_for_next_feedback()
-
-                # Mark the start of pure loop work (publish+log), after the
-                # pacing wait, so logging back-pressure can be told apart from
-                # a true loop freeze in dt_pub_feedback_s.
-                loop_work_start = time.perf_counter()
-                start_feedback_time = time.perf_counter()
-                feedback: np.ndarray = np.asarray(
-                    controller.actuator.get_feedback()
-                )
-                feedback_time = time.perf_counter() - start_feedback_time
-                if should_log:
-                    log_value(
-                        value=feedback_time,
-                        prefix=f"timing/{name}/get_feedback_s",
-                        logger_type="episodic",
-                    )
-
-                # Publish feedback (use current actuator mode for logging)
-                current_mode = controller.actuator.mode
-                if should_log:
-                    log_value(
-                        value=feedback,
-                        prefix=f"{name}/measured_{current_mode}",
-                        logger_type="episodic",
-                    )
-
-                if should_publish:
-                    controller.publish(topic, feedback)
-
-                    # One timestamp for both the interval and the reset, so the
-                    # measured period isn't shortened by the logging cost.
-                    now_pub = time.perf_counter()
-                    if should_log:
-                        log_value(
-                            value=now_pub - loop_work_start,
-                            prefix=f"timing/{name}/loop_work_s",
-                            logger_type="episodic",
-                        )
-                        log_value(
-                            value=now_pub - last_publish_time,
-                            prefix=f"timing/{name}/dt_pub_feedback_s",
-                            logger_type="episodic",
-                        )
-                    last_publish_time = now_pub
-
-                    # Track publications per mode
-                    if current_mode not in publish_counter:
-                        publish_counter[current_mode] = 0
-                    publish_counter[current_mode] += 1
-
-                sample_counter += 1
-
-                # Simulated delay
-                if (
-                    should_publish
-                    and (not hw)
-                    and (sim_publish_delay_max_s > 0.0)
-                ):
-                    delay = np.random.uniform(
-                        sim_publish_delay_min_s,
-                        sim_publish_delay_max_s,
-                    )
-                    episodic_logger.info(
-                        "Adding simulated publish delay"
-                        f" U[{sim_publish_delay_min_s},"
-                        f" {sim_publish_delay_max_s}] s"
-                    )
-                    if should_log:
-                        log_value(
-                            value=float(delay),
-                            prefix=(
-                                f"timing/{name}/{current_mode}_publish_delay_s"
-                            ),
-                            logger_type="episodic",
-                        )
-
-    except Exception as e:
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in actuator_launcher exception handler"
-        summary_logger.error(f"Exception in actuator launcher: {e}")
-        controller.fatal(str(e))
+        _run_feedback_loop(controller, settings, runtime, episodic_logger)
+    except Exception as error:
+        summary_logger.error(f"Exception in actuator launcher: {error}")
+        controller.fatal(str(error))
     finally:
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in actuator_launcher finally block"
-        try:
-            if not controller.is_stopping:
-                controller.stop()
-        except Exception as e:
-            summary_logger.error(
-                f"Error while stopping actuator node '{controller.name}':"
-                f" error:{e}"
-            )
-        controller.terminated()
-        # The producer knows enqueue attempts; confirmed delivery is logged by
-        # the transport health metrics per subscriber.
-        for recorded_mode, count in publish_counter.items():
-            log_value(
-                value=count,
-                prefix=f"{name}/total_{recorded_mode}_publish_attempts",
-                logger_type="summary",
-            )
-        summary_logger.info("Actuator node has been stopped.")
+        _stop_actuator_launcher(controller, settings, runtime, summary_logger)
         gg.finish()

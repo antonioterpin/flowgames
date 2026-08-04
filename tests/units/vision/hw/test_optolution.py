@@ -114,19 +114,15 @@ def test_set_pixel_format_logs_available_values_after_sdk_error(
     class FakeGenicamError(Exception):
         """Stand-in for the vendor SDK exception."""
 
-    class FakePixelFormat:
-        """Pixel-format node that rejects writes and lists one alternative."""
-
-        def SetValue(self, _value: str) -> None:  # noqa: N802
-            raise FakeGenicamError("unsupported")
-
-        def GetAvailableValues(self) -> list[str]:  # noqa: N802
-            return ["Mono8"]
-
     logger = MagicMock()
     camera = object.__new__(optolution.OptolutionCamera)
-    camera.camera = SimpleNamespace(PixelFormat=FakePixelFormat())
-    monkeypatch.setattr(optolution, "summary_logger", logger)
+    camera.camera = SimpleNamespace(
+        PixelFormat=SimpleNamespace(
+            SetValue=MagicMock(side_effect=FakeGenicamError("unsupported")),
+            GetAvailableValues=MagicMock(return_value=["Mono8"]),
+        )
+    )
+    camera._summary_logger = logger
     monkeypatch.setattr(
         optolution,
         "genicam",

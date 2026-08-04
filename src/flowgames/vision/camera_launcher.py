@@ -108,7 +108,6 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
     create_component_loggers,
-    get_loggers,
     log_value,
     set_loggers,
 )
@@ -273,7 +272,9 @@ def _log_full_payloads_if_due(
     return True
 
 
-def launch_camera(  # noqa: PLR0912, PLR0915
+# The real-time loop owns coupled deadlines and per-frame buffers in one scope;
+# keeping that state local makes missed-slot and fresh-frame behavior explicit.
+def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     config: dict[str, Any],
     _: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -306,29 +307,24 @@ def launch_camera(  # noqa: PLR0912, PLR0915
 
     # Lazy import JAX and ImagePublisher: must run after CUDA_VISIBLE_DEVICES
     # is set above, else JAX grabs the wrong/all GPUs at import.
-    import jax  # noqa: PLC0415
-    import jax.numpy as jnp  # noqa: PLC0415
+    import jax  # noqa: PLC0415 - must follow CUDA device selection
+    import jax.numpy as jnp  # noqa: PLC0415 - same initialization constraint
 
-    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
+    # ImagePublisher imports JAX, so loading it earlier has the same GPU hazard.
+    from flowgames.vision.publisher import (  # noqa: PLC0415
+        ImagePublisher,
+    )
 
     name = config["name"]
     info_topic = config["info_topic"]
     run_start_time = config.get("run_start_time")
 
-    global summary_logger, episodic_logger
-    _summary_logger, _episodic_logger = create_component_loggers(
+    summary_logger, episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=run_start_time,
     )
-    set_loggers(_summary_logger, _episodic_logger)
-    summary_logger, episodic_logger = get_loggers()
-    assert (
-        summary_logger is not None
-    ), "summary_logger is None in camera_launcher"
-    assert (
-        episodic_logger is not None
-    ), "episodic_logger is None in camera_launcher"
+    set_loggers(summary_logger, episodic_logger)
 
     if run_start_time is None:
         summary_logger.warning(

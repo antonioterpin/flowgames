@@ -38,7 +38,7 @@ def a2_reply(
     )
 
 
-class FakeCanNoMsg(Exception):  # noqa: N818 - mirrors canlib.CanNoMsg
+class FakeCanNoMsgError(Exception):
     """Stand-in for canlib.canlib.CanNoMsg (the read-timeout signal)."""
 
 
@@ -125,7 +125,7 @@ class FakeChannel:
         try:
             frame = self._rx.get(timeout=max(timeout, 1) / 1000.0)
         except queue.Empty:
-            raise FakeCanNoMsg() from None
+            raise FakeCanNoMsgError() from None
         with self._rx_activity:
             self._frame_marks.append(self._reads_started)
             self._rx_activity.notify_all()
@@ -181,7 +181,7 @@ class FakeChannelData:
 class FakeCanlib:
     """canlib module stand-in returning a single shared channel."""
 
-    CanNoMsg = FakeCanNoMsg
+    CanNoMsg = FakeCanNoMsgError
 
     def __init__(self, channel: FakeChannel, n_channels: int = 2) -> None:
         """Wire the fake module to a single shared channel."""

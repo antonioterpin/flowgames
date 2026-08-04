@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import portal
@@ -14,7 +15,104 @@ from flowgames.environment.types import FlowGamesAction
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 
 
-def launch_sine_agent(  # noqa: PLR0912, PLR0915
+@dataclass(frozen=True)
+class _SineConfig:
+    """Validated sine-agent settings used by the control loop."""
+
+    agent_id: str
+    action_topic: str
+    motor_ids: list[int]
+    amplitudes: list[float]
+    frequencies: list[float]
+    biases: list[float]
+    period: float
+
+
+def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
+    """Validate and normalize a sine-agent configuration."""
+    n_actuators = int(config.get("n_actuators", 1))
+    motor_ids_param = config.get("motor_ids")
+    if motor_ids_param is None:
+        motor_ids = list(range(n_actuators))
+    else:
+        motor_ids = [int(motor_id) for motor_id in motor_ids_param]
+        if len(motor_ids) != n_actuators:
+            raise ValueError(
+                f"Parameter 'motor_ids' length ({len(motor_ids)}) "
+                f"does not match n_actuators ({n_actuators})"
+            )
+
+    amplitudes = _as_list(config.get("amp", 0.5), n_actuators, "amp")
+    frequencies = _as_list(config.get("freq_hz", 1.0), n_actuators, "freq_hz")
+    biases = _as_list(config.get("bias", 0.0), n_actuators, "bias")
+    for index, (bias, amplitude) in enumerate(zip(biases, amplitudes)):
+        if bias + abs(amplitude) > 1.0 or bias - abs(amplitude) < -1.0:
+            raise ValueError(
+                f"Actuator {index}: invalid amplitude/bias: bias={bias}, "
+                f"amp={amplitude}. Constraint: abs(bias) + abs(amp) <= 1.0"
+            )
+
+    rate_hz = float(config.get("rate_hz", 0.0))
+    return _SineConfig(
+        agent_id=str(config["agent_id"]),
+        action_topic=str(config["action_topic"]),
+        motor_ids=motor_ids,
+        amplitudes=amplitudes,
+        frequencies=frequencies,
+        biases=biases,
+        period=1.0 / rate_hz if rate_hz > 0.0 else 0.0,
+    )
+
+
+def _wait_until_ready(
+    client: Any,
+    agent_id: str,
+    episode_terminated: bool,
+) -> tuple[bool, bool]:
+    """Poll observations until ready or the run ends."""
+    while True:
+        feedback = client.get_obs(agent_id).result()
+        if feedback is None:
+            raise RuntimeError(f"Agent '{agent_id}' received None feedback")
+        if flag_to_bool(feedback.get("run_done", False)):
+            return True, episode_terminated
+        if flag_to_bool(feedback.get("episode_done", False)):
+            episode_terminated = True
+        if flag_to_bool(feedback.get("ready", False)):
+            return False, episode_terminated
+        time.sleep(POLLING_TIME_S)
+
+
+def _pace(next_tick: float | None, period: float) -> float | None:
+    """Wait for the next steady-rate command deadline."""
+    if period <= 0.0:
+        return next_tick
+    now = time.perf_counter()
+    if next_tick is None:
+        next_tick = now
+    elif now < next_tick:
+        time.sleep(next_tick - now)
+    return max(next_tick + period, time.perf_counter())
+
+
+def _sine_commands(settings: _SineConfig, elapsed_s: float) -> list[float]:
+    """Compute one command value per configured actuator."""
+    commands: list[float] = []
+    for bias, amplitude, frequency_hz in zip(
+        settings.biases,
+        settings.amplitudes,
+        settings.frequencies,
+    ):
+        phase_value = (
+            amplitude
+            if frequency_hz == 0.0
+            else amplitude * math.sin(2.0 * math.pi * frequency_hz * elapsed_s)
+        )
+        commands.append(float(bias + phase_value))
+    return commands
+
+
+def launch_sine_agent(
     config: dict[str, Any],
     agents_config: AgentsConfig,
     _: TinyNetworkConfig,
@@ -42,43 +140,11 @@ def launch_sine_agent(  # noqa: PLR0912, PLR0915
     Raises:
         ValueError: If parameters are invalid or mismatched.
     """
-    agent_id = str(config["agent_id"])
-    action_topic = str(config["action_topic"])
-    n_actuators = int(config.get("n_actuators", 1))
-
-    motor_ids_param = config.get("motor_ids")
-    if motor_ids_param is not None:
-        motor_ids = [int(m) for m in motor_ids_param]
-        if len(motor_ids) != n_actuators:
-            raise ValueError(
-                f"Parameter 'motor_ids' length ({len(motor_ids)}) "
-                f"does not match n_actuators ({n_actuators})"
-            )
-    else:
-        motor_ids = list(range(n_actuators))
-
-    # Normalize parameters to lists (scalars broadcast, lists must match
-    # n_actuators)
-    amps = _as_list(config.get("amp", 0.5), n_actuators, "amp")
-    freqs = _as_list(config.get("freq_hz", 1.0), n_actuators, "freq_hz")
-    biases = _as_list(config.get("bias", 0.0), n_actuators, "bias")
-
-    # Validate normalization constraint for each actuator
-    for i, (bias, amp) in enumerate(zip(biases, amps)):
-        if bias + abs(amp) > 1.0 or bias - abs(amp) < -1.0:
-            raise ValueError(
-                f"Actuator {i}: invalid amplitude/bias: bias={bias}, "
-                f"amp={amp}. Constraint: abs(bias) + abs(amp) <= 1.0"
-            )
-
-    # Optional command rate limit (Hz). 0 = unlimited (send as fast as the RPC
-    # allows). Set e.g. rate_hz=30 for a steady 30 Hz control loop.
-    rate_hz = float(config.get("rate_hz", 0.0))
-    period = 1.0 / rate_hz if rate_hz > 0.0 else 0.0
+    settings = _parse_sine_config(config)
 
     client = portal.Client(
         f"127.0.0.1:{agents_config.env_agent_rpc_port}",
-        name=f"sine-agent-{agent_id}",
+        name=f"sine-agent-{settings.agent_id}",
         logging=False,
         maxinflight=1,  # Ensure the agent sends only one request at a time.
     )
@@ -91,24 +157,11 @@ def launch_sine_agent(  # noqa: PLR0912, PLR0915
     next_tick: float | None = None
 
     while True:
-        # Inner polling loop: wait until ready
-        while True:
-            feedback = client.get_obs(agent_id).result()
-            if feedback is None:
-                raise RuntimeError(f"Agent '{agent_id}' received None feedback")
-
-            run_done = flag_to_bool(feedback.get("run_done", False))
-            if run_done:
-                return 0
-
-            if flag_to_bool(feedback.get("episode_done", False)):
-                episode_terminated = True
-
-            ready = flag_to_bool(feedback.get("ready", False))
-            if ready:
-                break
-
-            time.sleep(POLLING_TIME_S)
+        run_done, episode_terminated = _wait_until_ready(
+            client, settings.agent_id, episode_terminated
+        )
+        if run_done:
+            return 0
 
         # Consume the episode boundary exactly once, on its first ready obs.
         if episode_terminated or t_start is None:
@@ -118,30 +171,21 @@ def launch_sine_agent(  # noqa: PLR0912, PLR0915
 
         # Rate limit: pace commands to ``rate_hz`` on a steady tick schedule,
         # then sample the sine at the (post-wait) tick time.
-        if period > 0.0:
-            now = time.perf_counter()
-            if next_tick is None:
-                next_tick = now
-            elif now < next_tick:
-                time.sleep(next_tick - now)
-            next_tick = max(next_tick + period, time.perf_counter())
+        next_tick = _pace(next_tick, settings.period)
 
         # Compute elapsed time and generate sinusoidal commands
         t = time.perf_counter() - t_start
 
         # Compute command for each actuator
-        commands = []
-        for bias, amp, freq_hz in zip(biases, amps, freqs):
-            if freq_hz == 0.0:
-                u = bias + amp
-            else:
-                u = bias + amp * math.sin(2.0 * math.pi * freq_hz * t)
-            commands.append(float(u))
-
-        action_value = {str(motor_ids[i]): v for i, v in enumerate(commands)}
+        commands = _sine_commands(settings, t)
+        action_value = {
+            str(settings.motor_ids[i]): value
+            for i, value in enumerate(commands)
+        }
 
         action = FlowGamesAction(
-            agent_id=agent_id, actions={action_topic: action_value}
+            agent_id=settings.agent_id,
+            actions={settings.action_topic: action_value},
         )
 
         client.perform_action(action.to_dict()).result()

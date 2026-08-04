@@ -24,9 +24,6 @@ from flowgames.utils import POLLING_TIME_S
 FilterFn = Callable[[Any], Any]
 FilterFnFactory = Callable[[], FilterFn]
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 VALID_CMDS = [
     "reset_filter_bank",  # Recreate the internal stateful filter instance.
 ]
@@ -100,10 +97,9 @@ class FilterBankPublisher(ComponentNode):
             self._latest_filtered = None
             self._has_filtered = False
             self._last_publish_time = None
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in reset_filter_bank"
-        summary_logger.info(f"Filter bank state reset for node '{self.name}'.")
+        self._summary_logger.info(
+            f"Filter bank state reset for node '{self.name}'."
+        )
 
     def _init_filter_state(self) -> Any:
         """Initialize filter state by calling filter_fn(None).
@@ -129,10 +125,7 @@ class FilterBankPublisher(ComponentNode):
         """
         filtered = self._init_filter_state()
 
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in bootstrap_output"
-        summary_logger.debug(
+        self._summary_logger.debug(
             f"Bootstrapped filter output for node '{self.name}' at episode"
             " start."
         )
@@ -153,7 +146,7 @@ class FilterBankPublisher(ComponentNode):
             while not self.is_stopping:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0.0:
-                    summary_logger.warning(
+                    self._summary_logger.warning(
                         f"Bootstrap delivery timed out for '{self.name}' "
                         f"after {BOOTSTRAP_DELIVERY_TIMEOUT_S:.2f}s."
                     )
@@ -162,7 +155,7 @@ class FilterBankPublisher(ComponentNode):
                 delivery = wait_for_delivery(
                     futures,
                     timeout_s=remaining,
-                    logger=summary_logger,
+                    logger=self._summary_logger,
                     context=f"{self.name} bootstrap output",
                 )
                 accepted = (
@@ -176,7 +169,7 @@ class FilterBankPublisher(ComponentNode):
                 now = time.perf_counter()
                 elapsed = now - start_time
                 if accepted:
-                    summary_logger.info(
+                    self._summary_logger.info(
                         "Bootstrap value published successfully for"
                         f" '{self.name}' after {elapsed:.2f}s."
                     )
@@ -184,7 +177,7 @@ class FilterBankPublisher(ComponentNode):
                 if delivery.failed > 0 or delivery.timed_out > 0:
                     return
                 if now - last_log_time >= 1.0:
-                    summary_logger.info(
+                    self._summary_logger.info(
                         "Trying to publish bootstrap value for "
                         f"'{self.name}' (elapsed {elapsed:.2f}s)."
                     )
@@ -289,15 +282,14 @@ class FilterBankPublisher(ComponentNode):
 
     def set_loggers(self) -> None:
         """Set the loggers for this node."""
-        global summary_logger, episodic_logger  # noqa: PLW0603
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.aux_nodes.filter_bank.publisher",
                 scope="flowgames.aux_nodes.filter_bank.publisher",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger

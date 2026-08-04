@@ -5,6 +5,28 @@ from dataclasses import dataclass
 from flowgames.actuation.actuator import ActuatorConfig
 
 
+def _require_nonempty_string(value: object, name: str) -> None:
+    """Reject an empty or non-string configuration value."""
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty string.")
+
+
+def _require_positive_number(value: object, name: str) -> None:
+    """Reject booleans, non-numbers, and non-positive values."""
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or value <= 0
+    ):
+        raise ValueError(f"{name} must be a positive number.")
+
+
+def _require_positive_integer(value: object, name: str) -> None:
+    """Reject non-integer and non-positive identifier/count values."""
+    if not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer.")
+
+
 @dataclass(frozen=True)
 class ActuatorConfigMaxon(ActuatorConfig):
     """Configuration for the Maxon motor."""
@@ -31,23 +53,15 @@ class ActuatorConfigMaxon(ActuatorConfig):
     position_max: float = 1.0
     wait_timeout_s: float = 5.0  # Upper bound for apply(wait=True)
 
-    def __post_init__(self) -> None:  # noqa: PLR0912
+    def __post_init__(self) -> None:
         """Validates the configuration parameters."""
         super().__post_init__()
-        if not isinstance(self.port, str) or len(self.port) == 0:
-            raise ValueError("port must be a non-empty string.")
-        if (
-            not isinstance(self.epos_library_path, str)
-            or len(self.epos_library_path) == 0
-        ):
-            raise ValueError("epos_library_path must be a non-empty string.")
-        if (
-            not isinstance(self.protocol_stack_name, str)
-            or len(self.protocol_stack_name) == 0
-        ):
-            raise ValueError("protocol_stack_name must be a non-empty string.")
-        if not isinstance(self.device_name, str) or len(self.device_name) == 0:
-            raise ValueError("device_name must be a non-empty string.")
+        _require_nonempty_string(self.port, "port")
+        _require_nonempty_string(self.epos_library_path, "epos_library_path")
+        _require_nonempty_string(
+            self.protocol_stack_name, "protocol_stack_name"
+        )
+        _require_nonempty_string(self.device_name, "device_name")
         if not isinstance(self.position_min, (int, float)):
             raise ValueError("position_min must be an integer or float.")
         if not isinstance(self.position_max, (int, float)):
@@ -72,26 +86,12 @@ class ActuatorConfigMaxon(ActuatorConfig):
                 "max_actuation_speed must be a number >= 1.0 RPM "
                 "(EPOS speed control is integer-RPM)."
             )
-        if (
-            not isinstance(self.max_actuation_current, (int, float))
-            or self.max_actuation_current <= 0
-        ):
-            raise ValueError("max_actuation_current must be a positive number.")
-        if not isinstance(self.node_id, int) or self.node_id <= 0:
-            raise ValueError("node_id must be a positive integer.")
-        if not isinstance(self.counts_per_rev, int) or self.counts_per_rev <= 0:
-            raise ValueError("counts_per_rev must be a positive integer.")
-        if (
-            not isinstance(self.timeout, (int, float))
-            or isinstance(self.timeout, bool)
-            or self.timeout <= 0
-        ):
-            raise ValueError("timeout must be a positive number.")
+        _require_positive_number(
+            self.max_actuation_current, "max_actuation_current"
+        )
+        _require_positive_integer(self.node_id, "node_id")
+        _require_positive_integer(self.counts_per_rev, "counts_per_rev")
+        _require_positive_number(self.timeout, "timeout")
         if not isinstance(self.use_real_position_mode, bool):
             raise ValueError("use_real_position_mode must be a boolean.")
-        if (
-            not isinstance(self.wait_timeout_s, (int, float))
-            or isinstance(self.wait_timeout_s, bool)
-            or self.wait_timeout_s <= 0
-        ):
-            raise ValueError("wait_timeout_s must be a positive number.")
+        _require_positive_number(self.wait_timeout_s, "wait_timeout_s")

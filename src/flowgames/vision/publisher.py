@@ -23,9 +23,6 @@ from flowgames.logging import (
 from flowgames.vision.camera import get_camera, get_camera_config_from_dict
 from flowgames.vision.utils import ensure_shape
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 VALID_CMDS = [
     # reset state of flow estimator and/or seeding density estimator
     "reset_state",
@@ -61,10 +58,7 @@ class ImagePublisher(ComponentNode):
                 Optional JAX random key for stochastic operations.
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ImagePublisher __init__"
-        summary_logger.info(f"Initializing for node {name}.")
+        self._summary_logger.info(f"Initializing for node {name}.")
 
         # Basic fields
         self.name = name
@@ -122,7 +116,7 @@ class ImagePublisher(ComponentNode):
         self._init_flow_estimator(self.example_img)
         self._init_seeding_density_estimator(self.example_img)
 
-        summary_logger.info(
+        self._summary_logger.info(
             f"Initialization completed for node {name} with params"
             f" {self.config}."
         )
@@ -151,8 +145,6 @@ class ImagePublisher(ComponentNode):
 
     def start(self) -> None:
         """Start background camera acquisition."""
-        assert summary_logger is not None, "summary_logger is None in start"
-
         if self.stopping:
             raise RuntimeError(
                 "Cannot start ImagePublisher after stop was requested."
@@ -167,13 +159,10 @@ class ImagePublisher(ComponentNode):
 
         self._camera_running = True
         self._camera_worker.start()
-        summary_logger.info("Started camera acquisition worker.")
+        self._summary_logger.info("Started camera acquisition worker.")
 
     def _camera_read_loop(self) -> None:
         """Continuously read images and keep the latest pair in memory."""
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in _camera_read_loop"
         try:
             self.camera.start()
         except Exception as e:
@@ -182,7 +171,7 @@ class ImagePublisher(ComponentNode):
                 self._camera_worker_error = message
                 self._last_acquisition_error = message
             self._camera_running = False
-            episodic_logger.error(
+            self._episodic_logger.error(
                 f"Camera acquisition worker could not start: {e}"
             )
             return
@@ -197,7 +186,7 @@ class ImagePublisher(ComponentNode):
                 image2 = self.camera.grab_image()
                 t_done = time.perf_counter()
                 if last_pair_t > 0.0 and t_done - last_pair_t > 0.15:
-                    episodic_logger.warning(
+                    self._episodic_logger.warning(
                         f"camera pair dt {1000 * (t_done - last_pair_t):.0f}ms"
                         f" (grab1 {1000 * (t_g2 - t_g1):.0f}ms,"
                         f" grab2 {1000 * (t_done - t_g2):.0f}ms)"
@@ -207,7 +196,7 @@ class ImagePublisher(ComponentNode):
                 if self._camera_running and not self.stopping:
                     with self._camera_lock:
                         self._last_acquisition_error = str(e)
-                    episodic_logger.warning(
+                    self._episodic_logger.warning(
                         "Camera worker failed to grab image pair number"
                         f" {counter}: {e}"
                     )
@@ -220,7 +209,7 @@ class ImagePublisher(ComponentNode):
                 )
                 with self._camera_lock:
                     self._last_acquisition_error = missing
-                episodic_logger.warning(
+                self._episodic_logger.warning(
                     f"Camera worker failed to grab image pair number {counter}:"
                     f" {missing}."
                 )
@@ -258,10 +247,7 @@ class ImagePublisher(ComponentNode):
         if not self.pub_flow:
             return
 
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in _init_flow_estimator"
-        summary_logger.info("Initializing flow estimator...")
+        self._summary_logger.info("Initializing flow estimator...")
 
         flow_input_width = int(
             self.config.get("flow_input_width", example_img.shape[1])
@@ -372,7 +358,7 @@ class ImagePublisher(ComponentNode):
         for _ in range(self.warmup_iters):
             _ = self.compute_flow(warmup_image, warmup_image)
 
-        summary_logger.info("Flow estimator initialized successfully.")
+        self._summary_logger.info("Flow estimator initialized successfully.")
 
     def _init_ground_truth_flow(self) -> None:
         """Wire compute_flow to the sim camera's known flow field."""
@@ -420,10 +406,7 @@ class ImagePublisher(ComponentNode):
         if not self.pub_seeding_density:
             return
 
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in _init_seeding_density_estimator"
-        summary_logger.info("Initializing seeding density estimator...")
+        self._summary_logger.info("Initializing seeding density estimator...")
 
         seeding_input_width = int(
             self.config.get("seeding_input_width", example_img.shape[1])
@@ -493,7 +476,7 @@ class ImagePublisher(ComponentNode):
         for _ in range(self.warmup_iters):
             _ = self.compute_seeding_density(warmup_image, warmup_image)
 
-        summary_logger.info(
+        self._summary_logger.info(
             "Seeding density estimator initialized successfully."
         )
 
@@ -682,11 +665,8 @@ class ImagePublisher(ComponentNode):
             target_shape: Optional (H, W) to resize the published pair to (for
                 a smaller display image); defaults to the camera resolution.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in publish_images"
         if not self.pub_images:
-            episodic_logger.warning(
+            self._episodic_logger.warning(
                 "Image publishing is disabled; but publish_images was called."
             )
             return
@@ -717,11 +697,8 @@ class ImagePublisher(ComponentNode):
             topic: The topic to publish to.
             flow: The flow to publish.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in publish_flow"
         if not self.pub_flow:
-            episodic_logger.warning(
+            self._episodic_logger.warning(
                 "Flow publishing is disabled; but publish_flow was called."
             )
             return
@@ -759,11 +736,8 @@ class ImagePublisher(ComponentNode):
             topic: The topic to publish to.
             seeding_density: The seeding density to publish.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in publish_seeding_density"
         if not self.pub_seeding_density:
-            episodic_logger.warning(
+            self._episodic_logger.warning(
                 "Seeding density publishing is disabled; but"
                 " publish_seeding_density was called."
             )
@@ -781,15 +755,14 @@ class ImagePublisher(ComponentNode):
         """Stops the image publisher node."""
         if self.stopping:
             return
-        assert summary_logger is not None, "summary_logger is None in stop"
-        summary_logger.info("Stopping image publisher node...")
+        self._summary_logger.info("Stopping image publisher node...")
         self.stopping = True
         self._camera_running = False
 
         if self._camera_worker:
             self._camera_worker.join(timeout=1.0)
             if self._camera_worker.is_alive():
-                summary_logger.warning(
+                self._summary_logger.warning(
                     "Camera worker did not stop within timeout."
                 )
 
@@ -797,12 +770,12 @@ class ImagePublisher(ComponentNode):
             # Stop the camera (which also stops its laser, if any)
             self.camera.close()
 
-            summary_logger.info(
+            self._summary_logger.info(
                 f"Image publisher node '{self.name}' stopped successfully."
             )
 
         except Exception as e:
-            summary_logger.error(f"Failed to stop ImagePublisher: {e}")
+            self._summary_logger.error(f"Failed to stop ImagePublisher: {e}")
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle image-publisher specific commands.
@@ -810,10 +783,7 @@ class ImagePublisher(ComponentNode):
         Args:
             cmd: The command to handle.
         """
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in on_cmd camera publisher"
-        summary_logger.debug(
+        self._summary_logger.debug(
             f"Node '{self.name}' received command: {cmd.command}"
         )
 
@@ -880,18 +850,17 @@ class ImagePublisher(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ImagePublisher and its internal camera."""
-        global summary_logger, episodic_logger  # noqa: PLW0603
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.vision.publisher",
                 scope="flowgames.vision.publisher",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger
 
         # Also set loggers on internal components if they exist
         if hasattr(self, "camera"):
