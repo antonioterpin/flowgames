@@ -16,6 +16,7 @@ import goggles as gg
 from experiments.viewer_demo.common import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
+    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     build_vision_config,
@@ -245,12 +246,6 @@ def build_agents() -> list[AgentSpec]:
 def viewer_config_path() -> str:
     """Path to the v0 viewer config."""
     return str(_CFG_DIR / "viewer.yaml")
-
-
-# Pull-rate headroom over the fastest topic: the env's freshness protocol
-# delivers at most one fresh sample per poll, so the measured topic rate is
-# capped by the pull rate; the margin absorbs poll-gap jitter.
-PULL_HEADROOM = 1.6
 
 
 def build_viewer_config(

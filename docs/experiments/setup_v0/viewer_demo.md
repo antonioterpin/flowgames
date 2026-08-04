@@ -103,11 +103,15 @@ cylinder table (CAN ids and per-cylinder sinusoid frequencies), the
 propellers, and the RPM values — lives in `setup_v1/configs/motors.yaml`;
 the node config, the sine agent's per-motor parameters, and the viewer's
 per-motor panels are all generated from it. `--cylinders N` runs the first
-N cylinders of the table (1–6) alongside the configured propellers:
+N cylinders of the table (1–6) alongside the configured propellers. The
+single pipeline rate lives in `setup_v1/configs/rates.yaml`; like v0,
+`--topic-hz N` overrides it everywhere — camera pacing, both vision
+streams, motor feedback, and the agent's command loop — and raises the
+viewer pull rate to match:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
-    --viewer --cylinders 6
+    --viewer --cylinders 6 --topic-hz 100
 ```
 
 ## How it is wired

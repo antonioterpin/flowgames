@@ -51,6 +51,16 @@ def parse_args() -> argparse.Namespace:
             "configs/motors.yaml); default: the configured value."
         ),
     )
+    parser.add_argument(
+        "--topic-hz",
+        type=float,
+        default=None,
+        help=(
+            "Run every publisher and the agent loop at this rate (sim "
+            "rate-stress, e.g. 100) instead of the pipeline rate in "
+            "configs/rates.yaml; the viewer pull rate is raised to match."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -58,10 +68,12 @@ def main() -> None:
     """Build the v1 component list and run the demo until interrupted."""
     args = parse_args()
     run_demo(
-        build_components(cylinders=args.cylinders),
-        build_agents(cylinders=args.cylinders),
+        build_components(cylinders=args.cylinders, topic_hz=args.topic_hz),
+        build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
         viewer_config=(
-            build_viewer_config(cylinders=args.cylinders)
+            build_viewer_config(
+                cylinders=args.cylinders, topic_hz=args.topic_hz
+            )
             if args.viewer
             else None
         ),

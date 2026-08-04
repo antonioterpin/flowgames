@@ -5,9 +5,11 @@ zero bias) and propellers (constant bias, zero amplitude) -- plus the PIV
 camera and laser. The motor layout (ids, per-cylinder frequencies, RPM
 values, active cylinder count) lives in ``configs/motors.yaml``; one sine
 agent drives every motor with per-motor parameters normalized by the
-actuator's ``max_actuation_speed``. The same list runs in sim or on
-hardware -- ``FLOWGAMES_SIM`` selects each node's backend; only the camera
-backend and the laser differ.
+actuator's ``max_actuation_speed``. The single pipeline rate lives in
+``configs/rates.yaml`` (``--topic-hz`` overrides it; in sim so does
+``FLOWGAMES_SIM_HZ``). The same list runs in sim or on hardware --
+``FLOWGAMES_SIM`` selects each node's backend; only the camera backend and
+the laser differ.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import goggles as gg
 from experiments.viewer_demo.common import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
+    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     build_vision_config,
@@ -28,13 +31,6 @@ from experiments.viewer_demo.common import (
 from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
-
-# Pipeline rate (Hz): sim is FLOWGAMES_SIM_HZ-tunable; hardware keeps 30.
-_RATE_HZ = (
-    30.0
-    if RUN_ON_HARDWARE
-    else float(os.environ.get("FLOWGAMES_SIM_HZ", "30.0"))
-)
 
 # --- Topics published on the bus (tapped by the viewer) ----------------------
 MYACTUATOR_FEEDBACK_TOPIC = "/myactuator/feedback"
@@ -44,6 +40,27 @@ MYACTUATOR_ACTION_TOPIC = "/myactuator/action"
 VISION = "vision"
 MYACTUATOR = "myactuator"
 AGENT_ID = "sine"
+
+
+def _load_rate(topic_hz: float | None) -> float:
+    """Pipeline rate (Hz) from ``configs/rates.yaml``.
+
+    One value paces every publisher and the sine agent's command loop.
+
+    Args:
+        topic_hz: Override the configured rate (a sim rate-stress run), or
+            None to keep the config value -- ``configs/rates.yaml``, or in
+            sim the ``FLOWGAMES_SIM_HZ`` environment variable when set.
+
+    Returns:
+        The rate every publisher and the agent's command loop run at.
+    """
+    if topic_hz is not None:
+        return float(topic_hz)
+    if not RUN_ON_HARDWARE and "FLOWGAMES_SIM_HZ" in os.environ:
+        return float(os.environ["FLOWGAMES_SIM_HZ"])
+    rates = gg.load_configuration(str(_CFG_DIR / "rates.yaml"))
+    return float(rates["pipeline_hz"])
 
 
 def _load_motors(cylinders: int | None) -> dict[str, Any]:
@@ -75,7 +92,9 @@ def _load_motors(cylinders: int | None) -> dict[str, Any]:
     }
 
 
-def _myactuator_config(motors: dict[str, Any]) -> dict[str, Any]:
+def _myactuator_config(
+    motors: dict[str, Any], rate_hz: float
+) -> dict[str, Any]:
     """MyActuator node config (sim tracks the command; hw drives the CAN bus).
 
     All six motors share one node / CAN channel. ``bitrate`` is omitted to use
@@ -100,21 +119,29 @@ def _myactuator_config(motors: dict[str, Any]) -> dict[str, Any]:
         # on hardware (commanded is always normalized).
         "publish_feedback": True,
         "log_feedback": True,
-        "sampling_hz": _RATE_HZ,
+        "sampling_hz": rate_hz,
     }
 
 
-def build_components(cylinders: int | None = None) -> list[ComponentSpec]:
+def build_components(
+    cylinders: int | None = None,
+    topic_hz: float | None = None,
+) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
     Args:
         cylinders: Active cylinder count (see ``configs/motors.yaml``);
             None keeps the configured value.
+        topic_hz: Override the pipeline rate in ``configs/rates.yaml``
+            with this value (a sim rate-stress run, e.g. 100 Hz). The
+            flow rate then shows what the configured estimator sustains
+            at that demand.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
+    rate_hz = _load_rate(topic_hz)
     return [
         ComponentSpec(
             name=VISION,
@@ -123,7 +150,7 @@ def build_components(cylinders: int | None = None) -> list[ComponentSpec]:
             # Sim camera self-paces pair generation at the pipeline rate (small
             # jitter) like a real camera, so the pipeline is sensor-paced.
             config=build_vision_config(
-                image_hz=_RATE_HZ, flow_hz=_RATE_HZ, sim_frame_jitter_s=0.002
+                image_hz=rate_hz, flow_hz=rate_hz, sim_frame_jitter_s=0.002
             ),
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
@@ -132,7 +159,7 @@ def build_components(cylinders: int | None = None) -> list[ComponentSpec]:
             name=MYACTUATOR,
             type="actuator",
             launch_fn_name="launch_actuator",
-            config=_myactuator_config(motors),
+            config=_myactuator_config(motors, rate_hz),
             port=2002,
             data_topics={"feedback": MYACTUATOR_FEEDBACK_TOPIC},
             action_topic=MYACTUATOR_ACTION_TOPIC,
@@ -140,17 +167,23 @@ def build_components(cylinders: int | None = None) -> list[ComponentSpec]:
     ]
 
 
-def build_agents(cylinders: int | None = None) -> list[AgentSpec]:
+def build_agents(
+    cylinders: int | None = None,
+    topic_hz: float | None = None,
+) -> list[AgentSpec]:
     """One sine agent driving every motor with per-motor parameters.
 
     Args:
         cylinders: Active cylinder count (see ``configs/motors.yaml``);
             None keeps the configured value.
+        topic_hz: Override the pipeline rate for the agent's command loop
+            (see :func:`build_components`); None keeps the config value.
 
     Returns:
         The agent specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
+    rate_hz = _load_rate(topic_hz)
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
     motor_ids = motors["cylinder_ids"] + motors["propeller_ids"]
@@ -171,14 +204,17 @@ def build_agents(cylinders: int | None = None) -> list[AgentSpec]:
                 "amp": amp,
                 "freq_hz": freq_hz,
                 "bias": bias,
-                "rate_hz": _RATE_HZ,  # command loop at the pipeline rate
+                "rate_hz": rate_hz,  # command loop at the pipeline rate
             },
             obs_spec=[],
         ),
     ]
 
 
-def build_viewer_config(cylinders: int | None = None) -> dict[str, Any]:
+def build_viewer_config(
+    cylinders: int | None = None,
+    topic_hz: float | None = None,
+) -> dict[str, Any]:
     """v1 viewer config with one panel per active motor.
 
     The static parts (streams, ports, rates) come from
@@ -189,12 +225,17 @@ def build_viewer_config(cylinders: int | None = None) -> dict[str, Any]:
 
     Args:
         cylinders: Active cylinder count; None keeps the configured value.
+        topic_hz: The rate every publisher runs at (see
+            :func:`build_components`); the viewer pull rate is raised to
+            ``PULL_HEADROOM`` times it. None keeps the shipped pull rate.
 
     Returns:
         The viewer config dict, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
+    if topic_hz is not None:
+        config["pull_hz"] = PULL_HEADROOM * float(topic_hz)
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

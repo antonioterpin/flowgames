@@ -1,0 +1,6 @@
+# Pipeline rate for the setup-v1 demo: one value paces every publisher (the
+# sim camera's pair generation, both vision streams, the MyActuator feedback)
+# and the sine agent's command loop.
+# `--topic-hz N` overrides it (a sim rate-stress run); in sim,
+# FLOWGAMES_SIM_HZ=N also overrides the file value (the CLI flag wins).
+pipeline_hz: 30.0
