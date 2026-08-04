@@ -40,6 +40,11 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
     one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
+- `first_image_pair_timeout_s` (float): Maximum time to wait for the first
+  valid pair before reporting `fatal` (default `60.0`). The wait also exits on
+  shutdown and fails immediately if the acquisition worker dies. Terminal
+  diagnostics include worker liveness and the last acquisition/start error;
+  cleanup calls `gg.finish()` so startup logs are flushed.
 
 ### Example configuration
 
@@ -49,6 +54,7 @@ config = {
     "command_topic": "vision.command",      # start/stop/episode commands
     "info_topic": "system.info",            # node lifecycle/status topic
     "first_episode_number": 0,              # first episode for the logger
+    "first_image_pair_timeout_s": 60.0,     # bounded startup wait
     "camera_config": {                      # backend camera parameters
         "camera_model": "optolution",
         "image_width": 512,

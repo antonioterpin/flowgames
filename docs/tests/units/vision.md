@@ -8,6 +8,7 @@ Located under `tests/units/vision/`.
 | `test_camera_config.py` | Camera config dispatch: `get_camera_config_from_dict` picks `CameraConfig` vs `TriggeredCameraConfig` by `camera_model`. |
 | `test_image_publisher.py` | `ImagePublisher` wiring in isolation — image-pair handling, flow/seeding guards and shapes — with the camera, laser, estimators and TinyROS mocked. Also `_camera_read_loop`: a grabbed pair reaching the buffer and bumping the frame sequence, a failed grab warned about and retried rather than fatal, grab errors during shutdown staying silent, and a pair with a missing image dropped instead of published. |
 | `test_camera_launcher.py` | Full-payload Goggles logging drops missed deadlines after a stall, logs one current payload, and resumes one full interval later without a burst. |
+| `test_camera_launcher_readiness.py` | Deterministic first-image supervision: acquisition-worker death becomes a fatal startup error and shutdown interrupts the pre-ready barrier for cleanup |
 | `hw/test_optolution.py` | `OptolutionCamera._build_laser`: a laser exists only in triggered mode, `detect_laser_port` resolves the port at build time, and a missing laser raises. The driver is imported through `importorskip` (vendor SDK) and the laser is faked, so no device is touched. |
 
 ## Coverage notes

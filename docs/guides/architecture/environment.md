@@ -237,10 +237,20 @@ The environment reset procedure is defined by `reset_spec`, a list of reset step
 
 - A step is complete only after all addressed nodes report `ready`.
 - The next step does not start until the current step has fully completed.
+- Component acknowledgements are bounded by `component_ready_timeout_s`
+  (120 s by default).
+- Environment-local data collection is bounded by
+  `data_collection_timeout_s` (120 s by default).
 
 Within a step:
 - **Parallel across nodes**: commands targeting different nodes are dispatched without waiting for each other.
 - **Sequential per node**: if a node appears multiple times in the same step, the environment waits for `ready` between consecutive commands to that node.
+
+Initial component startup has its own `component_startup_timeout_s` budget
+(180 s by default). On any readiness expiry, Goggles receives a terminal error
+and elapsed timing metric. Component failures include state, last error, PID,
+and liveness and transition the component to `fatal`; data-collection failures
+include the step, topic, and last-message context.
 
 ### Logging lifecycle during reset
 

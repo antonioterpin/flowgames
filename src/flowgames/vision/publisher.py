@@ -91,6 +91,10 @@ class ImagePublisher(ComponentNode):
         # Monotonic counter bumped each time the worker stores a fresh pair, so
         # the publish loop can tell a new frame from a buffered (stale) one.
         self._frame_seq = 0
+        # Terminal worker failure is separate from recoverable grab failures.
+        # The launcher reads both while supervising the first-frame barrier.
+        self._camera_worker_error: str | None = None
+        self._last_acquisition_error: str | None = None
 
         # Initialize the TinyNode
         if self.pub_images:
@@ -165,7 +169,18 @@ class ImagePublisher(ComponentNode):
         assert (
             episodic_logger is not None
         ), "episodic_logger is None in _camera_read_loop"
-        self.camera.start()
+        try:
+            self.camera.start()
+        except Exception as e:
+            message = f"camera start failed: {e}"
+            with self._camera_lock:
+                self._camera_worker_error = message
+                self._last_acquisition_error = message
+            self._camera_running = False
+            episodic_logger.error(
+                f"Camera acquisition worker could not start: {e}"
+            )
+            return
         counter = 0
         last_pair_t = 0.0
         while self._camera_running and not self.stopping:
@@ -185,22 +200,32 @@ class ImagePublisher(ComponentNode):
                 last_pair_t = t_done
             except Exception as e:
                 if self._camera_running and not self.stopping:
+                    with self._camera_lock:
+                        self._last_acquisition_error = str(e)
                     episodic_logger.warning(
                         f"Camera worker failed to grab image pair number {counter}: {e}"
                     )
                 continue
 
             if image1 is None or image2 is None:
+                missing = (
+                    f"image1 is {'not ' if image1 is not None else ''}None, "
+                    f"image2 is {'not ' if image2 is not None else ''}None"
+                )
+                with self._camera_lock:
+                    self._last_acquisition_error = missing
                 episodic_logger.warning(
                     f"Camera worker failed to grab image pair number {counter}: "
-                    f"image1 is {'not ' if image1 is not None else ''}None, "
-                    f"image2 is {'not ' if image2 is not None else ''}None."
+                    f"{missing}."
                 )
                 continue
 
             with self._camera_lock:
                 self._latest_image_pair = (image1, image2)
                 self._frame_seq += 1
+                self._last_acquisition_error = None
+
+        self._camera_running = False
 
     def _apply_preprocess(
         self, img: jnp.ndarray, model: Estimator
@@ -430,6 +455,22 @@ class ImagePublisher(ComponentNode):
         """
         with self._camera_lock:
             return self._frame_seq
+
+    def camera_worker_alive(self) -> bool:
+        """Return whether the acquisition worker thread is alive."""
+        return bool(
+            self._camera_worker is not None and self._camera_worker.is_alive()
+        )
+
+    def camera_worker_error(self) -> str | None:
+        """Return terminal camera-worker failure context, if any."""
+        with self._camera_lock:
+            return self._camera_worker_error
+
+    def last_acquisition_error(self) -> str | None:
+        """Return the latest recoverable acquisition error, if any."""
+        with self._camera_lock:
+            return self._last_acquisition_error
 
     @staticmethod
     def _compute_flow(

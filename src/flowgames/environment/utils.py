@@ -1,5 +1,6 @@
 """FlowGames Environment utility functions."""
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -34,7 +35,16 @@ OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "max_steps_per_episode": (int, type(None)),
     "max_episodes": (int, type(None)),
     "filters_config": (dict, str, type(None)),
+    "component_startup_timeout_s": (int, float),
+    "component_ready_timeout_s": (int, float),
+    "data_collection_timeout_s": (int, float),
 }
+
+LIFECYCLE_TIMEOUT_KEYS = (
+    "component_startup_timeout_s",
+    "component_ready_timeout_s",
+    "data_collection_timeout_s",
+)
 
 
 def convert_reset_spec_dicts_to_cmd(
@@ -119,6 +129,20 @@ def config_validation(  # noqa: PLR0912, PLR0915
             raise TypeError(
                 f"Config key '{k}' has wrong type: {type(config[k])}, "
                 f"expected {v}."
+            )
+
+    for key in LIFECYCLE_TIMEOUT_KEYS:
+        if key not in config:
+            continue
+        value = config[key]
+        if (
+            isinstance(value, bool)
+            or not math.isfinite(float(value))
+            or float(value) <= 0.0
+        ):
+            raise ValueError(
+                f"Config key '{key}' must be a positive finite number of "
+                "seconds."
             )
 
     env_node_name = config["env_node_name"]
