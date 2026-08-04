@@ -13,6 +13,7 @@ Intent:
 from __future__ import annotations
 
 import functools
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -52,7 +53,9 @@ class ChannelConfig(gg.PrettyConfig):
         sensor_publish_hz:
             Dict mapping sensor topic names to publish rates (Hz).
         state_update_config:
-            Optional dict of parameters passed to update_state_fn.
+            Optional dict of parameters passed to update_state_fn. Its
+            ``update_hz`` value also defines the independent physics clock;
+            when absent, the fastest sensor rate is used.
         first_episode_number:
             Starting episode number for logging (default: 0).
     """
@@ -87,8 +90,49 @@ class ChannelConfig(gg.PrettyConfig):
                 "sensor_publish_hz must be a non-empty dict "
                 "mapping topic -> Hz."
             )
+        for topic, hz in self.sensor_publish_hz.items():
+            if not isinstance(topic, str) or not topic:
+                raise ValueError(
+                    "sensor_publish_hz keys must be non-empty strings."
+                )
+            if (
+                isinstance(hz, bool)
+                or not isinstance(hz, (int, float))
+                or not math.isfinite(float(hz))
+                or float(hz) <= 0
+            ):
+                raise ValueError(
+                    f"sensor_publish_hz['{topic}'] must be a positive finite "
+                    "number (Hz)."
+                )
         if not isinstance(self.state_update_config, dict):
             raise ValueError("state_update_config must be a dict.")
+        configured_update_hz = self.state_update_config.get("update_hz")
+        if configured_update_hz is not None and (
+            isinstance(configured_update_hz, bool)
+            or not isinstance(configured_update_hz, (int, float))
+            or not math.isfinite(float(configured_update_hz))
+            or float(configured_update_hz) <= 0
+        ):
+            raise ValueError(
+                "state_update_config['update_hz'] must be a positive finite "
+                "number (Hz)."
+            )
+
+    @property
+    def state_update_hz(self) -> float:
+        """Return the configured physics rate or the fastest sensor rate."""
+        configured_update_hz = self.state_update_config.get("update_hz")
+        if configured_update_hz is not None:
+            return float(configured_update_hz)
+        return max(float(hz) for hz in self.sensor_publish_hz.values())
+
+    @property
+    def resolved_state_update_config(self) -> dict[str, Any]:
+        """Return simulator parameters containing the resolved update rate."""
+        sim_params = dict(self.state_update_config)
+        sim_params.setdefault("update_hz", self.state_update_hz)
+        return sim_params
 
 
 class SimWaterChannel(Component):
@@ -136,13 +180,13 @@ class SimWaterChannel(Component):
         Records the latest actuator value (thread-safe) but does **not** advance
         the physics. In the bus pipeline the channel samples the actuator's
         latest value **once per periodic tick** (``channel_launcher`` calls
-        :meth:`update_state` at the configured ``sensor_publish_hz`` rate), not
+        :meth:`update_state` at the configured physics rate), not
         once per actuator message. This keeps the state-update rate equal to the
-        channel tick rate, which is the time base ``update_state_fn`` assumes:
+        physics tick rate, which is the time base ``update_state_fn`` assumes:
         e.g. ``resonant_drag_law`` derives its clock from an internal step
         counter, so an extra update per actuator message would double-advance
         that clock and distort the law's time base. The bus pipeline always runs
-        a periodic tick (``sensor_publish_hz`` is required non-empty), so this
+        a periodic physics tick, so this
         callback only needs to record the value and let the tick sample it. The
         pull-based RPC path uses :meth:`set_actuators` instead, which recomputes
         once per push on its own tick-free time base.

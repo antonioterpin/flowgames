@@ -1,5 +1,6 @@
 """Utils for the sim water channel."""
 
+import math
 from typing import Any
 
 from tinyros import TinyNetworkConfig
@@ -62,10 +63,16 @@ def input_checks(
     cmd_topic = str(config["cmd_topic"])
     info_topic = str(config["info_topic"])
     sensor_publish_hz = dict(config["sensor_publish_hz"])
+    state_update_config = dict(config.get("state_update_config", {}))
     first_episode_number = int(config.get("first_episode_number", 0))
 
     _check_field_values(
-        name, cmd_topic, info_topic, first_episode_number, sensor_publish_hz
+        name,
+        cmd_topic,
+        info_topic,
+        first_episode_number,
+        sensor_publish_hz,
+        state_update_config,
     )
     _check_network_topics(
         name, cmd_topic, info_topic, sensor_publish_hz, network_config
@@ -124,8 +131,9 @@ def _check_field_values(
     info_topic: str,
     first_episode_number: int,
     sensor_publish_hz: dict[str, Any],
+    state_update_config: dict[str, Any],
 ) -> None:
-    """Validate non-empty strings, the episode number, and publish rates."""
+    """Validate names, episode number, and periodic schedule rates."""
     if not name:
         raise ValueError("'name' must be a non-empty string.")
     if not cmd_topic:
@@ -146,10 +154,27 @@ def _check_field_values(
             raise ValueError(
                 "sensor_publish_hz keys must be non-empty strings (topics)."
             )
-        if not isinstance(hz, (int, float)) or float(hz) <= 0:
+        if (
+            isinstance(hz, bool)
+            or not isinstance(hz, (int, float))
+            or not math.isfinite(float(hz))
+            or float(hz) <= 0
+        ):
             raise ValueError(
-                f"sensor_publish_hz['{topic}'] must be a positive number (Hz)."
+                f"sensor_publish_hz['{topic}'] must be a positive finite "
+                "number (Hz)."
             )
+    update_hz = state_update_config.get("update_hz")
+    if update_hz is not None and (
+        isinstance(update_hz, bool)
+        or not isinstance(update_hz, (int, float))
+        or not math.isfinite(float(update_hz))
+        or float(update_hz) <= 0
+    ):
+        raise ValueError(
+            "state_update_config['update_hz'] must be a positive finite "
+            "number (Hz)."
+        )
 
 
 def _check_network_topics(

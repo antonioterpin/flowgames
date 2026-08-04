@@ -243,7 +243,9 @@ def test_input_checks_rejects_bad_sensor_publish_hz_keys(
         input_checks(config, _network(), _noop_update_state)
 
 
-@pytest.mark.parametrize("bad_hz", [0, -5.0, "fast", None])
+@pytest.mark.parametrize(
+    "bad_hz", [0, -5.0, "fast", None, float("nan"), float("inf"), True]
+)
 def test_input_checks_rejects_non_positive_sensor_publish_hz(
     bad_hz: object,
 ) -> None:
@@ -254,6 +256,21 @@ def test_input_checks_rejects_non_positive_sensor_publish_hz(
     with pytest.raises(
         ValueError,
         match=rf"sensor_publish_hz\['{SENSOR_TOPIC}'\] must be a positive",
+    ):
+        input_checks(config, _network(), _noop_update_state)
+
+
+@pytest.mark.parametrize("bad_hz", [0, -5.0, float("nan"), float("inf"), True])
+def test_input_checks_rejects_invalid_state_update_hz(
+    bad_hz: object,
+) -> None:
+    """input_checks rejects an invalid independent physics rate."""
+    config = _valid_config()
+    config["state_update_config"] = {"update_hz": bad_hz}
+
+    with pytest.raises(
+        ValueError,
+        match=r"state_update_config\['update_hz'\] must be a positive finite",
     ):
         input_checks(config, _network(), _noop_update_state)
 
