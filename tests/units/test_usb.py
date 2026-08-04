@@ -130,3 +130,27 @@ def test_group_by_device_empty_serial_falls_back_to_location(
     # find_devices must therefore surface both adapters, not just one.
     found = usb.find_devices(vid=0x1A86)
     assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+
+
+def test_group_by_device_without_serial_or_location_keys_on_the_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ports reporting neither a serial nor a location group per device node.
+
+    Some adapters expose no ``location`` either. With both identifiers
+    missing nothing ties two interfaces of one device together, so the
+    last fallback keys on the device node: each port becomes its own
+    group, which keeps every one of them reachable instead of collapsing
+    them into a single group and dropping the rest.
+    """
+    a = FakePort("/dev/ttyUSB0", 0x1A86, 0x7523, None, None, "USB Serial")
+    b = FakePort("/dev/ttyUSB1", 0x1A86, 0x7523, "", None, "USB Serial")
+    monkeypatch.setattr(usb.serial.tools.list_ports, "comports", lambda: [a, b])
+
+    groups = usb.group_by_device(usb.list_usb_serial_ports(vid=0x1A86))
+
+    assert list(groups.keys()) == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert [p.device for p in groups["/dev/ttyUSB0"]] == ["/dev/ttyUSB0"]
+    assert [p.device for p in groups["/dev/ttyUSB1"]] == ["/dev/ttyUSB1"]
+    found = usb.find_devices(vid=0x1A86)
+    assert [p.device for p in found] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
