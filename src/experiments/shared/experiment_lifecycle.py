@@ -1,10 +1,14 @@
 """Shared FlowGames experiment lifecycle helper.
 
 Every Hydra-driven experiment (drag_control, replay, future) runs the
-same outer loop: attach a goggles W&B handler, construct a
-:class:`FlowGamesEnvironment` from pre-built configs, call
-``setup`` / ``wait_for_shutdown`` / ``request_shutdown``, and call
-``gg.finish``. Setup-specific code only needs to build the configs.
+same outer loop: construct a :class:`FlowGamesEnvironment` from
+pre-built configs, call ``setup`` / ``wait_for_shutdown`` /
+``request_shutdown``, and call ``gg.finish``. Setup-specific code only
+needs to build the configs.
+
+The W&B handler belongs to the environment, which attaches exactly one
+to the ``flowgames`` scope. This helper only contributes the run's
+identifying fields to it, through ``env_config``.
 
 ``run_flowgames_experiment`` is deliberately *side-effectful*: it
 mutates goggles global state and blocks on the environment. Callers
@@ -42,9 +46,13 @@ def run_flowgames_experiment(
     agents_config: AgentsConfig,
     wandb_extras: Mapping[str, Any] | None = None,
     log_tag: str,
-    wandb_project: str = "flowgames",
 ) -> None:
     """Drive one FlowGames experiment run end-to-end.
+
+    The run's W&B identity is written into ``env_config`` rather than
+    attached here: the environment owns the single handler on the
+    ``flowgames`` scope, and it is the one that reads the project from
+    ``flowgames.settings.WANDB_PROJECT``.
 
     Args:
         experiment_name: W&B ``experiment`` tag.
@@ -53,6 +61,7 @@ def run_flowgames_experiment(
         network_config: Setup-specific tiny network config.
         process_configs: Per-process configs from the setup's builder.
         env_config: Environment-level config from the setup's builder.
+            Mutated with the run's W&B identity and extras.
         launcher_fns: Launcher function registry.
         reward_fns: Reward function mapping.
         agents_config: Fully-built :class:`AgentsConfig` (reward modes
@@ -61,19 +70,10 @@ def run_flowgames_experiment(
             config (agent type, mode, motor layout, etc.).
         log_tag: Short prefix used in stdout lifecycle messages
             (e.g. ``"drag_control"``, ``"replay_v1"``).
-        wandb_project: W&B project name (default ``"flowgames"``).
     """
-    wandb_config: dict[str, Any] = {
-        "experiment": experiment_name,
-        "training_run": training_run_name,
-    }
-    if wandb_extras:
-        wandb_config.update(dict(wandb_extras))
-
-    gg.attach(
-        handler=gg.WandBHandler(project=wandb_project, config=wandb_config),
-        scopes=["flowgames"],
-    )
+    env_config["experiment"] = experiment_name
+    env_config["training_run_name"] = training_run_name
+    env_config["wandb_extras"] = dict(wandb_extras or {})
 
     env: FlowGamesEnvironment = FlowGamesEnvironment(
         config=env_config,
