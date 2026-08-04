@@ -25,8 +25,11 @@ jobs:
       - name: Check uv.lock is up to date
         run: uv lock --check
 
+      # The dev extra carries pytest itself; syncing without it left this
+      # job failing on `Failed to spawn: pytest` every Sunday since it
+      # landed, on a schedule nobody watches.
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --extra dev
 
       # Everything under ``tests/benchmarks/`` is auto-marked ``benchmark``
       # by ``tests/conftest.py`` and skipped unless selected, so a blanket
