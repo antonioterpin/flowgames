@@ -307,3 +307,85 @@ def test_all_async_run_has_empty_barrier_subsets(
     assert out.fresh == (
         "obs1",
     ), f"The arrived topic is genuinely new, got {out.fresh}"
+
+
+def test_async_obs_counts_survive_burst_coalescing(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
+    """Cumulative arrival counts expose publishes that freshness coalesces.
+
+    Two arrivals between polls collapse into one FRESH sample, so a
+    monitor counting fresh polls under-measures a bursty topic's rate
+    (issue #107 at 100 Hz). The counts must tick once per arrival and
+    survive the complete-delivery baseline reset.
+    """
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"V": ["a", "b"]},
+        async_obs_agents={"V"},
+    )
+    fsm = FlowGamesFSM(cfg)
+
+    out = fsm.on_obs_requested("V")
+    assert out.obs_counts == (), "no arrivals yet -> empty counts"
+
+    # A burst: two 'a' arrivals inside one poll gap.
+    fsm.on_observation_received("a")
+    fsm.on_observation_received("a")
+    out = fsm.on_obs_requested("V")
+    assert out.fresh == ("a",), "the burst coalesces into one fresh sample"
+    assert out.obs_counts == (
+        ("a", 2),
+    ), "the counts must record every arrival, not every fresh poll"
+
+    # Complete delivery: the freshness baseline resets, the counts do not
+    # (rates are measured from deltas, so the total must keep growing).
+    fsm.on_observation_received("b")
+    out = fsm.on_obs_requested("V")
+    assert out.complete is True, "a+b is the full spec"
+    assert out.obs_counts == (
+        ("a", 2),
+        ("b", 1),
+    ), "counts must be cumulative per topic"
+    out = fsm.on_obs_requested("V")
+    assert out.obs_counts == (
+        ("a", 2),
+        ("b", 1),
+    ), "a complete delivery must not reset the cumulative counts"
+
+    # A sync agent's outcome carries no counts (they gate on the barrier).
+    sync_cfg = make_agents_config(sync_actions=True, sync_obs=True)
+    sync_fsm = FlowGamesFSM(sync_cfg)
+    sync_fsm.on_observation_received("obs1")
+    sync_fsm.on_observation_received("obs2")
+    assert (
+        sync_fsm.on_obs_requested("A").obs_counts is None
+    ), "sync agents must not carry arrival counts"
+
+
+def test_async_obs_counts_survive_episode_reset(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
+    """fsm.reset() (a new episode) must not rewind the arrival counters.
+
+    The counters are cumulative for the FSM's lifetime: a monitor measures
+    rates from deltas, so a rewind would read as a negative rate at every
+    episode transition.
+    """
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"V": ["a"]},
+        async_obs_agents={"V"},
+    )
+    fsm = FlowGamesFSM(cfg)
+    fsm.on_observation_received("a")
+    fsm.on_observation_received("a")
+
+    fsm.reset()
+    fsm.on_observation_received("a")
+
+    assert fsm.on_obs_requested("V").obs_counts == (
+        ("a", 3),
+    ), "an episode reset must not rewind the cumulative counts"

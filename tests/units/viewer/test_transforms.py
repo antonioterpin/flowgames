@@ -13,10 +13,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from flowgames.viewer import transforms as transforms_mod
 from flowgames.viewer.transforms import (
     TRANSFORMS,
     flow_magnitude_heatmap,
     visualize_flow,
+    visualize_flow_live,
 )
 
 
@@ -36,22 +38,18 @@ def test_visualize_flow_returns_rgb_array() -> None:
 
     assert isinstance(frame, np.ndarray), "expected a rendered array"
     assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
-    assert frame.ndim == 3, f"expected a 3-D image, got shape {frame.shape}"
+    assert frame.ndim == 3, f"expected 3 dims, got shape {frame.shape}"
     assert (
         frame.shape[-1] == 3
-    ), f"expected three colour channels, got shape {frame.shape}"
+    ), f"expected RGB channels last, got shape {frame.shape}"
 
 
 def test_visualize_flow_autoscale_matches_fixed_clip_shape() -> None:
     """``vorticity_clip=None`` auto-scales instead of clipping at 0.7."""
     frame = visualize_flow(_vortex_flow(), step=4, vorticity_clip=None)
 
-    assert isinstance(
-        frame, np.ndarray
-    ), "auto-scaled render must still be an array"
-    assert (
-        frame.dtype == np.uint8
-    ), f"auto-scaled render must still be uint8, got {frame.dtype}"
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
+    assert frame.dtype == np.uint8, "auto-scaled render must still be uint8"
 
 
 def test_flow_magnitude_heatmap_default_normalizes_to_full_range() -> None:
@@ -61,7 +59,7 @@ def test_flow_magnitude_heatmap_default_normalizes_to_full_range() -> None:
     assert rgb.dtype == np.uint8, f"expected uint8, got {rgb.dtype}"
     assert (
         rgb.shape[-1] == 3
-    ), f"expected three colour channels, got shape {rgb.shape}"
+    ), f"expected RGB channels last, got shape {rgb.shape}"
 
 
 def test_flow_magnitude_heatmap_maxrad_gives_stable_scale() -> None:
@@ -106,4 +104,101 @@ def test_registry_entries_accept_single_argument(name: str) -> None:
     ), f"registry transform {name} must return an array"
     assert (
         frame.dtype == np.uint8
-    ), f"registry transform {name} must return uint8, got {frame.dtype}"
+    ), f"registry transform {name} must return uint8"
+
+
+def test_visualize_flow_live_never_builds_a_figure(monkeypatch) -> None:
+    """The live renderer must not run the matplotlib figure pipeline.
+
+    A figure render costs ~35 ms of GIL-held work per frame; on the live
+    MJPEG path that starves the viewer's pull loop and drops the measured
+    topic rates whenever the page is open (issue #107).
+    """
+
+    def figure_bomb(*_args, **_kwargs):
+        raise AssertionError("the live flow renderer must not build figures")
+
+    monkeypatch.setattr(transforms_mod.plt, "subplots", figure_bomb)
+    monkeypatch.setattr(transforms_mod.plt, "figure", figure_bomb)
+
+    frame = visualize_flow_live(_vortex_flow())
+
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
+    assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
+    assert frame.ndim == 3, f"expected 3 dims, got shape {frame.shape}"
+    assert (
+        frame.shape[-1] == 3
+    ), f"expected RGB channels last, got shape {frame.shape}"
+
+
+def test_visualize_flow_live_autoscales_without_clip() -> None:
+    """``vorticity_clip=None`` auto-scales to the field's own peak."""
+    frame = visualize_flow_live(_vortex_flow(), vorticity_clip=None)
+
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
+    assert (
+        frame.dtype == np.uint8
+    ), "auto-scaled live render must still be uint8"
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, 1e12])
+def test_visualize_flow_live_survives_non_finite_values(bad: float) -> None:
+    """Non-finite or extreme flow values must render, not raise.
+
+    matplotlib masked these on the old path; the live renderer must not
+    kill the MJPEG stream because one estimator output contained a NaN.
+    """
+    flow = _vortex_flow()
+    flow[0, 0, 0] = bad
+    flow[4, 4, 1] = bad
+
+    frame = visualize_flow_live(flow, step=4)
+
+    assert isinstance(
+        frame, np.ndarray
+    ), f"a field containing {bad} must still render to an array"
+    assert (
+        frame.dtype == np.uint8
+    ), f"a field containing {bad} must still render to uint8"
+
+
+def test_visualize_flow_live_draws_sparse_fields(monkeypatch) -> None:
+    """A single moving vector must still draw its arrow.
+
+    Zeros stay out of the arrow autoscale percentile: on a 64x64 grid with
+    ``step=8``, fewer than ~5% moving vectors used to drag the percentile
+    to 0 and the early-out drew no arrows at all.
+    """
+    calls: list[int] = []
+    real_arrowed_line = transforms_mod.cv2.arrowedLine
+
+    def counting_arrowed_line(*args, **kwargs):
+        calls.append(1)
+        return real_arrowed_line(*args, **kwargs)
+
+    monkeypatch.setattr(
+        transforms_mod.cv2, "arrowedLine", counting_arrowed_line
+    )
+    flow = np.zeros((64, 64, 2), dtype=np.float32)
+    flow[8, 8, 0] = 3.0  # exactly one moving vector, on the step-8 grid
+
+    visualize_flow_live(flow, step=8)
+
+    assert len(calls) == 1, "the one moving vector must draw exactly one arrow"
+
+
+def test_visualize_flow_live_renders_a_zero_field() -> None:
+    """An all-zero field renders the neutral background with no arrows."""
+    frame = visualize_flow_live(np.zeros((16, 16, 2), dtype=np.float32))
+
+    assert isinstance(
+        frame, np.ndarray
+    ), "a zero field must render (background only)"
+    assert frame.dtype == np.uint8, "a zero field must render as uint8"
+
+
+def test_flow_viz_registry_serves_the_live_renderer() -> None:
+    """The viewer's ``flow_viz`` entry is the figure-free live renderer."""
+    assert (
+        TRANSFORMS["flow_viz"] is visualize_flow_live
+    ), "the live path must never route through the matplotlib renderer"

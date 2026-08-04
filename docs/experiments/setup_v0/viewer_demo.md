@@ -52,6 +52,43 @@ machine — e.g. over **Tailscale** — use the host's IP: `http://<host-ip>:992
 
 Drop `--viewer` to run the nodes + agent without the browser viewer.
 
+### Rate stress (`--topic-hz`)
+
+```bash
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
+    --viewer --topic-hz 100 --ground-truth-flow
+```
+
+Every component rate (torque sensor, Maxon feedback, camera acquisition,
+published image/flow rates) is an
+explicit value in `configs/rates.yaml`. `--topic-hz` overrides **every**
+rate there with the given value and raises the viewer's pull rate to match
+(the env delivers at most one fresh sample per poll, so the pull loop must
+out-pace the fastest topic). The flow badge then shows what the configured estimator
+sustains at that demand — use this to verify whether the estimator can run
+at a given frequency.
+
+`--ground-truth-flow` (sim only) publishes the sim camera's known flow
+directly — a zero-latency estimator — so the run measures the pipeline
+rather than estimation compute.
+
+The viewer's rate badges stay truthful at any rate: they measure the env's
+per-topic arrival counts, not rendered frames — the MJPEG streams
+deliberately render at a smooth ~30 fps while a 100 Hz badge reads 100 Hz.
+
+### Verifying W&B logging
+
+The viewer only reads its own in-process buffer; goggles logging happens at
+the source nodes and the env. To prove nothing is missing after a change,
+run the demo with `FLOWGAMES_USE_WANDB=true` and audit that every metric in
+the run's local JSONL reached the matching W&B run:
+
+```bash
+uv run python scripts/audit_wandb_parity.py
+```
+
+It exits non-zero (listing the gaps) if any scope's keys are absent.
+
 ```{note}
 Stop with `Ctrl-C` (or `kill`, i.e. `SIGTERM`); either triggers a graceful
 shutdown that stops every component and viewer process. Avoid `kill -9`

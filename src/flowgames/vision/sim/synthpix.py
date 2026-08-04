@@ -14,6 +14,7 @@ import numpy as np
 from synthpix.data_generate import generate_images_from_flow
 from synthpix.types import ImageGenerationSpecification
 
+from flowgames.utils import advance_periodic_deadline
 from flowgames.vision.camera import Camera, CameraConfig
 
 summary_logger: gg.GogglesLogger | None = None
@@ -90,6 +91,10 @@ class CameraSim(Camera):
         self._image_w = image_shape[1]
         self._lock = threading.Lock()
         self._flow_field: jnp.ndarray | None = None
+        # Unbatched numpy copy of the current flow, kept as one stable object
+        # per set_flow_field call: ground_truth_flow consumers cache by
+        # identity, so it must not be rebuilt per call.
+        self._flow_field_np: np.ndarray | None = None
         self._pending_second: np.ndarray | None = None
         self._closed = False
 
@@ -99,7 +104,9 @@ class CameraSim(Camera):
         # makes the pipeline sensor-paced. 0 disables pacing (free-running).
         self._frame_rate = float(self._cfg.get("frame_rate", 0.0))
         self._frame_jitter_s = float(self._cfg.get("frame_jitter_s", 0.0))
-        self._last_pair_time: float = 0.0
+        # Next point on the absolute pacing grid; 0.0 = the first pair is
+        # due immediately (the grid anchors on its completion).
+        self._next_pair_deadline: float = 0.0
 
         # Pre-generated pair pool: grab_image cycles through it instead of
         # running the GPU generator per frame (flow estimation stays live).
@@ -185,6 +192,7 @@ class CameraSim(Camera):
             if self._closed:
                 raise RuntimeError("CameraSim is closed.")
             self._flow_field = jax.device_put(flow_field)
+            self._flow_field_np = np.array(flow_field[0])
             if self._pregen_pairs is not None:
                 # Pool no longer matches the flow; fall back to live frames.
                 self._pregen_pairs = None
@@ -193,6 +201,28 @@ class CameraSim(Camera):
                         "Flow field updated: dropping the pre-generated pair "
                         "pool, switching to live generation."
                     )
+
+    def ground_truth_flow(self) -> np.ndarray:
+        """The flow field the camera generates its frames from (H, W, 2).
+
+        Sim ground truth for the zero-latency ``ground_truth`` flow
+        estimator. The same object is returned until :meth:`set_flow_field`
+        replaces the field, so consumers can cache derived work (e.g. a
+        resize) by identity.
+
+        Returns:
+            The current flow field (H, W, 2), dtype float32.
+
+        Raises:
+            RuntimeError: If no flow field has been set yet.
+        """
+        with self._lock:
+            if self._flow_field_np is None:
+                raise RuntimeError(
+                    "No flow field set yet; there is no ground truth to "
+                    "serve (set initial_flow or call set_flow_field)."
+                )
+            return self._flow_field_np
 
     def grab_image(self) -> np.ndarray:
         """Generates and returns the next image from the simulated camera.
@@ -219,18 +249,22 @@ class CameraSim(Camera):
                     break
             time.sleep(0.001)
 
-        # Self-pace pair generation to the configured rate (minimum interval +
-        # optional jitter), so the camera does not free-run on the CPU. A stall
-        # just resets the interval (no catch-up burst, like TorqueSensorSim).
+        # Self-pace pair generation on an absolute period grid (plus optional
+        # per-pair jitter), so the camera does not free-run on the CPU and,
+        # unlike a minimum-interval pace, does not drift slower by each
+        # sleep's overshoot: consumers publish on their own absolute grids
+        # and drop overdue slots, so a camera creeping below its nominal rate
+        # starves them. A stall drops the missed grid points (no burst).
         if self._frame_rate > 0.0:
             period = 1.0 / self._frame_rate
+            target = self._next_pair_deadline
             if self._frame_jitter_s > 0.0:
-                period += float(
+                target += float(
                     np.random.uniform(
                         -self._frame_jitter_s, self._frame_jitter_s
                     )
                 )
-            wait = period - (time.perf_counter() - self._last_pair_time)
+            wait = target - time.perf_counter()
             if wait > 0.0:
                 t0 = time.perf_counter()
                 time.sleep(wait)
@@ -240,7 +274,11 @@ class CameraSim(Camera):
                         f"grab pacing sleep overshot: requested {wait*1000:.1f}ms, "
                         f"overshot by {overshoot*1000:.0f}ms"
                     )
-            self._last_pair_time = time.perf_counter()
+            self._next_pair_deadline = advance_periodic_deadline(
+                deadline=self._next_pair_deadline,
+                period=period,
+                completed_at=time.perf_counter(),
+            )
 
         # Serve from the pre-generated pool when available (no GPU work).
         with self._lock:
@@ -278,6 +316,7 @@ class CameraSim(Camera):
         with self._lock:
             self._closed = True
             self._flow_field = None
+            self._flow_field_np = None
             self._pending_second = None
 
     def _build_generation_spec(

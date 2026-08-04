@@ -56,6 +56,7 @@ def build_vision_config(
     image_display_shape: tuple[int, int] | None = None,
     sim_frame_rate: float | None = None,
     sim_frame_jitter_s: float = 0.0,
+    ground_truth_flow: bool = False,
 ) -> dict[str, Any]:
     """Camera + flow-estimator config; sim uses a self-contained static flow.
 
@@ -70,19 +71,34 @@ def build_vision_config(
             and the sim yields the CPU. Defaults to ``image_hz``. Ignored on hw.
         sim_frame_jitter_s: Uniform +/- jitter (seconds) added to the sim
             camera's frame interval. Ignored on hw.
+        ground_truth_flow: Publish the sim camera's known flow directly
+            (zero latency) instead of estimating it, so the flow rate is
+            never bounded by estimation compute. Sim only.
 
     Returns:
         The vision-node config dict (camera backend + flow estimator + laser).
         On hardware it configures the Optolution camera and the laser; in
         simulation it configures a synthetic PIV camera seeded with a static
         vortex flow so the node runs standalone.
+
+    Raises:
+        ValueError: If ``ground_truth_flow`` is requested on hardware,
+            where no ground truth exists.
     """
+    if ground_truth_flow and RUN_ON_HARDWARE:
+        raise ValueError(
+            "ground_truth_flow is a sim-only option: hardware has no known "
+            "flow to serve."
+        )
     # Resolution + GPU preallocation are env-tunable (FLOWGAMES_VISION_*);
     # default preallocates a small bounded fraction (see the benchmark).
     sim_image = int(os.environ.get("FLOWGAMES_VISION_RESOLUTION", "256"))
-    ff_estimator = deepcopy(_FF_ESTIMATOR)
-    ff_estimator["config"]["preprocess"][0]["target_height"] = sim_image
-    ff_estimator["config"]["preprocess"][0]["target_width"] = sim_image
+    if ground_truth_flow:
+        ff_estimator: dict[str, Any] = {"estimator": "ground_truth"}
+    else:
+        ff_estimator = deepcopy(_FF_ESTIMATOR)
+        ff_estimator["config"]["preprocess"][0]["target_height"] = sim_image
+        ff_estimator["config"]["preprocess"][0]["target_width"] = sim_image
     _prealloc = (
         os.environ.get("FLOWGAMES_VISION_PREALLOCATE", "true").lower() == "true"
     )

@@ -57,3 +57,8 @@ class FSMOutcome:
     complete: bool = False
     fresh: tuple[str, ...] | None = None
     pending: tuple[str, ...] | None = None
+    # On RETURN_OBS for async-obs agents: cumulative per-topic arrival counts
+    # at the env. Freshness delivers at most one sample per poll, so bursty
+    # arrivals coalesce; the counts let a consumer measure the true topic
+    # rate from deltas instead of counting polls.
+    obs_counts: tuple[tuple[str, int], ...] | None = None

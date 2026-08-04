@@ -2,6 +2,7 @@
 
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import goggles as gg
@@ -74,6 +75,9 @@ class ImagePublisher(ComponentNode):
         self.pub_images = pub_images
         self.pub_flow = pub_flow
         self.pub_seeding_density = pub_seeding_density
+        # Whether compute_flow serves the sim camera's known flow instead of
+        # estimating (set for real in _init_flow_estimator).
+        self._ground_truth_flow = False
         self.warmup_iters = int(self.config.get("warmup_iters", 5))
         self.key = key if key is not None else jax.random.PRNGKey(0)
 
@@ -277,6 +281,16 @@ class ImagePublisher(ComponentNode):
         else:
             ff_estimator_config = self.config["ff_estimator_config"]
 
+        # Zero-latency sim shortcut: serve the camera's own (known) flow
+        # instead of estimating it, so rate-stress runs are not bounded by
+        # estimation compute. No estimator pipeline is built.
+        self._ground_truth_flow = (
+            ff_estimator_config.get("estimator") == "ground_truth"
+        )
+        if self._ground_truth_flow:
+            self._init_ground_truth_flow()
+            return
+
         # Convert to a JAX array before crossing the FlowGym boundary.
         jax_example_img = jnp.asarray(example_img, dtype=jnp.float32)[
             jnp.newaxis, ...
@@ -352,6 +366,43 @@ class ImagePublisher(ComponentNode):
             _ = self.compute_flow(warmup_image, warmup_image)
 
         summary_logger.info("Flow estimator initialized successfully.")
+
+    def _init_ground_truth_flow(self) -> None:
+        """Wire compute_flow to the sim camera's known flow field."""
+        assert (
+            summary_logger is not None
+        ), "summary_logger is None in _init_ground_truth_flow"
+        gt_flow_fn = getattr(self.camera, "ground_truth_flow", None)
+        if gt_flow_fn is None:
+            raise ValueError(
+                "The 'ground_truth' flow estimator requires a camera that "
+                "knows the flow its frames are generated from (the sim "
+                "camera); it cannot run on hardware."
+            )
+        self._gt_flow_fn: Callable[[], np.ndarray] = gt_flow_fn
+        # (source field, resized flow) -- rebuilt only when the field object
+        # changes, so serving a static field costs a cache lookup per tick.
+        self._gt_resized: tuple[np.ndarray, jnp.ndarray] | None = None
+        summary_logger.info(
+            "Flow path: zero-latency ground truth from the sim camera."
+        )
+
+    def _ground_truth_resized(self) -> jnp.ndarray:
+        """The camera's ground-truth flow on the configured output grid."""
+        source = self._gt_flow_fn()
+        cached = self._gt_resized
+        if cached is not None and cached[0] is source:
+            return cached[1]
+        flow = jnp.asarray(source, dtype=jnp.float32)
+        if flow.shape != (self.flow_height, self.flow_width, 2):
+            flow, _, _ = resize_flow(
+                flow[jnp.newaxis, ...],
+                target_height=self.flow_height,
+                target_width=self.flow_width,
+            )
+            flow = flow[0]
+        self._gt_resized = (source, flow)
+        return flow
 
     def _init_seeding_density_estimator(self, example_img: np.ndarray) -> None:
         """Initializes the seeding density estimator.
@@ -517,6 +568,11 @@ class ImagePublisher(ComponentNode):
             raise RuntimeError(
                 "Flow publishing is disabled but compute_flow was called."
             )
+
+        # Zero-latency sim path: the images are irrelevant, the camera
+        # already knows the flow they were generated from.
+        if self._ground_truth_flow:
+            return self._ground_truth_resized()
 
         if not isinstance(image1, jax.Array) or not isinstance(
             image2, jax.Array
@@ -747,7 +803,8 @@ class ImagePublisher(ComponentNode):
         )
 
         if cmd.command == "reset_state":
-            if self.pub_flow:
+            # The ground-truth flow path is stateless: nothing to reset.
+            if self.pub_flow and not self._ground_truth_flow:
                 flow_input_width = int(
                     self.config.get(
                         "flow_input_width", self.example_img.shape[1]

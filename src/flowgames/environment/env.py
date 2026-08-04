@@ -2172,6 +2172,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     observation=obs or None,
                     reward=None,
                     obs_freshness=obs_freshness,
+                    obs_counts=outcome.obs_counts,
                 ).to_dict()
 
             # --- Complete delivery: a step (reward, logging, state update). ---
@@ -2194,6 +2195,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 observation=obs,
                 reward=reward,
                 obs_freshness=obs_freshness,
+                obs_counts=outcome.obs_counts,
             )
 
             # Log observation and reward metrics in goggles

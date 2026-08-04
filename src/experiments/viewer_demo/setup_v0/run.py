@@ -26,7 +26,7 @@ from experiments.viewer_demo.common import run_demo
 from experiments.viewer_demo.setup_v0.components import (
     build_agents,
     build_components,
-    viewer_config_path,
+    build_viewer_config,
 )
 
 
@@ -40,6 +40,25 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Tap the bus into the browser viewer (auto-wires the node).",
     )
+    parser.add_argument(
+        "--topic-hz",
+        type=float,
+        default=None,
+        help=(
+            "Run every publisher at this rate (sim rate-stress, e.g. 100); "
+            "the viewer pull rate is raised to match. The flow rate then "
+            "shows what the configured estimator sustains at that demand."
+        ),
+    )
+    parser.add_argument(
+        "--ground-truth-flow",
+        action="store_true",
+        help=(
+            "Publish the sim camera's known flow instead of estimating it "
+            "(zero latency), so a rate-stress run measures the pipeline "
+            "rather than estimation compute. Sim only."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -47,9 +66,14 @@ def main() -> None:
     """Build the v0 component list and run the demo until interrupted."""
     args = parse_args()
     run_demo(
-        build_components(),
+        build_components(
+            topic_hz=args.topic_hz,
+            ground_truth_flow=args.ground_truth_flow,
+        ),
         build_agents(),
-        viewer_config=viewer_config_path() if args.viewer else None,
+        viewer_config=(
+            build_viewer_config(topic_hz=args.topic_hz) if args.viewer else None
+        ),
     )
 
 

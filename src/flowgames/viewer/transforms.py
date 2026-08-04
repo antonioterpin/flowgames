@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import cv2
 import matplotlib
 
 matplotlib.use("Agg")  # headless: render to buffers, never to a display
@@ -24,6 +25,21 @@ from flowgames.utils import EPS, figure_to_numpy
 # Vorticity is clipped to this symmetric range before colour-mapping so a few
 # high-shear pixels don't wash out the rest of the field.
 VORTICITY_CLIP = 0.7
+
+# RdBu colour table sampled once at import; the live renderer maps vorticity
+# through this LUT instead of building a matplotlib figure per frame.
+_RDBU_LUT = (
+    plt.get_cmap("RdBu")(np.linspace(0.0, 1.0, 256))[:, :3] * 255
+).astype(np.uint8)
+
+# Output size (pixels, longest side) and arrow styling for the live renderer.
+# Arrows autoscale per frame (like quiver's default): a typical arrow spans
+# about one grid cell, and no arrow exceeds _ARROW_MAX_CELLS cells.
+_LIVE_DISPLAY_SIZE = 480
+_ARROW_COLOR = (0, 0, 0)
+_ARROW_TIP_LENGTH = 0.3
+_ARROW_TYPICAL_PERCENTILE = 95.0
+_ARROW_MAX_CELLS = 2.0
 
 
 def visualize_flow(
@@ -90,6 +106,96 @@ def visualize_flow(
     return frame
 
 
+def visualize_flow_live(
+    flow_field: np.ndarray,
+    step: int = 8,
+    vorticity_clip: float | None = VORTICITY_CLIP,
+) -> np.ndarray:
+    """Render a flow field as a vorticity heatmap with arrows, figure-free.
+
+    The live counterpart of :func:`visualize_flow` for the viewer's MJPEG
+    path: the same vorticity colour scale (RdBu, symmetric clip) and arrow
+    grid, rendered with a colour LUT plus ``cv2`` arrows; arrow lengths
+    autoscale per frame like quiver's default. Non-finite flow values are
+    treated as zero. The diagnostics keep :func:`visualize_flow` for
+    annotated offline snapshots.
+
+    Args:
+        flow_field: Flow field of shape (H, W, 2) with u and v components.
+        step: Stride for the arrow overlay (larger = sparser arrows).
+        vorticity_clip: Symmetric clip for the vorticity colour scale. None
+            auto-scales to the field's own peak vorticity.
+
+    Returns:
+        RGB image (H, W, 3) upscaled so the longest side is
+        ``_LIVE_DISPLAY_SIZE`` pixels, dtype uint8.
+    """
+    flow = np.asarray(flow_field, dtype=np.float32)
+    if flow.ndim != 3 or flow.shape[-1] != 2:
+        raise ValueError(f"Expected flow shape (H, W, 2), got {flow.shape}")
+    flow = np.nan_to_num(flow, nan=0.0, posinf=0.0, neginf=0.0)
+
+    u = flow[..., 0]
+    v = flow[..., 1]
+    height, width = u.shape
+    vorticity = np.gradient(v, axis=1) - np.gradient(u, axis=0)
+    if vorticity_clip is None:
+        vorticity_clip = float(np.max(np.abs(vorticity))) + EPS
+    # Same mapping as imshow(vmin=-clip, vmax=clip): clip, then normalize the
+    # symmetric range onto the 256-entry RdBu table.
+    norm = (
+        np.clip(vorticity, -vorticity_clip, vorticity_clip) + vorticity_clip
+    ) / (2.0 * vorticity_clip)
+    frame = _RDBU_LUT[np.rint(norm * 255.0).astype(np.uint8)]
+
+    scale = _LIVE_DISPLAY_SIZE / max(height, width)
+    out_w, out_h = round(width * scale), round(height * scale)
+    frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+    # Match visualize_flow's origin="lower": row 0 at the bottom of the image.
+    frame = np.ascontiguousarray(frame[::-1])
+
+    # Arrows sit on the same strided grid as the quiver overlay, centred in
+    # their cells (pivot="mid"), with y flipped for the image's top-left
+    # origin. Lengths autoscale per frame like quiver's default: a typical
+    # (percentile) magnitude spans about one grid cell, and outliers are
+    # clamped so no arrow dwarfs the plot.
+    grid_u = u[::step, ::step]
+    grid_v = v[::step, ::step]
+    magnitudes = np.hypot(grid_u, grid_v)
+    # Scale by the typical MOVING vector: a sparse field (few nonzero
+    # vectors) must still draw its arrows, so zeros stay out of the
+    # percentile instead of dragging it to 0.
+    moving = magnitudes[magnitudes > EPS]
+    if moving.size == 0:
+        return frame  # nothing to draw: the field is (numerically) still
+    typical = float(np.percentile(moving, _ARROW_TYPICAL_PERCENTILE))
+    cell_px = step * scale
+    arrow_scale = cell_px / typical
+    max_len = _ARROW_MAX_CELLS * cell_px
+    for gy in range(0, height, step):
+        for gx in range(0, width, step):
+            dx = u[gy, gx] * arrow_scale
+            dy = -v[gy, gx] * arrow_scale
+            length = float(np.hypot(dx, dy))
+            if length > max_len:
+                dx *= max_len / length
+                dy *= max_len / length
+            if round(dx) == 0 and round(dy) == 0:
+                continue  # quiver draws nothing for a zero vector
+            xm = (gx + 0.5) * scale - 0.5
+            ym = out_h - 1 - ((gy + 0.5) * scale - 0.5)
+            cv2.arrowedLine(
+                frame,
+                (round(xm - dx / 2), round(ym - dy / 2)),
+                (round(xm + dx / 2), round(ym + dy / 2)),
+                _ARROW_COLOR,
+                thickness=1,
+                line_type=cv2.LINE_AA,
+                tipLength=_ARROW_TIP_LENGTH,
+            )
+    return frame
+
+
 def flow_magnitude_heatmap(
     flow_field: np.ndarray, maxrad: float | None = None
 ) -> np.ndarray:
@@ -146,8 +252,10 @@ def image_pair(msg: np.ndarray) -> np.ndarray:
 
 # Built-in transform registry. Viewer configs reference these by name; callers
 # may add custom transforms by mutating this dict before launching the server.
+# ``flow_viz`` serves the figure-free renderer: registry transforms run on the
+# live serving path, where a matplotlib render would starve the pull loop.
 TRANSFORMS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "image_pair": image_pair,
-    "flow_viz": visualize_flow,
+    "flow_viz": visualize_flow_live,
     "flow_magnitude": flow_magnitude_heatmap,
 }

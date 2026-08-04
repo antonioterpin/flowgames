@@ -59,6 +59,15 @@ class FlowGamesFSM:
             strategy=lock_strategy,
         )
 
+        # Async-obs only: cumulative per-topic arrival counts. Freshness
+        # delivers at most one sample per poll, so bursty arrivals coalesce;
+        # the counts let a consumer measure the true topic rate from deltas.
+        # Allocated here, NOT in reset(): an episode reset must not rewind a
+        # cumulative counter (a rewind reads as a negative rate downstream).
+        self._obs_counts: dict[str, dict[str, int]] = {
+            agent_id: {} for agent_id in self._agent_ids
+        }
+
         self.reset()
 
     def reset(self) -> None:
@@ -104,6 +113,8 @@ class FlowGamesFSM:
 
             # Async-obs only: topics already shown to the agent in an incomplete
             # poll since its last complete delivery (drives pending).
+            # (_obs_counts deliberately does NOT reset here: it is cumulative
+            # for the FSM's lifetime.)
             self._shown: dict[str, set[str]] = {
                 agent_id: set() for agent_id in self._agent_ids
             }
@@ -288,6 +299,8 @@ class FlowGamesFSM:
                 if topic in self._obs_required[agent_id]:
                     self._obs_received[agent_id].add(topic)
                     self._shown[agent_id].discard(topic)
+                    counts = self._obs_counts[agent_id]
+                    counts[topic] = counts.get(topic, 0) + 1
 
             for agent_id, phase in self._phase.items():
                 if agent_id in self._async_obs_ids:
@@ -376,6 +389,9 @@ class FlowGamesFSM:
                     complete=complete,
                     fresh=fresh,
                     pending=pending,
+                    obs_counts=tuple(
+                        sorted(self._obs_counts[agent_id].items())
+                    ),
                 )
 
         # An extra _try_release_obs_barrier is needed here in case
