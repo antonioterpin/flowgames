@@ -15,6 +15,10 @@ concurrency:
 jobs:
     test:
         runs-on: ubuntu-latest
+        # The suite runs in ~20s and the install in ~1min; without a limit
+        # a hang at interpreter exit holds the runner for GitHub's 6-hour
+        # default.
+        timeout-minutes: 10
 
         steps:
             # Full history, so the patch-coverage step can diff against the

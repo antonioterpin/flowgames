@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import threading
 import time
@@ -599,6 +600,54 @@ def test_timeout_thread_raises_when_the_worker_outlives_the_budget() -> None:
             blocks()
     finally:
         release.set()
+
+
+def test_timeout_thread_propagates_the_worker_exception() -> None:
+    """An exception raised by the wrapped function reaches the caller."""
+
+    @timeout(10_000.0, strategy="thread")
+    def explode() -> None:
+        raise ValueError("driver said no")
+
+    with pytest.raises(ValueError, match="driver said no"):
+        explode()
+
+
+def test_timeout_thread_does_not_block_interpreter_exit() -> None:
+    """A process that used the thread strategy exits on its own.
+
+    portal wipes ``concurrent.futures.thread._threads_queues`` on every
+    ``ThreadPool.submit`` (poollib.py), which orphans any non-daemon
+    executor worker in the process: the exit handler that would wake it
+    never finds it, and ``threading._shutdown`` joins it forever. Every
+    experiment mixes thread-strategy timeouts with portal RPC, so the
+    strategy must not leave a thread that relies on that registry.
+    """
+    script = (
+        "import concurrent.futures.thread\n"
+        "from flowgames.utils import timeout\n"
+        "quick = timeout(1000, strategy='thread')(lambda: 1)\n"
+        "assert quick() == 1, 'the wrapped call itself must work'\n"
+        "concurrent.futures.thread._threads_queues.clear()\n"
+    )
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            timeout=30.0,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            "The interpreter hung at exit: the thread strategy left a "
+            "non-daemon worker that nothing wakes once the futures "
+            "registry is wiped."
+        )
+    assert completed.returncode == 0, (
+        "The interpreter must exit cleanly after a thread-strategy call "
+        f"even with the futures registry wiped, got {completed.stderr}"
+    )
 
 
 def test_timeout_raises_the_requested_exception_type(
