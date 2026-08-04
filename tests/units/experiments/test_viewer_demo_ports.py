@@ -20,9 +20,10 @@ def _v0_hardware_device_configs(
 ) -> dict[str, dict[str, Any]]:
     """Return the v0 configs that open a serial device on hardware."""
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
+    rates = v0._load_rates(topic_hz=None)
     return {
-        "torque": v0._torque_config(),
-        "maxon": v0._maxon_config(),
+        "torque": v0._torque_config(sampling_hz=rates["actuation_hz"]),
+        "maxon": v0._maxon_config(sampling_hz=rates["actuation_hz"]),
         "apisqueen": v0._apisqueen_config(),
     }
 

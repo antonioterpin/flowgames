@@ -38,14 +38,6 @@ APISQUEEN = "apisqueen"
 AGENT_ID = "sine"
 PROP_AGENT_ID = "props"
 
-# Actuation-side publishers (torque, Maxon feedback) run at this rate.
-_ACTUATION_HZ = 20.0
-
-# Camera acquisition rate (image pairs per second) for this demo. The flow
-# rate follows from it -- one field per pair, frames at twice the flow
-# rate. An independent setting in sim and on hardware alike.
-_CAMERA_PAIR_HZ = 20.0
-
 
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by its
 # max_actuation_speed (500 RPM) -> 0.3.
@@ -55,13 +47,14 @@ _MAXON_SINE_RPM = 150.0
 _PROP_THROTTLE = -0.25
 
 
-def _torque_config() -> dict[str, Any]:
+def _torque_config(sampling_hz: float) -> dict[str, Any]:
     """Torque sensor config; sim emits a sine via sim_config."""
     config: dict[str, Any] = {
         "publish_torque": True,
         "log_torque": False,
-        "sampling_hz": _ACTUATION_HZ,
-        "measure_hz": 50.0,
+        "sampling_hz": sampling_hz,
+        # The sensor must sample faster than it publishes.
+        "measure_hz": max(2.0 * sampling_hz, 50.0),
     }
     if RUN_ON_HARDWARE:
         config.update(
@@ -83,7 +76,7 @@ def _torque_config() -> dict[str, Any]:
     return config
 
 
-def _maxon_config() -> dict[str, Any]:
+def _maxon_config(sampling_hz: float) -> dict[str, Any]:
     """Maxon actuator config (sim tracks the command; hw drives EPOS)."""
     return {
         "actuator_model": "Maxon",
@@ -104,7 +97,7 @@ def _maxon_config() -> dict[str, Any]:
         # Stream feedback so the viewer can overlay it on the command.
         "publish_feedback": True,
         "log_feedback": False,
-        "sampling_hz": _ACTUATION_HZ,
+        "sampling_hz": sampling_hz,
     }
 
 
@@ -126,18 +119,42 @@ def _apisqueen_config() -> dict[str, Any]:
     }
 
 
+def _load_rates(topic_hz: float | None) -> dict[str, float]:
+    """Component rates from ``configs/rates.yaml``.
+
+    Args:
+        topic_hz: Override every configured rate with this value, or None
+            to keep the file's values.
+
+    Returns:
+        Mapping of rate name to Hz.
+    """
+    rates = {
+        key: float(value)
+        for key, value in gg.load_configuration(
+            str(_CFG_DIR / "rates.yaml")
+        ).items()
+    }
+    if topic_hz is not None:
+        rates = {key: float(topic_hz) for key in rates}
+    return rates
+
+
 def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
+    Every rate comes from ``configs/rates.yaml``; nothing is derived in
+    code (the sim camera's acquisition rate is its own config value, like
+    the hardware camera's trigger settings).
+
     Args:
-        topic_hz: Run every publisher at this rate (a sim rate-stress run,
-            e.g. 100 Hz for issue #107's acceptance bar) instead of the
-            defaults: actuation at ``_ACTUATION_HZ``, the camera at
-            ``_CAMERA_PAIR_HZ``. The flow rate then shows what the
-            configured estimator sustains at that demand.
+        topic_hz: Override every rate in ``configs/rates.yaml`` with this
+            value (a sim rate-stress run, e.g. 100 Hz for issue #107's
+            acceptance bar). The flow rate then shows what the configured
+            estimator sustains at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the
             pipeline rather than estimation compute. Sim only.
@@ -145,21 +162,15 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    vision_hz = topic_hz if topic_hz is not None else _CAMERA_PAIR_HZ
+    rates = _load_rates(topic_hz)
     vision_config = build_vision_config(
-        image_hz=vision_hz,
-        flow_hz=vision_hz,
+        image_hz=rates["image_hz"],
+        flow_hz=rates["flow_hz"],
+        sim_frame_rate=rates["camera_pair_hz"],
         ground_truth_flow=ground_truth_flow,
     )
-    torque_config = _torque_config()
-    maxon_config = _maxon_config()
-    if topic_hz is not None:
-        torque_config["sampling_hz"] = topic_hz
-        # The sim sensor must sample faster than it publishes.
-        torque_config["measure_hz"] = max(
-            2.0 * topic_hz, torque_config["measure_hz"]
-        )
-        maxon_config["sampling_hz"] = topic_hz
+    torque_config = _torque_config(sampling_hz=rates["actuation_hz"])
+    maxon_config = _maxon_config(sampling_hz=rates["actuation_hz"])
     return [
         ComponentSpec(
             name=VISION,

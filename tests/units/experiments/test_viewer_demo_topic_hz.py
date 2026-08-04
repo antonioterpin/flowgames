@@ -28,28 +28,40 @@ def _configs_by_name(components: list) -> dict[str, dict]:
     return {comp.name: comp.config for comp in components}
 
 
-def test_build_components_default_rates() -> None:
-    """The defaults: actuation and camera rates are independent settings.
+def test_build_components_rates_come_from_the_config_file() -> None:
+    """Every rate is the explicit value in configs/rates.yaml.
 
-    The camera acquisition rate is a set value (sim and hardware alike)
-    and the flow rate follows from it -- one field per image pair. Nothing
-    derives it from the actuation rate.
+    Nothing is derived in code: the sim camera's acquisition rate is its
+    own config value (like the hardware camera's trigger settings), and
+    the publish rates are theirs.
     """
+    rates = v0._load_rates(topic_hz=None)
     configs = _configs_by_name(v0.build_components())
 
     assert (
-        configs["torque"]["sampling_hz"] == v0._ACTUATION_HZ
-    ), "torque publishes at the actuation rate"
+        configs["torque"]["sampling_hz"] == rates["actuation_hz"]
+    ), "torque publishes at the configured actuation rate"
     assert (
-        configs["maxon"]["sampling_hz"] == v0._ACTUATION_HZ
-    ), "maxon feedback publishes at the actuation rate"
+        configs["maxon"]["sampling_hz"] == rates["actuation_hz"]
+    ), "maxon feedback publishes at the configured actuation rate"
     assert configs["vision"]["sampling_hz"] == {
-        "image": v0._CAMERA_PAIR_HZ,
-        "flow": v0._CAMERA_PAIR_HZ,
-    }, "pairs arrive at the camera rate and flow follows from it"
+        "image": rates["image_hz"],
+        "flow": rates["flow_hz"],
+    }, "the publish rates are the configured values"
     assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
     ), "the default flow estimator must stay the real one"
+
+
+def test_sim_camera_rate_is_its_own_config_value(sim_mode: None) -> None:
+    """The sim camera's acquisition rate comes straight from the config."""
+    rates = v0._load_rates(topic_hz=None)
+    configs = _configs_by_name(v0.build_components())
+
+    assert (
+        configs["vision"]["camera_config"]["sim_config"]["frame_rate"]
+        == rates["camera_pair_hz"]
+    ), "the sim camera frame rate is the configured acquisition rate"
 
 
 def test_build_components_topic_hz_sets_every_publisher(
@@ -80,7 +92,7 @@ def test_build_components_topic_hz_sets_every_publisher(
     ), "--topic-hz alone must keep the configured estimator"
     assert (
         configs["vision"]["camera_config"]["sim_config"]["frame_rate"] == 100.0
-    ), "the sim camera paces pairs at the demanded rate"
+    ), "--topic-hz overrides the camera acquisition rate too"
 
 
 def test_build_components_ground_truth_flow_swaps_the_estimator(

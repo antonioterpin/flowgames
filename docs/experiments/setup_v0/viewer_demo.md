@@ -59,10 +59,11 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
     --viewer --topic-hz 100 --ground-truth-flow
 ```
 
-`--topic-hz` runs **every** publisher (torque, Maxon feedback, images, flow)
-at the given rate and raises the viewer's pull rate to match (the env
-delivers at most one fresh sample per poll, so the pull loop must out-pace
-the fastest topic). The flow badge then shows what the configured estimator
+Every component rate (actuation, camera acquisition, publish rates) is an
+explicit value in `configs/rates.yaml`. `--topic-hz` overrides **every**
+rate there with the given value and raises the viewer's pull rate to match
+(the env delivers at most one fresh sample per poll, so the pull loop must
+out-pace the fastest topic). The flow badge then shows what the configured estimator
 sustains at that demand — use this to verify whether the estimator can run
 at a given frequency.
 
