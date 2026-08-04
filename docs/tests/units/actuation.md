@@ -10,7 +10,7 @@ actuator backend.
 | `test_actuator_contract.py` | Actuator API contract across backends: normalized-range guard (NaN/inf), empty-dict contract, `ActuatorSim` key-aligned feedback, unknown-config-key warning, public re-exports |
 | `test_actuator_launcher.py` | Actuator-launcher configuration contracts |
 | `test_config_validation.py` | Every concrete config chains the base `ActuatorConfig` validation (subclass `__post_init__` used to silently bypass it); Maxon config rejects values that previously only blew up on the bench |
-| `test_controller.py` | ActuationController state machine and retry logic, command forwarding, retry on failure, clean shutdown, post-stop command handling |
+| `test_controller.py` | ActuationController state machine and retry logic, command forwarding, retry on failure, clean shutdown, post-stop command handling; the `_on_cmd` command path — `set_actuators` payload validation, unknown-command rejection, commands dropped while stopping, and the `try/finally` that restores the configured actuation mode after a temporary switch even when the command raises; `_to_actuation_command` normalizing int-keyed, decimal-string-keyed and positional array commands, and rejecting a key that names no motor |
 
 ## Hardware actuation tests
 
@@ -22,7 +22,7 @@ live smoke tests run against the fake canlib stack in
 |---|---|
 | `test_myactuator_protocol.py` | CAN message serialization/deserialization, arbitration IDs, bitrate enum |
 | `test_myactuator_config.py` | Parameter validation, coercion (lists to tuples), range checks |
-| `test_myactuator_actuator.py` | One actuator's runtime on a fake bus: command routing and exact payloads, the RX thread, staleness-aware feedback, malformed frames, real-vs-timeout read errors, `wait=True`, lifecycle/close |
+| `test_myactuator_actuator.py` | One actuator's runtime on a fake bus: command routing and exact payloads, the RX thread, staleness-aware feedback, malformed frames, real-vs-timeout read errors, `wait=True`, lifecycle/close; `set_mode` accepting only `speed`, `stop()` zeroing every motor, `_send_emergency_stop`'s per-motor 0x81 frames and its abort-on-first-failure contract, `_flush_tx` on a backend without `writeSync`, and the construction guards (missing canlib, non-speed mode) |
 | `test_myactuator_scan_bus.py` | `scan_bus` motor auto-detection: re-probing firmware that ignores the first probe, error-frame filtering, read faults at either read site, channel release, and dead-bus vs quiet-bus classification when nothing replies |
 | `test_myactuator_discovery.py` | `detect_channel` ordering (physical before virtual) and `diagnose_missing_channels`: socketcan conflict, unbound adapter, canlib/linuxcan skew, no Kvaser hardware, missing canlib |
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
