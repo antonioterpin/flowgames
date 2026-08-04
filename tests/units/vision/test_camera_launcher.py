@@ -10,7 +10,7 @@ from flowgames.vision import camera_launcher
 
 
 @pytest.mark.parametrize(
-    "stream, payload_count",
+    ("stream", "payload_count"),
     [pytest.param("image", 2, id="image-pair"), pytest.param("flow", 1)],
 )
 def test_full_payload_logging_drops_deadline_debt(
