@@ -143,9 +143,36 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
 | `measurements/<topic>` | episodic | received topic data (sanitized) |
 | `<agent_id>/reward`, `/cumulative_reward`, `/score` | episodic/summary | RL signals |
 | `<node>/total_<...>` | summary | counters logged once at shutdown |
+| `<node>/total_<...>_publish_attempts` | summary | producer enqueue attempts; not confirmed remote deliveries |
+| `<node>/transport/<topic>-><subscriber>.<callback>` | transport | exact per-subscriber delivery and backpressure health |
 
 Latency metrics use the suffix `_ms`; durations use `_s`. Keep to these so the
 W&B panels stay consistent across nodes and setups.
+
+### Transport health
+
+Every FlowGames node owns a Goggles logger with `type: transport`. It emits a
+dictionary for every topic/subscriber pair at least once per second while
+publishing and once more during lifecycle completion or shutdown. Each
+dictionary contains:
+
+| Field | Meaning |
+|---|---|
+| `attempted_total` | producer enqueue attempts for this subscriber |
+| `dispatched_total` | values handed to Portal |
+| `completed_total` | callbacks that returned successfully |
+| `dropped_total` | values rejected or discarded before dispatch |
+| `coalesced_total` | stale hot-topic values replaced by a newer value |
+| `failed_total` | dispatched callbacks that raised or disconnected |
+| `in_flight_depth` | active Portal RPCs (always 0 or 1) |
+| `queue_depth` | deliveries waiting behind the active RPC |
+| `backpressure_count_total` | distinct full-queue episodes |
+| `backpressure_s_total` | cumulative time with a full queue, including an active episode |
+
+Backpressure and transport failures also produce rate-limited Goggles warnings.
+This distinction is important: launcher totals ending in
+`_publish_attempts` show producer activity, while `completed_total` proves that
+the subscriber actually processed the values.
 
 ---
 

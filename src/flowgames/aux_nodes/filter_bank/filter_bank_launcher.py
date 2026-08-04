@@ -98,7 +98,6 @@ from flowgames.aux_nodes.filter_bank.publisher import (
     FilterFnFactory,
 )
 from flowgames.aux_nodes.filter_bank.utils import input_checks
-from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
     create_component_loggers,
     get_loggers,
@@ -217,15 +216,7 @@ def launch_filter_bank(
             summary_logger is not None
         ), "summary_logger is None in filter_bank_launcher exception handler"
         summary_logger.error(f"Exception in filter bank launcher: {e}")
-        for future in publisher.publish(
-            info_topic,
-            FlowGamesInfo(
-                node_id=name,
-                state="fatal",
-                error_message=str(e),
-            ).to_dict(),
-        ):
-            future.result()
+        publisher.fatal(str(e))
     finally:
         assert (
             summary_logger is not None
@@ -237,10 +228,6 @@ def launch_filter_bank(
                 summary_logger.error(
                     f"Error while stopping filter bank node '{publisher.name}': error:{e}"
                 )
-        for future in publisher.publish(
-            info_topic,
-            FlowGamesInfo(node_id=name, state="terminated").to_dict(),
-        ):
-            future.result()
+        publisher.terminated()
         summary_logger.info("Filter bank node has been stopped.")
         gg.finish()

@@ -1,5 +1,7 @@
 """Unit tests for the filter bank publisher."""
 
+import concurrent.futures
+import time
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -184,8 +186,9 @@ class _FakeFuture:
         """Store what ``result()`` returns."""
         self._value = value
 
-    def result(self) -> Any:
+    def result(self, timeout: float | None = None) -> Any:
         """Return the stored acceptance value."""
+        del timeout
         return self._value
 
 
@@ -320,6 +323,10 @@ def test_bootstrap_output_reports_progress_once_per_second(
         "flowgames.aux_nodes.filter_bank.publisher.time.sleep",
         lambda _seconds: None,
     )
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.BOOTSTRAP_DELIVERY_TIMEOUT_S",
+        10.0,
+    )
     calls: list[Any] = []
 
     def publish(topic: str, value: Any) -> list[_FakeFuture]:
@@ -342,6 +349,40 @@ def test_bootstrap_output_reports_progress_once_per_second(
         "published successfully" in str(call[0][0])
         for call in logger.info.call_args_list
     ), "Acceptance must be reported"
+
+
+def test_bootstrap_output_has_one_bounded_delivery_deadline(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stalled environment cannot hold an episode-start callback forever."""
+    pub = make_publisher(_constant_factory(42.0))
+    logger = MagicMock()
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.summary_logger", logger
+    )
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.BOOTSTRAP_DELIVERY_TIMEOUT_S",
+        0.02,
+    )
+
+    def publish(
+        _topic: str, _value: Any
+    ) -> list[concurrent.futures.Future[Any]]:
+        return [concurrent.futures.Future()]
+
+    pub.publish = publish  # type: ignore[method-assign]
+
+    started = time.perf_counter()
+    pub.bootstrap_output()
+    elapsed = time.perf_counter() - started
+
+    assert (
+        elapsed < 0.2
+    ), "Bootstrap delivery must return under its one total timeout budget"
+    assert (
+        logger.warning.called
+    ), "A bootstrap delivery timeout must be visible through Goggles"
 
 
 def test_bootstrap_output_does_not_publish_in_timer_mode(

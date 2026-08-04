@@ -62,8 +62,15 @@ C-state control) are rarely needed at 20–80Hz.
 
 - Pacing is bounded reset-on-wake: a late wake costs one late frame, never a
   catch-up burst.
+- Every topic/subscriber pair has an independent bounded delivery worker. A
+  stalled callback cannot block acquisition or healthy subscribers; hot-topic
+  queues coalesce to the newest pending value.
 - The sim camera serves pre-generated pairs (no per-frame GPU work) and the
   vision GPU memory is preallocated (`FLOWGAMES_VISION_PREALLOCATE_FRACTION`).
 - Long-lived heaps are frozen (`gc.freeze()`) so gen2 GC never rescans them.
 - Sleep overshoots > 50ms and camera pair gaps > 150ms are logged
   automatically, so stalls self-attribute in every run.
+- Goggles records attempted, completed, failed, dropped, coalesced, queue,
+  in-flight, and backpressure metrics per subscription. Use
+  `completed_total`, not producer publish-attempt counters, when checking that
+  every required value arrived.

@@ -166,7 +166,7 @@ def _publish_loop(
     produces a catch-up burst.
 
     Returns:
-        The number of published messages.
+        The number of publish attempts.
     """
     period = 1.0 / sampling_hz
     publish_counter = 0
@@ -325,7 +325,7 @@ def launch_torque_sensor(
         torque_publisher.terminated()
         log_value(
             publish_counter,
-            f"{name}/total_torque_published",
+            f"{name}/total_torque_publish_attempts",
             logger_type="summary",
         )
         summary_logger.info("Torque node has been stopped.")

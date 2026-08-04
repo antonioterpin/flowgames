@@ -18,7 +18,6 @@ import numpy as np
 import portal
 from tinyros import (
     TinyNetworkConfig,
-    TinyNode,
     TinyNodeDescription,
     TinySubscription,
 )
@@ -47,6 +46,7 @@ from flowgames.environment.utils import (
 )
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
+from flowgames.transport import FlowGamesNode, wait_for_delivery
 from flowgames.types import ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
@@ -89,7 +89,7 @@ VALID_CMDS = [
 ]
 
 
-class FlowGamesEnvironment(TinyNode):
+class FlowGamesEnvironment(FlowGamesNode):
     """TinyROS node for the FlowGames environment.
 
     See ENVIRONMENT.md for a description of the environment's design and
@@ -259,6 +259,7 @@ class FlowGamesEnvironment(TinyNode):
         super().__init__(
             name=self.name,
             network_config=network_config,
+            reliable_topics=set(self.command_topics.values()),
         )
 
         logger.info(
@@ -1502,19 +1503,20 @@ class FlowGamesEnvironment(TinyNode):
                     f"'{process_name}': {e}"
                 )
 
-        # Wait for stop futures to complete
-        for future in futures:
-            try:
-                # Bound the wait time so env.close() cannot hang indefinitely
-                # if
-                # a
-                # subscriber crashes or hangs during stop processing.
-                future.result(timeout=5.0)
-                logger.debug("Stop future completed successfully.")
-            except TimeoutError:
-                logger.warning("Stop future timed out after 5.0s")
-            except Exception as e:
-                logger.warning(f"Stop future completed with exception: {e}")
+        # Every subscriber shares one stop-delivery budget. The independent
+        # dispatchers keep one stalled component from delaying the others.
+        stop_delivery = wait_for_delivery(
+            futures,
+            timeout_s=5.0,
+            logger=logger,
+            context="environment stop commands",
+        )
+        logger.debug(
+            "Stop delivery result: "
+            f"completed={stop_delivery.completed}, "
+            f"failed={stop_delivery.failed}, "
+            f"timed_out={stop_delivery.timed_out}."
+        )
 
         stop_signal_time = time.perf_counter() - start_time_stop_signal
         logger.info("Stop signal processing completed.")

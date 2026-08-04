@@ -314,7 +314,7 @@ def launch_sim_water_channel(
         for topic, count in publish_counter.items():
             log_value(
                 value=count,
-                prefix=f"{name}/{topic}/total_published",
+                prefix=f"{name}/{topic}/total_publish_attempts",
                 logger_type="summary",
             )
         summary_logger.info("Water channel has been stopped.")

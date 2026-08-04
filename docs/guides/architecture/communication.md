@@ -176,3 +176,22 @@ Four dataclasses define all cross-process data:
 | `FlowGamesInfo` | Component -> Env | `node_id`, `state` (`"ready"/"terminated"/"error"/"fatal"/"processing"`), `error_message` |
 
 All four support `.to_dict()` / `.from_dict()` for serialization. `FlowGamesAction` and `FlowGamesFeedback` are registered as JAX pytrees and provide `.as_numpy()` / `.as_jax()` for device transfers.
+
+## 8. Bounded subscriber delivery
+
+FlowGames publishers do not call Portal from acquisition, simulation, or
+control-loop threads. Each topic/subscriber pair owns a daemon dispatcher and
+a dedicated Portal client with at most one remote call in flight. A callback
+that stops returning therefore cannot delay the producer or another subscriber.
+
+Hot data topics use a one-item latest-value queue. If a newer measurement
+arrives while that item is still pending, it replaces the stale value and the
+old delivery future completes with `PublishCoalescedError`. Lifecycle and
+command topics use a bounded 16-item reliable queue: they preserve order and
+reject new work explicitly if the queue is exhausted. Neither policy permits
+an unbounded producer wait or unbounded memory growth.
+
+`publish()` confirms an **enqueue attempt**, not remote delivery. Callers that
+must observe delivery use one shared deadline for the complete subscriber
+fan-out. Transport health provides the authoritative completed, failed, and
+coalesced delivery counts.

@@ -73,6 +73,9 @@ class _StallingFilterPublisher:
         del topic, value
         return []
 
+    def terminated(self) -> None:
+        """Stand in for bounded lifecycle termination delivery."""
+
     def stop(self) -> None:
         """Stop the fake publisher."""
         self.is_stopping = True
@@ -153,14 +156,7 @@ def test_launch_filter_bank_runs(
         ), "Timer mode should disable publish_on_input."
         create_logs.assert_called_once()
         pub.ready.assert_called_once_with()
-        pub.publish.assert_called_once_with(
-            "/info",
-            {
-                "node_id": "filter_bank_node",
-                "state": "terminated",
-                "error_message": None,
-            },
-        )
+        pub.terminated.assert_called_once_with()
 
 
 def test_timer_mode_drops_deadline_debt_after_stall(
