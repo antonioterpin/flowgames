@@ -38,27 +38,28 @@ def test_visualize_flow_returns_rgb_array() -> None:
 
     assert isinstance(frame, np.ndarray), "expected a rendered array"
     assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
+    assert frame.ndim == 3, f"expected 3 dims, got shape {frame.shape}"
     assert (
-        frame.ndim == 3 and frame.shape[-1] == 3
-    ), f"expected an RGB image (H, W, 3), got shape {frame.shape}"
+        frame.shape[-1] == 3
+    ), f"expected RGB channels last, got shape {frame.shape}"
 
 
 def test_visualize_flow_autoscale_matches_fixed_clip_shape() -> None:
     """``vorticity_clip=None`` auto-scales instead of clipping at 0.7."""
     frame = visualize_flow(_vortex_flow(), step=4, vorticity_clip=None)
 
-    assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), "auto-scaled render must still be a uint8 array"
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
+    assert frame.dtype == np.uint8, "auto-scaled render must still be uint8"
 
 
 def test_flow_magnitude_heatmap_default_normalizes_to_full_range() -> None:
     """Without ``maxrad`` the field's own range spans the colormap."""
     rgb = flow_magnitude_heatmap(_vortex_flow())
 
+    assert rgb.dtype == np.uint8, f"expected uint8, got {rgb.dtype}"
     assert (
-        rgb.dtype == np.uint8 and rgb.shape[-1] == 3
-    ), f"expected an RGB uint8 image, got {rgb.dtype} {rgb.shape}"
+        rgb.shape[-1] == 3
+    ), f"expected RGB channels last, got shape {rgb.shape}"
 
 
 def test_flow_magnitude_heatmap_maxrad_gives_stable_scale() -> None:
@@ -98,9 +99,12 @@ def test_registry_entries_accept_single_argument(name: str) -> None:
     """The viewer registry keeps calling the transforms with one argument."""
     frame = TRANSFORMS[name](_vortex_flow())
 
+    assert isinstance(
+        frame, np.ndarray
+    ), f"registry transform {name} must return an array"
     assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), f"registry transform {name} must return a uint8 array"
+        frame.dtype == np.uint8
+    ), f"registry transform {name} must return uint8"
 
 
 def test_visualize_flow_live_never_builds_a_figure(monkeypatch) -> None:
@@ -119,21 +123,22 @@ def test_visualize_flow_live_never_builds_a_figure(monkeypatch) -> None:
 
     frame = visualize_flow_live(_vortex_flow())
 
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
+    assert frame.dtype == np.uint8, f"expected uint8, got {frame.dtype}"
+    assert frame.ndim == 3, f"expected 3 dims, got shape {frame.shape}"
     assert (
-        isinstance(frame, np.ndarray)
-        and frame.dtype == np.uint8
-        and frame.ndim == 3
-        and frame.shape[-1] == 3
-    ), f"expected an RGB uint8 image, got {frame.dtype} {frame.shape}"
+        frame.shape[-1] == 3
+    ), f"expected RGB channels last, got shape {frame.shape}"
 
 
 def test_visualize_flow_live_autoscales_without_clip() -> None:
     """``vorticity_clip=None`` auto-scales to the field's own peak."""
     frame = visualize_flow_live(_vortex_flow(), vorticity_clip=None)
 
+    assert isinstance(frame, np.ndarray), "expected a rendered array"
     assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), "auto-scaled live render must still be a uint8 array"
+        frame.dtype == np.uint8
+    ), "auto-scaled live render must still be uint8"
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, 1e12])
@@ -149,9 +154,12 @@ def test_visualize_flow_live_survives_non_finite_values(bad: float) -> None:
 
     frame = visualize_flow_live(flow, step=4)
 
+    assert isinstance(
+        frame, np.ndarray
+    ), f"a field containing {bad} must still render to an array"
     assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
-    ), f"a field containing {bad} must still render to a uint8 array"
+        frame.dtype == np.uint8
+    ), f"a field containing {bad} must still render to uint8"
 
 
 def test_visualize_flow_live_draws_sparse_fields(monkeypatch) -> None:
@@ -183,9 +191,10 @@ def test_visualize_flow_live_renders_a_zero_field() -> None:
     """An all-zero field renders the neutral background with no arrows."""
     frame = visualize_flow_live(np.zeros((16, 16, 2), dtype=np.float32))
 
-    assert (
-        isinstance(frame, np.ndarray) and frame.dtype == np.uint8
+    assert isinstance(
+        frame, np.ndarray
     ), "a zero field must render (background only)"
+    assert frame.dtype == np.uint8, "a zero field must render as uint8"
 
 
 def test_flow_viz_registry_serves_the_live_renderer() -> None:

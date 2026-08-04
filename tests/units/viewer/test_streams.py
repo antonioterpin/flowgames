@@ -283,16 +283,14 @@ def test_next_jpeg_serves_each_new_frame_encoded_once(monkeypatch) -> None:
     assert jpg[:2] == b"\xff\xd8", "payload must be JPEG bytes"
 
     second = buffer.next_jpeg("s", last_seq=0, timeout_s=1.0)
-    assert (
-        second is not None and second[0] == seq
-    ), "a second client must be served the same cached frame"
+    assert second is not None, "a second client must be served"
+    assert second[0] == seq, "a second client must see the same cached frame"
     assert len(encodes) == 1, "an unchanged frame must not be re-encoded"
 
     buffer.ingest({"/t": _frame(2)})
     third = buffer.next_jpeg("s", last_seq=seq, timeout_s=1.0)
-    assert (
-        third is not None and third[0] > seq
-    ), "a newer frame must be served with a newer seq"
+    assert third is not None, "a newer frame must be served"
+    assert third[0] > seq, "the newer frame must carry a newer seq"
     assert len(encodes) == 2, "a new frame must be encoded exactly once"
 
 
@@ -330,8 +328,9 @@ def test_next_jpeg_wakes_on_ingest_from_another_thread() -> None:
     thread.join(timeout=1.0)
 
     assert not thread.is_alive(), "ingest must wake a waiting client"
+    assert result[0] is not None, "the woken client must be served"
     assert (
-        result[0] is not None and result[0][0] > seq
+        result[0][0] > seq
     ), "the woken client must receive the newly ingested frame"
 
 
