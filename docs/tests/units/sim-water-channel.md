@@ -17,6 +17,7 @@ multi-process TinyROS pipeline).
 
 | File | What it tests |
 |---|---|
+| `test_input_checks.py` | `input_checks` rejects every malformed launcher/node input: argument types, required and optional config keys, field values (non-empty strings, episode number, publish rates), and the network-topology checks — node membership, publisher/subscriber presence, cmd/info and actuator/sensor topics, and `sensor_publish_hz` agreeing with the published sensor topics. |
 | `test_rpc.py` | Round-trip of the channel RPC state server/client over a real portal socket (push actuator commands, pull sensor values). |
 | `test_coupling.py` | Sim actuator/torque-sensor backends couple to the channel only via `settings.CHANNEL_RPC`, and stay self-contained when it is unset. |
 | `test_full_pipeline.py` | End-to-end multi-process pipeline: gating on actuator readiness, per-topic publish rates, payload routing, stop-signal termination. |

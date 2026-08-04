@@ -10,7 +10,8 @@ by every backend sit at the top level, the backend-specific ones in
 | `test_torque_publisher.py` | `TorquePublisher` behavior: filter application and publishing |
 | `test_torque_launcher.py` | Launcher configuration validation |
 | `hw/` | GSV3 driver: frame decoding, serial-number port resolution, serial communication, datarate, data collection timing |
-| `sim/` | Simulated sinusoid sensor and the sensor read loop |
+| `sim/test_torque_sensor_sim.py` | `TorqueSensorSim`: sinusoid generation, datarate setting and rejection, time reset on zeroing, measurement type, time-varying output, and `avg_torque` injection |
+| `sim/test_torque_read_loop.py` | `TorquePublisher._read_loop`'s read -> filter -> store composition: a successful read lands filtered in `get_torque` and sets the first-measurement event, a raising sensor warns and stores nothing, and `get_torque` refuses to answer before the first measurement |
 
 **Note:** the live-device tests in `hw/test_gsv3.py` command a GSV3
 sensor connected via USB/serial. Everything under `tests/units/torque/hw/`
