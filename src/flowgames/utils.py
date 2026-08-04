@@ -8,8 +8,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 from functools import wraps
 from importlib.util import module_from_spec, spec_from_file_location
@@ -244,10 +242,6 @@ class TimeoutError(Exception):
     pass
 
 
-# One shared pool for all timeouts (avoid spawning threads per call).
-_TIMEOUT_EXECUTOR = ThreadPoolExecutor(max_workers=32)
-
-
 def timeout(
     milliseconds: float | None | Callable[[Any], float],
     *,
@@ -278,14 +272,15 @@ def timeout(
            after control returns to Python (too late).
 
     2) strategy="thread"
-       Runs the call in a background worker from a shared ThreadPoolExecutor and
-       waits
-       with `future.result(timeout=...)`.
+       Runs the call in a fresh daemon thread and waits on it up to the
+       deadline.
 
        Pros:
          - Works even when the function spends most of its time in
          C/ctypes/hardware I/O
            because the *caller* can stop waiting and raise on time.
+         - Daemon workers never block interpreter exit, and each call gets
+           its own thread, so a timed-out call cannot starve later ones.
 
        Cons:
          - This is NOT a hard stop: the underlying function continues running in
@@ -327,15 +322,37 @@ def timeout(
             timeout_s = timeout_ms / 1000.0
 
             if strategy == "thread":
-                fut = _TIMEOUT_EXECUTOR.submit(fn, *args, **kwargs)
-                try:
-                    return fut.result(timeout=timeout_s)
-                except FutureTimeout:
+                # A fresh daemon thread per call, not a ThreadPoolExecutor:
+                # executor workers are non-daemon and are woken at exit
+                # through the process-global futures registry, which
+                # portal's ThreadPool.submit wipes on every call -- an
+                # orphaned worker then hangs interpreter shutdown forever.
+                outcome: dict[str, Any] = {}
+                done = threading.Event()
+
+                def run_in_worker() -> None:
+                    try:
+                        outcome["value"] = fn(*args, **kwargs)
+                    except BaseException as error:  # re-raised in the caller
+                        outcome["error"] = error
+                    finally:
+                        done.set()
+
+                worker = threading.Thread(
+                    target=run_in_worker,
+                    name=f"timeout-{fn.__name__}",
+                    daemon=True,
+                )
+                worker.start()
+                if not done.wait(timeout=timeout_s):
                     # Cannot stop the underlying function; it may still be
                     # running.
                     raise timeout_exc(
                         f"{fn.__name__} timed out after {timeout_ms:.3f}ms"
                     )
+                if "error" in outcome:
+                    raise outcome["error"]
+                return outcome["value"]
 
             # strategy == "trace"
             deadline = time.perf_counter() + timeout_s
