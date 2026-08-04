@@ -49,6 +49,9 @@ Config keys used by this launcher:
             Use ``null`` / ``None`` to disable full payload logging.
     - image_topic / flow_topic / seeding_density_topic:
             Output topics for published streams.
+    - first_image_pair_timeout_s (float, optional):
+            Maximum time to wait for a valid first pair before publishing a
+            fatal lifecycle state and finalizing Goggles. Defaults to 60 s.
 
 Example configuration
 ---------------------
@@ -94,7 +97,8 @@ config = {
 import gc
 import os
 import time
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 import goggles as gg
 import numpy as np
@@ -119,6 +123,112 @@ from flowgames.vision.utils import (
     log_array_stats,
     resolve_stream_controls,
 )
+
+DEFAULT_FIRST_IMAGE_PAIR_TIMEOUT_S = 60.0
+
+
+class _InitialImagePublisher(Protocol):
+    """Publisher surface used by the bounded first-image barrier."""
+
+    stopping: bool
+
+    def get_images(self) -> tuple[np.ndarray | None, np.ndarray | None]: ...
+
+    def camera_worker_alive(self) -> bool: ...
+
+    def camera_worker_error(self) -> str | None: ...
+
+    def last_acquisition_error(self) -> str | None: ...
+
+
+def _wait_for_initial_image_pair(
+    publisher: _InitialImagePublisher,
+    *,
+    node_name: str,
+    timeout_s: float,
+    shutdown_requested: Callable[[], bool],
+    logger: gg.GogglesLogger,
+    now: Callable[[], float] = time.perf_counter,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Wait for a first pair while supervising time, shutdown, and worker.
+
+    ``None`` means an intentional shutdown interrupted startup. All other
+    unsuccessful exits raise with worker and last-acquisition context.
+    """
+    started = now()
+    deadline = started + timeout_s
+    last_log_time = -float("inf")
+
+    while True:
+        elapsed = now() - started
+        if shutdown_requested() or publisher.stopping:
+            logger.info(
+                f"Camera node '{node_name}' stopped while waiting for its "
+                f"first image pair after {elapsed:.2f}s."
+            )
+            return None
+
+        image1, image2 = publisher.get_images()
+        if image1 is not None and image2 is not None:
+            logger.info(
+                "Successfully got initial valid image pair, sending ready "
+                "signal."
+            )
+            return image1, image2
+
+        worker_alive = publisher.camera_worker_alive()
+        worker_error = publisher.camera_worker_error()
+        acquisition_error = publisher.last_acquisition_error()
+        if not worker_alive:
+            message = (
+                f"Camera node '{node_name}' initial image worker exited "
+                f"after {elapsed:.2f}s (alive={worker_alive}, "
+                f"worker_error={worker_error!r}, "
+                f"last_acquisition_error={acquisition_error!r})."
+            )
+            logger.error(message)
+            raise RuntimeError(message)
+
+        current = now()
+        if current >= deadline:
+            elapsed = current - started
+            message = (
+                f"Camera node '{node_name}' timed out waiting for its first "
+                f"image pair after {elapsed:.2f}s (budget={timeout_s:.2f}s, "
+                f"worker_alive={worker_alive}, "
+                f"worker_error={worker_error!r}, "
+                f"last_acquisition_error={acquisition_error!r})."
+            )
+            logger.error(message)
+            raise RuntimeError(message)
+
+        if current - last_log_time >= 1.0:
+            logger.info(
+                "Waiting for valid image pair before sending ready signal "
+                f"(elapsed={elapsed:.2f}s, worker_alive={worker_alive}, "
+                f"last_acquisition_error={acquisition_error!r})..."
+            )
+            last_log_time = current
+        sleep(POLLING_TIME_S)
+
+
+def _publish_lifecycle_info(
+    publisher: Any,
+    *,
+    topic: str,
+    message: FlowGamesInfo,
+    logger: gg.GogglesLogger,
+) -> None:
+    """Publish lifecycle state without allowing cleanup to wait forever."""
+    try:
+        for future in publisher.publish(topic, message.to_dict()):
+            future.result(timeout=5.0)
+    except Exception as e:
+        logger.error(
+            f"Failed to publish camera lifecycle state '{message.state}': "
+            f"{e}"
+        )
 
 
 def _log_full_payloads_if_due(
@@ -323,29 +433,66 @@ def launch_camera(
             full_log_periods[stream] = float(interval_s)
             next_full_log[stream] = now0 + float(interval_s)
 
-    # Get one valid image pair before sending "ready" signal.
-    last_log_time = -float("inf")
-    while True:
-        now = time.perf_counter()
-        # Log one message every second
-        if now - last_log_time >= 1:
-            summary_logger.info(
-                "Waiting for valid image pair before sending ready signal..."
+    # Supervise the acquisition worker before announcing readiness. This block
+    # has its own shutdown context because the main publishing loop starts only
+    # after the first pair exists.
+    first_pair_timeout_s = float(
+        config.get(
+            "first_image_pair_timeout_s",
+            DEFAULT_FIRST_IMAGE_PAIR_TIMEOUT_S,
+        )
+    )
+    startup_failed = False
+    initial_pair: tuple[np.ndarray, np.ndarray] | None = None
+    try:
+        with gg.GracefulShutdown() as startup_shutdown:
+            initial_pair = _wait_for_initial_image_pair(
+                image_publisher,
+                node_name=name,
+                timeout_s=first_pair_timeout_s,
+                shutdown_requested=lambda: startup_shutdown.stop,
+                logger=summary_logger,
             )
-            last_log_time = now
-        image1, image2 = image_publisher.get_images()
-        if image1 is not None and image2 is not None:
-            break
-        time.sleep(POLLING_TIME_S)
-    summary_logger.info(
-        "Successfully got initial valid image pair, sending ready signal."
-    )
+    except Exception as e:
+        startup_failed = True
+        summary_logger.error(f"Exception during camera startup: {e}")
+        _publish_lifecycle_info(
+            image_publisher,
+            topic=info_topic,
+            message=FlowGamesInfo(
+                node_id=name,
+                state="fatal",
+                error_message=str(e),
+            ),
+            logger=summary_logger,
+        )
 
-    info_msg = FlowGamesInfo(
-        node_id=name,
-        state="ready",
+    if startup_failed or initial_pair is None:
+        try:
+            if not image_publisher.stopping:
+                image_publisher.stop()
+        except Exception as e:
+            summary_logger.error(
+                f"Error while stopping camera node '{name}' after startup: "
+                f"{e}"
+            )
+        if not startup_failed:
+            _publish_lifecycle_info(
+                image_publisher,
+                topic=info_topic,
+                message=FlowGamesInfo(node_id=name, state="terminated"),
+                logger=summary_logger,
+            )
+        summary_logger.info("Camera node startup cleanup complete.")
+        gg.finish()
+        return
+
+    _publish_lifecycle_info(
+        image_publisher,
+        topic=info_topic,
+        message=FlowGamesInfo(node_id=name, state="ready"),
+        logger=summary_logger,
     )
-    image_publisher.publish(info_topic, info_msg.to_dict())
     # Poll interval while waiting for the next fresh pair: a fraction of the
     # fastest stream period -- short enough to catch frames promptly, but long
     # enough to yield the CPU/GIL to the grab worker.
@@ -356,6 +503,7 @@ def launch_camera(
     gc.collect()
     gc.freeze()
     gc.disable()
+    launcher_failed = False
     try:
         with gg.GracefulShutdown() as g:
             while not image_publisher.stopping and not g.stop:
@@ -670,17 +818,21 @@ def launch_camera(
                     )
 
     except Exception as e:
+        launcher_failed = True
         assert (
             summary_logger is not None
         ), "summary_logger is None in camera_launcher exception handler"
         summary_logger.error(f"Exception in camera launcher: {e}")
-        info_msg = FlowGamesInfo(
-            node_id=name,
-            state="fatal",
-            error_message=str(e),
+        _publish_lifecycle_info(
+            image_publisher,
+            topic=info_topic,
+            message=FlowGamesInfo(
+                node_id=name,
+                state="fatal",
+                error_message=str(e),
+            ),
+            logger=summary_logger,
         )
-        for future in image_publisher.publish(info_topic, info_msg.to_dict()):
-            future.result()
     finally:
         # Restore default GC behavior for clean shutdown, and sweep once to
         # reclaim anything that may have accumulated while GC was disabled.
@@ -697,12 +849,13 @@ def launch_camera(
             summary_logger.error(
                 f"Error while stopping camera node '{image_publisher.name}': error:{e}"
             )
-        info_msg = FlowGamesInfo(
-            node_id=name,
-            state="terminated",
-        )
-        for future in image_publisher.publish(info_topic, info_msg.to_dict()):
-            future.result()
+        if not launcher_failed:
+            _publish_lifecycle_info(
+                image_publisher,
+                topic=info_topic,
+                message=FlowGamesInfo(node_id=name, state="terminated"),
+                logger=summary_logger,
+            )
         for key, count in publish_counters.items():
             if not publish_enabled.get(key, False):
                 continue

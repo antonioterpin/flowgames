@@ -91,6 +91,26 @@ def test_config_validation_rejects_wrong_optional_key_types(
         _validate(cfg)
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "component_startup_timeout_s",
+        "component_ready_timeout_s",
+        "data_collection_timeout_s",
+    ],
+)
+@pytest.mark.parametrize("bad_value", [True, 0, -1.0, float("inf")])
+def test_config_validation_rejects_invalid_readiness_timeout(
+    base_env_config: dict, key: str, bad_value: object
+) -> None:
+    """Lifecycle deadlines must be finite positive numbers, not booleans."""
+    cfg = dict(base_env_config)
+    cfg[key] = bad_value
+
+    with pytest.raises(ValueError, match=rf"'{key}'.*positive finite"):
+        _validate(cfg)
+
+
 def test_config_validation_accepts_config_given_as_path(
     tmp_path: Path,
 ) -> None:

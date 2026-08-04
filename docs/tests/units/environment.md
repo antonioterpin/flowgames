@@ -7,6 +7,7 @@
 | `test_types.py` | JAX PyTree compatibility of `FlowGamesAction`/`FlowGamesFeedback`, `FlowGamesInfo` state semantics, `FlowGamesCmd` roundtrips |
 | `test_utils_config_validation.py` | `flowgames.environment.utils.config_validation` argument checks: rejection of missing/ill-typed config keys, invalid agents/network/process configs, launcher and reward-fn wiring errors |
 | `test_config_validation_wiring.py` | The same validator's wiring blocks: `command_topics`, `reset_spec`, `filters_config`, optional-key typing, and the config-as-path branch |
+| `test_readiness_timeouts.py` | Deterministic startup, command-ready, and reset data-collection deadlines; fatal state/diagnostics, callback cleanup, and callback-thread error propagation |
 | `test_latest_measures_thread_safety.py` | Concurrent `on_topic` writes never produce torn arrays |
 | `test_sim_channel_autolauncher.py` | Automatic simulated water channel wiring: command/info topic autowiring and network updates from the channel config |
 | `test_wandb_handler.py` | The environment owns exactly one W&B handler on the `flowgames` scope: the project comes from `flowgames.settings.WANDB_PROJECT` (the `FLOWGAMES_WANDB_PROJECT` override), `wandb_extras` reach its run config, and its name is both set at construction (so goggles round-trips it) and written in one place (so shutdown detaches it) |

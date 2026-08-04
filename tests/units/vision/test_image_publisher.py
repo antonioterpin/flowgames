@@ -496,6 +496,8 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     pub._camera_lock = threading.Lock()
     pub._latest_image_pair = None
     pub._frame_seq = 0
+    pub._camera_worker_error = None
+    pub._last_acquisition_error = None
 
     def stop() -> None:
         pub._camera_running = False
@@ -504,10 +506,38 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     return pub
 
 
+def test_camera_read_loop_records_camera_start_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start exception becomes terminal worker state for the launcher."""
+    logger = MagicMock()
+    monkeypatch.setattr("flowgames.vision.publisher.episodic_logger", logger)
+    camera = _ScriptedCamera([])
+
+    def fail_start() -> None:
+        raise RuntimeError("camera unplugged")
+
+    camera.start = fail_start  # type: ignore[method-assign]
+    pub = _read_loop_publisher(camera)
+
+    pub._camera_read_loop()
+
+    assert (
+        pub.camera_worker_error() == "camera start failed: camera unplugged"
+    ), "The launcher needs the camera start exception as terminal context"
+    assert (
+        not pub._camera_running
+    ), "The worker running flag must clear after camera start fails"
+    assert logger.error.called, "Worker startup failure must reach Goggles"
+
+
 def test_camera_read_loop_stores_each_grabbed_pair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A successful pair lands in the buffer and bumps the sequence."""
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.episodic_logger", MagicMock()
+    )
     first = np.full((4, 4), 1, dtype=np.uint8)
     second = np.full((4, 4), 2, dtype=np.uint8)
     camera = _ScriptedCamera([first, second])
@@ -631,8 +661,13 @@ def test_camera_read_loop_discards_an_incomplete_pair(
     ), f"The dropped pair must be warned about, got {warnings}"
 
 
-def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
+def test_camera_read_loop_does_not_start_when_already_stopping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A worker launched during shutdown grabs nothing."""
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.episodic_logger", MagicMock()
+    )
     camera = _ScriptedCamera([])
     pub = _read_loop_publisher(camera)
     pub.stopping = True

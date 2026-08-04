@@ -75,6 +75,13 @@ LOGGING_INTERVAL_WHILE_WAITING_S = 5.0
 # (episode_done during transitions, run_done during shutdown).
 DONE_FLAG_DELIVERY_TIMEOUT_S = 2.0
 
+# Hardware startup and reset operations can legitimately take several seconds,
+# so defaults are deliberately generous. They are still finite so an unplugged
+# device or lost acknowledgement cannot wedge automation indefinitely.
+DEFAULT_COMPONENT_STARTUP_TIMEOUT_S = 180.0
+DEFAULT_COMPONENT_READY_TIMEOUT_S = 120.0
+DEFAULT_DATA_COLLECTION_TIMEOUT_S = 120.0
+
 # Valid commands for the environment node
 VALID_CMDS = [
     "sleep",  # Sleep for a specified duration
@@ -188,6 +195,25 @@ class FlowGamesEnvironment(TinyNode):
             "max_steps_per_episode", None
         )
         self.max_episodes: int | None = config.get("max_episodes", None)
+        self.component_startup_timeout_s = float(
+            config.get(
+                "component_startup_timeout_s",
+                DEFAULT_COMPONENT_STARTUP_TIMEOUT_S,
+            )
+        )
+        self.component_ready_timeout_s = float(
+            config.get(
+                "component_ready_timeout_s",
+                DEFAULT_COMPONENT_READY_TIMEOUT_S,
+            )
+        )
+        self.data_collection_timeout_s = float(
+            config.get(
+                "data_collection_timeout_s",
+                DEFAULT_DATA_COLLECTION_TIMEOUT_S,
+            )
+        )
+        self._lifecycle_error: str | None = None
         self._log_final_score = False
 
         # Load and compile environment filters
@@ -578,59 +604,7 @@ class FlowGamesEnvironment(TinyNode):
         # If one or more crash, raise a RuntimeError with the crash details if
         # available.
         logger.info("Waiting for all components to report ready.")
-        start_time_ready = time.perf_counter()
-        last_log_time = start_time_ready
-        while any(
-            status.state not in ("ready", "terminated")
-            for name, status in self.state.component_status.items()
-            if name in self.state.processes  # process may have been killed
-        ):
-            # Check for any processes that reported a fatal in their status
-            for name, status in self.state.component_status.items():
-                if status.state == "fatal":
-                    raise RuntimeError(
-                        f"Process '{name}' encountered a fatal error at "
-                        f"startup: {status.error_message}"
-                    )
-
-            # Check that no processes crashed during startup
-            crashed = self.state.crashed_processes()
-            if crashed:
-                # Allow processes to terminate during normal startup
-                # (e.g., the sim water channel).
-                crashed_lines = [
-                    f"{name} (pid={self.state.processes[name].pid}): {reason}"
-                    for name, reason in crashed.items()
-                    if name not in self.state.component_status
-                    or self.state.component_status[name].state != "terminated"
-                ]
-                # Only raise for crashed processes that aren't terminated.
-                if crashed_lines:
-                    raise RuntimeError(
-                        "One or more processes crashed during startup without "
-                        "sending details:\n" + "\n".join(crashed_lines)
-                    )
-
-            now = time.perf_counter()
-            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
-                not_ready = {
-                    name: status.state
-                    for name, status in self.state.component_status.items()
-                    if name in self.state.processes
-                    and status.state not in ("ready", "terminated")
-                }
-                if not_ready:
-                    logger.info(
-                        "Waiting for processes to become ready: "
-                        + ", ".join(
-                            f"{name}={state}"
-                            for name, state in not_ready.items()
-                        )
-                    )
-                last_log_time = now
-            time.sleep(POLLING_TIME_S)  # avoid busy waiting
-
-        components_ready_time = time.perf_counter() - start_time_ready
+        components_ready_time = self._wait_for_initial_components()
         logger.info("All components reported ready.")
 
         # Now that all components are ready, start agent processes.
@@ -774,6 +748,150 @@ class FlowGamesEnvironment(TinyNode):
         )
         logger.info("FlowGames environment reset complete.")
 
+    def _component_wait_context(
+        self, node_name: str, status: ComponentStatus
+    ) -> str:
+        """Describe status and process liveness for a terminal wait log."""
+        process = self.state.processes.get(node_name)
+        running = bool(process is not None and process.running)
+        pid = getattr(process, "pid", None)
+        return (
+            f"{node_name}(state='{status.state}', running={running}, "
+            f"pid={pid}, last_error={status.error_message!r})"
+        )
+
+    def _mark_components_fatal(
+        self, node_names: list[str], error_message: str
+    ) -> None:
+        """Persist a terminal orchestration failure in component state."""
+        with self.state_lock:
+            for node_name in node_names:
+                if node_name not in self.state.component_status:
+                    continue
+                self.state = self.state.set_component_status(
+                    node_name,
+                    ComponentStatus(state="fatal", error_message=error_message),
+                )
+        self._lifecycle_error = error_message
+
+    def _log_wait_timeout(
+        self, *, message: str, metric_name: str, elapsed_s: float
+    ) -> None:
+        """Send both human and machine-readable timeout diagnostics."""
+        loggers[self.name].summary.error(message)
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="timing",
+            values={metric_name: elapsed_s},
+        )
+        # The shutdown worker is already designed to run concurrently with
+        # lifecycle callbacks (component-reported fatal states use this same
+        # path). Request cleanup after the terminal event and metric have been
+        # queued so direct environment users get the same cleanup guarantee as
+        # the shared experiment runner's finally block.
+        if hasattr(self, "_shutdown_requested"):
+            self.request_shutdown(wait=False)
+
+    def _topic_producer_context(self, topic: str) -> str:
+        """Describe configured producers and their current process states."""
+        network_config = getattr(self, "network_config", None)
+        connections = getattr(network_config, "connections", {})
+        producers: list[str] = []
+        for node_name, topics in connections.items():
+            if topic not in topics:
+                continue
+            if not any(
+                subscription.actor == self.name
+                for subscription in topics[topic]
+            ):
+                continue
+            process = self.state.processes.get(node_name)
+            status = self.state.component_status.get(node_name)
+            producers.append(
+                f"{node_name}(running="
+                f"{bool(process is not None and process.running)}, "
+                f"pid={getattr(process, 'pid', None)}, "
+                f"state={getattr(status, 'state', None)!r}, "
+                f"last_error={getattr(status, 'error_message', None)!r})"
+            )
+        return ", ".join(producers) if producers else "unknown"
+
+    def _wait_for_initial_components(self) -> float:
+        """Wait for startup acknowledgements within the configured budget.
+
+        Returns:
+            Elapsed startup-readiness time in seconds.
+
+        Raises:
+            RuntimeError: If a component reports fatal, crashes, or times out.
+        """
+        logger = loggers[self.name].summary
+        started = time.perf_counter()
+        deadline = started + self.component_startup_timeout_s
+        last_log_time = started
+
+        while True:
+            pending = {
+                name: status
+                for name, status in self.state.component_status.items()
+                if name in self.state.processes
+                and status.state not in ("ready", "terminated")
+            }
+            if not pending:
+                return time.perf_counter() - started
+
+            for name, status in pending.items():
+                if status.state == "fatal":
+                    raise RuntimeError(
+                        f"Process '{name}' encountered a fatal error at "
+                        f"startup: {status.error_message}"
+                    )
+
+            crashed = self.state.crashed_processes()
+            crashed_lines = [
+                f"{name} (pid={self.state.processes[name].pid}): {reason}"
+                for name, reason in crashed.items()
+                if name not in self.state.component_status
+                or self.state.component_status[name].state != "terminated"
+            ]
+            if crashed_lines:
+                raise RuntimeError(
+                    "One or more processes crashed during startup without "
+                    "sending details:\n" + "\n".join(crashed_lines)
+                )
+
+            now = time.perf_counter()
+            if now >= deadline:
+                elapsed = now - started
+                contexts = ", ".join(
+                    self._component_wait_context(name, status)
+                    for name, status in pending.items()
+                )
+                message = (
+                    f"Component startup timed out after {elapsed:.2f}s "
+                    f"(budget={self.component_startup_timeout_s:.2f}s): "
+                    f"{contexts}."
+                )
+                self._mark_components_fatal(list(pending), message)
+                self._log_wait_timeout(
+                    message=message,
+                    metric_name="component_startup_timeout_s",
+                    elapsed_s=elapsed,
+                )
+                raise RuntimeError(message)
+
+            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                logger.info(
+                    "Waiting for processes to become ready: "
+                    + ", ".join(
+                        f"{name}={status.state}"
+                        for name, status in pending.items()
+                    )
+                )
+                last_log_time = now
+            time.sleep(POLLING_TIME_S)
+
     def _wait_for_component_ready(self, node_name: str) -> None:
         """Block until the component reports ``'ready'`` status.
 
@@ -787,7 +905,9 @@ class FlowGamesEnvironment(TinyNode):
         logger.debug(
             f"Waiting for component '{node_name}' to report ready status."
         )
-        last_log_time = time.perf_counter()
+        started = time.perf_counter()
+        deadline = started + self.component_ready_timeout_s
+        last_log_time = started
         while True:
             status = self.state.component_status[node_name]
             running = self.state.processes[node_name].running
@@ -805,6 +925,22 @@ class FlowGamesEnvironment(TinyNode):
                 )
 
             now = time.perf_counter()
+            if now >= deadline:
+                elapsed = now - started
+                context = self._component_wait_context(node_name, status)
+                message = (
+                    f"Component '{node_name}' timed out waiting for ready "
+                    f"after {elapsed:.2f}s "
+                    f"(budget={self.component_ready_timeout_s:.2f}s): "
+                    f"{context}."
+                )
+                self._mark_components_fatal([node_name], message)
+                self._log_wait_timeout(
+                    message=message,
+                    metric_name="component_ready_timeout_s",
+                    elapsed_s=elapsed,
+                )
+                raise RuntimeError(message)
             if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                 logger.info(
                     f"Waiting for component '{node_name}' to become ready "
@@ -900,7 +1036,9 @@ class FlowGamesEnvironment(TinyNode):
         topic = cmd.data["topic"]
         collection_fn = cmd.data["fn"]
         start_time_collection = time.perf_counter()
+        deadline = start_time_collection + self.data_collection_timeout_s
         last_metric_dict: dict[str, Any] = {}
+        collection_error: RuntimeError | None = None
 
         logger.info(
             f"Starting data collection on topic '{topic}' at reset step "
@@ -912,6 +1050,7 @@ class FlowGamesEnvironment(TinyNode):
             """Apply the collection function to incoming data."""
             nonlocal collection_fn
             nonlocal last_metric_dict
+            nonlocal collection_error
             try:
                 # Call the user function with state and message
                 # The function should return a tuple (modified_state,
@@ -938,55 +1077,85 @@ class FlowGamesEnvironment(TinyNode):
                         self.state = new_state
                         last_metric_dict = dict(metric_dict)
             except Exception as e:
-                raise RuntimeError(
+                collection_error = RuntimeError(
                     f"Error in data collection function at reset step "
                     f"{step_idx}: {e}"
-                ) from e
+                )
 
         # Register the callback temporarily
         if not hasattr(self, "_data_collection_callbacks"):
             self._data_collection_callbacks = {}
         self._data_collection_callbacks[topic] = _data_collection_callback
 
-        # Wait for 'ready' flag in extra dict
-        last_log_time = time.perf_counter()
-        while not self.state.extra.get("ready", False):
-            now = time.perf_counter()
-            if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
-                logger.info(
-                    f"Waiting for data collection to complete on topic "
-                    f"'{topic}' at reset step {step_idx}. "
-                )
-                last_log_time = now
-            time.sleep(POLLING_TIME_S)  # avoid busy waiting
+        try:
+            last_log_time = time.perf_counter()
+            while True:
+                if collection_error is not None:
+                    self._lifecycle_error = str(collection_error)
+                    logger.error(str(collection_error))
+                    raise collection_error
+                if self.state.extra.get("ready", False):
+                    break
 
-        # Remove ready flag but keep other collected data
-        with self.state_lock:
-            self.state = self.state.remove_extra_keys(["ready"])
+                now = time.perf_counter()
+                if now >= deadline:
+                    elapsed = now - start_time_collection
+                    last_message_time = self._last_on_topic_time.get(topic)
+                    last_message = (
+                        "never"
+                        if last_message_time is None
+                        else f"{now - last_message_time:.2f}s ago"
+                    )
+                    producers = self._topic_producer_context(topic)
+                    message = (
+                        f"Timed out waiting for data collection on topic "
+                        f"'{topic}' at reset step {step_idx} after "
+                        f"{elapsed:.2f}s "
+                        f"(budget={self.data_collection_timeout_s:.2f}s, "
+                        f"last_message={last_message}, "
+                        f"producers={producers})."
+                    )
+                    self._lifecycle_error = message
+                    self._log_wait_timeout(
+                        message=message,
+                        metric_name="data_collection_timeout_s",
+                        elapsed_s=elapsed,
+                    )
+                    raise RuntimeError(message)
 
-        total_collection_s = time.perf_counter() - start_time_collection
-        self._log(
-            logger_id=self.name,
-            level="summary",
-            prefix="timing",
-            values={"data_collection_s": total_collection_s},
-        )
+                if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                    logger.info(
+                        f"Waiting for data collection to complete on topic "
+                        f"'{topic}' at reset step {step_idx}. "
+                    )
+                    last_log_time = now
+                time.sleep(POLLING_TIME_S)
 
-        if last_metric_dict:
+            with self.state_lock:
+                self.state = self.state.remove_extra_keys(["ready"])
+
+            total_collection_s = time.perf_counter() - start_time_collection
             self._log(
                 logger_id=self.name,
                 level="summary",
-                prefix="data_collection",
-                values=last_metric_dict,
+                prefix="timing",
+                values={"data_collection_s": total_collection_s},
             )
 
-        # Unregister the callback
-        self._data_collection_callbacks.pop(topic, None)
+            if last_metric_dict:
+                self._log(
+                    logger_id=self.name,
+                    level="summary",
+                    prefix="data_collection",
+                    values=last_metric_dict,
+                )
 
-        logger.info(
-            f"Data collection completed on topic '{topic}' at reset step "
-            f"{step_idx}."
-        )
+            logger.info(
+                f"Data collection completed on topic '{topic}' at reset "
+                f"step {step_idx}."
+            )
+        finally:
+            self._data_collection_callbacks.pop(topic, None)
 
     def _prepare_episode_transition(
         self, *, wait_for_done_delivery: bool = True
@@ -2686,7 +2855,12 @@ class FlowGamesEnvironment(TinyNode):
                 )
                 self.new_episode()
             except Exception as e:
-                logger.error(f"Exception in new_episode worker: {e}")
+                self._lifecycle_error = str(e)
+                logger.error(
+                    "Exception in new_episode worker; requesting bounded "
+                    f"shutdown: {e}"
+                )
+                self.request_shutdown(wait=False)
             finally:
                 # Clear the flag at the end to catch any requests that came in
                 # during execution

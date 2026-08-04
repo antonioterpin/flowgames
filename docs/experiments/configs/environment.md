@@ -267,8 +267,31 @@ def build_env_config(
         "training_run_name": training_run_name,
         "max_episodes": max_episodes,
         "max_steps_per_episode": 1000,
+
+        # Finite orchestration budgets (positive, finite seconds)
+        "component_startup_timeout_s": 180.0,
+        "component_ready_timeout_s": 120.0,
+        "data_collection_timeout_s": 120.0,
     }
 ```
+
+### Lifecycle deadlines
+
+Every readiness barrier has a finite budget. The defaults are intentionally
+generous for hardware, and each can be overridden independently:
+
+| Key | Default | Covers |
+|-----|---------|--------|
+| `component_startup_timeout_s` | 180 s | Initial `ready` report from all tracked component processes |
+| `component_ready_timeout_s` | 120 s | Acknowledgement after reset and episode lifecycle commands |
+| `data_collection_timeout_s` | 120 s | An environment-local reset data-collection step reaching `ready` |
+
+Values must be positive finite numbers. On expiry, the environment logs a
+terminal Goggles error and timing metric. Component timeouts include the last
+state/error, PID, and process liveness and mark the component `fatal`.
+Data-collection timeouts include the reset step, topic, and age of the last
+message. A failed episode transition requests normal bounded shutdown so
+component finalizers can flush their logs.
 
 ### Reset sequence details
 
@@ -368,6 +391,7 @@ def build_env_config(...):
 - [ ] Map all controlled nodes in `command_topics`
 - [ ] Define `reset_spec` as list of phases (each phase = list of tuples)
 - [ ] Include all metadata: experiment name, run name, episode/step counts
+- [ ] Tune lifecycle deadlines for the slowest expected hardware operation
 - [ ] Use `FlowGamesCmd` to wrap commands with parameters
 
 ---

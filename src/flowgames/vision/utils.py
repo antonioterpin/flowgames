@@ -1,5 +1,6 @@
 """Utility functions for the vision module."""
 
+import math
 import time
 
 import cv2
@@ -294,6 +295,7 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     seeding_estimator_config = config.get("seeding_estimator_config", None)
     warmup_iters = config.get("warmup_iters", 5)
     seed = config.get("seed", 0)
+    first_image_pair_timeout_s = config.get("first_image_pair_timeout_s", 60.0)
     camera_width = None
     camera_height = None
     if isinstance(camera_config, dict):
@@ -320,6 +322,16 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
 
     if not isinstance(seed, int):
         raise ValueError("'seed' must be an integer.")
+    if (
+        isinstance(first_image_pair_timeout_s, bool)
+        or not isinstance(first_image_pair_timeout_s, (int, float))
+        or not math.isfinite(float(first_image_pair_timeout_s))
+        or float(first_image_pair_timeout_s) <= 0.0
+    ):
+        raise ValueError(
+            "'first_image_pair_timeout_s' must be a positive finite number "
+            "of seconds."
+        )
     if not isinstance(warmup_iters, int) or warmup_iters <= 0:
         raise ValueError("'warmup_iters' must be a positive integer.")
     if not isinstance(sampling_hz, dict) or len(sampling_hz) == 0:
