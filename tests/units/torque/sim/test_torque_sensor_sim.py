@@ -53,7 +53,7 @@ def test_sim_set_datarate_invalid(
     sim_sensor: TorqueSensorSim, rate: Any
 ) -> None:
     """Invalid datarates raise ValueError."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid data rate"):
         sim_sensor.set_datarate(rate)
 
 

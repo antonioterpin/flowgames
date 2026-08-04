@@ -188,7 +188,8 @@ def test_jit_accepts_and_returns_flowgames_action(
 
     assert isinstance(out, FlowGamesAction), "output not FlowGamesAction"
     assert out.agent_id == "agent0", "agent_id changed"
-    assert "u" in out.actions and "v" in out.actions, "missing action keys"
+    assert "u" in out.actions, "missing action key 'u'"
+    assert "v" in out.actions, "missing action key 'v'"
     assert jnp.all(out.actions["u"] == 2.0), "u values incorrect"
 
 

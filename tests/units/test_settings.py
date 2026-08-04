@@ -24,7 +24,7 @@ def _restore_settings_module() -> Any:
 
 
 @pytest.mark.parametrize(
-    "override, expected",
+    ("override", "expected"),
     [
         pytest.param(None, "flowgames", id="default"),
         pytest.param("my-custom-project", "my-custom-project", id="override"),

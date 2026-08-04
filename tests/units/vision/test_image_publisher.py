@@ -270,7 +270,7 @@ def test_publish_images_shape_check(
     )
 
     bad = np.zeros((256, 256))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"must have shape \(H, W, 2\)"):
         pub.publish_images(topic="/img", image_pair=bad)
 
 

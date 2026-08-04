@@ -19,7 +19,7 @@ from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.logging import start_episode_logging
 
 
-@pytest.fixture()
+@pytest.fixture
 def actuator_config() -> ActuatorConfig:
     """Minimal valid actuator config compatible with the simulated actuator."""
     return ActuatorConfig(
@@ -30,7 +30,7 @@ def actuator_config() -> ActuatorConfig:
     )
 
 
-@pytest.fixture()
+@pytest.fixture
 def controller(
     actuator_config: ActuatorConfig,
     monkeypatch: pytest.MonkeyPatch,

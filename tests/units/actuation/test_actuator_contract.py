@@ -32,7 +32,7 @@ def test_apply_rejects_non_finite_command(sim: ActuatorSim, bad: float) -> None:
 
     abs(nan) > 1.0 is False, so the old check let them through.
     """
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not within the valid range"):
         sim.apply({0: bad})
 
 

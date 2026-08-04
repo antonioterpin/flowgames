@@ -82,7 +82,7 @@ def test_attach_console_level_follows_the_debug_setting(
 
 
 @pytest.mark.parametrize(
-    "scopes, expected",
+    ("scopes", "expected"),
     [
         pytest.param(None, ["flowgames"], id="default"),
         pytest.param(

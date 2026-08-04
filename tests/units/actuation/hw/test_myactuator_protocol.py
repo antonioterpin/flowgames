@@ -15,7 +15,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
 
 
 @pytest.mark.parametrize(
-    "motor_id,expected_tx,expected_rx",
+    ("motor_id", "expected_tx", "expected_rx"),
     [
         (1, 0x141, 0x241),
         (16, 0x150, 0x250),
@@ -116,14 +116,14 @@ def test_feedback_from_bytes_rejects_short_frame(length: int) -> None:
     from_bytes is a public decoding API reused by the CLI monitor loop;
     it must be defensive against malformed input.
     """
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="must be at least 8 bytes"):
         MyActuatorFeedback.from_bytes(motor_id=1, data=bytes(length))
 
 
 def test_feedback_from_bytes_rejects_wrong_command_byte() -> None:
     """A payload not starting with the A2 reply byte raises ValueError."""
     raw = bytes([0x00] + [0] * 7)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Not an A2 reply"):
         MyActuatorFeedback.from_bytes(motor_id=1, data=raw)
 
 

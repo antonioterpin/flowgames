@@ -160,8 +160,9 @@ def test_async_obs_three_state_freshness(
     # Poll 0: nothing has arrived; never denied, but incomplete and empty.
     out = fsm.on_obs_requested("V")
     assert out.type == FSMOutcomeType.RETURN_OBS, "Async obs is never denied."
-    assert out.complete is False
-    assert out.fresh == () and out.pending == ()
+    assert out.complete is False, "No topic has arrived, so obs is partial."
+    assert out.fresh == (), f"Nothing has arrived to be new, got {out.fresh}."
+    assert out.pending == (), f"Nothing was glimpsed yet, got {out.pending}."
 
     # 'a' arrives. Poll 1: a is genuinely new, but b is missing -> incomplete.
     fsm.on_observation_received("a")
@@ -181,8 +182,11 @@ def test_async_obs_three_state_freshness(
     # Poll 3: the complete delivery reset the baseline; nothing new arrived, so
     # both are stale carry-overs (genuinely old: neither new nor pending).
     out = fsm.on_obs_requested("V")
-    assert out.complete is False
-    assert out.fresh == () and out.pending == ()
+    assert out.complete is False, "A consumed package leaves obs partial."
+    assert out.fresh == (), f"Stale carry-overs are not new, got {out.fresh}."
+    assert (
+        out.pending == ()
+    ), f"Stale carry-overs are not pending either, got {out.pending}."
 
 
 def test_async_obs_rearrival_counts_as_new_again(

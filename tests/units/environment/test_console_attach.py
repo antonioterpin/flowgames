@@ -38,7 +38,7 @@ def _stub_env(*, use_wandb: bool) -> FlowGamesEnvironment:
 
 
 @pytest.fixture
-def _console_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
+def console_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
     """Record the console handlers ``_init_loggers`` attaches, and their scopes.
 
     The console handler is built inside ``flowgames.logging``, so the spy is
@@ -53,18 +53,18 @@ def _console_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
 
 @pytest.mark.parametrize("use_wandb", [False, True])
 def test_init_loggers_attaches_console_regardless_of_wandb(
-    _console_spy: GogglesSpy, use_wandb: bool
+    console_spy: GogglesSpy, use_wandb: bool
 ) -> None:
     """The console handler is attached whether or not W&B is enabled."""
     env_module.FlowGamesEnvironment._init_loggers(
         _stub_env(use_wandb=use_wandb)
     )
 
-    assert len(_console_spy.console) == 1, (
+    assert len(console_spy.console) == 1, (
         f"Expected one console attach with use_wandb={use_wandb}, got "
-        f"{_console_spy.console}"
+        f"{console_spy.console}"
     )
-    attached = _console_spy.console[0]
+    attached = console_spy.console[0]
     assert (
         attached["name"] == CONSOLE_HANDLER_NAME
     ), f"Expected {CONSOLE_HANDLER_NAME}, got {attached['name']}"

@@ -29,7 +29,7 @@ def _valid_kwargs() -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "overrides, match",
+    ("overrides", "match"),
     [
         # --- agent / RPC identity ---
         ({"agent_id": ""}, r"agent_id must be a non-empty string"),

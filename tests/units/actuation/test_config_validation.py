@@ -21,7 +21,7 @@ def _kwargs(model: str) -> dict:
 
 
 @pytest.mark.parametrize(
-    "cls,model",
+    ("cls", "model"),
     [
         (ActuatorConfigApisqueen, "Apisqueen"),
         (ActuatorConfigMaxon, "Maxon"),
@@ -39,7 +39,7 @@ def test_subclass_config_runs_base_validation(cls: type, model: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "cls,model",
+    ("cls", "model"),
     [
         (ActuatorConfigApisqueen, "Apisqueen"),
         (ActuatorConfigMaxon, "Maxon"),
@@ -52,12 +52,12 @@ def test_subclass_config_rejects_unknown_actuator_model(
     """Base validation (model whitelist) is enforced via super()."""
     kw = _kwargs(model)
     kw["actuator_model"] = "NotAModel"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsupported actuator model"):
         cls(**kw)
 
 
 @pytest.mark.parametrize(
-    "pos_min,pos_max",
+    ("pos_min", "pos_max"),
     [(-5.0, 10.0), (0.0, 1.5), (-0.1, 1.0), (0.5, 0.5), (0.8, 0.2)],
 )
 def test_maxon_rejects_position_bounds_outside_unit_interval(

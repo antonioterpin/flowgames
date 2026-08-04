@@ -89,7 +89,7 @@ def test_actuator_unconfigured_ids_produce_no_frames(
 
 
 @pytest.mark.parametrize(
-    "motor_ids,command,expected_motors",
+    ("motor_ids", "command", "expected_motors"),
     [
         # Positional {0: v} with one motor -> that motor's CAN ID.
         ((32,), {0: 0.5}, (32,)),

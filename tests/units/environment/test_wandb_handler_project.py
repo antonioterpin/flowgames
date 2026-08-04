@@ -42,7 +42,7 @@ def _stub_env(*, use_wandb: bool) -> FlowGamesEnvironment:
 
 
 @pytest.fixture
-def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
+def goggles_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
     """Patch goggles so ``_init_loggers`` records instead of really logging."""
     spy = spy_goggles(monkeypatch, env_module)
     # Isolate the module-global loggers registry from other tests.
@@ -51,21 +51,21 @@ def _spy_goggles(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
 
 
 def test_init_loggers_uses_wandb_project_from_settings(
-    monkeypatch: pytest.MonkeyPatch, _spy_goggles: GogglesSpy
+    monkeypatch: pytest.MonkeyPatch, goggles_spy: GogglesSpy
 ) -> None:
     """The W&B handler's project comes from ``settings.WANDB_PROJECT``."""
     monkeypatch.setattr(env_module, "WANDB_PROJECT", "custom-proj")
 
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
 
-    assert len(_spy_goggles.wandb) == 1
-    assert _spy_goggles.wandb[0]["project"] == "custom-proj"
+    assert len(goggles_spy.wandb) == 1
+    assert goggles_spy.wandb[0]["project"] == "custom-proj"
 
 
 def test_init_loggers_skips_wandb_handler_when_disabled(
-    _spy_goggles: GogglesSpy,
+    goggles_spy: GogglesSpy,
 ) -> None:
     """No W&B handler is constructed when ``use_wandb`` is False."""
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=False))
 
-    assert _spy_goggles.wandb == []
+    assert goggles_spy.wandb == []

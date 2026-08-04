@@ -109,7 +109,7 @@ def test_config_rejects_unknown_bitrate(bitrate: str) -> None:
 
 def test_config_rejects_empty_motor_ids() -> None:
     """At least one motor ID must be provided; an empty list is invalid."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="motor_ids must not be empty"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -120,7 +120,7 @@ def test_config_rejects_empty_motor_ids() -> None:
 @pytest.mark.parametrize("motor_id", [0, 33, -1])
 def test_config_rejects_out_of_range_motor_id(motor_id: int) -> None:
     """Motor IDs outside 1..32 are not addressable on L-series CAN."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="must be an integer in range"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -131,7 +131,7 @@ def test_config_rejects_out_of_range_motor_id(motor_id: int) -> None:
 @pytest.mark.parametrize("speed", [-1.0, 0.0])
 def test_config_rejects_non_positive_max_speed(speed: float) -> None:
     """A zero or negative max speed (RPM) makes normalization meaningless."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="entry must be a positive number"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -157,7 +157,9 @@ def test_config_rejects_unsupported_actuation_mode(mode: str) -> None:
 
 def test_config_rejects_non_positive_read_timeout() -> None:
     """A zero read timeout would prevent any CAN reply from being received."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="read_timeout_ms must be a positive integer"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -168,7 +170,9 @@ def test_config_rejects_non_positive_read_timeout() -> None:
 
 def test_config_rejects_negative_inter_frame_delay() -> None:
     """A negative inter-frame delay is physically impossible."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="inter_frame_delay_s must be a non-negative number"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -209,7 +213,9 @@ def test_config_per_motor_max_speed_from_list() -> None:
 
 def test_config_rejects_max_speed_length_mismatch() -> None:
     """Per-motor max speed list must have exactly one entry per motor_id."""
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="must be a scalar or a sequence with one entry"
+    ):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",
@@ -220,7 +226,7 @@ def test_config_rejects_max_speed_length_mismatch() -> None:
 
 def test_config_rejects_any_non_positive_per_motor_speed() -> None:
     """Every per-motor max speed must be positive; zero breaks normalization."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="entry must be a positive number"):
         ActuatorConfigMyActuator(
             name="myactuator",
             actuator_model="MyActuator",

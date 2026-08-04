@@ -36,7 +36,7 @@ def _state_with_process(
 
 
 @pytest.mark.parametrize(
-    "exitcode, expected_reason",
+    ("exitcode", "expected_reason"),
     [
         (None, "stopped (exitcode not observed yet)"),
         (1, "crashed with exception"),

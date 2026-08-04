@@ -392,9 +392,10 @@ def test_contract_tolerates_missing_actuator_values() -> None:
     ), f"drag must be a plain float, got {type(sensors['drag'])}"
     flow = sensors["flow"]
     assert isinstance(flow, np.ndarray), f"flow must be an array, got {flow}"
-    assert (
-        flow.shape == (2,) and flow.dtype == np.float64
-    ), f"flow must be a float64 (2,) array, got {flow.dtype} {flow.shape}"
+    assert flow.shape == (
+        2,
+    ), f"flow must be a (2,) array, got shape {flow.shape}"
+    assert flow.dtype == np.float64, f"flow must be float64, got {flow.dtype}"
 
 
 def test_sensor_topics_are_configurable() -> None:
@@ -431,9 +432,12 @@ def test_sensors_survive_the_channel_rpc(
         float(state["drag"]), float
     ), f"drag did not survive the RPC as a float: {state['drag']!r}"
     flow = np.asarray(state["flow"])
+    assert flow.shape == (
+        2,
+    ), f"flow did not survive the RPC as a (2,) array: {flow!r}"
     assert (
-        flow.shape == (2,) and flow.dtype == np.float64
-    ), f"flow did not survive the RPC as a float64 (2,) array: {flow!r}"
+        flow.dtype == np.float64
+    ), f"flow did not survive the RPC as float64: {flow.dtype}"
 
 
 @pytest.mark.parametrize(
@@ -450,5 +454,5 @@ def test_sensors_survive_the_channel_rpc(
 )
 def test_invalid_parameters_raise(overrides: dict[str, Any]) -> None:
     """Nonsense rates raise instead of silently producing garbage physics."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="wake_mode: .* must be >"):
         wake_mode_law(_params(**overrides), {_KEY: [0.0]}, {}, {})

@@ -101,7 +101,7 @@ def test_set_datarate_valid(gsv_sensor: TorqueSensorGSV, rate: int) -> None:
 @pytest.mark.parametrize("rate", [0, -1, 2, 25, 38400, "fast", None])
 def test_set_datarate_invalid(gsv_sensor: TorqueSensorGSV, rate: Any) -> None:
     """Invalid datarates raise ValueError."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid data rate"):
         gsv_sensor.set_datarate(rate)
 
 

@@ -75,7 +75,7 @@ def test_launch_torque_sensor_runs_and_stops(
 
 
 @pytest.mark.parametrize(
-    "key, value, match",
+    ("key", "value", "match"),
     [
         pytest.param(
             "sampling_hz",
@@ -118,7 +118,7 @@ def test_invalid_rate_or_timeout_config_raises(
 
 
 @pytest.mark.parametrize(
-    "topics, match",
+    ("topics", "match"),
     [
         pytest.param(None, "must publish, but no publisher", id="none"),
         pytest.param(

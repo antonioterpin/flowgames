@@ -87,8 +87,11 @@ def test_team_preset_resolves_within_sine_norm(
         monkeypatch: pytest fixture used to install the parse_sine spy.
     """
     loaded = OmegaConf.to_container(OmegaConf.load(yaml_path), resolve=True)
+    assert isinstance(
+        loaded, dict
+    ), f"{yaml_path.name}: expected a mapping at the top level"
     assert (
-        isinstance(loaded, dict) and "teams" in loaded
+        "teams" in loaded
     ), f"{yaml_path.name}: expected a top-level 'teams' block"
     teams_cfg = loaded["teams"]
 

@@ -31,7 +31,8 @@ def test_detect_channel_deprioritizes_virtual_channels(
     # channel, so reading flags would (wrongly) call every channel physical.
     patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
     ports = ActuatorMyActuator.detect_channel()
-    assert ports and all(
+    assert ports, "detect_channel must list every usable channel."
+    assert all(
         isinstance(p, str) for p in ports
     ), f"detect_channel must return channel indices as strings, got {ports!r}."
     assert ports[0] == "1", "The physical channel must be listed first."
