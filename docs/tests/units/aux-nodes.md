@@ -10,4 +10,4 @@ that sit between sensing and control rather than owning a device.
 | File | What it tests |
 |---|---|
 | `test_filter_bank_launcher.py` | Launcher configuration contracts: invalid `sampling_hz` rejection, periodic vs event mode selection, no spinning on past `run_start_time` in event mode, publish/log gating |
-| `test_filter_bank_publisher.py` | Publisher behavior: event-mode publishing (including `None` outputs), episode start bootstrapping, stop-episode not resetting stateful filters, filter-reset commands recreating filters |
+| `test_filter_bank_publisher.py` | Publisher behavior: event-mode publishing (including `None` outputs), episode start bootstrapping, stop-episode not resetting stateful filters, filter-reset commands recreating filters; `bootstrap_output`'s publish-retry loop — retrying until the environment accepts, treating `True` and `None` alike, requiring every subscriber's future to accept, reporting progress once a second rather than once a retry, and skipping publication in timer mode; `_on_cmd`'s reset and invalid-command paths |
