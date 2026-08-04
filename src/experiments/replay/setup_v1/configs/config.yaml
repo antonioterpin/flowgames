@@ -7,9 +7,8 @@ spec:
   rate_hz: 30.0
   on_exhausted: stop  # stop | hold | loop
   motors:
-    - { id: 30, name: prop_0, max_rpm: 350.0 }
-    - { id: 31, name: prop_1, max_rpm: 350.0 }
-    - { id: 32, name: prop_2, max_rpm: 350.0 }
+    - { id: 19, name: prop_0, max_rpm: 350.0 }
+    - { id: 20, name: prop_1, max_rpm: 350.0 }
     - { id: 1,  name: cyl_0,  max_rpm: 150.0 }
 
 n_episodes: 1

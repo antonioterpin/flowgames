@@ -18,6 +18,6 @@ teams:
     reward: zero_reward
     sine: {amp: 0.0, bias: 1.0, freq_hz: 0.0, max_rpm: 800.0}
     motors:
-      - {id: 30}
-      - {id: 31}
-      - {id: 32}
+      - {id: 19}
+      - {id: 20}
+      - {id: 21}

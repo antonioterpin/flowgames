@@ -361,7 +361,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 # c. Emergency stop (two motors shown, extend as needed)
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     flowgames.actuation.hw.myactuator.cli \
-    stop --motor-id 31 --motor-id 32
+    stop --motor-id 19 --motor-id 20
 ```
 
 Actuation via the production driver (same path the experiments use):
@@ -384,14 +384,14 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
    --motor 1=0:150:0.5 --motor 2=0:150:1.0 --motor 3=0:150:2.0 \
    --seconds 30 --detect-channel
 
-# g. Propellers 30-32 at 200 RPM (constant, and sinusoid 0-200 @ 0.5 Hz)
+# g. Propellers 19-20 at 200 RPM (constant, and sinusoid 0-200 @ 0.5 Hz)
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 30=200 --motor 31=200 --motor 32=200 --seconds 10 \
+   --motor 19=200 --motor 20=200 --seconds 10 \
    --detect-channel
 GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator \
-   --motor 30=100:100:0.5 --motor 31=100:100:0.5 --motor 32=100:100:0.5 \
+   --motor 19=100:100:0.5 --motor 20=100:100:0.5 \
    --seconds 30 --detect-channel
 ```
 
@@ -424,11 +424,11 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
     --mode command_delay --rpm 150 \
     --motor-id 1 --motor-id 2 --motor-id 3 --detect-channel
 
-# per-motor feedback round-trip for the propellers (motors 30-32 at 200 RPM)
+# per-motor feedback round-trip for the propellers (motors 19-20 at 200 RPM)
 GOGGLES_SOCKET=/run/user/$UID/gg-9365.sock uv run python -m \
     tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
     --mode feedback_delay --rpm 200 \
-    --motor-id 30 --motor-id 31 --motor-id 32 --detect-channel
+    --motor-id 19 --motor-id 20 --detect-channel
 ```
 
 ### 1.5 Vision--camera + laser **[v0][v1]**
