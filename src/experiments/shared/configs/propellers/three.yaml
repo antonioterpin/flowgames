@@ -1,4 +1,4 @@
-# 3 propellers at CAN IDs 30, 31, 32.
+# 3 propellers at CAN IDs 19, 20, 21.
 # Signed RPM: positive = forward, negative = reverse.
-prop_ids: [30, 31, 32]
+prop_ids: [19, 20, 21]
 prop_speeds_rpm: [150.0, -150.0, 150.0]

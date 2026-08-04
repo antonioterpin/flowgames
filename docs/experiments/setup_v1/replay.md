@@ -21,7 +21,7 @@ meaningfully on feedback.
 | Component         | Model / Type                      | Qty  |
 | ----------------- | --------------------------------- | ---- |
 | Cylinder actuator | MyActuator CAN motors (IDs 1..N)  | 1-6  |
-| Propellers        | MyActuator CAN motors (IDs 30..32)| 1-3  |
+| Propellers        | MyActuator CAN motors (IDs 19..24)| 1-2  |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier  | 1    |
 
 All motors communicate over CAN (channel 0, 1 Mbit/s). The trajectory
@@ -57,9 +57,8 @@ spec:
                                        # per-event CSV
   on_exhausted: stop                   # stop | hold | loop
   motors:
-    - { id: 30, name: prop_0, max_rpm: 350.0 }
-    - { id: 31, name: prop_1, max_rpm: 350.0 }
-    - { id: 32, name: prop_2, max_rpm: 350.0 }
+    - { id: 19, name: prop_0, max_rpm: 350.0 }
+    - { id: 20, name: prop_1, max_rpm: 350.0 }
     - { id: 1,  name: cyl_0,  max_rpm: 150.0 }
 
 n_episodes: 1

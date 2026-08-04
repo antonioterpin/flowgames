@@ -11,7 +11,7 @@ entry point.
 | Component        | Model / Type                     | Qty |
 | ---------------- | -------------------------------- | --- |
 | Cylinders        | MyActuator CAN motors (IDs 1-6)  | 1-6 |
-| Propellers       | MyActuator CAN motors (IDs 30-32)| 1-3 |
+| Propellers       | MyActuator CAN motors (IDs 19-24)| 1-2 |
 | Torque sensor    | Transmetra TD50 + GSV3 amplifier | 1   |
 
 All motors share a single CAN node (channel 0, 1 Mbit/s).
@@ -75,9 +75,9 @@ Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/f
   Baseline single-agent OLO.
 - `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
   4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
-- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 30-32 as the
+- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-21 as the
   adversary.
-- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 30-32.
+- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-21.
 
 ### Solvers
 

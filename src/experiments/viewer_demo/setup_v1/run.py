@@ -1,9 +1,10 @@
 """Run the setup-v1 viewer demo on sim or hardware.
 
 Every component node runs on the bus under a ``FlowGamesEnvironment`` while one
-sine agent commands the six MyActuator motors (cylinders 1-3 + propellers
-30-32); ``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM``
-selects the backend -- the command is identical:
+sine agent commands the MyActuator motors laid out by ``configs/motors.yaml``
+(active cylinders + propellers; ``--cylinders N`` selects the count);
+``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM`` selects
+the backend -- the command is identical:
 
     # sim (no hardware touched)
     FLOWGAMES_SIM=true uv run python -m \

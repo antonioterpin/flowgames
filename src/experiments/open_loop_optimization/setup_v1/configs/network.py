@@ -1,6 +1,6 @@
 """Network configuration for open_loop_optimization (setup_v1).
 
-Setup v1 uses MyActuator motors 30, 31, 32 (propellers) and 1 (cylinder)
+Setup v1 uses MyActuator motors 19, 20 (propellers) and 1 (cylinder)
 on a single CAN bus. All motors are managed by one actuator node to avoid
 CAN channel conflicts.
 """
@@ -18,7 +18,7 @@ class Nodes:
     """Node names used in the experiment."""
 
     ENV = "environment"
-    MOTORS = "motors"  # Single CAN node for MyActuator motors 30, 31, 32, 1
+    MOTORS = "motors"  # Single CAN node for MyActuator motors 19, 20, 1
     TORQUE = "torque"
 
 
