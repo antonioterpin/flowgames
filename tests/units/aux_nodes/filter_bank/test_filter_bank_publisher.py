@@ -7,7 +7,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from tinyros import TinyNetworkConfig
 
-from flowgames.aux_nodes.filter_bank.publisher import FilterBankPublisher
+from flowgames.aux_nodes.filter_bank.publisher import (
+    VALID_CMDS,
+    FilterBankPublisher,
+)
+from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
+from flowgames.environment.types import FlowGamesCmd
 
 
 def _config() -> dict:
@@ -28,8 +33,10 @@ def make_publisher(
 
     def _make(
         filter_fn_factory: Callable[[], Callable[[Any], Any]],
+        config_overrides: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> FilterBankPublisher:
+        config = _config() | (config_overrides or {})
         with patch(
             "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
             return_value=None,
@@ -37,7 +44,7 @@ def make_publisher(
             return FilterBankPublisher(
                 name="filter_bank_node",
                 network_config=empty_network_config,
-                config=_config(),
+                config=config,
                 filter_fn_factory=filter_fn_factory,
                 **kwargs,
             )
@@ -165,3 +172,242 @@ def test_start_episode_bootstraps_initial_output(
         True,
         42.0,
     ), "Initial bootstrap output should be available after start_episode."
+
+
+# --------------------------------------------------------------------- #
+# bootstrap_output publish-retry loop
+# --------------------------------------------------------------------- #
+class _FakeFuture:
+    """Stand-in for a TinyROS publish future resolving to a fixed value."""
+
+    def __init__(self, value: Any) -> None:
+        """Store what ``result()`` returns."""
+        self._value = value
+
+    def result(self) -> Any:
+        """Return the stored acceptance value."""
+        return self._value
+
+
+def _constant_factory(value: float) -> Callable[[], Callable[[Any], Any]]:
+    """Filter factory whose bootstrap value (``filter_fn(None)``) is fixed."""
+
+    def factory() -> Callable[[Any], Any]:
+        def fn(sample: Any) -> Any:
+            return value if sample is None else float(sample)
+
+        return fn
+
+    return factory
+
+
+def test_bootstrap_output_retries_until_the_environment_accepts(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bootstrap value is republished until the environment takes it.
+
+    At episode start the environment may not yet be subscribed, and the
+    bootstrap value is the only one an event-driven filter bank emits
+    before its first input -- dropping it would leave the consumer with
+    no value for the whole episode.
+    """
+    pub = make_publisher(_constant_factory(42.0))
+    calls: list[tuple[str, Any]] = []
+    accepted_on = 3
+
+    def publish(topic: str, value: Any) -> list[_FakeFuture]:
+        calls.append((topic, value))
+        return [_FakeFuture(len(calls) >= accepted_on)]
+
+    pub.publish = publish  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.time.sleep",
+        lambda _seconds: None,
+    )
+
+    pub.bootstrap_output()
+
+    assert len(calls) == accepted_on, (
+        "Publishing must be retried until accepted, got "
+        f"{len(calls)} attempts"
+    )
+    assert calls[-1] == (
+        "/filter/output",
+        42.0,
+    ), f"The bootstrap value must be the one finally accepted, got {calls[-1]}"
+
+
+@pytest.mark.parametrize(
+    "result", [pytest.param(True, id="true"), pytest.param(None, id="none")]
+)
+def test_bootstrap_output_treats_true_and_none_as_accepted(
+    make_publisher: Callable[..., FilterBankPublisher],
+    result: Any,
+) -> None:
+    """Both acceptance signals end the retry loop after one publish.
+
+    A topic with no subscriber resolves to ``None`` rather than ``True``,
+    and that is not a rejection.
+    """
+    pub = make_publisher(_constant_factory(42.0))
+    calls: list[Any] = []
+
+    def publish(topic: str, value: Any) -> list[_FakeFuture]:
+        calls.append(value)
+        return [_FakeFuture(result)]
+
+    pub.publish = publish  # type: ignore[method-assign]
+
+    pub.bootstrap_output()
+
+    assert len(calls) == 1, f"Expected a single publish, got {len(calls)}"
+
+
+def test_bootstrap_output_requires_every_future_to_accept(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One rejecting subscriber is enough to retry the whole publish.
+
+    A publish fans out to every subscriber, so the value has landed only
+    once none of them refused it.
+    """
+    pub = make_publisher(_constant_factory(42.0))
+    rounds: list[int] = []
+
+    def publish(topic: str, value: Any) -> list[_FakeFuture]:
+        rounds.append(len(rounds))
+        if len(rounds) == 1:
+            return [_FakeFuture(True), _FakeFuture(False)]
+        return [_FakeFuture(True), _FakeFuture(True)]
+
+    pub.publish = publish  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.time.sleep",
+        lambda _seconds: None,
+    )
+
+    pub.bootstrap_output()
+
+    assert (
+        len(rounds) == 2
+    ), f"One rejecting subscriber must retry the whole publish, got {len(rounds)} rounds"
+
+
+def test_bootstrap_output_reports_progress_once_per_second(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long wait is reported at most once a second, not once a retry.
+
+    The retry loop spins at ``POLLING_TIME_S``, so logging every attempt
+    would bury the run's output.
+    """
+    pub = make_publisher(_constant_factory(42.0))
+    logger = MagicMock()
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.summary_logger", logger
+    )
+    # One second of fake wait elapses per retry, so a per-attempt log and a
+    # per-second log are distinguishable.
+    clock = iter([0.0, 0.0] + [float(i) for i in range(1, 200)])
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.time.perf_counter",
+        lambda: next(clock),
+    )
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.time.sleep",
+        lambda _seconds: None,
+    )
+    calls: list[Any] = []
+
+    def publish(topic: str, value: Any) -> list[_FakeFuture]:
+        calls.append(value)
+        return [_FakeFuture(len(calls) >= 4)]
+
+    pub.publish = publish  # type: ignore[method-assign]
+
+    pub.bootstrap_output()
+
+    waiting = [
+        str(call[0][0])
+        for call in logger.info.call_args_list
+        if "Trying to publish bootstrap value" in str(call[0][0])
+    ]
+    assert (
+        len(waiting) == 3
+    ), f"Expected one progress line per elapsed second, got {waiting}"
+    assert any(
+        "published successfully" in str(call[0][0])
+        for call in logger.info.call_args_list
+    ), "Acceptance must be reported"
+
+
+def test_bootstrap_output_does_not_publish_in_timer_mode(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
+    """Timer-driven banks only initialize; the timer does the publishing."""
+    pub = make_publisher(
+        _constant_factory(42.0), config_overrides={"sampling_hz": 10.0}
+    )
+    pub.publish = MagicMock()  # type: ignore[method-assign]
+
+    pub.bootstrap_output()
+
+    assert (
+        pub.publish.mock_calls == []
+    ), f"A timer-driven bank must leave publishing to the timer, got {pub.publish.mock_calls}"
+    assert pub.get_filtered_output() == (
+        True,
+        42.0,
+    ), "The filter state must still be initialized in timer mode"
+
+
+# --------------------------------------------------------------------- #
+# _on_cmd
+# --------------------------------------------------------------------- #
+def test_on_cmd_reset_filter_bank_recreates_the_filter_and_reports_ready(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
+    """The reset command drops the stateful filter and answers ready."""
+    created = {"n": 0}
+
+    def factory() -> Callable[[Any], Any]:
+        created["n"] += 1
+        return lambda sample: sample
+
+    pub = make_publisher(factory)
+    pub.publish = MagicMock()  # type: ignore[method-assign]
+    before = created["n"]
+
+    pub._on_cmd(FlowGamesCmd(command="reset_filter_bank"))
+
+    assert created["n"] == before + 1, "A fresh filter must be built"
+    assert pub.get_filtered_output() == (
+        False,
+        None,
+    ), f"Reset must drop the stateful filter, got {pub.get_filtered_output()}"
+    published = [
+        call.args[1]["state"] for call in pub.publish.mock_calls  # type: ignore[attr-defined]
+    ]
+    assert (
+        "ready" in published
+    ), f"The reset must be answered with ready, got {published}"
+
+
+def test_on_cmd_rejects_an_unknown_command_and_lists_the_valid_ones(
+    make_publisher: Callable[..., FilterBankPublisher],
+) -> None:
+    """An unrecognized command names what would have been accepted."""
+    pub = make_publisher(_constant_factory(42.0))
+
+    with pytest.raises(ValueError, match="Received invalid command") as excinfo:
+        pub._on_cmd(FlowGamesCmd(command="reset_everything"))
+
+    message = str(excinfo.value)
+    for command in BASE_VALID_CMDS + VALID_CMDS:
+        assert command in message, (
+            f"The error must list the valid command {command!r}, got: "
+            f"{message}"
+        )

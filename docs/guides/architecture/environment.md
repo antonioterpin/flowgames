@@ -49,7 +49,7 @@ What happens during initialization (in order):
 - Creates shutdown coordination: `_closing` flag, `_rpc_calls_active` counter, `_rpc_calls_drained` condition for graceful RPC draining.
 - Creates episode transition coordination: `_episode_transition` flag to block RPC during component reset.
 - Creates done flag tracking: sets to ensure agents observe `episode_done` / `run_done`.
-- Initializes WandB handler reference for cleanup.
+- Records the name of the single W&B handler `_init_loggers` attached, so shutdown can detach it.
 
 **Background Workers:**
 - Starts `_new_episode_worker` thread to handle episode transitions.

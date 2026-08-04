@@ -23,6 +23,7 @@ import pytest
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.hw.myactuator.protocol import (
     MyActuatorSpeedCommand,
+    MyActuatorStopCommand,
     rx_id,
     tx_id,
 )
@@ -414,3 +415,170 @@ def test_context_manager_closes(
     assert (
         fake_ch.close_calls >= 1
     ), f"Leaving the context must release the channel, got {fake_ch.close_calls}"
+
+
+# --------------------------------------------------------------------- #
+# Mode, stop and emergency stop
+# --------------------------------------------------------------------- #
+def test_set_mode_accepts_speed(make_actuator: Callable[..., Any]) -> None:
+    """The one supported mode is accepted without complaint."""
+    act = make_actuator(motor_ids=(1,))
+
+    act.set_mode("speed")
+
+    assert (
+        act.mode == "speed"
+    ), f"The one supported mode must be stored, got {act.mode}"
+
+
+@pytest.mark.parametrize("mode", ["current", "position", "torque"])
+def test_set_mode_rejects_every_other_mode(
+    make_actuator: Callable[..., Any], mode: str
+) -> None:
+    """Any other mode is refused rather than silently ignored.
+
+    The driver speaks only the A2 speed command, so accepting a mode it
+    cannot honor would leave the caller believing the motor switched.
+    """
+    act = make_actuator(motor_ids=(1,))
+
+    with pytest.raises(ValueError, match="Unsupported actuation mode"):
+        act.set_mode(mode)
+
+
+def test_stop_commands_zero_speed_on_every_motor(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """stop() drives every configured motor to zero speed."""
+    act = make_actuator(motor_ids=(1, 2, 3))
+    fake_ch.writes.clear()
+
+    act.stop()
+
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(m) for m in (1, 2, 3)
+    ], f"stop() must reach every configured motor, got {fake_ch.writes}"
+    for frame in fake_ch.writes:
+        assert (
+            frame.data
+            == MyActuatorSpeedCommand(motor_id=0, speed_dps=0.0).to_bytes()
+        ), "stop() must send an exact zero-speed setpoint"
+
+
+def test_emergency_stop_sends_one_stop_frame_per_motor(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """Every motor gets the 0x81 stop frame on its own TX id."""
+    act = make_actuator(motor_ids=(1, 2, 3))
+    fake_ch.writes.clear()
+
+    act._send_emergency_stop()
+
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(m) for m in (1, 2, 3)
+    ], f"Every motor must get its own stop frame, got {fake_ch.writes}"
+    for motor_id, frame in zip((1, 2, 3), fake_ch.writes):
+        assert (
+            frame.data == MyActuatorStopCommand(motor_id=motor_id).to_bytes()
+        ), "Each frame must be the 0x81 emergency-stop payload"
+
+
+def test_emergency_stop_aborts_on_the_first_write_failure(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    spy_logger: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed write stops the sweep instead of hammering a dead handle.
+
+    Emergency stop runs while the channel may already be gone, so once
+    one write fails the rest are pointless: the contract is a single
+    warning and no further frames, not one failure per motor.
+    """
+    act = make_actuator(motor_ids=(1, 2, 3))
+    attempts: list[int] = []
+
+    def failing_write(frame: Any) -> None:
+        attempts.append(frame.id)
+        if len(attempts) == 2:
+            raise RuntimeError("channel handle is gone")
+
+    monkeypatch.setattr(fake_ch, "write", failing_write)
+    spy_logger.warning.reset_mock()
+
+    act._send_emergency_stop()
+
+    assert attempts == [tx_id(1), tx_id(2)], (
+        "The sweep must abort at the failing motor, leaving motor 3 "
+        f"untouched; attempted {attempts}"
+    )
+    assert (
+        spy_logger.warning.call_count == 1
+    ), "The abort must be reported once, not once per remaining motor"
+    assert "aborting remaining stop frames" in str(
+        spy_logger.warning.call_args_list[0][0][0]
+    ), "A failed write must abort the sweep and say so."
+
+
+def test_emergency_stop_tolerates_a_channel_without_write_sync(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backend with no writeSync still gets its stop frames.
+
+    ``_flush_tx`` is an optimization available on Kvaser handles only, so
+    its absence must not be mistaken for a write failure and abort the
+    sweep.
+    """
+    act = make_actuator(motor_ids=(1, 2))
+    monkeypatch.delattr(type(fake_ch), "writeSync")
+    fake_ch.writes.clear()
+
+    act._send_emergency_stop()
+
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(1),
+        tx_id(2),
+    ], f"A backend without writeSync must still be stopped, got {fake_ch.writes}"
+
+
+# --------------------------------------------------------------------- #
+# Construction guards
+# --------------------------------------------------------------------- #
+def test_init_without_canlib_raises_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+    make_actuator_config: Callable[..., ActuatorConfigMyActuator],
+) -> None:
+    """Without the Kvaser driver the actuator refuses to be built.
+
+    The module imports canlib lazily so the rest of the package works on
+    a machine without it; the failure has to surface here rather than as
+    an AttributeError on the first write.
+    """
+    from flowgames.actuation.hw.myactuator import actuator as actuator_module
+
+    monkeypatch.setattr(actuator_module, "_canlib_module", None)
+
+    with pytest.raises(ImportError, match="canlib"):
+        actuator_module.ActuatorMyActuator(make_actuator_config())
+
+
+def test_init_rejects_a_non_speed_mode(patched_canlib: FakeCanlib) -> None:
+    """A config carrying another mode is refused by the driver too.
+
+    ``ActuatorConfigMyActuator`` rejects such a mode at construction, so
+    the guard is reached with a plain ``ActuatorConfig``: the driver does
+    not rely on its own config class having validated the mode.
+    """
+    from flowgames.actuation.actuator import ActuatorConfig
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    config = ActuatorConfig(
+        name="myactuator",
+        actuator_model="MyActuator",
+        actuation_mode="current",
+    )
+
+    with pytest.raises(ValueError, match="Unsupported actuation mode"):
+        ActuatorMyActuator(config)  # pyright: ignore[reportArgumentType]

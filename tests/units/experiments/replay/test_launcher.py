@@ -87,7 +87,7 @@ def _run(
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("mode", ["stop", "hold"])
+@pytest.mark.parametrize("mode", ["stop", "hold", "loop"])
 def test_second_episode_replays_from_t0(mode: str, tmp_path: Path) -> None:
     """The first ready response after ``episode_done`` restarts at ``t=0``.
 
@@ -154,6 +154,33 @@ def test_stop_does_not_exit_when_trajectory_exhausts_mid_episode(
     assert values == [pytest.approx(0.0), pytest.approx(0.0)], (
         "stop should emit the ep1 t=0 command, idle through exhaustion, "
         "then emit the ep2 t=0 command after re-anchoring."
+    )
+
+
+def test_loop_re_anchors_at_the_moment_of_exhaustion(tmp_path: Path) -> None:
+    """Under ``loop`` exhaustion restarts the trajectory in place.
+
+    The clock is re-anchored to the instant exhaustion is detected, so
+    playback resumes at ``t=0`` and advances from there -- one second
+    later must give the second sample, not ``hold``'s clamped last value
+    nor ``stop``'s silence.
+    """
+    feedbacks = [
+        {"ready": True, "_advance_to": 0.0},  # t=0 -> 0.0
+        {"ready": True, "_advance_to": 5.0},  # t=5 > 2.0 exhausted -> loop
+        {"ready": True, "_advance_to": 6.0},  # 1 s after re-anchor -> 0.5
+        {"run_done": True},  # exit
+    ]
+
+    values = _run("loop", _trajectory(tmp_path), feedbacks)
+
+    assert values == [
+        pytest.approx(0.0),
+        pytest.approx(0.0),
+        pytest.approx(0.5),
+    ], (
+        "loop must restart at t=0 on exhaustion and keep advancing from "
+        f"the new anchor, got {values}"
     )
 
 

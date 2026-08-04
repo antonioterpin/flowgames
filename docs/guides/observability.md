@@ -40,14 +40,29 @@ All four are set in code -- nothing to wire per run:
 
 ```python
 # src/flowgames/environment/env.py  (W&B handler, attached once)
-gg.WandBHandler(project="flowgames",
+gg.WandBHandler(name=f"flowgames_wandb_{self.name}",
+                project=WANDB_PROJECT,
                 config={"experiment": self.experiment,
-                        "training_run": self.training_run_name})
+                        "training_run": self.training_run_name,
+                        **self.wandb_extras})
 
 # src/flowgames/logging.py  (two loggers per node)
 gg.get_logger(f"flowgames.summary.{name}",   scope=..., config_wandb={"node_id": name, "type": "summary"})
 gg.get_logger(f"flowgames.episode{N}.{name}", scope=..., config_wandb={"node_id": name, "type": "episodes"})
 ```
+
+### One handler, one run
+
+The environment attaches that handler and nobody else does. goggles keys
+handlers by name, so a second `WandBHandler` on the `flowgames` scope is a
+second `wandb.init` -- two runs, each receiving every metric, image and video,
+and in two different projects as soon as `FLOWGAMES_WANDB_PROJECT` is set.
+
+Experiment entry points therefore contribute their run-identifying fields
+(trial id, swept parameters, motor layout, solver, ...) through the env config
+key `wandb_extras`, which the environment merges into the run config above.
+Set `use_wandb: false` in the env config to disable W&B for a run; console
+logging is independent of it.
 
 ---
 

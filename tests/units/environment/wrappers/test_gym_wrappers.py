@@ -1,0 +1,567 @@
+"""Tests for the Gym and Gymnasium wrappers with monkeypatched RPC.
+
+Both wrappers derive from ``FlowGamesWrapperBase`` and differ only in the
+spaces library they build against and in the arity of ``step``'s return:
+Gym yields ``(obs, reward, done, info)``, Gymnasium the 5-tuple
+``(obs, reward, terminated, truncated, info)``. Every shared contract --
+action/observation spaces, reset/step shapes, done propagation, close
+forwarding -- is therefore parametrized over both classes; the return
+arity is normalized by :func:`_unpack_step` and pinned by two
+API-specific tests.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, NamedTuple
+from unittest.mock import MagicMock
+
+import gym
+import gym.spaces
+import gymnasium
+import gymnasium.spaces
+import numpy as np
+import pytest
+
+from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
+from flowgames.environment.wrappers.gym_env.make_gym import (
+    make_env as make_gym_env,
+)
+from flowgames.environment.wrappers.gymnasium_env import FlowGamesGymnasiumEnv
+from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
+    make_env as make_gymnasium_env,
+)
+from tests.support.fake_portal import FakePortalClient
+
+_CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
+
+
+class WrapperSpec(NamedTuple):
+    """One wrapper flavor under test."""
+
+    env_cls: type[Any]
+    spaces: Any
+    make_env: Callable[..., Any]
+    step_arity: int
+
+
+_SPECS = [
+    WrapperSpec(FlowGamesGymEnv, gym.spaces, make_gym_env, 4),
+    WrapperSpec(FlowGamesGymnasiumEnv, gymnasium.spaces, make_gymnasium_env, 5),
+]
+
+
+def _unpack_step(
+    result: tuple[Any, ...], spec: WrapperSpec
+) -> tuple[dict[str, Any], float, bool, dict[str, Any]]:
+    """Normalize a step return to ``(obs, reward, done, info)``.
+
+    Args:
+        result: Whatever the wrapper's ``step`` returned.
+        spec: The wrapper flavor that produced it.
+
+    Returns:
+        The four fields both APIs share, with Gymnasium's ``terminated``
+        standing in for ``done``.
+    """
+    assert len(result) == spec.step_arity, (
+        f"{spec.env_cls.__name__}.step must return a "
+        f"{spec.step_arity}-tuple, got {len(result)} elements"
+    )
+    if spec.step_arity == 4:
+        obs, reward, done, info = result
+        return obs, reward, done, info
+    obs, reward, terminated, _truncated, info = result
+    return obs, reward, terminated, info
+
+
+@pytest.fixture(params=_SPECS, ids=["gym", "gymnasium"])
+def spec(request: pytest.FixtureRequest) -> WrapperSpec:
+    """The wrapper flavor under test."""
+    return request.param
+
+
+@pytest.fixture
+def action_descriptions() -> dict[str, dict[str, Any]]:
+    """Valid mixed action description."""
+    return {
+        "propeller_speeds": {
+            "type": "discrete",
+            "size": 3,
+            "n_actions": 2,
+        },
+        "steering": {"type": "continuous", "size": 1},
+        "expert_selector": {"type": "moe", "n_agents": 2},
+    }
+
+
+@pytest.fixture
+def obs_shapes() -> dict[str, tuple[int, ...]]:
+    """Valid observation shape dictionary."""
+    return {"velocity": (2,), "pressure": (1,)}
+
+
+@pytest.fixture
+def make_ready_feedback() -> Callable[[], dict[str, Any]]:
+    """Factory producing fresh ready FlowGamesFeedback dictionaries.
+
+    The wrapper mutates feedback observations in place, so each call
+    returns a brand-new deep structure: sharing one dict between reset()
+    and step() would silently change which branch step() exercises.
+    """
+
+    def _make() -> dict[str, Any]:
+        return {
+            "ready": True,
+            "observation": {
+                "velocity": np.array([1.0, 2.0], dtype=np.float32),
+                "pressure": 0.5,
+            },
+            "reward": 1.0,
+            "episode_done": False,
+            "run_done": False,
+        }
+
+    return _make
+
+
+@pytest.fixture
+def done_feedback() -> dict[str, Any]:
+    """A terminal FlowGamesFeedback dictionary."""
+    return {
+        "ready": True,
+        "observation": {
+            "velocity": np.array([0.0, 0.0], dtype=np.float32),
+            "pressure": 0.0,
+        },
+        "reward": 0.0,
+        "episode_done": True,
+        "run_done": False,
+    }
+
+
+@pytest.fixture
+def build_env(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+) -> Callable[[list[dict[str, Any]]], Any]:
+    """Factory building the wrapper under test over a scripted RPC client."""
+
+    def _build(feedbacks: list[dict[str, Any]]) -> Any:
+        client = FakePortalClient(feedbacks)
+        monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+        return spec.env_cls(
+            agent_id="agent_0",
+            rpc_host="localhost",
+            rpc_port=5000,
+            action_descriptions=action_descriptions,
+            obs_shapes=obs_shapes,
+            obs_polling_freq=100.0,
+        )
+
+    return _build
+
+
+@pytest.fixture
+def monkeypatched_env(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> Any:
+    """The wrapper under test with RPC fully monkeypatched."""
+    return build_env([make_ready_feedback()])
+
+
+def test_env_initialization(monkeypatched_env: Any, spec: WrapperSpec) -> None:
+    """A discrete action description maps to the documented quantized space.
+
+    The ``propeller_speeds`` description (``n_actions=2``, ``size=3``) must
+    yield a ``MultiDiscrete`` space with ``2 * n_actions + 1`` choices per
+    component, and the encoder must map index vectors onto the uniform
+    quantization grid over [-1, 1] under the action's topic key.
+    """
+    assert isinstance(
+        monkeypatched_env.action_space, spec.spaces.Dict
+    ), f"Action space should be a {spec.spaces.__name__}.Dict"
+
+    # Pinned to the action_descriptions fixture: n_actions=2, size=3.
+    n_actions = 2
+    size = 3
+    n_choices = 2 * n_actions + 1
+    space = monkeypatched_env.action_space["propeller_speeds"]
+    assert isinstance(space, spec.spaces.MultiDiscrete), (
+        "A 'discrete' action description must map to a MultiDiscrete "
+        f"space, got {type(space).__name__}"
+    )
+    assert space.nvec.tolist() == [n_choices] * size, (
+        f"Each of the {size} components must offer 2 * n_actions + 1 = "
+        f"{n_choices} quantized choices, got nvec={space.nvec.tolist()}"
+    )
+
+    # The encoder maps indices [0, 1, n_choices - 1] onto the uniform grid
+    # linspace(-1, 1, n_choices) = [-1, -0.5, 0, 0.5, 1] under the topic key.
+    encoder = monkeypatched_env._action_encoders["propeller_speeds"]
+    encoded = encoder(np.array([0, 1, n_choices - 1], dtype=np.int64))
+    assert set(encoded) == {"propeller_speeds"}, (
+        "The discrete encoder must emit values under the action's topic "
+        f"key, got keys {sorted(encoded)}"
+    )
+    np.testing.assert_allclose(
+        np.asarray(encoded["propeller_speeds"], dtype=np.float32),
+        np.array([-1.0, -0.5, 1.0], dtype=np.float32),
+        err_msg=(
+            "Discrete indices must map to the uniform quantization grid "
+            "linspace(-1, 1, 2 * n_actions + 1)"
+        ),
+    )
+
+
+def test_continuous_and_moe_descriptions_map_to_their_spaces(
+    monkeypatched_env: Any, spec: WrapperSpec
+) -> None:
+    """A continuous description yields a Box, a moe one a Discrete.
+
+    The moe space carries one extra choice beyond ``n_agents`` (the
+    fixture's ``n_agents=2`` gives three), and its encoder must emit a
+    plain ``int`` because the payload crosses the RPC boundary.
+    """
+    steering = monkeypatched_env.action_space["steering"]
+    assert isinstance(steering, spec.spaces.Box), (
+        "A 'continuous' action description must map to a Box space, got "
+        f"{type(steering).__name__}"
+    )
+    assert steering.shape == (1,), (
+        "The Box shape must follow the description's size, got "
+        f"{steering.shape}"
+    )
+    assert (
+        steering.dtype == np.float32
+    ), f"A continuous description must yield a float32 Box, got {steering.dtype}"
+
+    selector = monkeypatched_env.action_space["expert_selector"]
+    assert isinstance(selector, spec.spaces.Discrete), (
+        "A 'moe' action description must map to a Discrete space, got "
+        f"{type(selector).__name__}"
+    )
+    assert int(selector.n) == 3, (
+        "The moe space must offer n_agents + 1 = 3 choices, got "
+        f"{int(selector.n)}"
+    )
+
+    encoded = monkeypatched_env._action_encoders["expert_selector"](np.int64(2))
+    assert encoded == {
+        "expert_selector": 2
+    }, f"A moe description must encode to its expert index, got {encoded}"
+    assert isinstance(encoded["expert_selector"], int), (
+        "The moe encoder must emit a plain int, got "
+        f"{type(encoded['expert_selector']).__name__}"
+    )
+
+
+def test_observation_space_mirrors_obs_shapes(
+    monkeypatched_env: Any,
+    spec: WrapperSpec,
+    obs_shapes: dict[str, tuple[int, ...]],
+) -> None:
+    """Each configured obs topic becomes an unbounded float32 Box."""
+    assert isinstance(
+        monkeypatched_env.observation_space, spec.spaces.Dict
+    ), f"Observation space should be a {spec.spaces.__name__}.Dict"
+    assert set(monkeypatched_env.observation_space.spaces) == set(
+        obs_shapes
+    ), f"Every configured obs topic must appear in the space, got {monkeypatched_env.observation_space.spaces}"
+
+    for topic, shape in obs_shapes.items():
+        box = monkeypatched_env.observation_space[topic]
+        assert isinstance(box, spec.spaces.Box), (
+            f"Obs topic '{topic}' must map to a Box, got "
+            f"{type(box).__name__}"
+        )
+        assert box.shape == shape, (
+            f"Obs topic '{topic}' must keep its configured shape {shape}, "
+            f"got {box.shape}"
+        )
+        assert (
+            box.dtype == np.float32
+        ), f"Each obs Box must be float32, got {box.dtype}"
+        assert np.all(
+            np.isneginf(box.low)
+        ), f"Obs topic '{topic}' must be unbounded below, got {box.low}"
+        assert np.all(
+            np.isposinf(box.high)
+        ), f"Obs topic '{topic}' must be unbounded above, got {box.high}"
+
+
+def test_unknown_action_type_is_rejected(
+    monkeypatched_env: Any, spec: WrapperSpec
+) -> None:
+    """The space builder refuses an action type outside the three known kinds.
+
+    ``input_checks_env`` rejects such a description before construction
+    reaches here, so the builder is exercised directly to pin the two
+    layers to the same set of types.
+    """
+    with pytest.raises(ValueError, match="Unknown action type"):
+        monkeypatched_env._define_action_space_and_encoder(
+            {"topic": "steering", "type": "bogus", "size": 1}, spec.spaces
+        )
+
+
+def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
+    """reset() returns observation matching configured obs_shapes."""
+    obs, info = monkeypatched_env.reset()
+
+    assert isinstance(obs, dict), "Observation should be a dictionary"
+    assert (
+        "velocity" in obs
+    ), f"Every configured obs key must be present, got {obs.keys()}"
+    assert obs["velocity"].shape == (
+        2,
+    ), f"velocity must follow its configured shape, got {obs['velocity'].shape}"
+    assert obs["pressure"].shape == (
+        1,
+    ), f"pressure must follow its configured shape, got {obs['pressure'].shape}"
+    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+
+
+def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
+    """reset(seed=...) seeds the underlying Env without altering the return.
+
+    Both wrappers forward the seed to their library's ``Env.reset`` before
+    polling, which is what populates ``np_random``.
+    """
+    obs, info = monkeypatched_env.reset(seed=1234)
+
+    assert (
+        monkeypatched_env.np_random is not None
+    ), "reset(seed=...) must seed the underlying Env."
+    assert set(obs) == {
+        "velocity",
+        "pressure",
+    }, f"Seeding must not alter what reset returns, got {set(obs)}"
+    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+
+
+def test_step_accepts_valid_action(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+) -> None:
+    """step() accepts a valid structured action and returns expected types."""
+    env = build_env([make_ready_feedback(), make_ready_feedback()])
+    env.reset()
+
+    action = {
+        "propeller_speeds": np.array([1, 2, 0], dtype=np.int64),
+        "steering": np.array([0.0], dtype=np.float32),
+        "expert_selector": 1,
+    }
+    obs, reward, done, info = _unpack_step(env.step(action), spec)
+
+    assert isinstance(
+        obs, dict
+    ), f"step() must return the obs dict, got {type(obs)}"
+    assert isinstance(
+        reward, float
+    ), f"step() must return a float reward, got {type(reward)}"
+    assert (
+        done is False
+    ), "A step without episode_done must not end the episode."
+    assert info == {}, f"step() carries no info in these wrappers, got {info}"
+
+
+def test_step_forwards_the_encoded_action_over_rpc(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """The action reaching the RPC layer is encoded, not the raw indices.
+
+    Index 4 is the top of the ``propeller_speeds`` quantization grid, so
+    the payload must carry 1.0 rather than the index itself, tagged with
+    the wrapper's agent id.
+    """
+    env = build_env([make_ready_feedback(), make_ready_feedback()])
+    env.reset()
+
+    env.step(
+        {
+            "propeller_speeds": np.array([4, 4, 4], dtype=np.int64),
+            "steering": np.array([0.25], dtype=np.float32),
+            "expert_selector": 2,
+        }
+    )
+
+    (sent,) = env._client.actions
+    assert (
+        sent["agent_id"] == "agent_0"
+    ), f"The action must be attributed to its agent, got {sent['agent_id']}"
+    np.testing.assert_allclose(
+        np.asarray(sent["actions"]["propeller_speeds"], dtype=np.float32),
+        np.ones(3, dtype=np.float32),
+        err_msg="Discrete indices must be encoded before leaving the wrapper",
+    )
+    assert (
+        sent["actions"]["expert_selector"] == 2
+    ), f"The RPC layer must receive the encoded action, not the raw index, got {sent['actions']}"
+
+
+def test_step_rejects_an_action_outside_the_space(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """An out-of-range action is refused before any RPC is issued."""
+    env = build_env([make_ready_feedback(), make_ready_feedback()])
+    env.reset()
+
+    with pytest.raises(ValueError, match="is invalid for action_space"):
+        env.step(
+            {
+                "propeller_speeds": np.array([99, 0, 0], dtype=np.int64),
+                "steering": np.array([0.0], dtype=np.float32),
+                "expert_selector": 1,
+            }
+        )
+
+    assert (
+        env._client.actions == []
+    ), "An invalid action must not reach the RPC layer"
+
+
+def test_step_propagates_done_flag(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    done_feedback: dict[str, Any],
+    spec: WrapperSpec,
+) -> None:
+    """episode_done in feedback propagates to done=True."""
+    env = build_env([make_ready_feedback(), done_feedback])
+    env.reset()
+
+    _, _, done, _ = _unpack_step(env.step(env.action_space.sample()), spec)
+    assert done is True, "episode_done in the feedback must propagate to done."
+
+
+def test_close_closes_rpc_client(monkeypatched_env: Any) -> None:
+    """close() forwards to the RPC client."""
+    client = monkeypatched_env._client
+    monkeypatched_env.close()
+    assert client.closed is True, "close() must forward to the RPC client."
+
+
+def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """The YAML entry point builds the wrapper against the resolved endpoint.
+
+    The host comes from the named node in the network config and the port
+    from the agents config; the factory must return the flavor's own
+    wrapper class.
+    """
+    monkeypatch.setattr(
+        _CLIENT,
+        lambda *args, **kwargs: FakePortalClient([make_ready_feedback()]),
+    )
+    network_config = MagicMock()
+    network_config.get_node_by_name.return_value.host = "10.0.0.7"
+    agents_config = MagicMock()
+    agents_config.env_agent_rpc_port = 5555
+
+    env = spec.make_env(
+        {
+            "env_node_name": "env",
+            "agent_id": "agent_0",
+            "action_descriptions": action_descriptions,
+            "obs_shapes": obs_shapes,
+            "obs_polling_freq": 100.0,
+        },
+        agents_config,
+        network_config,
+    )
+
+    assert isinstance(
+        env, spec.env_cls
+    ), f"make_env must build the wrapper the spec names, got {type(env)}"
+    network_config.get_node_by_name.assert_called_once_with("env")
+    assert (
+        env.rpc_host == "10.0.0.7"
+    ), f"The host must be resolved from the network config, got {env.rpc_host}"
+    assert (
+        env.rpc_port == 5555
+    ), f"The port must be resolved from the network config, got {env.rpc_port}"
+
+
+def test_gym_step_returns_the_four_tuple(
+    monkeypatch: pytest.MonkeyPatch,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """The Gym wrapper keeps the legacy ``(obs, reward, done, info)`` shape."""
+    client = FakePortalClient([make_ready_feedback(), make_ready_feedback()])
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+
+    env = FlowGamesGymEnv(
+        agent_id="agent_0",
+        rpc_host="localhost",
+        rpc_port=5000,
+        action_descriptions=action_descriptions,
+        obs_shapes=obs_shapes,
+        obs_polling_freq=100.0,
+    )
+    env.reset()
+
+    result = env.step(env.action_space.sample())
+    assert (
+        len(result) == 4
+    ), f"Gym's step must return a 4-tuple, got {len(result)} elements"
+    assert (
+        result[2] is False
+    ), f"The Gym wrapper's third element is done, got {result[2]}"
+
+
+@pytest.mark.parametrize("episode_done", [False, True])
+def test_gymnasium_step_returns_five_tuple_and_never_truncates(
+    monkeypatch: pytest.MonkeyPatch,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    done_feedback: dict[str, Any],
+    episode_done: bool,
+) -> None:
+    """Gymnasium's ``terminated`` carries done and ``truncated`` stays False.
+
+    The environment imposes no time limit of its own, so truncation is
+    always the caller's business: whether or not the episode ends, the
+    wrapper reports ``truncated=False`` and an empty ``info``.
+    """
+    second = done_feedback if episode_done else make_ready_feedback()
+    client = FakePortalClient([make_ready_feedback(), second])
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+
+    env = FlowGamesGymnasiumEnv(
+        agent_id="agent_0",
+        rpc_host="localhost",
+        rpc_port=5000,
+        action_descriptions=action_descriptions,
+        obs_shapes=obs_shapes,
+        obs_polling_freq=100.0,
+    )
+    env.reset()
+
+    result = env.step(env.action_space.sample())
+    assert (
+        len(result) == 5
+    ), f"Gymnasium's step must return a 5-tuple, got {len(result)} elements"
+    _, _, terminated, truncated, info = result
+    assert (
+        terminated is episode_done
+    ), f"Gymnasium's terminated must carry done, got {terminated}"
+    assert (
+        truncated is False
+    ), "The wrapper imposes no time limit, so it must never truncate"
+    assert info == {}, f"step() carries no info in these wrappers, got {info}"

@@ -33,6 +33,7 @@ def _stub_env(*, use_wandb: bool) -> FlowGamesEnvironment:
         use_wandb=use_wandb,
         experiment="exp",
         training_run_name="run",
+        wandb_extras={},
     )
     return cast(FlowGamesEnvironment, stub)
 

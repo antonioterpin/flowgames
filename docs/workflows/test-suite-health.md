@@ -38,8 +38,8 @@ which `setup-uv`'s cache keeps warm.
 ### Bare asserts
 
 `scripts/check_assert_messages.py` reports every `assert` under `tests/`
-that carries no message. All 914 asserts in the suite have one, so the rule
-is absolute: there is no allowance and no exception list.
+that carries no message. Every assert in the suite has one, so the rule is
+absolute: there is no allowance and no exception list.
 
 A useful message says which contract broke, not which values differed —
 pytest already prints the values. `f"expected {y}, got {x}"` adds nothing
