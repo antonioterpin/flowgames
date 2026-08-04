@@ -7,6 +7,9 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 ### Rules
 
 - Torque is sampled at `sampling_hz` from the latest filtered measurement.
+- If a sampling cycle is late, the node samples once, drops missed slots, and
+  resumes one period after that work completes. It never duplicates the latest
+  torque in a catch-up burst.
 - Publishing and logging are controlled independently by `publish_torque` and `log_torque` flags (both default to True).
 - At least one of `publish_torque` or `log_torque` must be enabled.
 - If publishing is enabled, the node must have exactly ONE data publisher topic in addition to the info topic for `config["name"]`.

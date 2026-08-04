@@ -12,6 +12,9 @@ This launcher runs camera acquisition and computes image/flow/seeding streams. T
 - `log_full_s` is a dict with optional periods in seconds for full payload logging of `image` and `flow`.
 - For image and flow, `log` means min/mean/max statistics.
 - A stream is considered active if it is either published or logged. Active streams must have a frequency specified in `sampling_hz`.
+- Stream sampling and full-payload logging use bounded reset-on-wake pacing: a
+  late cycle processes one current frame, drops missed slots, and resumes one
+  period later without a recovery burst.
 
 ### Config keys used by this launcher
 
@@ -33,6 +36,8 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 - `log` (dict[str, bool]): Per-stream log flags. For `image` and `flow`, logging records summary statistics (min/mean/max) for each channel rather than the full payload. For `seeding_density`, the payload value itself is logged.
 - `log_full_s` (dict[str, float | None]): Full payload logging periods in seconds for `image` and `flow`. When enabled, the full tensor is logged periodically in addition to the statistics recorded by `log`.
   - The interval is checked after the corresponding stream has been computed and logged, so the effective logging time depends on the stream's `sampling_hz`. As a result, the actual logging time may be slightly larger than the configured period and is aligned with the stream sampling schedule.
+  - After a stall, one current payload is logged and the deadline is re-anchored
+    one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 

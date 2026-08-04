@@ -1,5 +1,7 @@
 """Unit tests for the torque launcher logic."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -9,6 +11,7 @@ from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.torque.torque_sensor_launcher import (
+    _publish_loop,
     _resolve_rates,
     _resolve_torque_port,
     launch_torque_sensor,
@@ -16,6 +19,99 @@ from flowgames.torque.torque_sensor_launcher import (
 
 # Sentinel: the parametrized mutation deletes the key instead of setting it.
 _REMOVE = object()
+
+
+class _FakeClock:
+    """Deterministic monotonic clock advanced by fake sleeps and stalls."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def perf_counter(self) -> float:
+        """Return the current fake monotonic time."""
+        return self.now
+
+    def sleep(self, duration: float) -> None:
+        """Advance fake time by the requested sleep duration."""
+        self.now += duration
+
+
+class _FakeShutdown:
+    """Non-stopping GracefulShutdown context for deterministic loop tests."""
+
+    stop = False
+
+    def __enter__(self) -> _FakeShutdown:
+        """Enter the fake shutdown context."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Leave the fake shutdown context."""
+
+
+class _StallingTorquePublisher:
+    """Inject one stall and record the next three torque publications."""
+
+    is_stopping = False
+
+    def __init__(self, clock: _FakeClock) -> None:
+        self.clock = clock
+        self.stalled = False
+        self.publish_times: list[float] = []
+
+    def get_torque(self) -> float:
+        """Return torque after injecting a single 450 ms acquisition stall."""
+        if not self.stalled:
+            self.stalled = True
+            self.clock.now += 0.45
+        return 1.0
+
+    def publish(self, topic: str, message: Any) -> list[object]:
+        """Record publication time and stop after three samples."""
+        del topic, message
+        self.publish_times.append(self.clock.now)
+        if len(self.publish_times) == 3:
+            self.is_stopping = True
+        return []
+
+
+def test_publish_loop_drops_deadline_debt_after_stall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Torque sampling never replays missed slots as a catch-up cluster."""
+    clock = _FakeClock()
+    publisher = _StallingTorquePublisher(clock)
+    monkeypatch.setattr(
+        "flowgames.torque.torque_sensor_launcher.gg.GracefulShutdown",
+        _FakeShutdown,
+    )
+    monkeypatch.setattr(
+        "flowgames.torque.torque_sensor_launcher.time.perf_counter",
+        clock.perf_counter,
+    )
+    monkeypatch.setattr(
+        "flowgames.torque.torque_sensor_launcher.time.sleep",
+        clock.sleep,
+    )
+    monkeypatch.setattr(
+        "flowgames.torque.torque_sensor_launcher.POLLING_TIME_S",
+        0.001,
+    )
+
+    _publish_loop(
+        publisher,
+        "torque",
+        "/torque",
+        sampling_hz=10.0,
+        run_start_time=0.0,
+        should_publish=True,
+        should_log=False,
+    )
+
+    assert publisher.publish_times == pytest.approx([0.55, 0.65, 0.75]), (
+        "A 450 ms stall should yield one late sample, followed by 100 ms "
+        f"spacing; got {publisher.publish_times}."
+    )
 
 
 @pytest.fixture

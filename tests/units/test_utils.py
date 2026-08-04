@@ -20,6 +20,7 @@ from flowgames.utils import (
     TimeoutError as FlowGamesTimeoutError,
 )
 from flowgames.utils import (
+    advance_periodic_deadline,
     align_to_period_grid,
     figure_to_numpy,
     flag_to_bool,
@@ -30,6 +31,62 @@ from flowgames.utils import (
     timeout,
     to_scalar,
 )
+
+# --------------------------------------------------------------------------
+# advance_periodic_deadline
+# --------------------------------------------------------------------------
+
+
+def test_periodic_deadline_preserves_grid_when_work_finishes_on_time() -> None:
+    """On-time work advances to the next point on the existing grid."""
+    result = advance_periodic_deadline(
+        deadline=0.1,
+        period=0.1,
+        completed_at=0.11,
+    )
+
+    assert result == pytest.approx(
+        0.2
+    ), "On-time work should retain the phase-locked periodic grid."
+
+
+def test_periodic_deadline_reanchors_after_a_multi_period_stall() -> None:
+    """Missed slots are dropped and recovery waits one complete period."""
+    result = advance_periodic_deadline(
+        deadline=0.1,
+        period=0.1,
+        completed_at=0.55,
+    )
+
+    assert result == pytest.approx(0.65), (
+        "A stalled schedule should resume one period after completion, not "
+        "replay old deadlines."
+    )
+
+
+def test_periodic_deadline_is_strictly_after_completion() -> None:
+    """Completing exactly on the next slot drops it instead of running twice."""
+    result = advance_periodic_deadline(
+        deadline=0.1,
+        period=0.1,
+        completed_at=0.2,
+    )
+
+    assert result == pytest.approx(
+        0.3
+    ), "The next deadline must be strictly later than completion."
+
+
+@pytest.mark.parametrize("period", [0.0, -0.1, float("inf"), float("nan")])
+def test_periodic_deadline_rejects_non_positive_period(period: float) -> None:
+    """Periodic deadline advancement requires a positive period."""
+    with pytest.raises(ValueError, match="period must be > 0"):
+        advance_periodic_deadline(
+            deadline=0.1,
+            period=period,
+            completed_at=0.2,
+        )
+
 
 # --------------------------------------------------------------------------
 # align_to_period_grid

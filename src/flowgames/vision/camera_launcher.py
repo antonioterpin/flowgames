@@ -43,6 +43,9 @@ Config keys used by this launcher:
             be slightly larger than the configured period and is aligned with
             the stream sampling schedule.
 
+            A late log writes one current payload and re-anchors one full
+            interval after completion. Missed payloads are not replayed.
+
             Use ``null`` / ``None`` to disable full payload logging.
     - image_topic / flow_topic / seeding_density_topic:
             Output topics for published streams.
@@ -105,13 +108,44 @@ from flowgames.logging import (
     log_value,
     set_loggers,
 )
-from flowgames.utils import POLLING_TIME_S
+from flowgames.utils import (
+    POLLING_TIME_S,
+    advance_periodic_deadline,
+    align_to_period_grid,
+)
 from flowgames.vision.utils import (
     ensure_shape,
     input_checks,
     log_array_stats,
     resolve_stream_controls,
 )
+
+
+def _log_full_payloads_if_due(
+    *,
+    stream: str,
+    payloads: tuple[tuple[Any, str], ...],
+    now: float,
+    full_log_periods: dict[str, float],
+    next_full_log: dict[str, float],
+) -> bool:
+    """Log one due payload set and drop any accumulated deadline debt."""
+    deadline = next_full_log.get(stream)
+    if deadline is None or now < deadline:
+        return False
+
+    for value, prefix in payloads:
+        log_value(
+            value=value,
+            prefix=prefix,
+            logger_type="episodic",
+        )
+    next_full_log[stream] = advance_periodic_deadline(
+        deadline=deadline,
+        period=full_log_periods[stream],
+        completed_at=time.perf_counter(),
+    )
+    return True
 
 
 def launch_camera(
@@ -279,10 +313,7 @@ def launch_camera(
         period = 1.0 / hz_f
         periods[key] = period
         # Synchronize initial next_publish to run_start_time
-        next_sample = start_time
-        while next_sample < now0:
-            next_sample += period
-        next_publish[key] = next_sample
+        next_publish[key] = align_to_period_grid(start_time, now0, period)
         publish_counters[key] = 0
         last_publish[key] = now0
 
@@ -393,28 +424,24 @@ def launch_camera(
                             timing_prefix=f"timing/{name}/images_stats_compute_time_s",
                             channel_names=("1", "2"),
                         )
-                    if (
-                        "image" in next_full_log
-                        and now >= next_full_log["image"]
-                    ):
-                        log_value(
-                            value=image_pair[..., 0],
-                            prefix=f"{name}/image1",
-                            logger_type="episodic",
-                        )
-                        log_value(
-                            value=image_pair[..., 1],
-                            prefix=f"{name}/image2",
-                            logger_type="episodic",
-                        )
-                        next_full_log["image"] += full_log_periods["image"]
+                    _log_full_payloads_if_due(
+                        stream="image",
+                        payloads=(
+                            (image_pair[..., 0], f"{name}/image1"),
+                            (image_pair[..., 1], f"{name}/image2"),
+                        ),
+                        now=now,
+                        full_log_periods=full_log_periods,
+                        next_full_log=next_full_log,
+                    )
 
-                    # Clamp to now so a stall drops missed slots instead of
-                    # replaying a burst on the next fresh frames. No-op when
-                    # on schedule; only the bus-publish cadence is affected
-                    # (acquisition runs in the grab worker, decoupled).
-                    next_publish["image"] = max(
-                        next_publish["image"] + periods["image"], now
+                    # Advance on-grid when timely; after a stall, drop missed
+                    # slots and resume one period after completion. Acquisition
+                    # remains decoupled in the grab worker.
+                    next_publish["image"] = advance_periodic_deadline(
+                        deadline=next_publish["image"],
+                        period=periods["image"],
+                        completed_at=time.perf_counter(),
                     )
 
                 # Per-frame preparation state. Reset it so a future branch
@@ -538,13 +565,13 @@ def launch_camera(
                             timing_prefix=f"timing/{name}/flow_stats_compute_time_s",
                             channel_names=("x", "y"),
                         )
-                    if "flow" in next_full_log and now >= next_full_log["flow"]:
-                        log_value(
-                            value=flow,
-                            prefix=f"{name}/flow",
-                            logger_type="episodic",
-                        )
-                        next_full_log["flow"] += full_log_periods["flow"]
+                    _log_full_payloads_if_due(
+                        stream="flow",
+                        payloads=((flow, f"{name}/flow"),),
+                        now=now,
+                        full_log_periods=full_log_periods,
+                        next_full_log=next_full_log,
+                    )
                     if publish_enabled["flow"]:
                         start_publish_flow = time.perf_counter()
                         image_publisher.publish_flow(
@@ -566,8 +593,10 @@ def launch_camera(
                         )
                         publish_counters["flow"] += 1
                         last_publish["flow"] = time_after_publish
-                    next_publish["flow"] = max(
-                        next_publish["flow"] + periods["flow"], now
+                    next_publish["flow"] = advance_periodic_deadline(
+                        deadline=next_publish["flow"],
+                        period=periods["flow"],
+                        completed_at=time.perf_counter(),
                     )
 
                 if "seeding_density" in due_topics:
@@ -634,10 +663,10 @@ def launch_camera(
                         )
                         publish_counters["seeding_density"] += 1
                         last_publish["seeding_density"] = time_after_publish
-                    next_publish["seeding_density"] = max(
-                        next_publish["seeding_density"]
-                        + periods["seeding_density"],
-                        now,
+                    next_publish["seeding_density"] = advance_periodic_deadline(
+                        deadline=next_publish["seeding_density"],
+                        period=periods["seeding_density"],
+                        completed_at=time.perf_counter(),
                     )
 
     except Exception as e:
