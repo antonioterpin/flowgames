@@ -119,36 +119,35 @@ def _apisqueen_config() -> dict[str, Any]:
 
 def build_components(
     topic_hz: float | None = None,
+    ground_truth_flow: bool = False,
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
     Args:
-        topic_hz: Run every publisher at this rate instead of the shipped
-            defaults (a sim rate-stress run, e.g. 100 Hz for issue #107's
-            acceptance bar). Vision switches to the zero-latency
-            ground-truth flow estimator so the flow rate is not bounded by
-            estimation compute. None keeps the shipped rates.
+        topic_hz: Run every publisher at this rate (a sim rate-stress run,
+            e.g. 100 Hz for issue #107's acceptance bar) instead of the
+            defaults (20 Hz torque/maxon, 10 Hz vision). The flow rate then
+            shows what the configured estimator sustains at that demand.
+        ground_truth_flow: Publish the sim camera's known flow instead of
+            estimating it (zero latency), so a rate-stress run measures the
+            pipeline rather than estimation compute. Sim only.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    if topic_hz is None:
-        vision_config = build_vision_config()
-        torque_config = _torque_config()
-        maxon_config = _maxon_config()
-    else:
-        vision_config = build_vision_config(
-            image_hz=topic_hz,
-            flow_hz=topic_hz,
-            ground_truth_flow=True,
-        )
-        torque_config = _torque_config()
+    vision_config = build_vision_config(
+        image_hz=topic_hz if topic_hz is not None else 10.0,
+        flow_hz=topic_hz if topic_hz is not None else 10.0,
+        ground_truth_flow=ground_truth_flow,
+    )
+    torque_config = _torque_config()
+    maxon_config = _maxon_config()
+    if topic_hz is not None:
         torque_config["sampling_hz"] = topic_hz
         # The sim sensor must sample faster than it publishes.
         torque_config["measure_hz"] = max(
             2.0 * topic_hz, torque_config["measure_hz"]
         )
-        maxon_config = _maxon_config()
         maxon_config["sampling_hz"] = topic_hz
     return [
         ComponentSpec(

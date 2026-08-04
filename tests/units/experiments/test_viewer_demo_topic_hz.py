@@ -1,10 +1,11 @@
 """Tests for the viewer demo's --topic-hz rate-stress wiring.
 
 ``--topic-hz`` runs every publisher at the given rate (issue #107's
-acceptance bar is that the viewer keeps rates true up to 100 Hz). Vision
-switches to the zero-latency ground-truth flow estimator so the flow rate
-is not bounded by estimation compute, and the viewer pull rate gains the
-headroom the freshness protocol needs (at most one sample per poll).
+acceptance bar is that the viewer keeps rates true up to 100 Hz) and gives
+the viewer pull rate the headroom the freshness protocol needs (at most
+one sample per poll). The flow estimator stays as configured -- a
+rate-stress run shows what it sustains -- unless ``--ground-truth-flow``
+swaps in the sim camera's zero-latency known flow.
 """
 
 from __future__ import annotations
@@ -45,7 +46,11 @@ def test_build_components_default_rates_unchanged() -> None:
 def test_build_components_topic_hz_sets_every_publisher(
     sim_mode: None,
 ) -> None:
-    """--topic-hz drives torque, maxon, and both vision streams."""
+    """--topic-hz drives torque, maxon, and both vision streams.
+
+    The flow estimator stays as configured: a rate-stress run must show
+    what the real estimator sustains at the requested demand.
+    """
     configs = _configs_by_name(v0.build_components(topic_hz=100.0))
 
     assert (
@@ -62,8 +67,21 @@ def test_build_components_topic_hz_sets_every_publisher(
         "flow": 100.0,
     }, "both vision streams must publish at the requested rate"
     assert (
+        configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
+    ), "--topic-hz alone must keep the configured estimator"
+
+
+def test_build_components_ground_truth_flow_swaps_the_estimator(
+    sim_mode: None,
+) -> None:
+    """--ground-truth-flow selects the zero-latency sim estimator."""
+    configs = _configs_by_name(
+        v0.build_components(topic_hz=100.0, ground_truth_flow=True)
+    )
+
+    assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "ground_truth"
-    ), "rate-stress runs must use the zero-latency ground-truth estimator"
+    ), "the flag must swap vision to the ground-truth estimator"
 
 
 def test_build_viewer_config_default_is_the_shipped_path() -> None:

@@ -151,6 +151,33 @@ def test_get_series_thins_to_max_points_keeping_newest(monkeypatch) -> None:
     assert thinned == sorted(thinned), "samples must stay oldest-first"
 
 
+def test_get_series_since_returns_only_newer_samples(monkeypatch) -> None:
+    """``since`` slices to samples strictly newer than the given time.
+
+    The frontend keeps its own rolling buffer and passes its previous
+    poll's ``now``, so each /api/state poll transfers a small delta
+    instead of the full window.
+    """
+    clock = {"now": 0.0}
+    monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
+    buffer = TopicStreamBuffer(
+        stream_config=StreamConfig(streams=[], series=[_series("scalar")])
+    )
+    for t in range(10):
+        clock["now"] = float(t)
+        buffer.ingest({"t": float(t)})
+
+    delta = buffer.get_series("p/s", since=6.0)
+    assert [t for t, _ in delta] == [
+        7.0,
+        8.0,
+        9.0,
+    ], "only samples strictly newer than `since` must be returned"
+    assert (
+        buffer.get_series("p/s", since=9.0) == []
+    ), "no new samples -> an empty delta"
+
+
 def test_get_hz_prefers_env_arrival_counts(monkeypatch) -> None:
     """Arrival-count deltas beat sample counting for the measured rate.
 

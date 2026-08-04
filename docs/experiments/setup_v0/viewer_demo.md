@@ -56,15 +56,19 @@ Drop `--viewer` to run the nodes + agent without the browser viewer.
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    --viewer --topic-hz 100
+    --viewer --topic-hz 100 --ground-truth-flow
 ```
 
-Runs **every** publisher (torque, Maxon feedback, images, flow) at the given
-rate instead of the shipped 20/10 Hz, and raises the viewer's pull rate to
-match (the env delivers at most one fresh sample per poll, so the pull loop
-must out-pace the fastest topic). Vision publishes the sim camera's known
-flow directly — the zero-latency `ground_truth` estimator — so the flow rate
-is never bounded by estimation compute. Sim only.
+`--topic-hz` runs **every** publisher (torque, Maxon feedback, images, flow)
+at the given rate and raises the viewer's pull rate to match (the env
+delivers at most one fresh sample per poll, so the pull loop must out-pace
+the fastest topic). The flow badge then shows what the configured estimator
+sustains at that demand — use this to verify whether the estimator can run
+at a given frequency.
+
+`--ground-truth-flow` (sim only) publishes the sim camera's known flow
+directly — a zero-latency estimator — so the run measures the pipeline
+rather than estimation compute.
 
 The viewer's rate badges stay truthful at any rate: they measure the env's
 per-topic arrival counts, not rendered frames — the MJPEG streams

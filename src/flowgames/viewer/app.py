@@ -23,7 +23,7 @@ from typing import Any
 
 import goggles as gg
 import portal
-from flask import Flask, Response, jsonify, render_template
+from flask import Flask, Response, jsonify, render_template, request
 from tinyros import TinyNetworkConfig
 from werkzeug.serving import make_server
 
@@ -215,15 +215,21 @@ def api_state() -> Response:
     """Return the sliding-window samples for every numeric series.
 
     ``now`` and each sample time share a ``time.perf_counter`` clock so the
-    frontend can clip to its own window.
+    frontend can clip to its own window. With ``?since=<t>`` (the ``now`` of
+    the caller's previous poll) only newer samples are returned -- the
+    frontend keeps a rolling buffer and every poll is a small delta.
     """
     buffer = _ctx.buffer
     assert buffer is not None, "viewer buffer is None in api_state"
+    try:
+        since = float(request.args["since"])
+    except (KeyError, ValueError):
+        since = None
     series: dict[str, list[list[float]]] = {}
     hz: dict[str, float] = {}
     for panel in _ctx.layout.get("panels", []):
         for s in panel["series"]:
-            series[s["key"]] = buffer.get_series(s["key"])
+            series[s["key"]] = buffer.get_series(s["key"], since=since)
             hz[s["key"]] = round(buffer.get_hz(s["key"]), 1)
     return jsonify({"now": time.perf_counter(), "series": series, "hz": hz})
 

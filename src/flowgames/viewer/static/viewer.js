@@ -30,8 +30,32 @@
         if (el) el.textContent = fmtHz(hz);
     }
 
+    // Rolling per-series buffers: /api/state?since=<t> returns only samples
+    // newer than the previous poll's `now`, so each poll transfers a small
+    // delta and the client owns the window.
+    const seriesBuf = {};
+    let lastNow = null;
+    const PRUNE_MARGIN_S = 2;
+
+    function mergeSeries(data, replace) {
+        const incoming = data.series || {};
+        if (replace) {
+            for (const key in seriesBuf) delete seriesBuf[key];
+        }
+        for (const key in incoming) {
+            const buf = seriesBuf[key] || (seriesBuf[key] = []);
+            buf.push(...incoming[key]);
+        }
+        const horizon = (data.now || 0) - WINDOW_S - PRUNE_MARGIN_S;
+        for (const key in seriesBuf) {
+            const buf = seriesBuf[key];
+            let drop = 0;
+            while (drop < buf.length && buf[drop][0] < horizon) drop++;
+            if (drop > 0) buf.splice(0, drop);
+        }
+    }
+
     function renderPanels(state) {
-        const series = state.series || {};
         const now = state.now || 0;
         const hzMap = state.hz || {};
         (layout.panels || []).forEach((p) => {
@@ -46,13 +70,13 @@
             setHz("panel:" + p.name, panelHz);
             const lines = p.series.map((s) => ({
                 color: s.color,
-                pts: series[s.key] || [],
+                pts: seriesBuf[s.key] || [],
             }));
             drawPlot(card.querySelector(".num-plot"), lines, now, WINDOW_S);
             p.series.forEach((s) => {
                 const el = card.querySelector(`[data-readout="${s.key}"] b`);
                 if (!el) return;
-                const last = lastVal(series[s.key] || []);
+                const last = lastVal(seriesBuf[s.key] || []);
                 el.textContent = Number.isNaN(last) ? "--" : last.toFixed(3);
             });
         });
@@ -77,9 +101,16 @@
     async function pollState() {
         if (!(layout.panels || []).length) return;
         try {
-            renderPanels(
-                await (await fetch("/api/state", { cache: "no-store" })).json(),
-            );
+            const url =
+                lastNow === null ? "/api/state" : "/api/state?since=" + lastNow;
+            const data = await (await fetch(url, { cache: "no-store" })).json();
+            // A backend restart rewinds its clock: this response is empty
+            // (since is in its future), so drop the stale buffers and let
+            // the next poll refetch the full window.
+            const restarted = lastNow !== null && (data.now || 0) < lastNow;
+            mergeSeries(data, lastNow === null || restarted);
+            lastNow = restarted ? null : data.now || 0;
+            renderPanels(data);
         } catch (e) {
             /* transient: keep polling */
         }

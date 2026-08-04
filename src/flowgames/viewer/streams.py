@@ -13,6 +13,7 @@ stream families are buffered:
 from __future__ import annotations
 
 import threading
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -158,8 +159,13 @@ class TopicStreamBuffer:
         self._frame_seq: dict[str, int] = {}
         self._tx_cache: dict[str, tuple[int, np.ndarray]] = {}
         # Encoded JPEG per stream, keyed by frame seq: encoding happens once
-        # per frame no matter how many MJPEG clients are connected.
+        # per frame no matter how many MJPEG clients are connected. The
+        # per-stream encode lock serializes encoders so concurrent clients
+        # wait for the cache instead of duplicating the work.
         self._jpg_cache: dict[str, tuple[int, bytes]] = {}
+        self._encode_locks: dict[str, threading.Lock] = {
+            s.name: threading.Lock() for s in stream_config.streams
+        }
         self._spec_by_name: dict[str, StreamSpec] = {
             s.name: s for s in stream_config.streams
         }
@@ -327,16 +333,24 @@ class TopicStreamBuffer:
                 cached = self._jpg_cache.get(name)
             if cached is not None and cached[0] == seq:
                 return cached
-            # Transform + encode outside the lock; a concurrent client may
-            # duplicate this work for the same frame, which is benign.
-            frame = self.get_latest(name)
-            if frame is not None:
-                ok, jpg = cv2.imencode(".jpg", frame)
-                if ok:
-                    entry = (seq, jpg.tobytes())
+            # Transform + encode outside the buffer lock so ingest never
+            # waits on them; the per-stream encode lock serializes clients,
+            # so a concurrent one blocks briefly and then serves the cache.
+            encode_lock = self._encode_locks.get(name)
+            if encode_lock is not None:
+                with encode_lock:
                     with self._lock:
-                        self._jpg_cache[name] = entry
-                    return entry
+                        cached = self._jpg_cache.get(name)
+                    if cached is not None and cached[0] >= seq:
+                        return cached
+                    frame = self.get_latest(name)
+                    if frame is not None:
+                        ok, jpg = cv2.imencode(".jpg", frame)
+                        if ok:
+                            entry = (seq, jpg.tobytes())
+                            with self._lock:
+                                self._jpg_cache[name] = entry
+                            return entry
             # This frame can't be served (unknown stream or a failed
             # encode): skip it and block for a newer one instead of handing
             # the caller a None it would immediately retry in a hot loop.
@@ -354,27 +368,40 @@ class TopicStreamBuffer:
             self._cond.notify_all()
 
     def get_series(
-        self, name: str, max_points: int = _SERIES_MAX_POINTS
+        self,
+        name: str,
+        since: float | None = None,
+        max_points: int = _SERIES_MAX_POINTS,
     ) -> list[list[float]]:
         """Return the sliding window of ``[t, v]`` samples for a series.
 
-        At most ``max_points`` samples are returned: a high-rate series is
-        thinned by striding (newest sample always kept, for the readouts),
-        which bounds the serialization cost per poll no matter how fast the
+        With ``since``, only samples strictly newer are returned: a polling
+        frontend keeps its own rolling buffer and fetches small deltas
+        instead of re-receiving the window every poll. At most
+        ``max_points`` samples are returned either way: a high-rate series
+        is thinned by striding (newest sample always kept, for the
+        readouts), bounding the serialization cost no matter how fast the
         topic publishes.
 
         Args:
             name: Series key (``"<panel>/<label>"``).
+            since: Return only samples newer than this timestamp (the
+                ``now`` of the caller's previous poll); None returns the
+                full retained window.
             max_points: Cap on the number of samples returned.
 
         Returns:
             List of ``[perf_counter, value]`` pairs (possibly empty),
             oldest first.
         """
-        # Snapshot under the lock (a C-speed copy); thin and build the
-        # JSON-able pairs outside it so ingest never waits on the conversion.
+        # Snapshot under the lock (a C-speed copy); slice, thin, and build
+        # the JSON-able pairs outside it so ingest never waits on that.
         with self._lock:
             samples = list(self._series.get(name, ()))
+        if since is not None:
+            samples = samples[
+                bisect_right(samples, since, key=lambda s: s[0]) :
+            ]
         if len(samples) > max_points:
             stride = -(-len(samples) // max_points)
             samples = samples[::-1][::stride][::-1]
