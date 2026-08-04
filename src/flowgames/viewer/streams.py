@@ -442,7 +442,16 @@ class TopicStreamBuffer:
         horizon = now - window_s
         recent_counts = [(t, c) for t, c in count_samples if t >= horizon]
         if len(recent_counts) >= 2:
-            (t0, c0), (t1, c1) = recent_counts[0], recent_counts[-1]
+            # A counter rewind (e.g. a restarted env) would read as a
+            # negative rate; measure only the monotonic tail segment.
+            start = 0
+            for i in range(1, len(recent_counts)):
+                if recent_counts[i][1] < recent_counts[i - 1][1]:
+                    start = i
+            segment = recent_counts[start:]
+            if len(segment) < 2:
+                return 0.0
+            (t0, c0), (t1, c1) = segment[0], segment[-1]
             return (c1 - c0) / (t1 - t0) if t1 > t0 else 0.0
         times = [t for t, _ in pairs] if pairs is not None else frame_times
         recent = [t for t in times if t >= horizon]

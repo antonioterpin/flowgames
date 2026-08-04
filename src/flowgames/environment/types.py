@@ -405,6 +405,7 @@ class FlowGamesFeedback:
             run_done=run_done if run_done is not None else self.run_done,
             complete=self.complete,
             obs_freshness=self.obs_freshness,
+            obs_counts=self.obs_counts,
         )
 
     def as_numpy(self) -> FlowGamesFeedback:

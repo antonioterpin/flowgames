@@ -162,9 +162,13 @@ def visualize_flow_live(
     grid_u = u[::step, ::step]
     grid_v = v[::step, ::step]
     magnitudes = np.hypot(grid_u, grid_v)
-    typical = float(np.percentile(magnitudes, _ARROW_TYPICAL_PERCENTILE))
-    if typical <= EPS:
+    # Scale by the typical MOVING vector: a sparse field (few nonzero
+    # vectors) must still draw its arrows, so zeros stay out of the
+    # percentile instead of dragging it to 0.
+    moving = magnitudes[magnitudes > EPS]
+    if moving.size == 0:
         return frame  # nothing to draw: the field is (numerically) still
+    typical = float(np.percentile(moving, _ARROW_TYPICAL_PERCENTILE))
     cell_px = step * scale
     arrow_scale = cell_px / typical
     max_len = _ARROW_MAX_CELLS * cell_px

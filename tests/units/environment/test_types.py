@@ -511,3 +511,31 @@ def test_non_pytree_types_flatten_to_single_leaf(obj: Any) -> None:
     assert (
         treedef.num_leaves == 1
     ), f"{type(obj).__name__} should have exactly one leaf in its treedef"
+
+
+def test_feedback_conversions_preserve_obs_counts() -> None:
+    """update()/as_numpy()/as_jax()/dict round-trips carry the counts.
+
+    The viewer measures topic rates from these counts; a conversion that
+    silently drops them would blank the rate badges.
+    """
+    feedback = FlowGamesFeedback(
+        ready=True,
+        observation={"x": np.zeros(2, dtype=np.float32)},
+        reward=None,
+        obs_freshness=(("x", "fresh"),),
+        obs_counts=(("x", 7),),
+    )
+
+    assert feedback.as_numpy().obs_counts == (
+        ("x", 7),
+    ), "as_numpy must preserve obs_counts"
+    assert feedback.as_jax().obs_counts == (
+        ("x", 7),
+    ), "as_jax must preserve obs_counts"
+    assert feedback.update(ready=False).obs_counts == (
+        ("x", 7),
+    ), "update must preserve obs_counts"
+    assert FlowGamesFeedback.from_dict(feedback.to_dict()).obs_counts == (
+        ("x", 7),
+    ), "the dict round-trip must preserve obs_counts"

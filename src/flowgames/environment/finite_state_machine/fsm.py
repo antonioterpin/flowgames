@@ -59,6 +59,15 @@ class FlowGamesFSM:
             strategy=lock_strategy,
         )
 
+        # Async-obs only: cumulative per-topic arrival counts. Freshness
+        # delivers at most one sample per poll, so bursty arrivals coalesce;
+        # the counts let a consumer measure the true topic rate from deltas.
+        # Allocated here, NOT in reset(): an episode reset must not rewind a
+        # cumulative counter (a rewind reads as a negative rate downstream).
+        self._obs_counts: dict[str, dict[str, int]] = {
+            agent_id: {} for agent_id in self._agent_ids
+        }
+
         self.reset()
 
     def reset(self) -> None:
@@ -104,16 +113,10 @@ class FlowGamesFSM:
 
             # Async-obs only: topics already shown to the agent in an incomplete
             # poll since its last complete delivery (drives pending).
+            # (_obs_counts deliberately does NOT reset here: it is cumulative
+            # for the FSM's lifetime.)
             self._shown: dict[str, set[str]] = {
                 agent_id: set() for agent_id in self._agent_ids
-            }
-
-            # Async-obs only: cumulative per-topic arrival counts. Freshness
-            # delivers at most one sample per poll, so bursty arrivals
-            # coalesce; the counts let a consumer measure the true topic rate
-            # from deltas. Never reset (rates come from differences).
-            self._obs_counts: dict[str, dict[str, int]] = {
-                agent_id: {} for agent_id in self._agent_ids
             }
 
     def phase_of_agent(self, agent_id: str) -> AgentPhase:

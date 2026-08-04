@@ -362,3 +362,30 @@ def test_async_obs_counts_survive_burst_coalescing(
     assert (
         sync_fsm.on_obs_requested("A").obs_counts is None
     ), "sync agents must not carry arrival counts"
+
+
+def test_async_obs_counts_survive_episode_reset(
+    make_agents_config: Callable[..., AgentsConfig],
+) -> None:
+    """fsm.reset() (a new episode) must not rewind the arrival counters.
+
+    The counters are cumulative for the FSM's lifetime: a monitor measures
+    rates from deltas, so a rewind would read as a negative rate at every
+    episode transition.
+    """
+    cfg = make_agents_config(
+        sync_actions=True,
+        sync_obs=True,
+        obs_specs={"V": ["a"]},
+        async_obs_agents={"V"},
+    )
+    fsm = FlowGamesFSM(cfg)
+    fsm.on_observation_received("a")
+    fsm.on_observation_received("a")
+
+    fsm.reset()
+    fsm.on_observation_received("a")
+
+    assert fsm.on_obs_requested("V").obs_counts == (
+        ("a", 3),
+    ), "an episode reset must not rewind the cumulative counts"

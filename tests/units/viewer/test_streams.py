@@ -220,6 +220,29 @@ def test_get_hz_counts_decay_to_zero_for_a_quiet_topic(monkeypatch) -> None:
     ), "a frozen arrival count must read as a dead topic"
 
 
+def test_get_hz_measures_past_a_counter_rewind(monkeypatch) -> None:
+    """A counter rewind must never read as a negative rate.
+
+    The env keeps the counters monotonic across episode resets, but a
+    restarted env starts from zero; the viewer must then measure only the
+    monotonic tail instead of subtracting across the rewind.
+    """
+    clock = {"now": 0.0}
+    monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
+    buffer = TopicStreamBuffer(
+        stream_config=StreamConfig(streams=[], series=[_series("scalar")])
+    )
+    for i in range(40):
+        clock["now"] = i * 0.1
+        # 100 Hz worth of arrivals, with the counter rewinding at i=20.
+        count = 10 * i if i < 20 else 10 * (i - 20)
+        buffer.ingest({"t": 0.5}, new_topics={"t"}, counts={"t": count})
+
+    assert buffer.get_hz("p/s") == pytest.approx(
+        100.0
+    ), "the monotonic tail after the rewind must set the rate"
+
+
 def test_get_hz_without_counts_falls_back_to_samples(monkeypatch) -> None:
     """Without env counts the rate comes from sample arrivals (old path)."""
     clock = {"now": 0.0}

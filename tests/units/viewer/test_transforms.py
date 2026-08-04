@@ -154,6 +154,31 @@ def test_visualize_flow_live_survives_non_finite_values(bad: float) -> None:
     ), f"a field containing {bad} must still render to a uint8 array"
 
 
+def test_visualize_flow_live_draws_sparse_fields(monkeypatch) -> None:
+    """A single moving vector must still draw its arrow.
+
+    Zeros stay out of the arrow autoscale percentile: on a 64x64 grid with
+    ``step=8``, fewer than ~5% moving vectors used to drag the percentile
+    to 0 and the early-out drew no arrows at all.
+    """
+    calls: list[int] = []
+    real_arrowed_line = transforms_mod.cv2.arrowedLine
+
+    def counting_arrowed_line(*args, **kwargs):
+        calls.append(1)
+        return real_arrowed_line(*args, **kwargs)
+
+    monkeypatch.setattr(
+        transforms_mod.cv2, "arrowedLine", counting_arrowed_line
+    )
+    flow = np.zeros((64, 64, 2), dtype=np.float32)
+    flow[8, 8, 0] = 3.0  # exactly one moving vector, on the step-8 grid
+
+    visualize_flow_live(flow, step=8)
+
+    assert len(calls) == 1, "the one moving vector must draw exactly one arrow"
+
+
 def test_visualize_flow_live_renders_a_zero_field() -> None:
     """An all-zero field renders the neutral background with no arrows."""
     frame = visualize_flow_live(np.zeros((16, 16, 2), dtype=np.float32))
