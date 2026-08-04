@@ -41,13 +41,10 @@ PROP_AGENT_ID = "props"
 # Actuation-side publishers (torque, Maxon feedback) run at this rate.
 _ACTUATION_HZ = 20.0
 
-# Vision is paced by the camera's acquisition rate -- an independent
-# property, deliberately NOT derived from the actuation rate. The hardware
-# PIV camera + laser deliver pairs at this rate; the sim camera is
-# unconstrained, so the sim demo runs vision at the actuation rate to show
-# the flow keeping up with the commands (one field per pair, frames at
-# twice the flow rate).
-_HW_CAMERA_PAIR_HZ = 10.0
+# Camera acquisition rate (image pairs per second) for this demo. The flow
+# rate follows from it -- one field per pair, frames at twice the flow
+# rate. An independent setting in sim and on hardware alike.
+_CAMERA_PAIR_HZ = 20.0
 
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by its
 # max_actuation_speed (500 RPM) -> 0.3.
@@ -137,11 +134,9 @@ def build_components(
     Args:
         topic_hz: Run every publisher at this rate (a sim rate-stress run,
             e.g. 100 Hz for issue #107's acceptance bar) instead of the
-            defaults: actuation at ``_ACTUATION_HZ``, vision at the
-            camera's acquisition rate (``_HW_CAMERA_PAIR_HZ`` on hardware;
-            in sim the synthetic camera follows the actuation rate). The
-            flow rate then shows what the configured estimator sustains at
-            that demand.
+            defaults: actuation at ``_ACTUATION_HZ``, the camera at
+            ``_CAMERA_PAIR_HZ``. The flow rate then shows what the
+            configured estimator sustains at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the
             pipeline rather than estimation compute. Sim only.
@@ -149,12 +144,7 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    if topic_hz is not None:
-        vision_hz = topic_hz
-    elif RUN_ON_HARDWARE:
-        vision_hz = _HW_CAMERA_PAIR_HZ
-    else:
-        vision_hz = _ACTUATION_HZ
+    vision_hz = topic_hz if topic_hz is not None else _CAMERA_PAIR_HZ
     vision_config = build_vision_config(
         image_hz=vision_hz,
         flow_hz=vision_hz,
