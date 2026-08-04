@@ -19,7 +19,10 @@ repos:
             "--config=lint.pycodestyle.max-doc-length=80",
             # Docstring & pandas rules; D includes D419 so this is enough.
             # W505 enforces 80-col limit on docstrings/comments too.
-            "--select=D,PD,W505",
+            # PT is flake8-pytest-style: parametrize/fixture hygiene and
+            # pytest.raises narrowness, the test-suite rules pyproject.toml
+            # selects but this --select overrides away.
+            "--select=D,PD,W505,PT",
             # Keep D211 (no-blank-line-before-class) by ignoring conflicts:
           ]
       - id: ruff
@@ -73,12 +76,33 @@ repos:
         language: script
         types_or: [python, markdown]
         exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+      - id: assert-messages
+        name: assert-messages
+        # language: script for the same reason as the hooks above -- it runs
+        # in the code-style CI job, which installs pre-commit only.
+        # pass_filenames/always_run: the ratchet compares whole-tree counts
+        # against the baseline, which a staged subset cannot produce.
+        entry: scripts/check_assert_messages.py
+        language: script
+        pass_filenames: false
+        always_run: true
       - id: pytest
         name: pytest
-        entry: uv run pytest
+        # -p randomly re-enables pytest-randomly, which pyproject.toml turns
+        # off for plain local runs: order dependence between tests surfaces
+        # here, before a push, rather than as a mystery failure later.
+        entry: uv run pytest -p randomly
         language: system
         types: [python]
         pass_filenames: false
+        stages: [pre-push]
+      - id: patch-coverage
+        name: patch-coverage
+        # Runs after pytest so it scores the coverage.xml that run wrote.
+        entry: uv run scripts/check_patch_coverage.py
+        language: system
+        pass_filenames: false
+        always_run: true
         stages: [pre-push]
       - id: basedpyright
         name: basedpyright
