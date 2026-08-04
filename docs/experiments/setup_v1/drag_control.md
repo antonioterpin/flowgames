@@ -12,7 +12,7 @@ layout are both selected from the command line.
 | Component         | Model / Type                      | Qty |
 | ----------------- | --------------------------------- | --- |
 | Cylinder actuator | MyActuator CAN motors (IDs 1..N)  | 1-6 |
-| Propellers        | MyActuator CAN motors (IDs 30..32)| 1-3 |
+| Propellers        | MyActuator CAN motors (IDs 19..24)| 1-2 |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier  | 1   |
 | Camera            | Used when `agent.flow=true`       | 1   |
 

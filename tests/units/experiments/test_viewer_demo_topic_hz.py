@@ -1,11 +1,12 @@
-"""Tests for the viewer demo's --topic-hz rate-stress wiring.
+"""Tests for the viewer demo's --topic-hz rate-stress wiring, both setups.
 
 ``--topic-hz`` runs every publisher at the given rate (issue #107's
 acceptance bar is that the viewer keeps rates true up to 100 Hz) and gives
 the viewer pull rate the headroom the freshness protocol needs (at most
 one sample per poll). The flow estimator stays as configured -- a
 rate-stress run shows what it sustains -- unless ``--ground-truth-flow``
-swaps in the sim camera's zero-latency known flow.
+swaps in the sim camera's zero-latency known flow. In setup v1 the single
+pipeline rate also paces the sine agent's command loop.
 """
 
 from __future__ import annotations
@@ -14,13 +15,18 @@ import pytest
 
 import experiments.viewer_demo.common.vision as vision_cfg
 import experiments.viewer_demo.setup_v0.components as v0
+import experiments.viewer_demo.setup_v1.components as v1
+from experiments.viewer_demo.common import PULL_HEADROOM
 
 
 @pytest.fixture
 def sim_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the sim backend: rate-stress runs are sim-only."""
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(v1, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(vision_cfg, "RUN_ON_HARDWARE", False)
+    # Ambient hygiene: the machine's sim-rate knob must not skew the tests.
+    monkeypatch.delenv("FLOWGAMES_SIM_HZ", raising=False)
 
 
 def _configs_by_name(components: list) -> dict[str, dict]:
@@ -131,3 +137,99 @@ def test_build_viewer_config_topic_hz_raises_pull_rate() -> None:
     assert (
         config["port"] == 9925
     ), "the shipped viewer settings must carry over unchanged"
+
+
+def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
+    """Every v1 rate is the single pipeline rate in configs/rates.yaml.
+
+    One value paces the sim camera, both vision streams, the MyActuator
+    feedback, and the sine agent's command loop; nothing is derived in
+    code.
+    """
+    rate = v1._load_rate(topic_hz=None)
+    configs = _configs_by_name(v1.build_components())
+    (agent,) = v1.build_agents()
+
+    assert configs["vision"]["sampling_hz"] == {
+        "image": rate,
+        "flow": rate,
+    }, "both vision streams publish at the configured pipeline rate"
+    assert (
+        configs["myactuator"]["sampling_hz"] == rate
+    ), "motor feedback publishes at the configured pipeline rate"
+    assert (
+        agent.config["rate_hz"] == rate
+    ), "the sine agent's command loop runs at the configured pipeline rate"
+
+
+def test_v1_topic_hz_sets_every_publisher_and_the_agent(
+    sim_mode: None,
+) -> None:
+    """--topic-hz drives the camera, both streams, feedback, and the agent.
+
+    The flow estimator stays as configured: a rate-stress run must show
+    what the real estimator sustains at the requested demand.
+    """
+    configs = _configs_by_name(v1.build_components(topic_hz=100.0))
+    (agent,) = v1.build_agents(topic_hz=100.0)
+
+    assert configs["vision"]["sampling_hz"] == {
+        "image": 100.0,
+        "flow": 100.0,
+    }, "both vision streams must publish at the requested rate"
+    assert (
+        configs["vision"]["camera_config"]["sim_config"]["frame_rate"] == 100.0
+    ), "--topic-hz paces the sim camera's pair generation too"
+    assert (
+        configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
+    ), "--topic-hz alone must keep the configured estimator"
+    assert (
+        configs["myactuator"]["sampling_hz"] == 100.0
+    ), "motor feedback must publish at the requested rate"
+    assert (
+        agent.config["rate_hz"] == 100.0
+    ), "the agent must command at the requested rate"
+
+
+def test_v1_sim_rate_env_var_tunes_sim_and_loses_to_topic_hz(
+    sim_mode: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FLOWGAMES_SIM_HZ tunes the sim pipeline; the CLI override wins."""
+    monkeypatch.setenv("FLOWGAMES_SIM_HZ", "60")
+
+    assert (
+        v1._load_rate(topic_hz=None) == 60.0
+    ), "the env var must tune the sim pipeline rate"
+    assert (
+        v1._load_rate(topic_hz=100.0) == 100.0
+    ), "--topic-hz must win over the env var"
+
+
+def test_v1_hardware_ignores_the_sim_rate_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On hardware the pipeline rate is the configured value, full stop."""
+    monkeypatch.setattr(v1, "RUN_ON_HARDWARE", True)
+    monkeypatch.delenv("FLOWGAMES_SIM_HZ", raising=False)
+    configured = v1._load_rate(topic_hz=None)
+    monkeypatch.setenv("FLOWGAMES_SIM_HZ", "60")
+
+    assert (
+        v1._load_rate(topic_hz=None) == configured
+    ), "hardware must keep the configured rate despite the sim env var"
+
+
+def test_v1_build_viewer_config_topic_hz_raises_pull_rate() -> None:
+    """--topic-hz gives the v1 pull loop the same freshness headroom."""
+    shipped = v1.build_viewer_config()
+    config = v1.build_viewer_config(topic_hz=200.0)
+
+    assert config["pull_hz"] == pytest.approx(
+        PULL_HEADROOM * 200.0
+    ), "pull_hz must gain the freshness headroom over the topic rate"
+    assert (
+        config["port"] == shipped["port"]
+    ), "the shipped viewer settings must carry over unchanged"
+    assert len(config["panels"]) == len(
+        shipped["panels"]
+    ), "the generated panels must be unaffected by the rate override"

@@ -1,9 +1,10 @@
 """Run the setup-v1 viewer demo on sim or hardware.
 
 Every component node runs on the bus under a ``FlowGamesEnvironment`` while one
-sine agent commands the six MyActuator motors (cylinders 1-3 + propellers
-30-32); ``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM``
-selects the backend -- the command is identical:
+sine agent commands the MyActuator motors laid out by ``configs/motors.yaml``
+(active cylinders + propellers; ``--cylinders N`` selects the count);
+``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM`` selects
+the backend -- the command is identical:
 
     # sim (no hardware touched)
     FLOWGAMES_SIM=true uv run python -m \
@@ -27,7 +28,7 @@ from experiments.viewer_demo.common import run_demo
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
-    viewer_config_path,
+    build_viewer_config,
 )
 
 
@@ -41,6 +42,25 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Tap the bus into the browser viewer (auto-wires the node).",
     )
+    parser.add_argument(
+        "--cylinders",
+        type=int,
+        default=None,
+        help=(
+            "Active cylinder count (first N of the table in "
+            "configs/motors.yaml); default: the configured value."
+        ),
+    )
+    parser.add_argument(
+        "--topic-hz",
+        type=float,
+        default=None,
+        help=(
+            "Run every publisher and the agent loop at this rate (sim "
+            "rate-stress, e.g. 100) instead of the pipeline rate in "
+            "configs/rates.yaml; the viewer pull rate is raised to match."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -48,9 +68,15 @@ def main() -> None:
     """Build the v1 component list and run the demo until interrupted."""
     args = parse_args()
     run_demo(
-        build_components(),
-        build_agents(),
-        viewer_config=viewer_config_path() if args.viewer else None,
+        build_components(cylinders=args.cylinders, topic_hz=args.topic_hz),
+        build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
+        viewer_config=(
+            build_viewer_config(
+                cylinders=args.cylinders, topic_hz=args.topic_hz
+            )
+            if args.viewer
+            else None
+        ),
         experiment="viewer_demo_v1",
     )
 

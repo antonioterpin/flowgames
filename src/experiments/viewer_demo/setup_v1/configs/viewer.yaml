@@ -1,12 +1,7 @@
-# Viewer config for the setup-v1 demo. Two image streams (PIV pair + estimated
-# flow vorticity) and ONE panel per motor with the commanded value and the
-# measured feedback SUPERIMPOSED (like the hardware dashboard). Commanded comes
-# from the agent action (republished by the env, keyed by CAN id, normalized
-# [-1, 1]); feedback comes from the actuator's published array (positional, in
-# motor_ids order: index 0->id1 .. 5->id32) and is scaled by 1/max_actuation_
-# speed so the RPM feedback overlays the normalized command on the same axis --
-# identically in sim and on hardware. Each panel / stream shows its measured
-# publish rate (Hz).
+# Viewer config for the setup-v1 demo: the static parts only (streams,
+# ports, rates). The per-motor panels -- commanded and feedback superimposed,
+# feedback scaled onto the commanded [-1, 1] axis -- are generated from
+# configs/motors.yaml by build_viewer_config, one panel per active motor.
 name: viewer
 host: 0.0.0.0
 port: 9925         # HTTP port the browser connects to
@@ -20,10 +15,6 @@ window_seconds: 20 # sliding-window span for the numeric plots
 title: FlowGames viewer (setup v1)
 panels_title: myactuator   # section header over the per-motor grid
 
-# 1 / max_actuation_speed (350 RPM): normalizes the RPM feedback onto the
-# commanded [-1, 1] scale so the two curves overlay.
-_fb_scale: &fb_scale 0.00285714
-
 streams:
   - name: Images
     topic: /vision/images
@@ -35,35 +26,3 @@ streams:
     kind: flow
     node: vision
     transform: flow_viz
-
-panels:
-  - name: Cylinder 1
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 0, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 0, node: myactuator, scale: *fb_scale}
-  - name: Cylinder 2
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 1, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 1, node: myactuator, scale: *fb_scale}
-  - name: Cylinder 3
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 2, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 2, node: myactuator, scale: *fb_scale}
-  - name: Propeller 30
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 3, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 3, node: myactuator, scale: *fb_scale}
-  - name: Propeller 31
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 4, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 4, node: myactuator, scale: *fb_scale}
-  - name: Propeller 32
-    unit: norm
-    series:
-      - {label: commanded, topic: /myactuator/action, kind: feedback, index: 5, node: env}
-      - {label: feedback, topic: /myactuator/feedback, kind: feedback, index: 5, node: myactuator, scale: *fb_scale}

@@ -95,6 +95,25 @@ shutdown that stops every component and viewer process. Avoid `kill -9`
 (`SIGKILL`): it orphans the child processes, which then hold their ports.
 ```
 
+## Setup v1: motor layouts
+
+The v1 demo (`experiments.viewer_demo.setup_v1.run`) drives MyActuator CAN
+motors instead of the Maxon/torque pair. Its motor layout — the installed
+cylinder table (CAN ids and per-cylinder sinusoid frequencies), the
+propellers, and the RPM values — lives in `setup_v1/configs/motors.yaml`;
+the node config, the sine agent's per-motor parameters, and the viewer's
+per-motor panels are all generated from it. `--cylinders N` runs the first
+N cylinders of the table (1–6) alongside the configured propellers. The
+single pipeline rate lives in `setup_v1/configs/rates.yaml`; like v0,
+`--topic-hz N` overrides it everywhere — camera pacing, both vision
+streams, motor feedback, and the agent's command loop — and raises the
+viewer pull rate to match:
+
+```bash
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
+    --viewer --cylinders 6 --topic-hz 100
+```
+
 ## How it is wired
 
 `run.py` is a thin entry point: it passes the v0 component list and the sine

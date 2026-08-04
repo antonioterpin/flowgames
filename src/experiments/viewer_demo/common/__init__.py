@@ -18,6 +18,7 @@ physics, so it uses a zero reward and no reset sequence.
 from __future__ import annotations
 
 from experiments.viewer_demo.common.assemble import (
+    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     run_demo,
@@ -31,6 +32,7 @@ from experiments.viewer_demo.common.vision import (
 __all__ = [
     "FLOW_TOPIC",
     "IMAGES_TOPIC",
+    "PULL_HEADROOM",
     "AgentSpec",
     "ComponentSpec",
     "build_vision_config",
