@@ -30,6 +30,7 @@ REQUIRED_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
 
 OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "use_wandb": bool,
+    "wandb_extras": (dict, type(None)),
     "max_steps_per_episode": (int, type(None)),
     "max_episodes": (int, type(None)),
     "filters_config": (dict, str, type(None)),

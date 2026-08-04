@@ -244,30 +244,23 @@ def run_trial(
     )
 
     training_run_name = f"{run_name_prefix}_trial{trial_id}_{run_timestamp}"
+    env_config["experiment"] = experiment_name
     env_config["training_run_name"] = training_run_name
     env_config["max_episodes"] = n_episodes
     env_config["max_steps_per_episode"] = max_steps_per_episode
 
-    wandb_config: dict[str, Any] = {
-        "experiment": experiment_name,
-        "training_run": training_run_name,
-        "trial_id": trial_id,
-    }
+    wandb_extras: dict[str, Any] = {"trial_id": trial_id}
     # Surface each trial's resolved team params (the swept amp/freq, reward,
     # ...) so a W&B run is identifiable by its grid/optuna point.
-    wandb_config.update(_flatten_config("teams", teams_cfg))
+    wandb_extras.update(_flatten_config("teams", teams_cfg))
     if extra_wandb_config:
-        wandb_config.update(extra_wandb_config)
+        wandb_extras.update(extra_wandb_config)
+    # The environment attaches the trial's single W&B handler; these fields
+    # ride along in the run config it builds.
+    env_config["wandb_extras"] = wandb_extras
 
-    # gg.attach is inside the try so gg.finish() in the finally always
-    # runs even if the environment constructor raises.
     env = None
     try:
-        gg.attach(
-            gg.WandBHandler(project="flowgames", config=wandb_config),
-            scopes=["flowgames"],
-        )
-
         env = FlowGamesEnvironment(
             config=env_config,
             agents_config=agents_config,

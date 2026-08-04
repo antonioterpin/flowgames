@@ -27,8 +27,10 @@ class GogglesSpy:
             the construction kwargs; ``gg.attach`` annotates the entry with
             the ``scopes`` it was attached under -- together the full
             configuration goggles would key by handler name.
-        wandb: One entry per ``gg.WandBHandler`` construction, recording
-            its ``project`` and ``config``.
+        wandb: One entry per ``gg.WandBHandler`` construction, holding the
+            construction kwargs (``name``, ``project``, ``config``) and,
+            once attached, the ``scopes`` annotated by ``gg.attach``. An
+            entry without ``scopes`` was built but never attached.
     """
 
     get_logger: list[dict[str, Any]] = field(default_factory=list)
@@ -41,10 +43,9 @@ def spy_goggles(
 ) -> GogglesSpy:
     """Patch ``module.gg`` so goggles calls are recorded, not performed.
 
-    ``get_logger`` and ``WandBHandler`` return fresh ``MagicMock`` objects
-    so the code under test can keep using (and naming) them; console
-    handlers are their own config records, so the attach spy can annotate
-    the very entry the construction produced.
+    ``get_logger`` returns a fresh ``MagicMock`` so the code under test can
+    keep using it; console and W&B handlers are their own config records, so
+    the attach spy can annotate the very entry the construction produced.
     """
     spy = GogglesSpy()
 
@@ -63,9 +64,10 @@ def spy_goggles(
         spy.console.append(record)
         return record
 
-    def fake_wandb_handler(*, project: str, config: dict[str, Any]) -> Any:
-        spy.wandb.append({"project": project, "config": config})
-        return MagicMock()
+    def fake_wandb_handler(**kwargs: Any) -> dict[str, Any]:
+        record: dict[str, Any] = dict(kwargs)
+        spy.wandb.append(record)
+        return record
 
     def fake_attach(handler: Any, *, scopes: list[str]) -> None:
         if isinstance(handler, dict):

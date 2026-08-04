@@ -181,6 +181,9 @@ class FlowGamesEnvironment(TinyNode):
         self.experiment: str = config["experiment"]
         self.training_run_name: str = config["training_run_name"]
         self.use_wandb: bool = config.get("use_wandb", True)
+        self.wandb_extras: dict[str, Any] = dict(
+            config.get("wandb_extras") or {}
+        )
         self.max_steps_per_episode: int | None = config.get(
             "max_steps_per_episode", None
         )
@@ -297,9 +300,6 @@ class FlowGamesEnvironment(TinyNode):
         self._episode_done_seen_agents: set[str] = set()
         self._shutdown_done_seen_agents: set[str] = set()
         self._done_flags_condition = threading.Condition()
-
-        # WandB handler for cleanup
-        self._wandb_handler_name: str | None = None
 
         # new episode worker (prevents deadlock when calling new_episode from
         # RPC handler)
@@ -2600,18 +2600,31 @@ class FlowGamesEnvironment(TinyNode):
                 ),
             )
 
-        # Attach W&B handler if enabled
+        # The environment is the only attach point for the flowgames scope's
+        # W&B handler: a second one is a second W&B run receiving every event.
+        # Experiment entry points contribute their run-identifying fields via
+        # ``wandb_extras`` instead of attaching a handler of their own.
+        #
+        # The name is a constructor argument because goggles serializes the
+        # handler to the bus process and rebuilds it from those arguments
+        # alone; a name assigned afterwards never reaches the registry the
+        # shutdown detach looks in. This is also the only place that writes
+        # ``_wandb_handler_name``, so no later step of __init__ can clear it.
+        self._wandb_handler_name: str | None = None
         if self.use_wandb:
             self._wandb_handler_name = f"flowgames_wandb_{self.name}"
-            handler = gg.WandBHandler(
-                project=WANDB_PROJECT,
-                config={
-                    "experiment": self.experiment,
-                    "training_run": self.training_run_name,
-                },
+            gg.attach(
+                gg.WandBHandler(
+                    name=self._wandb_handler_name,
+                    project=WANDB_PROJECT,
+                    config={
+                        "experiment": self.experiment,
+                        "training_run": self.training_run_name,
+                        **self.wandb_extras,
+                    },
+                ),
+                scopes=["flowgames"],
             )
-            handler.name = self._wandb_handler_name
-            gg.attach(handler, scopes=["flowgames"])
 
         # Console output is independent of W&B: the node reports on stdout
         # whether or not metrics are also streamed to a W&B run.

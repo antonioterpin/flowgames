@@ -938,7 +938,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.1" },
+    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.2" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.1.3" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.1.0" },
@@ -3453,19 +3453,20 @@ wheels = [
 
 [[package]]
 name = "robo-goggles"
-version = "0.3.1"
+version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imageio" },
     { name = "matplotlib" },
     { name = "numpy" },
+    { name = "pillow" },
     { name = "rich" },
     { name = "ruamel-yaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/25/7fede6f9410bc6ad8b2c84b707e0af61cb1eb6d278c9e53586747a8bd9ec/robo_goggles-0.3.1.tar.gz", hash = "sha256:5197aed73b635300ab1559e9794b6ca66950286265f3df5f7348c0b0dd916471", size = 107956, upload-time = "2026-06-11T09:40:05.517Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/4b/56007671076096ea13444090df404df6ae04c27d5a453b59f21dd126a114/robo_goggles-0.3.2.tar.gz", hash = "sha256:77ac8b839dba05db64df57d0f664ce85e93945c3dacc7ae51c2a910c2484aecd", size = 111865, upload-time = "2026-08-03T13:43:16.558Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/b4/6857160e24bc58f7739e29617c375cec0782517d9b7f0c6bc28af81a9012/robo_goggles-0.3.1-py3-none-any.whl", hash = "sha256:25c3dcdf9049da066c37609e9e18c53f775e7853b52ae0f311c37da60725afe1", size = 98287, upload-time = "2026-06-11T09:40:04.04Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/3f/4e32bd7e2a999d1976cf5885d4384281f45aa453ee4321cad4db6bb467b2/robo_goggles-0.3.2-py3-none-any.whl", hash = "sha256:d6eed1f07ddd299256c9c4ab6f5549500959ebe24aef83f5fc971c37133ed8bd", size = 100972, upload-time = "2026-08-03T13:43:15.227Z" },
 ]
 
 [package.optional-dependencies]
