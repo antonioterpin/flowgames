@@ -17,8 +17,13 @@ def test_config_motor_ids_coerced_from_list() -> None:
         actuator_model="MyActuator",
         motor_ids=[1, 2],  # type: ignore[arg-type]
     )
-    assert isinstance(cfg.motor_ids, tuple)
-    assert cfg.motor_ids == (1, 2)
+    assert isinstance(
+        cfg.motor_ids, tuple
+    ), f"A YAML list must be coerced to a tuple, got {type(cfg.motor_ids)}"
+    assert cfg.motor_ids == (
+        1,
+        2,
+    ), f"motor_ids must survive coercion, got {cfg.motor_ids}"
 
 
 def test_config_bitrate_coerced_from_string() -> None:
@@ -33,7 +38,9 @@ def test_config_bitrate_coerced_from_string() -> None:
         motor_ids=(1,),
         bitrate="500K",  # type: ignore[arg-type]
     )
-    assert cfg.bitrate is CanBitrate.RATE_500K
+    assert (
+        cfg.bitrate is CanBitrate.RATE_500K
+    ), f"A string bitrate must become a CanBitrate, got {cfg.bitrate!r}"
 
 
 def test_config_requires_motor_ids() -> None:
@@ -193,7 +200,10 @@ def test_config_scalar_max_speed_broadcasts_to_all_motors() -> None:
         motor_ids=(1, 2),
         max_actuation_speed=100.0,
     )
-    assert cfg.max_actuation_speed == (100.0, 100.0)
+    assert cfg.max_actuation_speed == (
+        100.0,
+        100.0,
+    ), f"A scalar speed must broadcast to every motor, got {cfg.max_actuation_speed}"
 
 
 def test_config_per_motor_max_speed_from_list() -> None:
@@ -207,8 +217,14 @@ def test_config_per_motor_max_speed_from_list() -> None:
         motor_ids=(30, 31, 32),
         max_actuation_speed=[350.0, 350.0, 150.0],  # type: ignore[arg-type]
     )
-    assert isinstance(cfg.max_actuation_speed, tuple)
-    assert cfg.max_actuation_speed == (350.0, 350.0, 150.0)
+    assert isinstance(
+        cfg.max_actuation_speed, tuple
+    ), f"A YAML list must be coerced to a tuple, got {type(cfg.max_actuation_speed)}"
+    assert cfg.max_actuation_speed == (
+        350.0,
+        350.0,
+        150.0,
+    ), f"Per-motor speeds must survive coercion, got {cfg.max_actuation_speed}"
 
 
 def test_config_rejects_max_speed_length_mismatch() -> None:

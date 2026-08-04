@@ -1,12 +1,11 @@
 """Guard the guard: ``scripts/check_assert_messages.py`` must keep working.
 
-A bare ``assert`` reports a line number and nothing else, and no ruff rule
-enforces the house rule that every assertion says what it expected. The
-``assert-messages`` hook is the only thing that does, and it is a ratchet
-rather than a plain check: it has to reject new bare asserts, tolerate the
-ones already recorded, and tighten its own baseline when they are fixed.
-These tests pin each of those three behaviors, plus that the baseline
-committed to the repository still matches the tree.
+A bare ``assert`` says nothing about the contract it was pinning, and no
+ruff rule enforces the house rule that every assertion explains itself. The
+``assert-messages`` hook is the only thing that does, so these tests pin
+that it still finds a message-free assert, still leaves a described one
+alone, still ignores the shipped code whose asserts are preconditions
+rather than verdicts, and still reports the suite as clean.
 """
 
 from __future__ import annotations
@@ -42,152 +41,75 @@ def checker() -> ModuleType:
     return module
 
 
-@pytest.fixture
-def sandbox(
+def test_test_suite_is_clean(checker: ModuleType) -> None:
+    """No assert in the suite is missing its message."""
+    violations = checker.find_violations(checker.default_paths())
+
+    assert not violations, "These asserts carry no message:\n  " + "\n  ".join(
+        f"{path}:{line}" for path, line in violations
+    )
+
+
+def test_message_free_assert_is_flagged(
     checker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    """Point the scanner at a throwaway tree with its own baseline file."""
-    monkeypatch.setattr(checker, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(checker, "SCAN_ROOT", tmp_path / "tests")
-    monkeypatch.setattr(checker, "BASELINE", tmp_path / "baseline.txt")
-    (tmp_path / "tests").mkdir()
-    return tmp_path
-
-
-def test_baseline_matches_the_tree(checker: ModuleType) -> None:
-    """The committed baseline is neither exceeded nor out of date."""
-    counts = checker.scan(checker.default_paths())
-    baseline = checker.parse_baseline(
-        checker.BASELINE.read_text(encoding="utf-8")
-    )
-
-    over_budget = checker.regressions(counts, baseline)
-    assert not over_budget, (
-        "These files hold more bare asserts than the baseline allows:\n  "
-        + "\n  ".join(
-            f"{path}: {found} found, {allowed} allowed"
-            for path, found, allowed in over_budget
-        )
-    )
-    assert not checker.is_stale(counts, baseline), (
-        "The baseline allows more bare asserts than the tree contains. Run "
-        "scripts/check_assert_messages.py and commit the tightened file."
-    )
-
-
-def test_only_message_free_asserts_are_counted(
-    checker: ModuleType, tmp_path: Path
 ) -> None:
-    """An assert with a message does not count against the allowance."""
-    module = tmp_path / "test_example.py"
-    module.write_text(
-        "def test_a() -> None:\n"
-        "    assert 1 == 1\n"
-        "    assert 2 == 2, 'two is two'\n"
-        "    assert 3 == 3\n",
+    """A bare assert is reported with the line it sits on."""
+    monkeypatch.setattr(checker, "SCAN_ROOT", tmp_path)
+    offender = tmp_path / "test_example.py"
+    offender.write_text(
+        "def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8"
+    )
+
+    assert checker.find_violations([offender]) == [(offender, 2)], (
+        "The bare assert on line 2 must be reported, got "
+        f"{checker.find_violations([offender])}"
+    )
+
+
+def test_described_assert_is_left_alone(
+    checker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An assert carrying a message is not a violation."""
+    monkeypatch.setattr(checker, "SCAN_ROOT", tmp_path)
+    described = tmp_path / "test_example.py"
+    described.write_text(
+        "def test_a() -> None:\n    assert 1 == 1, 'one is one'\n",
         encoding="utf-8",
     )
 
-    assert checker.count_bare_asserts(module) == 2, (
-        "Expected the two message-free asserts to be counted and the third, "
-        f"which carries a message, to be ignored; got "
-        f"{checker.count_bare_asserts(module)}"
+    assert not checker.find_violations([described]), (
+        "An assert that explains itself satisfies the rule, got "
+        f"{checker.find_violations([described])}"
+    )
+
+
+def test_shipped_code_is_not_scanned(
+    checker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An assert outside ``tests/`` is a precondition, not a verdict."""
+    monkeypatch.setattr(checker, "SCAN_ROOT", tmp_path / "tests")
+    (tmp_path / "tests").mkdir()
+    module = tmp_path / "module.py"
+    module.write_text(
+        "def f(x: int) -> int:\n    assert x > 0\n    return x\n",
+        encoding="utf-8",
+    )
+
+    assert not checker.find_violations([module]), (
+        "Runtime asserts in shipped code are out of scope, got "
+        f"{checker.find_violations([module])}"
     )
 
 
 def test_unparsable_file_is_skipped(
-    checker: ModuleType, tmp_path: Path
+    checker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A syntax error is the formatter's problem, not this guard's."""
+    monkeypatch.setattr(checker, "SCAN_ROOT", tmp_path)
     broken = tmp_path / "test_broken.py"
     broken.write_text("def test_a(:\n    assert True\n", encoding="utf-8")
 
-    assert checker.count_bare_asserts(broken) == 0, (
-        "A file that does not parse should contribute nothing rather than "
-        "failing the hook on someone else's behalf"
-    )
-
-
-def test_undeclared_file_may_hold_no_bare_assert(checker: ModuleType) -> None:
-    """A file absent from the baseline is allowed zero bare asserts."""
-    over_budget = checker.regressions({"tests/units/test_new.py": 1}, {})
-
-    assert over_budget == [("tests/units/test_new.py", 1, 0)], (
-        "A new file with a bare assert must be reported as one found against "
-        f"zero allowed; got {over_budget}"
-    )
-
-
-def test_file_within_its_allowance_passes(checker: ModuleType) -> None:
-    """Recorded debt does not fail the hook until it grows."""
-    baseline = {"tests/units/test_old.py": 3}
-
-    assert not checker.regressions({"tests/units/test_old.py": 3}, baseline), (
-        "A file exactly at its allowance is the frozen state the baseline "
-        "exists to describe, not a regression"
-    )
-    assert checker.regressions(
-        {"tests/units/test_old.py": 4}, baseline
-    ), "One bare assert above the allowance is new debt and must fail"
-
-
-def test_baseline_round_trips(checker: ModuleType) -> None:
-    """Formatting then parsing a baseline returns the same counts."""
-    counts = {"tests/units/test_a.py": 2, "tests/units/test_b.py": 11}
-
-    assert checker.parse_baseline(checker.format_baseline(counts)) == counts, (
-        "The baseline is rewritten by the hook and read back on the next "
-        "run, so the two halves must agree"
-    )
-
-
-def test_malformed_baseline_row_is_rejected(checker: ModuleType) -> None:
-    """A corrupt baseline fails loudly instead of silently allowing zero."""
-    with pytest.raises(ValueError, match="Malformed baseline row"):
-        checker.parse_baseline("not-a-count tests/units/test_a.py\n")
-
-
-def test_improvement_tightens_the_baseline(
-    checker: ModuleType, sandbox: Path
-) -> None:
-    """Fixing an assert rewrites the baseline and fails the run once."""
-    (sandbox / "tests" / "test_example.py").write_text(
-        "def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    checker.BASELINE.write_text("3 tests/test_example.py\n", encoding="utf-8")
-
-    exit_code = checker.main([])
-
-    assert exit_code == 1, (
-        "Rewriting the baseline must fail the run so the tightened file gets "
-        f"committed rather than silently diverging; got {exit_code}"
-    )
-    assert checker.parse_baseline(checker.BASELINE.read_text()) == {
-        "tests/test_example.py": 1
-    }, (
-        "Expected the allowance to drop to the one bare assert left, got "
-        f"{checker.BASELINE.read_text()!r}"
-    )
-
-
-def test_explicit_paths_never_rewrite_the_baseline(
-    checker: ModuleType, sandbox: Path
-) -> None:
-    """A subset cannot tell a fixed assert from an unscanned one."""
-    module = sandbox / "tests" / "test_example.py"
-    module.write_text(
-        "def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    unscanned = "3 tests/test_other.py\n1 tests/test_example.py\n"
-    checker.BASELINE.write_text(unscanned, encoding="utf-8")
-
-    exit_code = checker.main([str(module)])
-
-    assert exit_code == 0, (
-        "The scanned file is within its allowance, so checking it alone must "
-        f"pass; got {exit_code}"
-    )
-    assert checker.BASELINE.read_text() == unscanned, (
-        "Scanning one file must leave the allowances of every other file "
-        "untouched, or a targeted run would erase the rest of the baseline"
+    assert not checker.find_violations([broken]), (
+        "A file that does not parse must be skipped rather than failing the "
+        f"hook on someone else's behalf, got {checker.find_violations([broken])}"
     )

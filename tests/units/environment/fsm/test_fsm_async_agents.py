@@ -45,8 +45,12 @@ def test_async_agent_excluded_from_both_barrier_subsets(
 ) -> None:
     """A fully-async agent is absent from both barrier subsets."""
     fsm = FlowGamesFSM(sync_actions_with_async_cfg)
-    assert fsm._obs_sync_agent_ids == ("A",)
-    assert fsm._action_sync_agent_ids == ("A",)
+    assert fsm._obs_sync_agent_ids == (
+        "A",
+    ), f"A fully-async agent must not hold the obs barrier, got {fsm._obs_sync_agent_ids}"
+    assert fsm._action_sync_agent_ids == (
+        "A",
+    ), f"A fully-async agent must not hold the action barrier, got {fsm._action_sync_agent_ids}"
     assert "V" in fsm._agent_ids, "The async agent must still be tracked."
 
 
@@ -62,8 +66,14 @@ def test_async_split_flags_select_their_barrier(
         async_action_agents={"W"},
     )
     fsm = FlowGamesFSM(cfg)
-    assert fsm._obs_sync_agent_ids == ("A", "W")
-    assert fsm._action_sync_agent_ids == ("A", "V")
+    assert fsm._obs_sync_agent_ids == (
+        "A",
+        "W",
+    ), f"Only async_obs may leave the obs barrier, got {fsm._obs_sync_agent_ids}"
+    assert fsm._action_sync_agent_ids == (
+        "A",
+        "V",
+    ), f"Only async_actions may leave the action barrier, got {fsm._action_sync_agent_ids}"
 
 
 def test_sync_action_barrier_releases_without_async_agent(
@@ -77,8 +87,12 @@ def test_sync_action_barrier_releases_without_async_agent(
 
     out = fsm.on_action_received("A")
 
-    assert [o.type for o in out] == [FSMOutcomeType.APPLY_ACTION]
-    assert {o.agent_id for o in out} == {"A"}
+    assert [o.type for o in out] == [
+        FSMOutcomeType.APPLY_ACTION
+    ], f"The sync agent alone must release the action barrier, got {out}"
+    assert {o.agent_id for o in out} == {
+        "A"
+    }, f"An async agent never acts, so only A may be released, got {out}"
 
 
 def test_async_action_agent_applies_immediately_in_sync_mode(
@@ -100,11 +114,15 @@ def test_async_action_agent_applies_immediately_in_sync_mode(
     assert [o.type for o in out] == [
         FSMOutcomeType.APPLY_ACTION
     ], "The async-actions agent must not wait for the sync agent."
-    assert out[0].agent_id == "W"
+    assert (
+        out[0].agent_id == "W"
+    ), f"An async-actions agent must apply without the barrier, got {out}"
     # The sync agent's own barrier is unaffected by W's submission.
     set_to_computing_action(fsm, "A")
     out_a = fsm.on_action_received("A")
-    assert [o.type for o in out_a] == [FSMOutcomeType.APPLY_ACTION]
+    assert [o.type for o in out_a] == [
+        FSMOutcomeType.APPLY_ACTION
+    ], f"The sync agent still releases on its own, got {out_a}"
 
 
 def test_sync_obs_barrier_releases_without_async_agent(
@@ -123,10 +141,12 @@ def test_sync_obs_barrier_releases_without_async_agent(
     # "A" needs obs1, async "V" needs obs2. Only obs1 arrives.
     out = fsm.on_observation_received("obs1")
 
-    assert fsm.phase_of_agent("A") == AgentPhase.OBS_AVAILABLE
+    assert (
+        fsm.phase_of_agent("A") == AgentPhase.OBS_AVAILABLE
+    ), f"The sync agent must reach OBS_AVAILABLE, got {fsm.phase_of_agent('A')}"
     assert any(
         o.type == FSMOutcomeType.RETURN_OBS and o.agent_id == "A" for o in out
-    )
+    ), f"The obs barrier must release without the async agent, got {out}"
 
 
 def test_async_obs_agent_stays_out_of_phase_cycle(
@@ -167,17 +187,29 @@ def test_async_obs_three_state_freshness(
     # 'a' arrives. Poll 1: a is genuinely new, but b is missing -> incomplete.
     fsm.on_observation_received("a")
     out = fsm.on_obs_requested("V")
-    assert out.complete is False
-    assert out.fresh == ("a",)
-    assert out.pending == ()
+    assert (
+        out.complete is False
+    ), "One topic of {a, b} has arrived, so obs is still partial."
+    assert out.fresh == (
+        "a",
+    ), f"The topic that just arrived is genuinely new, got {out.fresh}"
+    assert (
+        out.pending == ()
+    ), f"Nothing was glimpsed in an earlier poll yet, got {out.pending}"
 
     # 'b' arrives. Poll 2: full package -> complete. 'a' was glimpsed in poll 1
     # so it is pending (NOT marked old); 'b' is genuinely new.
     fsm.on_observation_received("b")
     out = fsm.on_obs_requested("V")
-    assert out.complete is True
-    assert out.fresh == ("b",)
-    assert out.pending == ("a",)
+    assert (
+        out.complete is True
+    ), "Both topics have arrived, so the package is complete."
+    assert out.fresh == (
+        "b",
+    ), f"Only the newly arrived topic is new, got {out.fresh}"
+    assert out.pending == (
+        "a",
+    ), f"A topic glimpsed while incomplete is pending, not old, got {out.pending}"
 
     # Poll 3: the complete delivery reset the baseline; nothing new arrived, so
     # both are stale carry-overs (genuinely old: neither new nor pending).
@@ -206,14 +238,22 @@ def test_async_obs_rearrival_counts_as_new_again(
     fsm = FlowGamesFSM(cfg)
 
     fsm.on_observation_received("a")
-    assert fsm.on_obs_requested("V").fresh == ("a",)  # shown -> seen
+    assert fsm.on_obs_requested("V").fresh == (
+        "a",
+    ), "The first poll shows the topic as new and marks it seen."
     # No new value: a is now pending, not counted again.
-    assert fsm.on_obs_requested("V").pending == ("a",)
+    assert fsm.on_obs_requested("V").pending == (
+        "a",
+    ), "A second poll with no arrival downgrades the topic to pending."
     # A fresh value for 'a' arrives -> genuinely new again on the next poll.
     fsm.on_observation_received("a")
     out = fsm.on_obs_requested("V")
-    assert out.fresh == ("a",)
-    assert out.pending == ()
+    assert out.fresh == (
+        "a",
+    ), f"A re-arrival must un-mark seen and count as new again, got {out.fresh}"
+    assert (
+        out.pending == ()
+    ), f"A re-arrived topic is new, not pending, got {out.pending}"
 
 
 def test_sync_obs_request_reports_complete_full_set(
@@ -224,10 +264,19 @@ def test_sync_obs_request_reports_complete_full_set(
     fsm.on_observation_received("obs1")
     fsm.on_observation_received("obs2")  # releases the barrier
     out = fsm.on_obs_requested("A")
-    assert out.type == FSMOutcomeType.RETURN_OBS
-    assert out.complete is True
-    assert out.fresh == ("obs1", "obs2")
-    assert out.pending == ()
+    assert (
+        out.type == FSMOutcomeType.RETURN_OBS
+    ), f"A released sync agent must be handed its obs, got {out.type}"
+    assert (
+        out.complete is True
+    ), "A sync delivery only happens with the full set."
+    assert out.fresh == (
+        "obs1",
+        "obs2",
+    ), f"A sync delivery is genuinely new throughout, got {out.fresh}"
+    assert (
+        out.pending == ()
+    ), f"A sync agent never glimpses a partial package, got {out.pending}"
 
 
 def test_all_async_run_has_empty_barrier_subsets(
@@ -243,10 +292,18 @@ def test_all_async_run_has_empty_barrier_subsets(
             async_action_agents={"V1", "V2"},
         )
     )
-    assert fsm._obs_sync_agent_ids == ()
-    assert fsm._action_sync_agent_ids == ()
+    assert (
+        fsm._obs_sync_agent_ids == ()
+    ), f"An all-async run must have no obs barrier, got {fsm._obs_sync_agent_ids}"
+    assert (
+        fsm._action_sync_agent_ids == ()
+    ), f"An all-async run must have no action barrier, got {fsm._action_sync_agent_ids}"
     # Async agents are served via on_obs_requested freshness, not the phase.
     fsm.on_observation_received("obs1")
     out = fsm.on_obs_requested("V1")
-    assert out.complete is True  # V1's only topic is present
-    assert out.fresh == ("obs1",)
+    assert (
+        out.complete is True
+    ), "V1's only topic is present, so its package is complete."
+    assert out.fresh == (
+        "obs1",
+    ), f"The arrived topic is genuinely new, got {out.fresh}"

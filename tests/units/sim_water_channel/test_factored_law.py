@@ -74,43 +74,59 @@ def _published_torque(
             actuators["p"] = [prop]
         out, state = factored_drag_law(sim_params, actuators, {}, state)
         torque = out["torque"]
-    assert torque is not None
+    assert (
+        torque is not None
+    ), "The law must have warmed up and published a torque."
     return -float(torque)
 
 
 def test_published_torque_is_plus_one_at_full_amp_low_freq() -> None:
     """Max published torque: full amplitude at f_low (1 Hz) -> +1."""
-    assert _published_torque(1.0, 1.0) == pytest.approx(1.0, abs=1e-6)
+    assert _published_torque(1.0, 1.0) == pytest.approx(
+        1.0, abs=1e-6
+    ), f"Full amplitude at f_low is the maximum, got {_published_torque(1.0, 1.0)}"
 
 
 def test_published_torque_is_minus_one_at_full_amp_high_freq() -> None:
     """Min published torque: full amplitude at f_high (3 Hz) -> -1."""
-    assert _published_torque(1.0, 3.0) == pytest.approx(-1.0, abs=1e-6)
+    assert _published_torque(1.0, 3.0) == pytest.approx(
+        -1.0, abs=1e-6
+    ), f"Full amplitude at f_high is the minimum, got {_published_torque(1.0, 3.0)}"
 
 
 def test_published_torque_is_zero_at_midpoint_freq() -> None:
     """The frequency sign crosses zero at the 2 Hz midpoint."""
-    assert _published_torque(1.0, 2.0) == pytest.approx(0.0, abs=1e-6)
+    assert _published_torque(1.0, 2.0) == pytest.approx(
+        0.0, abs=1e-6
+    ), f"The frequency sign crosses zero at the midpoint, got {_published_torque(1.0, 2.0)}"
 
 
 def test_constant_command_has_zero_torque() -> None:
     """A constant command (freq 0) carries no torque, whatever the bias."""
-    assert _published_torque(1.0, 0.0, bias=0.4) == pytest.approx(0.0, abs=1e-6)
+    assert _published_torque(1.0, 0.0, bias=0.4) == pytest.approx(
+        0.0, abs=1e-6
+    ), "A constant command carries no oscillation, whatever the bias."
 
 
 def test_torque_is_linear_in_amplitude() -> None:
     """G is linear in amplitude below the cap: half amplitude -> half torque."""
-    assert _published_torque(0.5, 1.0) == pytest.approx(0.5, abs=1e-6)
+    assert _published_torque(0.5, 1.0) == pytest.approx(
+        0.5, abs=1e-6
+    ), f"Below the cap the gain is linear in amplitude, got {_published_torque(0.5, 1.0)}"
 
 
 def test_bias_does_not_change_torque() -> None:
     """The matched filter ignores the DC bias; only the oscillation matters."""
-    assert _published_torque(0.5, 1.0, bias=0.3) == pytest.approx(0.5, abs=1e-6)
+    assert _published_torque(0.5, 1.0, bias=0.3) == pytest.approx(
+        0.5, abs=1e-6
+    ), "The matched filter must ignore the DC bias."
 
 
 def test_gain_scales_the_output() -> None:
     """The ``gain`` knob scales the published torque."""
-    assert _published_torque(1.0, 1.0, gain=2.5) == pytest.approx(2.5, abs=1e-6)
+    assert _published_torque(1.0, 1.0, gain=2.5) == pytest.approx(
+        2.5, abs=1e-6
+    ), "The gain knob must scale the published torque."
 
 
 def test_robust_to_interleaved_duplicate_pushes() -> None:
@@ -137,8 +153,12 @@ def test_robust_to_interleaved_duplicate_pushes() -> None:
         u = math.sin(2.0 * math.pi * 1.0 * motor_t)
         out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
         torque = out["torque"]
-    assert torque is not None
-    assert -float(torque) == pytest.approx(clean, abs=1e-2)
+    assert (
+        torque is not None
+    ), "The law must have warmed up and published a torque."
+    assert -float(torque) == pytest.approx(
+        clean, abs=1e-2
+    ), f"A duplicate push must not disturb the torque: {-float(torque)} vs {clean}"
 
 
 def test_argmax_is_full_amp_low_freq_argmin_is_full_amp_high_freq() -> None:
@@ -146,8 +166,14 @@ def test_argmax_is_full_amp_low_freq_argmin_is_full_amp_high_freq() -> None:
     amps = [0.25, 0.5, 0.75, 1.0]
     freqs = [0.0, 1.0, 2.0, 3.0]
     grid = {(a, f): _published_torque(a, f) for a in amps for f in freqs}
-    assert max(grid, key=lambda k: grid[k]) == (1.0, 1.0)
-    assert min(grid, key=lambda k: grid[k]) == (1.0, 3.0)
+    assert max(grid, key=lambda k: grid[k]) == (
+        1.0,
+        1.0,
+    ), f"The grid must peak at full amplitude and f_low, got {grid}"
+    assert min(grid, key=lambda k: grid[k]) == (
+        1.0,
+        3.0,
+    ), f"The grid must bottom at full amplitude and f_high, got {grid}"
 
 
 # --- Propeller-modulated resonance ---------------------------------------
@@ -182,7 +208,9 @@ def test_props_at_neutral_keep_resonance_at_f_low() -> None:
     torque = _published_torque(
         1.0, _SHIFT_F_LOW, prop=_SHIFT_NEUTRAL, **_shift_params()
     )
-    assert torque == pytest.approx(1.0, abs=1e-6)
+    assert torque == pytest.approx(
+        1.0, abs=1e-6
+    ), f"Propellers at neutral must leave the peak at f_low, got {torque}"
 
 
 def test_props_above_neutral_shift_resonance_up() -> None:
@@ -192,13 +220,17 @@ def test_props_above_neutral_shift_resonance_up() -> None:
     # The shifted peak yields the maximum published torque...
     assert _published_torque(1.0, peak, prop=prop, **_shift_params()) == (
         pytest.approx(1.0, abs=1e-6)
-    )
+    ), "More propeller must move the peak up by gain*(prop - neutral)."
     # ...while the unshifted f_low does not (it sits below resonance).
     off_peak = _published_torque(
         1.0, _SHIFT_F_LOW, prop=prop, **_shift_params()
     )
-    assert off_peak == pytest.approx(math.cos(math.pi * -0.25), abs=1e-6)
-    assert off_peak < 1.0
+    assert off_peak == pytest.approx(
+        math.cos(math.pi * -0.25), abs=1e-6
+    ), f"Off the shifted peak the torque must follow the cosine, got {off_peak}"
+    assert (
+        off_peak < 1.0
+    ), f"Only the shifted peak may reach the maximum, got {off_peak}"
 
 
 def test_props_below_neutral_shift_resonance_down() -> None:
@@ -207,7 +239,7 @@ def test_props_below_neutral_shift_resonance_down() -> None:
     peak = _SHIFT_F_LOW + _SHIFT_GAIN * (prop - _SHIFT_NEUTRAL)
     assert _published_torque(1.0, peak, prop=prop, **_shift_params()) == (
         pytest.approx(1.0, abs=1e-6)
-    )
+    ), "Less propeller must move the peak down, not only up."
 
 
 def test_resonance_peak_tracks_prop_level_monotonically() -> None:
@@ -218,14 +250,18 @@ def test_resonance_peak_tracks_prop_level_monotonically() -> None:
             f: _published_torque(1.0, f, prop=prop, **_shift_params())
             for f in freqs
         }
-        assert max(grid, key=lambda k: grid[k]) == expected_peak
+        assert (
+            max(grid, key=lambda k: grid[k]) == expected_peak
+        ), f"The argmax must track f_low + df, got {max(grid, key=lambda k: grid[k])}"
 
 
 def test_props_ignored_without_freq_shift_key() -> None:
     """No ``freq_shift_key`` -> a propeller command cannot affect the torque."""
     base = _published_torque(1.0, 1.0)
     with_prop = _published_torque(1.0, 1.0, prop=0.9)
-    assert with_prop == pytest.approx(base, abs=1e-6)
+    assert with_prop == pytest.approx(
+        base, abs=1e-6
+    ), f"Without freq_shift_key a propeller cannot move the torque: {with_prop} vs {base}"
 
 
 # --- Time base, windowing, and robustness --------------------------------
@@ -246,8 +282,12 @@ def test_default_time_base_is_logical_not_wall_clock() -> None:
         u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
         out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
         torque = out["torque"]
-    assert torque is not None
-    assert -float(torque) == pytest.approx(1.0, abs=1e-6)
+    assert (
+        torque is not None
+    ), "The logical time base must warm up like any other."
+    assert -float(torque) == pytest.approx(
+        1.0, abs=1e-6
+    ), f"step/update_hz must recover the same peak torque, got {-float(torque)}"
 
 
 def test_default_time_base_is_independent_of_wall_clock_rate() -> None:
@@ -265,10 +305,14 @@ def test_default_time_base_is_independent_of_wall_clock_rate() -> None:
             u = math.sin(2.0 * math.pi * 2.0 * (step / _HZ))
             out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
             torque = out["torque"]
-        assert torque is not None
+        assert (
+            torque is not None
+        ), "The law must have warmed up and published a torque."
         return -float(torque)
 
-    assert run() == pytest.approx(run(), abs=1e-12)
+    assert run() == pytest.approx(
+        run(), abs=1e-12
+    ), "The logical time base must not depend on how fast the caller loops."
 
 
 def test_window_stays_bounded_under_rapid_pushes() -> None:
@@ -283,7 +327,9 @@ def test_window_stays_bounded_under_rapid_pushes() -> None:
         u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
         _, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
     # A 2 s window at 30 Hz holds ~60 samples, never thousands.
-    assert len(state["buf"]) <= int(_WINDOW_S * _HZ) + 2
+    assert (
+        len(state["buf"]) <= int(_WINDOW_S * _HZ) + 2
+    ), f"The sample window must stay bounded, got {len(state['buf'])}"
 
 
 def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
@@ -306,7 +352,9 @@ def test_warmup_restarts_after_a_gap_empties_the_window() -> None:
         clk["t"] = step / _HZ
         u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
         out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
-    assert out["torque"] is not None  # warm before the gap
+    assert (
+        out["torque"] is not None
+    ), "The law is warm before the gap, so it must be publishing."
 
     clk["t"] += 1000.0  # long silence: the window prunes empty
     for step in range(10):
@@ -325,7 +373,9 @@ def test_frequencies_above_f_high_are_not_a_flat_optimum() -> None:
     """
     at_high = _published_torque(1.0, 3.0)
     above = [_published_torque(1.0, f) for f in (3.5, 4.0)]
-    assert at_high == pytest.approx(-1.0, abs=1e-6)
+    assert at_high == pytest.approx(
+        -1.0, abs=1e-6
+    ), f"f_high must be a unique minimum, not the start of a plateau, got {at_high}"
     for f_t in above:
         assert f_t > at_high + 1e-3, "plateau above f_high"
 
@@ -365,8 +415,12 @@ def test_shift_actuator_is_never_used_as_the_command_source() -> None:
             sim_params, {"p": [0.5], "m": [u]}, {}, state
         )
         torque = out["torque"]
-    assert torque is not None
-    assert -float(torque) == pytest.approx(1.0, abs=1e-6)
+    assert (
+        torque is not None
+    ), "The law must have warmed up and published a torque."
+    assert -float(torque) == pytest.approx(
+        1.0, abs=1e-6
+    ), f"The propeller topic must not be read as the command, got {-float(torque)}"
 
 
 def test_frequency_estimate_is_robust_to_jittered_timestamps() -> None:
@@ -392,9 +446,13 @@ def test_frequency_estimate_is_robust_to_jittered_timestamps() -> None:
         u = math.sin(2.0 * math.pi * 1.0 * clk["t"])
         out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
         torque = out["torque"]
-    assert torque is not None
+    assert (
+        torque is not None
+    ), "The law must have warmed up and published a torque."
     # Same optimum as the uniform case, within the jitter's tolerance.
-    assert -float(torque) == pytest.approx(1.0, abs=5e-2)
+    assert -float(torque) == pytest.approx(
+        1.0, abs=5e-2
+    ), f"Jittered timestamps must not bias the recovered frequency, got {-float(torque)}"
 
 
 def test_jittered_sampling_still_ranks_f_low_above_f_high() -> None:
@@ -415,8 +473,14 @@ def test_jittered_sampling_still_ranks_f_low_above_f_high() -> None:
             u = math.sin(2.0 * math.pi * freq * clk["t"])
             out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
             torque = out["torque"]
-        assert torque is not None
+        assert (
+            torque is not None
+        ), "The law must have warmed up and published a torque."
         return -float(torque)
 
-    assert jittered(1.0, 1) > 0.9
-    assert jittered(3.0, 2) < -0.9
+    assert (
+        jittered(1.0, 1) > 0.9
+    ), f"Under jitter f_low must still score near +1, got {jittered(1.0, 1)}"
+    assert (
+        jittered(3.0, 2) < -0.9
+    ), f"Under jitter f_high must still score near -1, got {jittered(3.0, 2)}"

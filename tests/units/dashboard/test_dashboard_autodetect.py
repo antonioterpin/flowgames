@@ -87,9 +87,12 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
         {"id": 12, "label": "propeller 12"},
         {"id": 30, "label": "propeller 30"},
         {"id": 7, "label": "motor 7"},
-    ]
+    ], f"Responders keep their label and order, extras append last: {motors}"
     # The non-responders are recorded so the UI can say they were hidden.
-    assert config["actuators"][0]["hidden_ids"] == [1, 2]
+    assert config["actuators"][0]["hidden_ids"] == [
+        1,
+        2,
+    ], f"The silent motors must be reported as hidden, got {config['actuators'][0]}"
 
 
 def test_added_motors_are_labeled_by_their_id_group(
@@ -127,7 +130,7 @@ def test_added_motors_are_labeled_by_their_id_group(
         {"id": 20, "label": "propeller 20"},
         {"id": 26, "label": "seeding 26"},
         {"id": 31, "label": "motor 31"},
-    ]
+    ], f"An unlisted responder takes its id group's label: {config['actuators'][0]['motors']}"
 
 
 def test_two_pass_union_retains_motor_seen_in_only_one_pass(
@@ -144,8 +147,14 @@ def test_two_pass_union_retains_motor_seen_in_only_one_pass(
         ]
     )
     app._autodetect_motors(config)
-    assert _ids(config) == [11, 12, 30]
-    assert len(fake.scan_calls) == 2
+    assert _ids(config) == [
+        11,
+        12,
+        30,
+    ], f"A motor seen in either probe must be kept, got {_ids(config)}"
+    assert (
+        len(fake.scan_calls) == 2
+    ), f"The bus must be probed twice before deciding, got {fake.scan_calls}"
 
 
 def test_empty_scan_hides_the_whole_actuator(
@@ -156,8 +165,12 @@ def test_empty_scan_hides_the_whole_actuator(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 1, "label": "a"}, {"id": 2, "label": "b"}])
     app._autodetect_motors(config)
-    assert _ids(config) == []
-    assert "no motors answered" in config["actuators"][0]["detect_note"]
+    assert (
+        _ids(config) == []
+    ), f"An empty scan must leave no motors, got {_ids(config)}"
+    assert (
+        "no motors answered" in config["actuators"][0]["detect_note"]
+    ), f"The note must say why the panel is empty, got {config['actuators'][0]['detect_note']}"
 
 
 def test_detect_channel_overrides_config_channel(
@@ -168,7 +181,9 @@ def test_detect_channel_overrides_config_channel(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 5, "label": "x"}], detect_channel=True)
     app._autodetect_motors(config)
-    assert fake.scan_calls[0][0] == 2  # channel 2, not the config's 0
+    assert (
+        fake.scan_calls[0][0] == 2
+    ), f"detect_channel must override the config channel, got {fake.scan_calls[0]}"
 
 
 def test_failure_hides_the_actuator_and_does_not_raise(
@@ -182,8 +197,12 @@ def test_failure_hides_the_actuator_and_does_not_raise(
     monkeypatch.setattr(app, "actuator_cls", _boom)
     config = _actuator_entry([{"id": 9, "label": "z"}])
     app._autodetect_motors(config)  # must not raise
-    assert _ids(config) == []
-    assert "driver exploded" in config["actuators"][0]["detect_note"]
+    assert (
+        _ids(config) == []
+    ), f"A scan that raised must leave no motors, got {_ids(config)}"
+    assert (
+        "driver exploded" in config["actuators"][0]["detect_note"]
+    ), f"The note must carry the failure, got {config['actuators'][0]['detect_note']}"
 
 
 def test_actuator_without_scan_bus_keeps_list(
@@ -197,7 +216,9 @@ def test_actuator_without_scan_bus_keeps_list(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: _NoScan())
     config = _actuator_entry([{"id": 1, "label": "m"}])
     app._autodetect_motors(config)
-    assert _ids(config) == [1]
+    assert _ids(config) == [
+        1
+    ], f"An actuator with no bus scan keeps its configured motors, got {_ids(config)}"
 
 
 def test_simulation_skips_scan(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -215,8 +236,10 @@ def test_simulation_skips_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app, "actuator_cls", lambda _n: _Boom())
     config = _actuator_entry([{"id": 1, "label": "m"}])
     app._autodetect_motors(config)
-    assert not called
-    assert _ids(config) == [1]
+    assert not called, "Simulation must never probe a physical bus."
+    assert _ids(config) == [
+        1
+    ], f"Simulation must build the motors from the config, got {_ids(config)}"
 
 
 def test_disabled_actuator_is_not_scanned(
@@ -227,5 +250,9 @@ def test_disabled_actuator_is_not_scanned(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 1, "label": "m"}], enabled=False)
     app._autodetect_motors(config)
-    assert not fake.scan_calls
-    assert _ids(config) == [1]
+    assert (
+        not fake.scan_calls
+    ), f"A disabled actuator must not be scanned, got {fake.scan_calls}"
+    assert _ids(config) == [
+        1
+    ], f"A disabled actuator keeps its configured motors, got {_ids(config)}"

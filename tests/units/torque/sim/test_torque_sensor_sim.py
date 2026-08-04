@@ -37,7 +37,7 @@ def sim_sensor(sim_config: TorqueSensorConfig) -> TorqueSensorSim:
 def test_sim_detect_port() -> None:
     """detect_port() returns an empty list in simulation."""
     ports = TorqueSensorSim.detect_port()
-    assert ports == []
+    assert ports == [], f"Simulation has no ports to detect, got {ports}"
 
 
 def test_sim_set_and_get_datarate(
@@ -45,7 +45,9 @@ def test_sim_set_and_get_datarate(
 ) -> None:
     """Valid datarates are accepted and returned correctly."""
     sim_sensor.set_datarate(50)
-    assert sim_sensor.get_datarate() == "50"
+    assert (
+        sim_sensor.get_datarate() == "50"
+    ), f"The datarate must round-trip as a string, got {sim_sensor.get_datarate()}"
 
 
 @pytest.mark.parametrize("rate", [0, -10, "fast", None])
@@ -64,7 +66,9 @@ def test_sim_set_zero_resets_time(
     sim_sensor.read_measurement()
     time.sleep(0.01)
     sim_sensor.set_zero()
-    assert abs(sim_sensor.last_time - sim_sensor.zero_time) < 1e-6
+    assert (
+        abs(sim_sensor.last_time - sim_sensor.zero_time) < 1e-6
+    ), "set_zero() must re-anchor last_time onto zero_time."
 
 
 def test_sim_read_measurement_type(
@@ -72,7 +76,9 @@ def test_sim_read_measurement_type(
 ) -> None:
     """read_measurement() returns a float."""
     value = sim_sensor.read_measurement()
-    assert isinstance(value, float)
+    assert isinstance(
+        value, float
+    ), f"read_measurement must return a float, got {type(value)}"
 
 
 def test_sim_read_measurement_changes_over_time(

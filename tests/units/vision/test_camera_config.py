@@ -22,8 +22,14 @@ def test_base_config_is_laser_free() -> None:
     """Laser settings live only on the triggered subclass, not the base."""
     base = {f.name for f in fields(CameraConfig)}
     triggered = {f.name for f in fields(TriggeredCameraConfig)}
-    assert "laser_port" not in base
-    assert {"laser_port", "detect_laser_port", "laser_freq"} <= triggered
+    assert (
+        "laser_port" not in base
+    ), "The base camera config must not declare laser settings."
+    assert {
+        "laser_port",
+        "detect_laser_port",
+        "laser_freq",
+    } <= triggered, f"The triggered config is missing laser fields: {triggered}"
 
 
 def test_dispatch_optolution_yields_triggered_config() -> None:

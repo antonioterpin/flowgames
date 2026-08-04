@@ -59,18 +59,32 @@ def test_becomes_ready_after_stable_for_stable_after(
     for t in (0.0, 0.1, 0.2):
         clock["t"] = t
         state, metric = collect_torque_reference(state, 5.0, **_KW)
-        assert metric == {}
-        assert "ready" not in state.extra
+        assert (
+            metric == {}
+        ), f"Nothing is reported before the timer elapses, got {metric}"
+        assert (
+            "ready" not in state.extra
+        ), f"The reference is not ready before the timer elapses, got {state.extra}"
 
     # One more stable sample past stable_after -> ready, reference set.
     clock["t"] = 1.5
     state, metric = collect_torque_reference(state, 5.0, **_KW)
-    assert state.extra["ready"] is True
-    assert state.extra["ref"] == pytest.approx(5.0)
-    assert metric == {"ref": pytest.approx(5.0)}
+    assert (
+        state.extra["ready"] is True
+    ), f"Stability for stable_after must flip ready, got {state.extra}"
+    assert state.extra["ref"] == pytest.approx(
+        5.0
+    ), f"The reference must be the window mean, got {state.extra['ref']}"
+    assert metric == {
+        "ref": pytest.approx(5.0)
+    }, f"The reference must be reported once, got {metric}"
     # Internal bookkeeping keys are cleaned up on ready.
-    assert "ref_window" not in state.extra
-    assert "ref_running_sum" not in state.extra
+    assert (
+        "ref_window" not in state.extra
+    ), f"The sliding window must be dropped once ready, got {state.extra}"
+    assert (
+        "ref_running_sum" not in state.extra
+    ), f"The running sum must be dropped once ready, got {state.extra}"
 
 
 def test_out_of_range_never_becomes_ready(clock: dict[str, float]) -> None:
@@ -84,8 +98,12 @@ def test_out_of_range_never_becomes_ready(clock: dict[str, float]) -> None:
     for t in (0.0, 0.5, 1.0, 1.5, 2.0):
         clock["t"] = t
         state, metric = collect_torque_reference(state, 100.0, **_KW)
-        assert metric == {}
-    assert "ready" not in state.extra
+        assert (
+            metric == {}
+        ), f"An out-of-range mean must report nothing, got {metric}"
+    assert (
+        "ready" not in state.extra
+    ), f"An out-of-range mean must never set the reference, got {state.extra}"
 
 
 def test_reference_tracks_the_sliding_window(clock: dict[str, float]) -> None:
@@ -107,5 +125,9 @@ def test_reference_tracks_the_sliding_window(clock: dict[str, float]) -> None:
     for t, value in ((0.0, 10.0), (0.1, 10.0), (0.2, 2.0), (0.3, 2.0)):
         clock["t"] = t
         state, metric = collect_torque_reference(state, value, **kw)
-    assert state.extra["ready"] is True
-    assert metric == {"ref": pytest.approx(2.0)}
+    assert (
+        state.extra["ready"] is True
+    ), f"The window must go stable once the old samples are evicted, got {state.extra}"
+    assert metric == {
+        "ref": pytest.approx(2.0)
+    }, f"The reference must be the last window's mean only, got {metric}"

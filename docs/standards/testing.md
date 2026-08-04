@@ -45,8 +45,11 @@ When adding tests to a new area:
 
 - Prefer `pytest.mark.parametrize` over repeated tests.
 - **Always check `tests/conftest.py`** for existing fixtures before adding new ones.
-- **Always include a descriptive message in `assert` statements** to explain
-  what exactly failed and why (e.g., `assert x == y, f"Expected {y}, got {x}"`).
+- **Always include a message in `assert` statements**, saying which contract
+  broke rather than which values differed — pytest already prints the values.
+  `assert fb.shape == (0,), f"Expected (0,), got {fb.shape}"` restates the
+  output; `assert fb.shape == (0,), f"An empty command must give empty
+  feedback, got {fb.shape}"` says what the test was for.
 - Use `pytest.mark.skip(reason=...)` for tests that need adaptation, with a
   clear reason explaining what changed.
 - **Narrow every `pytest.raises`** with `match=` (or a more specific

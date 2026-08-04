@@ -40,7 +40,9 @@ def test_apply_rejects_non_finite_command(sim: ActuatorSim, bad: float) -> None:
 def test_apply_accepts_in_range_command(sim: ActuatorSim, good: float) -> None:
     """Finite values within [-1, 1] still pass."""
     sim.apply({0: good})
-    assert sim.get_feedback()[0] == pytest.approx(good)
+    assert sim.get_feedback()[0] == pytest.approx(
+        good
+    ), f"An in-range command must be applied verbatim, got {sim.get_feedback()}"
 
 
 def test_sim_feedback_is_key_aligned_not_insertion_order(
@@ -52,7 +54,9 @@ def test_sim_feedback_is_key_aligned_not_insertion_order(
     [0.1, 0.3] the old list(values()) produced.
     """
     sim._apply_command({2: 0.1, 0: 0.3})
-    assert np.allclose(sim.get_feedback(), [0.3, 0.0, 0.1])
+    assert np.allclose(
+        sim.get_feedback(), [0.3, 0.0, 0.1]
+    ), f"Feedback must be keyed by motor id, not insertion order: {sim.get_feedback()}"
 
 
 def test_sim_empty_command_yields_empty_feedback(
@@ -60,13 +64,17 @@ def test_sim_empty_command_yields_empty_feedback(
 ) -> None:
     """An empty dict is valid and produces empty feedback (base contract)."""
     sim._apply_command({})
-    assert sim.get_feedback().shape == (0,)
+    assert sim.get_feedback().shape == (
+        0,
+    ), f"An empty command must give empty feedback, got {sim.get_feedback().shape}"
 
 
 def test_sim_dense_command_unchanged(sim: ActuatorSim) -> None:
     """The common dense {0,1,2} case is preserved (no regression)."""
     sim._apply_command({0: 0.1, 1: 0.0, 2: -0.1})
-    assert np.allclose(sim.get_feedback(), [0.1, 0.0, -0.1])
+    assert np.allclose(
+        sim.get_feedback(), [0.1, 0.0, -0.1]
+    ), f"A dense command must land unchanged, got {sim.get_feedback()}"
 
 
 def test_maxon_apply_command_handles_empty_dict() -> None:
@@ -77,7 +85,9 @@ def test_maxon_apply_command_handles_empty_dict() -> None:
     """
     maxon = object.__new__(ActuatorMaxon)
     maxon.mode = "speed"
-    assert maxon._apply_command({}) == {}
+    assert (
+        maxon._apply_command({}) == {}
+    ), "An empty command must return an empty dict, not raise."
 
 
 def test_get_actuator_config_warns_on_unknown_key(
@@ -96,9 +106,15 @@ def test_get_actuator_config_warns_on_unknown_key(
             "max_actuaton_current": 100.0,  # deliberate typo
         }
     )
-    assert cfg.actuator_model == "Maxon"
-    assert log.warning.called
-    assert "max_actuaton_current" in log.warning.call_args[0][0]
+    assert (
+        cfg.actuator_model == "Maxon"
+    ), f"The known keys must still be read, got {cfg.actuator_model}"
+    assert (
+        log.warning.called
+    ), "A dropped unknown key must be warned about, not silently lost."
+    assert (
+        "max_actuaton_current" in log.warning.call_args[0][0]
+    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
 
 
 def test_get_actuator_config_no_warning_for_launcher_keys(
@@ -116,7 +132,9 @@ def test_get_actuator_config_no_warning_for_launcher_keys(
             "log_feedback": False,
         }
     )
-    assert not log.warning.called
+    assert (
+        not log.warning.called
+    ), f"Launcher-level keys are expected here, got {log.warning.call_args_list}"
 
 
 def test_typed_configs_and_aliases_are_publicly_exported() -> None:

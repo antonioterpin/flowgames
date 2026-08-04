@@ -65,10 +65,18 @@ def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
     result = GridSolver(cfg).run(evaluator)
 
     best = max(result.trials, key=lambda t: t.scores["a"])
-    assert best.params["x"] == 1.0  # team a's optimum, not team b's (x=3)
-    assert result.objective_value == pytest.approx(0.0)
-    assert len(result.trials) == 4
-    assert all({"a", "b"} <= set(t.scores) for t in result.trials)
+    assert (
+        best.params["x"] == 1.0
+    ), f"The grid must peak the objective team, not team b, got {best.params}"
+    assert result.objective_value == pytest.approx(
+        0.0
+    ), f"The reported value is the objective team's, got {result.objective_value}"
+    assert (
+        len(result.trials) == 4
+    ), f"Every grid point must be recorded, got {len(result.trials)}"
+    assert all(
+        {"a", "b"} <= set(t.scores) for t in result.trials
+    ), f"Every trial must score both teams, got {[t.scores for t in result.trials]}"
 
 
 def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
@@ -113,7 +121,9 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
         f"Best torque {best.scores['motor']:.3f} is not within 10% of the "
         f"nominal 1 Hz reference {reference:.3f}"
     )
-    assert (tmp_path / "trials.jsonl").exists()
+    assert (
+        tmp_path / "trials.jsonl"
+    ).exists(), "The per-trial log must be written next to the results."
 
 
 def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
@@ -148,10 +158,15 @@ def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
     result = GridXOptunaSolver(cfg).run(evaluator)
 
     # Inner study reaches tb's analytic max (0, at b=2).
-    assert result.objective_value == pytest.approx(0.0, abs=1e-3)
+    assert result.objective_value == pytest.approx(
+        0.0, abs=1e-3
+    ), f"The inner study must reach the inner team's optimum, got {result.objective_value}"
     # both outer cells were explored
     cells = {t.extra.get("outer_cell") for t in result.trials}
-    assert cells == {0, 1}
+    assert cells == {
+        0,
+        1,
+    }, f"Every outer grid cell must run its own inner study, got {cells}"
 
 
 def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
@@ -191,8 +206,12 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
     result = NestedOptunaSolver(cfg).run(evaluator)
 
     # Outer reaches the bilevel optimum value 4 (a=0, b=1; see docstring).
-    assert result.objective_value == pytest.approx(4.0, abs=1e-3)
-    assert (tmp_path / "trials.jsonl").exists()
+    assert result.objective_value == pytest.approx(
+        4.0, abs=1e-3
+    ), f"The outer level must reach the bilevel optimum, got {result.objective_value}"
+    assert (
+        tmp_path / "trials.jsonl"
+    ).exists(), "The per-trial log must be written next to the results."
 
 
 def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
@@ -235,9 +254,19 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     result = GridSolver(cfg).run(evaluator)
 
     best = max(result.trials, key=lambda t: t.scores["team_motor"])
-    assert best.params[freq_key] == 1.0
-    assert best.params[amp_key] == 1.0
-    assert result.objective_value == pytest.approx(1.0)
+    assert (
+        best.params[freq_key] == 1.0
+    ), f"The grid must select the resonant frequency, got {best.params}"
+    assert (
+        best.params[amp_key] == 1.0
+    ), f"The grid must select the maximum amplitude, got {best.params}"
+    assert result.objective_value == pytest.approx(
+        1.0
+    ), f"The resonant point scores the full objective, got {result.objective_value}"
     # All 10 grid points were enumerated and logged.
-    assert len(result.trials) == 10
-    assert (tmp_path / "trials.jsonl").exists()
+    assert (
+        len(result.trials) == 10
+    ), f"Every grid point must be recorded, got {len(result.trials)}"
+    assert (
+        tmp_path / "trials.jsonl"
+    ).exists(), "The per-trial log must be written next to the results."

@@ -30,7 +30,9 @@ def test_layout_drops_actuators_without_motors() -> None:
             ]
         }
     )
-    assert [a["name"] for a in layout["actuators"]] == ["maxon"]
+    assert [a["name"] for a in layout["actuators"]] == [
+        "maxon"
+    ], f"A motorless actuator must render no panel, got {layout['actuators']}"
 
 
 def test_layout_passes_hidden_ids_through() -> None:
@@ -47,7 +49,10 @@ def test_layout_passes_hidden_ids_through() -> None:
             ]
         }
     )
-    assert layout["actuators"][0]["hidden_ids"] == [1, 2]
+    assert layout["actuators"][0]["hidden_ids"] == [
+        1,
+        2,
+    ], f"Hidden ids must reach the template, got {layout['actuators'][0]}"
 
 
 def test_layout_groups_motors_by_id_ranges() -> None:
@@ -95,14 +100,14 @@ def test_layout_groups_motors_by_id_ranges() -> None:
         "propellers",
         "seeding device",
         "other",
-    ]
+    ], f"Groups must follow the configured id ranges, leftovers last: {groups}"
     # Sorted by id within each group.
     assert [[m["id"] for m in g["motors"]] for g in groups] == [
         [1, 2],
         [19],
         [26],
         [31],
-    ]
+    ], f"Each group must hold the motors its id range covers: {groups}"
 
 
 def test_layout_drops_empty_groups() -> None:
@@ -123,7 +128,9 @@ def test_layout_drops_empty_groups() -> None:
         }
     )
     groups = layout["actuators"][0]["groups"]
-    assert [g["label"] for g in groups] == ["cylinders"]
+    assert [g["label"] for g in groups] == [
+        "cylinders"
+    ], f"A group whose range caught no motor must be dropped, got {groups}"
 
 
 def test_layout_without_groups_yields_one_unlabeled_group() -> None:
@@ -138,4 +145,4 @@ def test_layout_without_groups_yields_one_unlabeled_group() -> None:
     )
     assert layout["actuators"][0]["groups"] == [
         {"label": None, "motors": motors}
-    ]
+    ], "Without groups the panel is a single unlabeled grid."

@@ -58,8 +58,12 @@ def test_init_loggers_uses_wandb_project_from_settings(
 
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
 
-    assert len(goggles_spy.wandb) == 1
-    assert goggles_spy.wandb[0]["project"] == "custom-proj"
+    assert (
+        len(goggles_spy.wandb) == 1
+    ), f"Exactly one W&B handler is expected, got {goggles_spy.wandb}"
+    assert (
+        goggles_spy.wandb[0]["project"] == "custom-proj"
+    ), f"The project must come from settings, got {goggles_spy.wandb[0]}"
 
 
 def test_init_loggers_skips_wandb_handler_when_disabled(
@@ -68,4 +72,6 @@ def test_init_loggers_skips_wandb_handler_when_disabled(
     """No W&B handler is constructed when ``use_wandb`` is False."""
     env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=False))
 
-    assert goggles_spy.wandb == []
+    assert (
+        goggles_spy.wandb == []
+    ), f"use_wandb=False must build no handler, got {goggles_spy.wandb}"

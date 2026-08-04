@@ -93,11 +93,21 @@ def test_motor_names_restricts_and_orders(tmp_path: Path) -> None:
     traj: ReplayTrajectory = load_trajectory(
         path, rate_hz=1.0, motor_names=("c", "a")
     )
-    assert traj.motor_names == ("c", "a")
+    assert traj.motor_names == (
+        "c",
+        "a",
+    ), f"motor_names must restrict and reorder the motors, got {traj.motor_names}"
     cmd: dict[str, float] = traj.command_at(t=0.0)
-    assert list[str](cmd.keys()) == ["c", "a"]
-    assert cmd["c"] == pytest.approx(expected=0.5)
-    assert cmd["a"] == pytest.approx(expected=0.1)
+    assert list[str](cmd.keys()) == [
+        "c",
+        "a",
+    ], f"The command must follow the requested order, got {list(cmd)}"
+    assert cmd["c"] == pytest.approx(
+        expected=0.5
+    ), f"Each motor must keep its own column, got {cmd}"
+    assert cmd["a"] == pytest.approx(
+        expected=0.1
+    ), f"Each motor must keep its own column, got {cmd}"
 
 
 def test_motor_names_missing_raises(tmp_path: Path) -> None:
@@ -125,12 +135,23 @@ def test_csv_fixed_rate_basic(tmp_path: Path, write_csv: WriteCsv) -> None:
         ],
     )
     traj: ReplayTrajectory = load_trajectory(path, rate_hz=2.0)
-    assert traj.motor_names == ("prop_0", "prop_1")
-    assert traj.command_at(t=0.0)["prop_0"] == pytest.approx(expected=0.0)
-    assert traj.command_at(t=0.5)["prop_0"] == pytest.approx(expected=0.5)
-    assert traj.command_at(t=1.0)["prop_0"] == pytest.approx(expected=1.0)
+    assert traj.motor_names == (
+        "prop_0",
+        "prop_1",
+    ), f"The CSV header must name the motors, got {traj.motor_names}"
+    assert traj.command_at(t=0.0)["prop_0"] == pytest.approx(
+        expected=0.0
+    ), f"The first row must be at t=0, got {traj.command_at(t=0.0)}"
+    assert traj.command_at(t=0.5)["prop_0"] == pytest.approx(
+        expected=0.5
+    ), f"Fixed-rate rows must be indexed by time, got {traj.command_at(t=0.5)}"
+    assert traj.command_at(t=1.0)["prop_0"] == pytest.approx(
+        expected=1.0
+    ), f"Fixed-rate rows must be indexed by time, got {traj.command_at(t=1.0)}"
     # Past end: hold
-    assert traj.command_at(t=10.0)["prop_1"] == pytest.approx(expected=-1.0)
+    assert traj.command_at(t=10.0)["prop_1"] == pytest.approx(
+        expected=-1.0
+    ), f"Past the end the last row must hold, got {traj.command_at(t=10.0)}"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -176,9 +197,15 @@ def test_csv_event_unsorted_rows_are_sorted(
         ],
     )
     traj = load_trajectory(path)
-    assert traj.command_at(t=0.0)["a"] == pytest.approx(expected=0.0)
-    assert traj.command_at(t=0.5)["a"] == pytest.approx(expected=0.25)
-    assert traj.command_at(t=1.0)["a"] == pytest.approx(expected=0.5)
+    assert traj.command_at(t=0.0)["a"] == pytest.approx(
+        expected=0.0
+    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=0.0)}"
+    assert traj.command_at(t=0.5)["a"] == pytest.approx(
+        expected=0.25
+    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=0.5)}"
+    assert traj.command_at(t=1.0)["a"] == pytest.approx(
+        expected=0.5
+    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=1.0)}"
 
 
 # ──────────────────────────────────────────────────────────────────────────────

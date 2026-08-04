@@ -56,10 +56,16 @@ def test_start_workers_skips_motorless_actuator_and_reports_missing(
         },
         dashboard_state,
     )
-    assert spawned == ["maxon"]
+    assert spawned == [
+        "maxon"
+    ], f"Only an actuator with motors may spawn a worker, got {spawned}"
     status = dashboard_state.status_snapshot()
-    assert status["myactuator"] == "missing: no motors answered on CAN ch 0"
-    assert status["apisqueen"] == "off"
+    assert (
+        status["myactuator"] == "missing: no motors answered on CAN ch 0"
+    ), f"A motorless actuator must say why, got {status['myactuator']}"
+    assert (
+        status["apisqueen"] == "off"
+    ), f"A disabled actuator stays off, got {status['apisqueen']}"
 
 
 # ---- Worker.run status classification ------------------------------------
@@ -71,7 +77,9 @@ def test_setup_failure_reports_missing(
     """A worker whose setup raises reports ``missing`` (frontend hides it)."""
     _SetupFails("maxon", dashboard_state).run()
     snapshot = dashboard_state.status_snapshot()
-    assert snapshot["maxon"] == "missing: no such device"
+    assert (
+        snapshot["maxon"] == "missing: no such device"
+    ), f"A setup failure must report missing, got {snapshot['maxon']}"
 
 
 def test_loop_failure_after_setup_reports_error(
@@ -80,7 +88,9 @@ def test_loop_failure_after_setup_reports_error(
     """A worker that breaks after coming online stays visible as an error."""
     _LoopFails("torque_1", dashboard_state).run()
     snapshot = dashboard_state.status_snapshot()
-    assert snapshot["torque_1"] == "error: cable pulled"
+    assert (
+        snapshot["torque_1"] == "error: cable pulled"
+    ), f"A post-setup failure stays visible as an error, got {snapshot['torque_1']}"
 
 
 def test_torque_loop_rejects_use_before_setup(

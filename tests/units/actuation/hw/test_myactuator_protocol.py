@@ -29,8 +29,12 @@ def test_can_arbitration_ids(
 
     Wrong IDs would silently route commands to the wrong motor on a shared bus.
     """
-    assert tx_id(motor_id) == expected_tx
-    assert rx_id(motor_id) == expected_rx
+    assert (
+        tx_id(motor_id) == expected_tx
+    ), f"Motor {motor_id} must transmit on its own arbitration id, got {tx_id(motor_id)}"
+    assert (
+        rx_id(motor_id) == expected_rx
+    ), f"Motor {motor_id} must reply on its own arbitration id, got {rx_id(motor_id)}"
 
 
 @pytest.mark.parametrize("speed_dps", [100.0, -200.0, 0.0, 36.5])
@@ -42,10 +46,14 @@ def test_speed_command_encodes_target_speed(speed_dps: float) -> None:
     zero setpoints.
     """
     data = MyActuatorSpeedCommand(motor_id=1, speed_dps=speed_dps).to_bytes()
-    assert data[0] == 0xA2
+    assert (
+        data[0] == 0xA2
+    ), f"A speed command must carry the A2 command byte, got {data[0]:#04x}"
     expected_int = int(round(speed_dps * 100.0))
     decoded = struct.unpack("<i", bytes(data[4:8]))[0]
-    assert decoded == expected_int
+    assert (
+        decoded == expected_int
+    ), f"Speed must encode at 0.01 deg/s per LSB, got {decoded}"
 
 
 def test_stop_command_uses_correct_protocol_byte() -> None:
@@ -54,8 +62,12 @@ def test_stop_command_uses_correct_protocol_byte() -> None:
     The motor firmware distinguishes commands solely by the first byte.
     """
     payload = MyActuatorStopCommand(motor_id=1).to_bytes()
-    assert len(payload) == 8
-    assert payload[0] == 0x81
+    assert (
+        len(payload) == 8
+    ), f"Every CAN payload is 8 bytes, got {len(payload)}"
+    assert (
+        payload[0] == 0x81
+    ), f"Stop must be the 0x81 emergency stop, got {payload[0]:#04x}"
 
 
 def test_feedback_decodes_complete_motor_reply() -> None:
@@ -74,11 +86,21 @@ def test_feedback_decodes_complete_motor_reply() -> None:
 
     fb = MyActuatorFeedback.from_bytes(motor_id=7, data=raw)
 
-    assert fb.motor_id == 7
-    assert fb.temp_c == temp_c
-    assert abs(fb.iq_a - iq_raw / 100.0) < 1e-9
-    assert fb.speed_dps == speed_dps
-    assert fb.angle_deg == angle_deg
+    assert (
+        fb.motor_id == 7
+    ), f"The reply must be attributed to its motor, got {fb.motor_id}"
+    assert (
+        fb.temp_c == temp_c
+    ), f"Temperature must decode from its byte, got {fb.temp_c}"
+    assert (
+        abs(fb.iq_a - iq_raw / 100.0) < 1e-9
+    ), f"Current must decode at 0.01 A per LSB, got {fb.iq_a}"
+    assert (
+        fb.speed_dps == speed_dps
+    ), f"Speed must decode from its signed field, got {fb.speed_dps}"
+    assert (
+        fb.angle_deg == angle_deg
+    ), f"Angle must decode from its field, got {fb.angle_deg}"
 
 
 def test_feedback_decodes_negative_speed() -> None:
@@ -92,7 +114,9 @@ def test_feedback_decodes_negative_speed() -> None:
     packed = struct.pack("<h", speed_dps)
     raw = bytes([0xA2, 0, 0, 0, packed[0], packed[1], 0, 0])
     fb = MyActuatorFeedback.from_bytes(motor_id=1, data=raw)
-    assert fb.speed_dps == speed_dps
+    assert (
+        fb.speed_dps == speed_dps
+    ), f"A reverse-running motor must decode as negative, got {fb.speed_dps}"
 
 
 def test_feedback_angle_decoded_as_unsigned() -> None:
@@ -106,7 +130,9 @@ def test_feedback_angle_decoded_as_unsigned() -> None:
     an_b = struct.pack("<H", raw_angle)
     raw = bytes([0xA2, 0, 0, 0, 0, 0, an_b[0], an_b[1]])
     fb = MyActuatorFeedback.from_bytes(motor_id=1, data=raw)
-    assert fb.angle_deg == raw_angle
+    assert (
+        fb.angle_deg == raw_angle
+    ), f"The encoder angle is unsigned, not signed, got {fb.angle_deg}"
 
 
 @pytest.mark.parametrize("length", [0, 1, 7])
@@ -135,5 +161,9 @@ def test_can_bitrate_enum_members_are_strings(bitrate: CanBitrate) -> None:
     compatibility means config files can use '1M' and the enum value
     compares equal.
     """
-    assert isinstance(bitrate, str)
-    assert CanBitrate(bitrate.value) is bitrate
+    assert isinstance(
+        bitrate, str
+    ), f"CanBitrate members must be strings to survive YAML, got {type(bitrate)}"
+    assert (
+        CanBitrate(bitrate.value) is bitrate
+    ), f"A bitrate must round-trip through its own value, got {bitrate!r}"

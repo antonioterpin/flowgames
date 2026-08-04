@@ -154,10 +154,16 @@ def test_reset_returns_valid_observation(
     obs, info = monkeypatched_env.reset()
 
     assert isinstance(obs, dict), "Observation should be a dictionary"
-    assert "velocity" in obs
-    assert obs["velocity"].shape == (2,)
-    assert obs["pressure"].shape == (1,)
-    assert info == {}
+    assert (
+        "velocity" in obs
+    ), f"Every configured obs key must be present, got {obs.keys()}"
+    assert obs["velocity"].shape == (
+        2,
+    ), f"velocity must follow its configured shape, got {obs['velocity'].shape}"
+    assert obs["pressure"].shape == (
+        1,
+    ), f"pressure must follow its configured shape, got {obs['pressure'].shape}"
+    assert info == {}, f"reset() carries no info in this wrapper, got {info}"
 
 
 def test_step_accepts_valid_action(
@@ -192,10 +198,16 @@ def test_step_accepts_valid_action(
     }
     obs, reward, done, info = env.step(action)
 
-    assert isinstance(obs, dict)
-    assert isinstance(reward, float)
-    assert done is False
-    assert info == {}
+    assert isinstance(
+        obs, dict
+    ), f"step() must return the obs dict, got {type(obs)}"
+    assert isinstance(
+        reward, float
+    ), f"step() must return a float reward, got {type(reward)}"
+    assert (
+        done is False
+    ), "A step without episode_done must not end the episode."
+    assert info == {}, f"step() carries no info in this wrapper, got {info}"
 
 
 def test_step_propagates_done_flag(
@@ -223,7 +235,7 @@ def test_step_propagates_done_flag(
     env.reset()
 
     _, _, done, _ = env.step(env.action_space.sample())
-    assert done is True
+    assert done is True, "episode_done in the feedback must propagate to done."
 
 
 def test_close_closes_rpc_client(
@@ -232,4 +244,4 @@ def test_close_closes_rpc_client(
     """close() forwards to the RPC client."""
     client = monkeypatched_env._client
     monkeypatched_env.close()
-    assert client.closed is True
+    assert client.closed is True, "close() must forward to the RPC client."

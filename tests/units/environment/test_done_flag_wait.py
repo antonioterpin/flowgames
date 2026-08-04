@@ -154,4 +154,6 @@ def test_done_flag_wait_returns_immediately_without_agents() -> None:
 
     FlowGamesEnvironment._wait_for_done_flag_delivery(env, done_flag="episode")
 
-    assert condition.timeouts == []
+    assert (
+        condition.timeouts == []
+    ), f"Nothing to wait for, yet it waited: {condition.timeouts}"

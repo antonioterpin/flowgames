@@ -17,24 +17,37 @@ automatically, and the two checks that still need a person.
 | `assert-messages` hook | every commit | Bare `assert` statements added to `tests/` |
 | ruff `PT` rules | every commit | `pytest.raises` without `match`, parametrize/fixture style |
 | `tests/repo/test_docs_test_tree.py` | every test run | `docs/tests/` and the test tree describing each other |
-| `pytest -p randomly` | every push | Order dependence and leaked global state |
-| `patch-coverage` hook | every push | Changed lines in `src/flowgames` with no test |
+| `pytest -p randomly` | pre-push, and CI on every PR | Order dependence and leaked global state |
+| `patch-coverage` | pre-push, and CI on every PR | Changed lines in `src/flowgames` with no test |
 
-The push-stage gates are what `uv run pre-commit run --hook-stage push
---all-files` runs; the commit-stage ones also run in the code-style CI job.
+The commit-stage hooks run locally and again in the code-style CI job, which
+installs pre-commit alone — which is why the scanners under `scripts/` are
+stdlib-only.
+
+The last two run twice on purpose. Locally they are the pre-push hooks
+(`uv run pre-commit run --hook-stage push --all-files`), where the answer
+arrives before the push. In CI they run again on every pull request to
+`main`, because a hook can be skipped and a pull request cannot. Both
+invoke the same commands, so the verdicts cannot disagree.
+
+Pull requests only: a push to a work-in-progress branch pays for nothing,
+while the merge into `main` is the moment the answer has to be right. The
+job takes well under a minute — most of it preparing the dependency tree,
+which `setup-uv`'s cache keeps warm.
 
 ### Bare asserts
 
-`scripts/check_assert_messages.py` counts the message-free asserts in each
-test file and compares them against `scripts/assert_message_baseline.txt`.
-A file over its allowance fails; a file the baseline does not mention is
-allowed none. When the tree improves, the hook rewrites the baseline to the
-lower counts and fails once — commit the tightened file, exactly as you
-would commit a reformat.
+`scripts/check_assert_messages.py` reports every `assert` under `tests/`
+that carries no message. All 914 asserts in the suite have one, so the rule
+is absolute: there is no allowance and no exception list.
 
-The allowances that remain are the debt recorded in
-[issue #86](https://github.com/antonioterpin/flowgames/issues/86). They
-only ever go down.
+A useful message says which contract broke, not which values differed —
+pytest already prints the values. `f"expected {y}, got {x}"` adds nothing
+to what the failure output shows; `"An empty command must give empty
+feedback"` tells the reader what the test was for.
+
+Only `tests/` is scanned. An `assert` in shipped code is a runtime
+precondition rather than a test's verdict, and reads differently.
 
 ### Random order
 

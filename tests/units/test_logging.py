@@ -152,10 +152,20 @@ def test_create_component_loggers_scopes_and_wandb_grouping(
     )
 
     calls = spy.get_logger
-    assert calls[0]["scope"] == "flowgames.summary.motors"
-    assert calls[0]["config_wandb"] == {"node_id": "motors", "type": "summary"}
-    assert calls[1]["scope"] == "flowgames.episode0.motors"
-    assert calls[1]["config_wandb"] == {"node_id": "motors", "type": "episodes"}
+    assert (
+        calls[0]["scope"] == "flowgames.summary.motors"
+    ), f"The first logger is the node's summary scope, got {calls[0]['scope']}"
+    assert calls[0]["config_wandb"] == {
+        "node_id": "motors",
+        "type": "summary",
+    }, f"The summary logger must carry its grouping, got {calls[0]['config_wandb']}"
+    assert (
+        calls[1]["scope"] == "flowgames.episode0.motors"
+    ), f"The second logger is the node's episodic scope, got {calls[1]['scope']}"
+    assert calls[1]["config_wandb"] == {
+        "node_id": "motors",
+        "type": "episodes",
+    }, f"The episodic logger must carry its grouping, got {calls[1]['config_wandb']}"
 
 
 def test_stop_episode_logging_rotates_episodic_scope(
@@ -170,7 +180,9 @@ def test_stop_episode_logging_rotates_episodic_scope(
 
     L.stop_episode_logging()
 
-    assert [c["scope"] for c in spy.get_logger] == ["flowgames.episode1.motors"]
+    assert [c["scope"] for c in spy.get_logger] == [
+        "flowgames.episode1.motors"
+    ], f"Ending an episode must open exactly the next one, got {spy.get_logger}"
 
 
 def test_log_value_episodic_key_layout_and_time_axis() -> None:
@@ -184,9 +196,15 @@ def test_log_value_episodic_key_layout_and_time_axis() -> None:
 
     mock_episodic.dictionary.assert_called_once()
     kwargs = mock_episodic.dictionary.call_args.kwargs
-    assert kwargs["name"] == "motors"
-    assert kwargs["data"] == {"speed": 0.5}
-    assert "time" in kwargs["custom_step"]
+    assert (
+        kwargs["name"] == "motors"
+    ), f"The value must be keyed by node, got {kwargs['name']}"
+    assert kwargs["data"] == {
+        "speed": 0.5
+    }, f"The value must be keyed by topic, got {kwargs['data']}"
+    assert (
+        "time" in kwargs["custom_step"]
+    ), f"Episodic values need the time custom-step axis, got {kwargs['custom_step']}"
     mock_summary.dictionary.assert_not_called()
 
 
@@ -200,9 +218,15 @@ def test_log_value_summary_routes_to_summary_logger() -> None:
 
     mock_summary.dictionary.assert_called_once()
     kwargs = mock_summary.dictionary.call_args.kwargs
-    assert kwargs["name"] == "motors"
-    assert kwargs["data"] == {"score": 1.2}
-    assert "time" in kwargs["custom_step"]
+    assert (
+        kwargs["name"] == "motors"
+    ), f"The value must be keyed by node, got {kwargs['name']}"
+    assert kwargs["data"] == {
+        "score": 1.2
+    }, f"The value must be keyed by topic, got {kwargs['data']}"
+    assert (
+        "time" in kwargs["custom_step"]
+    ), f"Summary values need the time custom-step axis, got {kwargs['custom_step']}"
     mock_episodic.dictionary.assert_not_called()
 
 

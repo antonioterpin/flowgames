@@ -60,9 +60,15 @@ def test_diagnose_reports_socketcan_conflict(tmp_path: Any) -> None:
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, "kvaser_usb")
     )
-    assert msg is not None
-    assert "kvaser_usb" in msg
-    assert "fix-kvaser-driver.sh" in msg
+    assert (
+        msg is not None
+    ), "An adapter claimed by the in-kernel driver must be diagnosed."
+    assert (
+        "kvaser_usb" in msg
+    ), f"The diagnosis must name the conflicting driver, got {msg}"
+    assert (
+        "fix-kvaser-driver.sh" in msg
+    ), f"The diagnosis must point at the fix script, got {msg}"
 
 
 def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
@@ -72,9 +78,13 @@ def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, None)
     )
-    assert msg is not None
-    assert "no USB driver" in msg
-    assert "fix-kvaser-driver.sh" in msg
+    assert msg is not None, "An adapter with no driver bound must be diagnosed."
+    assert (
+        "no USB driver" in msg
+    ), f"The diagnosis must say the adapter is unbound, got {msg}"
+    assert (
+        "fix-kvaser-driver.sh" in msg
+    ), f"The diagnosis must point at the fix script, got {msg}"
 
 
 def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
@@ -84,9 +94,15 @@ def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, "mhydra")
     )
-    assert msg is not None
-    assert "mhydra" in msg
-    assert "linuxcan" in msg
+    assert (
+        msg is not None
+    ), "Bound to mhydra yet zero channels must be diagnosed."
+    assert (
+        "mhydra" in msg
+    ), f"The diagnosis must name the bound driver, got {msg}"
+    assert (
+        "linuxcan" in msg
+    ), f"The diagnosis must name the skewed package, got {msg}"
 
 
 def test_diagnose_none_without_kvaser_hardware(tmp_path: Any) -> None:
@@ -95,7 +111,9 @@ def test_diagnose_none_without_kvaser_hardware(tmp_path: Any) -> None:
 
     root = tmp_path / "usb"
     root.mkdir()
-    assert ActuatorMyActuator.diagnose_missing_channels(str(root)) is None
+    assert (
+        ActuatorMyActuator.diagnose_missing_channels(str(root)) is None
+    ), "With no Kvaser on USB, zero channels needs no explanation."
 
 
 def test_diagnose_reports_missing_canlib(
@@ -106,8 +124,10 @@ def test_diagnose_reports_missing_canlib(
 
     monkeypatch.setattr(m, "_canlib_module", None)
     msg = m.ActuatorMyActuator.diagnose_missing_channels(str(tmp_path))
-    assert msg is not None
-    assert "canlib" in msg
+    assert msg is not None, "A missing canlib package must be diagnosed."
+    assert (
+        "canlib" in msg
+    ), f"The diagnosis must name the missing package, got {msg}"
 
 
 def test_detect_channel_zero_channels_logs_diagnosis_once(
@@ -125,7 +145,15 @@ def test_detect_channel_zero_channels_logs_diagnosis_once(
         "diagnose_missing_channels",
         staticmethod(lambda sysfs_usb_root="": "adapter stolen -- run it"),
     )
-    assert m.ActuatorMyActuator.detect_channel() == []
-    assert m.ActuatorMyActuator.detect_channel() == []
-    assert spy_logger.error.call_count == 1
-    assert "adapter stolen" in str(spy_logger.error.call_args_list[0][0][0])
+    assert (
+        m.ActuatorMyActuator.detect_channel() == []
+    ), "With no channels detect_channel must return empty."
+    assert (
+        m.ActuatorMyActuator.detect_channel() == []
+    ), "A second call must still return empty."
+    assert (
+        spy_logger.error.call_count == 1
+    ), f"The diagnosis must be logged once, not per call, got {spy_logger.error.call_count}"
+    assert "adapter stolen" in str(
+        spy_logger.error.call_args_list[0][0][0]
+    ), f"The logged diagnosis must be the real one, got {spy_logger.error.call_args_list}"

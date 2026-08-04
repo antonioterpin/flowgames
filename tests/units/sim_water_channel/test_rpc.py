@@ -54,21 +54,29 @@ def channel_rpc(
 
 def test_get_state_before_any_command_is_none(channel_rpc: Any) -> None:
     """With no actuator pushed yet, the sensor reads None (not ready)."""
-    assert channel_rpc.get_state() == {"torque": None}
+    assert channel_rpc.get_state() == {
+        "torque": None
+    }, "Before any command the torque is not ready and reads None."
 
 
 def test_push_then_pull_applies_the_law(channel_rpc: Any) -> None:
     """A pushed command flows through update_state_fn to the pulled state."""
     channel_rpc.set_actuators({"cmd": 0.5})
-    assert channel_rpc.get_state() == {"torque": 1.0}
+    assert channel_rpc.get_state() == {
+        "torque": 1.0
+    }, "A pushed command must flow through the law to the pulled state."
 
 
 def test_latest_command_wins(channel_rpc: Any) -> None:
     """Each pull reflects the most recent pushed command."""
     channel_rpc.set_actuators({"cmd": 1.0})
-    assert channel_rpc.get_state()["torque"] == 2.0
+    assert (
+        channel_rpc.get_state()["torque"] == 2.0
+    ), "The pulled state must reflect the pushed command."
     channel_rpc.set_actuators({"cmd": -0.25})
-    assert channel_rpc.get_state()["torque"] == -0.5
+    assert (
+        channel_rpc.get_state()["torque"] == -0.5
+    ), "A later push must overwrite the previous command."
 
 
 @pytest.mark.parametrize("result", [None, "not-a-state", 3])

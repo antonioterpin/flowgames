@@ -45,19 +45,34 @@ def test_fixed_rate_indexes_by_elapsed_time(tmp_path: Path) -> None:
 
     traj: ReplayTrajectory = load_trajectory(path, rate_hz=10.0)
 
-    assert set[str](traj.motor_names) == {"prop_0", "prop_1"}
+    assert set[str](traj.motor_names) == {
+        "prop_0",
+        "prop_1",
+    }, f"Every dense column must become a motor, got {traj.motor_names}"
     # t=0 -> index 0
     cmd: dict[str, float] = traj.command_at(t=0.0)
-    assert cmd["prop_0"] == pytest.approx(expected=0.0)
-    assert cmd["prop_1"] == pytest.approx(expected=0.0)
+    assert cmd["prop_0"] == pytest.approx(
+        expected=0.0
+    ), f"t=0 must index the first row, got {cmd}"
+    assert cmd["prop_1"] == pytest.approx(
+        expected=0.0
+    ), f"t=0 must index the first row, got {cmd}"
     # t=0.25 -> index 2
     cmd = traj.command_at(t=0.25)
-    assert cmd["prop_0"] == pytest.approx(expected=0.5)
-    assert cmd["prop_1"] == pytest.approx(expected=-0.5)
+    assert cmd["prop_0"] == pytest.approx(
+        expected=0.5
+    ), f"Elapsed time must index the matching row, got {cmd}"
+    assert cmd["prop_1"] == pytest.approx(
+        expected=-0.5
+    ), f"Elapsed time must index the matching row, got {cmd}"
     # past end -> last sample (hold)
     cmd = traj.command_at(t=5.0)
-    assert cmd["prop_0"] == pytest.approx(expected=1.0)
-    assert cmd["prop_1"] == pytest.approx(expected=-1.0)
+    assert cmd["prop_0"] == pytest.approx(
+        expected=1.0
+    ), f"Past the end the last row must hold, got {cmd}"
+    assert cmd["prop_1"] == pytest.approx(
+        expected=-1.0
+    ), f"Past the end the last row must hold, got {cmd}"
 
 
 def test_fixed_rate_duration_and_exhaustion(tmp_path: Path) -> None:
@@ -65,9 +80,15 @@ def test_fixed_rate_duration_and_exhaustion(tmp_path: Path) -> None:
     path: Path = tmp_path / "traj.npz"
     np.savez(file=path, m=np.zeros(11))  # 11 samples
     traj: ReplayTrajectory = load_trajectory(path, rate_hz=10.0)
-    assert traj.duration() == pytest.approx(expected=1.0)
-    assert not traj.is_exhausted(t=1.0)
-    assert traj.is_exhausted(t=1.01)
+    assert traj.duration() == pytest.approx(
+        expected=1.0
+    ), f"Duration must be (N-1)/rate_hz, got {traj.duration()}"
+    assert not traj.is_exhausted(
+        t=1.0
+    ), "The last sample's own timestamp is still inside the trajectory."
+    assert traj.is_exhausted(
+        t=1.01
+    ), "Past the last sample the trajectory is exhausted."
 
 
 def test_from_dense_builds_a_usable_trajectory() -> None:
@@ -75,9 +96,15 @@ def test_from_dense_builds_a_usable_trajectory() -> None:
     traj = ReplayTrajectory.from_dense(
         {"m0": np.array([0.0, 1.0])}, rate_hz=1.0
     )
-    assert traj.command_at(0.0)["m0"] == 0.0
-    assert traj.command_at(1.0)["m0"] == 1.0
-    assert traj.command_at(100.0)["m0"] == 1.0
+    assert (
+        traj.command_at(0.0)["m0"] == 0.0
+    ), f"from_dense must index by time like any trajectory, got {traj.command_at(0.0)}"
+    assert (
+        traj.command_at(1.0)["m0"] == 1.0
+    ), f"from_dense must index by time like any trajectory, got {traj.command_at(1.0)}"
+    assert (
+        traj.command_at(100.0)["m0"] == 1.0
+    ), f"from_dense must hold past the end, got {traj.command_at(100.0)}"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -104,20 +131,36 @@ def test_event_motors_advance_independently(
     # Before first event not possible (t=0 has entries), but check t just
     # at 0.0 returns the first value for each.
     cmd: dict[str, float] = traj.command_at(t=0.0)
-    assert cmd["a"] == pytest.approx(expected=0.1)
-    assert cmd["b"] == pytest.approx(expected=-0.1)
+    assert cmd["a"] == pytest.approx(
+        expected=0.1
+    ), f"Each motor starts at its own first event, got {cmd}"
+    assert cmd["b"] == pytest.approx(
+        expected=-0.1
+    ), f"Each motor starts at its own first event, got {cmd}"
     # At t=0.5 motor a advances to 0.5 but b still at -0.1
     cmd = traj.command_at(0.5)
-    assert cmd["a"] == pytest.approx(expected=0.5)
-    assert cmd["b"] == pytest.approx(expected=-0.1)
+    assert cmd["a"] == pytest.approx(
+        expected=0.5
+    ), f"Motor a advances on its own event, got {cmd}"
+    assert cmd["b"] == pytest.approx(
+        expected=-0.1
+    ), f"Motor b holds until its own next event, got {cmd}"
     # At t=1.0 b advances to -0.5, a still at 0.5
     cmd = traj.command_at(t=1.0)
-    assert cmd["a"] == pytest.approx(expected=0.5)
-    assert cmd["b"] == pytest.approx(expected=-0.5)
+    assert cmd["a"] == pytest.approx(
+        expected=0.5
+    ), f"Motor a holds until its own next event, got {cmd}"
+    assert cmd["b"] == pytest.approx(
+        expected=-0.5
+    ), f"Motor b advances on its own event, got {cmd}"
     # At t=2.0 a advances to 0.9, b still at -0.5
     cmd = traj.command_at(2.0)
-    assert cmd["a"] == pytest.approx(expected=0.9)
-    assert cmd["b"] == pytest.approx(expected=-0.5)
+    assert cmd["a"] == pytest.approx(
+        expected=0.9
+    ), f"Motor a advances on its own event, got {cmd}"
+    assert cmd["b"] == pytest.approx(
+        expected=-0.5
+    ), f"Motor b holds until its own next event, got {cmd}"
 
 
 def test_event_duration_is_last_event(
@@ -134,6 +177,12 @@ def test_event_duration_is_last_event(
         ],
     )
     traj: ReplayTrajectory = load_trajectory(path)
-    assert traj.duration() == pytest.approx(expected=1.5)
-    assert not traj.is_exhausted(1.5)
-    assert traj.is_exhausted(1.51)
+    assert traj.duration() == pytest.approx(
+        expected=1.5
+    ), f"Duration must be the latest event across motors, got {traj.duration()}"
+    assert not traj.is_exhausted(
+        1.5
+    ), "The last event's own timestamp is still inside the trajectory."
+    assert traj.is_exhausted(
+        1.51
+    ), "Past the last event the trajectory is exhausted."

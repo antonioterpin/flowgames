@@ -81,8 +81,12 @@ def test_maxon_accepts_valid_position_bounds() -> None:
         position_min=0.1,
         position_max=0.9,
     )
-    assert cfg.position_min == 0.1
-    assert cfg.position_max == 0.9
+    assert (
+        cfg.position_min == 0.1
+    ), f"position_min not stored: {cfg.position_min}"
+    assert (
+        cfg.position_max == 0.9
+    ), f"position_max not stored: {cfg.position_max}"
 
 
 @pytest.mark.parametrize("counts", [0, -1, 2.5])
