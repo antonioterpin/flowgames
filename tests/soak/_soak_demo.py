@@ -17,7 +17,7 @@ from experiments.viewer_demo.common import run_demo
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
-    viewer_config_path,
+    build_viewer_config,
 )
 
 
@@ -52,7 +52,7 @@ def main() -> None:
             [("env", {"command": "sleep", "data": {"duration": args.gap_s}})]
         ]
 
-    viewer_cfg = viewer_config_path() if args.viewer else None
+    viewer_cfg = build_viewer_config() if args.viewer else None
 
     run_demo(
         build_components(),

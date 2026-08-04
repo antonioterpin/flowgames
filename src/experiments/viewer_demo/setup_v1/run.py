@@ -27,7 +27,7 @@ from experiments.viewer_demo.common import run_demo
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
-    viewer_config_path,
+    build_viewer_config,
 )
 
 
@@ -41,6 +41,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Tap the bus into the browser viewer (auto-wires the node).",
     )
+    parser.add_argument(
+        "--cylinders",
+        type=int,
+        default=None,
+        help=(
+            "Active cylinder count (first N of the table in "
+            "configs/motors.yaml); default: the configured value."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -48,9 +57,13 @@ def main() -> None:
     """Build the v1 component list and run the demo until interrupted."""
     args = parse_args()
     run_demo(
-        build_components(),
-        build_agents(),
-        viewer_config=viewer_config_path() if args.viewer else None,
+        build_components(cylinders=args.cylinders),
+        build_agents(cylinders=args.cylinders),
+        viewer_config=(
+            build_viewer_config(cylinders=args.cylinders)
+            if args.viewer
+            else None
+        ),
         experiment="viewer_demo_v1",
     )
 
