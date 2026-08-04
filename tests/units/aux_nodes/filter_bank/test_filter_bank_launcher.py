@@ -1,5 +1,7 @@
 """Unit tests for filter bank launcher."""
 
+from __future__ import annotations
+
 import threading
 import time
 from collections.abc import Callable
@@ -8,8 +10,72 @@ from unittest.mock import MagicMock, patch
 import pytest
 from tinyros import TinyNetworkConfig
 
-from flowgames.aux_nodes.filter_bank import launch_filter_bank
+from flowgames.aux_nodes.filter_bank import (
+    filter_bank_launcher,
+    launch_filter_bank,
+)
 from tests.support.null_logger import NullLogger
+
+
+class _FakeFilterClock:
+    """Deterministic clock advanced by polling and one injected stall."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def perf_counter(self) -> float:
+        """Return current fake monotonic time."""
+        return self.now
+
+    def sleep(self, duration: float) -> None:
+        """Advance time by a polling sleep."""
+        self.now += duration
+
+
+class _FilterShutdown:
+    """Non-stopping GracefulShutdown context for the timer loop."""
+
+    stop = False
+
+    def __enter__(self) -> _FilterShutdown:
+        """Enter the fake shutdown context."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Leave the fake shutdown context."""
+
+
+class _StallingFilterPublisher:
+    """Inject one stall and record three timer-driven publications."""
+
+    name = "filter_bank_node"
+    is_stopping = False
+
+    def __init__(self, clock: _FakeFilterClock) -> None:
+        self.clock = clock
+        self.stalled = False
+        self.publish_times: list[float] = []
+
+    def ready(self) -> None:
+        """Stand in for the lifecycle-ready signal."""
+
+    def publish_output(self) -> None:
+        """Inject one 450 ms stall, then record each output time."""
+        if not self.stalled:
+            self.stalled = True
+            self.clock.now += 0.45
+        self.publish_times.append(self.clock.now)
+        if len(self.publish_times) == 3:
+            self.is_stopping = True
+
+    def publish(self, topic: str, value: object) -> list[object]:
+        """Accept lifecycle messages without subscribers."""
+        del topic, value
+        return []
+
+    def stop(self) -> None:
+        """Stop the fake publisher."""
+        self.is_stopping = True
 
 
 @pytest.fixture
@@ -95,6 +161,49 @@ def test_launch_filter_bank_runs(
                 "error_message": None,
             },
         )
+
+
+def test_timer_mode_drops_deadline_debt_after_stall(
+    config: dict,
+    network_config: TinyNetworkConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Timer publishing emits one recovery value, never a catch-up burst."""
+    clock = _FakeFilterClock()
+    publisher = _StallingFilterPublisher(clock)
+    monkeypatch.setattr(
+        filter_bank_launcher, "FilterBankPublisher", lambda **_: publisher
+    )
+    monkeypatch.setattr(
+        filter_bank_launcher.gg, "GracefulShutdown", _FilterShutdown
+    )
+    monkeypatch.setattr(
+        filter_bank_launcher,
+        "create_component_loggers",
+        lambda **_: (
+            NullLogger(),
+            NullLogger(),
+        ),
+    )
+    monkeypatch.setattr(
+        filter_bank_launcher.time, "perf_counter", clock.perf_counter
+    )
+    monkeypatch.setattr(filter_bank_launcher.time, "sleep", clock.sleep)
+    monkeypatch.setattr(filter_bank_launcher, "POLLING_TIME_S", 0.001)
+    config["sampling_hz"] = 10.0
+    config["run_start_time"] = 0.0
+
+    launch_filter_bank(
+        config,
+        MagicMock(),
+        network_config,
+        filter_fn_factory=lambda: (lambda value: value),
+    )
+
+    assert publisher.publish_times == pytest.approx([0.45, 0.55, 0.65]), (
+        "A 450 ms stall should yield one late output, followed by 100 ms "
+        f"spacing; got {publisher.publish_times}."
+    )
 
 
 def test_sampling_hz_negative_raises(

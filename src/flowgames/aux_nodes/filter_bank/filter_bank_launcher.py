@@ -11,6 +11,8 @@ This launcher runs a FilterBankPublisher that:
 Important behavior:
 - The filter is advanced for each incoming sample in ``on_input``.
 - If ``sampling_hz > 0``, publishing is timer-based at that rate.
+- Timer mode drops missed slots after a stall and resumes one period after
+    completion; it never replays a catch-up burst.
 - If ``sampling_hz`` is omitted or ``0``, publishing happens immediately
     inside ``on_input`` (no timer-based sampling).
 - On ``start_episode``, the node calls ``filter_fn(None)`` to bootstrap an
@@ -102,7 +104,11 @@ from flowgames.logging import (
     get_loggers,
     set_loggers,
 )
-from flowgames.utils import POLLING_TIME_S, align_to_period_grid
+from flowgames.utils import (
+    POLLING_TIME_S,
+    advance_periodic_deadline,
+    align_to_period_grid,
+)
 
 summary_logger: gg.GogglesLogger | None = None
 episodic_logger: gg.GogglesLogger | None = None
@@ -127,6 +133,7 @@ def launch_filter_bank(
     Notes:
         - Filter reset is command-driven, not automatic on episode boundaries.
         - ``sampling_hz > 0`` enables timer-based publishing.
+        - A late timer publishes once, drops missed slots, and re-anchors.
         - Missing/zero ``sampling_hz`` enables publish-on-input mode.
     """
     input_checks(config, network_config, filter_fn_factory)
@@ -198,7 +205,11 @@ def launch_filter_bank(
 
                 if timer_mode and now >= next_publish:
                     publisher.publish_output()
-                    next_publish += period
+                    next_publish = advance_periodic_deadline(
+                        deadline=next_publish,
+                        period=period,
+                        completed_at=time.perf_counter(),
+                    )
 
                 time.sleep(POLLING_TIME_S)
     except Exception as e:

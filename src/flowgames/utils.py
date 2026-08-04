@@ -63,6 +63,40 @@ def pick_detected_device(
     return detected[index]
 
 
+def advance_periodic_deadline(
+    *,
+    deadline: float,
+    period: float,
+    completed_at: float,
+) -> float:
+    """Advance a periodic deadline without accumulating catch-up debt.
+
+    Work that completes before its following slot remains phase-locked to the
+    existing grid. If that slot is already due, every missed slot is dropped
+    and the schedule is re-anchored one full period after completion. The
+    returned deadline is therefore always strictly later than
+    ``completed_at``.
+
+    Args:
+        deadline: Deadline of the work that just completed.
+        period: Positive schedule period in seconds.
+        completed_at: Monotonic timestamp after the work completed.
+
+    Returns:
+        The next deadline, strictly later than ``completed_at``.
+
+    Raises:
+        ValueError: If ``period`` is not positive and finite.
+    """
+    if not math.isfinite(period) or period <= 0.0:
+        raise ValueError("period must be > 0 and finite")
+
+    next_deadline = deadline + period
+    if next_deadline <= completed_at:
+        return completed_at + period
+    return next_deadline
+
+
 def align_to_period_grid(start_time: float, now: float, period: float) -> float:
     """Return the first period-grid point at or after ``now``.
 

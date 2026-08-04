@@ -1,7 +1,7 @@
 """Launcher for the TorquePublisher node."""
 
 import time
-from typing import Any
+from typing import Any, Protocol
 
 import goggles as gg
 from tinyros import TinyNetworkConfig
@@ -15,12 +15,28 @@ from flowgames.logging import (
 from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.torque.publisher import TorquePublisher
 from flowgames.torque.torque_sensor import TorqueSensorConfig
-from flowgames.utils import POLLING_TIME_S
+from flowgames.utils import (
+    POLLING_TIME_S,
+    advance_periodic_deadline,
+    align_to_period_grid,
+)
 
 # Upper bound (seconds) on how long startup waits for the first torque
 # measurement before signalling ``fatal`` and shutting down. Overridable via
 # the ``first_measurement_timeout_s`` config key.
 DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S = 10.0
+
+
+class _TorqueLoopPublisher(Protocol):
+    """Publisher operations used by the periodic torque loop."""
+
+    is_stopping: bool
+
+    def get_torque(self) -> Any:
+        """Return the latest filtered torque value."""
+
+    def publish(self, topic: str, message: Any) -> object:
+        """Publish one torque value."""
 
 
 def _resolve_torque_port(config: dict[str, Any]) -> None:
@@ -135,7 +151,7 @@ def _resolve_publish_topic(
 
 
 def _publish_loop(
-    publisher: TorquePublisher,
+    publisher: _TorqueLoopPublisher,
     name: str,
     topic: str,
     sampling_hz: float,
@@ -145,6 +161,10 @@ def _publish_loop(
 ) -> int:
     """Sample, optionally log and publish, until shutdown.
 
+    A late cycle performs one current sample and drops missed slots. The next
+    deadline is re-anchored one period after completion, so a stall never
+    produces a catch-up burst.
+
     Returns:
         The number of published messages.
     """
@@ -152,9 +172,8 @@ def _publish_loop(
     publish_counter = 0
 
     now = time.perf_counter()
-    last_publish_time = run_start_time if run_start_time is not None else now
-    while last_publish_time < now:
-        last_publish_time += period
+    anchor = run_start_time if run_start_time is not None else now
+    last_publish_time = align_to_period_grid(anchor, now, period)
     next_sample = last_publish_time + period
 
     with gg.GracefulShutdown() as g:
@@ -171,17 +190,23 @@ def _publish_loop(
                     )
 
                 if should_publish:
-                    if should_log:
-                        log_value(
-                            value=now - last_publish_time,
-                            prefix=f"timing/{name}/dt_pub_torque_s",
-                            logger_type="episodic",
-                        )
-                    last_publish_time = now
                     publisher.publish(topic, torque)
                     publish_counter += 1
 
-                next_sample += period
+                completed_at = time.perf_counter()
+                if should_publish and should_log:
+                    log_value(
+                        value=completed_at - last_publish_time,
+                        prefix=f"timing/{name}/dt_pub_torque_s",
+                        logger_type="episodic",
+                    )
+                if should_publish:
+                    last_publish_time = completed_at
+                next_sample = advance_periodic_deadline(
+                    deadline=next_sample,
+                    period=period,
+                    completed_at=completed_at,
+                )
 
             time.sleep(POLLING_TIME_S)  # avoid busy waiting
 

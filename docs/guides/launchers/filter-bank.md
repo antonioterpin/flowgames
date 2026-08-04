@@ -11,6 +11,9 @@ This launcher runs a FilterBankPublisher that:
 
 - The filter is advanced for each incoming sample in `on_input`.
 - If `sampling_hz > 0`, publishing is timer-based at that rate.
+- Timer mode performs at most one publish after a late wake. Missed slots are
+  dropped and the next deadline is one period after recovery, so stale filter
+  output is not replayed in a burst.
 - If `sampling_hz` is omitted or `0`, publishing happens immediately inside `on_input` (no timer-based sampling).
 - On `start_episode`, the node calls `filter_fn(None)` to bootstrap an initial value and publishes it at episode start.
 - Filter reset is explicit: the environment must send `FlowGamesCmd(command="reset_filter_bank")` on the node command topic.
