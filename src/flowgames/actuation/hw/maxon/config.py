@@ -6,13 +6,29 @@ from flowgames.actuation.actuator import ActuatorConfig
 
 
 def _require_nonempty_string(value: object, name: str) -> None:
-    """Reject an empty or non-string configuration value."""
+    """Reject an empty or non-string configuration value.
+
+    Args:
+        value: Configuration value to validate.
+        name: Field name included in the validation error.
+
+    Raises:
+        ValueError: If ``value`` is not a non-empty string.
+    """
     if not isinstance(value, str) or not value:
         raise ValueError(f"{name} must be a non-empty string.")
 
 
 def _require_positive_number(value: object, name: str) -> None:
-    """Reject booleans, non-numbers, and non-positive values."""
+    """Reject booleans, non-numbers, and non-positive values.
+
+    Args:
+        value: Configuration value to validate.
+        name: Field name included in the validation error.
+
+    Raises:
+        ValueError: If ``value`` is not a positive real number.
+    """
     if (
         not isinstance(value, (int, float))
         or isinstance(value, bool)
@@ -22,7 +38,15 @@ def _require_positive_number(value: object, name: str) -> None:
 
 
 def _require_positive_integer(value: object, name: str) -> None:
-    """Reject non-integer and non-positive identifier/count values."""
+    """Reject non-integer and non-positive identifier/count values.
+
+    Args:
+        value: Configuration value to validate.
+        name: Field name included in the validation error.
+
+    Raises:
+        ValueError: If ``value`` is not a positive integer.
+    """
     if not isinstance(value, int) or value <= 0:
         raise ValueError(f"{name} must be a positive integer.")
 

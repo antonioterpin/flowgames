@@ -179,7 +179,16 @@ def cmd_set_id(args) -> int:
 def _speed_settings(
     args: Any,
 ) -> tuple[dict[int, float], float | None, float] | None:
-    """Validate speed-command arguments and return normalized settings."""
+    """Validate speed-command arguments and return normalized settings.
+
+    Args:
+        args: Parsed CLI namespace containing motor, rate, delay, and burst
+            options.
+
+    Returns:
+        Motor speeds, optional resend period, and inter-frame delay in seconds,
+        or ``None`` when validation fails.
+    """
     motor_speeds = dict(args.motor)
     if not motor_speeds:
         logger.error("at least one--motor ID=SPEED is required")
@@ -205,7 +214,12 @@ def _speed_settings(
 
 
 def _log_monitored_frame(frame: Any, motor_speeds: dict[int, float]) -> None:
-    """Decode and log one monitored status frame when it matches a motor."""
+    """Decode and log one monitored status frame when it matches a motor.
+
+    Args:
+        frame: CAN frame read from the monitored bus.
+        motor_speeds: Configured motors used to identify relevant replies.
+    """
     if frame.flags & ERROR_FRAME_FLAG:
         logger.warning(
             f"error-frame data={list(frame.data)}"
@@ -232,7 +246,16 @@ def _run_speed_loop(
     resend_period: float | None,
     inter_frame_delay_s: float,
 ) -> None:
-    """Resend speed commands and optionally monitor feedback until expiry."""
+    """Resend speed commands and optionally monitor feedback until expiry.
+
+    Args:
+        bus: Open MyActuator CAN bus.
+        args: Parsed CLI namespace containing duration and monitoring options.
+        motor_speeds: Target speed in RPM for each configured motor.
+        resend_period: Interval between command batches, or ``None`` to send
+            only the startup batch.
+        inter_frame_delay_s: Delay between motor frames within a batch.
+    """
     start_time = monotonic_time()
     end_time = start_time + max(0.0, args.seconds)
     next_send_time = (
@@ -276,7 +299,13 @@ def _send_stop_commands(
     motor_speeds: dict[int, float],
     inter_frame_delay_s: float,
 ) -> None:
-    """Send and report one stop command per configured motor."""
+    """Send and report one stop command per configured motor.
+
+    Args:
+        bus: Open MyActuator CAN bus.
+        motor_speeds: Configured motors whose IDs receive stop commands.
+        inter_frame_delay_s: Delay between successive stop frames.
+    """
     logger.info("Stopping motors...")
     for motor_id in motor_speeds:
         bus.write_motor(
@@ -296,7 +325,16 @@ def _wait_for_stop_acknowledgements(
     args: Any,
     motor_speeds: dict[int, float],
 ) -> set[int]:
-    """Collect stop acknowledgements until all arrive or the budget expires."""
+    """Collect stop acknowledgements until all arrive or the budget expires.
+
+    Args:
+        bus: Open MyActuator CAN bus.
+        args: Parsed CLI namespace containing acknowledgement timeout options.
+        motor_speeds: Configured motors expected to acknowledge the stop.
+
+    Returns:
+        Motor IDs whose valid stop acknowledgements arrived in time.
+    """
     deadline = monotonic_time() + args.stop_ack_timeout
     acknowledged: set[int] = set()
     while monotonic_time() < deadline and len(acknowledged) < len(motor_speeds):
@@ -320,7 +358,14 @@ def _wait_for_stop_acknowledgements(
 
 
 def cmd_speed(args) -> int:
-    """Run motors at specified speeds with periodic resend and monitoring."""
+    """Run motors at specified speeds with periodic resend and monitoring.
+
+    Args:
+        args: Parsed CLI namespace for the speed command.
+
+    Returns:
+        Zero after a completed command, or two when argument validation fails.
+    """
     settings = _speed_settings(args)
     if settings is None:
         return 2

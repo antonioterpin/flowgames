@@ -1084,9 +1084,24 @@ class FlowGamesEnvironment(FlowGamesNode):
         step_idx: int,
         progress: _DataCollectionProgress,
     ) -> Callable[[Any], None]:
-        """Build the temporary callback used by a reset collection step."""
+        """Build the temporary callback used by a reset collection step.
+
+        Args:
+            collection_fn: User callback that transforms environment state and
+                returns metrics for each received message.
+            step_idx: Reset-step index included in callback errors.
+            progress: Shared collection state updated by the callback.
+
+        Returns:
+            A topic callback that records metrics or captures callback errors.
+        """
 
         def callback(message: Any) -> None:
+            """Process one collection-topic message.
+
+            Args:
+                message: Payload delivered on the configured collection topic.
+            """
             try:
                 with self.state_lock:
                     if self.state.extra.get("ready", False):
@@ -1120,7 +1135,18 @@ class FlowGamesEnvironment(FlowGamesNode):
         started: float,
         progress: _DataCollectionProgress,
     ) -> None:
-        """Wait for callback readiness while enforcing the collection budget."""
+        """Wait for callback readiness while enforcing the collection budget.
+
+        Args:
+            topic: Topic being observed for collection messages.
+            step_idx: Reset-step index included in progress and error logs.
+            started: Monotonic start time of the collection step.
+            progress: Shared callback state containing metrics or an error.
+
+        Raises:
+            RuntimeError: If the callback fails or the collection deadline
+                expires before readiness.
+        """
         logger = loggers[self.name].summary
         deadline = started + self.data_collection_timeout_s
         last_log_time = time.perf_counter()
@@ -1172,7 +1198,14 @@ class FlowGamesEnvironment(FlowGamesNode):
         started: float,
         metrics: dict[str, Any],
     ) -> None:
-        """Clear readiness and record a completed collection step."""
+        """Clear readiness and record a completed collection step.
+
+        Args:
+            topic: Topic used for the completed collection.
+            step_idx: Reset-step index included in the completion log.
+            started: Monotonic start time used to report elapsed duration.
+            metrics: Final user-provided collection metrics to log.
+        """
         with self.state_lock:
             self.state = self.state.remove_extra_keys(["ready"])
         self._log(

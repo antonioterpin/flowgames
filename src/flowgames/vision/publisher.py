@@ -333,11 +333,29 @@ class ImagePublisher(ComponentNode):
         self.ff_estimator_state = create_state_fn(jax_example_img, subkey)
 
         def _preprocess(img: Any) -> Any:
+            """Apply the flow model's captured preprocessing pipeline.
+
+            Args:
+                img: Image tensor to preprocess.
+
+            Returns:
+                The model-ready image tensor.
+            """
             return self._apply_preprocess(img, model=model)
 
         self.ff_preprocess_fn = _preprocess
 
         def _compute_flow_with_state(img1: Any, img2: Any, state: Any) -> Any:
+            """Estimate flow with the captured model dependencies.
+
+            Args:
+                img1: First image in the estimator pair.
+                img2: Second image in the estimator pair.
+                state: Mutable estimator state supplied by the caller.
+
+            Returns:
+                The flow estimate and updated estimator state.
+            """
             return self._compute_flow(
                 img1,
                 img2,
@@ -453,6 +471,16 @@ class ImagePublisher(ComponentNode):
         def _compute_seeding_density_with_state(
             img1: Any, img2: Any, state: Any
         ) -> Any:
+            """Estimate seeding density with captured model dependencies.
+
+            Args:
+                img1: First image in the estimator pair.
+                img2: Second image in the estimator pair.
+                state: Mutable estimator state supplied by the caller.
+
+            Returns:
+                The density estimate and updated estimator state.
+            """
             return self._compute_seeding_density(
                 img1,
                 img2,

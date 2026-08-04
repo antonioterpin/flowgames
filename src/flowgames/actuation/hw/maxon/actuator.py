@@ -482,7 +482,14 @@ class ActuatorMaxon(Actuator):
         return {}
 
     def _dispatch_normalized_command(self, command: float) -> None:
-        """Dispatch one normalized command using the configured mode."""
+        """Dispatch one normalized command using the configured mode.
+
+        Args:
+            command: Normalized actuator command in the range ``[-1, 1]``.
+
+        Raises:
+            RuntimeError: If the actuator's current mode is unsupported.
+        """
         if self.mode == "speed":
             self._apply_velocity(command)
         elif self.mode == "current":
@@ -495,7 +502,20 @@ class ActuatorMaxon(Actuator):
     def _command_reached(
         self, feedback: float, command: float, tolerance: float
     ) -> bool:
-        """Return whether feedback is within the mode-specific tolerance."""
+        """Return whether feedback is within the mode-specific tolerance.
+
+        Args:
+            feedback: Latest actuator feedback in the current mode's physical
+                units.
+            command: Normalized target command in the range ``[-1, 1]``.
+            tolerance: Allowed normalized distance from the target.
+
+        Returns:
+            Whether the feedback is close enough to the requested command.
+
+        Raises:
+            RuntimeError: If the actuator's current mode is unsupported.
+        """
         if self.mode == "speed":
             scale = self.max_actuation_speed
             target = command * scale
@@ -510,7 +530,16 @@ class ActuatorMaxon(Actuator):
         return abs(feedback - target) < tolerance * scale
 
     def _wait_for_command(self, command: float, tolerance: float) -> None:
-        """Wait until feedback reaches a command or its deadline expires."""
+        """Wait until feedback reaches a command or its deadline expires.
+
+        Args:
+            command: Normalized target command in the range ``[-1, 1]``.
+            tolerance: Allowed normalized distance from the target.
+
+        Raises:
+            TimeoutError: If feedback does not reach the command within the
+                configured wait budget.
+        """
         # A deadline prevents a mechanical block, encoder fault, or too-tight
         # tolerance from wedging the TinyROS callback forever.
         deadline = time.perf_counter() + self.wait_timeout_s

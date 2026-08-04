@@ -118,7 +118,18 @@ class _FactoredLawConfig:
 
     @classmethod
     def from_params(cls, sim_params: dict[str, Any]) -> _FactoredLawConfig:
-        """Build and validate normalized law parameters."""
+        """Build and validate normalized law parameters.
+
+        Args:
+            sim_params: Raw factored-law tuning parameters.
+
+        Returns:
+            Normalized timing, frequency, gain, and buffer settings.
+
+        Raises:
+            ValueError: If the upper frequency bound is not greater than the
+                lower bound.
+        """
         window_s = float(sim_params.get("window_s", 2.0))
         f_low = float(sim_params.get("f_low", 1.0))
         f_high = float(sim_params.get("f_high", 3.0))
@@ -151,7 +162,16 @@ class _FactoredLawConfig:
 def _resolve_factored_command(
     sim_params: dict[str, Any], actuator_values: dict[str, Any]
 ) -> tuple[Any, Any] | None:
-    """Resolve the oscillating command without selecting the shift actuator."""
+    """Resolve the oscillating command without selecting the shift actuator.
+
+    Args:
+        sim_params: Law parameters containing optional actuator keys.
+        actuator_values: Latest commands keyed by actuator name.
+
+    Returns:
+        The shift-actuator key and oscillating command, or ``None`` when no
+        oscillating command is available.
+    """
     shift_key = sim_params.get("freq_shift_key")
     key = sim_params.get("actuator_key")
     if key is None:
@@ -172,7 +192,17 @@ def _update_factored_window(
     state_values: dict[str, Any],
     command: Any,
 ) -> tuple[list[tuple[float, float]], dict[str, Any], bool]:
-    """Append one sample, prune the window, and report warm-up readiness."""
+    """Append one sample, prune the window, and report warm-up readiness.
+
+    Args:
+        settings: Normalized factored-law timing and buffer settings.
+        state_values: Persistent step counter and sample-window state.
+        command: Latest oscillating actuator command.
+
+    Returns:
+        The pruned sample window, updated persistent state, and whether enough
+        time and samples have accumulated for estimation.
+    """
     step = int(state_values.get("step", 0))
     now = (
         float(settings.clock())
@@ -204,7 +234,15 @@ def _update_factored_window(
 def _estimate_factored_signal(
     buffer: list[tuple[float, float]], settings: _FactoredLawConfig
 ) -> tuple[float, float]:
-    """Estimate the dominant frequency and amplitude in the current window."""
+    """Estimate the dominant frequency and amplitude in the current window.
+
+    Args:
+        buffer: Timestamped command samples from the current window.
+        settings: Normalized window and frequency-scan settings.
+
+    Returns:
+        The dominant frequency in hertz and its estimated amplitude.
+    """
     t0 = buffer[0][0]
     timestamps = np.array([timestamp - t0 for timestamp, _ in buffer])
     samples = np.array([value for _, value in buffer])
@@ -224,7 +262,16 @@ def _factored_frequency_shift(
     actuator_values: dict[str, Any],
     sim_params: dict[str, Any],
 ) -> float:
-    """Return the optional propeller-driven resonance-band shift."""
+    """Return the optional propeller-driven resonance-band shift.
+
+    Args:
+        shift_key: Actuator key controlling the frequency shift, or ``None``.
+        actuator_values: Latest commands keyed by actuator name.
+        sim_params: Law parameters containing shift neutral and gain values.
+
+    Returns:
+        The resonance-band shift in hertz, or zero when coupling is inactive.
+    """
     if shift_key is None:
         return 0.0
     propeller_command = actuator_values.get(shift_key)

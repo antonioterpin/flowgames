@@ -177,7 +177,16 @@ def _validate_video_logs(
     video_logs: dict[str, dict[str, VideoLogSpec]] | None,
     obs_specs: dict[str, list[str]],
 ) -> None:
-    """Validate optional per-agent video logging specifications."""
+    """Validate optional per-agent video logging specifications.
+
+    Args:
+        video_logs: Optional agent/topic mapping of video logging settings.
+        obs_specs: Observation topics configured for each agent.
+
+    Raises:
+        ValueError: If the video mapping has invalid types, unknown agents or
+            topics, or non-``VideoLogSpec`` values.
+    """
     if video_logs is None:
         return
     if not isinstance(video_logs, dict):
@@ -230,7 +239,23 @@ def _validate_agents_make_inputs(
     async_obs_agents: set[str] | None,
     async_action_agents: set[str] | None,
 ) -> None:
-    """Validate the top-level inputs accepted by ``AgentsConfig.make``."""
+    """Validate the top-level inputs accepted by ``AgentsConfig.make``.
+
+    Args:
+        obs_barrier: Whether synchronous agents share an observation barrier.
+        env_agent_rpc_port: Agent-environment RPC port.
+        env_agent_server_name: Agent-environment RPC server name.
+        game: Shared game name or per-agent game-name mapping.
+        obs_specs: Observation topics configured for each agent.
+        filters_config: Inline filter mapping, configuration path, or ``None``.
+        video_logs: Optional agent/topic mapping of video logging settings.
+        async_obs_agents: Agents excluded from observation synchronization.
+        async_action_agents: Agents whose actions are asynchronous.
+
+    Raises:
+        ValueError: If an input has the wrong type or references an unknown
+            agent or observation topic.
+    """
     if not isinstance(obs_barrier, bool):
         raise ValueError(
             f"obs_barrier must be a boolean, got {type(obs_barrier)}"
@@ -284,7 +309,20 @@ def _load_filters_config(
     filters_config: dict | str | None,
     obs_specs: dict[str, list[str]],
 ) -> dict[str, dict]:
-    """Load and validate the optional filter configuration."""
+    """Load and validate the optional filter configuration.
+
+    Args:
+        filters_config: Inline filter mapping, configuration path, or ``None``.
+        obs_specs: Observation topics configured for each agent.
+
+    Returns:
+        A validated per-agent filter configuration, or an empty mapping when
+        filters are disabled.
+
+    Raises:
+        ValueError: If filters reference unknown agents or use invalid filter
+            categories or topic mappings.
+    """
     if filters_config is None:
         return {}
     filters_cfg = (

@@ -63,7 +63,12 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
     ``detect_channel`` (CAN: ``channel``) match the real device with no side
     effects. Sim ignores both (there is no real device).
 
+    Args:
+        config: Mutable actuator configuration whose ``port`` or ``channel``
+            is updated when automatic detection is enabled.
+
     Raises:
+        ValueError: If detection is enabled without a string actuator model.
         RuntimeError: If detection is requested but no controller is found.
     """
     wants_port = bool(config.get("detect_port"))
@@ -107,7 +112,20 @@ def _feedback_topic(
     node_name: str,
     info_topic: str,
 ) -> str:
-    """Return the one configured feedback topic or raise on ambiguity."""
+    """Return the one configured feedback topic or raise on ambiguity.
+
+    Args:
+        network_config: TinyROS topology containing the node publishers.
+        node_name: Actuator node whose feedback publisher is being selected.
+        info_topic: Lifecycle topic to exclude from feedback candidates.
+
+    Returns:
+        The actuator's sole non-lifecycle publisher topic.
+
+    Raises:
+        ValueError: If no feedback topic or more than one candidate is
+            configured.
+    """
     publishers = network_config.get_publishers_for_node(node_name)
     topics = [topic for topic in publishers if topic != info_topic]
     if not topics:
@@ -130,7 +148,23 @@ def _feedback_settings(
     network_config: TinyNetworkConfig,
     summary_logger: gg.GogglesLogger,
 ) -> _FeedbackSettings:
-    """Validate feedback configuration and report the selected mode."""
+    """Validate feedback configuration and report the selected mode.
+
+    Args:
+        config: Raw launcher configuration containing feedback scheduling and
+            simulated-delay settings.
+        controller: Initialized controller whose actuator supplies the runtime
+            mode and hardware flag.
+        network_config: TinyROS topology used to resolve the feedback topic.
+        summary_logger: Logger used to report the selected output mode.
+
+    Returns:
+        Validated, normalized feedback-loop settings.
+
+    Raises:
+        ValueError: If the actuator lacks a hardware flag, scheduling values
+            are invalid, or the publisher topology is ambiguous.
+    """
     actuator_config = controller.actuator.config
     hardware_value = getattr(controller.actuator, "hw", None)
     if hardware_value is None:
@@ -199,7 +233,14 @@ def _feedback_settings(
 
 
 def _new_feedback_runtime(settings: _FeedbackSettings) -> _FeedbackRuntime:
-    """Create counters aligned to the run-wide periodic grid."""
+    """Create counters aligned to the run-wide periodic grid.
+
+    Args:
+        settings: Validated settings containing the timing anchor and period.
+
+    Returns:
+        Fresh mutable state for one feedback loop.
+    """
     now = time.perf_counter()
     anchor = now if settings.run_start_time is None else settings.run_start_time
     return _FeedbackRuntime(
@@ -214,7 +255,16 @@ def _process_feedback_sample(
     settings: _FeedbackSettings,
     runtime: _FeedbackRuntime,
 ) -> str:
-    """Read, log, and optionally publish one paced feedback sample."""
+    """Read, log, and optionally publish one paced feedback sample.
+
+    Args:
+        controller: Controller used to read and publish actuator feedback.
+        settings: Validated output and logging settings.
+        runtime: Mutable timing and publication counters to update.
+
+    Returns:
+        The actuator mode associated with the sampled feedback.
+    """
     controller.actuator.wait_for_next_feedback()
     loop_work_start = time.perf_counter()
     feedback_started = time.perf_counter()
@@ -261,7 +311,16 @@ def _next_simulated_delay(
     current_mode: str,
     episodic_logger: gg.GogglesLogger,
 ) -> float:
-    """Draw and log the next simulated feedback delay, when enabled."""
+    """Draw and log the next simulated feedback delay, when enabled.
+
+    Args:
+        settings: Validated hardware, publishing, and delay settings.
+        current_mode: Actuator mode used to scope the timing metric.
+        episodic_logger: Logger used to report simulated delay injection.
+
+    Returns:
+        The next non-negative delay in seconds, or zero when disabled.
+    """
     if settings.hardware or not settings.publish or settings.delay_max_s <= 0.0:
         return 0.0
     delay = float(np.random.uniform(settings.delay_min_s, settings.delay_max_s))
@@ -284,7 +343,14 @@ def _run_feedback_loop(
     runtime: _FeedbackRuntime,
     episodic_logger: gg.GogglesLogger,
 ) -> None:
-    """Run the paced feedback loop until controller or process shutdown."""
+    """Run the paced feedback loop until controller or process shutdown.
+
+    Args:
+        controller: Controller whose stop state gates the loop.
+        settings: Validated pacing, publishing, and logging settings.
+        runtime: Mutable deadlines, delay, and counters for this loop.
+        episodic_logger: Logger passed to simulated-delay reporting.
+    """
     with gg.GracefulShutdown() as shutdown:
         while not controller.is_stopping and not shutdown.stop:
             if not settings.publish and not settings.log:
@@ -314,7 +380,14 @@ def _stop_actuator_launcher(
     runtime: _FeedbackRuntime,
     summary_logger: gg.GogglesLogger,
 ) -> None:
-    """Stop the controller, report counters, and publish termination."""
+    """Stop the controller, report counters, and publish termination.
+
+    Args:
+        controller: Controller to stop and mark as terminated.
+        settings: Validated settings used to scope summary metrics.
+        runtime: Runtime counters to emit before shutdown completes.
+        summary_logger: Logger used for shutdown failures and completion.
+    """
     try:
         if not controller.is_stopping:
             controller.stop()

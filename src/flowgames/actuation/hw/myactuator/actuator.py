@@ -739,7 +739,11 @@ class ActuatorMyActuator(Actuator):
 
     @staticmethod
     def _close_scan_channel(channel: Any) -> None:
-        """Best-effort bus-off and close for a scan-owned channel."""
+        """Best-effort bus-off and close for a scan-owned channel.
+
+        Args:
+            channel: Open Kvaser channel handle owned by the discovery scan.
+        """
         try:
             channel.busOff()
         except Exception:
@@ -756,7 +760,16 @@ class ActuatorMyActuator(Actuator):
         bitrate: CanBitrate,
         log: Any,
     ) -> Any | None:
-        """Open and configure a scan-owned channel, logging failures."""
+        """Open and configure a scan-owned channel, logging failures.
+
+        Args:
+            channel: Zero-based Kvaser channel index to open.
+            bitrate: CAN bus bitrate to configure on the channel.
+            log: Logger used to report channel setup failures.
+
+        Returns:
+            The bus-on channel handle, or ``None`` when setup fails.
+        """
         handle = None
         try:
             handle = _canlib_module.openChannel(channel)
@@ -775,7 +788,11 @@ class ActuatorMyActuator(Actuator):
 
     @staticmethod
     def _scan_error_frame_flag() -> int:
-        """Return canlib's live error-frame flag or its documented fallback."""
+        """Return canlib's live error-frame flag or its documented fallback.
+
+        Returns:
+            The integer bit mask identifying CAN error frames.
+        """
         message_flags = getattr(_canlib_module, "MessageFlag", None)
         if message_flags is None:
             return _ERROR_FRAME_FLAG
@@ -792,7 +809,18 @@ class ActuatorMyActuator(Actuator):
         inter_frame_delay_s: float,
         evidence: _ScanEvidence,
     ) -> bool:
-        """Send zero-speed probes for every candidate not yet discovered."""
+        """Send zero-speed probes for every candidate not yet discovered.
+
+        Args:
+            channel: Bus-on Kvaser channel used to transmit probes.
+            candidates: Motor IDs included in this scan.
+            present: Motor IDs already discovered in earlier rounds.
+            inter_frame_delay_s: Delay between successful probe writes.
+            evidence: Mutable scan diagnostics updated on write failures.
+
+        Returns:
+            Whether at least one probe was written successfully.
+        """
         wrote_probe = False
         for motor_id in candidates:
             if motor_id in present:
@@ -820,7 +848,14 @@ class ActuatorMyActuator(Actuator):
     def _sync_scan_writes(
         channel: Any, wrote_probe: bool, evidence: _ScanEvidence
     ) -> None:
-        """Use TX completion as evidence that another CAN node acknowledged."""
+        """Use TX completion as evidence that another CAN node acknowledged.
+
+        Args:
+            channel: Bus-on Kvaser channel whose writes may be synchronized.
+            wrote_probe: Whether the current round queued a probe frame.
+            evidence: Mutable scan diagnostics updated with acknowledgement
+                evidence.
+        """
         write_sync = getattr(channel, "writeSync", None)
         if not callable(write_sync) or not wrote_probe:
             return
@@ -845,7 +880,20 @@ class ActuatorMyActuator(Actuator):
         log: Any,
         channel_index: int,
     ) -> None:
-        """Collect matching status replies during one bounded scan window."""
+        """Collect matching status replies during one bounded scan window.
+
+        Args:
+            channel: Bus-on Kvaser channel used to receive replies.
+            candidates: Motor IDs included in this scan.
+            present: Mutable set populated with discovered motor IDs.
+            rx_to_motor: Mapping from reply arbitration IDs to motor IDs.
+            reply_window_ms: Maximum collection time for this round.
+            error_frame_flag: Bit mask used to discard CAN error frames.
+            no_message: Backend exception raised when no frame is available.
+            evidence: Mutable scan diagnostics updated for receive failures.
+            log: Logger used to report the first receive failures.
+            channel_index: Kvaser channel index included in diagnostics.
+        """
         deadline = time.perf_counter() + reply_window_ms / 1000.0
         while time.perf_counter() < deadline and len(present) < len(candidates):
             remaining = max(1, int((deadline - time.perf_counter()) * 1000))
@@ -891,7 +939,21 @@ class ActuatorMyActuator(Actuator):
         log: Any,
         channel_index: int,
     ) -> tuple[set[int], _ScanEvidence]:
-        """Run probe/collect rounds and return discovered IDs plus evidence."""
+        """Run probe/collect rounds and return discovered IDs plus evidence.
+
+        Args:
+            channel: Bus-on Kvaser channel used for discovery.
+            candidates: Motor IDs to probe.
+            rounds: Maximum number of probe/collect rounds.
+            inter_frame_delay_s: Delay between successful probe writes.
+            reply_window_ms: Maximum reply-collection time per round.
+            error_frame_flag: Bit mask used to discard CAN error frames.
+            log: Logger passed to reply collection diagnostics.
+            channel_index: Kvaser channel index included in diagnostics.
+
+        Returns:
+            The discovered motor IDs and accumulated bus evidence.
+        """
         present: set[int] = set()
         evidence = _ScanEvidence()
         rx_to_motor = {rx_id(motor_id): motor_id for motor_id in candidates}

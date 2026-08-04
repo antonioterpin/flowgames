@@ -9,7 +9,14 @@ from flowgames.actuation.hw.myactuator.protocol import CanBitrate
 
 
 def _coerce_bitrate(config: ActuatorConfigMyActuator) -> None:
-    """Normalize a YAML bitrate string to ``CanBitrate`` and validate it."""
+    """Normalize a YAML bitrate string to ``CanBitrate`` and validate it.
+
+    Args:
+        config: Configuration whose bitrate is normalized in place.
+
+    Raises:
+        ValueError: If the bitrate is not a supported ``CanBitrate`` value.
+    """
     bitrate = config.bitrate
     if isinstance(bitrate, str) and not isinstance(bitrate, CanBitrate):
         try:
@@ -28,7 +35,18 @@ def _coerce_bitrate(config: ActuatorConfigMyActuator) -> None:
 
 
 def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
-    """Normalize and validate the safety-critical motor-id sequence."""
+    """Normalize and validate the safety-critical motor-id sequence.
+
+    Args:
+        config: Configuration whose motor IDs are normalized in place.
+
+    Returns:
+        The validated tuple of unique motor IDs.
+
+    Raises:
+        ValueError: If motor IDs are absent, empty, duplicated, or outside the
+            supported integer range.
+    """
     if config.motor_ids is None:
         raise ValueError(
             "motor_ids is required for MyActuator and was not set. "
@@ -55,7 +73,16 @@ def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
 def _coerce_speed_limits(
     config: ActuatorConfigMyActuator, motor_ids: tuple[int, ...]
 ) -> None:
-    """Broadcast or normalize per-motor speed limits, then validate them."""
+    """Broadcast or normalize per-motor speed limits, then validate them.
+
+    Args:
+        config: Configuration whose speed limits are normalized in place.
+        motor_ids: Validated motor IDs that determine the required limit count.
+
+    Raises:
+        ValueError: If speed limits do not match the motors or contain a
+            non-positive value.
+    """
     speed = config.max_actuation_speed
     if isinstance(speed, (int, float)) and not isinstance(speed, (list, tuple)):
         object.__setattr__(
@@ -83,7 +110,15 @@ def _coerce_speed_limits(
 
 
 def _validate_timing(config: ActuatorConfigMyActuator) -> None:
-    """Validate non-negative/positive timing fields."""
+    """Validate non-negative/positive timing fields.
+
+    Args:
+        config: MyActuator configuration containing timing fields.
+
+    Raises:
+        ValueError: If an inter-frame delay is negative or a timeout is not
+            positive.
+    """
     if (
         not isinstance(config.inter_frame_delay_s, (int, float))
         or config.inter_frame_delay_s < 0

@@ -33,7 +33,18 @@ class _ReplayConfig:
 
 
 def _parse_replay_config(config: dict[str, Any]) -> _ReplayConfig:
-    """Validate and normalize a replay-agent configuration."""
+    """Validate and normalize a replay-agent configuration.
+
+    Args:
+        config: Raw replay-agent configuration values.
+
+    Returns:
+        The validated settings consumed by the replay loop.
+
+    Raises:
+        ValueError: If required motor settings are missing or inconsistent, or
+            if ``on_exhausted`` is unsupported.
+    """
     motor_names_param = config.get("motor_names")
     motor_ids_param = config.get("motor_ids")
     if motor_names_param is None or motor_ids_param is None:
@@ -71,7 +82,19 @@ def _wait_until_ready(
     agent_id: str,
     episode_terminated: bool,
 ) -> tuple[bool, bool]:
-    """Poll observations until ready or the run ends."""
+    """Poll observations until ready or the run ends.
+
+    Args:
+        client: Portal client used to request agent observations.
+        agent_id: Identifier passed to the observation RPC.
+        episode_terminated: Whether an episode boundary has already been seen.
+
+    Returns:
+        A pair containing the run-done flag and updated episode-boundary flag.
+
+    Raises:
+        RuntimeError: If the environment returns no observation feedback.
+    """
     while True:
         feedback = client.get_obs(agent_id).result()
         if feedback is None:

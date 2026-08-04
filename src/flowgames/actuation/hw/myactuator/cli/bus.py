@@ -18,7 +18,15 @@ ERROR_FRAME_FLAG = 0x20
 
 
 def _load_canlib_backend() -> tuple[Any, Any]:
-    """Load the Kvaser Python/native backend or raise a regular exception."""
+    """Load the Kvaser Python/native backend or raise a regular exception.
+
+    Returns:
+        The backend's CAN frame type and ``canlib`` module.
+
+    Raises:
+        RuntimeError: If the Python package or native Kvaser library cannot be
+            loaded.
+    """
     try:
         package = importlib.import_module("canlib")
         return package.Frame, package.canlib

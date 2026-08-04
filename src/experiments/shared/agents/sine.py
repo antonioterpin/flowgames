@@ -29,7 +29,18 @@ class _SineConfig:
 
 
 def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
-    """Validate and normalize a sine-agent configuration."""
+    """Validate and normalize a sine-agent configuration.
+
+    Args:
+        config: Raw sine-agent configuration values.
+
+    Returns:
+        The validated settings consumed by the sine control loop.
+
+    Raises:
+        ValueError: If per-actuator values have inconsistent lengths or an
+            amplitude and bias exceed the normalized command range.
+    """
     n_actuators = int(config.get("n_actuators", 1))
     motor_ids_param = config.get("motor_ids")
     if motor_ids_param is None:
@@ -69,7 +80,19 @@ def _wait_until_ready(
     agent_id: str,
     episode_terminated: bool,
 ) -> tuple[bool, bool]:
-    """Poll observations until ready or the run ends."""
+    """Poll observations until ready or the run ends.
+
+    Args:
+        client: Portal client used to request agent observations.
+        agent_id: Identifier passed to the observation RPC.
+        episode_terminated: Whether an episode boundary has already been seen.
+
+    Returns:
+        A pair containing the run-done flag and updated episode-boundary flag.
+
+    Raises:
+        RuntimeError: If the environment returns no observation feedback.
+    """
     while True:
         feedback = client.get_obs(agent_id).result()
         if feedback is None:
@@ -84,7 +107,18 @@ def _wait_until_ready(
 
 
 def _pace(next_tick: float | None, period: float) -> float | None:
-    """Wait for the next steady-rate command deadline."""
+    """Wait for the next steady-rate command deadline.
+
+    Args:
+        next_tick: Existing monotonic deadline, or ``None`` before the first
+            paced command.
+        period: Desired interval between command deadlines in seconds. A
+            non-positive value disables pacing.
+
+    Returns:
+        The following command deadline, or the unchanged value when pacing is
+        disabled.
+    """
     if period <= 0.0:
         return next_tick
     now = time.perf_counter()
@@ -96,7 +130,15 @@ def _pace(next_tick: float | None, period: float) -> float | None:
 
 
 def _sine_commands(settings: _SineConfig, elapsed_s: float) -> list[float]:
-    """Compute one command value per configured actuator."""
+    """Compute one command value per configured actuator.
+
+    Args:
+        settings: Validated amplitudes, biases, and frequencies.
+        elapsed_s: Time since the current episode started, in seconds.
+
+    Returns:
+        One normalized command value per configured actuator.
+    """
     commands: list[float] = []
     for bias, amplitude, frequency_hz in zip(
         settings.biases,
@@ -192,7 +234,20 @@ def launch_sine_agent(
 
 
 def _as_list(param: Any, n: int, name: str) -> list[float]:
-    """Broadcast a scalar to ``n`` values, or validate a list of len ``n``."""
+    """Broadcast a scalar to ``n`` values, or validate a list of len ``n``.
+
+    Args:
+        param: Scalar value or per-actuator sequence to normalize.
+        n: Required number of output values.
+        name: Configuration field name used in validation errors.
+
+    Returns:
+        A float value for each actuator.
+
+    Raises:
+        ValueError: If a supplied sequence does not contain exactly ``n``
+            values or a value cannot be converted to ``float``.
+    """
     if isinstance(param, (list, tuple)):
         values = [float(x) for x in param]
         if len(values) != n:
