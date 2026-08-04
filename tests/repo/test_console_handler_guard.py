@@ -29,8 +29,12 @@ def checker() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "check_console_handler", _CHECKER_PATH
     )
-    assert spec is not None and spec.loader is not None, (
+    assert spec is not None, (
         f"Cannot import the console-handler scanner from {_CHECKER_PATH}; "
+        "the pre-commit hook points at that path."
+    )
+    assert spec.loader is not None, (
+        f"The console-handler scanner at {_CHECKER_PATH} has no loader; "
         "the pre-commit hook points at that path."
     )
     module = importlib.util.module_from_spec(spec)
