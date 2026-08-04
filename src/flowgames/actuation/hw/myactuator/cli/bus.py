@@ -54,12 +54,16 @@ class MyActuatorBus:
 
     def read_status(self):
         """Read and return the current CAN bus status flags."""
-        assert self.ch is not None  # channel opened in __enter__
+        assert (
+            self.ch is not None
+        ), "CAN channel is None in read_status; use the bus as a context manager"
         return self.ch.readStatus()
 
     def write(self, arb_id: int, payload: bytes) -> None:
         """Send a CAN frame with the given arbitration ID and 8-byte payload."""
-        assert self.ch is not None  # channel opened in __enter__
+        assert (
+            self.ch is not None
+        ), "CAN channel is None in write; use the bus as a context manager"
         self.ch.write(Frame(id_=arb_id, data=bytearray(payload), dlc=8))
 
     def write_motor(self, motor_id: int, payload: bytes) -> None:
@@ -72,7 +76,9 @@ class MyActuatorBus:
 
     def read_frame(self, timeout_ms: int = 100):
         """Read a single CAN frame, returning None on timeout."""
-        assert self.ch is not None  # channel opened in __enter__
+        assert (
+            self.ch is not None
+        ), "CAN channel is None in read_frame; use the bus as a context manager"
         try:
             return self.ch.read(timeout=max(0, int(timeout_ms)))
         except canlib.CanNoMsg:

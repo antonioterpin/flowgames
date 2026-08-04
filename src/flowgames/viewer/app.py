@@ -178,7 +178,7 @@ def index() -> str:
 def api_status() -> Response:
     """Report, per stream, first-frame readiness and the measured frame rate."""
     buffer = _ctx.buffer
-    assert buffer is not None
+    assert buffer is not None, "viewer buffer is None in api_status"
     return jsonify(
         {
             "now": time.strftime("%H:%M:%S"),
@@ -201,7 +201,7 @@ def api_state() -> Response:
     frontend can clip to its own window.
     """
     buffer = _ctx.buffer
-    assert buffer is not None
+    assert buffer is not None, "viewer buffer is None in api_state"
     series: dict[str, list[list[float]]] = {}
     hz: dict[str, float] = {}
     for panel in _ctx.layout.get("panels", []):
@@ -215,7 +215,7 @@ def api_state() -> Response:
 def stream(name: str) -> Response:
     """MJPEG stream endpoint for a given stream name."""
     buffer = _ctx.buffer
-    assert buffer is not None
+    assert buffer is not None, "viewer buffer is None in stream"
     if name not in {s["name"] for s in _ctx.layout["streams"]}:
         return Response("Unknown stream name", status=404)
     return Response(

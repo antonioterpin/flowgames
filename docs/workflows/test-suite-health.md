@@ -14,7 +14,7 @@ automatically, and the two checks that still need a person.
 
 | Gate | When | Catches |
 |---|---|---|
-| `assert-messages` hook | every commit | Bare `assert` statements added to `tests/` |
+| `assert-messages` hook | every commit | `assert` statements with no message, in `src/` or `tests/` |
 | ruff `PT` rules | every commit | `pytest.raises` without `match`, parametrize/fixture style |
 | `tests/repo/test_docs_test_tree.py` | every test run | `docs/tests/` and the test tree describing each other |
 | `pytest -p randomly` | pre-push, and CI on every PR | Order dependence and leaked global state |
@@ -37,17 +37,21 @@ which `setup-uv`'s cache keeps warm.
 
 ### Bare asserts
 
-`scripts/check_assert_messages.py` reports every `assert` under `tests/`
-that carries no message. Every assert in the suite has one, so the rule is
-absolute: there is no allowance and no exception list.
+`scripts/check_assert_messages.py` reports every `assert` under `src/` and
+`tests/` that carries no message. Every assert in the repository has one,
+so the rule is absolute: no allowance, no exception list. Only vendored
+third-party code is exempt, since its asserts are not ours to rewrite.
 
-A useful message says which contract broke, not which values differed —
-pytest already prints the values. `f"expected {y}, got {x}"` adds nothing
-to what the failure output shows; `"An empty command must give empty
+In a test, a useful message says which contract broke, not which values
+differed — pytest already prints the values. `f"expected {y}, got {x}"`
+adds nothing to the failure output; `"An empty command must give empty
 feedback"` tells the reader what the test was for.
 
-Only `tests/` is scanned. An `assert` in shipped code is a runtime
-precondition rather than a test's verdict, and reads differently.
+In shipped code the message matters more, not less. There the assert is a
+runtime precondition, and when it fires in a running node the traceback
+shows the expression and nothing else — `assert state is not None` says
+which name was empty but never which invariant was supposed to hold, so
+the message carries it: `"dashboard state is None in api_state"`.
 
 ### Random order
 
@@ -123,7 +127,7 @@ green, so only a reader finds them.
 
 A reader on a schedule, not on memory. `.github/workflows/test-suite-review.yaml`
 opens an issue on the first day of each quarter carrying
-[the checklist](https://github.com/antonioterpin/flowgames/blob/main/.github/test-suite-review-checklist.md)
+[the checklist](../../.github/test-suite-review-checklist.md)
 — assertions that cannot fail, mirror structure, duplicated fixtures,
 determinism, untested modules, and whether the test docs still say
 something true. It opens nothing while a previous review is still open, so

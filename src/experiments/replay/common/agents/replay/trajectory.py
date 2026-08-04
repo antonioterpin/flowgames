@@ -106,7 +106,9 @@ class ReplayTrajectory:
     def duration(self) -> float:
         """Return the total duration (seconds) of the trajectory."""
         if self.is_fixed_rate:
-            assert self.rate_hz is not None
+            assert (
+                self.rate_hz is not None
+            ), "rate_hz is None on a fixed-rate trajectory in duration"
             n = max((arr.shape[0] for arr in self.dense.values()), default=0)
             return (n - 1) / self.rate_hz if n > 0 else 0.0
         return max(
@@ -124,7 +126,9 @@ class ReplayTrajectory:
         last value (the caller decides whether to keep emitting or stop).
         """
         if self.is_fixed_rate:
-            assert self.rate_hz is not None
+            assert (
+                self.rate_hz is not None
+            ), "rate_hz is None on a fixed-rate trajectory in command_at"
             out: dict[str, float] = {}
             for name in self.motor_names:
                 arr = self.dense[name]

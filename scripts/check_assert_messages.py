@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Fail on an ``assert`` in the test suite that carries no message.
+"""Fail on an ``assert`` that carries no message.
 
 A bare ``assert x == y`` reports the line it failed on and the two values;
-it never says what contract the test was pinning, so the reader has to
-reconstruct the intent from the source. The house rule is that every
-assertion states what it expected -- see ``docs/standards/testing.md``. No
-ruff rule enforces it, which is how the suite reached 375 message-free
-asserts before anything noticed.
+it never says what was being relied on, so the reader has to reconstruct
+the intent from the source. The house rule is that every assertion states
+what it expected -- see ``docs/standards/testing.md``. No ruff rule
+enforces it, which is how the repository reached 391 message-free asserts
+before anything noticed.
 
-Only ``tests/`` is scanned. An ``assert`` in shipped code is a runtime
-precondition rather than a test's verdict, and reads differently.
+Both halves are scanned, for the same reason read two ways. In ``tests/``
+the message says which contract broke. In ``src/`` the assert is a runtime
+precondition, so the message is all the reader gets when it fires in a
+running node -- the traceback shows the expression, never the invariant it
+was protecting.
 
-Run by the ``assert-messages`` pre-commit hook on the staged test files;
-with no arguments it scans the whole suite. Stdlib only, so it needs no
-project environment.
+Vendored third-party code is exempt: its asserts are not ours to rewrite.
+
+Run by the ``assert-messages`` pre-commit hook on the staged files; with no
+arguments it scans both trees. Stdlib only, so it needs no project
+environment.
 """
 
 from __future__ import annotations
@@ -24,21 +29,29 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCAN_ROOT = REPO_ROOT / "tests"
+SCAN_ROOTS = ("src", "tests")
+EXCLUDED = ("src/experiments/drag_control/common/agents/dreamer/",)
 
 
 def default_paths() -> list[Path]:
-    """Return every Python file under ``tests/``."""
-    return sorted(SCAN_ROOT.rglob("*.py"))
+    """Return every scannable Python file under the scanned directories."""
+    return sorted(
+        path
+        for root in SCAN_ROOTS
+        for path in (REPO_ROOT / root).rglob("*.py")
+        if _in_scope(path)
+    )
 
 
-def _under_tests(path: Path) -> bool:
-    """Whether this path lies inside the test suite."""
+def _in_scope(path: Path) -> bool:
+    """Whether this path is ours to check, rather than vendored or elsewhere."""
     try:
-        path.resolve().relative_to(SCAN_ROOT)
+        relative = path.resolve().relative_to(REPO_ROOT).as_posix()
     except ValueError:
         return False
-    return True
+    if not any(relative.startswith(f"{root}/") for root in SCAN_ROOTS):
+        return False
+    return not any(relative.startswith(excluded) for excluded in EXCLUDED)
 
 
 def find_violations(paths: Iterable[Path]) -> list[tuple[Path, int]]:
@@ -48,16 +61,16 @@ def find_violations(paths: Iterable[Path]) -> list[tuple[Path, int]]:
     the formatting hooks, not of this guard.
 
     Args:
-        paths: Files to scan. Anything outside ``tests/`` and anything that
-            is not ``.py`` is ignored, so the hook can be handed a mixed
-            staged-file list.
+        paths: Files to scan. Anything outside the scanned directories and
+            anything that is not ``.py`` is ignored, so the hook can be
+            handed a mixed staged-file list.
 
     Returns:
         One entry per message-free assert, in scan order.
     """
     violations: list[tuple[Path, int]] = []
     for path in paths:
-        if path.suffix != ".py" or not _under_tests(path):
+        if path.suffix != ".py" or not _in_scope(path):
             continue
         try:
             tree = ast.parse(

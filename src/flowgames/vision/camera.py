@@ -249,7 +249,9 @@ def get_camera(camera_config: CameraConfig) -> Camera:
             camera_module = importlib.import_module(module_path)
             CameraClass = getattr(camera_module, class_name)
             __camera = CameraClass(camera_config)
-            assert __camera is not None
+            assert (
+                __camera is not None
+            ), f"{class_name} returned no camera in get_camera"
             assert (
                 summary_logger is not None
             ), "summary_logger is None in get_camera when initializing hardware camera"

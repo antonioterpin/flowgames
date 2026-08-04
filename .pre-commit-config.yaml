@@ -82,8 +82,9 @@ repos:
         # in the code-style CI job, which installs pre-commit only.
         entry: scripts/check_assert_messages.py
         language: script
-        files: ^tests/
+        files: ^(src|tests)/
         types: [python]
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/
       - id: pytest
         name: pytest
         # -p randomly re-enables pytest-randomly, which pyproject.toml turns
