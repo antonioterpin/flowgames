@@ -78,6 +78,9 @@ def test_build_components_topic_hz_sets_every_publisher(
     assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
     ), "--topic-hz alone must keep the configured estimator"
+    assert (
+        configs["vision"]["camera_config"]["sim_config"]["frame_rate"] == 125.0
+    ), "the sim camera must pace pairs with headroom over the demand"
 
 
 def test_build_components_ground_truth_flow_swaps_the_estimator(
