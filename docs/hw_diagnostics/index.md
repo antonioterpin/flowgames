@@ -14,6 +14,7 @@ dashboard
 apisqueen-actuation
 maxon-actuation
 myactuator
+serial-port-detection
 torque-sensor
 vision
 ```
