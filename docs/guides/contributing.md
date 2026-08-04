@@ -241,7 +241,8 @@ Principles:
   6. Close the branch.
 
 - `main` and `dev` branches are protected from push, and require a PR.
-- We run github actions, [code-style](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/code-style.yaml), [test](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/test.yaml), and [commit-lint](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/commit-lint.yaml) to check the test status on push on any branch. The rationale is that we want to know the state of each feature without polling the developer.
+- We run github actions, [code-style](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/code-style.yaml) and [commit-lint](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/commit-lint.yaml), on push on any branch. The rationale is that we want to know the state of each feature without polling the developer.
+- The suite itself is **not** among them: [test](https://github.com/antonioterpin/flowgames/blob/main/.github/workflows/test.yaml) is `workflow_dispatch` only, so `pytest`, the type check and the patch-coverage gate all run locally, at the pre-push hook. See [test-suite health](../workflows/test-suite-health.md) for what each gate catches.
 - We open a PR to `main` only for milestones.
 
 ---

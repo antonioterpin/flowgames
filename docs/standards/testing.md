@@ -49,5 +49,22 @@ When adding tests to a new area:
   what exactly failed and why (e.g., `assert x == y, f"Expected {y}, got {x}"`).
 - Use `pytest.mark.skip(reason=...)` for tests that need adaptation, with a
   clear reason explaining what changed.
+- **Narrow every `pytest.raises`** with `match=` (or a more specific
+  exception), so the test pins the failure it means and not any other one
+  the call could produce.
 - Hardware-dependent tests use session-scoped fixtures that call `detect_port()`
   and skip when no device is found.
+
+---
+
+## Automatic guardrails
+
+Several of the rules above are enforced rather than remembered: bare
+asserts and unmatched `pytest.raises` fail at commit time, order dependence
+and untested new lines fail at push time, and a test file with no
+documentation row fails the suite. Mutation testing and a periodic deep
+review cover the classes no gate can recognise.
+
+See [the test-suite health workflow](../workflows/test-suite-health.md) for
+what each gate catches, how to reproduce a shuffled failure, and how to run
+mutation testing on one subsystem.

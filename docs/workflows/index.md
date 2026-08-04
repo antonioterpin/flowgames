@@ -9,4 +9,5 @@ bugfix
 refactor
 api-validation
 docs
+test-suite-health
 ```
