@@ -613,9 +613,10 @@ def test_camera_read_loop_stays_silent_about_failures_while_stopping(
     assert (
         logger.warning.mock_calls == []
     ), "A grab that fails because the node is stopping is not a fault"
-    assert (
-        pub._frame_seq == 0
-    ), f"A grab failing during shutdown must store nothing, got {pub._frame_seq}"
+    assert pub._frame_seq == 0, (
+        "A grab failing during shutdown must store nothing, got"
+        f" {pub._frame_seq}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -652,9 +653,10 @@ def test_camera_read_loop_discards_an_incomplete_pair(
     pub._camera_read_loop()
 
     assert pub._latest_image_pair is None, "An incomplete pair must be dropped"
-    assert (
-        pub._frame_seq == 0
-    ), f"An incomplete pair must be dropped, not published, got {pub._frame_seq}"
+    assert pub._frame_seq == 0, (
+        "An incomplete pair must be dropped, not published, got"
+        f" {pub._frame_seq}"
+    )
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
     assert (
         expected_fragment in warnings
@@ -674,12 +676,14 @@ def test_camera_read_loop_does_not_start_when_already_stopping(
 
     pub._camera_read_loop()
 
-    assert (
-        camera.grabs == 0
-    ), f"A worker launched during shutdown must grab nothing, got {camera.grabs}"
-    assert (
-        pub._frame_seq == 0
-    ), f"A worker launched during shutdown must store nothing, got {pub._frame_seq}"
+    assert camera.grabs == 0, (
+        "A worker launched during shutdown must grab nothing, got"
+        f" {camera.grabs}"
+    )
+    assert pub._frame_seq == 0, (
+        "A worker launched during shutdown must store nothing, got"
+        f" {pub._frame_seq}"
+    )
 
 
 class FakeGroundTruthCamera(FakeHwCamera):

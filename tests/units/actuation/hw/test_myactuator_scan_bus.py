@@ -103,9 +103,10 @@ def test_scan_bus_recovers_motor_that_ignores_first_probe(
     """
     ch = FakeScanChannel(present_ids={5}, reply_after=2)
     found = _scan(ch, monkeypatch, ids=[5], rounds=3)
-    assert found == [
-        5
-    ], f"A motor answering only the second probe must still be found, got {found}"
+    assert found == [5], (
+        "A motor answering only the second probe must still be found, got"
+        f" {found}"
+    )
 
 
 def test_scan_bus_single_round_misses_first_probe_ignorer(
@@ -248,9 +249,10 @@ def test_scan_bus_closes_channel_after_scan(
     """The scan releases its own channel (busOff + close) when done."""
     ch = FakeScanChannel(present_ids={5})
     _scan(ch, monkeypatch, ids=[5], rounds=1)
-    assert (
-        ch.bus_off_calls >= 1
-    ), f"The scan must take its channel bus-off when done, got {ch.bus_off_calls}"
+    assert ch.bus_off_calls >= 1, (
+        "The scan must take its channel bus-off when done, got"
+        f" {ch.bus_off_calls}"
+    )
     assert (
         ch.close_calls >= 1
     ), f"The scan must close its own channel, got {ch.close_calls}"
@@ -342,9 +344,10 @@ def test_scan_bus_acked_but_silent_is_logged_as_alive(
     assert (
         "alive" in warnings
     ), f"ACKed probes with no replies must be reported as alive, got {warnings}"
-    assert (
-        not spy_logger.error.call_args_list
-    ), f"An alive bus is a warning, not an error, got {spy_logger.error.call_args_list}"
+    assert not spy_logger.error.call_args_list, (
+        "An alive bus is a warning, not an error, got"
+        f" {spy_logger.error.call_args_list}"
+    )
 
 
 def test_scan_bus_success_emits_no_bus_diagnosis(
@@ -355,6 +358,7 @@ def test_scan_bus_success_emits_no_bus_diagnosis(
     assert found == [
         5
     ], f"A successful scan must return its motors, got {found}"
-    assert (
-        not spy_logger.error.call_args_list
-    ), f"A successful scan must diagnose nothing, got {spy_logger.error.call_args_list}"
+    assert not spy_logger.error.call_args_list, (
+        "A successful scan must diagnose nothing, got"
+        f" {spy_logger.error.call_args_list}"
+    )

@@ -79,7 +79,8 @@ def cmd_read_id(args) -> int:
         bus.write(CANID_CONFIG_ARB_ID, bytes(payload))
         bus.flush_tx()
         logger.info(
-            f"sent read-id on 0x{CANID_CONFIG_ARB_ID:X}: {bytes(payload).hex(' ')}"
+            f"sent read-id on 0x{CANID_CONFIG_ARB_ID:X}:"
+            f" {bytes(payload).hex(' ')}"
         )
 
         def is_reply(f):
@@ -123,7 +124,8 @@ def cmd_set_id(args) -> int:
         bus.write(CANID_CONFIG_ARB_ID, bytes(payload))
         bus.flush_tx()
         logger.info(
-            f"sent set-id on 0x{CANID_CONFIG_ARB_ID:X}: {bytes(payload).hex(' ')}"
+            f"sent set-id on 0x{CANID_CONFIG_ARB_ID:X}:"
+            f" {bytes(payload).hex(' ')}"
         )
 
         def is_ack(f):
@@ -175,7 +177,7 @@ def cmd_set_id(args) -> int:
         return 0
 
 
-def cmd_speed(args) -> int:
+def cmd_speed(args) -> int:  # noqa: PLR0912, PLR0915
     """Run motors at specified speeds with periodic resend and monitoring."""
     motor_speeds = dict(args.motor)
     if not motor_speeds:
@@ -249,7 +251,8 @@ def cmd_speed(args) -> int:
 
                 if f.flags & MessageFlag.ERROR_FRAME:
                     logger.warning(
-                        f"error-frame data={list(f.data)} flags=0x{int(f.flags):X}"
+                        f"error-frame data={list(f.data)}"
+                        f" flags=0x{int(f.flags):X}"
                     )
                     continue
 

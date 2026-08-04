@@ -265,9 +265,10 @@ def test_measure_hz_integer_valued_accepted(
     assert (
         sampling_hz == 10.0
     ), f"sampling_hz must pass through unchanged, got {sampling_hz}"
-    assert measure_hz == float(
-        good_measure_hz
-    ), f"An integer-valued measure_hz must be accepted as float, got {measure_hz}"
+    assert measure_hz == float(good_measure_hz), (
+        "An integer-valued measure_hz must be accepted as float, got"
+        f" {measure_hz}"
+    )
 
 
 @patch("flowgames.torque.torque_sensor_launcher.TorquePublisher")
@@ -404,9 +405,10 @@ def test_launch_torque_sensor_resolves_port_before_config(
         "detect_port" not in minimal_config
     ), f"The launcher must consume the detect_port flag, got {minimal_config}"
     torque_config = mock_publisher.call_args.kwargs["torque_sensor_config"]
-    assert (
-        torque_config.port == "/dev/ttyUSB3"
-    ), f"The sensor config must carry the detected port, got {torque_config.port}"
+    assert torque_config.port == "/dev/ttyUSB3", (
+        "The sensor config must carry the detected port, got"
+        f" {torque_config.port}"
+    )
 
 
 def test_parse_torque_config_warns_on_unknown_key(

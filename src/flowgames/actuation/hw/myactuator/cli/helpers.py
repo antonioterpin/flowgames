@@ -90,10 +90,10 @@ def log_motor_status(feedback: MyActuatorFeedback) -> None:
 
 
 __all__ = [
+    "_DEG_S_PER_RPM",
+    "format_can_status",
+    "log_motor_status",
     "logger",
     "parse_bitrate",
     "parse_motor_speed",
-    "format_can_status",
-    "log_motor_status",
-    "_DEG_S_PER_RPM",
 ]

@@ -55,17 +55,17 @@ class VideoLogSpec:
             isinstance(dim, int) and dim > 0 for dim in self.frame_shape
         ):
             raise ValueError(
-                f"frame_shape must be a tuple of positive integers, got "
+                "frame_shape must be a tuple of positive integers, got "
                 f"{self.frame_shape}"
             )
         if len(self.frame_shape) not in (2, 3):
             raise ValueError(
-                f"frame_shape must be of length 2 (grayscale) or 3 (color), got "
-                f"length {len(self.frame_shape)}"
+                "frame_shape must be of length 2 (grayscale) or 3 (color), got"
+                f" length {len(self.frame_shape)}"
             )
         if self.transform is not None and not callable(self.transform):
             raise ValueError(
-                f"transform must be a callable or None, got "
+                "transform must be a callable or None, got "
                 f"{type(self.transform)}"
             )
         if not isinstance(self.format, str):
@@ -235,7 +235,7 @@ class AgentsConfig:
         )
 
     @classmethod
-    def make(
+    def make(  # noqa: PLR0912, PLR0915
         cls,
         *,
         obs_barrier: bool,
@@ -285,12 +285,12 @@ class AgentsConfig:
             )
         if not isinstance(env_agent_rpc_port, int):
             raise ValueError(
-                f"env_agent_rpc_port must be an integer, got "
+                "env_agent_rpc_port must be an integer, got "
                 f"{type(env_agent_rpc_port)}"
             )
         if not isinstance(env_agent_server_name, str):
             raise ValueError(
-                f"env_agent_server_name must be a string, got "
+                "env_agent_server_name must be a string, got "
                 f"{type(env_agent_server_name)}"
             )
         if not isinstance(game, (str, dict)):
@@ -322,31 +322,31 @@ class AgentsConfig:
             filters_config, (str, dict)
         ):
             raise ValueError(
-                f"filters_config must be a string, a dictionary, or None, got "
+                "filters_config must be a string, a dictionary, or None, got "
                 f"{type(filters_config)}"
             )
         if video_logs is not None:
             if not isinstance(video_logs, dict):
                 raise ValueError(
-                    f"video_logs must be a dictionary or None, got "
+                    "video_logs must be a dictionary or None, got "
                     f"{type(video_logs)}"
                 )
 
             for agent_id, topic_dict in video_logs.items():
                 if not isinstance(topic_dict, dict):
                     raise ValueError(
-                        f"Values in video_logs must be dictionaries, got "
+                        "Values in video_logs must be dictionaries, got "
                         f"{type(topic_dict)} for agent {agent_id}"
                     )
                 if not isinstance(agent_id, str):
                     raise ValueError(
-                        f"Agent IDs in video_logs must be strings, got "
+                        "Agent IDs in video_logs must be strings, got "
                         f"{type(agent_id)}"
                     )
                 if agent_id not in obs_specs:
                     raise ValueError(
                         f"Agent ID '{agent_id}' in video_logs not found in "
-                        f"obs_specs."
+                        "obs_specs."
                     )
                 obs_spec_agent = obs_specs[agent_id]
                 for topic_name in topic_dict.keys():
@@ -357,19 +357,20 @@ class AgentsConfig:
                         )
                 if not isinstance(topic_dict, dict):
                     raise ValueError(
-                        f"Values in video_logs must be dictionaries, got "
+                        "Values in video_logs must be dictionaries, got "
                         f"{type(topic_dict)} for agent {agent_id}"
                     )
                 for topic_name, spec in topic_dict.items():
                     if not isinstance(topic_name, str):
                         raise ValueError(
-                            f"Topic names in video_logs must be strings, got "
+                            "Topic names in video_logs must be strings, got "
                             f"{type(topic_name)} for agent {agent_id}"
                         )
                     if not isinstance(spec, VideoLogSpec):
                         raise ValueError(
-                            f"Values in video_logs must be VideoLogSpecs, got "
-                            f"{type(spec)} for topic {topic_name} of agent {agent_id}"
+                            "Values in video_logs must be VideoLogSpecs, got"
+                            f" {type(spec)} for topic {topic_name} of agent"
+                            f" {agent_id}"
                         )
 
         game_config: dict[str, str] = (
@@ -385,12 +386,15 @@ class AgentsConfig:
 
             # filters should map real agent IDs to filter configurations, if any
             # of the IDs is not a known agent, raise an error
-            if any(
-                agent_id not in obs_specs for agent_id in filters_cfg.keys()
-            ):
+            unknown_agent_ids = [
+                agent_id
+                for agent_id in filters_cfg
+                if agent_id not in obs_specs
+            ]
+            if unknown_agent_ids:
                 raise ValueError(
-                    f"Filters configuration contains unknown agent IDs: "
-                    f"{[agent_id for agent_id in filters_cfg.keys() if agent_id not in obs_specs]}"
+                    "Filters configuration contains unknown agent IDs: "
+                    f"{unknown_agent_ids}"
                 )
             # validate filter structure
             for agent_id, filter_types in filters_cfg.items():
@@ -406,8 +410,8 @@ class AgentsConfig:
                     if not isinstance(filter_types[filter_type], dict):
                         raise ValueError(
                             f"Filter type '{filter_type}' for agent {agent_id} "
-                            f"must be a dictionary mapping topic names to "
-                            f"lists of filter configurations."
+                            "must be a dictionary mapping topic names to "
+                            "lists of filter configurations."
                         )
                     if not all(
                         isinstance(v, list)
@@ -416,7 +420,7 @@ class AgentsConfig:
                         raise ValueError(
                             f"All values in filter type '{filter_type}' for "
                             f"agent {agent_id} must be lists of filter "
-                            f"configurations."
+                            "configurations."
                         )
 
         agents: dict[str, AgentConfig] = {}
@@ -426,7 +430,7 @@ class AgentsConfig:
             except KeyError as e:
                 raise ValueError(
                     f"Reward function for agent {agent_id} not found in "
-                    f"game configuration."
+                    "game configuration."
                 ) from e
 
             obs_filters: dict[str, Callable[[Any], Any]] = {}
@@ -440,7 +444,7 @@ class AgentsConfig:
             for topic, configs in obs_configs.items():
                 if topic not in obs_spec:
                     raise ValueError(
-                        f"Observation filters for unknown topic "
+                        "Observation filters for unknown topic "
                         f"'{topic}' for agent {agent_id}."
                     )
                 step: Callable[[Any], Any] | None = cls._compile_filter_step(
@@ -492,7 +496,9 @@ class AgentsConfig:
             A callable filter step or None if an empty list is provided.
         """
         # Import here to avoid circular imports
-        from flowgames.environment.filters import FLOWGAMES_FILTERS
+        from flowgames.environment.filters import (  # noqa: PLC0415
+            FLOWGAMES_FILTERS,
+        )
 
         if not configs:
             return None

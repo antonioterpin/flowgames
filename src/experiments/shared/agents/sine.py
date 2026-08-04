@@ -14,7 +14,7 @@ from flowgames.environment.types import FlowGamesAction
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 
 
-def launch_sine_agent(  # noqa: PLR0912
+def launch_sine_agent(  # noqa: PLR0912, PLR0915
     config: dict[str, Any],
     agents_config: AgentsConfig,
     _: TinyNetworkConfig,

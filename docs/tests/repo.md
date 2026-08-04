@@ -12,6 +12,7 @@ they sit outside [`tests/units/`](units/index.md).
 | `test_console_handler_guard.py` | The pre-commit scanner `scripts/check_console_handler.py`: no console handler is built outside `flowgames.logging`, direct constructions are flagged with their line, monkeypatched test doubles are not |
 | `test_comment_hygiene_guard.py` | The pre-commit scanner `scripts/check_comment_hygiene.py`: misaligned continuation comments and over-wide comments are flagged in both Python and markdown fences, while tool directives, unbreakable URLs, standalone comments and over-long *code* lines are not |
 | `test_assert_message_guard.py` | The pre-commit scanner `scripts/check_assert_messages.py`: a message-free assert is reported with its line in both `src/` and `tests/`, a described one is not, vendored code and paths outside those roots are skipped, and the repository itself is clean |
+| `test_ruff_config.py` | Ruff remains a pre-commit gate, while rule selection and other lint settings come only from `pyproject.toml` instead of hook arguments that silently override it |
 
 The three scanner guards check `scripts/`, not a `flowgames` module, so
 they belong here rather than under `tests/units/`. Keeping them out of

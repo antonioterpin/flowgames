@@ -215,7 +215,7 @@ class Camera(Component):
         self,
     ) -> None:
         """Set the loggers for the camera."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger
@@ -254,30 +254,32 @@ def get_camera(camera_config: CameraConfig) -> Camera:
     Returns:
         Camera: The singleton camera instance.
     """
-    global __camera
+    global __camera  # noqa: PLW0603
     if __camera is None:
         if RUN_ON_HARDWARE:
             module_path, class_name = CAMERA_MODELS[camera_config.camera_model]
             camera_module = importlib.import_module(module_path)
-            CameraClass = getattr(camera_module, class_name)
-            __camera = CameraClass(camera_config)
+            camera_class = getattr(camera_module, class_name)
+            __camera = camera_class(camera_config)
             assert (
                 __camera is not None
             ), f"{class_name} returned no camera in get_camera"
-            assert (
-                summary_logger is not None
-            ), "summary_logger is None in get_camera when initializing hardware camera"
+            assert summary_logger is not None, (
+                "summary_logger is None in get_camera when initializing"
+                " hardware camera"
+            )
 
             summary_logger.debug(
                 f"Running on hardware: using {camera_config.camera_model}."
             )
         else:
-            from flowgames.vision.sim.synthpix import CameraSim
+            from flowgames.vision.sim.synthpix import CameraSim  # noqa: PLC0415
 
             __camera = CameraSim(camera_config)
-            assert (
-                summary_logger is not None
-            ), "summary_logger is None in get_camera when initializing simulated camera"
+            assert summary_logger is not None, (
+                "summary_logger is None in get_camera when initializing"
+                " simulated camera"
+            )
 
             summary_logger.debug("Running in simulation: using CameraSim.")
     return __camera  # type: ignore

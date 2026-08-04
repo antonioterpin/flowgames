@@ -549,7 +549,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Return a new TinyNetworkConfig with updated nodes and connections
         return TinyNetworkConfig(nodes=nodes, connections=connections)
 
-    def setup(self) -> None:  # noqa: PLR0915
+    def setup(self) -> None:
         """Sets up the environment with the given state."""
         logger = loggers[self.name].summary
 
@@ -1012,7 +1012,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             logger.info(f"Environment sleeping for {duration}s.")
             sleep_with_progress(duration, desc="Env reset sleep")
 
-    def _execute_data_collection(
+    def _execute_data_collection(  # noqa: PLR0915
         self, cmd: FlowGamesCmd, step_idx: int
     ) -> None:
         """Execute data collection command during reset.

@@ -73,3 +73,23 @@ def test_make_rejects_unknown_async_agent(kwarg: str) -> None:
     """Async sets referencing an unknown agent are rejected."""
     with pytest.raises(ValueError, match=rf"{kwarg} contains unknown"):
         _make(**{kwarg: {"ghost"}})
+
+
+def test_make_rejects_filters_for_unknown_agent() -> None:
+    """A filter block cannot silently target an absent agent."""
+    with pytest.raises(ValueError, match=r"unknown agent IDs: \['ghost'\]"):
+        AgentsConfig.make(
+            obs_barrier=True,
+            env_agent_rpc_port=5555,
+            env_agent_server_name="env",
+            game={"A": "zero_reward"},
+            obs_specs={"A": ["obs1"]},
+            filters_config={"ghost": {}},
+        )
+
+
+def test_empty_filter_chain_compiles_to_none() -> None:
+    """An empty filter list leaves the observation or action unchanged."""
+    assert (
+        AgentsConfig._compile_filter_step([]) is None
+    ), "An empty filter chain must compile to None, not an active filter."

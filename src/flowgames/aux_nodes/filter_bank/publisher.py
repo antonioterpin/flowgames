@@ -89,7 +89,7 @@ class FilterBankPublisher(ComponentNode):
         fn = self._filter_fn_factory()
         if not callable(fn):
             raise ValueError(
-                "filter_fn_factory must return a callable filter " "instance."
+                "filter_fn_factory must return a callable filter instance."
             )
         return fn
 
@@ -133,7 +133,8 @@ class FilterBankPublisher(ComponentNode):
             summary_logger is not None
         ), "summary_logger is None in bootstrap_output"
         summary_logger.debug(
-            f"Bootstrapped filter output for node '{self.name}' at episode start."
+            f"Bootstrapped filter output for node '{self.name}' at episode"
+            " start."
         )
 
         if self.should_log and filtered is not None:
@@ -176,15 +177,15 @@ class FilterBankPublisher(ComponentNode):
                 elapsed = now - start_time
                 if accepted:
                     summary_logger.info(
-                        f"Bootstrap value published successfully for '{self.name}' "
-                        f"after {elapsed:.2f}s."
+                        "Bootstrap value published successfully for"
+                        f" '{self.name}' after {elapsed:.2f}s."
                     )
                     return
                 if delivery.failed > 0 or delivery.timed_out > 0:
                     return
                 if now - last_log_time >= 1.0:
                     summary_logger.info(
-                        f"Trying to publish bootstrap value for "
+                        "Trying to publish bootstrap value for "
                         f"'{self.name}' (elapsed {elapsed:.2f}s)."
                     )
                     last_log_time = now
@@ -288,7 +289,7 @@ class FilterBankPublisher(ComponentNode):
 
     def set_loggers(self) -> None:
         """Set the loggers for this node."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger

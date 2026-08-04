@@ -42,11 +42,14 @@ try:
 except BaseException:  # pragma: no cover - driver-absent path
     pass
 
-from flowgames.actuation.actuator import ActuationCommand, Actuator
-from flowgames.utils import synchronized
+from flowgames.actuation.actuator import (  # noqa: E402
+    ActuationCommand,
+    Actuator,
+)
+from flowgames.utils import synchronized  # noqa: E402
 
-from .config import ActuatorConfigMyActuator
-from .protocol import (
+from .config import ActuatorConfigMyActuator  # noqa: E402
+from .protocol import (  # noqa: E402
     CanBitrate,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
@@ -582,7 +585,7 @@ class ActuatorMyActuator(Actuator):
         *open* an existing channel (busy, permissions) is a different
         problem and must not surface as a driver-conflict error.
         """
-        global _no_channel_diagnosis_logged
+        global _no_channel_diagnosis_logged  # noqa: PLW0603
         if _no_channel_diagnosis_logged:
             return
         if _canlib_module is not None:
@@ -728,7 +731,7 @@ class ActuatorMyActuator(Actuator):
             )
 
     @classmethod
-    def scan_bus(
+    def scan_bus(  # noqa: PLR0912, PLR0915
         cls,
         channel: int,
         bitrate: CanBitrate | None = None,

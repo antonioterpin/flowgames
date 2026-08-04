@@ -32,7 +32,7 @@ def _wait_until(predicate: object, *, timeout_s: float = 2.0) -> bool:
     return False
 
 
-def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
+def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(  # noqa: PLR0915
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A callback held past 16 sends is isolated behind a coalescing queue."""

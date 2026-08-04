@@ -18,7 +18,7 @@ _ON_EXHAUSTED_CHOICES: frozenset[str] = frozenset({"hold", "stop", "loop"})
 _ON_EXHAUSTED_DEFAULT: str = "stop"
 
 
-def launch_replay_agent(
+def launch_replay_agent(  # noqa: PLR0912
     config: dict[str, Any],
     agents_config: AgentsConfig,
     _: TinyNetworkConfig,

@@ -61,7 +61,8 @@ def get_extreme_point(points: np.ndarray, position: str) -> tuple:
         candidates = sorted_points[:2]  # Take two smallest x values
     else:
         raise ValueError(
-            "Valid positions are: 'top-left', 'top-right', 'bottom-left', 'bottom-right'."
+            "Valid positions are: 'top-left', 'top-right', 'bottom-left',"
+            " 'bottom-right'."
         )
 
     # Determine whether to pick the point with the lowest or highest y

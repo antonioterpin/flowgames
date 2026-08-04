@@ -17,16 +17,16 @@ from .helpers import (
 )
 
 __all__ = [
-    "main",
-    "build_parser",
     "MyActuatorBus",
+    "build_parser",
     "cmd_read_id",
     "cmd_set_id",
     "cmd_speed",
     "cmd_stop",
-    "send_speed_batch",
     "format_can_status",
+    "log_motor_status",
+    "main",
     "parse_bitrate",
     "parse_motor_speed",
-    "log_motor_status",
+    "send_speed_batch",
 ]

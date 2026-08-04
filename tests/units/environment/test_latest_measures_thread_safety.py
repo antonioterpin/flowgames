@@ -78,13 +78,13 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
     the same snapshot and drop each other's keys, so this assertion fails
     (verified by replacing the lock with a no-op context manager).
     """
-    ENV_NAME = "test-env"
+    env_name = "test-env"
     agents_cfg = make_agents_config(sync_actions=False, sync_obs=True)
     monkeypatch.setattr(
         env_module,
         "loggers",
         {
-            ENV_NAME: Loggers(
+            env_name: Loggers(
                 summary=NullLogger(),
                 episode=NullLogger(),
             )
@@ -101,7 +101,7 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
                 for i in range(_N_WRITERS)
             ]
             all_topics = [t for ts in topics_by_writer for t in ts]
-            env = _build_stub_env(ENV_NAME, all_topics, agents_cfg)
+            env = _build_stub_env(env_name, all_topics, agents_cfg)
 
             start = threading.Barrier(_N_WRITERS)
             errors: list[str] = []

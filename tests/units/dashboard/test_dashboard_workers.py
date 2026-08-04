@@ -88,9 +88,10 @@ def test_loop_failure_after_setup_reports_error(
     """A worker that breaks after coming online stays visible as an error."""
     _LoopFails("torque_1", dashboard_state).run()
     snapshot = dashboard_state.status_snapshot()
-    assert (
-        snapshot["torque_1"] == "error: cable pulled"
-    ), f"A post-setup failure stays visible as an error, got {snapshot['torque_1']}"
+    assert snapshot["torque_1"] == "error: cable pulled", (
+        "A post-setup failure stays visible as an error, got"
+        f" {snapshot['torque_1']}"
+    )
 
 
 def test_torque_loop_rejects_use_before_setup(

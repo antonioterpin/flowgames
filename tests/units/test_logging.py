@@ -22,7 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import flowgames.logging as L
+import flowgames.logging as flowgames_logging
 from tests.support.goggles_spy import spy_goggles
 
 
@@ -34,33 +34,34 @@ def _isolate_logging_state() -> Any:
     over by other test modules leaks in) and after (so nothing this module
     mutates leaks out), covering every field with its dataclass default.
     """
-    L.summary_logger = None
-    L.episodic_logger = None
-    L.logging_state = L.LoggingState()
+    flowgames_logging.summary_logger = None
+    flowgames_logging.episodic_logger = None
+    flowgames_logging.logging_state = flowgames_logging.LoggingState()
     yield
-    L.summary_logger = None
-    L.episodic_logger = None
-    L.logging_state = L.LoggingState()
+    flowgames_logging.summary_logger = None
+    flowgames_logging.episodic_logger = None
+    flowgames_logging.logging_state = flowgames_logging.LoggingState()
 
 
 def test_attach_console_uses_the_shared_handler_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The console handler is attached under the one shared dedup key."""
-    spy = spy_goggles(monkeypatch, L)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
 
-    L.attach_console()
+    flowgames_logging.attach_console()
 
     assert (
         len(spy.console) == 1
     ), f"Expected exactly one attach, got {spy.console}"
-    assert (
-        spy.console[0]["name"] == L.CONSOLE_HANDLER_NAME
-    ), f"Expected {L.CONSOLE_HANDLER_NAME}, got {spy.console[0]['name']}"
-    assert L.CONSOLE_HANDLER_NAME == "flowgames.console", (
+    assert spy.console[0]["name"] == flowgames_logging.CONSOLE_HANDLER_NAME, (
+        f"Expected {flowgames_logging.CONSOLE_HANDLER_NAME}, got"
+        f" {spy.console[0]['name']}"
+    )
+    assert flowgames_logging.CONSOLE_HANDLER_NAME == "flowgames.console", (
         "The handler name is goggles' global dedup key, shared across every "
-        f"process on the socket; expected 'flowgames.console', got "
-        f"{L.CONSOLE_HANDLER_NAME}"
+        "process on the socket; expected 'flowgames.console', got "
+        f"{flowgames_logging.CONSOLE_HANDLER_NAME}"
     )
 
 
@@ -69,12 +70,14 @@ def test_attach_console_level_follows_the_debug_setting(
     monkeypatch: pytest.MonkeyPatch, debug: bool
 ) -> None:
     """The console level is DEBUG under FLOWGAMES_DEBUG, INFO otherwise."""
-    spy = spy_goggles(monkeypatch, L)
-    monkeypatch.setattr(L, "DEBUG", debug)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
+    monkeypatch.setattr(flowgames_logging, "DEBUG", debug)
 
-    L.attach_console()
+    flowgames_logging.attach_console()
 
-    expected = L.gg.DEBUG if debug else L.gg.INFO
+    expected = (
+        flowgames_logging.gg.DEBUG if debug else flowgames_logging.gg.INFO
+    )
     assert spy.console[0]["level"] == expected, (
         f"DEBUG={debug} should give level {expected}, got "
         f"{spy.console[0]['level']}"
@@ -98,12 +101,12 @@ def test_attach_console_scopes(
     expected: list[str],
 ) -> None:
     """Default covers the whole ``flowgames`` scope; callers may widen it."""
-    spy = spy_goggles(monkeypatch, L)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
 
     if scopes is None:
-        L.attach_console()
+        flowgames_logging.attach_console()
     else:
-        L.attach_console(scopes=scopes)
+        flowgames_logging.attach_console(scopes=scopes)
 
     assert (
         spy.console[0]["scopes"] == expected
@@ -114,10 +117,10 @@ def test_attach_console_twice_is_harmless(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Repeat attaches build an identical handler, so dedup drops nothing."""
-    spy = spy_goggles(monkeypatch, L)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
 
-    L.attach_console()
-    L.attach_console()
+    flowgames_logging.attach_console()
+    flowgames_logging.attach_console()
 
     assert spy.console[0] == spy.console[1], (
         f"Attaches must be interchangeable, got {spy.console[0]} then "
@@ -129,25 +132,26 @@ def test_create_component_loggers_attaches_the_console(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Creating a node's loggers also wires the shared console handler."""
-    spy = spy_goggles(monkeypatch, L)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
 
-    L.create_component_loggers(
+    flowgames_logging.create_component_loggers(
         name="motors", first_episode_number=0, run_start_time=0.0
     )
 
     assert len(spy.console) == 1, f"Expected one attach, got {spy.console}"
-    assert (
-        spy.console[0]["name"] == L.CONSOLE_HANDLER_NAME
-    ), f"Expected {L.CONSOLE_HANDLER_NAME}, got {spy.console[0]['name']}"
+    assert spy.console[0]["name"] == flowgames_logging.CONSOLE_HANDLER_NAME, (
+        f"Expected {flowgames_logging.CONSOLE_HANDLER_NAME}, got"
+        f" {spy.console[0]['name']}"
+    )
 
 
 def test_create_component_loggers_scopes_and_wandb_grouping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Two loggers per node: summary + episodic, with node_id/type grouping."""
-    spy = spy_goggles(monkeypatch, L)
+    spy = spy_goggles(monkeypatch, flowgames_logging)
 
-    L.create_component_loggers(
+    flowgames_logging.create_component_loggers(
         name="motors", first_episode_number=0, run_start_time=0.0
     )
 
@@ -158,27 +162,34 @@ def test_create_component_loggers_scopes_and_wandb_grouping(
     assert calls[0]["config_wandb"] == {
         "node_id": "motors",
         "type": "summary",
-    }, f"The summary logger must carry its grouping, got {calls[0]['config_wandb']}"
-    assert (
-        calls[1]["scope"] == "flowgames.episode0.motors"
-    ), f"The second logger is the node's episodic scope, got {calls[1]['scope']}"
+    }, (
+        "The summary logger must carry its grouping, got"
+        f" {calls[0]['config_wandb']}"
+    )
+    assert calls[1]["scope"] == "flowgames.episode0.motors", (
+        "The second logger is the node's episodic scope, got"
+        f" {calls[1]['scope']}"
+    )
     assert calls[1]["config_wandb"] == {
         "node_id": "motors",
         "type": "episodes",
-    }, f"The episodic logger must carry its grouping, got {calls[1]['config_wandb']}"
+    }, (
+        "The episodic logger must carry its grouping, got"
+        f" {calls[1]['config_wandb']}"
+    )
 
 
 def test_stop_episode_logging_rotates_episodic_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Ending an episode creates the next episode{N+1} logger for the node."""
-    spy = spy_goggles(monkeypatch, L)
-    L.create_component_loggers(
+    spy = spy_goggles(monkeypatch, flowgames_logging)
+    flowgames_logging.create_component_loggers(
         name="motors", first_episode_number=0, run_start_time=0.0
     )
     spy.get_logger.clear()
 
-    L.stop_episode_logging()
+    flowgames_logging.stop_episode_logging()
 
     assert [c["scope"] for c in spy.get_logger] == [
         "flowgames.episode1.motors"
@@ -188,11 +199,11 @@ def test_stop_episode_logging_rotates_episodic_scope(
 def test_log_value_episodic_key_layout_and_time_axis() -> None:
     """Episodic value logs under <node>/<topic> with a time custom-step."""
     mock_summary, mock_episodic = MagicMock(), MagicMock()
-    L.set_loggers(mock_summary, mock_episodic)
-    L.logging_state.episode_start_time = 0.0
-    L.logging_state.episodic_enabled = True
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
 
-    L.log_value(0.5, "motors/speed", "episodic")
+    flowgames_logging.log_value(0.5, "motors/speed", "episodic")
 
     mock_episodic.dictionary.assert_called_once()
     kwargs = mock_episodic.dictionary.call_args.kwargs
@@ -202,19 +213,20 @@ def test_log_value_episodic_key_layout_and_time_axis() -> None:
     assert kwargs["data"] == {
         "speed": 0.5
     }, f"The value must be keyed by topic, got {kwargs['data']}"
-    assert (
-        "time" in kwargs["custom_step"]
-    ), f"Episodic values need the time custom-step axis, got {kwargs['custom_step']}"
+    assert "time" in kwargs["custom_step"], (
+        "Episodic values need the time custom-step axis, got"
+        f" {kwargs['custom_step']}"
+    )
     mock_summary.dictionary.assert_not_called()
 
 
 def test_log_value_summary_routes_to_summary_logger() -> None:
     """Summary value goes to the summary logger, also keyed <node>/<topic>."""
     mock_summary, mock_episodic = MagicMock(), MagicMock()
-    L.set_loggers(mock_summary, mock_episodic)
-    L.logging_state.summary_start_time = 0.0
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.summary_start_time = 0.0
 
-    L.log_value(1.2, "motors/score", "summary")
+    flowgames_logging.log_value(1.2, "motors/score", "summary")
 
     mock_summary.dictionary.assert_called_once()
     kwargs = mock_summary.dictionary.call_args.kwargs
@@ -224,18 +236,19 @@ def test_log_value_summary_routes_to_summary_logger() -> None:
     assert kwargs["data"] == {
         "score": 1.2
     }, f"The value must be keyed by topic, got {kwargs['data']}"
-    assert (
-        "time" in kwargs["custom_step"]
-    ), f"Summary values need the time custom-step axis, got {kwargs['custom_step']}"
+    assert "time" in kwargs["custom_step"], (
+        "Summary values need the time custom-step axis, got"
+        f" {kwargs['custom_step']}"
+    )
     mock_episodic.dictionary.assert_not_called()
 
 
 def test_log_value_episodic_gated_when_episode_not_started() -> None:
     """Episodic logging is silently skipped until an episode is active."""
     mock_summary, mock_episodic = MagicMock(), MagicMock()
-    L.set_loggers(mock_summary, mock_episodic)
-    L.logging_state.episodic_enabled = False
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episodic_enabled = False
 
-    L.log_value(0.5, "motors/speed", "episodic")
+    flowgames_logging.log_value(0.5, "motors/speed", "episodic")
 
     mock_episodic.dictionary.assert_not_called()

@@ -43,7 +43,8 @@ class ActuatorSimMyActuator(ActuatorSim):
             summary_logger is not None
         ), "summary_logger is None in ActuatorSimMyActuator __init__"
         summary_logger.info(
-            f"Initialized simulated MyActuator with motors on CAN IDs: {self.motor_ids}."
+            "Initialized simulated MyActuator with motors on CAN IDs:"
+            f" {self.motor_ids}."
         )
 
     def _remap_command(self, command: ActuationCommand) -> ActuationCommand:
@@ -146,6 +147,6 @@ class ActuatorSimMyActuator(ActuatorSim):
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for MyActuator. "
-                f"Only 'speed' mode is supported."
+                "Only 'speed' mode is supported."
             )
         summary_logger.info(f"Setting simulated MyActuator mode to: {mode}")

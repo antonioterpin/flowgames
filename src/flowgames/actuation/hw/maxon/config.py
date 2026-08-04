@@ -31,7 +31,7 @@ class ActuatorConfigMaxon(ActuatorConfig):
     position_max: float = 1.0
     wait_timeout_s: float = 5.0  # Upper bound for apply(wait=True)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: PLR0912
         """Validates the configuration parameters."""
         super().__post_init__()
         if not isinstance(self.port, str) or len(self.port) == 0:

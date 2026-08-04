@@ -204,8 +204,8 @@ def to_scalar(value: Any) -> float:
     if isinstance(value, (list, tuple)):
         if len(value) != 1:
             raise ValueError(
-                "Expected a single-element list/tuple for a scalar measurement, "
-                f"got {len(value)} elements."
+                "Expected a single-element list/tuple for a scalar"
+                f" measurement, got {len(value)} elements."
             )
         return float(value[0])
     try:
@@ -307,7 +307,8 @@ def timeout(
             if callable(milliseconds):
                 if not args:
                     raise ValueError(
-                        "Dynamic timeout requires at least one positional argument."
+                        "Dynamic timeout requires at least one positional"
+                        " argument."
                     )
                 timeout_ms = milliseconds(args[0])
 
@@ -385,7 +386,7 @@ def sleep_with_progress(duration: float, desc="Waiting"):
     """
     duration = max(float(duration), 0.0)
 
-    # if duration is float, we'll update in 0.1 s ticks
+    # if duration is float, we'll update in 0.1 s ticks
     step = 0.1 if not duration.is_integer() else 1.0
     ticks = int(duration / step)
     for _ in tqdm(range(ticks), desc=desc, unit="s"):
@@ -435,13 +436,15 @@ def load_network_config(path_str: str) -> TinyNetworkConfig:
 
     if not hasattr(module, "NETWORK_CONFIG"):
         raise AttributeError(
-            f"Loaded module from {path} does not define required 'NETWORK_CONFIG'"
+            f"Loaded module from {path} does not define required"
+            " 'NETWORK_CONFIG'"
         )
 
     cfg = module.NETWORK_CONFIG
     if not isinstance(cfg, TinyNetworkConfig):
         raise TypeError(
-            f"{path}: NETWORK_CONFIG must be a TinyNetworkConfig, got {type(cfg)!r}"
+            f"{path}: NETWORK_CONFIG must be a TinyNetworkConfig, got"
+            f" {type(cfg)!r}"
         )
 
     return cfg

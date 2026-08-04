@@ -87,8 +87,9 @@ def resolve_stream_controls(
             or log_enabled["flow"]
             or log_full_s["flow"] is not None
         ),
-        "seeding_density": publish_enabled["seeding_density"]
-        or log_enabled["seeding_density"],
+        "seeding_density": (
+            publish_enabled["seeding_density"] or log_enabled["seeding_density"]
+        ),
     }
     return publish_enabled, log_enabled, log_full_s, stream_active
 
@@ -132,11 +133,13 @@ def log_array_stats(
         channels = array.shape[-1]
         if channels not in (1, 2):
             raise ValueError(
-                f"Stats logging supports only C=1 or C=2 for 3D arrays, got C={channels}."
+                "Stats logging supports only C=1 or C=2 for 3D arrays, got"
+                f" C={channels}."
             )
         if channel_names is not None and len(channel_names) != channels:
             raise ValueError(
-                f"channel_names must contain exactly {channels} names for C={channels} arrays."
+                f"channel_names must contain exactly {channels} names for"
+                f" C={channels} arrays."
             )
         if channels == 1:
             array2d = array[..., 0]
@@ -151,7 +154,8 @@ def log_array_stats(
                 )
     else:
         raise ValueError(
-            f"Stats logging supports only 2D/3D arrays, got shape {array.shape}."
+            "Stats logging supports only 2D/3D arrays, got shape"
+            f" {array.shape}."
         )
 
     log_value(
@@ -255,7 +259,9 @@ def ensure_shape(
     )
 
 
-def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
+def input_checks(  # noqa: PLR0912, PLR0915
+    config: dict, network_config: TinyNetworkConfig
+) -> None:
     """Perform input checks for camera launcher.
 
     Args:
@@ -313,11 +319,13 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     # Check command_topic and info_topic
     if command_topic not in subs:
         raise ValueError(
-            f"'command_topic' '{command_topic}' not found in network_config subscribers for node '{name}'."
+            f"'command_topic' '{command_topic}' not found in network_config"
+            f" subscribers for node '{name}'."
         )
     if info_topic not in pubs:
         raise ValueError(
-            f"'info_topic' '{info_topic}' not found in network_config publishers for node '{name}'."
+            f"'info_topic' '{info_topic}' not found in network_config"
+            f" publishers for node '{name}'."
         )
 
     if not isinstance(seed, int):
@@ -336,7 +344,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         raise ValueError("'warmup_iters' must be a positive integer.")
     if not isinstance(sampling_hz, dict) or len(sampling_hz) == 0:
         raise ValueError(
-            "'sampling_hz' must be specified in the config as a non-empty dictionary."
+            "'sampling_hz' must be specified in the config as a non-empty"
+            " dictionary."
         )
 
     if not isinstance(publish_cfg, dict):
@@ -349,7 +358,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     for key in publish_cfg:
         if key not in STREAM_KEYS:
             raise ValueError(
-                f"Invalid key '{key}' in 'publish'. Must be one of {STREAM_KEYS}."
+                f"Invalid key '{key}' in 'publish'. Must be one of"
+                f" {STREAM_KEYS}."
             )
     for key in log_cfg:
         if key not in STREAM_KEYS:
@@ -359,7 +369,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     for key in log_full_cfg:
         if key not in ("image", "flow"):
             raise ValueError(
-                "Invalid key in 'log_full_s'. Allowed keys are 'image' and 'flow'."
+                "Invalid key in 'log_full_s'. Allowed keys are 'image' and"
+                " 'flow'."
             )
 
     for key, value in publish_cfg.items():
@@ -372,7 +383,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         if value is not None:
             if not isinstance(value, (int, float)) or value <= 0:
                 raise ValueError(
-                    f"'log_full_s.{key}' must be null or a positive number (seconds)."
+                    f"'log_full_s.{key}' must be null or a positive number"
+                    " (seconds)."
                 )
 
     if not isinstance(image_topic, (str, type(None))):
@@ -392,7 +404,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
 
     if not any(stream_active.values()):
         raise ValueError(
-            "No active camera streams. Enable at least one stream in 'publish', 'log', or 'log_full_s'."
+            "No active camera streams. Enable at least one stream in 'publish',"
+            " 'log', or 'log_full_s'."
         )
 
     if publish_enabled["image"] and image_topic is None:
@@ -405,36 +418,43 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         )
     if publish_enabled["seeding_density"] and seeding_density_topic is None:
         raise ValueError(
-            "Seeding density publishing is enabled but 'seeding_density_topic' is missing."
+            "Seeding density publishing is enabled but 'seeding_density_topic'"
+            " is missing."
         )
 
     if image_topic is not None and image_topic not in pubs:
         raise ValueError(
-            f"'image_topic' '{image_topic}' not found in network_config publishers for node '{name}'."
+            f"'image_topic' '{image_topic}' not found in network_config"
+            f" publishers for node '{name}'."
         )
     if flow_topic is not None and flow_topic not in pubs:
         raise ValueError(
-            f"'flow_topic' '{flow_topic}' not found in network_config publishers for node '{name}'."
+            f"'flow_topic' '{flow_topic}' not found in network_config"
+            f" publishers for node '{name}'."
         )
     if seeding_density_topic is not None and seeding_density_topic not in pubs:
         raise ValueError(
-            f"'seeding_density_topic' '{seeding_density_topic}' not found in network_config publishers for node '{name}'."
+            f"'seeding_density_topic' '{seeding_density_topic}' not found in"
+            f" network_config publishers for node '{name}'."
         )
 
     for topic, hz in sampling_hz.items():
         if not isinstance(hz, (int, float)) or hz <= 0:
             raise ValueError(
-                f"Invalid sampling rate for topic '{topic}': {hz}. Must be a positive number."
+                f"Invalid sampling rate for topic '{topic}': {hz}. Must be a"
+                " positive number."
             )
         if topic not in ["image", "flow", "seeding_density"]:
             raise ValueError(
-                f"Invalid topic '{topic}' in 'sampling_hz'. Must be 'image', 'flow', or 'seeding_density'."
+                f"Invalid topic '{topic}' in 'sampling_hz'. Must be 'image',"
+                " 'flow', or 'seeding_density'."
             )
 
     for stream in STREAM_KEYS:
         if stream_active[stream] and stream not in sampling_hz:
             raise ValueError(
-                f"Stream '{stream}' is active but no rate is provided in 'sampling_hz'."
+                f"Stream '{stream}' is active but no rate is provided in"
+                " 'sampling_hz'."
             )
     # Check that if there is a flow topic there is also a flow field
     # estimator config
@@ -443,11 +463,13 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
             ff_estimator_config, (dict, str)
         ):
             raise ValueError(
-                "'ff_estimator_config' must be specified as a dictionary or string when 'flow_topic' is provided."
+                "'ff_estimator_config' must be specified as a dictionary or"
+                " string when 'flow_topic' is provided."
             )
         if flow_width is None or flow_height is None:
             raise ValueError(
-                "'flow_width' and 'flow_height' must be specified when 'flow_topic' is provided."
+                "'flow_width' and 'flow_height' must be specified when"
+                " 'flow_topic' is provided."
             )
         if not isinstance(flow_width, int) or flow_width <= 0:
             raise ValueError("'flow_width' must be a positive integer.")
@@ -455,7 +477,8 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
             raise ValueError("'flow_height' must be a positive integer.")
         if (flow_input_width is None) != (flow_input_height is None):
             raise ValueError(
-                "'flow_input_width' and 'flow_input_height' must be both specified or both omitted."
+                "'flow_input_width' and 'flow_input_height' must be both"
+                " specified or both omitted."
             )
         if flow_input_width is not None and (
             not isinstance(flow_input_width, int) or flow_input_width <= 0
@@ -468,7 +491,9 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         if flow_input_width is None or flow_input_height is None:
             if camera_width is None or camera_height is None:
                 raise ValueError(
-                    "Flow input shape missing. Set 'flow_input_width'/'flow_input_height' or camera_config image size."
+                    "Flow input shape missing. Set"
+                    " 'flow_input_width'/'flow_input_height' or camera_config"
+                    " image size."
                 )
 
     # Check that if there is a seeding density topic there is also a
@@ -478,11 +503,13 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
             seeding_estimator_config, (dict, str)
         ):
             raise ValueError(
-                "'seeding_estimator_config' must be specified as a dictionary or string when 'seeding_density_topic' is provided."
+                "'seeding_estimator_config' must be specified as a dictionary"
+                " or string when 'seeding_density_topic' is provided."
             )
         if (seeding_input_width is None) != (seeding_input_height is None):
             raise ValueError(
-                "'seeding_input_width' and 'seeding_input_height' must be both specified or both omitted."
+                "'seeding_input_width' and 'seeding_input_height' must be both"
+                " specified or both omitted."
             )
         if seeding_input_width is not None and (
             not isinstance(seeding_input_width, int) or seeding_input_width <= 0
@@ -500,14 +527,17 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
         if seeding_input_width is None or seeding_input_height is None:
             if camera_width is None or camera_height is None:
                 raise ValueError(
-                    "Seeding input shape missing. Set 'seeding_input_width'/'seeding_input_height' or camera_config image size."
+                    "Seeding input shape missing. Set"
+                    " 'seeding_input_width'/'seeding_input_height' or"
+                    " camera_config image size."
                 )
 
     # Check that if there is an image topic the image dimensions are valid
     if stream_active["image"]:
         if image_width is None or image_height is None:
             raise ValueError(
-                "'image_width' and 'image_height' must be specified when 'image_topic' is provided."
+                "'image_width' and 'image_height' must be specified when"
+                " 'image_topic' is provided."
             )
         if not isinstance(image_width, int) or image_width <= 0:
             raise ValueError("'image_width' must be a positive integer.")

@@ -102,7 +102,7 @@ def test_init_loggers_attaches_one_handler_under_its_detach_name(
     env_module.FlowGamesEnvironment._init_loggers(stub)
 
     assert len(goggles_spy.wandb) == 1, (
-        f"Expected exactly one W&B handler on the flowgames scope, got "
+        "Expected exactly one W&B handler on the flowgames scope, got "
         f"{goggles_spy.wandb}"
     )
     attached = goggles_spy.wandb[0]
@@ -111,7 +111,7 @@ def test_init_loggers_attaches_one_handler_under_its_detach_name(
     ], f"Expected ['flowgames'], got {attached.get('scopes')}"
     detach_name = cast(Any, stub)._wandb_handler_name
     assert attached.get("name") == detach_name, (
-        f"The handler must be constructed under the name shutdown detaches "
+        "The handler must be constructed under the name shutdown detaches "
         f"({detach_name!r}), got {attached.get('name')!r}"
     )
 
@@ -131,7 +131,10 @@ def test_init_loggers_merges_wandb_extras_into_the_run_config(
         "training_run": "run",
         "trial_id": 3,
         "solver": "grid",
-    }, f"wandb_extras must join the run identity in the config, got {goggles_spy.wandb[0]['config']}"
+    }, (
+        "wandb_extras must join the run identity in the config, got"
+        f" {goggles_spy.wandb[0]['config']}"
+    )
 
 
 def test_the_detach_name_has_a_single_writer() -> None:

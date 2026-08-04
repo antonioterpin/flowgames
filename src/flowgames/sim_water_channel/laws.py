@@ -101,7 +101,7 @@ def resonant_drag_law(
     return {"torque": gain * amplitude_at_f0}, new_state
 
 
-def factored_drag_law(
+def factored_drag_law(  # noqa: PLR0915
     sim_params: dict[str, Any],
     actuator_values: dict[str, Any],
     sensor_values: dict[str, Any],
@@ -286,7 +286,6 @@ def factored_drag_law(
             shift_gain = float(sim_params.get("freq_shift_gain", 0.0))
             df_shift = shift_gain * (prop_level - neutral)
     f_low_eff = f_low + df_shift
-    f_high_eff = f_high + df_shift
 
     # No clamp: clamping to f_high_eff would make every frequency above the
     # trough produce the identical minimum, so torque-minimization would see a

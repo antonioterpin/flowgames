@@ -135,7 +135,8 @@ class ComponentNode(FlowGamesNode, abc.ABC):
             episode_start_time_raw = cmd.data.get("episode_start_time", None)
             if episode_start_time_raw is None:
                 raise ValueError(
-                    "start_episode requires 'episode_start_time' in command data"
+                    "start_episode requires 'episode_start_time' in command"
+                    " data"
                 )
             try:
                 episode_start_time = float(episode_start_time_raw)
@@ -203,7 +204,8 @@ class ComponentNode(FlowGamesNode, abc.ABC):
             commands.
         """
         raise ValueError(
-            f"Received invalid command: {cmd.command}. Valid commands are: {VALID_CMDS}"
+            f"Received invalid command: {cmd.command}. Valid commands are:"
+            f" {VALID_CMDS}"
         )
 
     @abc.abstractmethod

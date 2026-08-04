@@ -41,7 +41,7 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     feedback_stale_after_s: float = 0.2  # seconds
     wait_timeout_s: float = 2.0  # seconds
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: PLR0912
         """Validates the configuration parameters."""
         super().__post_init__()
         if self.actuation_mode != "speed":
@@ -59,13 +59,12 @@ class ActuatorConfigMyActuator(ActuatorConfig):
             except ValueError as e:
                 valid = [b.value for b in CanBitrate]
                 raise ValueError(
-                    f"Unsupported bitrate '{bitrate}'. "
-                    f"Valid values: {valid}"
+                    f"Unsupported bitrate '{bitrate}'. Valid values: {valid}"
                 ) from e
         if not isinstance(self.bitrate, CanBitrate):
             valid = [b.value for b in CanBitrate]
             raise ValueError(
-                f"bitrate must be a CanBitrate (or a valid bitrate string), "
+                "bitrate must be a CanBitrate (or a valid bitrate string), "
                 f"got {self.bitrate!r}. Valid values: {valid}"
             )
         # motor_ids is safety-critical: no silent single-phantom-motor
@@ -87,7 +86,8 @@ class ActuatorConfigMyActuator(ActuatorConfig):
         for mid in motor_ids:
             if not isinstance(mid, int) or not (1 <= mid <= 32):
                 raise ValueError(
-                    f"Each motor_id must be an integer in range 1..32, got {mid!r}."
+                    "Each motor_id must be an integer in range 1..32, got"
+                    f" {mid!r}."
                 )
         if len(set(motor_ids)) != len(motor_ids):
             raise ValueError(f"motor_ids must be unique, got {motor_ids!r}.")
@@ -108,8 +108,9 @@ class ActuatorConfigMyActuator(ActuatorConfig):
         mas = self.max_actuation_speed
         if not isinstance(mas, tuple) or len(mas) != len(motor_ids):
             raise ValueError(
-                f"max_actuation_speed must be a scalar or a sequence with one "
-                f"entry per motor_id ({len(motor_ids)}), got {len(mas) if isinstance(mas, tuple) else mas!r}."
+                "max_actuation_speed must be a scalar or a sequence with one"
+                f" entry per motor_id ({len(motor_ids)}), got"
+                f" {len(mas) if isinstance(mas, tuple) else mas!r}."
             )
         if any(v <= 0 for v in mas):
             raise ValueError(

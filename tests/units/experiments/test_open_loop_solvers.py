@@ -68,15 +68,17 @@ def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
     assert (
         best.params["x"] == 1.0
     ), f"The grid must peak the objective team, not team b, got {best.params}"
-    assert result.objective_value == pytest.approx(
-        0.0
-    ), f"The reported value is the objective team's, got {result.objective_value}"
+    assert result.objective_value == pytest.approx(0.0), (
+        "The reported value is the objective team's, got"
+        f" {result.objective_value}"
+    )
     assert (
         len(result.trials) == 4
     ), f"Every grid point must be recorded, got {len(result.trials)}"
-    assert all(
-        {"a", "b"} <= set(t.scores) for t in result.trials
-    ), f"Every trial must score both teams, got {[t.scores for t in result.trials]}"
+    assert all({"a", "b"} <= set(t.scores) for t in result.trials), (
+        "Every trial must score both teams, got"
+        f" {[t.scores for t in result.trials]}"
+    )
 
 
 def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
@@ -158,9 +160,10 @@ def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
     result = GridXOptunaSolver(cfg).run(evaluator)
 
     # Inner study reaches tb's analytic max (0, at b=2).
-    assert result.objective_value == pytest.approx(
-        0.0, abs=1e-3
-    ), f"The inner study must reach the inner team's optimum, got {result.objective_value}"
+    assert result.objective_value == pytest.approx(0.0, abs=1e-3), (
+        "The inner study must reach the inner team's optimum, got"
+        f" {result.objective_value}"
+    )
     # both outer cells were explored
     cells = {t.extra.get("outer_cell") for t in result.trials}
     assert cells == {
@@ -206,9 +209,10 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
     result = NestedOptunaSolver(cfg).run(evaluator)
 
     # Outer reaches the bilevel optimum value 4 (a=0, b=1; see docstring).
-    assert result.objective_value == pytest.approx(
-        4.0, abs=1e-3
-    ), f"The outer level must reach the bilevel optimum, got {result.objective_value}"
+    assert result.objective_value == pytest.approx(4.0, abs=1e-3), (
+        "The outer level must reach the bilevel optimum, got"
+        f" {result.objective_value}"
+    )
     assert (
         tmp_path / "trials.jsonl"
     ).exists(), "The per-trial log must be written next to the results."
@@ -260,9 +264,10 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     assert (
         best.params[amp_key] == 1.0
     ), f"The grid must select the maximum amplitude, got {best.params}"
-    assert result.objective_value == pytest.approx(
-        1.0
-    ), f"The resonant point scores the full objective, got {result.objective_value}"
+    assert result.objective_value == pytest.approx(1.0), (
+        "The resonant point scores the full objective, got"
+        f" {result.objective_value}"
+    )
     # All 10 grid points were enumerated and logged.
     assert (
         len(result.trials) == 10

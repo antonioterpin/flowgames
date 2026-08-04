@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+import flowgames.vision.camera as camera_module
 from flowgames.vision.camera import (
     Camera,
     CameraConfig,
@@ -107,3 +110,28 @@ def test_get_camera_uses_sim_camera_class(sim_camera_factory: None) -> None:
     assert isinstance(
         cam, FakeCameraSim
     ), "get_camera did not use CameraSim when not running on hardware."
+
+
+def test_get_camera_uses_registered_hardware_class(
+    monkeypatch: pytest.MonkeyPatch, null_logger: NullLogger
+) -> None:
+    """Hardware mode resolves and constructs the configured camera class."""
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(camera_module, "__camera", None)
+    monkeypatch.setattr(camera_module, "summary_logger", null_logger)
+    monkeypatch.setitem(
+        camera_module.CAMERA_MODELS,
+        "optolution",
+        ("fake.camera", "FakeHardwareCamera"),
+    )
+    module = SimpleNamespace(FakeHardwareCamera=FakeCameraSim)
+    monkeypatch.setattr(
+        camera_module.importlib, "import_module", lambda _name: module
+    )
+
+    camera = get_camera(CameraConfig(camera_model="optolution"))
+
+    assert isinstance(camera, FakeCameraSim), (
+        "Hardware mode must return the instance built by the registered "
+        "camera class."
+    )

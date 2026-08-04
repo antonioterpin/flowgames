@@ -159,7 +159,7 @@ class ActuatorConfig(gg.PrettyConfig):
         if self.actuation_mode not in ("speed", "current", "position"):
             raise ValueError(
                 f"Unsupported actuation mode: {self.actuation_mode}. "
-                f"Supported modes are: ['speed', 'current', 'position']"
+                "Supported modes are: ['speed', 'current', 'position']"
             )
         if not isinstance(self.max_attempts, int) or self.max_attempts <= 0:
             raise ValueError("max_attempts must be a positive integer.")
@@ -201,7 +201,8 @@ class Actuator(Component):
 
         # Dump configuration
         summary_logger.info(
-            f"Initialization completed for actuator: {self.config.name}, with params {self.config}."
+            f"Initialization completed for actuator: {self.config.name}, with"
+            f" params {self.config}."
         )
 
     @abstractmethod
@@ -281,7 +282,8 @@ class Actuator(Component):
             self._feedback = self._get_feedback()
         except Exception as e:
             episodic_logger.warning(
-                f"Failed to get actuation values: {e}, node '{self.config.name}'"
+                f"Failed to get actuation values: {e}, node"
+                f" '{self.config.name}'"
             )
         return self._feedback.copy()
 
@@ -343,7 +345,7 @@ class Actuator(Component):
         self,
     ) -> None:
         """Set the loggers for the actuator."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger
@@ -407,15 +409,17 @@ def get_actuator_config_from_dict(config_dict: dict) -> ActuatorConfig:
     base_actuator_config = ActuatorConfig.from_config(config_dict)
     actuator_model_info = ACTUATOR_MODELS[base_actuator_config.actuator_model]
     module = importlib.import_module("flowgames.actuation.hw")
-    ActuatorConfigClass = getattr(module, actuator_model_info.config_class_name)
-    actuator_config = ActuatorConfigClass.from_config(config_dict)
+    actuator_config_class = getattr(
+        module, actuator_model_info.config_class_name
+    )
+    actuator_config = actuator_config_class.from_config(config_dict)
     assert (
         actuator_config is not None
     ), "Failed to load actuator configuration from dict."
 
     warn_unknown_config_keys(
         config_dict,
-        ActuatorConfigClass,
+        actuator_config_class,
         scope="flowgames.actuation.actuator",
         subject=f"{base_actuator_config.actuator_model} actuator",
         launcher_keys=_LAUNCHER_LEVEL_KEYS,
@@ -436,8 +440,8 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
     if RUN_ON_HARDWARE:
         actuator_model = ACTUATOR_MODELS[actuator_config.actuator_model]
         actuator_module = importlib.import_module("flowgames.actuation.hw")
-        ActuatorClass = getattr(actuator_module, actuator_model.class_name)
-        actuator = ActuatorClass(actuator_config)
+        actuator_class = getattr(actuator_module, actuator_model.class_name)
+        actuator = actuator_class(actuator_config)
         assert actuator is not None, (
             "Failed to initialize actuator of "
             f"type {actuator_config.actuator_model} "
@@ -455,11 +459,13 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
         if actuator_config.actuator_model in SIM_ACTUATOR_MODELS:
             sim_model = SIM_ACTUATOR_MODELS[actuator_config.actuator_model]
             sim_module = importlib.import_module("flowgames.actuation.sim")
-            ActuatorClass = getattr(sim_module, sim_model.class_name)
-            actuator = ActuatorClass(actuator_config)
+            actuator_class = getattr(sim_module, sim_model.class_name)
+            actuator = actuator_class(actuator_config)
         else:
             # Fallback to generic simulation
-            from flowgames.actuation.sim.ideal import ActuatorSim
+            from flowgames.actuation.sim.ideal import (  # noqa: PLC0415
+                ActuatorSim,
+            )
 
             actuator = ActuatorSim(actuator_config)
         assert (
@@ -467,6 +473,7 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
         ), "summary_logger is None in get_actuator"
 
         summary_logger.debug(
-            f"Running in simulation: using simulation for {actuator_config.actuator_model}."
+            "Running in simulation: using simulation for"
+            f" {actuator_config.actuator_model}."
         )
     return actuator  # type: ignore

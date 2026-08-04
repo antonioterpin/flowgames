@@ -232,7 +232,8 @@ def run_feedback_delay(
         try:
             actuator.apply({actuator.NodeID: normalized_speed})
             logger.info(
-                f"Motor set to {args.rpm} RPM (normalized: {normalized_speed:.4f})"
+                f"Motor set to {args.rpm} RPM (normalized:"
+                f" {normalized_speed:.4f})"
             )
         except SerialException as exc:
             logger.error(f"Failed to set motor speed: {exc}")
@@ -307,8 +308,9 @@ def run_measurement(
         logger.info("No commanding: measurement only (feedback reading only).")
     else:
         logger.info(
-            f"Background command profile: {args.command_profile}, "
-            f"command frequency: {args.command_freq} Hz, command rate: {args.command_rate} Hz"
+            f"Background command profile: {args.command_profile}, command"
+            f" frequency: {args.command_freq} Hz, command rate:"
+            f" {args.command_rate} Hz"
         )
         command_thread = threading.Thread(
             target=command_worker,
@@ -348,7 +350,8 @@ def run_measurement(
             if args.verbose:
                 display_feedback = feedback[0] if len(feedback) > 0 else 0.0
                 logger.info(
-                    f"Feedback: {display_feedback:.6f}, Delay: {delay * 1000:.6f} ms"
+                    f"Feedback: {display_feedback:.6f}, Delay:"
+                    f" {delay * 1000:.6f} ms"
                 )
 
             if args.delay > 0:
@@ -427,8 +430,9 @@ def parse_args() -> argparse.Namespace:
         choices=["none", "constant", "sinusoid"],
         default="none",
         help=(
-            "Command profile. command_delay uses this directly in the main loop. "
-            "measurement uses it for the optional background command thread."
+            "Command profile. command_delay uses this directly in the main"
+            " loop. measurement uses it for the optional background command"
+            " thread."
         ),
     )
     parser.add_argument(
@@ -447,13 +451,18 @@ def parse_args() -> argparse.Namespace:
         "--rpm",
         type=float,
         default=0.0,
-        help="Fixed speed preset for feedback_delay mode; applied once before reading feedback.",
+        help=(
+            "Fixed speed preset for feedback_delay mode; applied once before"
+            " reading feedback."
+        ),
     )
     parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG,
-        help="Path to the Maxon config YAML (default: the copy next to "
-        "this script's directory, so any working directory works).",
+        help=(
+            "Path to the Maxon config YAML (default: the copy next to "
+            "this script's directory, so any working directory works)."
+        ),
     )
     parser.add_argument(
         "--detect-port",

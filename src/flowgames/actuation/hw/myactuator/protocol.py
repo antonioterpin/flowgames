@@ -131,7 +131,7 @@ class MyActuatorSpeedCommand:
         payload[1] = 0x00
         payload[2] = 0x00
         payload[3] = 0x00
-        speed_control = int(round(self.speed_dps * 100.0))
+        speed_control = round(self.speed_dps * 100.0)
         speed_control = max(-(2**31), min(2**31 - 1, speed_control))
         payload[4:8] = struct.pack("<i", speed_control)
         return payload

@@ -159,9 +159,11 @@ def test_detect_channel_zero_channels_logs_diagnosis_once(
     assert (
         m.ActuatorMyActuator.detect_channel() == []
     ), "A second call must still return empty."
-    assert (
-        spy_logger.error.call_count == 1
-    ), f"The diagnosis must be logged once, not per call, got {spy_logger.error.call_count}"
-    assert "adapter stolen" in str(
-        spy_logger.error.call_args_list[0][0][0]
-    ), f"The logged diagnosis must be the real one, got {spy_logger.error.call_args_list}"
+    assert spy_logger.error.call_count == 1, (
+        "The diagnosis must be logged once, not per call, got"
+        f" {spy_logger.error.call_count}"
+    )
+    assert "adapter stolen" in str(spy_logger.error.call_args_list[0][0][0]), (
+        "The logged diagnosis must be the real one, got"
+        f" {spy_logger.error.call_args_list}"
+    )

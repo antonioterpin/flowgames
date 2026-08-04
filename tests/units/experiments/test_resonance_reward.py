@@ -50,9 +50,10 @@ def _steady_reward(freq: float, amp: float = 1.0) -> float:
 
 def test_resonance_reward_peaks_at_the_resonant_frequency() -> None:
     """Maximal at the resonant freq; off-resonance drives score ~0."""
-    assert _steady_reward(1.0) == pytest.approx(
-        1.0
-    ), f"The resonant frequency must score the full reward, got {_steady_reward(1.0)}"
+    assert _steady_reward(1.0) == pytest.approx(1.0), (
+        "The resonant frequency must score the full reward, got"
+        f" {_steady_reward(1.0)}"
+    )
     assert _steady_reward(0.5) == pytest.approx(
         0.0
     ), f"An off-resonance tone must score ~0, got {_steady_reward(0.5)}"

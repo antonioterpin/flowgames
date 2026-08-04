@@ -121,16 +121,19 @@ def test_sim_channel_autowires_command_and_info_topics(
         reward_fns={"reward": _noop_launcher},
     )
 
-    assert process_configs["sim_water_channel"]["config"]["info_topic"] == (
-        "system.info"
+    assert (
+        process_configs["sim_water_channel"]["config"]["info_topic"]
+        == "system.info"
     ), "The channel node must be told which topic carries env lifecycle info."
-    assert config["command_topics"]["sim_water_channel"] == (
-        "sim_water_channel.command"
+    assert (
+        config["command_topics"]["sim_water_channel"]
+        == "sim_water_channel.command"
     ), "The env must know which topic commands the channel."
 
     env_publishers = network_config.get_publishers_for_node("env")
-    assert env_publishers["sim_water_channel.command"][0].actor == (
-        "sim_water_channel"
+    assert (
+        env_publishers["sim_water_channel.command"][0].actor
+        == "sim_water_channel"
     ), "The env's command topic must be subscribed by the channel."
     assert (
         env_publishers["sim_water_channel.command"][0].cb_name == "on_cmd"
@@ -194,12 +197,14 @@ def test_update_network_for_sim_uses_channel_config_topics(
     )
 
     env_publishers = network_config.get_publishers_for_node("env")
-    assert (
-        "sim.command" in env_publishers
-    ), f"The command topic must come from sim_channel_config, got {list(env_publishers)}"
-    assert (
-        "wrong.command" not in env_publishers
-    ), f"No other config may supply the command topic, got {list(env_publishers)}"
+    assert "sim.command" in env_publishers, (
+        "The command topic must come from sim_channel_config, got"
+        f" {list(env_publishers)}"
+    )
+    assert "wrong.command" not in env_publishers, (
+        "No other config may supply the command topic, got"
+        f" {list(env_publishers)}"
+    )
     assert (
         env_publishers["sim.command"][0].actor == "sim_water_channel"
     ), "The configured command topic must be subscribed by the channel."
@@ -210,12 +215,14 @@ def test_update_network_for_sim_uses_channel_config_topics(
     channel_publishers = network_config.get_publishers_for_node(
         "sim_water_channel"
     )
-    assert (
-        "sim.info" in channel_publishers
-    ), f"The info topic must come from sim_channel_config, got {list(channel_publishers)}"
-    assert (
-        "wrong.info" not in channel_publishers
-    ), f"No other config may supply the info topic, got {list(channel_publishers)}"
+    assert "sim.info" in channel_publishers, (
+        "The info topic must come from sim_channel_config, got"
+        f" {list(channel_publishers)}"
+    )
+    assert "wrong.info" not in channel_publishers, (
+        "No other config may supply the info topic, got"
+        f" {list(channel_publishers)}"
+    )
     assert (
         channel_publishers["sim.info"][0].actor == "env"
     ), "The configured info topic must be subscribed by the env."

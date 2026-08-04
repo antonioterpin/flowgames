@@ -203,7 +203,10 @@ def test_config_scalar_max_speed_broadcasts_to_all_motors() -> None:
     assert cfg.max_actuation_speed == (
         100.0,
         100.0,
-    ), f"A scalar speed must broadcast to every motor, got {cfg.max_actuation_speed}"
+    ), (
+        "A scalar speed must broadcast to every motor, got"
+        f" {cfg.max_actuation_speed}"
+    )
 
 
 def test_config_per_motor_max_speed_from_list() -> None:
@@ -217,9 +220,10 @@ def test_config_per_motor_max_speed_from_list() -> None:
         motor_ids=(30, 31, 32),
         max_actuation_speed=[350.0, 350.0, 150.0],  # type: ignore[arg-type]
     )
-    assert isinstance(
-        cfg.max_actuation_speed, tuple
-    ), f"A YAML list must be coerced to a tuple, got {type(cfg.max_actuation_speed)}"
+    assert isinstance(cfg.max_actuation_speed, tuple), (
+        "A YAML list must be coerced to a tuple, got"
+        f" {type(cfg.max_actuation_speed)}"
+    )
     assert cfg.max_actuation_speed == (
         350.0,
         350.0,

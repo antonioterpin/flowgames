@@ -136,6 +136,7 @@ def test_unparsable_file_is_skipped(checker: ModuleType, sandbox: Path) -> None:
     broken.write_text("def test_a(:\n    assert True\n", encoding="utf-8")
 
     assert not checker.find_violations([broken]), (
-        "A file that does not parse must be skipped rather than failing the "
-        f"hook on someone else's behalf, got {checker.find_violations([broken])}"
+        "A file that does not parse must be skipped rather than failing the"
+        " hook on someone else's behalf, got"
+        f" {checker.find_violations([broken])}"
     )

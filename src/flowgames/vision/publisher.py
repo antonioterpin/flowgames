@@ -123,7 +123,8 @@ class ImagePublisher(ComponentNode):
         self._init_seeding_density_estimator(self.example_img)
 
         summary_logger.info(
-            f"Initialization completed for node {name} with params {self.config}."
+            f"Initialization completed for node {name} with params"
+            f" {self.config}."
         )
 
         # TinyROS init
@@ -207,7 +208,8 @@ class ImagePublisher(ComponentNode):
                     with self._camera_lock:
                         self._last_acquisition_error = str(e)
                     episodic_logger.warning(
-                        f"Camera worker failed to grab image pair number {counter}: {e}"
+                        "Camera worker failed to grab image pair number"
+                        f" {counter}: {e}"
                     )
                 continue
 
@@ -219,8 +221,8 @@ class ImagePublisher(ComponentNode):
                 with self._camera_lock:
                     self._last_acquisition_error = missing
                 episodic_logger.warning(
-                    f"Camera worker failed to grab image pair number {counter}: "
-                    f"{missing}."
+                    f"Camera worker failed to grab image pair number {counter}:"
+                    f" {missing}."
                 )
                 continue
 
@@ -343,22 +345,27 @@ class ImagePublisher(ComponentNode):
         self.ff_create_state_fn = create_state_fn
         self.key, subkey = jax.random.split(self.key)
         self.ff_estimator_state = create_state_fn(jax_example_img, subkey)
-        self.ff_preprocess_fn = lambda img: self._apply_preprocess(
-            img, model=model
-        )
-        compute_flow_fn = lambda img1, img2, state: self._compute_flow(
-            img1,
-            img2,
-            state,
-            compute_estimate_fn=compute_estimate_fn,
-            estimator_trained_state=trained_state,
-            preprocess_fn=self.ff_preprocess_fn,
-        )
+
+        def _preprocess(img: Any) -> Any:
+            return self._apply_preprocess(img, model=model)
+
+        self.ff_preprocess_fn = _preprocess
+
+        def _compute_flow_with_state(img1: Any, img2: Any, state: Any) -> Any:
+            return self._compute_flow(
+                img1,
+                img2,
+                state,
+                compute_estimate_fn=compute_estimate_fn,
+                estimator_trained_state=trained_state,
+                preprocess_fn=self.ff_preprocess_fn,
+            )
+
         self.ff_jit_enabled = bool(cfg.get("jit", True))
         if self.ff_jit_enabled:
-            self._compute_flow_fn = jax.jit(compute_flow_fn)
+            self._compute_flow_fn = jax.jit(_compute_flow_with_state)
         else:
-            self._compute_flow_fn = compute_flow_fn
+            self._compute_flow_fn = _compute_flow_with_state
 
         # Warm up JIT flow path
         warmup_image = jax_example_img[0]
@@ -459,22 +466,27 @@ class ImagePublisher(ComponentNode):
         self.seeding_estimator_state = create_state_fn(example_imgs, subkey)
         self.seeding_compute_estimate_fn = compute_estimate_fn
         seeding_cfg = seeding_estimator_config.get("config", {})
-        compute_seeding_density_fn = (
-            lambda img1, img2, state: self._compute_seeding_density(
+
+        def _compute_seeding_density_with_state(
+            img1: Any, img2: Any, state: Any
+        ) -> Any:
+            return self._compute_seeding_density(
                 img1,
                 img2,
                 state,
                 compute_estimate_fn=compute_estimate_fn,
                 estimator_trained_state=trained_state,
             )
-        )
+
         self.seeding_jit_enabled = bool(seeding_cfg.get("jit", True))
         if self.seeding_jit_enabled:
             self._compute_seeding_density_fn = jax.jit(
-                compute_seeding_density_fn
+                _compute_seeding_density_with_state
             )
         else:
-            self._compute_seeding_density_fn = compute_seeding_density_fn
+            self._compute_seeding_density_fn = (
+                _compute_seeding_density_with_state
+            )
 
         # Warm up JIT seeding path
         warmup_image = example_imgs[0]
@@ -636,7 +648,8 @@ class ImagePublisher(ComponentNode):
         """
         if not self.pub_seeding_density:
             raise RuntimeError(
-                "Seeding density publishing is disabled but compute_seeding_density was called."
+                "Seeding density publishing is disabled but"
+                " compute_seeding_density was called."
             )
 
         if not isinstance(image1, jax.Array) or not isinstance(
@@ -751,13 +764,15 @@ class ImagePublisher(ComponentNode):
         ), "episodic_logger is None in publish_seeding_density"
         if not self.pub_seeding_density:
             episodic_logger.warning(
-                "Seeding density publishing is disabled; but publish_seeding_density was called."
+                "Seeding density publishing is disabled; but"
+                " publish_seeding_density was called."
             )
             return
 
         if seeding_density.ndim != 1:
             raise ValueError(
-                f"seeding_density must be 1D; got shape {seeding_density.shape}."
+                "seeding_density must be 1D; got shape"
+                f" {seeding_density.shape}."
             )
 
         self.publish(topic=topic, message=seeding_density)
@@ -865,7 +880,7 @@ class ImagePublisher(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ImagePublisher and its internal camera."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger

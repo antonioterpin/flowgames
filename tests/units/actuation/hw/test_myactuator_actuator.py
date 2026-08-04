@@ -150,13 +150,15 @@ def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
     """
     act = make_actuator(motor_ids=(1, 2, 30))
     act.apply({1: 1.0})
-    assert (
-        len(fake_ch.writes) == 1
-    ), f"The documented remap rule sends exactly one frame, got {fake_ch.writes}"
+    assert len(fake_ch.writes) == 1, (
+        "The documented remap rule sends exactly one frame, got"
+        f" {fake_ch.writes}"
+    )
     # tx_id(1) == 0x141; motor 2 (positional) would be 0x142.
-    assert (
-        fake_ch.writes[0].id == 0x141
-    ), f"The key must be read as a motor id, not an index, got {fake_ch.writes[0].id:#05x}"
+    assert fake_ch.writes[0].id == 0x141, (
+        "The key must be read as a motor id, not an index, got"
+        f" {fake_ch.writes[0].id:#05x}"
+    )
 
 
 def test_actuator_per_motor_scaling_exact_payload(
@@ -412,9 +414,10 @@ def test_context_manager_closes(
         assert (
             act._rx_thread.is_alive()
         ), "Inside the context the RX thread must be running."
-    assert (
-        fake_ch.close_calls >= 1
-    ), f"Leaving the context must release the channel, got {fake_ch.close_calls}"
+    assert fake_ch.close_calls >= 1, (
+        "Leaving the context must release the channel, got"
+        f" {fake_ch.close_calls}"
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -540,7 +543,10 @@ def test_emergency_stop_tolerates_a_channel_without_write_sync(
     assert [f.id for f in fake_ch.writes] == [
         tx_id(1),
         tx_id(2),
-    ], f"A backend without writeSync must still be stopped, got {fake_ch.writes}"
+    ], (
+        "A backend without writeSync must still be stopped, got"
+        f" {fake_ch.writes}"
+    )
 
 
 # --------------------------------------------------------------------- #

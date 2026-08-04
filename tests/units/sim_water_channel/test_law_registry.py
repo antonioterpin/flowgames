@@ -32,17 +32,19 @@ def test_registry_maps_every_documented_name_to_its_law() -> None:
     Configs name these keys, so both the set of names and what each one
     resolves to are pinned here rather than left to follow a rename.
     """
-    assert (
-        LAWS == _EXPECTED
-    ), f"The registry is the configuration surface and must not drift, got {LAWS}"
+    assert LAWS == _EXPECTED, (
+        "The registry is the configuration surface and must not drift, got"
+        f" {LAWS}"
+    )
 
 
 @pytest.mark.parametrize("name", sorted(_EXPECTED))
 def test_get_law_resolves_a_registered_name(name: str) -> None:
     """A registered name yields the very function the registry holds."""
-    assert (
-        get_law(name) is _EXPECTED[name]
-    ), f"{name} must resolve to the very function the registry holds, got {get_law(name)}"
+    assert get_law(name) is _EXPECTED[name], (
+        f"{name} must resolve to the very function the registry holds, got"
+        f" {get_law(name)}"
+    )
 
 
 def test_get_law_rejects_an_unknown_name_and_lists_the_alternatives() -> None:

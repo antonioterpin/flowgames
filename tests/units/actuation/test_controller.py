@@ -142,9 +142,10 @@ def test_on_actuation_command_gives_up_after_max_attempts(
 
     controller.on_actuation_command(command)
 
-    assert (
-        mock_apply.call_count == controller.actuator.config.max_attempts
-    ), f"Expected {controller.actuator.config.max_attempts} attempts, got {mock_apply.call_count}"
+    assert mock_apply.call_count == controller.actuator.config.max_attempts, (
+        f"Expected {controller.actuator.config.max_attempts} attempts, got"
+        f" {mock_apply.call_count}"
+    )
 
 
 def test_on_stop_marks_stopping_and_zeros_feedback(
@@ -267,9 +268,10 @@ def test_on_cmd_set_actuators_applies_and_reports_ready(
         )
     )
 
-    assert np.allclose(
-        controller.actuator.get_feedback(), [0.3, -0.3]
-    ), f"The payload must reach the actuator, got {controller.actuator.get_feedback()}"
+    assert np.allclose(controller.actuator.get_feedback(), [0.3, -0.3]), (
+        "The payload must reach the actuator, got"
+        f" {controller.actuator.get_feedback()}"
+    )
     published = [
         call.args[1]["state"]
         for call in cast(MagicMock, controller.publish).mock_calls
@@ -352,10 +354,10 @@ def test_on_cmd_restores_the_default_mode_even_when_the_command_raises(
             )
         )
 
-    assert modes == ["current", controller.config.actuation_mode], (
-        "The default mode must be restored on the failing path too, got "
-        f"{modes}"
-    )
+    assert modes == [
+        "current",
+        controller.config.actuation_mode,
+    ], f"The default mode must be restored on the failing path too, got {modes}"
 
 
 def test_on_cmd_rejects_an_unknown_command_and_lists_the_valid_ones(
@@ -367,10 +369,9 @@ def test_on_cmd_rejects_an_unknown_command_and_lists_the_valid_ones(
 
     message = str(excinfo.value)
     for command in BASE_VALID_CMDS + VALID_CMDS:
-        assert command in message, (
-            f"The error must list the valid command {command!r}, got: "
-            f"{message}"
-        )
+        assert (
+            command in message
+        ), f"The error must list the valid command {command!r}, got: {message}"
 
 
 def test_on_cmd_is_ignored_while_stopping(
@@ -387,6 +388,7 @@ def test_on_cmd_is_ignored_while_stopping(
 
     controller._on_cmd(FlowGamesCmd(command="spin_faster"))
 
-    assert (
-        apply_command.mock_calls == []
-    ), f"A command arriving after stop() must not reach the actuator, got {apply_command.mock_calls}"
+    assert apply_command.mock_calls == [], (
+        "A command arriving after stop() must not reach the actuator, got"
+        f" {apply_command.mock_calls}"
+    )

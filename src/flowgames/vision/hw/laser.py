@@ -224,7 +224,7 @@ class Laser:
         self,
     ) -> None:
         """Set the loggers for the laser."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger

@@ -99,7 +99,8 @@ class ActuationController(ComponentNode):
 
         if self.is_stopping:
             summary_logger.warning(
-                f"Node '{self.name}' received command '{cmd.command}' while stopping. Ignoring."
+                f"Node '{self.name}' received command '{cmd.command}' while"
+                " stopping. Ignoring."
             )
             return
 
@@ -110,7 +111,9 @@ class ActuationController(ComponentNode):
                 or "wait" not in cmd.data
             ):
                 raise ValueError(
-                    f"Command 'set_actuators' requires 'values', 'actuation_mode', and 'wait' in data. Received data: {cmd.data} in node '{self.name}'"
+                    "Command 'set_actuators' requires 'values',"
+                    " 'actuation_mode', and 'wait' in data. Received data:"
+                    f" {cmd.data} in node '{self.name}'"
                 )
             value = self._to_actuation_command(cmd.data["values"])
             actuation_mode = cmd.data["actuation_mode"]
@@ -162,7 +165,7 @@ class ActuationController(ComponentNode):
                     motor_id = int(k)
                 except (TypeError, ValueError) as e:
                     raise ValueError(
-                        f"motor id must be an integer or decimal string, "
+                        "motor id must be an integer or decimal string, "
                         f"got {k!r}"
                     ) from e
                 command[motor_id] = float(v)
@@ -192,7 +195,8 @@ class ActuationController(ComponentNode):
         episodic_logger.debug(f"Actuation command received: {command}.")
         if self.is_stopping:
             episodic_logger.warning(
-                f"Node '{self.name}' received actuation command while stopping. Ignoring."
+                f"Node '{self.name}' received actuation command while stopping."
+                " Ignoring."
             )
             return np.zeros(len(command))
         episodic_logger.debug(f"Received actuation command: {command}.")
@@ -241,7 +245,7 @@ class ActuationController(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ActuationController and its actuator."""
-        global summary_logger, episodic_logger
+        global summary_logger, episodic_logger  # noqa: PLW0603
         _summary_logger, _episodic_logger = get_loggers()
         if _summary_logger is not None and _episodic_logger is not None:
             summary_logger = _summary_logger

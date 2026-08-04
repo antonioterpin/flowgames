@@ -28,14 +28,17 @@ def a2_reply(
 ) -> bytes:
     """Build an A2 (speed command) status payload as a motor sends it."""
     return bytes(
-        [0xA2, temp_c & 0xFF]
-        + list(struct.pack("<h", iq_raw))
-        + list(struct.pack("<h", speed_dps))
-        + list(struct.pack("<H", angle))
+        [
+            0xA2,
+            temp_c & 0xFF,
+            *struct.pack("<h", iq_raw),
+            *struct.pack("<h", speed_dps),
+            *struct.pack("<H", angle),
+        ]
     )
 
 
-class FakeCanNoMsg(Exception):
+class FakeCanNoMsg(Exception):  # noqa: N818 - mirrors canlib.CanNoMsg
     """Stand-in for canlib.canlib.CanNoMsg (the read-timeout signal)."""
 
 

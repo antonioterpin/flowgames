@@ -44,7 +44,7 @@ class OptolutionCamera(Camera):
         200,
     ]
 
-    def __init__(
+    def __init__(  # noqa: PLR0912, PLR0915
         self,
         config: TriggeredCameraConfig,
     ) -> None:
@@ -82,7 +82,8 @@ class OptolutionCamera(Camera):
             or pixel_format not in self.pixel_formats_data.keys()
         ):
             raise ValueError(
-                f"Invalid pixel format. Choices: {self.pixel_formats_data.keys()}"
+                "Invalid pixel format. Choices:"
+                f" {self.pixel_formats_data.keys()}"
             )
 
         # Create an instant camera object with the camera device found first.
@@ -231,10 +232,8 @@ class OptolutionCamera(Camera):
             summary_logger.error(
                 f"Failed to set pixel format to {pixel_format}: {e}"
             )
-            summary_logger.error(
-                "Available pixel formats:",
-                self.camera.PixelFormat.GetAvailableValues(),  # type: ignore
-            )
+            values = self.camera.PixelFormat.GetAvailableValues()  # type: ignore
+            summary_logger.error(f"Available pixel formats: {values}")
 
     def set_exposure_time(self, exposure_time: int) -> None:
         """Sets the exposure time of the camera.
@@ -273,7 +272,8 @@ class OptolutionCamera(Camera):
             return self.rectify(img)
         else:
             episodic_logger.error(
-                f"Error: {grab_result.ErrorCode} - {grab_result.ErrorDescription}"
+                f"Error: {grab_result.ErrorCode} -"
+                f" {grab_result.ErrorDescription}"
             )
             return None
 

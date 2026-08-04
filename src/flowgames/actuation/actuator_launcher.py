@@ -71,7 +71,7 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
         )
 
 
-def launch_actuator(
+def launch_actuator(  # noqa: PLR0912, PLR0915
     config: dict[str, Any],
     _: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -125,7 +125,8 @@ def launch_actuator(
         network_config=network_config,
     )
     summary_logger.info(
-        f"Actuation controller initialized.(hw={controller.actuator.hw}, mode={mode})"
+        f"Actuation controller initialized.(hw={controller.actuator.hw},"
+        f" mode={mode})"
     )
 
     hw = getattr(controller.actuator, "hw", None)
@@ -154,7 +155,8 @@ def launch_actuator(
     sampling_hz = float(config.get("sampling_hz", 0.0))
     if (should_publish or should_log) and sampling_hz <= 0.0:
         raise ValueError(
-            "sampling_hz must be > 0.0 when publish_feedback or log_feedback is enabled."
+            "sampling_hz must be > 0.0 when publish_feedback or log_feedback is"
+            " enabled."
         )
     period = 0.0
     sample_counter = 0
@@ -171,26 +173,29 @@ def launch_actuator(
             )
         if len(topics) != 1:
             raise ValueError(
-                f"Actuator node '{name}' must publish on exactly one topic, other than the info topic '{info_topic}', "
-                f"but {len(topics)} publisher topics are configured."
+                f"Actuator node '{name}' must publish on exactly one topic,"
+                f" other than the info topic '{info_topic}', but {len(topics)}"
+                " publisher topics are configured."
             )
 
         topic: str = next(iter(topics))
 
         period = 1.0 / sampling_hz
         summary_logger.info(
-            f"Actuator launcher started with publishing enabled: "
-            f"hw={hw}, topic='{topic}', sampling_hz={sampling_hz}, log_feedback={should_log}."
+            f"Actuator launcher started with publishing enabled: hw={hw},"
+            f" topic='{topic}', sampling_hz={sampling_hz},"
+            f" log_feedback={should_log}."
         )
     elif should_log:
         period = 1.0 / sampling_hz
         summary_logger.info(
-            f"Actuator launcher started with logging-only mode: "
+            "Actuator launcher started with logging-only mode: "
             f"hw={hw}, sampling_hz={sampling_hz}."
         )
     else:
         summary_logger.info(
-            f"Actuator launcher started with publishing and logging disabled: hw={hw}, mode={mode}."
+            "Actuator launcher started with publishing and logging disabled:"
+            f" hw={hw}, mode={mode}."
         )
 
     # Sim-only: hand the feedback period to the backend so the periodic read
@@ -298,13 +303,16 @@ def launch_actuator(
                         sim_publish_delay_max_s,
                     )
                     episodic_logger.info(
-                        f"Adding simulated publish delay "
-                        f"U[{sim_publish_delay_min_s}, {sim_publish_delay_max_s}] s"
+                        "Adding simulated publish delay"
+                        f" U[{sim_publish_delay_min_s},"
+                        f" {sim_publish_delay_max_s}] s"
                     )
                     if should_log:
                         log_value(
                             value=float(delay),
-                            prefix=f"timing/{name}/{current_mode}_publish_delay_s",
+                            prefix=(
+                                f"timing/{name}/{current_mode}_publish_delay_s"
+                            ),
                             logger_type="episodic",
                         )
 
@@ -323,7 +331,8 @@ def launch_actuator(
                 controller.stop()
         except Exception as e:
             summary_logger.error(
-                f"Error while stopping actuator node '{controller.name}': error:{e}"
+                f"Error while stopping actuator node '{controller.name}':"
+                f" error:{e}"
             )
         controller.terminated()
         # The producer knows enqueue attempts; confirmed delivery is logged by

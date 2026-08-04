@@ -154,7 +154,7 @@ def stop_episode_logging(*, create_next_logger: bool = True) -> None:
         new_name = logging_state.name
         logging_state.episode_number = new_episode_number
 
-    global episodic_logger
+    global episodic_logger  # noqa: PLW0603
     episodic_logger = gg.get_logger(
         f"flowgames.episode{new_episode_number}.{new_name}",
         scope=f"flowgames.episode{new_episode_number}.{new_name}",
@@ -192,7 +192,7 @@ def set_loggers(
         general_log: general Goggles logger.
         episodic_log: Episodic Goggles logger.
     """
-    global summary_logger, episodic_logger
+    global summary_logger, episodic_logger  # noqa: PLW0603
     summary_logger = general_log
     episodic_logger = episodic_log
 

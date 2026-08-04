@@ -62,9 +62,10 @@ def test_becomes_ready_after_stable_for_stable_after(
         assert (
             metric == {}
         ), f"Nothing is reported before the timer elapses, got {metric}"
-        assert (
-            "ready" not in state.extra
-        ), f"The reference is not ready before the timer elapses, got {state.extra}"
+        assert "ready" not in state.extra, (
+            "The reference is not ready before the timer elapses, got"
+            f" {state.extra}"
+        )
 
     # One more stable sample past stable_after -> ready, reference set.
     clock["t"] = 1.5
@@ -125,9 +126,10 @@ def test_reference_tracks_the_sliding_window(clock: dict[str, float]) -> None:
     for t, value in ((0.0, 10.0), (0.1, 10.0), (0.2, 2.0), (0.3, 2.0)):
         clock["t"] = t
         state, metric = collect_torque_reference(state, value, **kw)
-    assert (
-        state.extra["ready"] is True
-    ), f"The window must go stable once the old samples are evicted, got {state.extra}"
+    assert state.extra["ready"] is True, (
+        "The window must go stable once the old samples are evicted, got"
+        f" {state.extra}"
+    )
     assert metric == {
         "ref": pytest.approx(2.0)
     }, f"The reference must be the last window's mean only, got {metric}"

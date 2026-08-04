@@ -454,5 +454,5 @@ def test_sensors_survive_the_channel_rpc(
 )
 def test_invalid_parameters_raise(overrides: dict[str, Any]) -> None:
     """Nonsense rates raise instead of silently producing garbage physics."""
-    with pytest.raises(ValueError, match="wake_mode: .* must be >"):
+    with pytest.raises(ValueError, match=r"wake_mode: .* must be >"):
         wake_mode_law(_params(**overrides), {_KEY: [0.0]}, {}, {})

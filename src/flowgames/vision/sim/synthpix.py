@@ -184,7 +184,8 @@ class CameraSim(Camera):
             flow_field.ndim == 3
         ):
             raise ValueError(
-                f"flow_field must have shape (1, H, W, 2) or (H, W, 2), got {flow_field.shape}."
+                "flow_field must have shape (1, H, W, 2) or (H, W, 2), got"
+                f" {flow_field.shape}."
             )
         if flow_field.ndim == 3:
             flow_field = flow_field[np.newaxis, ...]  # add batch dim
@@ -271,8 +272,9 @@ class CameraSim(Camera):
                 overshoot = time.perf_counter() - t0 - wait
                 if overshoot > 0.05 and episodic_logger is not None:
                     episodic_logger.warning(
-                        f"grab pacing sleep overshot: requested {wait*1000:.1f}ms, "
-                        f"overshot by {overshoot*1000:.0f}ms"
+                        "grab pacing sleep overshot: requested"
+                        f" {wait*1000:.1f}ms, overshot by"
+                        f" {overshoot*1000:.0f}ms"
                     )
             self._next_pair_deadline = advance_periodic_deadline(
                 deadline=self._next_pair_deadline,

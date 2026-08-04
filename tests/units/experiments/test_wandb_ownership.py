@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -36,7 +36,7 @@ from tests.support.goggles_spy import GogglesSpy, spy_goggles
 class _FakeEnv:
     """Stand-in for ``FlowGamesEnvironment`` that records its config."""
 
-    configs: list[dict[str, Any]] = []
+    configs: ClassVar[list[dict[str, Any]]] = []
 
     def __init__(self, *, config: dict[str, Any], **_: Any) -> None:
         """Record the env config the driver assembled."""
@@ -58,7 +58,7 @@ def fake_env() -> type[_FakeEnv]:
     """A fresh ``_FakeEnv``, so recorded configs never leak between tests."""
 
     class _Fresh(_FakeEnv):
-        configs: list[dict[str, Any]] = []
+        configs: ClassVar[list[dict[str, Any]]] = []
 
     return _Fresh
 
@@ -96,15 +96,18 @@ def test_run_flowgames_experiment_attaches_no_wandb_handler(
         spy.wandb == []
     ), f"The lifecycle driver must attach no W&B handler, got {spy.wandb}"
     config = fake_env.configs[0]
-    assert (
-        config["experiment"] == "replay_v1"
-    ), f"The driver must hand its experiment to the env, got {config['experiment']}"
-    assert (
-        config["training_run_name"] == "replay_v1_20260804"
-    ), f"The driver must hand its run name to the env, got {config['training_run_name']}"
-    assert config["wandb_extras"] == {
-        "n_motors": 4
-    }, f"The driver must hand its extras to the env, got {config['wandb_extras']}"
+    assert config["experiment"] == "replay_v1", (
+        "The driver must hand its experiment to the env, got"
+        f" {config['experiment']}"
+    )
+    assert config["training_run_name"] == "replay_v1_20260804", (
+        "The driver must hand its run name to the env, got"
+        f" {config['training_run_name']}"
+    )
+    assert config["wandb_extras"] == {"n_motors": 4}, (
+        "The driver must hand its extras to the env, got"
+        f" {config['wandb_extras']}"
+    )
 
 
 def _trial_cfg(tmp_path: Path) -> str:
@@ -165,9 +168,10 @@ def test_run_trial_attaches_no_wandb_handler(
         spy.wandb == []
     ), f"A trial must attach no W&B handler, got {spy.wandb}"
     config = fake_env.configs[0]
-    assert (
-        config["experiment"] == "open_loop_optimization"
-    ), f"A trial must hand its experiment to the env, got {config['experiment']}"
+    assert config["experiment"] == "open_loop_optimization", (
+        "A trial must hand its experiment to the env, got"
+        f" {config['experiment']}"
+    )
     assert (
         config["training_run_name"] == "olo_trial7_20260804_120000"
     ), f"Got {config['training_run_name']!r}"
@@ -175,4 +179,7 @@ def test_run_trial_attaches_no_wandb_handler(
         "trial_id": 7,
         "teams.motor.reward": "resonance",
         "solver": "grid",
-    }, f"A trial must hand its swept params to the env, got {config['wandb_extras']}"
+    }, (
+        "A trial must hand its swept params to the env, got"
+        f" {config['wandb_extras']}"
+    )

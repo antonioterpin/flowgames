@@ -54,9 +54,10 @@ class MyActuatorBus:
 
     def read_status(self):
         """Read and return the current CAN bus status flags."""
-        assert (
-            self.ch is not None
-        ), "CAN channel is None in read_status; use the bus as a context manager"
+        assert self.ch is not None, (
+            "CAN channel is None in read_status; use the bus as a context"
+            " manager"
+        )
         return self.ch.readStatus()
 
     def write(self, arb_id: int, payload: bytes) -> None:
@@ -112,6 +113,6 @@ class MyActuatorBus:
 
 __all__ = [
     "MyActuatorBus",
-    "monotonic_time",
     "maybe_write_sync",
+    "monotonic_time",
 ]

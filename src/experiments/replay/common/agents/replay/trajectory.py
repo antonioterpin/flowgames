@@ -133,8 +133,7 @@ class ReplayTrajectory:
             for name in self.motor_names:
                 arr = self.dense[name]
                 idx = int(t * self.rate_hz)
-                if idx < 0:
-                    idx = 0
+                idx = max(idx, 0)
                 if idx >= arr.shape[0]:
                     idx = arr.shape[0] - 1
                 out[name] = float(arr[idx])

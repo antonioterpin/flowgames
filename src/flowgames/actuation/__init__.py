@@ -20,14 +20,14 @@ from .hw import (
 )
 
 __all__ = [
+    # Command/mode aliases are part of the public actuation contract.
+    "ActuationCommand",
+    "ActuationMode",
     "Actuator",
     "ActuatorConfig",
     "ActuatorConfigApisqueen",
     "ActuatorConfigMaxon",
     "ActuatorConfigMyActuator",
-    # Command/mode aliases are part of the public actuation contract.
-    "ActuationCommand",
-    "ActuationMode",
     "get_actuator",
     "get_actuator_config_from_dict",
     "launch_actuator",

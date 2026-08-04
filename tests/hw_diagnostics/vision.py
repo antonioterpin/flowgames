@@ -157,7 +157,7 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 def _build_network_config():
     """Build a minimal TinyROS config required by ImagePublisher."""
-    from tinyros import TinyNetworkConfig
+    from tinyros import TinyNetworkConfig  # noqa: PLC0415
 
     return TinyNetworkConfig.load_from_config(
         config={
@@ -219,15 +219,15 @@ def _save_dashboard(
 def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
     _require_matplotlib()
-    import jax
+    import jax  # noqa: PLC0415
 
     # The shipped transforms import matplotlib at module scope; deferring
     # them keeps the grab/stop modes usable without the dev extra.
-    from flowgames.viewer.transforms import (
+    from flowgames.viewer.transforms import (  # noqa: PLC0415
         flow_magnitude_heatmap,
         visualize_flow,
     )
-    from flowgames.vision.publisher import ImagePublisher
+    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
 
     config = _build_publisher_config(config)
     publisher = ImagePublisher(

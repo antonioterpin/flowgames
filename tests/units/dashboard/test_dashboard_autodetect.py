@@ -11,6 +11,7 @@ recorded (``detect_note``) and the web server still comes up.
 
 import pytest
 
+from flowgames import settings
 from flowgames.dashboard import app
 
 
@@ -39,8 +40,6 @@ class _FakeActuator:
 @pytest.fixture
 def on_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
     """Force the hardware path and a trivial actuator-config loader."""
-    import flowgames.settings as settings
-
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
         app, "load_node_config", lambda _p: {"channel": 0, "bitrate": "1M"}
@@ -92,7 +91,10 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
     assert config["actuators"][0]["hidden_ids"] == [
         1,
         2,
-    ], f"The silent motors must be reported as hidden, got {config['actuators'][0]}"
+    ], (
+        "The silent motors must be reported as hidden, got"
+        f" {config['actuators'][0]}"
+    )
 
 
 def test_added_motors_are_labeled_by_their_id_group(
@@ -130,7 +132,10 @@ def test_added_motors_are_labeled_by_their_id_group(
         {"id": 20, "label": "propeller 20"},
         {"id": 26, "label": "seeding 26"},
         {"id": 31, "label": "motor 31"},
-    ], f"An unlisted responder takes its id group's label: {config['actuators'][0]['motors']}"
+    ], (
+        "An unlisted responder takes its id group's label:"
+        f" {config['actuators'][0]['motors']}"
+    )
 
 
 def test_two_pass_union_retains_motor_seen_in_only_one_pass(
@@ -168,9 +173,10 @@ def test_empty_scan_hides_the_whole_actuator(
     assert (
         _ids(config) == []
     ), f"An empty scan must leave no motors, got {_ids(config)}"
-    assert (
-        "no motors answered" in config["actuators"][0]["detect_note"]
-    ), f"The note must say why the panel is empty, got {config['actuators'][0]['detect_note']}"
+    assert "no motors answered" in config["actuators"][0]["detect_note"], (
+        "The note must say why the panel is empty, got"
+        f" {config['actuators'][0]['detect_note']}"
+    )
 
 
 def test_detect_channel_overrides_config_channel(
@@ -181,9 +187,10 @@ def test_detect_channel_overrides_config_channel(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 5, "label": "x"}], detect_channel=True)
     app._autodetect_motors(config)
-    assert (
-        fake.scan_calls[0][0] == 2
-    ), f"detect_channel must override the config channel, got {fake.scan_calls[0]}"
+    assert fake.scan_calls[0][0] == 2, (
+        "detect_channel must override the config channel, got"
+        f" {fake.scan_calls[0]}"
+    )
 
 
 def test_failure_hides_the_actuator_and_does_not_raise(
@@ -200,9 +207,10 @@ def test_failure_hides_the_actuator_and_does_not_raise(
     assert (
         _ids(config) == []
     ), f"A scan that raised must leave no motors, got {_ids(config)}"
-    assert (
-        "driver exploded" in config["actuators"][0]["detect_note"]
-    ), f"The note must carry the failure, got {config['actuators'][0]['detect_note']}"
+    assert "driver exploded" in config["actuators"][0]["detect_note"], (
+        "The note must carry the failure, got"
+        f" {config['actuators'][0]['detect_note']}"
+    )
 
 
 def test_actuator_without_scan_bus_keeps_list(
@@ -216,15 +224,14 @@ def test_actuator_without_scan_bus_keeps_list(
     monkeypatch.setattr(app, "actuator_cls", lambda _n: _NoScan())
     config = _actuator_entry([{"id": 1, "label": "m"}])
     app._autodetect_motors(config)
-    assert _ids(config) == [
-        1
-    ], f"An actuator with no bus scan keeps its configured motors, got {_ids(config)}"
+    assert _ids(config) == [1], (
+        "An actuator with no bus scan keeps its configured motors, got"
+        f" {_ids(config)}"
+    )
 
 
 def test_simulation_skips_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """Under simulation the scan never runs; sim builds from the config."""
-    import flowgames.settings as settings
-
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     called: list[int] = []
 

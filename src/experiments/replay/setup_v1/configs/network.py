@@ -40,15 +40,15 @@ class Topics:
 _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     "nodes": {
         Nodes.ENV: {
-            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", 6000)),
+            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", "6000")),
             "host": "localhost",
         },
         Nodes.MOTORS: {
-            "port": int(os.getenv("FLOWGAMES_MOTORS_PORT", 6001)),
+            "port": int(os.getenv("FLOWGAMES_MOTORS_PORT", "6001")),
             "host": "localhost",
         },
         Nodes.TORQUE: {
-            "port": int(os.getenv("FLOWGAMES_TORQUE_PORT", 6003)),
+            "port": int(os.getenv("FLOWGAMES_TORQUE_PORT", "6003")),
             "host": "localhost",
         },
     },

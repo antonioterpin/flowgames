@@ -58,7 +58,8 @@ def run_sinusoidal_actuation(
                     motor.handle_hardware_error(e)
 
             logger.info(
-                f"Starting sinusoidal control | freq={freq_hz} Hz | ampl={ampl_rpm} RPM"
+                f"Starting sinusoidal control | freq={freq_hz} Hz |"
+                f" ampl={ampl_rpm} RPM"
             )
 
             pace = PacedLoop(rate_hz=30.0)
@@ -125,8 +126,10 @@ def main() -> None:
     parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG,
-        help="Path to the Maxon config YAML (default: the copy next to "
-        "this script's directory, so any working directory works).",
+        help=(
+            "Path to the Maxon config YAML (default: the copy next to "
+            "this script's directory, so any working directory works)."
+        ),
     )
     parser.add_argument(
         "--detect-port",

@@ -98,13 +98,14 @@ class ActuatorMaxon(Actuator):
         if self.mode not in ["speed", "position", "current"]:
             raise ValueError(
                 f"Unsupported actuation mode '{self.mode}' for Maxon actuator. "
-                f"Supported modes are 'speed', 'position', and 'current'."
+                "Supported modes are 'speed', 'position', and 'current'."
             )
         if not (
             0 <= config.position_min <= 1 and 0 <= config.position_max <= 1
         ):
             raise ValueError(
-                "position_min and position_max must be in the range [0, 1] for Maxon motor."
+                "position_min and position_max must be in the range [0, 1] for"
+                " Maxon motor."
             )
 
         # Set up loggers
@@ -156,8 +157,8 @@ class ActuatorMaxon(Actuator):
         m = re.search(r"/dev/tty([A-Za-z]+)(\d+)$", config.port)
         if m:
             self.interface_name = m.group(1)
-            self.interface_id = (
-                f"{m.group(1)}{m.group(2)}"  # e.g. "USB0" (hint)
+            self.interface_id = (  # e.g. "USB0" (hint)
+                f"{m.group(1)}{m.group(2)}"
             )
         else:
             # config.port is already an EPOS port name (e.g. "USB0"), not a tty.
@@ -241,7 +242,8 @@ class ActuatorMaxon(Actuator):
             summary_logger.error("Failed to open the device.")
             summary_logger.error(f"Error Code: {self.error_code.value}")
             raise serial.SerialException(
-                f"Failed to open the device. Error Code: {self.error_code.value}"
+                "Failed to open the device. Error Code:"
+                f" {self.error_code.value}"
             )
         summary_logger.debug("Device opened successfully.")
 
@@ -260,7 +262,9 @@ class ActuatorMaxon(Actuator):
             ret=ret,
             error_code=self.device_error_code,
             error_msg="Error getting device error code.",
-            success_message=f"Device error code: {self.device_error_code.value}.",
+            success_message=(
+                f"Device error code: {self.device_error_code.value}."
+            ),
         )
 
         # Set the actuation mode and enable the device
@@ -359,7 +363,8 @@ class ActuatorMaxon(Actuator):
             # Check if close enough
             if abs(error) < tolerance:
                 summary_logger.debug(
-                    f"Target position reached. Current: {current_position:.4f}, Target: {target_position:.4f}"
+                    f"Target position reached. Current: {current_position:.4f},"
+                    f" Target: {target_position:.4f}"
                 )
                 self._apply_velocity(0.0)  # Stop the motor
                 break
@@ -447,7 +452,7 @@ class ActuatorMaxon(Actuator):
             success_message="Current set successfully.",
         )
 
-    def _apply_command(
+    def _apply_command(  # noqa: PLR0912
         self,
         command: ActuationCommand,
         wait: bool = False,
@@ -532,7 +537,7 @@ class ActuatorMaxon(Actuator):
         """
         if normalized:
             max_rpm = int(self.max_actuation_speed)
-            rpm = int(round(command_norm * max_rpm))
+            rpm = round(command_norm * max_rpm)
             rpm = int(np.clip(rpm, -max_rpm, max_rpm))
         else:
             rpm = int(command_norm)
@@ -551,8 +556,8 @@ class ActuatorMaxon(Actuator):
             command_norm: Current normalized in [-1, 1].
         """
         # Map normalized command to current in mA
-        current_mA = round(command_norm * float(self.max_actuation_current))
-        self.set_current(current_mA)
+        current_ma = round(command_norm * float(self.max_actuation_current))
+        self.set_current(current_ma)
 
     def _apply_position(self, command_norm: float) -> None:
         """Apply position command.
@@ -620,13 +625,15 @@ class ActuatorMaxon(Actuator):
         threshold = int(self._vel_outlier_factor * self.max_actuation_speed)
         if abs(v) > threshold:
             episodic_logger.warning(
-                f"Implausible velocity sample {v} rpm (> {threshold}); re-reading once."
+                f"Implausible velocity sample {v} rpm (> {threshold});"
+                " re-reading once."
             )
             # re-read once
             v = self._get_velocity()
             if abs(v) > threshold:
                 episodic_logger.warning(
-                    f"Dropping velocity outlier {v} rpm; using last good {self._last_good_velocity} rpm."
+                    f"Dropping velocity outlier {v} rpm; using last good"
+                    f" {self._last_good_velocity} rpm."
                 )
                 v = int(self._last_good_velocity)
 
@@ -655,9 +662,9 @@ class ActuatorMaxon(Actuator):
             success_message="Current feedback retrieved successfully.",
         )
 
-        current_mA = int(self.current.value)
+        current_ma = int(self.current.value)
 
-        return np.array([float(current_mA)], dtype=float)
+        return np.array([float(current_ma)], dtype=float)
 
     # Get position is used only to verify that the motor arrived at the target
     # position during reset,
@@ -794,7 +801,7 @@ class ActuatorMaxon(Actuator):
             ):
                 try:
                     call()
-                except Exception:  # noqa: BLE001 - best-effort shutdown
+                except Exception:  # Best effort; continue remaining cleanup.
                     pass
             self.keyhandle = None
         finally:
