@@ -50,7 +50,8 @@ class ChannelPublisher(ComponentNode):
                 - info_topic: Topic for "ready"/"terminated" signals
                 - sensor_publish_hz: Dict mapping sensor topics to rates
                 - state_update_config:
-                    Parameters for update_state_fn (sim_params)
+                    Parameters for update_state_fn (sim_params); update_hz
+                    defines the launcher's independent physics rate
             network_config: TinyROS network config.
             update_state_fn: Function to update the channel state. Will receive
                 (sim_params, actuator_values, sensor_values, state_values).
@@ -84,7 +85,7 @@ class ChannelPublisher(ComponentNode):
         # SimWaterChannel will bind them internally with functools.partial
         self.simulator = SimWaterChannel(
             update_state_fn=update_state_fn,
-            sim_params=config.state_update_config,
+            sim_params=config.resolved_state_update_config,
             sensor_topics=self.sensor_topics,
         )
 

@@ -97,6 +97,8 @@ config = {
                 "drag": 100.0,
             },
             "state_update_config": {
+                # Independent physics clock; sensor rates only sample state.
+                "update_hz": 100.0,
                 "friction": 0.001,
                 # Add any physics parameters
             },
@@ -105,6 +107,13 @@ config = {
     },
 }
 ```
+
+`state_update_config.update_hz` is the simulator's physics frequency. It is
+independent of `sensor_publish_hz`, so adding a slower observation topic does
+not change the plant dynamics. If the key is omitted, the launcher uses the
+fastest configured sensor rate for backward compatibility. Missed ticks are
+dropped and the clock is re-anchored after a stall; they are not replayed in a
+burst.
 
 ---
 

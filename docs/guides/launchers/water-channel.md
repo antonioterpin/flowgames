@@ -2,7 +2,8 @@
 
 ## Tutorial: how to configure the channel
 
-This launcher runs the water channel simulator and publishes sensor data at fixed rates based on the configuration.
+This launcher runs the water channel simulator on its own physics clock and
+publishes sensor data at independently configured rates.
 
 ### Important design notes
 
@@ -15,9 +16,17 @@ This launcher runs the water channel simulator and publishes sensor data at fixe
 
 - Sensor data is published at rates configured in `sensor_publish_hz`.
 - Each topic is published independently at its own rate.
+- Physics advances at `state_update_config.update_hz`, independently of which
+  sensor topics are due. Sensor deadlines sample the latest completed state and
+  never trigger extra physics updates.
+- If `update_hz` is omitted, the physics clock defaults to the fastest sensor
+  rate. Set it explicitly for mixed-rate simulations and step-clocked laws.
+- If the launcher falls behind, overdue physics and publication ticks are
+  dropped. It runs each task once and re-anchors it one full period after
+  recovery instead of emitting a catch-up burst.
 - Actuator values start as None and are populated as callbacks arrive.
 - The `update_state_fn` MUST be robust to None actuator values.
-- State updates happen both periodically (timer) and event-driven (actuator callbacks).
+- Actuator callbacks only store the latest value; state updates are periodic.
 
 ### Important notes
 
@@ -37,7 +46,9 @@ This launcher runs the water channel simulator and publishes sensor data at fixe
 - `sensor_publish_hz` (dict[str, float]): Per-sensor publish frequencies (topic -> Hz).
 
 #### Optional
-- `state_update_config` (dict[str, Any]): Configuration parameters passed to update_state_fn (e.g., physics coefficients).
+- `state_update_config` (dict[str, Any]): Configuration parameters passed to
+  `update_state_fn` (e.g., physics coefficients). A positive finite `update_hz`
+  also sets the independent physics frequency.
 - `first_episode_number` (int): Starting episode number for logging (default: 0).
 
 ### Example configuration
@@ -53,6 +64,7 @@ config = {
     },
     "first_episode_number": 0,
     "state_update_config": {
+        "update_hz": 100.0,
         "param_1": 0.5,
         "param_2": 1.0,
     },

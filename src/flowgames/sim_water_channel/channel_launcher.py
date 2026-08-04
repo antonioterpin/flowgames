@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import time
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 import goggles as gg
 from tinyros import TinyNetworkConfig
@@ -29,6 +31,57 @@ logger = gg.get_logger(
 )
 
 
+class _ScheduledChannel(Protocol):
+    """Minimal channel behavior required by the periodic scheduler."""
+
+    def update_state(self) -> None:
+        """Advance the channel physics once."""
+
+    def publish_topic(self, topic: str) -> None:
+        """Publish the latest value for one sensor topic."""
+
+
+@dataclass
+class _ChannelSchedule:
+    """Independent periodic schedules for physics and sensor publication."""
+
+    update_period: float
+    next_update: float
+    publish_periods: dict[str, float]
+    next_publish: dict[str, float]
+
+    @property
+    def soonest_deadline(self) -> float:
+        """Return the earliest physics or sensor deadline."""
+        return min(self.next_update, *self.next_publish.values())
+
+    @staticmethod
+    def _next_deadline(
+        previous_deadline: float,
+        period: float,
+        completed_at: float,
+    ) -> float:
+        """Advance once, dropping missed ticks and re-anchoring after stalls."""
+        next_deadline = previous_deadline + period
+        if next_deadline <= completed_at:
+            return completed_at + period
+        return next_deadline
+
+    def complete_update(self, completed_at: float) -> None:
+        """Advance the physics deadline after one completed update."""
+        self.next_update = self._next_deadline(
+            self.next_update, self.update_period, completed_at
+        )
+
+    def complete_publish(self, topic: str, completed_at: float) -> None:
+        """Advance one sensor deadline after its publication completes."""
+        self.next_publish[topic] = self._next_deadline(
+            self.next_publish[topic],
+            self.publish_periods[topic],
+            completed_at,
+        )
+
+
 def _setup_loggers(
     channel_config: ChannelConfig,
     run_start_time: float | None,
@@ -50,20 +103,24 @@ def _setup_loggers(
     return summary_logger, episodic_logger
 
 
-def _build_publish_schedule(
+def _align_deadline(start_time: float, period: float, now: float) -> float:
+    """Return the first deadline on ``start_time``'s grid at or after now."""
+    if start_time >= now:
+        return start_time
+    elapsed_periods = math.ceil((now - start_time) / period)
+    return start_time + elapsed_periods * period
+
+
+def _build_schedule(
     channel: ChannelPublisher,
     channel_config: ChannelConfig,
     run_start_time: float | None,
     summary_logger: gg.GogglesLogger,
-) -> tuple[
-    dict[str, float], dict[str, float], dict[str, int], dict[str, float]
-]:
-    """Build per-topic publish periods and initial deadlines.
+) -> tuple[_ChannelSchedule, dict[str, int], dict[str, float]]:
+    """Build independent physics and per-topic sensor schedules.
 
-    Returns ``(periods, next_publish, publish_counter, last_publish_time)``,
-    each keyed by the sensor topics this channel actually publishes. Initial
-    deadlines are synchronized to ``run_start_time`` so the channel stays in
-    phase with the other components.
+    Initial deadlines are synchronized to ``run_start_time`` so the physics
+    and sensor samplers stay in phase with the other components.
     """
     name = channel_config.name
     now0 = time.perf_counter()
@@ -82,42 +139,54 @@ def _build_publish_schedule(
             continue
         period = 1.0 / float(hz)
         periods[topic] = period
-        next_sample = start_time
-        while next_sample < now0:
-            next_sample += period
-        next_publish[topic] = next_sample
+        next_publish[topic] = _align_deadline(start_time, period, now0)
 
     publish_counter = {t: 0 for t in next_publish}
     last_publish_time = {t: now0 for t in next_publish}
-    return periods, next_publish, publish_counter, last_publish_time
+    update_period = 1.0 / channel_config.state_update_hz
+    schedule = _ChannelSchedule(
+        update_period=update_period,
+        next_update=_align_deadline(start_time, update_period, now0),
+        publish_periods=periods,
+        next_publish=next_publish,
+    )
+    return schedule, publish_counter, last_publish_time
 
 
-def _process_due_topics(
-    channel: ChannelPublisher,
-    due_topics: list[str],
+def _process_due_work(
+    channel: _ScheduledChannel,
+    schedule: _ChannelSchedule,
     name: str,
-    now: float,
-    periods: dict[str, float],
-    next_publish: dict[str, float],
     last_publish_time: dict[str, float],
     publish_counter: dict[str, int],
     episodic_logger: gg.GogglesLogger | None,
-) -> None:
-    """Run one state update and publish every currently-due sensor topic.
+) -> bool:
+    """Run at most one due physics step, then publish due sensor samples.
 
-    Mutates ``next_publish``, ``last_publish_time``, and ``publish_counter``
-    in place, advancing each due topic's deadline (catching up if behind).
+    Returns whether a physics update ran. Missed periodic work is dropped:
+    each schedule advances only once and re-anchors a full period after a
+    stall rather than replaying overdue work as a burst.
     """
-    start_update_time = time.perf_counter()
-    channel.update_state()
-    time_after_update = time.perf_counter()
-    if episodic_logger:
-        log_value(
-            value=float(time_after_update - start_update_time),
-            prefix=f"timing/{name}/update_state_fn_s",
-            logger_type="episodic",
-        )
+    now = time.perf_counter()
+    updated = now >= schedule.next_update
+    if updated:
+        start_update_time = now
+        channel.update_state()
+        time_after_update = time.perf_counter()
+        schedule.complete_update(time_after_update)
+        if episodic_logger:
+            log_value(
+                value=float(time_after_update - start_update_time),
+                prefix=f"timing/{name}/update_state_fn_s",
+                logger_type="episodic",
+            )
 
+    now = time.perf_counter()
+    due_topics = [
+        topic
+        for topic, deadline in schedule.next_publish.items()
+        if now >= deadline
+    ]
     for t in due_topics:
         start_publish_time = time.perf_counter()
         channel.publish_topic(t)
@@ -138,19 +207,13 @@ def _process_due_topics(
             )
 
         last_publish_time[t] = time_after_publish
-        period = periods[t]
-        while next_publish[t] <= now:
-            next_publish[t] += period
+        schedule.complete_publish(t, time_after_publish)
+    return updated
 
 
-def _sleep_until_next(next_publish: dict[str, float]) -> None:
+def _sleep_until_next(schedule: _ChannelSchedule) -> None:
     """Sleep briefly until the soonest deadline (capped to stay stoppable)."""
-    soonest = (
-        min(next_publish.values())
-        if next_publish
-        else time.perf_counter() + 0.001
-    )
-    sleep_for = max(soonest - time.perf_counter(), 0.0)
+    sleep_for = max(schedule.soonest_deadline - time.perf_counter(), 0.0)
     time.sleep(min(0.001, sleep_for))
 
 
@@ -164,12 +227,15 @@ def launch_sim_water_channel(
     """Launch the Water Channel node.
 
     Publishing behavior:
+        - Physics advances at state_update_config.update_hz, independently of
+          the sensor publication rates. If omitted, it defaults to the fastest
+          sensor rate for backward-compatible single-rate configurations.
         - Sensor data is sampled at the rates configured in sensor_publish_hz.
         - Simulation loop starts immediately;
             update_state_fn must handle None actuator values.
         - Publishes "ready" state at startup and "terminated" state on shutdown.
-        - Both event-driven (on actuator callback)
-            and periodic (timer-based) updates.
+        - Actuator callbacks only record the latest value; physics updates are
+          periodic and sample those latest values.
 
     Args:
         config: User config dict with required keys:
@@ -198,6 +264,14 @@ def launch_sim_water_channel(
         channel_config, run_start_time
     )
     summary_logger.info(f"Starting water channel launcher for node '{name}'.")
+    summary_logger.info(
+        f"Physics update rate: {channel_config.state_update_hz:g} Hz."
+    )
+    log_value(
+        value=channel_config.state_update_hz,
+        prefix=f"{name}/state_update_hz",
+        logger_type="summary",
+    )
 
     # The state_update_config binding happens inside ChannelPublisher.
     channel = ChannelPublisher(
@@ -211,31 +285,21 @@ def launch_sim_water_channel(
     publish_counter: dict[str, int] = {}
     try:
         with gg.GracefulShutdown() as g:
-            periods, next_publish, publish_counter, last_publish_time = (
-                _build_publish_schedule(
-                    channel, channel_config, run_start_time, summary_logger
-                )
+            schedule, publish_counter, last_publish_time = _build_schedule(
+                channel, channel_config, run_start_time, summary_logger
             )
 
             while not channel.is_stopping and not g.stop:
-                now = time.perf_counter()
-                due_topics = [
-                    t for t, t_next in next_publish.items() if now >= t_next
-                ]
-                if due_topics:
+                if _process_due_work(
+                    channel,
+                    schedule,
+                    name,
+                    last_publish_time,
+                    publish_counter,
+                    episodic_logger,
+                ):
                     update_counter += 1
-                    _process_due_topics(
-                        channel,
-                        due_topics,
-                        name,
-                        now,
-                        periods,
-                        next_publish,
-                        last_publish_time,
-                        publish_counter,
-                        episodic_logger,
-                    )
-                _sleep_until_next(next_publish)
+                _sleep_until_next(schedule)
 
     except Exception as e:
         summary_logger.error(f"Exception in water channel launcher: {e}")

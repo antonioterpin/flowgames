@@ -20,6 +20,7 @@ multi-process TinyROS pipeline).
 |---|---|
 | `test_rpc.py` | Round-trip of the channel RPC state server/client over a real portal socket (push actuator commands, pull sensor values). |
 | `test_coupling.py` | Sim actuator/torque-sensor backends couple to the channel only via `settings.CHANNEL_RPC`, and stay self-contained when it is unset. |
+| `test_scheduler.py` | Physics and sensor clocks are independent under incommensurate 30/7 Hz publication rates, and missed physics ticks are dropped without catch-up bursts. |
 | `test_full_pipeline.py` | End-to-end multi-process pipeline: gating on actuator readiness, per-topic publish rates, payload routing, stop-signal termination. |
 | `test_resonant_pipeline.py` | The resonant law driven through the real `launch_sim_water_channel` + TinyROS path, pinning the law's time base (one clock advance per channel tick); marked `run_explicitly`. |
 
@@ -33,9 +34,9 @@ Every test is anchored to a closed form of that model, so the tests fail if
 the discretization, the noise scaling or the forcing convention drifts.
 
 Like the other step-clocked laws, the wake law derives its time base from
-`update_hz` and advances exactly once per channel tick (see
-`test_resonant_pipeline.py` for the pipeline-level guarantee), so
-`update_hz` must match the channel's tick rate.
+`update_hz`. The launcher uses that same value for its independent physics
+clock and advances exactly once per physics tick (see `test_scheduler.py` and
+`test_resonant_pipeline.py` for the scheduler and pipeline guarantees).
 
 | Test | Contract |
 |---|---|
