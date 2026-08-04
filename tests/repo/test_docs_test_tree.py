@@ -26,6 +26,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TESTS_ROOT = _REPO_ROOT / "tests"
 _DOCS_ROOT = _REPO_ROOT / "docs" / "tests"
@@ -44,7 +46,7 @@ def _repository_python_files() -> set[str]:
         for path in _REPO_ROOT.rglob("*.py")
         if not any(
             part in {".venv", "__pycache__", "mutants", ".claude"}
-            for part in path.parts
+            for part in path.relative_to(_REPO_ROOT).parts
         )
     }
 
@@ -92,6 +94,29 @@ def test_documented_files_exist() -> None:
             f"{ref} ({', '.join(pages)})"
             for ref, pages in sorted(phantoms.items())
         )
+    )
+
+
+def test_repository_files_are_found_from_any_checkout_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bookkeeping-dir filter must apply to repo-relative parts only.
+
+    A checkout under ``.claude/worktrees/`` puts ``.claude`` in every
+    file's absolute path; filtering on absolute parts made the repository
+    look empty, so every documented reference read as a phantom and the
+    docs-tree guard failed on any such worktree.
+    """
+    repo = tmp_path / ".claude" / "worktrees" / "checkout"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "kept.py").write_text("")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "excluded.py").write_text("")
+    monkeypatch.setattr("tests.repo.test_docs_test_tree._REPO_ROOT", repo)
+
+    assert _repository_python_files() == {"src/kept.py"}, (
+        "files must be found from a .claude worktree, and only "
+        "repo-level bookkeeping dirs excluded"
     )
 
 
