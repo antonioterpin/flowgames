@@ -40,11 +40,11 @@ from experiments.open_loop_optimization.common.solver_types import (
 
 TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
-# Port env vars consumed by the per-setup ``configs/network.py`` (and the
-# goggles server). Each trial subprocess gets a fresh free port for each
-# so concurrent / back-to-back trials never collide on a shared port.
+# Port env vars consumed by the per-setup ``configs/network.py``. Each trial
+# subprocess gets a fresh free port for each so concurrent / back-to-back
+# trials never collide on a shared port. goggles is not among them: it hosts
+# over a unix socket (``GOGGLES_SOCKET``), so it has no port to freshen.
 _PORT_ENV_VARS: tuple[str, ...] = (
-    "GOGGLES_PORT",
     "FLOWGAMES_ENVIRONMENT_PORT",
     "FLOWGAMES_MOTORS_PORT",
     "FLOWGAMES_TORQUE_PORT",
@@ -186,7 +186,6 @@ def make_evaluator(
         for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
             env[var] = str(_free_port())
         env["FLOWGAMES_EXPERIMENT_TIMESTAMP"] = run_timestamp
-        env["FLOWGAMES_TRIAL_ID"] = str(trial_id)
         if solver_name is not None:
             env["FLOWGAMES_SOLVER"] = solver_name
 
