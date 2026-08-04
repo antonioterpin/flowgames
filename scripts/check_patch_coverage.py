@@ -4,9 +4,8 @@
 The suite already measures coverage, but nothing fails on it, so a module
 can land with no tests at all and only an audit will notice. A whole-repo
 threshold cannot fix that without either being too low to bite or failing
-on code nobody touched. Patch coverage asks the one question a reviewer
-cares about -- are *these* changes tested -- and its answer only ever
-depends on the diff under review.
+on code nobody touched. Scoring only the changed lines avoids both: the
+result depends on the diff under review and on nothing else.
 
 Reads the ``coverage.xml`` that the pre-push ``pytest`` hook writes, so it
 must run after it; running it on its own scores whatever the last test run

@@ -8,13 +8,12 @@ what it expected -- see ``docs/standards/testing.md``. No ruff rule
 enforces it, which is how the repository reached 391 message-free asserts
 before anything noticed.
 
-Both halves are scanned, for the same reason read two ways. In ``tests/``
-the message says which contract broke. In ``src/`` the assert is a runtime
-precondition, so the message is all the reader gets when it fires in a
-running node -- the traceback shows the expression, never the invariant it
-was protecting.
+Both ``src/`` and ``tests/`` are scanned. In a test the message says which
+contract broke. In shipped code the assert is a runtime precondition, and
+its traceback shows only the expression, so the message is where the
+invariant it was protecting has to be written down.
 
-Vendored third-party code is exempt: its asserts are not ours to rewrite.
+Vendored third-party code is excluded; its asserts are not ours to rewrite.
 
 Run by the ``assert-messages`` pre-commit hook on the staged files; with no
 arguments it scans both trees. Stdlib only, so it needs no project

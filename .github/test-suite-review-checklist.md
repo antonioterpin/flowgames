@@ -1,11 +1,11 @@
-The automatic gates catch what a machine can recognise. This checklist
-covers what it cannot: defects in how the suite is *written*, which pass
-every gate because each one runs green.
+The automatic gates check whether the suite runs. This checklist covers
+what they cannot: defects in how the suite is written, which pass every
+gate because the suite still runs green.
 
 Work through it against the current tree. File each finding as its own
-issue rather than fixing everything here — one issue per class of finding
-keeps each fix reviewable and closable on its own. Close this issue when
-the pass is done, whether or not the issues it opened are.
+issue rather than fixing everything here, so each fix stays reviewable and
+can be closed independently. Close this issue when the pass is done,
+whether or not the issues it opened are.
 
 See [`docs/workflows/test-suite-health.md`](../docs/workflows/test-suite-health.md)
 for what the automatic gates already cover.

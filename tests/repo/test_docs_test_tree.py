@@ -16,8 +16,8 @@ Three checks, one per way the two can diverge:
 A reference is matched by path suffix, because the tables name files
 relative to the folder the page documents (``wrappers/test_gym_wrapper.py``)
 rather than from the repository root. Two files with the same name in
-different folders therefore satisfy each other's reference; that is the
-price of tables that read naturally, and both still need their own row.
+different folders therefore satisfy each other's reference. That is a known
+limitation of matching by suffix; both files still need their own row.
 """
 
 from __future__ import annotations
