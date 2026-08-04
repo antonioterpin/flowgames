@@ -68,6 +68,7 @@
                 ...p.series.map((s) => hzMap[s.key] || 0),
             );
             setHz("panel:" + p.name, panelHz);
+            setStatus("panel:" + p.name, panelHz > 0);
             const lines = p.series.map((s) => ({
                 color: s.color,
                 pts: seriesBuf[s.key] || [],
@@ -90,7 +91,9 @@
             if (clock && data.now) clock.textContent = data.now;
             const streams = data.streams || {};
             for (const name in streams) {
-                setStatus(name, !!streams[name].ready);
+                // One liveness rule everywhere: data flowing now (same as
+                // the numeric panels), not "a frame arrived once".
+                setStatus(name, (streams[name].hz || 0) > 0);
                 setHz(name, streams[name].hz);
             }
         } catch (e) {

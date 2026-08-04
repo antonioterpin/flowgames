@@ -69,6 +69,11 @@
                                 class="hz"
                                 data-hz="panel:{{ p.name }}"
                             ></span>
+                            <span
+                                class="status"
+                                data-status="panel:{{ p.name }}"
+                                >waiting</span
+                            >
                             <span class="legend">
                                 {% for s in p.series %}
                                 <span class="legend-item">
