@@ -38,6 +38,17 @@ APISQUEEN = "apisqueen"
 AGENT_ID = "sine"
 PROP_AGENT_ID = "props"
 
+# Actuation-side publishers (torque, Maxon feedback) run at this rate.
+_ACTUATION_HZ = 20.0
+
+# Vision is paced by the camera's acquisition rate -- an independent
+# property, deliberately NOT derived from the actuation rate. The hardware
+# PIV camera + laser deliver pairs at this rate; the sim camera is
+# unconstrained, so the sim demo runs vision at the actuation rate to show
+# the flow keeping up with the commands (one field per pair, frames at
+# twice the flow rate).
+_HW_CAMERA_PAIR_HZ = 10.0
+
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by its
 # max_actuation_speed (500 RPM) -> 0.3.
 _MAXON_MAX_RPM = 500.0
@@ -51,7 +62,7 @@ def _torque_config() -> dict[str, Any]:
     config: dict[str, Any] = {
         "publish_torque": True,
         "log_torque": False,
-        "sampling_hz": 20.0,
+        "sampling_hz": _ACTUATION_HZ,
         "measure_hz": 50.0,
     }
     if RUN_ON_HARDWARE:
@@ -95,7 +106,7 @@ def _maxon_config() -> dict[str, Any]:
         # Stream feedback so the viewer can overlay it on the command.
         "publish_feedback": True,
         "log_feedback": False,
-        "sampling_hz": 20.0,
+        "sampling_hz": _ACTUATION_HZ,
     }
 
 
@@ -126,8 +137,11 @@ def build_components(
     Args:
         topic_hz: Run every publisher at this rate (a sim rate-stress run,
             e.g. 100 Hz for issue #107's acceptance bar) instead of the
-            defaults (20 Hz torque/maxon, 10 Hz vision). The flow rate then
-            shows what the configured estimator sustains at that demand.
+            defaults: actuation at ``_ACTUATION_HZ``, vision at the
+            camera's acquisition rate (``_HW_CAMERA_PAIR_HZ`` on hardware;
+            in sim the synthetic camera follows the actuation rate). The
+            flow rate then shows what the configured estimator sustains at
+            that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the
             pipeline rather than estimation compute. Sim only.
@@ -135,9 +149,15 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
+    if topic_hz is not None:
+        vision_hz = topic_hz
+    elif RUN_ON_HARDWARE:
+        vision_hz = _HW_CAMERA_PAIR_HZ
+    else:
+        vision_hz = _ACTUATION_HZ
     vision_config = build_vision_config(
-        image_hz=topic_hz if topic_hz is not None else 10.0,
-        flow_hz=topic_hz if topic_hz is not None else 10.0,
+        image_hz=vision_hz,
+        flow_hz=vision_hz,
         ground_truth_flow=ground_truth_flow,
     )
     torque_config = _torque_config()

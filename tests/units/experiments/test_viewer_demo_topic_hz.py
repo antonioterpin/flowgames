@@ -23,24 +23,57 @@ def sim_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vision_cfg, "RUN_ON_HARDWARE", False)
 
 
+@pytest.fixture
+def hw_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the hardware backend."""
+    monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(vision_cfg, "RUN_ON_HARDWARE", True)
+
+
 def _configs_by_name(components: list) -> dict[str, dict]:
     """Map component name -> config for easy lookup."""
     return {comp.name: comp.config for comp in components}
 
 
-def test_build_components_default_rates_unchanged() -> None:
-    """Without --topic-hz the demo keeps its shipped 20/10 Hz rates."""
+def test_build_components_sim_vision_follows_actuation(sim_mode: None) -> None:
+    """In sim the synthetic camera runs at the actuation rate.
+
+    Flow is one field per image pair (frames at twice the flow rate); the
+    sim camera has no acquisition limit, so the demo delivers flow at the
+    actuation frequency instead of lagging at half rate.
+    """
     configs = _configs_by_name(v0.build_components())
 
     assert (
-        configs["torque"]["sampling_hz"] == 20.0
-    ), "the default torque rate must stay 20 Hz"
+        configs["torque"]["sampling_hz"] == v0._ACTUATION_HZ
+    ), "the torque rate must follow the actuation rate"
     assert (
-        configs["maxon"]["sampling_hz"] == 20.0
-    ), "the default maxon rate must stay 20 Hz"
+        configs["maxon"]["sampling_hz"] == v0._ACTUATION_HZ
+    ), "the maxon rate must follow the actuation rate"
+    assert configs["vision"]["sampling_hz"] == {
+        "image": v0._ACTUATION_HZ,
+        "flow": v0._ACTUATION_HZ,
+    }, "the sim camera must follow the actuation rate"
     assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
     ), "the default flow estimator must stay the real one"
+
+
+def test_build_components_hw_vision_follows_the_camera(hw_mode: None) -> None:
+    """On hardware vision is paced by the camera, not the actuation rate.
+
+    The acquisition frequency is a property of the PIV camera + laser;
+    actuation and vision rates are deliberately independent there.
+    """
+    configs = _configs_by_name(v0.build_components())
+
+    assert (
+        configs["torque"]["sampling_hz"] == v0._ACTUATION_HZ
+    ), "actuation-side rates are unchanged on hardware"
+    assert configs["vision"]["sampling_hz"] == {
+        "image": v0._HW_CAMERA_PAIR_HZ,
+        "flow": v0._HW_CAMERA_PAIR_HZ,
+    }, "hardware vision must keep the camera's acquisition rate"
 
 
 def test_build_components_topic_hz_sets_every_publisher(
