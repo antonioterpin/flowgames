@@ -46,12 +46,6 @@ _ACTUATION_HZ = 20.0
 # rate. An independent setting in sim and on hardware alike.
 _CAMERA_PAIR_HZ = 20.0
 
-# Rate-stress only: the sim camera generates pairs this much faster than the
-# publish demand. The publish grid drops overdue slots rather than bursting,
-# so a camera pacing at exactly the demanded rate starves slots whenever its
-# sleep overshoots; the margin keeps a fresh pair waiting at every slot --
-# like hardware, where the sensor runs faster than the publish rate.
-_SIM_CAMERA_HEADROOM = 1.25
 
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by its
 # max_actuation_speed (500 RPM) -> 0.3.
@@ -155,9 +149,6 @@ def build_components(
     vision_config = build_vision_config(
         image_hz=vision_hz,
         flow_hz=vision_hz,
-        sim_frame_rate=(
-            _SIM_CAMERA_HEADROOM * topic_hz if topic_hz is not None else None
-        ),
         ground_truth_flow=ground_truth_flow,
     )
     torque_config = _torque_config()

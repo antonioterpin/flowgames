@@ -14,6 +14,7 @@ import numpy as np
 from synthpix.data_generate import generate_images_from_flow
 from synthpix.types import ImageGenerationSpecification
 
+from flowgames.utils import advance_periodic_deadline
 from flowgames.vision.camera import Camera, CameraConfig
 
 summary_logger: gg.GogglesLogger | None = None
@@ -103,7 +104,9 @@ class CameraSim(Camera):
         # makes the pipeline sensor-paced. 0 disables pacing (free-running).
         self._frame_rate = float(self._cfg.get("frame_rate", 0.0))
         self._frame_jitter_s = float(self._cfg.get("frame_jitter_s", 0.0))
-        self._last_pair_time: float = 0.0
+        # Next point on the absolute pacing grid; 0.0 = the first pair is
+        # due immediately (the grid anchors on its completion).
+        self._next_pair_deadline: float = 0.0
 
         # Pre-generated pair pool: grab_image cycles through it instead of
         # running the GPU generator per frame (flow estimation stays live).
@@ -246,18 +249,22 @@ class CameraSim(Camera):
                     break
             time.sleep(0.001)
 
-        # Self-pace pair generation to the configured rate (minimum interval +
-        # optional jitter), so the camera does not free-run on the CPU. A stall
-        # just resets the interval (no catch-up burst, like TorqueSensorSim).
+        # Self-pace pair generation on an absolute period grid (plus optional
+        # per-pair jitter), so the camera does not free-run on the CPU and,
+        # unlike a minimum-interval pace, does not drift slower by each
+        # sleep's overshoot: consumers publish on their own absolute grids
+        # and drop overdue slots, so a camera creeping below its nominal rate
+        # starves them. A stall drops the missed grid points (no burst).
         if self._frame_rate > 0.0:
             period = 1.0 / self._frame_rate
+            target = self._next_pair_deadline
             if self._frame_jitter_s > 0.0:
-                period += float(
+                target += float(
                     np.random.uniform(
                         -self._frame_jitter_s, self._frame_jitter_s
                     )
                 )
-            wait = period - (time.perf_counter() - self._last_pair_time)
+            wait = target - time.perf_counter()
             if wait > 0.0:
                 t0 = time.perf_counter()
                 time.sleep(wait)
@@ -267,7 +274,11 @@ class CameraSim(Camera):
                         f"grab pacing sleep overshot: requested {wait*1000:.1f}ms, "
                         f"overshot by {overshoot*1000:.0f}ms"
                     )
-            self._last_pair_time = time.perf_counter()
+            self._next_pair_deadline = advance_periodic_deadline(
+                deadline=self._next_pair_deadline,
+                period=period,
+                completed_at=time.perf_counter(),
+            )
 
         # Serve from the pre-generated pool when available (no GPU work).
         with self._lock:
