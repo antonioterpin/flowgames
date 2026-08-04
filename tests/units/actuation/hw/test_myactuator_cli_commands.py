@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from flowgames.actuation.hw.myactuator.cli import bus as bus_module
 from flowgames.actuation.hw.myactuator.cli import commands
 from flowgames.actuation.hw.myactuator.protocol import (
     MyActuatorFeedback,
@@ -33,6 +34,41 @@ def _args(**overrides: Any) -> SimpleNamespace:
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+def test_canlib_backend_loader_converts_vendor_exit_to_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing native DLL cannot abort pytest or another importing process."""
+
+    def _vendor_exit(_: str) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(bus_module.importlib, "import_module", _vendor_exit)
+
+    with pytest.raises(RuntimeError, match=r"native libcanlib\.so") as raised:
+        bus_module._load_canlib_backend()
+
+    assert isinstance(
+        raised.value.__cause__, SystemExit
+    ), "The vendor loader's exit should remain available as root cause."
+
+
+def test_canlib_backend_loader_returns_frame_and_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A healthy Kvaser package supplies the two bus runtime dependencies."""
+    frame_type = object()
+    canlib_module = object()
+    package = SimpleNamespace(Frame=frame_type, canlib=canlib_module)
+    monkeypatch.setattr(
+        bus_module.importlib, "import_module", lambda _: package
+    )
+
+    assert bus_module._load_canlib_backend() == (
+        frame_type,
+        canlib_module,
+    ), "The loader changed the backend objects exported by canlib."
 
 
 @pytest.mark.parametrize(
@@ -111,7 +147,7 @@ def test_monitored_frame_reports_error_and_decodes_matching_reply(
     monkeypatch.setattr(commands.MyActuatorFeedback, "from_bytes", decode)
     monkeypatch.setattr(commands, "log_motor_status", log_status)
     error_frame = SimpleNamespace(
-        flags=commands.MessageFlag.ERROR_FRAME,
+        flags=commands.ERROR_FRAME_FLAG,
         data=b"\x00" * 8,
         id=0,
         dlc=8,

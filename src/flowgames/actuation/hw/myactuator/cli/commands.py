@@ -9,8 +9,6 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from canlib.canlib import MessageFlag
-
 from flowgames.actuation.hw.myactuator.protocol import (
     CANID_CONFIG_ARB_ID,
     MyActuatorFeedback,
@@ -23,7 +21,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     tx_id,
 )
 
-from .bus import MyActuatorBus, monotonic_time
+from .bus import ERROR_FRAME_FLAG, MyActuatorBus, monotonic_time
 from .helpers import (
     _DEG_S_PER_RPM,
     format_can_status,
@@ -208,7 +206,7 @@ def _speed_settings(
 
 def _log_monitored_frame(frame: Any, motor_speeds: dict[int, float]) -> None:
     """Decode and log one monitored status frame when it matches a motor."""
-    if frame.flags & MessageFlag.ERROR_FRAME:
+    if frame.flags & ERROR_FRAME_FLAG:
         logger.warning(
             f"error-frame data={list(frame.data)}"
             f" flags=0x{int(frame.flags):X}"
@@ -306,7 +304,7 @@ def _wait_for_stop_acknowledgements(
         frame = bus.read_frame(
             timeout_ms=min(args.read_timeout_ms, remaining_ms)
         )
-        if frame is None or frame.flags & MessageFlag.ERROR_FRAME:
+        if frame is None or frame.flags & ERROR_FRAME_FLAG:
             continue
         for motor_id in motor_speeds:
             if (
@@ -413,7 +411,7 @@ def cmd_stop(args) -> int:
             )
             if f is None:
                 continue
-            if f.flags & MessageFlag.ERROR_FRAME:
+            if f.flags & ERROR_FRAME_FLAG:
                 continue
 
             for motor_id in motor_ids:
