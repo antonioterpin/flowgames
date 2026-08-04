@@ -11,12 +11,9 @@
 | `test_wandb_handler_project.py` | The environment's W&B handler honors `flowgames.settings.WANDB_PROJECT` (the `FLOWGAMES_WANDB_PROJECT` override) instead of a hardcoded project name |
 | `test_console_attach.py` | `_init_loggers` attaches the shared console handler (`attach_console`) whether or not W&B is enabled, so console output never depends on the W&B flag |
 | [Finite State Machine](environment-fsm.md) | Initialization, actions, observations, per-agent async modes, full cycles, thread safety |
-| `wrappers/test_gym_wrapper.py` | `FlowGamesGymEnv` (Gym) wrapper API contract with monkeypatched RPC: action space, reset/step shapes, done propagation, close forwarding |
+| `wrappers/test_gym_wrappers.py` | `FlowGamesGymEnv` and `FlowGamesGymnasiumEnv` API contracts with monkeypatched RPC, parametrized over both: action/observation spaces and encoders, `make_env` endpoint resolution, reset/step shapes, action encoding and rejection, done propagation, close forwarding, plus the Gym 4-tuple and Gymnasium `terminated`/`truncated` 5-tuple returns |
 
 ## Coverage notes
 
-- The **Gymnasium** wrapper
-  (`src/flowgames/environment/wrappers/gymnasium_env/`) currently has no
-  unit tests; only the Gym wrapper is covered.
 - The agent **configuration types** the environment consumes live in
   `flowgames.agents` and are covered by [agent tests](agents.md).
