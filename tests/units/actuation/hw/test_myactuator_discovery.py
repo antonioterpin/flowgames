@@ -53,7 +53,9 @@ def _fake_sysfs(tmp_path: Any, driver: str | None) -> str:
     return str(root)
 
 
-def test_diagnose_reports_socketcan_conflict(tmp_path: Any) -> None:
+def test_diagnose_reports_socketcan_conflict(
+    tmp_path: Any, patched_canlib: FakeCanlib
+) -> None:
     """The in-kernel driver claiming the adapter names the fix script."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
@@ -71,7 +73,9 @@ def test_diagnose_reports_socketcan_conflict(tmp_path: Any) -> None:
     ), f"The diagnosis must point at the fix script, got {msg}"
 
 
-def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
+def test_diagnose_reports_unbound_adapter(
+    tmp_path: Any, patched_canlib: FakeCanlib
+) -> None:
     """An adapter with no driver bound points at linuxcan + the script."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
@@ -87,7 +91,9 @@ def test_diagnose_reports_unbound_adapter(tmp_path: Any) -> None:
     ), f"The diagnosis must point at the fix script, got {msg}"
 
 
-def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
+def test_diagnose_linuxcan_bound_reports_version_skew(
+    tmp_path: Any, patched_canlib: FakeCanlib
+) -> None:
     """Bound to mhydra yet zero channels -> canlib/linuxcan skew message."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
@@ -105,7 +111,9 @@ def test_diagnose_linuxcan_bound_reports_version_skew(tmp_path: Any) -> None:
     ), f"The diagnosis must name the skewed package, got {msg}"
 
 
-def test_diagnose_none_without_kvaser_hardware(tmp_path: Any) -> None:
+def test_diagnose_none_without_kvaser_hardware(
+    tmp_path: Any, patched_canlib: FakeCanlib
+) -> None:
     """No Kvaser on USB: zero channels is the truth, nothing to explain."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
