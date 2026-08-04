@@ -11,6 +11,7 @@
 | `test_resonance_reward.py` | `make_resonance_reward` peaks exactly at the resonant frequency, scores ~0 off-resonance, is linear in amplitude, and reads each team's own speed topic. |
 | `test_sine_spec.py` | `SineSpec` / `parse_sine`: the shared open-loop sine fields (amp, bias, freq_hz) and the `\|amp\| + \|bias\| <= 1` normalization rule shared by setup_v0 and setup_v1. |
 | `test_team_config_presets.py` | Every shipped `teams/*.yaml` preset resolves through `teams_from_config` and stays within the sine norm, so a bad preset fails here instead of crashing every trial subprocess at run time. |
+| `test_viewer_demo_rate_stress.py` | Integration (opt-in): spawns the real sim demo at `--topic-hz 100 --ground-truth-flow` and asserts every rate badge reaches 95% of the demand -- the guard for the publish grid starving vision slots when the sim camera paces pairs without headroom. |
 | `test_viewer_demo_topic_hz.py` | The viewer demo's `--topic-hz` rate-stress wiring: every publisher follows the requested rate, the configured flow estimator stays in place unless `--ground-truth-flow` swaps in the sim camera's zero-latency known flow, and the viewer pull rate gains the freshness headroom (1.6x) the protocol needs. |
 | `test_viewer_demo_cleanup.py` | Viewer-demo process-tree cleanup. |
 | `test_viewer_demo_ports.py` | Serial-port allocation across the viewer-demo setups: no two components book the same `/dev/tty*` path, and a component holding a hard-coded port also resolves its device by USB identity, so a replug cannot make two nodes race for it. |
