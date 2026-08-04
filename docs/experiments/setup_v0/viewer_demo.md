@@ -74,6 +74,19 @@ The viewer's rate badges stay truthful at any rate: they measure the env's
 per-topic arrival counts, not rendered frames — the MJPEG streams
 deliberately render at a smooth ~30 fps while a 100 Hz badge reads 100 Hz.
 
+### Verifying W&B logging
+
+The viewer only reads its own in-process buffer; goggles logging happens at
+the source nodes and the env. To prove nothing is missing after a change,
+run the demo with `FLOWGAMES_USE_WANDB=true` and audit that every metric in
+the run's local JSONL reached the matching W&B run:
+
+```bash
+uv run python scripts/audit_wandb_parity.py
+```
+
+It exits non-zero (listing the gaps) if any scope's keys are absent.
+
 ```{note}
 Stop with `Ctrl-C` (or `kill`, i.e. `SIGTERM`); either triggers a graceful
 shutdown that stops every component and viewer process. Avoid `kill -9`
