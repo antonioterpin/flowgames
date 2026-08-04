@@ -22,8 +22,8 @@ def _v0_hardware_device_configs(
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
     rates = v0._load_rates(topic_hz=None)
     return {
-        "torque": v0._torque_config(sampling_hz=rates["actuation_hz"]),
-        "maxon": v0._maxon_config(sampling_hz=rates["actuation_hz"]),
+        "torque": v0._torque_config(sampling_hz=rates["torque_hz"]),
+        "maxon": v0._maxon_config(sampling_hz=rates["maxon_feedback_hz"]),
         "apisqueen": v0._apisqueen_config(),
     }
 

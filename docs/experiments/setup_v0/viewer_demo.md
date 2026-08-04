@@ -59,7 +59,8 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
     --viewer --topic-hz 100 --ground-truth-flow
 ```
 
-Every component rate (actuation, camera acquisition, publish rates) is an
+Every component rate (torque sensor, Maxon feedback, camera acquisition,
+published image/flow rates) is an
 explicit value in `configs/rates.yaml`. `--topic-hz` overrides **every**
 rate there with the given value and raises the viewer's pull rate to match
 (the env delivers at most one fresh sample per poll, so the pull loop must

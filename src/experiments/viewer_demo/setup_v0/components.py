@@ -169,8 +169,8 @@ def build_components(
         sim_frame_rate=rates["camera_pair_hz"],
         ground_truth_flow=ground_truth_flow,
     )
-    torque_config = _torque_config(sampling_hz=rates["actuation_hz"])
-    maxon_config = _maxon_config(sampling_hz=rates["actuation_hz"])
+    torque_config = _torque_config(sampling_hz=rates["torque_hz"])
+    maxon_config = _maxon_config(sampling_hz=rates["maxon_feedback_hz"])
     return [
         ComponentSpec(
             name=VISION,

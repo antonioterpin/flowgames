@@ -39,11 +39,11 @@ def test_build_components_rates_come_from_the_config_file() -> None:
     configs = _configs_by_name(v0.build_components())
 
     assert (
-        configs["torque"]["sampling_hz"] == rates["actuation_hz"]
-    ), "torque publishes at the configured actuation rate"
+        configs["torque"]["sampling_hz"] == rates["torque_hz"]
+    ), "the torque sensor publishes at its own configured rate"
     assert (
-        configs["maxon"]["sampling_hz"] == rates["actuation_hz"]
-    ), "maxon feedback publishes at the configured actuation rate"
+        configs["maxon"]["sampling_hz"] == rates["maxon_feedback_hz"]
+    ), "maxon feedback publishes at its own configured rate"
     assert configs["vision"]["sampling_hz"] == {
         "image": rates["image_hz"],
         "flow": rates["flow_hz"],
