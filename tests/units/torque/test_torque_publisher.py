@@ -8,6 +8,7 @@ delegates to the sensor.
 from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
 
@@ -129,14 +130,16 @@ def test_stop_calls_sensor_stop(publisher: TorquePublisher) -> None:
     ), "is_stopping should be set after stop()."
 
 
-def test_reset_simulation_clears_sensor_filter_and_latest(
+def test_reset_simulation_resets_and_primes_latest_measurement(
     publisher: TorquePublisher,
 ) -> None:
-    """The reset command clears the full simulated acquisition pipeline."""
+    """The reset command primes the pipeline with a fresh filtered value."""
     sensor = MagicMock(hw=False)
     publisher.torque_sensor = sensor
     publisher.name = "test_node"
     publisher.filter = MagicMock()
+    publisher.filter.return_value = np.array([-0.75])
+    publisher.read_once = MagicMock(return_value=1.25)
     publisher.ready = MagicMock()
     publisher.latest_torque = 2.0
     publisher._first_measurement_event.set()
@@ -147,13 +150,67 @@ def test_reset_simulation_clears_sensor_filter_and_latest(
 
     sensor.reset_episode.assert_called_once_with()
     publisher.filter.reset.assert_called_once_with()
+    publisher.read_once.assert_called_once_with()
+    publisher.filter.assert_called_once_with(np.array([1.25]))
     assert (
-        publisher.latest_torque is None
-    ), "Old torque must not be republished."
+        publisher.latest_torque == -0.75
+    ), "The latest torque should be replaced by the fresh filtered value."
     assert (
-        not publisher._first_measurement_event.is_set()
-    ), "The new episode must wait for its own first measurement."
+        publisher.latest_torque != 2.0
+    ), "The previous episode's torque must not be retained."
+    assert (
+        publisher._first_measurement_event.is_set()
+    ), "The primed measurement should mark acquisition ready."
     publisher.ready.assert_called_once_with()
+
+
+def test_reset_simulation_retries_until_measurement(
+    publisher: TorquePublisher,
+) -> None:
+    """The reset command retries until it can prime a fresh measurement."""
+    publisher.torque_sensor = MagicMock(hw=False)
+    publisher.name = "test_node"
+    publisher.filter = MagicMock(return_value=np.array([-0.5]))
+    publisher.read_once = MagicMock(side_effect=[None, 1.5])
+    publisher.ready = MagicMock()
+    publisher.latest_torque = 2.0
+
+    publisher.on_cmd(
+        FlowGamesCmd(command="reset_simulation", data={}).to_dict()
+    )
+
+    assert (
+        publisher.read_once.call_count == 2
+    ), "The reset should retry after an invalid measurement."
+    publisher.filter.assert_called_once_with(np.array([1.5]))
+    assert (
+        publisher.latest_torque == -0.5
+    ), "The retry's filtered measurement should replace the old value."
+    publisher.ready.assert_called_once_with()
+
+
+def test_reset_simulation_retry_times_out(
+    publisher: TorquePublisher,
+) -> None:
+    """The reset command times out when no valid measurement arrives."""
+    publisher.torque_sensor = MagicMock(hw=False)
+    publisher.name = "test_node"
+    publisher.filter = MagicMock()
+    publisher.read_once = MagicMock(return_value=None)
+    publisher.ready = MagicMock()
+
+    with (
+        patch(
+            "flowgames.torque.publisher.time.perf_counter",
+            side_effect=[0.0, publisher.config.timeout + 0.1],
+        ),
+        pytest.raises(TimeoutError, match="No valid torque measurement"),
+    ):
+        publisher.on_cmd(
+            FlowGamesCmd(command="reset_simulation", data={}).to_dict()
+        )
+
+    publisher.ready.assert_not_called()
 
 
 def test_hardware_rejects_simulation_reset(publisher: TorquePublisher) -> None:
