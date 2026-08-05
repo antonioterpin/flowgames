@@ -86,6 +86,11 @@ _PIPE_DRAIN_MAX_S: float = 2.0
 _PORT_SCAN_LOW = 20000
 _PORT_SCAN_FALLBACK_HIGH = 32768
 
+# Seconds between scans when the band is (transiently) exhausted. Waiting
+# beats failing: a crashed sweep loses every remaining trial, while port
+# pressure resolves as other trials and services release theirs.
+_PORT_RETRY_WAIT_S = 5.0
+
 
 def _ephemeral_floor() -> int:
     """Return the lowest port of the kernel's ephemeral range.
@@ -108,7 +113,10 @@ def _free_ports(n: int) -> list[int]:
     so the ports are distinct by construction. Candidates that are bound
     (or parked in TIME_WAIT) fail the bind test and are skipped. The scan
     starts at a random offset so concurrent sweeps on one machine spread
-    over the band instead of racing for the same first free port.
+    over the band instead of racing for the same first free port. A band
+    with fewer than ``n`` free ports is treated as transient pressure:
+    the scan warns, waits, and retries until it succeeds, so a sweep
+    stalls visibly instead of crashing away its remaining trials.
 
     A handover window remains between releasing the sockets here and the
     trial subprocess binding the ports, but outside the ephemeral range
@@ -119,37 +127,37 @@ def _free_ports(n: int) -> list[int]:
 
     Returns:
         ``n`` distinct TCP ports that were free when drawn.
-
-    Raises:
-        RuntimeError: If the band below the ephemeral range has fewer
-            than ``n`` free ports.
     """
     high = _ephemeral_floor()
     if high <= _PORT_SCAN_LOW:
         high = _PORT_SCAN_FALLBACK_HIGH
     band = high - _PORT_SCAN_LOW
-    start = random.randrange(band)
-    ports: list[int] = []
-    socks: list[socket.socket] = []
-    try:
-        for offset in range(band):
-            candidate = _PORT_SCAN_LOW + (start + offset) % band
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                s.bind(("", candidate))
-            except OSError:
+    while True:
+        start = random.randrange(band)
+        ports: list[int] = []
+        socks: list[socket.socket] = []
+        try:
+            for offset in range(band):
+                candidate = _PORT_SCAN_LOW + (start + offset) % band
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                try:
+                    s.bind(("", candidate))
+                except OSError:
+                    s.close()
+                    continue
+                socks.append(s)
+                ports.append(candidate)
+                if len(ports) == n:
+                    return ports
+        finally:
+            for s in socks:
                 s.close()
-                continue
-            socks.append(s)
-            ports.append(candidate)
-            if len(ports) == n:
-                return ports
-        raise RuntimeError(
-            f"No {n} free ports in [{_PORT_SCAN_LOW}, {high}) for a trial"
+        print(
+            f"[evaluator] Only {len(ports)} of {n} ports free in "
+            f"[{_PORT_SCAN_LOW}, {high}); retrying in "
+            f"{_PORT_RETRY_WAIT_S:.0f}s."
         )
-    finally:
-        for s in socks:
-            s.close()
+        time.sleep(_PORT_RETRY_WAIT_S)
 
 
 def _default_trial_timeout_s(base_cfg: DictConfig) -> float:

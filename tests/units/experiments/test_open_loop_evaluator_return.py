@@ -124,6 +124,51 @@ def test_trial_ports_are_distinct_and_below_the_ephemeral_range() -> None:
     )
 
 
+def test_free_ports_waits_and_retries_when_the_band_is_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exhausted band stalls the sweep visibly instead of crashing it.
+
+    A crashed sweep loses every remaining trial; port pressure is
+    transient (other trials and services release theirs), so allocation
+    warns, waits, and rescans until it succeeds.
+    """
+    # Claim two adjacent ports to serve as a fully-blocked two-port band.
+    while True:
+        first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        first.bind(("", 0))
+        low = first.getsockname()[1]
+        second = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            second.bind(("", low + 1))
+            break
+        except OSError:
+            first.close()
+    blockers = [first, second]
+    monkeypatch.setattr(evaluator_module, "_PORT_SCAN_LOW", low)
+    monkeypatch.setattr(evaluator_module, "_ephemeral_floor", lambda: low + 2)
+
+    waits: list[float] = []
+
+    def release_and_record(seconds: float) -> None:
+        waits.append(seconds)
+        for blocker in blockers:
+            blocker.close()
+        blockers.clear()
+
+    monkeypatch.setattr(evaluator_module.time, "sleep", release_and_record)
+
+    ports = evaluator_module._free_ports(1)
+
+    assert waits == [
+        evaluator_module._PORT_RETRY_WAIT_S
+    ], f"Allocation must wait out an exhausted band, waited {waits}"
+    assert ports, "The retry must succeed once ports free up"
+    assert (
+        low <= ports[0] < low + 2
+    ), f"The retried port must come from the band, got {ports}"
+
+
 def test_free_ports_skips_a_port_that_is_already_bound() -> None:
     """A port something else holds is never handed to a trial."""
     taken = evaluator_module._free_ports(1)[0]
