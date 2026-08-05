@@ -14,23 +14,14 @@ actuator backend.
 
 ## Hardware actuation tests
 
-<<<<<<< HEAD
 `tests/units/actuation/hw/` covers the hardware backends: the MyActuator
 CAN driver, the Maxon EPOS driver and the Apisqueen serial driver. The
 MyActuator tests (all but the live smoke tests) run against the fake
 canlib stack in `tests/support/fake_canlib.py`, wired in by
-`hw/conftest.py`; the Maxon and Apisqueen tests mock the EPOS library
-and the serial port respectively.
-=======
-`tests/units/actuation/hw/` covers the three hardware drivers. All but
-the live smoke tests run against a fake vendor layer, so no device is
-needed: `tests/support/fake_canlib.py` for the MyActuator CAN driver
-(wired in by `hw/conftest.py`), `tests/support/fake_epos.py` for the
-Maxon EPOS command library, and
-`tests/support/fake_apisqueen_serial.py` for the Apisqueen serial
-controller. The latter two answer their protocol rather than replaying
-bytes, so a test asserts the value that reached the wire.
->>>>>>> 7b68a68 (test: drive the Maxon and Apisqueen drivers on fake vendor layers)
+`hw/conftest.py`; the Apisqueen tests mock the serial port. The Maxon
+tests mock the EPOS library for its unit-level paths and drive the whole
+driver against `tests/support/fake_epos.py`, an ideal controller that
+answers the `VCS_*` protocol so a commanded value reads back.
 
 | File | What it tests |
 |---|---|
@@ -41,14 +32,9 @@ bytes, so a test asserts the value that reached the wire.
 | `test_myactuator_discovery.py` | `detect_channel` ordering (physical before virtual) and `diagnose_missing_channels`: socketcan conflict, unbound adapter, canlib/linuxcan skew, no Kvaser hardware, missing canlib |
 | `test_myactuator_cli_commands.py` | Speed CLI validation, resend pacing, feedback monitoring, per-motor stop frames and bounded stop acknowledgements without physical CAN hardware |
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
-<<<<<<< HEAD
 | `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout; against a mocked EPOS library: construction, `setup`'s port resolution and open-failure handling, the velocity outlier filter, device-error listing, and every path logging through the per-instance loggers |
 | `test_apisqueen_actuator.py` | The Apisqueen JSON-over-serial protocol against a mocked port: the connection handshake and its failure path, feedback parsing (rpm, missing rpm, bad JSON), the command round-trip (success, statusless, malformed, rejected), the speed-only mode gate, `stop()` zeroing every motor, and every path logging through the per-instance loggers |
-=======
-| `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout |
 | `test_maxon_hardware.py` | The EPOS driver on a fake command library: setup resolving the port the library reports over the tty-derived hint, opening, fault clearing and enabling; the activation call each mode makes; normalized commands scaled and clipped to integer RPM and mA; feedback read from the device; `wait=True` converging and timing out; `stop()` commanding zero while `close()` disables and releases. Missing library, no device, and a refused open each fail with their own error. |
-| `test_apisqueen_actuator.py` | The Apisqueen driver on a fake serial controller: the JSON `set`/`get` protocol, commands scaled by `max_actuation_speed` and clipped to `[-1, 1]`, uncommanded motors holding their previous value, feedback read from the reply, and `stop()` zeroing every motor. A failed status, an unparseable reply, a reply with no status, and a closed port are each rejected rather than treated as success. |
->>>>>>> 7b68a68 (test: drive the Maxon and Apisqueen drivers on fake vendor layers)
 
 **Note:** `test_myactuator_hardware.py` requires a Kvaser CAN interface
 and a MyActuator device. It is auto-marked `live_hw` and skipped unless

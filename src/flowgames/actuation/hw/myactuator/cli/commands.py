@@ -6,7 +6,7 @@ goggles logger; the CLI entry attaches a console handler.
 
 from __future__ import annotations
 
-import time
+from time import sleep
 from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import (
@@ -65,7 +65,7 @@ def send_speed_batch(
                 )
 
             if inter_frame_delay_s > 0:
-                time.sleep(inter_frame_delay_s)
+                sleep(inter_frame_delay_s)
 
 
 def cmd_read_id(args) -> int:
@@ -142,7 +142,7 @@ def cmd_set_id(args) -> int:
         logger.info(f"set-id acknowledged: {bytes(ack.data[:8]).hex(' ')}")
 
         if args.verify:
-            time.sleep(0.1)
+            sleep(0.1)
             bus.drain(duration_ms=50)
             read_payload = MyActuatorReadIdCommand().to_bytes()
             bus.write(CANID_CONFIG_ARB_ID, bytes(read_payload))
@@ -280,7 +280,7 @@ def _run_speed_loop(
                 next_send_time += resend_period
 
         if not args.monitor:
-            time.sleep(0.001)
+            sleep(0.001)
             continue
         next_deadline = (
             end_time
@@ -317,7 +317,7 @@ def _send_stop_commands(
             f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
         )
         if inter_frame_delay_s > 0:
-            time.sleep(inter_frame_delay_s)
+            sleep(inter_frame_delay_s)
 
 
 def _wait_for_stop_acknowledgements(
@@ -442,7 +442,7 @@ def cmd_stop(args) -> int:
                 f"sent 0x81 stop to motor {motor_id} on 0x{tx_id(motor_id):X}"
             )
             if inter_frame_delay_s > 0:
-                time.sleep(inter_frame_delay_s)
+                sleep(inter_frame_delay_s)
 
         deadline = monotonic_time() + args.stop_ack_timeout
         acknowledged = set()

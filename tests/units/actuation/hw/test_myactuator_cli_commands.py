@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from itertools import count
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -119,7 +120,7 @@ def test_send_speed_batch_writes_flushes_announces_and_delays(
     bus = MagicMock()
     sleep = MagicMock()
     info = MagicMock()
-    monkeypatch.setattr(commands.time, "sleep", sleep)
+    monkeypatch.setattr(commands, "sleep", sleep)
     monkeypatch.setattr(commands.logger, "info", info)
 
     commands.send_speed_batch(
@@ -176,7 +177,7 @@ def test_speed_loop_resends_without_monitoring(
     sleep = MagicMock()
     monkeypatch.setattr(commands, "monotonic_time", lambda: next(clock))
     monkeypatch.setattr(commands, "send_speed_batch", send)
-    monkeypatch.setattr(commands.time, "sleep", sleep)
+    monkeypatch.setattr(commands, "sleep", sleep)
     bus = MagicMock()
 
     commands._run_speed_loop(
@@ -227,16 +228,16 @@ def test_send_stop_commands_writes_every_motor(
     """Stop sends, flushes, reports, and paces every configured motor."""
     bus = MagicMock()
     sleep = MagicMock()
-    monkeypatch.setattr(commands.time, "sleep", sleep)
+    monkeypatch.setattr(commands, "sleep", sleep)
 
     commands._send_stop_commands(bus, {1: 1.0, 2: 2.0}, 0.001)
 
     assert bus.write_motor.call_count == 2, "A motor missed its stop frame."
     assert bus.flush_tx.call_count == 2, "Stop frames were not flushed."
     assert sleep.call_count == 2, "Stop frames were not paced."
-    for call in bus.write_motor.call_args_list:
+    for write in bus.write_motor.call_args_list:
         assert (
-            call.args[1][0] == MyActuatorStopCommand.COMMAND_BYTE
+            write.args[1][0] == MyActuatorStopCommand.COMMAND_BYTE
         ), "The stop helper emitted a non-stop protocol command."
 
 
@@ -332,3 +333,208 @@ def test_cmd_speed_rejects_before_opening_bus(
 
     assert commands.cmd_speed(_args()) == 2, "Invalid CLI usage must return 2."
     constructor.assert_not_called()
+
+
+def test_cmd_stop_paces_between_motors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A configured inter-frame gap is honored between stop frames.
+
+    The frames go out back to back otherwise, which the controller drops
+    on a loaded bus.
+    """
+    context = _BusContext()
+    sleep = MagicMock()
+    clock = count(0.0, 1.0)
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=context)
+    )
+    monkeypatch.setattr(commands, "sleep", sleep)
+    monkeypatch.setattr(commands, "monotonic_time", lambda: next(clock))
+
+    result = commands.cmd_stop(_args(motor_id=[1, 2], inter_frame_delay_ms=2.0))
+
+    assert result == 0, "Stopping reachable motors must succeed."
+    assert sleep.call_args_list == [
+        call(0.002),
+        call(0.002),
+    ], f"Each stop frame must be paced by the gap, got {sleep.call_args_list}"
+
+
+def test_cmd_stop_without_a_gap_does_not_pace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A zero gap sends the frames back to back."""
+    sleep = MagicMock()
+    clock = count(0.0, 1.0)
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=_BusContext())
+    )
+    monkeypatch.setattr(commands, "sleep", sleep)
+    monkeypatch.setattr(commands, "monotonic_time", lambda: next(clock))
+
+    commands.cmd_stop(_args(motor_id=[1], inter_frame_delay_ms=0.0))
+
+    assert (
+        sleep.call_count == 0
+    ), f"A zero gap must not pace, got {sleep.call_args_list}"
+
+
+@pytest.mark.parametrize(
+    ("motor_id", "delay_ms", "reason"),
+    [
+        ([], 2.0, "no motor id"),
+        ([33], 2.0, "out-of-range motor id"),
+        ([1], -1.0, "negative gap"),
+    ],
+)
+def test_cmd_stop_rejects_bad_usage_before_opening_the_bus(
+    monkeypatch: pytest.MonkeyPatch,
+    motor_id: list[int],
+    delay_ms: float,
+    reason: str,
+) -> None:
+    """Usage errors return CLI status without touching the hardware."""
+    constructor = MagicMock()
+    monkeypatch.setattr(commands, "MyActuatorBus", constructor)
+
+    status = commands.cmd_stop(
+        _args(motor_id=motor_id, inter_frame_delay_ms=delay_ms)
+    )
+
+    assert status == 2, f"{reason} must return CLI usage status 2"
+    constructor.assert_not_called()
+
+
+def _config_frame(data: bytes) -> SimpleNamespace:
+    """A frame on the config arbitration ID carrying ``data``."""
+    return SimpleNamespace(
+        id=commands.CANID_CONFIG_ARB_ID, dlc=8, data=bytearray(data), flags=0
+    )
+
+
+def test_cmd_set_id_verifies_the_readback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--verify reads the id back and reports the decoded value.
+
+    The motor latches the new id asynchronously, so the readback is paced
+    before it is requested.
+    """
+    new_id = 7
+    ack = _config_frame(
+        bytes(commands.MyActuatorSetIdCommand(new_id=new_id).to_bytes())
+    )
+    reply = _config_frame(
+        # DATA[6:8] is little-endian: 0x240 + id, low byte first.
+        bytes([0x79, 0x00, 0x01, 0x00, 0x00, 0x00, 0x40 + new_id, 0x02])
+    )
+    bus = MagicMock()
+    bus.wait_for.side_effect = [ack, reply]
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=bus)
+    context.__exit__ = MagicMock(return_value=None)
+    sleep = MagicMock()
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=context)
+    )
+    monkeypatch.setattr(commands, "sleep", sleep)
+
+    status = commands.cmd_set_id(_args(new_id=new_id, verify=True, timeout=0.1))
+
+    assert status == 0, "A verified set-id must succeed."
+    sleep.assert_called_once_with(
+        0.1
+    ), f"The readback must be paced, got {sleep.call_args_list}"
+    assert (
+        bus.wait_for.call_count == 2
+    ), "Verification must wait for the ack and then the readback."
+
+
+def test_cmd_set_id_without_verify_does_not_read_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without --verify the command stops at the acknowledgement."""
+    ack = _config_frame(
+        bytes(commands.MyActuatorSetIdCommand(new_id=3).to_bytes())
+    )
+    bus = MagicMock()
+    bus.wait_for.return_value = ack
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=bus)
+    context.__exit__ = MagicMock(return_value=None)
+    sleep = MagicMock()
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=context)
+    )
+    monkeypatch.setattr(commands, "sleep", sleep)
+
+    status = commands.cmd_set_id(_args(new_id=3, verify=False, timeout=0.1))
+
+    assert status == 0, "An acknowledged set-id must succeed."
+    assert (
+        bus.wait_for.call_count == 1
+    ), "Without verification only the ack is awaited."
+    sleep.assert_not_called()
+
+
+def test_cmd_set_id_reports_a_missing_readback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An acknowledged set that never reads back is a failure, not a pass."""
+    ack = _config_frame(
+        bytes(commands.MyActuatorSetIdCommand(new_id=4).to_bytes())
+    )
+    bus = MagicMock()
+    bus.wait_for.side_effect = [ack, None]
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=bus)
+    context.__exit__ = MagicMock(return_value=None)
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=context)
+    )
+    monkeypatch.setattr(commands, "sleep", MagicMock())
+
+    status = commands.cmd_set_id(_args(new_id=4, verify=True, timeout=0.1))
+
+    assert status == 1, "A missing readback must report failure."
+
+
+@pytest.mark.parametrize("new_id", [0, 33])
+def test_cmd_set_id_rejects_an_out_of_range_id(
+    monkeypatch: pytest.MonkeyPatch, new_id: int
+) -> None:
+    """An id outside 1..32 is refused before the bus is opened."""
+    constructor = MagicMock()
+    monkeypatch.setattr(commands, "MyActuatorBus", constructor)
+
+    status = commands.cmd_set_id(_args(new_id=new_id, verify=False))
+
+    assert status == 2, f"CAN id {new_id} must return CLI usage status 2"
+    constructor.assert_not_called()
+
+
+def test_cmd_set_id_reports_a_readback_that_disagrees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A motor that reports a different id than requested is a failure."""
+    ack = _config_frame(
+        bytes(commands.MyActuatorSetIdCommand(new_id=7).to_bytes())
+    )
+    # Reads back 8, not the requested 7.
+    reply = _config_frame(
+        bytes([0x79, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0x02])
+    )
+    bus = MagicMock()
+    bus.wait_for.side_effect = [ack, reply]
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=bus)
+    context.__exit__ = MagicMock(return_value=None)
+    monkeypatch.setattr(
+        commands, "MyActuatorBus", MagicMock(return_value=context)
+    )
+    monkeypatch.setattr(commands, "sleep", MagicMock())
+
+    status = commands.cmd_set_id(_args(new_id=7, verify=True, timeout=0.1))
+
+    assert status == 1, "A readback that disagrees must report failure."
