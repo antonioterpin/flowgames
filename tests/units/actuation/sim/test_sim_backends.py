@@ -10,13 +10,17 @@ from the hardware contract it stands in for.
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 
+from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
 from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.sim.apisqueen import ActuatorSimApisqueen
+from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.actuation.sim.maxon import ActuatorSimMaxon
 from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
 
@@ -210,3 +214,15 @@ def test_myactuator_rejects_a_non_speed_mode() -> None:
 
     with pytest.raises(ValueError, match="Only 'speed' mode is supported"):
         actuator.set_mode("current")
+
+
+def test_ideal_set_mode_logs_through_the_instance() -> None:
+    """The generic sim backend accepts any mode and logs it per instance."""
+    actuator = ActuatorSim(ActuatorConfig(name="ideal"))
+    actuator._summary_logger = MagicMock()
+
+    actuator.set_mode("position")
+
+    actuator._summary_logger.info.assert_called_once_with(
+        "Setting simulated actuator mode to: position"
+    )

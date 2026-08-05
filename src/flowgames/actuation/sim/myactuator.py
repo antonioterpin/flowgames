@@ -1,14 +1,10 @@
 """Simulated MyActuator CAN motor implementation."""
 
-import goggles as gg
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.sim.ideal import ActuatorSim
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class ActuatorSimMyActuator(ActuatorSim):
@@ -37,12 +33,7 @@ class ActuatorSimMyActuator(ActuatorSim):
         self._speed_by_id: dict[int, float] = {
             mid: 0.0 for mid in self.motor_ids
         }
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimMyActuator __init__"
-        summary_logger.info(
+        self._summary_logger.info(
             "Initialized simulated MyActuator with motors on CAN IDs:"
             f" {self.motor_ids}."
         )
@@ -113,18 +104,13 @@ class ActuatorSimMyActuator(ActuatorSim):
         Returns:
             An empty dict, matching the base actuator contract.
         """
-        global episodic_logger
-        _, episodic_logger = self.get_loggers()
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSimMyActuator _apply_command"
         # Remap positional indices to motor IDs if needed
         remapped_command = self._remap_command(command)
         # Store feedback for each commanded motor
         for motor_id, value in remapped_command.items():
             if motor_id in self.motor_ids:
                 self._speed_by_id[motor_id] = value
-        episodic_logger.debug(
+        self._episodic_logger.debug(
             f"Set simulated MyActuator to: {self._speed_by_id}"
         )
         return {}
@@ -139,14 +125,11 @@ class ActuatorSimMyActuator(ActuatorSim):
         Args:
             mode: The actuation mode to set (e.g., "speed").
         """
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimMyActuator set_mode"
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for MyActuator. "
                 "Only 'speed' mode is supported."
             )
-        summary_logger.info(f"Setting simulated MyActuator mode to: {mode}")
+        self._summary_logger.info(
+            f"Setting simulated MyActuator mode to: {mode}"
+        )

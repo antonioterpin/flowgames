@@ -2,11 +2,11 @@
 
 The conventions it enforces are invisible to Ruff. ``PLW0603`` does not
 report a ``global`` rebound by tuple unpacking, which is the form every
-component logger uses; no rule objects to ``getattr(import_module("a.b"),
-"C")`` even though it names one symbol of one module the long way round;
-and nothing requires a ``# noqa`` to say why it is there. These tests pin
-that the scanner still detects all three, still honours the shrinking
-allowlist in both directions, and still reports the repository as clean.
+component logger used before moving to per-instance attributes; no rule
+objects to ``getattr(import_module("a.b"), "C")`` even though it names one
+symbol of one module the long way round; and nothing requires a ``# noqa``
+to say why it is there. These tests pin that the scanner still detects all
+three and still reports the repository as clean.
 """
 
 from __future__ import annotations
@@ -159,41 +159,10 @@ def test_motivated_noqa_is_allowed(
     ), f"A motivated noqa must be left alone, got a report for: {source!r}"
 
 
-def test_allowlisted_file_may_keep_its_globals(checker: ModuleType) -> None:
-    """An allowlisted module is exempt while its migration is pending."""
-    allowlisted = _REPO_ROOT / next(iter(checker.GLOBAL_REBIND_ALLOWLIST))
-
-    assert not checker.find_violations(
-        [allowlisted]
-    ), f"{allowlisted} is allowlisted, so it must not be reported yet"
-
-
-def test_allowlist_entry_without_globals_is_reported(
-    checker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The allowlist may only shrink, so a converted module must leave it."""
-    converted = _write(tmp_path, "value = 1\n")
-    relative = checker._relative(converted)
-    monkeypatch.setattr(
-        checker, "GLOBAL_REBIND_ALLOWLIST", frozenset({relative})
-    )
-
-    stale = checker.find_stale_allowlist_entries([converted])
-
-    assert stale == [relative], (
-        "A module that no longer rebinds globals must be reported as a stale "
-        f"allowlist entry, got {stale}"
-    )
-
-
-def test_repository_satisfies_both_conventions(checker: ModuleType) -> None:
+def test_repository_satisfies_the_conventions(checker: ModuleType) -> None:
     """The shipped tree must pass the hook it installs."""
     paths = checker.default_paths()
 
     assert not checker.find_violations(
         paths
     ), "The repository must satisfy the conventions its own hook enforces"
-    assert not checker.find_stale_allowlist_entries(paths), (
-        "Every allowlisted module must still rebind module globals; remove "
-        "the converted ones from GLOBAL_REBIND_ALLOWLIST"
-    )

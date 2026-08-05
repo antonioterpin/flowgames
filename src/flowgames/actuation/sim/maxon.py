@@ -1,14 +1,10 @@
 """Simulated Maxon actuator implementation."""
 
-import goggles as gg
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand
 from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
 from flowgames.actuation.sim.ideal import ActuatorSim
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class ActuatorSimMaxon(ActuatorSim):
@@ -27,12 +23,7 @@ class ActuatorSimMaxon(ActuatorSim):
         self.config = config
         # We use a single-element array for feedback
         self._feedback = np.zeros(1)
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimMaxon __init__"
-        summary_logger.info(
+        self._summary_logger.info(
             f"Initialized simulated Maxon actuator on node {config.node_id}."
         )
 
@@ -49,13 +40,8 @@ class ActuatorSimMaxon(ActuatorSim):
         Returns:
             dict: Contains the command and topic for publishing.
         """
-        global episodic_logger
-        _, episodic_logger = self.get_loggers()
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSimMaxon _apply_command"
         self._feedback[0] = next(iter(command.values()))
-        episodic_logger.debug(
+        self._episodic_logger.debug(
             f"Set simulated Maxon actuator to: {self._feedback}"
         )
 
@@ -77,14 +63,11 @@ class ActuatorSimMaxon(ActuatorSim):
                 The actuation mode to set
                 (e.g., "speed", "current", "position").
         """
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimMaxon set_mode"
         if mode not in ("speed", "current", "position"):
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Maxon actuator. "
                 f"Supported modes are: ['speed', 'current', 'position']"
             )
-        summary_logger.info(f"Setting simulated Maxon actuator mode to: {mode}")
+        self._summary_logger.info(
+            f"Setting simulated Maxon actuator mode to: {mode}"
+        )

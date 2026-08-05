@@ -1,14 +1,27 @@
-"""Hardware-free tests for Maxon's normalized command dispatch and waiting."""
+"""Hardware-free tests for the Maxon EPOS actuator.
+
+The dispatch half pins normalized speed/current/position commands,
+physical-unit tolerances and bounded waits. The EPOS half replaces the
+vendor library with a mock and pins construction, ``setup``'s port
+resolution and failure handling, the velocity outlier filter, and the
+device error listing -- each asserted to log through the per-instance
+``self._summary_logger`` / ``self._episodic_logger``.
+"""
 
 from __future__ import annotations
 
+from ctypes import c_uint
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
+import serial
 
+from flowgames.actuation import actuator as actuator_module
 from flowgames.actuation.hw.maxon import actuator as maxon_module
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
 
 
 def _actuator(mode: str = "speed") -> Any:
@@ -145,3 +158,195 @@ def test_wait_for_command_times_out_with_mode_context(
         actuator._wait_for_command(1.0, 0.01)
 
     sleep.assert_not_called()
+
+
+def _instrumented_actuator(mode: str = "speed") -> Any:
+    """A ``_actuator`` with mock loggers and EPOS plumbing attached."""
+    actuator = _actuator(mode)
+    actuator._summary_logger = MagicMock()
+    actuator._episodic_logger = MagicMock()
+    actuator.epos = MagicMock()
+    actuator.error_code = c_uint(0)
+    actuator.device_error_code = c_uint(0)
+    actuator.NodeID = 1
+    actuator.keyhandle = MagicMock()
+    actuator.device_name = "EPOS2"
+    actuator.protocol_stack_name = "MAXON SERIAL V2"
+    actuator.interface_name = "USB"
+    actuator.interface_id = "USB9"
+    actuator.use_real_position_mode = False
+    return actuator
+
+
+def test_init_loads_the_epos_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Construction resolves the library and defers I/O to ``setup``."""
+    summary = MagicMock()
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (summary, MagicMock())
+    )
+    monkeypatch.setattr(maxon_module.os.path, "exists", lambda _path: True)
+    monkeypatch.setattr(maxon_module.cdll, "LoadLibrary", MagicMock())
+    epos = MagicMock()
+    monkeypatch.setattr(maxon_module, "CDLL", MagicMock(return_value=epos))
+    setup = MagicMock()
+    monkeypatch.setattr(ActuatorMaxon, "setup", setup)
+
+    actuator = ActuatorMaxon(
+        ActuatorConfigMaxon(name="maxon", actuator_model="Maxon")
+    )
+
+    assert actuator.epos is epos, "The loaded EPOS library must be kept."
+    setup.assert_called_once_with()
+    summary.info.assert_any_call("Initializing Maxon motor...")
+
+
+def test_handle_maxon_returns_raises_and_logs_on_failure() -> None:
+    """A zero return logs the error with its code and raises."""
+    actuator = _instrumented_actuator()
+
+    with pytest.raises(serial.SerialException):
+        actuator.handle_maxon_returns(
+            ret=0,
+            error_code=c_uint(7),
+            error_msg="Library call failed.",
+            success_message="unused",
+        )
+
+    assert (
+        actuator._summary_logger.error.call_count == 2
+    ), "A failure must log the message and the error code."
+
+
+def test_handle_maxon_returns_logs_success() -> None:
+    """A nonzero return logs the success message at debug level."""
+    actuator = _instrumented_actuator()
+
+    actuator.handle_maxon_returns(
+        ret=1,
+        error_code=c_uint(0),
+        error_msg="unused",
+        success_message="Call succeeded.",
+    )
+
+    actuator._summary_logger.debug.assert_called_once_with("Call succeeded.")
+
+
+def test_setup_resolves_the_reported_port_and_completes() -> None:
+    """A stale port hint is replaced by the one the library reports."""
+    actuator = _instrumented_actuator()
+    actuator._select_epos_ports = MagicMock(return_value=["USB0"])
+
+    actuator.setup()
+
+    assert (
+        actuator.interface_id == "USB0"
+    ), "The port must come from the library, not from the tty-derived hint."
+    actuator._summary_logger.info.assert_any_call(
+        "Device setup completed successfully."
+    )
+
+
+def test_setup_warns_when_multiple_ports_disagree() -> None:
+    """Several reported ports without the hint fall back to the first."""
+    actuator = _instrumented_actuator()
+    actuator._select_epos_ports = MagicMock(return_value=["USB0", "USB1"])
+
+    actuator.setup()
+
+    assert (
+        actuator.interface_id == "USB0"
+    ), "The first reported port must win when the hint is not among them."
+    actuator._summary_logger.warning.assert_called_once()
+
+
+def test_setup_raises_when_the_device_cannot_be_opened() -> None:
+    """A failed open logs the error code and raises."""
+    actuator = _instrumented_actuator()
+    actuator._select_epos_ports = MagicMock(return_value=["USB9"])
+    actuator.epos.VCS_OpenDevice.return_value = 0
+
+    with pytest.raises(serial.SerialException, match="Failed to open"):
+        actuator.setup()
+
+    assert (
+        actuator._summary_logger.error.call_count == 2
+    ), "A failed open must log the failure and the error code."
+
+
+def test_position_loop_stops_at_the_target() -> None:
+    """A trusted in-tolerance read stops the motor and exits the loop."""
+    actuator = _instrumented_actuator()
+    actuator._get_position_timed = MagicMock(return_value=(0.5, 0.0))
+    actuator._apply_velocity = MagicMock()
+
+    actuator.set_position_using_velocity_mode(0.5, tolerance=0.01)
+
+    actuator._apply_velocity.assert_called_once_with(0.0)
+    actuator._summary_logger.debug.assert_called_once()
+
+
+def test_apply_velocity_logs_dispatch_errors() -> None:
+    """A failing velocity write is logged, not propagated."""
+    actuator = _instrumented_actuator()
+    actuator.set_velocity = MagicMock(side_effect=RuntimeError("bus down"))
+
+    actuator._apply_velocity(0.5)
+
+    actuator._summary_logger.warning.assert_called_once()
+
+
+def test_velocity_outliers_fall_back_to_the_last_good_sample() -> None:
+    """Two implausible reads in a row yield the last good velocity."""
+    actuator = _instrumented_actuator()
+    actuator._last_good_velocity = 42
+    actuator._vel_outlier_factor = 2.0
+    actuator._get_velocity = MagicMock(side_effect=[300, 500])
+
+    result = actuator._get_velocity_filtered()
+
+    assert np.array_equal(
+        result, np.array([42.0])
+    ), "An outlier pair must fall back to the last good velocity."
+    assert (
+        actuator._episodic_logger.warning.call_count == 2
+    ), "Both the re-read and the fallback must be logged."
+
+
+def test_read_device_errors_reports_a_failed_count_read() -> None:
+    """A failing error-count read is logged and aborts the listing."""
+    actuator = _instrumented_actuator()
+    actuator.epos.VCS_GetNbOfDeviceError.return_value = 0
+
+    actuator.read_device_errors()
+
+    actuator._summary_logger.error.assert_called_once()
+
+
+def test_read_device_errors_reports_a_clean_history() -> None:
+    """Zero recorded errors log a debug line and nothing else."""
+    actuator = _instrumented_actuator()
+
+    actuator.read_device_errors(tag="probe")
+
+    actuator._summary_logger.debug.assert_called_once()
+    actuator._summary_logger.warning.assert_not_called()
+
+
+def test_read_device_errors_lists_each_recorded_error() -> None:
+    """Every recorded device error is read and logged."""
+    actuator = _instrumented_actuator()
+
+    def _two_errors(
+        _keyhandle: Any, _node: Any, nb_ref: Any, _error_ref: Any
+    ) -> int:
+        """Report two recorded errors through the by-reference count."""
+        nb_ref._obj.value = 2
+        return 1
+
+    actuator.epos.VCS_GetNbOfDeviceError.side_effect = _two_errors
+
+    actuator.read_device_errors(tag="probe")
+
+    assert (
+        actuator._summary_logger.warning.call_count == 3
+    ), "The header and one line per recorded error must be logged."

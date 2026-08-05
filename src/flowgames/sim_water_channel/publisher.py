@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-import goggles as gg
 from tinyros import TinyNetworkConfig
 
 from flowgames.component import ComponentNode
@@ -19,9 +18,6 @@ from flowgames.sim_water_channel.channel import (
     SimWaterChannel,
     UpdateStateFn,
 )
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class ChannelPublisher(ComponentNode):
@@ -57,10 +53,6 @@ class ChannelPublisher(ComponentNode):
                 (sim_params, actuator_values, sensor_values, state_values).
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ChannelPublisher __init__"
-
         self.config = config
         self.episode_number = config.first_episode_number
         self.name = config.name
@@ -104,7 +96,7 @@ class ChannelPublisher(ComponentNode):
                 raise RuntimeError(f"Callback {cb_name} already exists")
             cb_fn = functools.partial(self.on_actuator_topic, topic)
             setattr(self, cb_name, cb_fn)
-            summary_logger.info(
+            self._summary_logger.info(
                 f"Created callback '{cb_name}' for topic '{topic}'."
             )
 
@@ -130,12 +122,11 @@ class ChannelPublisher(ComponentNode):
         self.simulator.on_actuator_data(topic, data)
 
         # Log received actuator data
-        if episodic_logger:
-            log_value(
-                value=data,
-                prefix=f"{self.name}/{topic}/received",
-                logger_type="episodic",
-            )
+        log_value(
+            value=data,
+            prefix=f"{self.name}/{topic}/received",
+            logger_type="episodic",
+        )
 
     @property
     def actuator_values(self) -> dict[str, Any]:
@@ -149,37 +140,29 @@ class ChannelPublisher(ComponentNode):
 
     def set_loggers(self) -> None:
         """Set the loggers for the channel."""
-        global summary_logger, episodic_logger
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger, episodic_logger = (
-                _summary_logger,
-                _episodic_logger,
-            )
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger, episodic_logger = create_component_loggers(
-                name=(
-                    self.config.name
-                    if hasattr(self, "config")
-                    else "flowgames.channel"
-                ),
-                first_episode_number=(
-                    self.config.first_episode_number
-                    if hasattr(self, "config")
-                    else 0
-                ),
+            self._summary_logger, self._episodic_logger = (
+                create_component_loggers(
+                    name=(
+                        self.config.name
+                        if hasattr(self, "config")
+                        else "flowgames.channel"
+                    ),
+                    first_episode_number=(
+                        self.config.first_episode_number
+                        if hasattr(self, "config")
+                        else 0
+                    ),
+                )
             )
-
-    def _set_loggers(self) -> None:
-        """Set the component-specific loggers (empty for water channel)."""
-        pass
 
     def stop(self) -> None:
         """Stop the channel node and cleanup resources."""
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ChannelPublisher stop"
-        summary_logger.info("Stopping ChannelPublisher.")
+        self._summary_logger.info("Stopping ChannelPublisher.")
         self.is_stopping = True
 
     def update_state(self) -> None:
@@ -202,20 +185,18 @@ class ChannelPublisher(ComponentNode):
             # No data yet: update_state_fn returns None for a sensor when its
             # inputs are not ready. Gate (skip) the publish rather than emit
             # None, so the channel withholds sensor output until ready.
-            if episodic_logger:
-                episodic_logger.debug(
-                    f"No data for sensor topic '{topic}'; skipping publish."
-                )
+            self._episodic_logger.debug(
+                f"No data for sensor topic '{topic}'; skipping publish."
+            )
             return
         self.publish(topic, sensor_value)
 
         # Log published sensor data
-        if episodic_logger:
-            log_value(
-                value=sensor_value,
-                prefix=f"{self.name}/{topic}/published",
-                logger_type="episodic",
-            )
+        log_value(
+            value=sensor_value,
+            prefix=f"{self.name}/{topic}/published",
+            logger_type="episodic",
+        )
 
     def publish_all(self) -> None:
         """Publish all topics currently stored in simulator."""

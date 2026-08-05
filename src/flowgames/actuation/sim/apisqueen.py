@@ -1,14 +1,10 @@
 """Simulated Apisqueen actuator implementation."""
 
-import goggles as gg
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand
 from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
 from flowgames.actuation.sim.ideal import ActuatorSim
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class ActuatorSimApisqueen(ActuatorSim):
@@ -24,12 +20,7 @@ class ActuatorSimApisqueen(ActuatorSim):
         self.config = config
         # Initialize feedback array with zeros for each actuator
         self._feedback = np.zeros(config.n_actuators)
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimApisqueen __init__"
-        summary_logger.info(
+        self._summary_logger.info(
             "Initialized simulated Apisqueen actuator with"
             f" {config.n_actuators} motors."
         )
@@ -47,13 +38,8 @@ class ActuatorSimApisqueen(ActuatorSim):
         Returns:
             dict: Contains the command and topic for publishing (if configured).
         """
-        global episodic_logger
-        _, episodic_logger = self.get_loggers()
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSimApisqueen _apply_command"
         # Apisqueen does not provide feedback, so we just log the command
-        episodic_logger.debug(f"Applied Apisqueen command: {command}")
+        self._episodic_logger.debug(f"Applied Apisqueen command: {command}")
 
         # Return publish data if configured
         publish_data = {
@@ -71,16 +57,11 @@ class ActuatorSimApisqueen(ActuatorSim):
         Args:
             mode: The actuation mode to set (e.g., "speed").
         """
-        global summary_logger
-        summary_logger, _ = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSimApisqueen set_mode"
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Apisqueen actuator. "
                 "Only 'speed' mode is supported."
             )
-        summary_logger.info(
+        self._summary_logger.info(
             f"Setting simulated Apisqueen actuator mode to: {mode}"
         )
