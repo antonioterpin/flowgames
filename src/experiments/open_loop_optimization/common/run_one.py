@@ -371,7 +371,11 @@ def run_trial(
             # must not look identical to a clean exit in the parent's
             # relayed stdout.
             print(f"[olo run_one] WARNING: shutdown error: {exc}")
-        gg.finish()
+        # Drains this process's queue to the logging host completely (an
+        # exact, naturally terminating handoff) without waiting for the
+        # host itself: it deliberately outlives the trial to dispatch and
+        # sync the W&B runs, and the evaluator only waits on process exit.
+        gg.finish(wait_for_host=False)
 
     return {
         aid: (sum(rs) / len(rs) if rs else 0.0)
