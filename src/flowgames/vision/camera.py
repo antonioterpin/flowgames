@@ -274,11 +274,12 @@ def get_camera(camera_config: CameraConfig) -> Camera:
                 f"Running on hardware: using {camera_config.camera_model}."
             )
         else:
-            camera_class = getattr(
-                importlib.import_module("flowgames.vision.sim.synthpix"),
-                "CameraSim",
+            # synthpix pulls in JAX, so it loads only on the simulation path.
+            from flowgames.vision.sim.synthpix import (  # noqa: PLC0415
+                CameraSim,
             )
-            _camera_state.instance = camera_class(camera_config)
+
+            _camera_state.instance = CameraSim(camera_config)
             summary.debug("Running in simulation: using CameraSim.")
     assert (
         _camera_state.instance is not None

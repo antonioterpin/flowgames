@@ -11,6 +11,7 @@ from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import (
     CANID_CONFIG_ARB_ID,
+    DEG_S_PER_RPM,
     MyActuatorFeedback,
     MyActuatorReadIdCommand,
     MyActuatorSetIdCommand,
@@ -23,7 +24,6 @@ from flowgames.actuation.hw.myactuator.protocol import (
 
 from .bus import ERROR_FRAME_FLAG, MyActuatorBus, monotonic_time
 from .helpers import (
-    _DEG_S_PER_RPM,
     format_can_status,
     log_motor_status,
     logger,
@@ -46,7 +46,7 @@ def send_speed_batch(
 
     for rep in range(repeats):
         for motor_id, target_rpm in items:
-            speed_dps = target_rpm * _DEG_S_PER_RPM
+            speed_dps = target_rpm * DEG_S_PER_RPM
             bus.write_motor(
                 motor_id,
                 bytes(

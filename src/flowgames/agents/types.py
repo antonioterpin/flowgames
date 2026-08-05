@@ -6,7 +6,6 @@ configurations from declarative configuration files (YAML or dict).
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -559,11 +558,13 @@ class AgentsConfig:
         """
         if not configs:
             return None
-        available_filters = getattr(
-            importlib.import_module("flowgames.environment.filters"),
-            "FLOWGAMES_FILTERS",
+        # flowgames.environment imports this module, so the filter registry
+        # is resolved on use rather than at import time.
+        from flowgames.environment.filters import (  # noqa: PLC0415
+            FLOWGAMES_FILTERS,
         )
+
         filters = [gg.filters.FilterConfig.from_config(c) for c in configs]
         return gg.filters.create_concat_filter(
-            filters, available_filters=available_filters
+            filters, available_filters=FLOWGAMES_FILTERS
         ).step

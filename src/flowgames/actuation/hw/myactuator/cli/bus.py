@@ -8,13 +8,13 @@ from collections.abc import Callable
 from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import (
+    ERROR_FRAME_FLAG,
     tx_id,
 )
 
-# canlib's MessageFlag.ERROR_FRAME value. Keeping this protocol bit local lets
-# the CLI's parser and pure helpers import without loading the native Kvaser
-# library; the backend is loaded only when a bus is actually constructed.
-ERROR_FRAME_FLAG = 0x20
+# ERROR_FRAME_FLAG is re-exported (see __all__) so the CLI's parser and pure
+# helpers read the flag without importing a module that loads the native
+# Kvaser library; the backend loads only when a bus is actually constructed.
 
 
 def _load_canlib_backend() -> tuple[Any, Any]:

@@ -30,6 +30,8 @@ from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
 from .protocol import (
+    DEG_S_PER_RPM,
+    ERROR_FRAME_FLAG,
     CanBitrate,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
@@ -57,22 +59,12 @@ try:
 except BaseException:  # pragma: no cover - driver-absent path
     pass
 
-# Wire unit is deg/s; public interface uses RPM.  1 RPM = 360 deg / 60 s = 6
-# deg/s.
-_DEG_S_PER_RPM = 6.0
-
 # Kvaser channel-capability bit marking a virtual (non-physical) channel. It
 # lives in ``ChannelData.channel_cap`` -- NOT ``.channel_flags``, which only
 # carries transient state (IS_OPEN, ...) and is 0 for an unopened channel, so
 # reading the wrong field silently classifies every channel as physical. Value
 # equals canlib ``ChannelCap.VIRTUAL`` (0x10000).
 _CHANNEL_CAP_VIRTUAL = 0x00010000
-
-# canlib ``MessageFlag.ERROR_FRAME``: set on bus-error frames surfaced by
-# ``read()``. They are not motor replies and must be skipped while scanning.
-# Hard-coding the documented value keeps the scan usable without resolving the
-# enum; the live value is preferred when canlib is present (see ``scan_bus``).
-_ERROR_FRAME_FLAG = 0x20
 
 # canlib ``Stat`` bits that mean the controller left the healthy
 # (error-active) state: ERROR_PASSIVE (0x1), BUS_OFF (0x2), ERROR_WARNING
@@ -332,7 +324,7 @@ class ActuatorMyActuator(Actuator):
 
         for motor_id, speed_normalized in motors:
             speed_rpm = speed_normalized * self._max_speed[motor_id]
-            speed_dps = speed_rpm * _DEG_S_PER_RPM
+            speed_dps = speed_rpm * DEG_S_PER_RPM
             cmd_msg = MyActuatorSpeedCommand(
                 motor_id=motor_id, speed_dps=speed_dps
             )
@@ -420,7 +412,7 @@ class ActuatorMyActuator(Actuator):
                 else:
                     speeds.append(
                         float(self._last_feedback[mid].speed_dps)
-                        / _DEG_S_PER_RPM
+                        / DEG_S_PER_RPM
                     )
         return np.array(speeds, dtype=float)
 
@@ -795,11 +787,11 @@ class ActuatorMyActuator(Actuator):
         """
         message_flags = getattr(_canlib_module, "MessageFlag", None)
         if message_flags is None:
-            return _ERROR_FRAME_FLAG
+            return ERROR_FRAME_FLAG
         try:
             return int(message_flags.ERROR_FRAME)
         except Exception:
-            return _ERROR_FRAME_FLAG
+            return ERROR_FRAME_FLAG
 
     @staticmethod
     def _send_scan_probes(
@@ -1039,7 +1031,7 @@ class ActuatorMyActuator(Actuator):
             correctly wired CAN node ACKs valid frames regardless of
             protocol -- see :meth:`_log_silent_scan`.
         """
-        bitrate = bitrate or CanBitrate.RATE_1M
+        bitrate = bitrate if bitrate is not None else CanBitrate.RATE_1M
         candidates = list(ids if ids is not None else range(1, 33))
         log = gg.get_logger(
             "flowgames.actuation.hw.myactuator",
