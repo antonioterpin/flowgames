@@ -78,10 +78,12 @@ exits on its own once the upload completes.
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_only
 
-# Two-agent sweep (replaces legacy open_loop_grid_two_agents)
+# Two-agent sweep (replaces legacy open_loop_grid_two_agents). The
+# override replaces the whole params dict: its keys are dotted literals,
+# so a single-key dotted-path override does not parse.
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
-    solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
+    'solver.params={teams.motor.sine.amp:[1.0],teams.motor.sine.freq_hz:[0.0,1.0,3.0]}'
 ```
 
 ## Outputs

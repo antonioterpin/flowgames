@@ -6,6 +6,7 @@
 | File | Covers |
 |------|--------|
 | `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
+| `test_open_loop_evaluator_return.py` | The subprocess evaluator returns when the trial process exits, not at pipe EOF: trials that leave behind a pipe-holding child (mimicking the detached goggles host mid-W&B-sync) still hand back their marker scores promptly, single and back-to-back. |
 | `test_open_loop_sim_end_to_end.py` | Each grid trial drives the real `ActuatorSim` -> `ChannelStateServer(resonant_drag_law)` -> `TorqueSensorSim` chain over `settings.CHANNEL_RPC`; the GridSolver still selects the resonant frequency through the real coupling. |
 | `test_open_loop_solvers.py` | Every registered solver finds a known optimum: GridSolver single-team on the resonant benchmark's (freq, amp) grid (objective = `resonant_drag_law` directly, no per-trial subprocess) and with two competing teams, OptunaSolver on the resonant benchmark, and GridXOptunaSolver / NestedOptunaSolver on synthetic bilevel objectives. |
 | `test_resonance_reward.py` | `make_resonance_reward` peaks exactly at the resonant frequency, scores ~0 off-resonance, is linear in amplitude, and reads each team's own speed topic. |
