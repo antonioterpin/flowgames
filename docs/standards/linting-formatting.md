@@ -15,6 +15,28 @@
   - docstring style
   - low-noise bug patterns
 
+## Conventions Ruff cannot report
+
+Two rules this repository relies on fall outside what Ruff reports, so the
+`lint-conventions` pre-commit hook
+([`scripts/check_lint_conventions.py`](../../scripts/check_lint_conventions.py))
+enforces them. Run it over the whole repository with:
+
+```bash
+uv run python scripts/check_lint_conventions.py
+```
+
+- **Components hold their loggers per instance.** `set_loggers` assigns
+  `self._summary_logger` and `self._episodic_logger`; module-level
+  `summary_logger` / `episodic_logger` are rebound from every instance and
+  outlive all of them. Ruff's `PLW0603` reports `global x` followed by
+  `x = ...`, but not `global a, b` followed by `a, b = f()` — the form every
+  component logger uses — so it reports none of them. The modules still
+  awaiting conversion are listed in `GLOBAL_REBIND_ALLOWLIST` and that list
+  may only shrink (issue #152).
+- **Statically-known symbols are imported, not resolved through `importlib`**
+  (see [Import organization](#import-organization)).
+
 ---
 
 ## Allowed exceptions
@@ -29,6 +51,15 @@
 - **Imports must be at the top of the file** by default.
   - Local imports (inside functions/methods) are allowed **only** to avoid circular dependencies or for specific performance/lazy-loading reasons.
   - If a local import is used, it **must** be documented with a comment above it explaining why it's not at the top-level.
+- **A deferred import is still written as an import**, carrying
+  `# noqa: PLC0415` and the comment above it that states the constraint.
+  Naming one symbol of one module through `importlib` instead — `getattr(
+  importlib.import_module("a.b"), "C")` or `importlib.import_module("a.b").C` —
+  resolves what `from a.b import C` resolves while typing it as `Any` and
+  hiding the deferral from the linter.
+  - `importlib` stays for a lookup that is genuinely dynamic, where the module
+    path or the attribute is computed, and for binding a module to a name so
+    a test can intercept the load (see `_load_canlib_backend`).
 
 ### Never guard imports with try/except
 

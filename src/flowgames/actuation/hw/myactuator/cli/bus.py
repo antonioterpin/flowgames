@@ -28,6 +28,9 @@ def _load_canlib_backend() -> tuple[Any, Any]:
             loaded.
     """
     try:
+        # Loaded through importlib, not imported: the vendor's dll loader
+        # calls exit(1) when libcanlib is absent, and the tests intercept
+        # this call to cover that path without aborting the process.
         package = importlib.import_module("canlib")
         return package.Frame, package.canlib
     except (Exception, SystemExit) as error:

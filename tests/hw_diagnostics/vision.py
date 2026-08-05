@@ -32,7 +32,6 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
-import importlib
 import time
 from pathlib import Path
 from typing import Any
@@ -219,19 +218,20 @@ def _save_dashboard(
 def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
     _require_matplotlib()
-    jax = importlib.import_module("jax")
+    import jax  # noqa: PLC0415
 
     # The transforms import matplotlib at module scope; loading them only for
     # --flow keeps the grab/stop modes usable without the dev extra.
-    transforms = importlib.import_module("flowgames.viewer.transforms")
-    flow_magnitude_heatmap = transforms.flow_magnitude_heatmap
-    visualize_flow = transforms.visualize_flow
-    image_publisher_class = importlib.import_module(
-        "flowgames.vision.publisher"
-    ).ImagePublisher
+    from flowgames.viewer.transforms import (  # noqa: PLC0415
+        flow_magnitude_heatmap,
+        visualize_flow,
+    )
+
+    # ImagePublisher imports JAX, so it loads on the --flow path only.
+    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
 
     config = _build_publisher_config(config)
-    publisher = image_publisher_class(
+    publisher = ImagePublisher(
         name=config["name"],
         network_config=_build_network_config(),
         config=config,
