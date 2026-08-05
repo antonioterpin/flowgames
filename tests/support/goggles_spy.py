@@ -31,11 +31,17 @@ class GogglesSpy:
             construction kwargs (``name``, ``project``, ``config``) and,
             once attached, the ``scopes`` annotated by ``gg.attach``. An
             entry without ``scopes`` was built but never attached.
+        detach: One entry per ``gg.detach`` call, recording ``name`` and
+            ``scope``.
+        ops: Interleaved ``("attach" | "detach", handler_name)`` pairs in
+            call order, for asserting attach/detach ordering.
     """
 
     get_logger: list[dict[str, Any]] = field(default_factory=list)
     console: list[dict[str, Any]] = field(default_factory=list)
     wandb: list[dict[str, Any]] = field(default_factory=list)
+    detach: list[dict[str, Any]] = field(default_factory=list)
+    ops: list[tuple[str, str]] = field(default_factory=list)
 
 
 def spy_goggles(
@@ -72,9 +78,15 @@ def spy_goggles(
     def fake_attach(handler: Any, *, scopes: list[str]) -> None:
         if isinstance(handler, dict):
             handler["scopes"] = scopes
+            spy.ops.append(("attach", str(handler.get("name"))))
+
+    def fake_detach(name: str, scope: str) -> None:
+        spy.detach.append({"name": name, "scope": scope})
+        spy.ops.append(("detach", name))
 
     monkeypatch.setattr(module.gg, "get_logger", fake_get_logger)
     monkeypatch.setattr(module.gg, "ConsoleHandler", fake_console_handler)
     monkeypatch.setattr(module.gg, "WandBHandler", fake_wandb_handler)
     monkeypatch.setattr(module.gg, "attach", fake_attach)
+    monkeypatch.setattr(module.gg, "detach", fake_detach)
     return spy
