@@ -218,6 +218,8 @@ def _save_dashboard(
 def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
     _require_matplotlib()
+    # jax reads XLA_PYTHON_CLIENT_PREALLOCATE at import, which this module
+    # sets above its own imports, so it cannot be imported at module scope.
     import jax  # noqa: PLC0415
 
     # The transforms import matplotlib at module scope; loading them only for

@@ -274,7 +274,9 @@ def get_camera(camera_config: CameraConfig) -> Camera:
                 f"Running on hardware: using {camera_config.camera_model}."
             )
         else:
-            # synthpix pulls in JAX, so it loads only on the simulation path.
+            # CameraSim subclasses Camera from this module, so importing it
+            # at module scope would be circular; it also pulls in JAX, which
+            # the hardware path must not load.
             from flowgames.vision.sim.synthpix import (  # noqa: PLC0415
                 CameraSim,
             )

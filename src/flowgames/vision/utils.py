@@ -2,6 +2,8 @@
 
 import math
 import time
+from collections.abc import Mapping
+from typing import Any
 
 import cv2
 import numpy as np
@@ -261,14 +263,18 @@ def ensure_shape(
 
 # Validation follows the public config order and retains cross-field values so
 # each failure can name the exact invalid setting instead of generic subchecks.
-def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
+def _check_config_shape(
     config: dict, network_config: TinyNetworkConfig
 ) -> None:
-    """Perform input checks for camera launcher.
+    """Check the argument types and that every required key is present.
 
     Args:
         config: User config dict (camera, laser, topics, etc).
         network_config: TinyROS network config.
+
+    Raises:
+        ValueError: If either argument has the wrong type, or a required
+            config key is absent.
     """
     if not isinstance(config, dict):
         raise ValueError("config must be a dict[str, Any].")
@@ -280,45 +286,31 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
     if missing:
         raise ValueError(f"config is missing required keys: {missing}")
 
-    name = config["name"]
-    info_topic = config["info_topic"]
-    command_topic = config["command_topic"]
-    sampling_hz = config["sampling_hz"]
-    camera_config = config["camera_config"]
-    image_topic = config.get("image_topic", None)
-    flow_topic = config.get("flow_topic", None)
-    seeding_density_topic = config.get("seeding_density_topic", None)
-    publish_cfg = config.get("publish", {})
-    log_cfg = config.get("log", {})
-    log_full_cfg = config.get("log_full_s", {})
-    image_width = config.get("image_width", None)
-    image_height = config.get("image_height", None)
-    flow_width = config.get("flow_width", None)
-    flow_height = config.get("flow_height", None)
-    flow_input_width = config.get("flow_input_width", None)
-    flow_input_height = config.get("flow_input_height", None)
-    ff_estimator_config = config.get("ff_estimator_config", None)
-    seeding_input_width = config.get("seeding_input_width", None)
-    seeding_input_height = config.get("seeding_input_height", None)
-    seeding_estimator_config = config.get("seeding_estimator_config", None)
-    warmup_iters = config.get("warmup_iters", 5)
-    seed = config.get("seed", 0)
-    first_image_pair_timeout_s = config.get("first_image_pair_timeout_s", 60.0)
-    camera_width = None
-    camera_height = None
-    if isinstance(camera_config, dict):
-        camera_width = camera_config.get("image_width", None)
-        camera_height = camera_config.get("image_height", None)
 
-    # Check name
+def _check_node_topics(
+    config: dict, network_config: TinyNetworkConfig
+) -> Mapping[str, Any]:
+    """Check the node and its command/info topics against the network.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        network_config: TinyROS network config.
+
+    Returns:
+        The topics this node publishes, keyed by topic name.
+
+    Raises:
+        ValueError: If the node is unknown, or a topic is not wired for it.
+    """
+    name = config["name"]
     if name not in network_config.nodes:
         raise ValueError(f"'name' '{name}' not found in network_config nodes.")
 
-    # Validate topics exist in network_config for this node
     subs = network_config.get_subscribers_for_node(name)
     pubs = network_config.get_publishers_for_node(name)
 
-    # Check command_topic and info_topic
+    command_topic = config["command_topic"]
+    info_topic = config["info_topic"]
     if command_topic not in subs:
         raise ValueError(
             f"'command_topic' '{command_topic}' not found in network_config"
@@ -329,9 +321,24 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
             f"'info_topic' '{info_topic}' not found in network_config"
             f" publishers for node '{name}'."
         )
+    return pubs
 
+
+def _check_scalar_settings(config: dict) -> None:
+    """Check the launcher's scalar settings.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+
+    Raises:
+        ValueError: If a seed, timeout, warm-up count or rate table is not
+            of the required type or range.
+    """
+    seed = config.get("seed", 0)
     if not isinstance(seed, int):
         raise ValueError("'seed' must be an integer.")
+
+    first_image_pair_timeout_s = config.get("first_image_pair_timeout_s", 60.0)
     if (
         isinstance(first_image_pair_timeout_s, bool)
         or not isinstance(first_image_pair_timeout_s, (int, float))
@@ -342,13 +349,65 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
             "'first_image_pair_timeout_s' must be a positive finite number "
             "of seconds."
         )
+
+    warmup_iters = config.get("warmup_iters", 5)
     if not isinstance(warmup_iters, int) or warmup_iters <= 0:
         raise ValueError("'warmup_iters' must be a positive integer.")
+
+    sampling_hz = config["sampling_hz"]
     if not isinstance(sampling_hz, dict) or len(sampling_hz) == 0:
         raise ValueError(
             "'sampling_hz' must be specified in the config as a non-empty"
             " dictionary."
         )
+
+
+def _check_stream_keys(table: dict, label: str) -> None:
+    """Check that every key of a toggle table names a known stream.
+
+    Args:
+        table: The 'publish' or 'log' table to check.
+        label: The table's config key, used in the error message.
+
+    Raises:
+        ValueError: If a key does not name one of STREAM_KEYS.
+    """
+    for key in table:
+        if key not in STREAM_KEYS:
+            raise ValueError(
+                f"Invalid key '{key}' in '{label}'. Must be one of"
+                f" {STREAM_KEYS}."
+            )
+
+
+def _check_boolean_toggles(table: dict, label: str) -> None:
+    """Check that every value of a toggle table is a boolean.
+
+    Args:
+        table: The 'publish' or 'log' table to check.
+        label: The table's config key, used in the error message.
+
+    Raises:
+        ValueError: If a value is not a boolean.
+    """
+    for key, value in table.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"'{label}.{key}' must be a boolean.")
+
+
+def _check_stream_toggles(config: dict) -> None:
+    """Check the 'publish', 'log' and 'log_full_s' tables.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+
+    Raises:
+        ValueError: If a table is not a dict, names a stream that does not
+            exist, or carries a value of the wrong type.
+    """
+    publish_cfg = config.get("publish", {})
+    log_cfg = config.get("log", {})
+    log_full_cfg = config.get("log_full_s", {})
 
     if not isinstance(publish_cfg, dict):
         raise ValueError("'publish' must be a dict when specified.")
@@ -357,17 +416,10 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
     if not isinstance(log_full_cfg, dict):
         raise ValueError("'log_full_s' must be a dict when specified.")
 
-    for key in publish_cfg:
-        if key not in STREAM_KEYS:
-            raise ValueError(
-                f"Invalid key '{key}' in 'publish'. Must be one of"
-                f" {STREAM_KEYS}."
-            )
-    for key in log_cfg:
-        if key not in STREAM_KEYS:
-            raise ValueError(
-                f"Invalid key '{key}' in 'log'. Must be one of {STREAM_KEYS}."
-            )
+    # Keys are checked across every table before any value is, so a
+    # misspelled stream is reported ahead of a mistyped toggle.
+    _check_stream_keys(publish_cfg, "publish")
+    _check_stream_keys(log_cfg, "log")
     for key in log_full_cfg:
         if key not in ("image", "flow"):
             raise ValueError(
@@ -375,19 +427,39 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
                 " 'flow'."
             )
 
-    for key, value in publish_cfg.items():
-        if not isinstance(value, bool):
-            raise ValueError(f"'publish.{key}' must be a boolean.")
-    for key, value in log_cfg.items():
-        if not isinstance(value, bool):
-            raise ValueError(f"'log.{key}' must be a boolean.")
+    _check_boolean_toggles(publish_cfg, "publish")
+    _check_boolean_toggles(log_cfg, "log")
     for key, value in log_full_cfg.items():
-        if value is not None:
-            if not isinstance(value, (int, float)) or value <= 0:
-                raise ValueError(
-                    f"'log_full_s.{key}' must be null or a positive number"
-                    " (seconds)."
-                )
+        if value is not None and (
+            not isinstance(value, (int, float)) or value <= 0
+        ):
+            raise ValueError(
+                f"'log_full_s.{key}' must be null or a positive number"
+                " (seconds)."
+            )
+
+
+def _check_stream_topics(
+    config: dict, pubs: Mapping[str, Any]
+) -> dict[str, bool]:
+    """Check that every enabled stream names a topic this node publishes.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        pubs: The topics this node publishes, keyed by topic name.
+
+    Returns:
+        Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If a topic has the wrong type, no stream is active, a
+            published stream names no topic, or a topic is not wired for
+            this node.
+    """
+    name = config["name"]
+    image_topic = config.get("image_topic", None)
+    flow_topic = config.get("flow_topic", None)
+    seeding_density_topic = config.get("seeding_density_topic", None)
 
     if not isinstance(image_topic, (str, type(None))):
         raise ValueError("'image_topic' must be a string or None.")
@@ -396,6 +468,7 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
     if not isinstance(seeding_density_topic, (str, type(None))):
         raise ValueError("'seeding_density_topic' must be a string or None.")
 
+    # An empty topic name configures no topic at all.
     image_topic = image_topic if image_topic else None
     flow_topic = flow_topic if flow_topic else None
     seeding_density_topic = (
@@ -439,7 +512,21 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
             f"'seeding_density_topic' '{seeding_density_topic}' not found in"
             f" network_config publishers for node '{name}'."
         )
+    return stream_active
 
+
+def _check_sampling_rates(config: dict, stream_active: dict[str, bool]) -> None:
+    """Check that every rate is positive and every active stream has one.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        stream_active: Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If a rate is not positive, names an unknown stream, or
+            an active stream has no rate.
+    """
+    sampling_hz = config["sampling_hz"]
     for topic, hz in sampling_hz.items():
         if not isinstance(hz, (int, float)) or hz <= 0:
             raise ValueError(
@@ -458,98 +545,178 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
                 f"Stream '{stream}' is active but no rate is provided in"
                 " 'sampling_hz'."
             )
-    # Check that if there is a flow topic there is also a flow field
-    # estimator config
-    if stream_active["flow"]:
-        if ff_estimator_config is None or not isinstance(
-            ff_estimator_config, (dict, str)
-        ):
-            raise ValueError(
-                "'ff_estimator_config' must be specified as a dictionary or"
-                " string when 'flow_topic' is provided."
-            )
-        if flow_width is None or flow_height is None:
-            raise ValueError(
-                "'flow_width' and 'flow_height' must be specified when"
-                " 'flow_topic' is provided."
-            )
-        if not isinstance(flow_width, int) or flow_width <= 0:
-            raise ValueError("'flow_width' must be a positive integer.")
-        if not isinstance(flow_height, int) or flow_height <= 0:
-            raise ValueError("'flow_height' must be a positive integer.")
-        if (flow_input_width is None) != (flow_input_height is None):
-            raise ValueError(
-                "'flow_input_width' and 'flow_input_height' must be both"
-                " specified or both omitted."
-            )
-        if flow_input_width is not None and (
-            not isinstance(flow_input_width, int) or flow_input_width <= 0
-        ):
-            raise ValueError("'flow_input_width' must be a positive integer.")
-        if flow_input_height is not None and (
-            not isinstance(flow_input_height, int) or flow_input_height <= 0
-        ):
-            raise ValueError("'flow_input_height' must be a positive integer.")
-        if flow_input_width is None or flow_input_height is None:
-            if camera_width is None or camera_height is None:
-                raise ValueError(
-                    "Flow input shape missing. Set"
-                    " 'flow_input_width'/'flow_input_height' or camera_config"
-                    " image size."
-                )
 
-    # Check that if there is a seeding density topic there is also a
-    # seeding density estimator config
-    if stream_active["seeding_density"]:
-        if seeding_estimator_config is None or not isinstance(
-            seeding_estimator_config, (dict, str)
-        ):
-            raise ValueError(
-                "'seeding_estimator_config' must be specified as a dictionary"
-                " or string when 'seeding_density_topic' is provided."
-            )
-        if (seeding_input_width is None) != (seeding_input_height is None):
-            raise ValueError(
-                "'seeding_input_width' and 'seeding_input_height' must be both"
-                " specified or both omitted."
-            )
-        if seeding_input_width is not None and (
-            not isinstance(seeding_input_width, int) or seeding_input_width <= 0
-        ):
-            raise ValueError(
-                "'seeding_input_width' must be a positive integer."
-            )
-        if seeding_input_height is not None and (
-            not isinstance(seeding_input_height, int)
-            or seeding_input_height <= 0
-        ):
-            raise ValueError(
-                "'seeding_input_height' must be a positive integer."
-            )
-        if seeding_input_width is None or seeding_input_height is None:
-            if camera_width is None or camera_height is None:
-                raise ValueError(
-                    "Seeding input shape missing. Set"
-                    " 'seeding_input_width'/'seeding_input_height' or"
-                    " camera_config image size."
-                )
 
-    # Check that if there is an image topic the image dimensions are valid
-    if stream_active["image"]:
-        if image_width is None or image_height is None:
-            raise ValueError(
-                "'image_width' and 'image_height' must be specified when"
-                " 'image_topic' is provided."
-            )
-        if not isinstance(image_width, int) or image_width <= 0:
-            raise ValueError("'image_width' must be a positive integer.")
-        if not isinstance(image_height, int) or image_height <= 0:
-            raise ValueError("'image_height' must be a positive integer.")
+def _camera_image_size(config: dict) -> tuple[Any, Any]:
+    """Return the camera's configured (width, height), or (None, None).
 
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+
+    Returns:
+        The camera image size, with None for either value the camera config
+        does not set. ``camera_config`` is validated later, so a non-dict
+        here simply supplies no size.
+    """
+    camera_config = config["camera_config"]
     if not isinstance(camera_config, dict):
-        raise ValueError("'camera_config' must be a dictionary.")
+        return None, None
+    return (
+        camera_config.get("image_width", None),
+        camera_config.get("image_height", None),
+    )
 
-    # Validate jax configuration parameters
+
+def _check_flow_settings(config: dict, stream_active: dict[str, bool]) -> None:
+    """Check the flow estimator settings when the flow stream is active.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        stream_active: Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If the estimator config or an output/input shape is
+            missing or not a positive integer.
+    """
+    if not stream_active["flow"]:
+        return
+
+    ff_estimator_config = config.get("ff_estimator_config", None)
+    if ff_estimator_config is None or not isinstance(
+        ff_estimator_config, (dict, str)
+    ):
+        raise ValueError(
+            "'ff_estimator_config' must be specified as a dictionary or"
+            " string when 'flow_topic' is provided."
+        )
+
+    flow_width = config.get("flow_width", None)
+    flow_height = config.get("flow_height", None)
+    if flow_width is None or flow_height is None:
+        raise ValueError(
+            "'flow_width' and 'flow_height' must be specified when"
+            " 'flow_topic' is provided."
+        )
+    if not isinstance(flow_width, int) or flow_width <= 0:
+        raise ValueError("'flow_width' must be a positive integer.")
+    if not isinstance(flow_height, int) or flow_height <= 0:
+        raise ValueError("'flow_height' must be a positive integer.")
+
+    flow_input_width = config.get("flow_input_width", None)
+    flow_input_height = config.get("flow_input_height", None)
+    if (flow_input_width is None) != (flow_input_height is None):
+        raise ValueError(
+            "'flow_input_width' and 'flow_input_height' must be both"
+            " specified or both omitted."
+        )
+    if flow_input_width is not None and (
+        not isinstance(flow_input_width, int) or flow_input_width <= 0
+    ):
+        raise ValueError("'flow_input_width' must be a positive integer.")
+    if flow_input_height is not None and (
+        not isinstance(flow_input_height, int) or flow_input_height <= 0
+    ):
+        raise ValueError("'flow_input_height' must be a positive integer.")
+
+    camera_width, camera_height = _camera_image_size(config)
+    if (flow_input_width is None or flow_input_height is None) and (
+        camera_width is None or camera_height is None
+    ):
+        raise ValueError(
+            "Flow input shape missing. Set"
+            " 'flow_input_width'/'flow_input_height' or camera_config"
+            " image size."
+        )
+
+
+def _check_seeding_settings(
+    config: dict, stream_active: dict[str, bool]
+) -> None:
+    """Check the seeding estimator settings when that stream is active.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        stream_active: Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If the estimator config or an input shape is missing or
+            not a positive integer.
+    """
+    if not stream_active["seeding_density"]:
+        return
+
+    seeding_estimator_config = config.get("seeding_estimator_config", None)
+    if seeding_estimator_config is None or not isinstance(
+        seeding_estimator_config, (dict, str)
+    ):
+        raise ValueError(
+            "'seeding_estimator_config' must be specified as a dictionary"
+            " or string when 'seeding_density_topic' is provided."
+        )
+
+    seeding_input_width = config.get("seeding_input_width", None)
+    seeding_input_height = config.get("seeding_input_height", None)
+    if (seeding_input_width is None) != (seeding_input_height is None):
+        raise ValueError(
+            "'seeding_input_width' and 'seeding_input_height' must be both"
+            " specified or both omitted."
+        )
+    if seeding_input_width is not None and (
+        not isinstance(seeding_input_width, int) or seeding_input_width <= 0
+    ):
+        raise ValueError("'seeding_input_width' must be a positive integer.")
+    if seeding_input_height is not None and (
+        not isinstance(seeding_input_height, int) or seeding_input_height <= 0
+    ):
+        raise ValueError("'seeding_input_height' must be a positive integer.")
+
+    camera_width, camera_height = _camera_image_size(config)
+    if (seeding_input_width is None or seeding_input_height is None) and (
+        camera_width is None or camera_height is None
+    ):
+        raise ValueError(
+            "Seeding input shape missing. Set"
+            " 'seeding_input_width'/'seeding_input_height' or"
+            " camera_config image size."
+        )
+
+
+def _check_image_settings(config: dict, stream_active: dict[str, bool]) -> None:
+    """Check the published image size when the image stream is active.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        stream_active: Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If a dimension is missing or not a positive integer.
+    """
+    if not stream_active["image"]:
+        return
+
+    image_width = config.get("image_width", None)
+    image_height = config.get("image_height", None)
+    if image_width is None or image_height is None:
+        raise ValueError(
+            "'image_width' and 'image_height' must be specified when"
+            " 'image_topic' is provided."
+        )
+    if not isinstance(image_width, int) or image_width <= 0:
+        raise ValueError("'image_width' must be a positive integer.")
+    if not isinstance(image_height, int) or image_height <= 0:
+        raise ValueError("'image_height' must be a positive integer.")
+
+
+def _check_jax_settings(config: dict) -> None:
+    """Check the JAX device and allocation settings.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+
+    Raises:
+        ValueError: If the preallocation flag, its fraction or the device
+            number is not of the required type or range.
+    """
     preallocate = config.get("preallocate", True)
     preallocate_fraction = config.get("preallocate_fraction", None)
     gpu = config.get("gpu", 0)
@@ -571,3 +738,35 @@ def input_checks(  # noqa: PLR0912, PLR0915 - ordered config validation
         raise ValueError(
             "'gpu' must be -1 (CPU) or a non-negative GPU device number."
         )
+
+
+def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
+    """Perform input checks for camera launcher.
+
+    The checks run in the order the launcher depends on: the config shape
+    first, then the node's wiring, then each stream's settings. The first
+    failure is reported, so the order decides which message a broken config
+    produces.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        network_config: TinyROS network config.
+
+    Raises:
+        ValueError: If any setting is missing, of the wrong type, or not
+            wired for this node in the network config.
+    """
+    _check_config_shape(config, network_config)
+    pubs = _check_node_topics(config, network_config)
+    _check_scalar_settings(config)
+    _check_stream_toggles(config)
+    stream_active = _check_stream_topics(config, pubs)
+    _check_sampling_rates(config, stream_active)
+    _check_flow_settings(config, stream_active)
+    _check_seeding_settings(config, stream_active)
+    _check_image_settings(config, stream_active)
+
+    if not isinstance(config["camera_config"], dict):
+        raise ValueError("'camera_config' must be a dictionary.")
+
+    _check_jax_settings(config)

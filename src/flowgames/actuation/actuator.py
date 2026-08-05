@@ -453,8 +453,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
             actuator_class = getattr(sim_module, sim_model.class_name)
             actuator = actuator_class(actuator_config)
         else:
-            # Fallback to generic simulation. The sim package is imported
-            # here so the hardware path never loads it.
+            # Fallback to generic simulation. ActuatorSim subclasses
+            # Actuator from this module, so importing it at module scope
+            # would be circular.
             from flowgames.actuation.sim.ideal import (  # noqa: PLC0415
                 ActuatorSim,
             )
