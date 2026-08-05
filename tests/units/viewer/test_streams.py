@@ -31,14 +31,6 @@ def test_extract_scalar_reads_a_plain_float() -> None:
     ), "a scalar message must cast straight to float"
 
 
-def test_extract_action_indexes_by_motor_id() -> None:
-    """An 'action' series reads the message dict by motor id (string key)."""
-    spec = _series("action", motor_id=1)
-    assert _extract_scalar(spec, {"0": 0.1, "1": 0.42}) == pytest.approx(
-        0.42
-    ), "an action series must read the dict by its motor id"
-
-
 def test_extract_feedback_indexes_into_the_array() -> None:
     """A 'feedback' series reads the configured index of the array."""
     spec = _series("feedback", index=1)
@@ -50,19 +42,19 @@ def test_extract_feedback_indexes_into_the_array() -> None:
 def test_extract_returns_none_on_bad_payload() -> None:
     """Malformed payloads are dropped (None) rather than raising."""
     assert (
-        _extract_scalar(_series("action", motor_id=9), {"1": 0.4}) is None
-    ), "an unknown motor id must extract nothing"
-    assert (
         _extract_scalar(_series("feedback", index=5), np.array([0.1])) is None
     ), "an out-of-range feedback index must extract nothing"
     assert (
         _extract_scalar(_series("scalar"), "not-a-number") is None
     ), "a non-numeric scalar payload must extract nothing"
+    assert (
+        _extract_scalar(_series("feedback"), {"1": 0.4}) is None
+    ), "a dict payload must extract nothing, not a stray object"
 
 
-def test_stream_config_rejects_action_without_motor_id() -> None:
-    """An 'action' series must declare a motor id."""
-    with pytest.raises(ValueError, match="requires 'motor_id'"):
+def test_stream_config_rejects_an_unknown_series_kind() -> None:
+    """A series kind outside scalar/feedback is rejected at build time."""
+    with pytest.raises(ValueError, match="Invalid series kind"):
         StreamConfig(streams=[], series=[_series("action")])
 
 

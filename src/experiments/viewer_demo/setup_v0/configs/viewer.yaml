@@ -35,11 +35,13 @@ panels:
     series:
       # Commanded comes from the agent's action, republished by the env; the
       # feedback comes straight from the actuator -- both plotted together so
-      # tracking is visible even with an agent in the loop.
+      # tracking is visible even with an agent in the loop. The env caches a
+      # dispatched action as a positional array (one entry per commanded
+      # motor, in the agent's order), so the command is read by index.
       - label: commanded
         topic: /maxon/action
-        kind: action
-        motor_id: 1
+        kind: feedback
+        index: 0
         node: env
       # The sim Maxon reports a single-element feedback array, so the speed
       # is at index 0 (it is not keyed by motor_id).
