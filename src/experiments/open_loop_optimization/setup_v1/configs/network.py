@@ -32,6 +32,11 @@ class Topics:
     MOTOR_SPEED = "motors.speed"
     TORQUE_FILTERED = "torque.filtered"
 
+    # Simulated-time ticks pacing the agents' observation-action loop.
+    # Produced by the environment itself, so it appears in no connection
+    # below.
+    CLOCK = "environment.clock"
+
     # System commands
     MOTORS_CMD = "motors.command"
     TORQUE_CMD = "torque.command"

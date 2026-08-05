@@ -24,6 +24,7 @@ from tinyros import (
 )
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.clock import ClockConfig, run_clock
 from flowgames.environment.finite_state_machine import (
     FlowGamesFSM,
     FSMOutcomeType,
@@ -205,6 +206,13 @@ class FlowGamesEnvironment(FlowGamesNode):
             "max_steps_per_episode", None
         )
         self.max_episodes: int | None = config.get("max_episodes", None)
+        # Optional environment-produced clock topic pacing the agents'
+        # observation-action loop (see flowgames.environment.clock).
+        self.clock_config: ClockConfig | None = (
+            ClockConfig.from_config(config["clock"])
+            if config.get("clock") is not None
+            else None
+        )
         self.component_startup_timeout_s = float(
             config.get(
                 "component_startup_timeout_s",
@@ -253,6 +261,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._last_on_topic_time: dict[str, float | None] = {
             topic: None for topic in subscribed_topics.keys()
         }
+        if self.clock_config is not None:
+            # The clock topic goes through on_topic like a bus topic, so it
+            # needs the same timing bookkeeping.
+            self._last_on_topic_time[self.clock_config.topic] = None
         self._last_on_topic_time_locks: dict[str, _thread.LockType] = {
             topic: threading.Lock() for topic in self._last_on_topic_time.keys()
         }
@@ -355,6 +367,27 @@ class FlowGamesEnvironment(FlowGamesNode):
             daemon=True,
         )
         self._shutdown_thread.start()
+
+        # environment clock: ticks the configured topic while an episode is
+        # running, and ends the episode after max_steps_per_episode ticks.
+        self._clock_thread: threading.Thread | None = None
+        if self.clock_config is not None:
+            self._clock_thread = threading.Thread(
+                target=run_clock,
+                kwargs={
+                    "config": self.clock_config,
+                    "publish": functools.partial(
+                        self.on_topic, self.clock_config.topic
+                    ),
+                    "episode_active": self._episode_running,
+                    "stop": self._shutdown_requested,
+                    "request_new_episode": self._on_clock_budget_exhausted,
+                    "max_ticks": self.max_steps_per_episode,
+                },
+                name="flowgames-clock",
+                daemon=True,
+            )
+            self._clock_thread.start()
 
         log_dict = {"env_init_s": time.perf_counter() - self._init_time}
         self._log(
@@ -2967,6 +3000,21 @@ class FlowGamesEnvironment(FlowGamesNode):
                 # Clear the flag at the end to catch any requests that came in
                 # during execution
                 self._new_episode_requested.clear()
+
+    def _episode_running(self) -> bool:
+        """Whether an episode is live (started and not in transition)."""
+        return (
+            self._t0_episode is not None
+            and not self._episode_transition.is_set()
+        )
+
+    def _on_clock_budget_exhausted(self) -> None:
+        """Request a new episode when the clock's tick budget runs out."""
+        loggers[self.name].episode.info(
+            f"Episode tick budget ({self.max_steps_per_episode}) reached. "
+            f"Requesting new episode."
+        )
+        self._new_episode_requested.set()
 
     def _shutdown_worker(self) -> None:
         """Wait for a shutdown request and perform a clean env shutdown."""

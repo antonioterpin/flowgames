@@ -208,13 +208,36 @@ The environment implements only minimal, instantaneous logic:
 
 ### Observations
 
-- Observations are produced only from incoming TinyROS topics.
+- Observations are produced from incoming TinyROS topics, plus the optional environment clock topic below.
 - When the FSM approves, the environment constructs the observation dict from `state.latest_measurements`.
 - If any required topic is missing when the FSM approves, the environment raises an error. For `async_obs` agents, missing topics are omitted rather than raised on, which is what makes a partial delivery possible.
 
 **The environment subscribes on every agent's behalf.** It subscribes to the topics the network config assigns to it, caches the latest value per topic in `state.latest_measurements`, and serves `get_obs` out of that cache. Agents hold no bus subscription of their own -- they reach these values only through the agent RPC interface. Actions the environment publishes are echoed into the same cache, so an agent can list another agent's action topic in its `obs_spec` and observe the commanded value alongside the measured one.
 
 The cache holds one slot per topic, with no TTL: a value stays until it is overwritten or until the cache is cleared at an episode boundary. Rather than evicting, the environment reports each topic's `obs_freshness` (`fresh` / `pending` / `stale`) relative to the agent's last complete delivery -- see [communication.md](communication.md).
+
+### Environment clock
+
+The optional `clock` config block makes the environment publish a simulated-time topic through the same `on_topic` path as bus topics:
+
+```yaml
+clock:
+  topic: environment.clock  # must not collide with any bus topic
+  rate_hz: 30.0             # value advances 1 / rate_hz seconds per tick
+  time_scale: 1.0           # wall speed-up; 1.0 ticks in real time
+```
+
+An agent that lists the clock topic in its `obs_spec` gets a complete (steppable) delivery only when a fresh tick has arrived, so the tick rate bounds its observation-action loop. This is how open-loop agents with no sensor requirements are paced: without the clock they step as fast as the RPC round-trip allows and exhaust `max_steps_per_episode` in seconds (issue #146).
+
+Clock behavior:
+
+- The published value is `tick * (1 / rate_hz)` in seconds, restarting from 0 at every episode start, so waveforms sampled at the clock are reproducible from phase 0 without wall-clock anchoring.
+- With `max_steps_per_episode` set, the environment requests the episode transition after that many accepted ticks. The per-agent step-count check still applies; under clock pacing an agent cannot step more often than the ticks, so the tick budget fires first.
+- Ticks are dropped during episode transitions (like any topic) and the tick count restarts with the next episode.
+- `time_scale > 1` publishes ticks faster than real time while the value still advances by `1 / rate_hz` per tick, compressing e.g. a 60 s episode into a few wall seconds. Runs on hardware must keep `time_scale: 1.0`.
+- The clock topic is produced by the environment itself; config validation rejects a topic that collides with a bus topic the environment subscribes to or publishes.
+
+See `flowgames/environment/clock.py` for the implementation.
 
 ### Rewards
 
