@@ -371,12 +371,7 @@ def run_trial(
             # must not look identical to a clean exit in the parent's
             # relayed stdout.
             print(f"[olo run_one] WARNING: shutdown error: {exc}")
-        # Bounded to the local flush: the logging host deliberately outlives
-        # this process (it keeps dispatching and syncing this trial's W&B
-        # runs), and goggles' host-finalize wait would otherwise block here
-        # for that whole drain. The local client queue empties in
-        # milliseconds; only it has to be flushed before exiting.
-        gg.finish(timeout=2.0)
+        gg.finish()
 
     return {
         aid: (sum(rs) / len(rs) if rs else 0.0)
