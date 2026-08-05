@@ -33,6 +33,7 @@ from flowgames.environment.state import (
     FlowGamesEnvironmentState,
 )
 from flowgames.environment.types import (
+    INJECTED_KEYS_KEY,
     FlowGamesAction,
     FlowGamesCmd,
     FlowGamesFeedback,
@@ -1415,6 +1416,39 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Resume RPC calls after transition completes
         self._resume_episode_transition()
 
+    def _spawn_config(self, process_name: str) -> dict[str, Any]:
+        """Build the config dict a spawned process receives.
+
+        Starts from the user config in ``process_configs`` and injects the
+        orchestration keys every component needs (identity, command/info
+        topics, episode numbering, time base). The injected key names are
+        recorded in the config itself under ``INJECTED_KEYS_KEY`` (merged
+        with any names an upstream assembler already recorded there), so a
+        component config validator can accept them without hardcoding what
+        the environment injects.
+
+        Args:
+            process_name: The name of the process, which must be a key in
+            self.process_configs.
+
+        Returns:
+            The config dict to pass to the process launch function.
+        """
+        config = dict(self.process_configs[process_name]["config"])
+        injected: dict[str, Any] = {
+            "env_node_name": self.name,
+            "command_topic": self.command_topics.get(process_name, ""),
+            "info_topic": self.info_topic,
+            "first_episode_number": self.first_episode_number,
+            "run_start_time": self._t0_general,
+            "name": process_name,
+        }
+        config.update(injected)
+        config[INJECTED_KEYS_KEY] = sorted(
+            set(config.get(INJECTED_KEYS_KEY, ())) | set(injected)
+        )
+        return config
+
     def _create_process(self, process_name: str) -> portal.Process:
         """Starts a process and updates the environment state.
 
@@ -1424,17 +1458,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         """
         logger = loggers[self.name].summary
         process_cfg = self.process_configs[process_name]
-        config = dict(process_cfg["config"])
         component_type = process_cfg["type"]
         launch_fn_name = process_cfg["launch_fn_name"]
-
-        # Add env name and command topic to config
-        config["env_node_name"] = self.name
-        config["command_topic"] = self.command_topics.get(process_name, "")
-        config["info_topic"] = self.info_topic
-        config["first_episode_number"] = self.first_episode_number
-        config["run_start_time"] = self._t0_general
-        config["name"] = process_name
+        config = self._spawn_config(process_name)
 
         launch_fn = self.process_launcher_fns[launch_fn_name]
         logger.info(

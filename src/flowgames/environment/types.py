@@ -425,6 +425,13 @@ class FlowGamesFeedback:
         )
 
 
+# Config key under which an orchestrator records the keys it injected into a
+# spawned process config (see ``FlowGamesEnvironment._spawn_config``). Config
+# validators (see ``flowgames.component.warn_unknown_config_keys``) accept the
+# keys listed here without having to know what the orchestrator injects.
+INJECTED_KEYS_KEY = "injected_keys"
+
+
 @dataclass(frozen=True)
 class FlowGamesCmd:
     """Command container for communicating with FlowGames components.
