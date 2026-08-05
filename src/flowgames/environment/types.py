@@ -209,7 +209,7 @@ class FlowGamesFeedback:
     # --- Cumulative per-topic arrival counts (async-obs agents only) ---
     obs_counts: tuple[tuple[str, int], ...] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self):  # noqa: PLR0912 - one branch per field check
         """Validate the types of the fields."""
         if not isinstance(
             self.ready,

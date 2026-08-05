@@ -349,7 +349,9 @@ def test_mjpeg_generator_yields_new_frames_and_exits_on_stop() -> None:
     the same frame forever; one that ignored ``stopping`` would leak the
     serving thread on shutdown.
     """
-    from flowgames.viewer.app import _mjpeg_generator
+    # viewer.app builds a Flask app and pins XLA env defaults at import,
+    # which the streams tests must not pay at collection time.
+    from flowgames.viewer.app import _mjpeg_generator  # noqa: PLC0415
 
     buffer = _image_buffer()
     generator = _mjpeg_generator(buffer, "s")

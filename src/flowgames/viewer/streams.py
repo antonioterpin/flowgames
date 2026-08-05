@@ -189,7 +189,7 @@ class TopicStreamBuffer:
             )
         }
 
-    def ingest(
+    def ingest(  # noqa: PLR0912 - one branch per series kind
         self,
         obs: dict[str, Any],
         new_topics: set[str] | None = None,

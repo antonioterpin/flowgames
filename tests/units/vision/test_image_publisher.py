@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import yaml
 
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.vision.publisher import ImagePublisher
 
 
@@ -773,8 +774,6 @@ def test_ground_truth_estimator_reset_state_is_a_noop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """reset_state must not touch estimator state that does not exist."""
-    from flowgames.environment.types import FlowGamesCmd
-
     pub = _ground_truth_publisher(monkeypatch, minimal_config)
 
     pub._on_cmd(FlowGamesCmd(command="reset_state"))

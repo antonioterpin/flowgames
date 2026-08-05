@@ -64,7 +64,7 @@ def _since_from_run_dir(jsonl: Path) -> str:
         return (datetime.now() - timedelta(days=1)).isoformat()
 
 
-def main() -> int:
+def main() -> int:  # noqa: PLR0912 - ordered argument and audit flow
     """Run the parity audit; see the module docstring for semantics."""
     parser = argparse.ArgumentParser(
         description="Check that every local goggles metric is in W&B."
@@ -106,7 +106,8 @@ def main() -> int:
     since = _since_from_run_dir(jsonl)
     print(f"Auditing {jsonl} ({len(local)} scopes) vs W&B runs since {since}")
 
-    import wandb
+    # wandb authenticates on import, so the local checks above run first.
+    import wandb  # noqa: PLC0415
 
     api = wandb.Api(timeout=60)
     entity = args.entity or api.default_entity

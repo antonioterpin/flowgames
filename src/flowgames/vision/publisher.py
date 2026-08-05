@@ -380,9 +380,6 @@ class ImagePublisher(ComponentNode):
 
     def _init_ground_truth_flow(self) -> None:
         """Wire compute_flow to the sim camera's known flow field."""
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in _init_ground_truth_flow"
         gt_flow_fn = getattr(self.camera, "ground_truth_flow", None)
         if gt_flow_fn is None:
             raise ValueError(
@@ -394,7 +391,7 @@ class ImagePublisher(ComponentNode):
         # (source field, resized flow) -- rebuilt only when the field object
         # changes, so serving a static field costs a cache lookup per tick.
         self._gt_resized: tuple[np.ndarray, jnp.ndarray] | None = None
-        summary_logger.info(
+        self._summary_logger.info(
             "Flow path: zero-latency ground truth from the sim camera."
         )
 
