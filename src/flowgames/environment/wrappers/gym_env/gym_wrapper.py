@@ -53,6 +53,8 @@ class FlowGamesGymEnv(FlowGamesWrapperBase, gym.Env):
         encoders: dict[str, Callable[[Any], dict[str, ActionValue]]] = {}
 
         for topic, desc in action_descs.items():
+            # Copy before adding 'topic' so the caller's descriptor is
+            # left untouched.
             desc = dict(desc)  # noqa: PLW2901
             desc["topic"] = topic
             space, encoder = self._define_action_space_and_encoder(

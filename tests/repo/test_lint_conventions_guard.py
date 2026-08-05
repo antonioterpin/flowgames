@@ -1,12 +1,12 @@
 """Guard the guard: ``scripts/check_lint_conventions.py`` must keep working.
 
-The two conventions it enforces are invisible to Ruff. ``PLW0603`` does not
+The conventions it enforces are invisible to Ruff. ``PLW0603`` does not
 report a ``global`` rebound by tuple unpacking, which is the form every
-component logger uses, and no rule objects to ``getattr(import_module("a.b"),
-"C")`` even though it names one symbol of one module the long way round.
-These tests pin that the scanner still detects both, still honours the
-shrinking allowlist in both directions, and still reports the repository as
-clean.
+component logger uses; no rule objects to ``getattr(import_module("a.b"),
+"C")`` even though it names one symbol of one module the long way round;
+and nothing requires a ``# noqa`` to say why it is there. These tests pin
+that the scanner still detects all three, still honours the shrinking
+allowlist in both directions, and still reports the repository as clean.
 """
 
 from __future__ import annotations
@@ -120,6 +120,43 @@ def test_dynamic_importlib_lookup_is_allowed(
         f"{expression} cannot be written as an import, so the guard must "
         "leave it alone"
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "value = 1  # noqa: ARG001\n",
+        "value = 1  # noqa: ARG001, PLR2004\n",
+    ],
+)
+def test_unmotivated_noqa_is_reported(
+    checker: ModuleType, tmp_path: Path, source: str
+) -> None:
+    """A directive that states no reason is indistinguishable from a bug."""
+    offender = _write(tmp_path, source)
+
+    assert checker.find_violations([offender]), (
+        "A noqa carrying no reason must be reported; the next reader cannot "
+        "tell an accepted constraint from an unfixed problem"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "value = 1  # noqa: ARG001 - the caller owns this argument\n",
+        "# The caller owns this argument.\nvalue = 1  # noqa: ARG001\n",
+    ],
+)
+def test_motivated_noqa_is_allowed(
+    checker: ModuleType, tmp_path: Path, source: str
+) -> None:
+    """A reason may sit after the codes or on the line above."""
+    clean = _write(tmp_path, source)
+
+    assert not checker.find_violations(
+        [clean]
+    ), f"A motivated noqa must be left alone, got a report for: {source!r}"
 
 
 def test_allowlisted_file_may_keep_its_globals(checker: ModuleType) -> None:

@@ -17,7 +17,7 @@
 
 ## Conventions Ruff cannot report
 
-Two rules this repository relies on fall outside what Ruff reports, so the
+Three rules this repository relies on fall outside what Ruff reports, so the
 `lint-conventions` pre-commit hook
 ([`scripts/check_lint_conventions.py`](../../scripts/check_lint_conventions.py))
 enforces them. Run it over the whole repository with:
@@ -36,6 +36,13 @@ uv run python scripts/check_lint_conventions.py
   may only shrink (issue #152).
 - **Statically-known symbols are imported, not resolved through `importlib`**
   (see [Import organization](#import-organization)).
+- **Every `# noqa` says why**, after the rule codes on the same line or in a
+  comment directly above it. The directive records that a rule does not fit;
+  without the reason the next reader cannot tell an accepted constraint from
+  an unfixed problem. Prefer removing the suppression by fixing the code; when
+  a whole file cannot satisfy a rule — a fake mirroring a vendor SDK's
+  camelCase, say — put it in `[tool.ruff.lint.per-file-ignores]` with its
+  reason instead of repeating the directive.
 
 ---
 

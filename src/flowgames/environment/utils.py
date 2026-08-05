@@ -71,6 +71,8 @@ def convert_reset_spec_dicts_to_cmd(
                 # Expect dict with "command" key, and optionally "data" key
                 command: str = cmd["command"]  # type: ignore
                 data: dict[str, Any] = cmd.get("data", {})
+                # Rebinding the loop variable is the conversion: the
+                # spec holds either form and the caller wants the object.
                 cmd = FlowGamesCmd(command=command, data=data)  # noqa: PLW2901
             converted_step.append((node_name, cmd))
         converted_spec.append(converted_step)
@@ -78,7 +80,7 @@ def convert_reset_spec_dicts_to_cmd(
     return converted_spec
 
 
-def config_validation(  # noqa: PLR0912, PLR0915
+def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
     config: dict | str,
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -418,7 +420,7 @@ def config_validation(  # noqa: PLR0912, PLR0915
         )
 
 
-def prepare_video(  # noqa: PLR0912
+def prepare_video(  # noqa: PLR0912 - one branch per frame layout
     frame: Any,
     *,
     out_shape: tuple[int, ...],
@@ -492,6 +494,8 @@ def prepare_video(  # noqa: PLR0912
                 f"buffer expects 2D (H,W)."
             )
         frame_np = frame_np[..., 0]  # (H,W,1) -> (H,W)
+    # Kept nested: the outer branch decides the buffer's dimensionality
+    # and the inner one the channel count, which are separate questions.
     else:  # noqa: PLR5501
         if in_c == out_c:
             pass  # already correct

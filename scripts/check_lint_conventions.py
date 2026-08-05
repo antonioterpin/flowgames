@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Enforce the two lint conventions Ruff's configuration cannot express.
+"""Enforce the lint conventions Ruff's configuration cannot express.
 
-``pyproject.toml`` is the single source of truth for Ruff, but two rules this
-repository relies on fall outside what Ruff actually reports:
+``pyproject.toml`` is the single source of truth for Ruff, but three rules
+this repository relies on fall outside what Ruff actually reports:
 
 *Module-global rebinding.* Ruff's ``PLW0603`` flags ``global x`` followed by
 ``x = ...``, but not ``global a, b`` followed by ``a, b = f()`` -- rebinding
@@ -18,6 +18,12 @@ shrink.
 as an import, carrying the constraint that defers it; ``importlib`` stays for
 genuinely dynamic lookups, where the module path or the attribute is computed.
 
+*Unmotivated suppressions.* A ``# noqa`` records that a rule does not fit; on
+its own it does not say why, so the next reader cannot tell an accepted
+constraint from an unfixed problem. Every directive states its reason, either
+after the codes on the same line or in a comment directly above it. A rule a
+whole file cannot satisfy belongs in ``per-file-ignores`` instead.
+
 Run by the ``lint-conventions`` pre-commit hook on the staged Python files;
 with no arguments it scans the whole repository. Uses ``ast`` (stdlib only) so
 it needs no project environment and runs in the code-style CI job.
@@ -26,9 +32,13 @@ it needs no project environment and runs in the code-style CI job.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+
+# A noqa directive, capturing whatever follows the rule codes on that line.
+NOQA = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*(.*)$")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src", "tests", "scripts")
@@ -107,6 +117,31 @@ def _static_importlib_lookup(node: ast.AST) -> bool:
     return False
 
 
+def unmotivated_noqa_lines(source: str) -> list[int]:
+    """Return the 1-based lines whose noqa directive carries no reason.
+
+    A reason is either text after the rule codes on the same line, or a
+    comment line directly above the directive.
+
+    Args:
+        source: The module's source text.
+
+    Returns:
+        The line numbers of directives that state no reason, in file order.
+    """
+    lines = source.splitlines()
+    unmotivated: list[int] = []
+    for index, line in enumerate(lines):
+        match = NOQA.search(line)
+        if match is None:
+            continue
+        inline = match.group(1).strip(" -\t")
+        above = lines[index - 1].strip() if index else ""
+        if not inline and not above.startswith("#"):
+            unmotivated.append(index + 1)
+    return unmotivated
+
+
 def find_violations(paths: Iterable[Path]) -> list[tuple[str, int, str]]:
     """Return every convention breach as ``(path, line, message)``.
 
@@ -125,11 +160,14 @@ def find_violations(paths: Iterable[Path]) -> list[tuple[str, int, str]]:
         if relative.startswith(EXCLUDED):
             continue
         try:
-            tree = ast.parse(
-                path.read_text(encoding="utf-8"), filename=str(path)
-            )
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
         except (SyntaxError, UnicodeDecodeError):
             continue
+        violations.extend(
+            (relative, line, "suppresses a rule without saying why")
+            for line in unmotivated_noqa_lines(source)
+        )
         allowed = relative in GLOBAL_REBIND_ALLOWLIST
         for node in ast.walk(tree):
             if isinstance(node, ast.Global) and not allowed:
@@ -196,7 +234,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "  rebound from every instance and outlives all of them.\n"
             "  A deferred import is written as an import with a motivated\n"
             "  `# noqa: PLC0415`, which keeps its type and states the "
-            "constraint.",
+            "constraint.\n"
+            "  A suppression says why, after the codes or on the line above;\n"
+            "  a rule a whole file cannot satisfy goes in per-file-ignores.",
             file=sys.stderr,
         )
         for path, line, message in violations:

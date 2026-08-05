@@ -83,14 +83,14 @@ class FakeChannel:
         self._error_marks: list[int] = []
 
     # --- TX ---
-    def setBusParams(self, *_: Any, **__: Any) -> None:  # noqa: N802
+    def setBusParams(self, *_: Any, **__: Any) -> None:
         """No-op (bus params are irrelevant to the fake)."""
 
-    def busOn(self) -> None:  # noqa: N802
+    def busOn(self) -> None:
         """Mark the channel as bus-on."""
         self.bus_on = True
 
-    def busOff(self) -> None:  # noqa: N802
+    def busOff(self) -> None:
         """Record a bus-off and mark the channel bus-off."""
         self.bus_off_calls += 1
         self.bus_on = False
@@ -103,10 +103,10 @@ class FakeChannel:
         """Append a written frame to the write log."""
         self.writes.append(frame)
 
-    def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
+    def writeSync(self, *_: Any, **__: Any) -> None:
         """No-op TX flush."""
 
-    def readStatus(self) -> int:  # noqa: N802
+    def readStatus(self) -> int:
         """Return a clean bus status (no-op flag clear for the fake)."""
         return 0
 
@@ -189,15 +189,15 @@ class FakeCanlib:
         self._n = n_channels
         self.channel_caps: list[int] = [0] * n_channels
 
-    def openChannel(self, *_: Any, **__: Any) -> FakeChannel:  # noqa: N802
+    def openChannel(self, *_: Any, **__: Any) -> FakeChannel:
         """Return the single shared fake channel."""
         return self._channel
 
-    def getNumberOfChannels(self) -> int:  # noqa: N802
+    def getNumberOfChannels(self) -> int:
         """Return the configured number of channels."""
         return self._n
 
-    def ChannelData(self, index: int) -> FakeChannelData:  # noqa: N802
+    def ChannelData(self, index: int) -> FakeChannelData:
         """Return channel data exposing channel_cap for ``index``."""
         return FakeChannelData(self.channel_caps[index])
 

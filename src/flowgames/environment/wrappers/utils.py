@@ -5,7 +5,7 @@ import numpy as np
 from flowgames.types import ObservationValue
 
 
-def input_checks_env(  # noqa: PLR0912
+def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
     agent_id: str,
     rpc_host: str,
     rpc_port: int,

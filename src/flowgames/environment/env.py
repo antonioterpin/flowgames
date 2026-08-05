@@ -106,7 +106,7 @@ class FlowGamesEnvironment(FlowGamesNode):
     functionality.
     """
 
-    def __init__(  # noqa: PLR0915
+    def __init__(  # noqa: PLR0915 - wires every configured component
         self,
         config: dict | str,
         agents_config: AgentsConfig,
@@ -730,10 +730,10 @@ class FlowGamesEnvironment(FlowGamesNode):
                             "fatal",
                             "terminated",
                         ):
+                            state = self.state.component_status[node_name].state
                             raise RuntimeError(
                                 f"Component '{node_name}' is in state "
-                                f"'{self.state.component_status[node_name].state}' "  # noqa: E501
-                                f"and cannot be reset."
+                                f"'{state}' and cannot be reset."
                             )
                         self.state = self.state.set_component_status(
                             node_name, ComponentStatus(state="processing")
@@ -1545,7 +1545,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         return process
 
-    def close(self) -> None:  # noqa: PLR0912, PLR0915
+    def close(self) -> None:  # noqa: PLR0912, PLR0915 - ordered teardown
         """Shuts down the environment and its processes."""
         logger = loggers[self.name].summary
         self._log_lifecycle_banner("SHUTDOWN START")
@@ -2124,6 +2124,9 @@ class FlowGamesEnvironment(FlowGamesNode):
                 )
         return obs
 
+    # One scope per agent: the freshness bookkeeping and the reward it
+    # gates read the same locals, and splitting them would publish that
+    # state.
     def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
         """Method called by agents to get their observations & rewards.
 
@@ -2487,9 +2490,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             "fatal",
             "error",
         ):
+            state = self.state.component_status[msg_info.node_id].state
             logger.warning(
                 f"Received info message from node_id '{msg_info.node_id}' in "
-                f"state '{self.state.component_status[msg_info.node_id].state}'."  # noqa: E501
+                f"state '{state}'."
             )
             return
         logger.info(
@@ -2653,7 +2657,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 if idx < 0 or idx >= buf.shape[0]:
                     env_logger.warning(
                         f"Video frame index {idx} out of bounds for topic "
-                        f"'{topic}' (agent '{agent_id}'), resetting buffer and index."  # noqa: E501
+                        f"'{topic}' (agent '{agent_id}'), resetting buffer"
+                        " and index."
                     )
                     self._reset_video_buffer(
                         video_buffers=video_buffers,

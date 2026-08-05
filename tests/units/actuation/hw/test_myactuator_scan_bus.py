@@ -305,11 +305,11 @@ class _DeadBusScanChannel(FakeChannel):
         super().write(frame)
         self.push(FakeFrame(id_=0, data=b"\x00" * 4, dlc=4, flags=ERROR_FRAME))
 
-    def writeSync(self, *_: Any, **__: Any) -> None:  # noqa: N802
+    def writeSync(self, *_: Any, **__: Any) -> None:
         """Time out: nothing ever ACKs, so the TX queue never drains."""
         raise RuntimeError("canERR_TIMEOUT")
 
-    def readStatus(self) -> int:  # noqa: N802
+    def readStatus(self) -> int:
         """Report the faulted controller status."""
         return self.status
 
