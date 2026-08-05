@@ -481,11 +481,15 @@ def prepare_video(  # noqa: PLR0912 - one branch per frame layout
     out_h, out_w = out_shape[:2]
     out_c = out_shape[2] if len(out_shape) == 3 else None
 
-    # Bring input to match expected channel convention
+    # Bring input to match expected channel convention. A 2D frame carries
+    # one channel implicitly; counting it off shape[2] indexes past the end
+    # when the buffer is 2D too, so neither side is unwrapped blindly.
     if frame_np.ndim == 2:
+        in_c = 1
         if out_c is not None:
             frame_np = frame_np[..., np.newaxis]  # (H,W) -> (H,W,1)
-    in_c = frame_np.shape[2]
+    else:
+        in_c = frame_np.shape[2]
     if out_c is None:
         # buffer expects (H,W); only allow single-channel input
         if in_c != 1:
@@ -493,7 +497,8 @@ def prepare_video(  # noqa: PLR0912 - one branch per frame layout
                 f"Video frame for topic '{topic}' has {in_c} channels but "
                 f"buffer expects 2D (H,W)."
             )
-        frame_np = frame_np[..., 0]  # (H,W,1) -> (H,W)
+        if frame_np.ndim == 3:
+            frame_np = frame_np[..., 0]  # (H,W,1) -> (H,W)
     # Kept nested: the outer branch decides the buffer's dimensionality
     # and the inner one the channel count, which are separate questions.
     else:  # noqa: PLR5501
