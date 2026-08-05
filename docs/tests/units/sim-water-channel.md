@@ -20,6 +20,7 @@ multi-process TinyROS pipeline).
 |---|---|
 | `test_input_checks.py` | `input_checks` rejects every malformed launcher/node input: argument types, required and optional config keys, field values (non-empty strings, episode number, publish rates), and the network-topology checks — node membership, publisher/subscriber presence, cmd/info and actuator/sensor topics, and `sensor_publish_hz` agreeing with the published sensor topics. |
 | `test_rpc.py` | Round-trip of the channel RPC state server/client over a real portal socket (push actuator commands, pull sensor values). |
+| `test_episode_reset.py` | Verifies simulated water-channel state is reset between episodes. |
 | `test_channel_publisher.py` | `ChannelPublisher` without a TinyROS network: one generated callback per actuator topic, received values reaching the simulator and the episodic log, unready sensors withholding their publish, unregistered topics rejected, and the per-instance loggers resolved from the central pair with a component-logger fallback. |
 | `test_coupling.py` | Sim actuator/torque-sensor backends couple to the channel only via `settings.CHANNEL_RPC`, and stay self-contained when it is unset. |
 | `test_scheduler.py` | Physics and sensor clocks are independent under incommensurate 30/7 Hz publication rates, and missed physics ticks are dropped without catch-up bursts. |

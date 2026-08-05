@@ -121,6 +121,9 @@ class TorqueSensor(Component):
     def stop(self) -> None:
         """Stops the sensor measurements."""
 
+    def reset_episode(self) -> None:
+        """Reset episode-dependent sensor state, if any."""
+
     @classmethod
     @abstractmethod
     def detect_port(cls) -> list[str]:

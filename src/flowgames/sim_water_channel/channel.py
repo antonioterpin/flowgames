@@ -171,6 +171,13 @@ class SimWaterChannel(Component):
         # Empty dict tells update_state_fn to initialize default state
         self.state_values: dict[str, Any] = {}
 
+    def reset(self) -> None:
+        """Restore the channel to its initial, pre-command state."""
+        with self._lock:
+            self.actuator_values = {}
+            self.sensor_values = {t: None for t in self.sensor_topics}
+            self.state_values = {}
+
     def on_actuator_data(self, topic: str, data: Any) -> None:
         """Handle actuator data received for a topic.
 

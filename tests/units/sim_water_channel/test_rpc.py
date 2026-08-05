@@ -79,6 +79,17 @@ def test_latest_command_wins(channel_rpc: Any) -> None:
     ), "A later push must overwrite the previous command."
 
 
+def test_reset_clears_remote_channel_state(channel_rpc: Any) -> None:
+    """RPC reset removes the prior episode's command and sensor value."""
+    channel_rpc.set_actuators({"cmd": 0.5})
+
+    channel_rpc.reset_state()
+
+    assert channel_rpc.get_state() == {
+        "torque": None
+    }, "A reset channel must not expose the previous episode's torque."
+
+
 @pytest.mark.parametrize("result", [None, "not-a-state", 3])
 def test_get_state_rejects_invalid_rpc_response(
     monkeypatch: pytest.MonkeyPatch, result: object

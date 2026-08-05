@@ -16,6 +16,7 @@ from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 VALID_CMDS = [
     "set_zero",  # Set the current value as the zero point
+    "reset_simulation",  # Reset episode-dependent simulation state
 ]
 
 
@@ -42,6 +43,7 @@ class TorquePublisher(ComponentNode):
         self._worker: threading.Thread | None = None
         self._first_measurement_event = threading.Event()
         self._lock = threading.Lock()  # thread-safe access to latest_torque
+        self._acquisition_lock = threading.Lock()
 
         self.set_loggers()
         self.torque_sensor = get_torque_sensor(torque_sensor_config)
@@ -104,6 +106,21 @@ class TorquePublisher(ComponentNode):
             self.ready()
             return
 
+        if cmd.command == "reset_simulation":
+            if self.torque_sensor.hw:
+                raise ValueError(
+                    "reset_simulation is only valid for simulated torque "
+                    "sensors."
+                )
+            with self._acquisition_lock:
+                self.torque_sensor.reset_episode()
+                self.filter.reset()
+                with self._lock:
+                    self.latest_torque = None
+                self._first_measurement_event.clear()
+            self.ready()
+            return
+
         raise ValueError(
             f"Received invalid command: {cmd.command}. "
             f"Valid commands are: {BASE_VALID_CMDS + VALID_CMDS}"
@@ -151,14 +168,17 @@ class TorquePublisher(ComponentNode):
         last_valid_time = time.perf_counter()
 
         while self._running:
-            meas = self.read_once()
-            now = time.perf_counter()
-            if meas is not None:
-                with self._lock:
-                    self.latest_torque = self.filter(np.array([meas])).item()
-                self._first_measurement_event.set()
-                last_valid_time = now
-            elif now - last_valid_time > self.config.timeout:
+            with self._acquisition_lock:
+                meas = self.read_once()
+                now = time.perf_counter()
+                if meas is not None:
+                    with self._lock:
+                        self.latest_torque = self.filter(
+                            np.array([meas])
+                        ).item()
+                    self._first_measurement_event.set()
+                    last_valid_time = now
+            if now - last_valid_time > self.config.timeout:
                 self._summary_logger.error(
                     f"No valid torque measurement received in the last "
                     f"{self.config.timeout} seconds. node='{self.name}'"
