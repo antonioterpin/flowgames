@@ -23,6 +23,10 @@ from tinyros import TinyNetworkConfig
 from experiments.open_loop_optimization.common.evaluator import (
     TEAM_SCORES_MARKER,
 )
+from experiments.open_loop_optimization.common.viewer import (
+    VIEWER_AGENT_ID,
+    add_viewer_agent,
+)
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
@@ -109,6 +113,7 @@ def _build_agents_config(
     reward_fn_keys: dict[str, str],
     agent_server: AgentServerConstants,
     team_agent_id: Callable[[str], str],
+    viewer_obs_spec: list[str] | None = None,
 ) -> AgentsConfig:
     """Assemble the :class:`AgentsConfig` shared by a trial's teams.
 
@@ -118,24 +123,85 @@ def _build_agents_config(
             used to register the per-team game and async-agent sets.
         agent_server: Setup-specific agent-server wiring constants.
         team_agent_id: Mapping from a team name to its agent id.
+        viewer_obs_spec: Observation spec of the viewer agent, or ``None``
+            when the trial runs without a viewer. The viewer is async on
+            obs and actions whatever the setup's sync constants say: it is
+            a display loop, so a barrier it joined would stall the teams.
 
     Returns:
         The assembled :class:`AgentsConfig` for the trial environment.
     """
+    obs_specs: dict[str, list[str]] = {team_agent_id(t.name): [] for t in teams}
+    viewer_ids: set[str] = set()
+    if viewer_obs_spec is not None:
+        obs_specs[VIEWER_AGENT_ID] = list(viewer_obs_spec)
+        viewer_ids = {VIEWER_AGENT_ID}
     return AgentsConfig.make(
         env_agent_rpc_port=agent_server.env_agent_rpc_port,
         env_agent_server_name=agent_server.env_agent_server_name,
         obs_barrier=agent_server.sync_obs,
         async_obs_agents=(
-            None if agent_server.sync_obs else set(reward_fn_keys)
+            viewer_ids if agent_server.sync_obs else set(reward_fn_keys)
         ),
         async_action_agents=(
-            None if agent_server.sync_actions else set(reward_fn_keys)
+            viewer_ids if agent_server.sync_actions else set(reward_fn_keys)
         ),
         game=reward_fn_keys,
-        obs_specs={team_agent_id(t.name): [] for t in teams},
+        obs_specs=obs_specs,
         video_logs=None,
     )
+
+
+def _wandb_extras(
+    trial_id: Any,
+    teams_cfg: dict[str, Any],
+    extra_wandb_config: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build the fields that identify a trial's W&B run.
+
+    Args:
+        trial_id: Identifier the parent evaluator assigned this trial.
+        teams_cfg: The trial's ``teams`` block, flattened into dotted keys so
+            a run is identifiable by its grid/optuna point (the swept
+            amp/freq, the reward, ...).
+        extra_wandb_config: Optional setup-specific fields (e.g. the solver).
+
+    Returns:
+        The mapping the environment merges into its W&B run config.
+    """
+    extras: dict[str, Any] = {"trial_id": trial_id}
+    extras.update(_flatten_config("teams", teams_cfg))
+    if extra_wandb_config:
+        extras.update(extra_wandb_config)
+    return extras
+
+
+def _viewer_config(
+    cfg_dict: dict[str, Any],
+    build_viewer_config: Callable[[list[Any]], str | dict[str, Any]] | None,
+    teams: list[Any],
+) -> str | dict[str, Any] | None:
+    """Resolve the trial's viewer config, or ``None`` when it runs without.
+
+    Args:
+        cfg_dict: The resolved trial config; ``viewer`` turns the viewer on.
+        build_viewer_config: The setup's viewer-config factory, if it has one.
+        teams: Resolved teams the factory builds the panels from.
+
+    Returns:
+        The viewer config to serve, or ``None``.
+
+    Raises:
+        ValueError: If the config asks for a viewer the setup cannot build.
+    """
+    if not bool(cfg_dict.get("viewer", False)):
+        return None
+    if build_viewer_config is None:
+        raise ValueError(
+            "cfg sets 'viewer: true' but this setup passed no "
+            "build_viewer_config to run_trial."
+        )
+    return build_viewer_config(teams)
 
 
 def run_trial(
@@ -157,6 +223,9 @@ def run_trial(
     teams_from_config: Callable[[dict[str, Any]], list[Any]],
     team_agent_id: Callable[[str], str],
     extra_wandb_config: dict[str, Any] | None = None,
+    build_viewer_config: (
+        Callable[[list[Any]], str | dict[str, Any]] | None
+    ) = None,
 ) -> dict[str, float]:
     """Run one open_loop_optimization trial and return per-team avg reward.
 
@@ -178,9 +247,17 @@ def run_trial(
         team_agent_id: Setup-specific mapping from team name to agent id.
         extra_wandb_config: Optional additional fields to merge into the
             W&B run config (e.g. solver name).
+        build_viewer_config: Setup-specific factory turning the resolved
+            teams into the viewer config to serve. Called only when the
+            trial config sets ``viewer: true``, which every trial of a
+            sweep then serves on the port that config names.
 
     Returns:
         Mapping ``{agent_id: average_reward}`` over the whole trial.
+
+    Raises:
+        ValueError: If the trial config has no ``teams`` mapping, or asks
+            for a viewer the setup cannot build one for.
     """
     cfg = OmegaConf.load(cfg_path)
     cfg_dict = cast("dict[str, Any]", OmegaConf.to_container(cfg, resolve=True))
@@ -189,6 +266,8 @@ def run_trial(
     if not isinstance(teams_cfg, dict):
         raise ValueError("cfg is missing a 'teams' mapping")
     teams = teams_from_config(teams_cfg)
+
+    viewer_config = _viewer_config(cfg_dict, build_viewer_config, teams)
 
     # Reproducible payoff measurement depends on these limits; a silent
     # default (e.g. an override that strips them) would quietly change
@@ -236,11 +315,24 @@ def run_trial(
         )
         reward_fn_keys[aid] = key
 
+    viewer_obs_spec = (
+        None
+        if viewer_config is None
+        else add_viewer_agent(
+            viewer_config,
+            process_configs=process_configs,
+            launcher_fns=launcher_fns,
+            reward_fns=reward_fns,
+            reward_fn_keys=reward_fn_keys,
+        )
+    )
+
     agents_config = _build_agents_config(
         teams=teams,
         reward_fn_keys=reward_fn_keys,
         agent_server=agent_server,
         team_agent_id=team_agent_id,
+        viewer_obs_spec=viewer_obs_spec,
     )
 
     training_run_name = f"{run_name_prefix}_trial{trial_id}_{run_timestamp}"
@@ -249,15 +341,11 @@ def run_trial(
     env_config["max_episodes"] = n_episodes
     env_config["max_steps_per_episode"] = max_steps_per_episode
 
-    wandb_extras: dict[str, Any] = {"trial_id": trial_id}
-    # Surface each trial's resolved team params (the swept amp/freq, reward,
-    # ...) so a W&B run is identifiable by its grid/optuna point.
-    wandb_extras.update(_flatten_config("teams", teams_cfg))
-    if extra_wandb_config:
-        wandb_extras.update(extra_wandb_config)
     # The environment attaches the trial's single W&B handler; these fields
     # ride along in the run config it builds.
-    env_config["wandb_extras"] = wandb_extras
+    env_config["wandb_extras"] = _wandb_extras(
+        trial_id, teams_cfg, extra_wandb_config
+    )
 
     env = None
     try:

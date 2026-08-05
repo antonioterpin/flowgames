@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
@@ -22,6 +23,7 @@ from experiments.open_loop_optimization.common.reward_fns import (
     build_open_loop_reward_fns,
 )
 from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
+from experiments.open_loop_optimization.common.viewer import rpm_scales
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
     team_agent_id,
 )
@@ -42,6 +44,7 @@ PROP_BASELINE: float = 0.23
 RESET_ENV_SLEEP_S: float = 60.0 if RUN_ON_HARDWARE else 0.0
 TORQUE_REFERENCE_KEY: str = "torque_reference"
 _SHARED_CFG_DIR: str = "src/experiments/shared/configs"
+_VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 _ALLOWED_TEAM_NAMES: frozenset[str] = frozenset({"motor", "prop"})
 _N_PROPS: int = 3
@@ -124,6 +127,79 @@ def teams_from_config(teams_cfg: dict[str, dict[str, Any]]) -> list[TeamSpec]:
         )
 
     return teams
+
+
+def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
+    """Viewer config for a v0 trial: torque, plus a panel per team.
+
+    The static parts (ports, rates, the torque panel) come from
+    ``configs/viewer.yaml``; the actuator panels are generated here, so a
+    trial shows the teams it runs and nothing else. Each team drives its
+    own node on its own action topic, so a command is always attributable:
+    the motor panel overlays the commanded speed on the cylinder's measured
+    one, both on an RPM axis (see :func:`rpm_scales`). The propellers plot
+    their command alone -- the ESC reports RPM for a throttle command, so
+    an overlay would put two different quantities on one axis, and it
+    publishes no feedback for this experiment.
+
+    Args:
+        teams: Resolved teams; each contributes its panel.
+
+    Returns:
+        The viewer config dict, ready to serve.
+    """
+    config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    panels: list[dict[str, Any]] = list(config.get("panels", []))
+
+    motor_team = next((t for t in teams if t.name == "motor"), None)
+    if motor_team is not None:
+        max_rpm = float(_motor_config(motor_team)["max_actuation_speed"])
+        cmd_scale, fb_scale = rpm_scales(max_rpm)
+        panels.append(
+            {
+                "name": "Cylinder",
+                "unit": "rpm",
+                "series": [
+                    {
+                        "label": "commanded",
+                        "topic": Topics.MOTOR_ACTION,
+                        "kind": "feedback",
+                        "index": 0,
+                        "scale": cmd_scale,
+                        "node": Nodes.ENV,
+                    },
+                    {
+                        "label": "measured",
+                        "topic": Topics.MOTOR_SPEED,
+                        "kind": "feedback",
+                        "index": 0,
+                        "scale": fb_scale,
+                        "node": Nodes.MOTOR,
+                    },
+                ],
+            }
+        )
+
+    if any(t.name == "prop" for t in teams):
+        panels.append(
+            {
+                "name": "Propellers",
+                "unit": "throttle",
+                "series": [
+                    {
+                        "label": f"prop {i}",
+                        "topic": Topics.PROP_ACTION,
+                        "kind": "feedback",
+                        "index": i,
+                        "node": Nodes.ENV,
+                    }
+                    for i in range(_N_PROPS)
+                ],
+            }
+        )
+
+    config["panels"] = panels
+    return config
 
 
 def _motor_config(motor_team: TeamSpec | None) -> dict[str, Any]:

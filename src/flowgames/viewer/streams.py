@@ -58,10 +58,10 @@ class SeriesSpec:
         panel: Panel this series is drawn in.
         label: Series label shown in the panel legend.
         topic: Bus topic carrying the value.
-        kind: How to extract a scalar -- ``"scalar"`` (the message is a float),
-            ``"action"`` (a ``{motor_id: value}`` dict, keyed by ``motor_id``),
-            or ``"feedback"`` (an array, indexed by ``index``).
-        motor_id: Motor id for ``"action"`` kind.
+        kind: How to extract a scalar -- ``"scalar"`` (the message is a float)
+            or ``"feedback"`` (an array, indexed by ``index``). An agent
+            action is a ``"feedback"`` series too: the environment caches a
+            dispatched action as a positional array.
         index: Array index for ``"feedback"`` kind.
         scale: Multiplier applied to the extracted value (e.g. ``1/max_rpm``
             to normalize an RPM feedback onto the commanded ``[-1, 1]`` scale
@@ -73,7 +73,6 @@ class SeriesSpec:
     label: str
     topic: str
     kind: str
-    motor_id: int | None = None
     index: int = 0
     scale: float = 1.0
 
@@ -83,7 +82,7 @@ class StreamConfig(gg.PrettyConfig):
     """Configuration for the streams + numeric series the viewer serves."""
 
     _valid_kinds: ClassVar[set[str]] = {"image", "flow"}
-    _valid_series_kinds: ClassVar[set[str]] = {"scalar", "action", "feedback"}
+    _valid_series_kinds: ClassVar[set[str]] = {"scalar", "feedback"}
     streams: list[StreamSpec]
     series: list[SeriesSpec] = None  # type: ignore[assignment]
 
@@ -97,10 +96,6 @@ class StreamConfig(gg.PrettyConfig):
         for s in self.series:
             if s.kind not in self._valid_series_kinds:
                 raise ValueError(f"Invalid series kind: {s.kind}")
-            if s.kind == "action" and s.motor_id is None:
-                raise ValueError(
-                    f"Series '{s.name}' (action) requires 'motor_id'."
-                )
 
     @property
     def topics(self) -> set[str]:
@@ -513,14 +508,11 @@ def _extract_scalar(spec: SeriesSpec, msg: Any) -> float | None:
     try:
         if spec.kind == "scalar":
             return float(msg) * spec.scale
-        if spec.kind == "action":
-            value = msg[str(spec.motor_id)]
-            return float(value) * spec.scale
         if spec.kind == "feedback":
             arr = np.asarray(msg).ravel()
             if arr.size <= spec.index:
                 return None
             return float(arr[spec.index]) * spec.scale
-    except (TypeError, ValueError, KeyError, IndexError):
+    except (TypeError, ValueError, IndexError):
         return None
     return None

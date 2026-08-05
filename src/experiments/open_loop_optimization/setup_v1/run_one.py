@@ -20,6 +20,7 @@ from experiments.open_loop_optimization.common.run_one import (
 )
 from experiments.open_loop_optimization.setup_v1.base_configs import (
     build_base_configs,
+    build_viewer_config,
     team_agent_id,
     teams_from_config,
 )
@@ -66,6 +67,7 @@ def run_one(cfg_path: str) -> dict[str, float]:
         extra_wandb_config={
             "solver": os.environ.get("FLOWGAMES_SOLVER", "unknown"),
         },
+        build_viewer_config=build_viewer_config,
     )
 
 

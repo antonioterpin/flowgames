@@ -111,7 +111,6 @@ def _series_specs(config: dict[str, Any]) -> list[SeriesSpec]:
                     label=s["label"],
                     topic=s["topic"],
                     kind=s["kind"],
-                    motor_id=s.get("motor_id"),
                     index=int(s.get("index", 0)),
                     scale=float(s.get("scale", 1.0)),
                 )

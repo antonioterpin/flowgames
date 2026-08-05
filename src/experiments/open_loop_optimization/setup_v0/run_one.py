@@ -23,6 +23,7 @@ from experiments.open_loop_optimization.common.run_one import (
 )
 from experiments.open_loop_optimization.setup_v0.build_config import (
     build_base_configs,
+    build_viewer_config,
     teams_from_config,
 )
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
@@ -70,6 +71,7 @@ def run_one(cfg_path: str) -> dict[str, float]:
         build_base_configs=build_base_configs,
         teams_from_config=teams_from_config,
         team_agent_id=team_agent_id,
+        build_viewer_config=build_viewer_config,
     )
 
 

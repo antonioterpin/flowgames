@@ -86,6 +86,45 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     'solver.params={teams.motor.sine.amp:[1.0],teams.motor.sine.freq_hz:[0.0,1.0,3.0]}'
 ```
 
+## Live viewer
+
+``viewer=true`` serves the running trial in the browser at
+<http://localhost:9925/>: filtered torque, then one panel per team the
+trial runs. The cylinder panel overlays its commanded speed on its
+measured one, both on an RPM axis--the normalized command is scaled up by
+the motor's ``max_actuation_speed``, and in simulation the feedback (which
+echoes the normalized command) takes the same scale, so the two lines
+coincide. This is what the hardware
+[dashboard](../../hw_diagnostics/dashboard.md) does in code. The propellers
+plot their command alone: their ESC reports RPM for a throttle command, so
+an overlay would put two quantities on one axis.
+
+The port, the rates, and the torque panel live in
+[`configs/viewer.yaml`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v0/configs/viewer.yaml);
+the team panels are generated from the resolved teams, so `teams=` decides
+which ones appear.
+
+```bash
+# In simulation, so a sweep can be eyeballed without touching the rig
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
+    solver=grid_debug viewer=true
+```
+
+The server binds `0.0.0.0`, so from another machine--e.g. over
+**Tailscale**--use the host's IP: `http://<host-ip>:9925`.
+
+The viewer joins the trial as one more agent--async on observations and
+actions, and never acting--so it neither blocks a team nor advances an
+episode, and the trial's network gains no node. It reads what the
+environment already holds: the measurements it subscribes to, and the agent
+actions it caches as it dispatches them. See
+[viewer demo](viewer_demo.md#the-viewer-is-an-agent) for the full wiring.
+
+Each trial is its own subprocess, so each serves its own viewer on the same
+port: the page empties at every trial boundary and refills when the next
+trial starts.
+
 ## Outputs
 
 - Per-run Hydra directory: `results/experiments/open_loop_optimization_v0/<timestamp>/`

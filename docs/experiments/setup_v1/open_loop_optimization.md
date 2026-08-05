@@ -177,6 +177,49 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     teams=cyl3_vs_prop3 solver=grid
 ```
 
+### Live viewer
+
+`viewer=true` serves the running trial in the browser at
+<http://localhost:9925/>: filtered torque, plus one panel per motor with its
+measured speed (RPM). The port, the rates, and the torque panel live in
+[`configs/viewer.yaml`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/configs/viewer.yaml);
+the motor panels are generated from the resolved teams, so they follow the
+`teams=` preset--each reads its motor's index in the actuator's feedback
+array and is labeled with the team name and CAN id.
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl3_vs_prop3 solver=grid viewer=true
+```
+
+The server binds `0.0.0.0`, so from another machine--e.g. over
+**Tailscale**--use the host's IP: `http://<host-ip>:9925`.
+
+A one-team trial also overlays each motor's commanded speed on its
+measured one, the normalized command scaled up by that motor's `max_rpm`
+(in simulation the feedback echoes the normalized command, so it takes the
+same scale and the lines coincide)--the same overlay the hardware
+[dashboard](../../hw_diagnostics/dashboard.md) draws. With two or more
+teams the command is not plotted: they all publish to the shared motors
+action topic, so the value the environment caches belongs to whichever
+team wrote last, in that team's own motor order, and cannot be attributed
+to a motor. Every preset shipped under `configs/teams/` pairs a cylinder
+team with a propeller team, so the overlay appears only for a single-team
+preset of your own.
+
+The viewer joins the trial as one more agent--async on observations and
+actions, and never acting--so it neither blocks a team nor advances an
+episode, and the trial's network gains no node. It reads what the
+environment already holds: the measurements it subscribes to, and the agent
+actions it caches as it dispatches them. See
+[viewer demo](../setup_v0/viewer_demo.md#the-viewer-is-an-agent) for the
+full wiring.
+
+Each trial is its own subprocess, so each serves its own viewer on the same
+port: the page empties at every trial boundary and refills when the next
+trial starts.
+
 ### Optuna / bilevel modes
 
 All four solvers -- `grid`, `optuna`, `nested_optuna`, and

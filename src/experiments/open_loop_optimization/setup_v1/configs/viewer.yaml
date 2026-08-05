@@ -1,0 +1,21 @@
+# Viewer config for an open_loop_optimization (setup v1) trial: the static
+# parts only. Numeric panels only -- v1 runs no camera on the bus -- and
+# `build_viewer_config` appends one measured-speed panel per motor, generated
+# from the trial's resolved teams. `node` names the topic's publisher.
+name: viewer
+host: 0.0.0.0
+port: 9925          # HTTP port the browser connects to
+poll_hz: 6          # browser plot-refresh rate
+pull_hz: 90         # viewer-agent obs-pull rate (3x the 30 Hz components)
+window_seconds: 20  # sliding-window span for the plots
+title: FlowGames viewer (open loop, setup v1)
+panels_title: open loop
+
+panels:
+  - name: Torque
+    unit: "N·m"
+    series:
+      - label: filtered
+        topic: torque.filtered
+        kind: scalar
+        node: torque

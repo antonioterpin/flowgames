@@ -580,7 +580,12 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 # [v0] motor + propeller grid with explicit frequency list
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
-    solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
+    'solver.params={teams.motor.sine.amp:[1.0],teams.motor.sine.freq_hz:[0.0,1.0,3.0]}'
+
+# [v0] sim sweep with the browser viewer on http://localhost:9925/
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
+    solver=grid_debug viewer=true
 
 # [v1] single cylinder team, 2-trial debug grid (wiring check)
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
@@ -599,10 +604,10 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     '~solver.params' \
     '+solver.params={teams.reducer.sine.freq_hz:[0,1,3,5],teams.increaser.sine.freq_hz:[0,1,3,5]}'
 
-# [v1] cylinders vs propellers (external adversary)
+# [v1] cylinders vs propellers (external adversary), with the browser viewer
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
-    teams=cyl3_vs_prop3 solver=grid
+    teams=cyl3_vs_prop3 solver=grid viewer=true
 ```
 
 **What to check:**
@@ -614,6 +619,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
   one `{trial_id, params, scores}` line per point.
 - Each trial appears in W&B tagged with `experiment`, `trial_id`, and
   the team preset name.
+- With `viewer=true`, <http://localhost:9925/> plots every panel at the
+  component rate (~30 Hz) while a trial runs; the page empties at each
+  trial boundary and refills when the next trial's viewer starts.
 
 ### 3.3 Closed-loop drag control (run last--uses RL)
 

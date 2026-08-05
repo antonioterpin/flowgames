@@ -9,6 +9,11 @@ defaults:
 n_episodes: 2
 max_steps_per_episode: 300
 
+# Serve the trial's torque and actuator signals in the browser (see
+# configs/viewer.yaml for the port and the panels). Every trial of a sweep
+# serves its own viewer, so the page reconnects at each trial boundary.
+viewer: false
+
 # Sim-only: host a water channel whose torque depends on the motor action, so
 # the sweep has a designed optimum (max at 1 Hz, min at 3 Hz, both at full
 # amplitude). The propellers slide the resonance band: above their 0.23 reset
