@@ -62,6 +62,7 @@ class ChannelStateServer:
         )
         self._server.bind("set_actuators", self._set_actuators)
         self._server.bind("get_state", self._get_state)
+        self._server.bind("reset_state", self._reset_state)
 
     def start(self) -> None:
         """Start serving (non-blocking)."""
@@ -82,6 +83,11 @@ class ChannelStateServer:
     def _get_state(self) -> dict[str, Any]:
         """RPC: return the current sensor values."""
         return self._channel.snapshot()
+
+    def _reset_state(self) -> dict[str, Any]:
+        """RPC: restore the channel to its initial state."""
+        self._channel.reset()
+        return {"ok": True}
 
 
 class ChannelStateClient:
@@ -132,6 +138,10 @@ class ChannelStateClient:
                 f"got {type(result).__name__}."
             )
         return result
+
+    def reset_state(self) -> None:
+        """Restore the remote channel to its initial state."""
+        self._client.reset_state().result()
 
     def close(self) -> None:
         """Close the client; safe to call more than once."""

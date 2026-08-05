@@ -398,6 +398,16 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
             ),
         ],
     ]
+    if not RUN_ON_HARDWARE:
+        reset_spec.insert(
+            0,
+            [
+                (
+                    Nodes.TORQUE,
+                    FlowGamesCmd(command="reset_simulation", data={}),
+                ),
+            ],
+        )
     if RUN_ON_HARDWARE:
         reset_spec.append(
             [

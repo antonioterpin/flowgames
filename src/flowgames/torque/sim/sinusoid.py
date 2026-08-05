@@ -95,6 +95,13 @@ class TorqueSensorSim(TorqueSensor):
         self.zero_time = time.perf_counter()
         self.last_time = self.zero_time
 
+    def reset_episode(self) -> None:
+        """Reset all simulation state that belongs to one episode."""
+        if self._channel_client is not None:
+            self._channel_client.reset_state()
+        self.avg_torque = 0.0
+        self.set_zero()
+
     def get_datarate(self) -> str:
         """Gets the current data rate of the sensor.
 

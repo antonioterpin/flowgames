@@ -367,5 +367,15 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         "first_episode_number": 0,
         "experiment": "open_loop_optimization",
     }
+    if not RUN_ON_HARDWARE:
+        env_config["reset_spec"].insert(
+            0,
+            [
+                (
+                    Nodes.TORQUE,
+                    FlowGamesCmd(command="reset_simulation", data={}),
+                ),
+            ],
+        )
 
     return process_configs, env_config, launcher_fns, reward_fns

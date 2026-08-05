@@ -12,6 +12,7 @@ import pytest
 from tinyros import TinyNetworkConfig
 
 from flowgames.component import Component
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.torque.publisher import TorquePublisher
 from flowgames.torque.sim.sinusoid import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
@@ -126,3 +127,50 @@ def test_stop_calls_sensor_stop(publisher: TorquePublisher) -> None:
     assert (
         publisher.is_stopping is True
     ), "is_stopping should be set after stop()."
+
+
+def test_reset_simulation_clears_sensor_filter_and_latest(
+    publisher: TorquePublisher,
+) -> None:
+    """The reset command clears the full simulated acquisition pipeline."""
+    sensor = MagicMock(hw=False)
+    publisher.torque_sensor = sensor
+    publisher.name = "test_node"
+    publisher.filter = MagicMock()
+    publisher.ready = MagicMock()
+    publisher.latest_torque = 2.0
+    publisher._first_measurement_event.set()
+
+    publisher.on_cmd(
+        FlowGamesCmd(command="reset_simulation", data={}).to_dict()
+    )
+
+    sensor.reset_episode.assert_called_once_with()
+    publisher.filter.reset.assert_called_once_with()
+    assert (
+        publisher.latest_torque is None
+    ), "Old torque must not be republished."
+    assert (
+        not publisher._first_measurement_event.is_set()
+    ), "The new episode must wait for its own first measurement."
+    publisher.ready.assert_called_once_with()
+
+
+def test_hardware_rejects_simulation_reset(publisher: TorquePublisher) -> None:
+    """The simulation command cannot alter hardware acquisition state."""
+    sensor = MagicMock(hw=True)
+    publisher.torque_sensor = sensor
+    publisher.name = "test_node"
+    publisher.filter = MagicMock()
+    publisher.latest_torque = 2.0
+
+    with pytest.raises(ValueError, match="only valid for simulated"):
+        publisher.on_cmd(
+            FlowGamesCmd(command="reset_simulation", data={}).to_dict()
+        )
+
+    sensor.reset_episode.assert_not_called()
+    publisher.filter.reset.assert_not_called()
+    assert (
+        publisher.latest_torque == 2.0
+    ), "Hardware latest torque must retain its existing lifecycle."

@@ -6,10 +6,12 @@ type, time-varying output, and avg_torque injection.
 
 import time
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+from flowgames.sim_water_channel.rpc import ChannelStateClient
 from flowgames.torque.sim.sinusoid import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
@@ -105,3 +107,24 @@ def test_sim_avg_torque_injection(
     values = np.array([sim_sensor.read_measurement() for _ in range(10)])
 
     assert np.mean(values) > 0.05, "Injected torque not reflected in output"
+
+
+def test_reset_episode_clears_time_torque_and_channel(
+    sim_sensor: TorqueSensorSim,
+) -> None:
+    """Episode reset restores every simulated sensor state variable."""
+    channel = MagicMock(spec=ChannelStateClient)
+    sim_sensor._channel_client = channel
+    sim_sensor.avg_torque = 1.25
+    old_zero = sim_sensor.zero_time
+
+    sim_sensor.reset_episode()
+
+    channel.reset_state.assert_called_once_with()
+    assert (
+        sim_sensor.avg_torque == 0.0
+    ), "Cached torque must not cross episodes."
+    assert sim_sensor.zero_time >= old_zero, "The episode clock must restart."
+    assert (
+        sim_sensor.last_time == sim_sensor.zero_time
+    ), "The measurement deadline must restart with the episode clock."
