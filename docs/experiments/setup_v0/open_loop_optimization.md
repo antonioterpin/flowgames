@@ -65,7 +65,11 @@ output directory, and returns the best scalar objective from the team
 named in ``objective_team``.
 
 Each trial runs in an isolated subprocess so hardware / W&B state can
-never leak between points.
+never leak between points. Each trial also hosts its goggles logging on
+its own socket path derived from ``GOGGLES_SOCKET``. The next trial
+starts as soon as the previous trial's process exits; the previous
+trial's logging host keeps syncing its W&B runs in the background and
+exits on its own once the upload completes.
 
 ## Usage
 

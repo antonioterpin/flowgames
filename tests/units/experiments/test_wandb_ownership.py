@@ -68,7 +68,7 @@ def _spy(
 ) -> GogglesSpy:
     """Record the module's goggles calls and stub out the environment."""
     spy = spy_goggles(monkeypatch, module)
-    monkeypatch.setattr(module.gg, "finish", lambda: None)
+    monkeypatch.setattr(module.gg, "finish", lambda timeout=None: None)
     monkeypatch.setattr(module, "FlowGamesEnvironment", fake_env)
     return spy
 

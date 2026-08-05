@@ -197,8 +197,9 @@ dispatchable until its `run()` is done.
    - Applies the point's dotted-path overrides via
      `OmegaConf.update`.
    - Dumps the resolved config to a scratch YAML.
-   - Runs `run_one <cfg.yaml>` as a subprocess with
-     `capture_output=True`.
+   - Runs `run_one <cfg.yaml>` as a subprocess with captured
+     stdout/stderr, fresh ports, and its own goggles socket path
+     derived from `GOGGLES_SOCKET`.
 3. `run_one` loads the YAML, resolves the team definitions
    (`teams_from_config`), builds the base configs, installs per-team
    wrapped reward functions that accumulate every step's reward into
@@ -208,9 +209,11 @@ dispatchable until its `run()` is done.
    one marker line:
    `__FLOWGAMES_TEAM_SCORES__ {"team_cyl": 0.42, ...}`.
 5. The evaluator parses the marker from captured stdout and returns
-   `dict[team_agent_id, score]` to the solver. Everything else --
-   per-step rewards, per-episode scores, timing--streams to W&B as
-   normal. No result JSON is written to disk.
+   `dict[team_agent_id, score]` to the solver as soon as the trial
+   process exits. Everything else -- per-step rewards, per-episode
+   scores, timing--streams to W&B as normal: the trial's goggles host
+   keeps syncing those runs in the background while the solver moves
+   on to the next point. No result JSON is written to disk.
 
 ## Logged signals
 

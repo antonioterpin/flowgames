@@ -283,7 +283,11 @@ def run_trial(
             # must not look identical to a clean exit in the parent's
             # relayed stdout.
             print(f"[olo run_one] WARNING: shutdown error: {exc}")
-        gg.finish()
+        # Bounded: an unbounded finish() can wait for the detached goggles
+        # host to finish syncing this trial's W&B runs, which takes tens of
+        # seconds online. The host completes that sync on its own after this
+        # process exits; only the local event drain has to happen here.
+        gg.finish(timeout=10.0)
 
     return {
         aid: (sum(rs) / len(rs) if rs else 0.0)
