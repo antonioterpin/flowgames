@@ -31,9 +31,6 @@ UpdateStateFn = Callable[
     tuple[dict[str, Any], dict[str, Any]],
 ]
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 
 @dataclass(frozen=True)
 class ChannelConfig(gg.PrettyConfig):

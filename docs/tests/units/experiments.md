@@ -41,5 +41,4 @@ sim coupling and never touch hardware.
   `IMPLEMENTED_SOLVERS` subset, the Optuna* scaffolds raising
   `NotImplementedError`) and the GridSolver's bookkeeping contracts
   (deterministic trial ids, per-trial `extra` status in the JSONL log,
-  `direction` handling) are genuinely untested — tracked in
-  [issue #85](https://github.com/antonioterpin/flowgames/issues/85).
+  `direction` handling) are genuinely untested.

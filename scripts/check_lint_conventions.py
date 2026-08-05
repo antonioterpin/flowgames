@@ -6,11 +6,10 @@ this repository relies on fall outside what Ruff actually reports:
 
 *Module-global rebinding.* Ruff's ``PLW0603`` flags ``global x`` followed by
 ``x = ...``, but not ``global a, b`` followed by ``a, b = f()`` -- rebinding
-through tuple unpacking is missed. Every component logger in this repository
-uses exactly that form, so ``--select ALL`` reports none of them. Components
-hold their loggers per instance; the modules still using process-global
-loggers are listed in ``GLOBAL_REBIND_ALLOWLIST`` and that list may only
-shrink.
+through tuple unpacking is missed. The component loggers used exactly that
+form before they moved to per-instance attributes, so ``--select ALL``
+reported none of them. Components hold their loggers per instance; every
+``global`` statement is reported.
 
 *Statically-known imports written dynamically.* ``getattr(import_module("a.b"),
 "C")`` resolves the same object as ``from a.b import C`` while typing it as
@@ -43,22 +42,6 @@ NOQA = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*(.*)$")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src", "tests", "scripts")
 EXCLUDED = ("src/experiments/drag_control/common/agents/dreamer/",)
-
-# Modules that still keep their component loggers in process-global state.
-# Entries may be removed as modules move to per-instance loggers; adding one
-# is a regression. Tracked in issue #152.
-GLOBAL_REBIND_ALLOWLIST = frozenset(
-    {
-        "src/flowgames/actuation/hw/apisqueen/actuator.py",
-        "src/flowgames/actuation/hw/maxon/actuator.py",
-        "src/flowgames/actuation/sim/apisqueen.py",
-        "src/flowgames/actuation/sim/ideal.py",
-        "src/flowgames/actuation/sim/maxon.py",
-        "src/flowgames/actuation/sim/myactuator.py",
-        "src/flowgames/aux_nodes/filter_bank/filter_bank_launcher.py",
-        "src/flowgames/sim_water_channel/publisher.py",
-    }
-)
 
 
 def default_paths() -> list[Path]:
@@ -168,9 +151,8 @@ def find_violations(paths: Iterable[Path]) -> list[tuple[str, int, str]]:
             (relative, line, "suppresses a rule without saying why")
             for line in unmotivated_noqa_lines(source)
         )
-        allowed = relative in GLOBAL_REBIND_ALLOWLIST
         for node in ast.walk(tree):
-            if isinstance(node, ast.Global) and not allowed:
+            if isinstance(node, ast.Global):
                 names = ", ".join(node.names)
                 violations.append(
                     (
@@ -190,32 +172,6 @@ def find_violations(paths: Iterable[Path]) -> list[tuple[str, int, str]]:
     return violations
 
 
-def find_stale_allowlist_entries(paths: Iterable[Path]) -> list[str]:
-    """Return allowlisted files that no longer rebind module globals.
-
-    Only meaningful over a full scan, so a partial (pre-commit) run reports
-    nothing: the hook passes a subset of the repository's files.
-    """
-    scanned = {_relative(p) for p in paths}
-    if not GLOBAL_REBIND_ALLOWLIST <= scanned:
-        return []
-    still_global: set[str] = set()
-    for path in paths:
-        relative = _relative(path)
-        if relative not in GLOBAL_REBIND_ALLOWLIST:
-            continue
-        try:
-            tree = ast.parse(
-                path.read_text(encoding="utf-8"), filename=str(path)
-            )
-        except (SyntaxError, UnicodeDecodeError):
-            still_global.add(relative)
-            continue
-        if any(isinstance(n, ast.Global) for n in ast.walk(tree)):
-            still_global.add(relative)
-    return sorted(GLOBAL_REBIND_ALLOWLIST - still_global)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Report convention breaches; return 1 when any was found."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -223,34 +179,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = [p for p in paths if p.suffix == ".py" and p.exists()]
 
     violations = find_violations(paths)
-    stale = find_stale_allowlist_entries(paths)
-    if not violations and not stale:
+    if not violations:
         return 0
 
-    if violations:
-        print(
-            "Ruff cannot report these, so they are enforced here.\n"
-            "  Components hold loggers per instance; module-global state is\n"
-            "  rebound from every instance and outlives all of them.\n"
-            "  A deferred import is written as an import with a motivated\n"
-            "  `# noqa: PLC0415`, which keeps its type and states the "
-            "constraint.\n"
-            "  A suppression says why, after the codes or on the line above;\n"
-            "  a rule a whole file cannot satisfy goes in per-file-ignores.",
-            file=sys.stderr,
-        )
-        for path, line, message in violations:
-            print(f"  {path}:{line}: {message}", file=sys.stderr)
-
-    if stale:
-        print(
-            "\nThese files no longer rebind module globals. Remove them from "
-            "GLOBAL_REBIND_ALLOWLIST in scripts/check_lint_conventions.py so "
-            "the exemption cannot be reused:",
-            file=sys.stderr,
-        )
-        for path in stale:
-            print(f"  {path}", file=sys.stderr)
+    print(
+        "Ruff cannot report these, so they are enforced here.\n"
+        "  Components hold loggers per instance; module-global state is\n"
+        "  rebound from every instance and outlives all of them.\n"
+        "  A deferred import is written as an import with a motivated\n"
+        "  `# noqa: PLC0415`, which keeps its type and states the "
+        "constraint.\n"
+        "  A suppression says why, after the codes or on the line above;\n"
+        "  a rule a whole file cannot satisfy goes in per-file-ignores.",
+        file=sys.stderr,
+    )
+    for path, line, message in violations:
+        print(f"  {path}:{line}: {message}", file=sys.stderr)
     return 1
 
 

@@ -14,9 +14,12 @@ actuator backend.
 
 ## Hardware actuation tests
 
-`tests/units/actuation/hw/` covers the MyActuator CAN driver. All but the
-live smoke tests run against the fake canlib stack in
-`tests/support/fake_canlib.py`, wired in by `hw/conftest.py`.
+`tests/units/actuation/hw/` covers the hardware backends: the MyActuator
+CAN driver, the Maxon EPOS driver and the Apisqueen serial driver. The
+MyActuator tests (all but the live smoke tests) run against the fake
+canlib stack in `tests/support/fake_canlib.py`, wired in by
+`hw/conftest.py`; the Maxon and Apisqueen tests mock the EPOS library
+and the serial port respectively.
 
 | File | What it tests |
 |---|---|
@@ -27,7 +30,8 @@ live smoke tests run against the fake canlib stack in
 | `test_myactuator_discovery.py` | `detect_channel` ordering (physical before virtual) and `diagnose_missing_channels`: socketcan conflict, unbound adapter, canlib/linuxcan skew, no Kvaser hardware, missing canlib |
 | `test_myactuator_cli_commands.py` | Speed CLI validation, resend pacing, feedback monitoring, per-motor stop frames and bounded stop acknowledgements without physical CAN hardware |
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
-| `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout |
+| `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout; against a mocked EPOS library: construction, `setup`'s port resolution and open-failure handling, the velocity outlier filter, device-error listing, and every path logging through the per-instance loggers |
+| `test_apisqueen_actuator.py` | The Apisqueen JSON-over-serial protocol against a mocked port: the connection handshake and its failure path, feedback parsing (rpm, missing rpm, bad JSON), the command round-trip (success, statusless, malformed, rejected), the speed-only mode gate, `stop()` zeroing every motor, and every path logging through the per-instance loggers |
 
 **Note:** `test_myactuator_hardware.py` requires a Kvaser CAN interface
 and a MyActuator device. It is auto-marked `live_hw` and skipped unless

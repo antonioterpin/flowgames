@@ -2,7 +2,6 @@
 
 import time
 
-import goggles as gg
 import numpy as np
 
 from flowgames import settings
@@ -12,9 +11,6 @@ from flowgames.actuation.actuator import (
     ActuatorConfig,
 )
 from flowgames.sim_water_channel.rpc import ChannelStateClient
-
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 
 
 class ActuatorSim(Actuator):
@@ -29,11 +25,7 @@ class ActuatorSim(Actuator):
             config: The configuration for the actuator.
         """
         super().__init__(config)
-        self._set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSim __init__"
-        summary_logger.info("Initialized simulated actuator.")
+        self._summary_logger.info("Initialized simulated actuator.")
 
         # Push-based coupling (sim-only): when settings.CHANNEL_RPC is set, each
         # applied command is pushed to the water channel under this actuator's
@@ -114,9 +106,6 @@ class ActuatorSim(Actuator):
         Returns:
             dict: Contains the command and topic for publishing (if configured).
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSim _apply_command"
         if command:
             feedback = np.zeros(max(command) + 1, dtype=float)
             for motor_id, value in command.items():
@@ -124,7 +113,7 @@ class ActuatorSim(Actuator):
             self._feedback = feedback
         else:
             self._feedback = np.zeros(0, dtype=float)
-        episodic_logger.debug(
+        self._episodic_logger.debug(
             f"Set simulated actuator value to: {self._feedback}"
         )
 
@@ -136,11 +125,8 @@ class ActuatorSim(Actuator):
 
     def stop(self) -> None:
         """Stop the actuators."""
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSim stop"
         self._apply_command({i: 0.0 for i in range(len(self._feedback))})
-        episodic_logger.debug("Stopped simulated actuator.")
+        self._episodic_logger.debug("Stopped simulated actuator.")
         if self._channel_client is not None:
             self._channel_client.close()
             self._channel_client = None
@@ -155,21 +141,10 @@ class ActuatorSim(Actuator):
             mode: The actuation mode to set (e.g. "speed", "current", or
             "position").
         """
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSim set_mode"
-        summary_logger.info(f"Setting simulated actuator mode to: {mode}")
+        self._summary_logger.info(f"Setting simulated actuator mode to: {mode}")
 
     def _set_loggers(self) -> None:
-        """Set up the summary and episodic loggers for the actuator."""
-        global summary_logger, episodic_logger
-        summary_logger, episodic_logger = self.get_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuatorSim _set_loggers"
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in ActuatorSim _set_loggers"
+        """The base ``set_loggers`` already binds the instance loggers."""
 
     @classmethod
     def detect_port(cls) -> list[str]:

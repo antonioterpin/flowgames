@@ -326,8 +326,8 @@ def test_async_obs_counts_survive_burst_coalescing(
     """Cumulative arrival counts expose publishes that freshness coalesces.
 
     Two arrivals between polls collapse into one FRESH sample, so a
-    monitor counting fresh polls under-measures a bursty topic's rate
-    (issue #107 at 100 Hz). The counts must tick once per arrival and
+    monitor counting fresh polls under-measures a bursty topic's rate.
+    The counts must tick once per arrival and
     survive the complete-delivery baseline reset.
     """
     cfg = make_agents_config(

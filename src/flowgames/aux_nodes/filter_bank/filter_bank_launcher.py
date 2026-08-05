@@ -109,9 +109,6 @@ from flowgames.utils import (
     align_to_period_grid,
 )
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 
 def launch_filter_bank(
     config: dict[str, Any],
@@ -147,20 +144,17 @@ def launch_filter_bank(
         )
 
     run_start_time = config.get("run_start_time")
-    global summary_logger, episodic_logger
-    _summary_logger, _episodic_logger = create_component_loggers(
+    created_summary, created_episodic = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=run_start_time,
     )
-    set_loggers(_summary_logger, _episodic_logger)
+    set_loggers(created_summary, created_episodic)
     summary_logger, episodic_logger = get_loggers()
-    assert (
-        summary_logger is not None
-    ), "summary_logger is None in filter_bank_launcher"
+    assert summary_logger is not None, "Filter bank summary logger was not set."
     assert (
         episodic_logger is not None
-    ), "episodic_logger is None in filter_bank_launcher"
+    ), "Filter bank episodic logger was not set."
 
     if run_start_time is None:
         summary_logger.warning(
@@ -191,7 +185,7 @@ def launch_filter_bank(
     # Synchronize initial publish time with run_start_time. In event-driven
     # mode period is 0, so there is no grid to align to -- the helper leaves the
     # anchor unchanged (a naive `while next_sample < now: next_sample += period`
-    # loop would spin forever on a zero-length step; see issue #36).
+    # loop would spin forever on a zero-length step).
     now = time.perf_counter()
     anchor = run_start_time if run_start_time is not None else now
     next_publish = align_to_period_grid(anchor, now, period)
@@ -211,15 +205,9 @@ def launch_filter_bank(
 
                 time.sleep(POLLING_TIME_S)
     except Exception as e:
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in filter_bank_launcher exception handler"
         summary_logger.error(f"Exception in filter bank launcher: {e}")
         publisher.fatal(str(e))
     finally:
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in filter_bank_launcher finally block"
         if not publisher.is_stopping:
             try:
                 publisher.stop()
