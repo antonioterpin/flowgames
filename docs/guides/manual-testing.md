@@ -582,6 +582,11 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
     solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
 
+# [v1] single cylinder team, 2-trial debug grid (wiring check)
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl1_solo solver=grid_debug
+
 # [v1] single cylinder team, dense grid
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
