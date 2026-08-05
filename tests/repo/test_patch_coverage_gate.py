@@ -56,7 +56,7 @@ def test_experiments_tree_is_measured() -> None:
     )
     assert "--cov=experiments" in addopts, (
         "pyproject.toml no longer measures experiments coverage, so its "
-        "numbers disappear from every report again (issue #159)"
+        "numbers disappear from every report again"
     )
 
 
@@ -105,7 +105,7 @@ def test_ungated_patterns_span_the_experiments_tree(gate: ModuleType) -> None:
         fnmatch.fnmatch(nested, pattern) for pattern in gate.UNGATED_PATTERNS
     ), (
         f"{nested} escapes every ungated pattern, so a deep experiments "
-        "change would hit the patch gate issue #159 defers"
+        "change would hit the gate the ungated patterns defer"
     )
 
     gated = str(_REPO_ROOT / "src/flowgames/logging.py")
