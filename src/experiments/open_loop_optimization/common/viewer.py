@@ -18,6 +18,7 @@ import goggles as gg
 
 from experiments.shared.rewards import reward_zero
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.settings import RUN_ON_HARDWARE
 
 VIEWER_AGENT_ID: str = "viewer"
 
@@ -26,7 +27,26 @@ _LAUNCH_FN_NAME: str = "launch_viewer_agent"
 # no team total is fed from it.
 _REWARD_KEY: str = f"{VIEWER_AGENT_ID}__zero_reward"
 
-__all__ = ["VIEWER_AGENT_ID", "add_viewer_agent"]
+__all__ = ["VIEWER_AGENT_ID", "add_viewer_agent", "rpm_scales"]
+
+
+def rpm_scales(max_rpm: float) -> tuple[float, float]:
+    """Scales putting a command and its feedback on one RPM axis, in order.
+
+    The agents command in normalized units while the motors report RPM, so
+    the command is scaled up by the motor's cap and the feedback is left as
+    it arrives. In simulation the actuators echo the normalized command as
+    their feedback, so it takes the same scaling as the command and the two
+    lines coincide (this is what the hardware dashboard does in code).
+
+    Args:
+        max_rpm: The motor's ``max_actuation_speed``, i.e. the RPM its
+            normalized command is scaled against.
+
+    Returns:
+        The ``(command, feedback)`` series scales.
+    """
+    return max_rpm, (1.0 if RUN_ON_HARDWARE else max_rpm)
 
 
 def add_viewer_agent(

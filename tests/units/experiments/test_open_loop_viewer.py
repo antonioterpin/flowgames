@@ -126,14 +126,98 @@ def test_v1_panels_follow_the_actuator_motor_order() -> None:
         motor_ids
     ), f"expected one speed panel per motor, got {len(panels)}"
     for index, (panel, motor_id) in enumerate(zip(panels, motor_ids)):
-        (series,) = panel["series"]
-        assert (
-            series["index"] == index
-        ), f"panel '{panel['name']}' must read index {index}"
+        for series in panel["series"]:
+            assert series["index"] == index, (
+                f"panel '{panel['name']}' reads index {series['index']} for "
+                f"'{series['label']}'; every series must read index {index}"
+            )
         assert str(motor_id) in panel["name"], (
             f"panel '{panel['name']}' plots index {index}, which is motor "
             f"{motor_id}; the name must say so"
         )
+
+
+def _labels(panel: dict[str, Any]) -> list[str]:
+    """The series labels of one panel, in plotting order."""
+    return [series["label"] for series in panel["series"]]
+
+
+def _motor_panels(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """The v1 panels that plot a motor (i.e. not the torque panel)."""
+    return [
+        panel
+        for panel in config["panels"]
+        if any(s["topic"] == V1Topics.MOTOR_SPEED for s in panel["series"])
+    ]
+
+
+def test_v1_overlays_the_command_only_when_it_is_attributable() -> None:
+    """v1 plots the command against the feedback where one team commands.
+
+    Every team publishes to the same motors action topic, so the value the
+    environment caches belongs to whichever team wrote last, in that team's
+    own motor order. With one team that is unambiguous and the command is
+    overlaid; with two it is not, and plotting it would draw another team's
+    motor on this motor's panel.
+    """
+    solo = _teams(v1, "cyl1_solo.yaml")[:1]
+    for panel in _motor_panels(v1.build_viewer_config(solo)):
+        assert _labels(panel) == [
+            "commanded",
+            "measured",
+        ], f"one team: panel '{panel['name']}' must overlay both series"
+
+    two_teams = _teams(v1, "cyl3_vs_prop3.yaml")
+    for panel in _motor_panels(v1.build_viewer_config(two_teams)):
+        assert _labels(panel) == [
+            "measured"
+        ], f"two teams: panel '{panel['name']}' must plot the feedback alone"
+
+
+def test_v0_overlays_the_cylinder_command_on_its_measured_speed() -> None:
+    """v0's cylinder panel carries both series on one RPM axis.
+
+    The cylinder has its own action topic and reports RPM, so the command
+    is always attributable: it is scaled up by the motor's RPM cap to meet
+    the measured speed. The propellers plot their command alone -- their
+    ESC publishes no feedback for this experiment.
+    """
+    teams = _teams(v0, "motor_and_prop.yaml")
+    panels = {
+        panel["name"]: panel
+        for panel in v0.build_viewer_config(teams)["panels"]
+    }
+
+    cylinder = panels["Cylinder"]
+    assert _labels(cylinder) == [
+        "commanded",
+        "measured",
+    ], "the cylinder panel must overlay the command on the measurement"
+    commanded, measured = cylinder["series"]
+    process_configs, _, _, _ = v0.build_base_configs(teams)
+    max_rpm = float(
+        process_configs[V0Nodes.MOTOR]["config"]["max_actuation_speed"]
+    )
+    assert commanded["scale"] == pytest.approx(max_rpm), (
+        "the normalized command must be scaled by the cap the actuator node "
+        f"runs with ({max_rpm} RPM) to land on the measured speed's axis"
+    )
+    assert measured["scale"] > 0, "the measurement needs a positive scale"
+    assert _labels(panels["Propellers"]) == [
+        f"prop {i}" for i in range(3)
+    ], "the propellers plot their three commands and no feedback"
+
+
+def test_v0_panels_follow_the_teams_the_trial_runs() -> None:
+    """A team the preset leaves out contributes no panel."""
+    motor_only = _teams(v0, "motor_only.yaml")
+    names = [p["name"] for p in v0.build_viewer_config(motor_only)["panels"]]
+    assert (
+        "Propellers" not in names
+    ), f"a motor-only trial must not draw a propeller panel, got {names}"
+    assert (
+        "Cylinder" in names
+    ), f"the cylinder it does run must show, got {names}"
 
 
 class _FakeEnv:

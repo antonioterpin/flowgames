@@ -196,9 +196,17 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 The server binds `0.0.0.0`, so from another machine--e.g. over
 **Tailscale**--use the host's IP: `http://<host-ip>:9925`.
 
-The commanded speeds are not plotted: every team publishes to the shared
-motors action topic, so the value the environment caches belongs to
-whichever team wrote last and cannot be attributed to a motor.
+A one-team trial also overlays each motor's commanded speed on its
+measured one, the normalized command scaled up by that motor's `max_rpm`
+(in simulation the feedback echoes the normalized command, so it takes the
+same scale and the lines coincide)--the same overlay the hardware
+[dashboard](../../hw_diagnostics/dashboard.md) draws. With two or more
+teams the command is not plotted: they all publish to the shared motors
+action topic, so the value the environment caches belongs to whichever
+team wrote last, in that team's own motor order, and cannot be attributed
+to a motor. Every preset shipped under `configs/teams/` pairs a cylinder
+team with a propeller team, so the overlay appears only for a single-team
+preset of your own.
 
 The viewer joins the trial as one more agent--async on observations and
 actions, and never acting--so it neither blocks a team nor advances an

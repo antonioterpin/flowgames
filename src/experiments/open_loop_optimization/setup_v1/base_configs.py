@@ -27,6 +27,7 @@ from experiments.open_loop_optimization.common.sine import (
     SineSpec,
     parse_sine,
 )
+from experiments.open_loop_optimization.common.viewer import rpm_scales
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Nodes,
     Topics,
@@ -154,9 +155,13 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
     follow the trial's team preset. Each reads the measured speed at its
     motor's index in the actuator's feedback array -- every team's motors,
     in team order, exactly as :func:`build_base_configs` configures the
-    node. The commanded speeds are not plotted: all teams publish to the
-    same action topic, so the value the environment caches belongs to
-    whichever team wrote last and cannot be attributed to a motor.
+    node -- on an RPM axis (see :func:`rpm_scales`).
+
+    A one-team trial also overlays the commanded speed on each panel. Every
+    team publishes to the same motors action topic, so with two or more the
+    environment caches whichever team wrote last, under that team's own
+    motor order: the value cannot be attributed to a motor, and those
+    trials plot the measured speed alone.
 
     Args:
         teams: Resolved teams whose motors each get a panel.
@@ -165,27 +170,38 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
         The viewer config dict, ready to serve.
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
-    config["panels"] = [
-        *config.get("panels", []),
-        *(
-            {
-                "name": f"{team.name} {motor.id}",
-                "unit": "rpm",
-                "series": [
-                    {
-                        "label": "measured",
-                        "topic": Topics.MOTOR_SPEED,
-                        "kind": "feedback",
-                        "index": position,
-                        "node": Nodes.MOTORS,
-                    }
-                ],
-            }
-            for position, (team, motor) in enumerate(
-                (t, m) for t in teams for m in t.motors
+    attributable_command = len(teams) == 1
+    panels: list[dict[str, Any]] = list(config.get("panels", []))
+    for position, (team, motor) in enumerate(
+        (t, m) for t in teams for m in t.motors
+    ):
+        cmd_scale, fb_scale = rpm_scales(motor.max_rpm)
+        series: list[dict[str, Any]] = []
+        if attributable_command:
+            series.append(
+                {
+                    "label": "commanded",
+                    "topic": Topics.MOTOR_ACTION,
+                    "kind": "feedback",
+                    "index": position,
+                    "scale": cmd_scale,
+                    "node": Nodes.ENV,
+                }
             )
-        ),
-    ]
+        series.append(
+            {
+                "label": "measured",
+                "topic": Topics.MOTOR_SPEED,
+                "kind": "feedback",
+                "index": position,
+                "scale": fb_scale,
+                "node": Nodes.MOTORS,
+            }
+        )
+        panels.append(
+            {"name": f"{team.name} {motor.id}", "unit": "rpm", "series": series}
+        )
+    config["panels"] = panels
     return config
 
 

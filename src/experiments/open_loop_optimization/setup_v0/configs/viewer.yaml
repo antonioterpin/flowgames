@@ -1,11 +1,7 @@
-# Viewer config for an open_loop_optimization (setup v0) trial. Numeric
-# panels only: v0 runs no camera on the bus. `node` names the topic's
-# publisher. `torque.filtered` and `cylinder.speed` are measurements the
-# environment subscribes to; the commanded speeds are the sine agents'
-# actions, which the environment caches -- one positional value per actuator
-# -- as it dispatches them, hence the `feedback` kind. A team that the trial
-# does not run (e.g. the propellers under `teams=motor_only`) publishes
-# nothing, and its panel stays empty.
+# Viewer config for an open_loop_optimization (setup v0) trial: the static
+# parts, plus the torque panel. Numeric panels only -- v0 runs no camera on
+# the bus -- and `build_viewer_config` appends one panel per team the trial
+# runs. `node` names the topic's publisher.
 name: viewer
 host: 0.0.0.0
 port: 9925          # HTTP port the browser connects to
@@ -23,39 +19,3 @@ panels:
         topic: torque.filtered
         kind: scalar
         node: torque
-  # On hardware the Maxon reports measured RPM; in simulation it reports the
-  # normalized command it is tracking, so this panel reads [-1, 1] there.
-  - name: Cylinder speed
-    unit: rpm
-    series:
-      - label: measured
-        topic: cylinder.speed
-        kind: feedback
-        index: 0
-        node: cylinder
-  - name: Cylinder command
-    unit: norm
-    series:
-      - label: commanded
-        topic: cylinder.commanded_speed
-        kind: feedback
-        index: 0
-        node: environment
-  - name: Propellers command
-    unit: norm
-    series:
-      - label: prop 0
-        topic: propellers.commanded_speed
-        kind: feedback
-        index: 0
-        node: environment
-      - label: prop 1
-        topic: propellers.commanded_speed
-        kind: feedback
-        index: 1
-        node: environment
-      - label: prop 2
-        topic: propellers.commanded_speed
-        kind: feedback
-        index: 2
-        node: environment
