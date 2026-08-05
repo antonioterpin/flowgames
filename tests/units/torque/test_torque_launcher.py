@@ -432,9 +432,10 @@ def test_parse_torque_config_warns_on_unknown_key(
     assert (
         log.warning.called
     ), "A dropped unknown key must be warned about, not silently lost."
-    assert (
-        "baudrate" in log.warning.call_args[0][0]
-    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
+    assert "baudrate" in log.warning.call_args[0][0], (
+        "The warning must name the dropped key, got"
+        f" {log.warning.call_args[0][0]}"
+    )
 
 
 def test_parse_torque_config_accepts_launcher_and_injected_keys(
