@@ -1,7 +1,7 @@
 """Tests for the viewer demo's --topic-hz rate-stress wiring, both setups.
 
-``--topic-hz`` runs every publisher at the given rate (issue #107's
-acceptance bar is that the viewer keeps rates true up to 100 Hz) and gives
+``--topic-hz`` runs every publisher at the given rate (the acceptance
+bar is that the viewer keeps rates true up to 100 Hz) and gives
 the viewer pull rate the headroom the freshness protocol needs (at most
 one sample per poll). The flow estimator stays as configured -- a
 rate-stress run shows what it sustains -- unless ``--ground-truth-flow``

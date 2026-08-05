@@ -4,7 +4,7 @@ Each trial spawns a detached goggles logging host that inherits the
 trial's stdout/stderr and keeps them open after the trial process exits,
 while it finishes syncing the trial's W&B runs. ``Popen.communicate``
 only returns at pipe EOF, so waiting on it serialized that background
-sync into the sweep as tens of idle seconds between trials (issue #144).
+sync into the sweep as tens of idle seconds between trials.
 These tests run trials through a fake ``run_one`` that leaves behind a
 pipe-holding child, mimicking the host, and assert the evaluator still
 returns as soon as the trial itself is done.

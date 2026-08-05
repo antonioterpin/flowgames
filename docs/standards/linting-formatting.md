@@ -31,8 +31,8 @@ uv run python scripts/check_lint_conventions.py
   `summary_logger` / `episodic_logger` are rebound from every instance and
   outlive all of them. Ruff's `PLW0603` reports `global x` followed by
   `x = ...`, but not `global a, b` followed by `a, b = f()` — the form every
-  component logger used before issue #152 converted them — so it reports
-  none of them. The hook reports every `global` statement instead.
+  component logger used before moving to per-instance attributes — so it
+  reported none of them. The hook reports every `global` statement instead.
 - **Statically-known symbols are imported, not resolved through `importlib`**
   (see [Import organization](#import-organization)).
 - **Every `# noqa` says why**, after the rule codes on the same line or in a

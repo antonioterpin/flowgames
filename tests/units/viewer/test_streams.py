@@ -81,7 +81,7 @@ def test_ingest_evicts_samples_older_than_retention(monkeypatch) -> None:
     The frontend only plots ``window_seconds`` of data, so the buffer must
     not accumulate (and later serve) minutes of history per series -- that
     is what made every ``/api/state`` poll copy and serialize thousands of
-    stale samples while ``ingest`` waited on the lock (issue #107).
+    stale samples while ``ingest`` waited on the lock.
     """
     clock = {"now": 0.0}
     monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
@@ -125,8 +125,9 @@ def test_get_series_thins_to_max_points_keeping_newest(monkeypatch) -> None:
 
     The frontend draws a few hundred pixels per panel, so serving every
     sample of a fast topic (e.g. 100 Hz over a 20 s window) only inflates
-    the /api/state serialization cost -- the stall source behind issue
-    #107. The newest sample must survive thinning (it feeds the readouts).
+    the /api/state serialization cost -- the stall source behind the
+    sagging rates. The newest sample must survive thinning (it feeds the
+    readouts).
     """
     clock = {"now": 0.0}
     monkeypatch.setattr(streams_mod, "perf_counter", lambda: clock["now"])
@@ -175,7 +176,7 @@ def test_get_hz_prefers_env_arrival_counts(monkeypatch) -> None:
 
     The env's freshness protocol delivers at most one sample per poll, so
     two publishes landing in one poll gap coalesce and sample counting
-    undercounts (issue #107 at 100 Hz: a bursty 100 Hz topic read ~60 Hz).
+    undercounts (a bursty 100 Hz topic read ~60 Hz).
     The env-side cumulative counts recover the true rate.
     """
     clock = {"now": 0.0}
@@ -256,7 +257,7 @@ def test_next_jpeg_serves_each_new_frame_encoded_once(monkeypatch) -> None:
 
     The MJPEG loop must not re-encode an unchanged frame on a timer: with
     the page open that burned ~120 encodes/s for 10 Hz sources, starving
-    the pull loop that feeds the buffer (issue #107).
+    the pull loop that feeds the buffer.
     """
     buffer = _image_buffer()
     encodes = []

@@ -153,8 +153,8 @@ def build_components(
 
     Args:
         topic_hz: Override every rate in ``configs/rates.yaml`` with this
-            value (a sim rate-stress run, e.g. 100 Hz for issue #107's
-            acceptance bar). The flow rate then shows what the configured
+            value (a sim rate-stress run, e.g. 100 Hz). The flow rate
+            then shows what the configured
             estimator sustains at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the

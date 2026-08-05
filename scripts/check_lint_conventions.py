@@ -7,9 +7,9 @@ this repository relies on fall outside what Ruff actually reports:
 *Module-global rebinding.* Ruff's ``PLW0603`` flags ``global x`` followed by
 ``x = ...``, but not ``global a, b`` followed by ``a, b = f()`` -- rebinding
 through tuple unpacking is missed. The component loggers used exactly that
-form before issue #152 moved them to per-instance attributes, so
-``--select ALL`` reported none of them. Components hold their loggers per
-instance; every ``global`` statement is reported.
+form before they moved to per-instance attributes, so ``--select ALL``
+reported none of them. Components hold their loggers per instance; every
+``global`` statement is reported.
 
 *Statically-known imports written dynamically.* ``getattr(import_module("a.b"),
 "C")`` resolves the same object as ``from a.b import C`` while typing it as

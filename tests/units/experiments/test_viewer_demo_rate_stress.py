@@ -1,7 +1,7 @@
 """End-to-end guard for the viewer demo's delivered rates.
 
-Issue #107's bar: the measured topic rates stay true up to 100 Hz. This
-spawns the real demo and asserts every rate badge reaches its demand, in
+The delivered-rate bar: measured topic rates stay true up to 100 Hz.
+This spawns the real demo and asserts every rate badge reaches its demand, in
 both configurations: the plain 20 Hz demo (`./cmd.sh 1` -- the guard that
 was missing when the default path sagged to ~17.8 Hz images) and the
 100 Hz rate-stress run with the zero-latency ground-truth flow.

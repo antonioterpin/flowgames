@@ -1,4 +1,4 @@
-"""Spawn-config injection contract (issue #143).
+"""Spawn-config injection contract.
 
 The environment adds orchestration keys to the config of every process it
 spawns. Component config validators must accept those keys without warning,
@@ -41,8 +41,8 @@ def test_spawn_config_records_every_injected_key() -> None:
     """Every key _spawn_config adds is listed under INJECTED_KEYS_KEY.
 
     This is the invariant the component-side validator relies on: an
-    injected key missing from the record would resurface issue #143 as a
-    spurious unknown-key warning on every orchestrated run.
+    injected key missing from the record resurfaces as a spurious
+    unknown-key warning on every orchestrated run.
     """
     user_config: dict[str, Any] = {
         "actuator_model": "Maxon",
@@ -76,7 +76,7 @@ def test_env_built_actuator_config_parses_without_warning(
 ) -> None:
     """An env-spawned actuator config raises no unknown-key warning.
 
-    The issue #143 regression test: env_node_name and command_topic are
+    The regression this pins: env_node_name and command_topic are
     injected by the env and read by nothing on the actuator side, yet they
     must not be reported next to real typos.
     """

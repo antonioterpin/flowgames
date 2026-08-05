@@ -112,7 +112,7 @@ def test_visualize_flow_live_never_builds_a_figure(monkeypatch) -> None:
 
     A figure render costs ~35 ms of GIL-held work per frame; on the live
     MJPEG path that starves the viewer's pull loop and drops the measured
-    topic rates whenever the page is open (issue #107).
+    topic rates whenever the page is open.
     """
 
     def figure_bomb(*_args, **_kwargs):

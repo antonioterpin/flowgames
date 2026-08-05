@@ -257,7 +257,7 @@ def test_event_mode_past_run_start_time_does_not_spin(
     config: dict,
     network_config: TinyNetworkConfig,
 ) -> None:
-    """Event mode with a past run_start_time must not spin (issue #36).
+    """Event mode with a past run_start_time must not spin.
 
     In event-driven mode period is 0, and the environment always injects a past
     ``run_start_time``. The old ``while next_sample < now: next_sample +=

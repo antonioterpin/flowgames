@@ -97,7 +97,7 @@ def test_periodic_deadline_rejects_non_positive_period(period: float) -> None:
 def test_period_zero_past_start_returns_unchanged() -> None:
     """A zero period has no grid: return start unchanged, never spin.
 
-    This is the defect PR #15 / issue #36 fix: a naive
+    This pins the zero-period spin fix: a naive
     ``while start < now: start += period`` loop would advance by 0 forever.
     """
     start = 100.0

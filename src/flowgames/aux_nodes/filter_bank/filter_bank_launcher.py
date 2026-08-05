@@ -185,7 +185,7 @@ def launch_filter_bank(
     # Synchronize initial publish time with run_start_time. In event-driven
     # mode period is 0, so there is no grid to align to -- the helper leaves the
     # anchor unchanged (a naive `while next_sample < now: next_sample += period`
-    # loop would spin forever on a zero-length step; see issue #36).
+    # loop would spin forever on a zero-length step).
     now = time.perf_counter()
     anchor = run_start_time if run_start_time is not None else now
     next_publish = align_to_period_grid(anchor, now, period)
