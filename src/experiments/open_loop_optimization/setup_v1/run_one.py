@@ -76,3 +76,11 @@ if __name__ == "__main__":
         raise SystemExit("usage: run_one.py <cfg.yaml>")
     team_scores: dict[str, float] = run_one(cfg_path=sys.argv[1])
     print(f"{TEAM_SCORES_MARKER} {json.dumps(team_scores)}")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Exit without interpreter cleanup: goggles' atexit backstop waits up
+    # to 30 s for the logging host, which deliberately outlives this
+    # process to finish dispatching and syncing the trial's W&B runs.
+    # Everything the parent reads is flushed above, and the environment's
+    # own teardown already ran inside run_one.
+    os._exit(0)

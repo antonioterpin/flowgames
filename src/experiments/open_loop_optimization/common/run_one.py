@@ -371,11 +371,12 @@ def run_trial(
             # must not look identical to a clean exit in the parent's
             # relayed stdout.
             print(f"[olo run_one] WARNING: shutdown error: {exc}")
-        # Bounded: an unbounded finish() can wait for the detached goggles
-        # host to finish syncing this trial's W&B runs, which takes tens of
-        # seconds online. The host completes that sync on its own after this
-        # process exits; only the local event drain has to happen here.
-        gg.finish(timeout=10.0)
+        # Bounded to the local flush: the logging host deliberately outlives
+        # this process (it keeps dispatching and syncing this trial's W&B
+        # runs), and goggles' host-finalize wait would otherwise block here
+        # for that whole drain. The local client queue empties in
+        # milliseconds; only it has to be flushed before exiting.
+        gg.finish(timeout=2.0)
 
     return {
         aid: (sum(rs) / len(rs) if rs else 0.0)
