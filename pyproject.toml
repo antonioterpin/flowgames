@@ -42,7 +42,7 @@ classifiers = [
 
 # Core dependencies
 dependencies = [
-    "robo-goggles[wandb,jax]>=0.3.3",
+    "robo-goggles[wandb,jax]>=0.3.4",
     "jax",
     "tinyros>=0.2.1",
     "portal>=3.7.3,<3.8",
