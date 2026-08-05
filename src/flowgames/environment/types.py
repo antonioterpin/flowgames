@@ -158,6 +158,69 @@ class FlowGamesAction:
         )
 
 
+_BOOL_LIKE = (bool, np.bool_, JaxArray)
+_OBSERVATION_VALUE_TYPES = (
+    float,
+    int,
+    bool,
+    np.generic,
+    np.ndarray,
+    jax.Array,
+    type(None),
+)
+
+
+def _require_bool_like(value: Any, name: str) -> None:
+    """Raise unless the value is bool-like or a JAX scalar.
+
+    Args:
+        value: The field value to check.
+        name: The field name, used in the error message.
+    """
+    if not isinstance(value, _BOOL_LIKE):
+        raise ValueError(f"{name} must be bool-like or a JAX scalar")
+
+
+def _require_observation(observation: Any) -> None:
+    """Raise unless the observation is None or a string-keyed value mapping.
+
+    Args:
+        observation: The observation field value to check.
+    """
+    if observation is None:
+        return
+    if not isinstance(observation, dict):
+        raise ValueError("observation must be a dict or None")
+    for key, value in observation.items():
+        if not isinstance(key, str):
+            raise ValueError("observation keys must be strings")
+        if not isinstance(value, _OBSERVATION_VALUE_TYPES):
+            raise ValueError(
+                "observation values must be bool/scalar-like, "
+                "array-like, or None"
+            )
+
+
+def _require_topic_pairs(pairs: Any, value_type: type, message: str) -> None:
+    """Raise unless pairs is None or a tuple of (topic, value) pairs.
+
+    Args:
+        pairs: The field value to check.
+        value_type: The type each pair's second element must have.
+        message: The error message raised when the shape does not hold.
+    """
+    if pairs is None:
+        return
+    if not isinstance(pairs, tuple) or not all(
+        isinstance(pair, tuple)
+        and len(pair) == 2
+        and isinstance(pair[0], str)
+        and isinstance(pair[1], value_type)
+        for pair in pairs
+    ):
+        raise ValueError(message)
+
+
 @tree_util.register_pytree_node_class
 @dataclass(frozen=True)
 class FlowGamesFeedback:
@@ -211,46 +274,10 @@ class FlowGamesFeedback:
 
     def __post_init__(self):
         """Validate the types of the fields."""
-        if not isinstance(
-            self.ready,
-            (bool, np.bool_, JaxArray),
-        ):
-            raise ValueError("ready must be bool-like or a JAX scalar")
-
-        if not isinstance(
-            self.episode_done,
-            (bool, np.bool_, JaxArray),
-        ):
-            raise ValueError("episode_done must be bool-like or a JAX scalar")
-
-        if not isinstance(
-            self.run_done,
-            (bool, np.bool_, JaxArray),
-        ):
-            raise ValueError("run_done must be bool-like or a JAX scalar")
-
-        if self.observation is not None:
-            if not isinstance(self.observation, dict):
-                raise ValueError("observation must be a dict or None")
-            for k, v in self.observation.items():
-                if not isinstance(k, str):
-                    raise ValueError("observation keys must be strings")
-                if not isinstance(
-                    v,
-                    (
-                        float,
-                        int,
-                        bool,
-                        np.generic,
-                        np.ndarray,
-                        jax.Array,
-                        type(None),
-                    ),
-                ):
-                    raise ValueError(
-                        "observation values must be bool/scalar-like, "
-                        "array-like, or None"
-                    )
+        _require_bool_like(self.ready, "ready")
+        _require_bool_like(self.episode_done, "episode_done")
+        _require_bool_like(self.run_done, "run_done")
+        _require_observation(self.observation)
 
         if self.reward is not None and not isinstance(
             self.reward,
@@ -258,34 +285,18 @@ class FlowGamesFeedback:
         ):
             raise ValueError("reward must be float-like or a JAX scalar")
 
-        if not isinstance(self.complete, (bool, np.bool_, JaxArray)):
-            raise ValueError("complete must be bool-like or a JAX scalar")
-
-        if self.obs_freshness is not None:
-            if not isinstance(self.obs_freshness, tuple) or not all(
-                isinstance(p, tuple)
-                and len(p) == 2
-                and isinstance(p[0], str)
-                and isinstance(p[1], str)
-                for p in self.obs_freshness
-            ):
-                raise ValueError(
-                    "obs_freshness must be a tuple of (topic, status) string "
-                    "pairs or None"
-                )
-
-        if self.obs_counts is not None:
-            if not isinstance(self.obs_counts, tuple) or not all(
-                isinstance(p, tuple)
-                and len(p) == 2
-                and isinstance(p[0], str)
-                and isinstance(p[1], int)
-                for p in self.obs_counts
-            ):
-                raise ValueError(
-                    "obs_counts must be a tuple of (topic, count) pairs "
-                    "or None"
-                )
+        _require_bool_like(self.complete, "complete")
+        _require_topic_pairs(
+            self.obs_freshness,
+            str,
+            "obs_freshness must be a tuple of (topic, status) string "
+            "pairs or None",
+        )
+        _require_topic_pairs(
+            self.obs_counts,
+            int,
+            "obs_counts must be a tuple of (topic, count) pairs " "or None",
+        )
 
     def tree_flatten(self) -> tuple[tuple[Any, ...], Any]:
         """Flatten the FlowGamesFeedback for JAX tree utilities."""

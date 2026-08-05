@@ -82,23 +82,26 @@ def _published_torque(
 
 def test_published_torque_is_plus_one_at_full_amp_low_freq() -> None:
     """Max published torque: full amplitude at f_low (1 Hz) -> +1."""
-    assert _published_torque(1.0, 1.0) == pytest.approx(
-        1.0, abs=1e-6
-    ), f"Full amplitude at f_low is the maximum, got {_published_torque(1.0, 1.0)}"
+    assert _published_torque(1.0, 1.0) == pytest.approx(1.0, abs=1e-6), (
+        "Full amplitude at f_low is the maximum, got"
+        f" {_published_torque(1.0, 1.0)}"
+    )
 
 
 def test_published_torque_is_minus_one_at_full_amp_high_freq() -> None:
     """Min published torque: full amplitude at f_high (3 Hz) -> -1."""
-    assert _published_torque(1.0, 3.0) == pytest.approx(
-        -1.0, abs=1e-6
-    ), f"Full amplitude at f_high is the minimum, got {_published_torque(1.0, 3.0)}"
+    assert _published_torque(1.0, 3.0) == pytest.approx(-1.0, abs=1e-6), (
+        "Full amplitude at f_high is the minimum, got"
+        f" {_published_torque(1.0, 3.0)}"
+    )
 
 
 def test_published_torque_is_zero_at_midpoint_freq() -> None:
     """The frequency sign crosses zero at the 2 Hz midpoint."""
-    assert _published_torque(1.0, 2.0) == pytest.approx(
-        0.0, abs=1e-6
-    ), f"The frequency sign crosses zero at the midpoint, got {_published_torque(1.0, 2.0)}"
+    assert _published_torque(1.0, 2.0) == pytest.approx(0.0, abs=1e-6), (
+        "The frequency sign crosses zero at the midpoint, got"
+        f" {_published_torque(1.0, 2.0)}"
+    )
 
 
 def test_constant_command_has_zero_torque() -> None:
@@ -110,9 +113,10 @@ def test_constant_command_has_zero_torque() -> None:
 
 def test_torque_is_linear_in_amplitude() -> None:
     """G is linear in amplitude below the cap: half amplitude -> half torque."""
-    assert _published_torque(0.5, 1.0) == pytest.approx(
-        0.5, abs=1e-6
-    ), f"Below the cap the gain is linear in amplitude, got {_published_torque(0.5, 1.0)}"
+    assert _published_torque(0.5, 1.0) == pytest.approx(0.5, abs=1e-6), (
+        "Below the cap the gain is linear in amplitude, got"
+        f" {_published_torque(0.5, 1.0)}"
+    )
 
 
 def test_bias_does_not_change_torque() -> None:
@@ -156,9 +160,10 @@ def test_robust_to_interleaved_duplicate_pushes() -> None:
     assert (
         torque is not None
     ), "The law must have warmed up and published a torque."
-    assert -float(torque) == pytest.approx(
-        clean, abs=1e-2
-    ), f"A duplicate push must not disturb the torque: {-float(torque)} vs {clean}"
+    assert -float(torque) == pytest.approx(clean, abs=1e-2), (
+        f"A duplicate push must not disturb the torque: {-float(torque)} vs"
+        f" {clean}"
+    )
 
 
 def test_argmax_is_full_amp_low_freq_argmin_is_full_amp_high_freq() -> None:
@@ -250,18 +255,20 @@ def test_resonance_peak_tracks_prop_level_monotonically() -> None:
             f: _published_torque(1.0, f, prop=prop, **_shift_params())
             for f in freqs
         }
-        assert (
-            max(grid, key=lambda k: grid[k]) == expected_peak
-        ), f"The argmax must track f_low + df, got {max(grid, key=lambda k: grid[k])}"
+        assert max(grid, key=lambda k: grid[k]) == expected_peak, (
+            "The argmax must track f_low + df, got"
+            f" {max(grid, key=lambda k: grid[k])}"
+        )
 
 
 def test_props_ignored_without_freq_shift_key() -> None:
     """No ``freq_shift_key`` -> a propeller command cannot affect the torque."""
     base = _published_torque(1.0, 1.0)
     with_prop = _published_torque(1.0, 1.0, prop=0.9)
-    assert with_prop == pytest.approx(
-        base, abs=1e-6
-    ), f"Without freq_shift_key a propeller cannot move the torque: {with_prop} vs {base}"
+    assert with_prop == pytest.approx(base, abs=1e-6), (
+        "Without freq_shift_key a propeller cannot move the torque:"
+        f" {with_prop} vs {base}"
+    )
 
 
 # --- Time base, windowing, and robustness --------------------------------
@@ -373,9 +380,10 @@ def test_frequencies_above_f_high_are_not_a_flat_optimum() -> None:
     """
     at_high = _published_torque(1.0, 3.0)
     above = [_published_torque(1.0, f) for f in (3.5, 4.0)]
-    assert at_high == pytest.approx(
-        -1.0, abs=1e-6
-    ), f"f_high must be a unique minimum, not the start of a plateau, got {at_high}"
+    assert at_high == pytest.approx(-1.0, abs=1e-6), (
+        "f_high must be a unique minimum, not the start of a plateau, got"
+        f" {at_high}"
+    )
     for f_t in above:
         assert f_t > at_high + 1e-3, "plateau above f_high"
 
@@ -418,9 +426,10 @@ def test_shift_actuator_is_never_used_as_the_command_source() -> None:
     assert (
         torque is not None
     ), "The law must have warmed up and published a torque."
-    assert -float(torque) == pytest.approx(
-        1.0, abs=1e-6
-    ), f"The propeller topic must not be read as the command, got {-float(torque)}"
+    assert -float(torque) == pytest.approx(1.0, abs=1e-6), (
+        "The propeller topic must not be read as the command, got"
+        f" {-float(torque)}"
+    )
 
 
 def test_frequency_estimate_is_robust_to_jittered_timestamps() -> None:
@@ -450,9 +459,10 @@ def test_frequency_estimate_is_robust_to_jittered_timestamps() -> None:
         torque is not None
     ), "The law must have warmed up and published a torque."
     # Same optimum as the uniform case, within the jitter's tolerance.
-    assert -float(torque) == pytest.approx(
-        1.0, abs=5e-2
-    ), f"Jittered timestamps must not bias the recovered frequency, got {-float(torque)}"
+    assert -float(torque) == pytest.approx(1.0, abs=5e-2), (
+        "Jittered timestamps must not bias the recovered frequency, got"
+        f" {-float(torque)}"
+    )
 
 
 def test_jittered_sampling_still_ranks_f_low_above_f_high() -> None:

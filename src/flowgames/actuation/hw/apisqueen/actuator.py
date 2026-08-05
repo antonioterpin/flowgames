@@ -39,8 +39,8 @@ class ActuatorApisqueen(Actuator):
         self.config = config
         if self.mode != "speed":
             raise ValueError(
-                f"Unsupported actuation mode '{self.mode}' for Apisqueen actuator. "
-                f"Only 'speed' mode is supported."
+                f"Unsupported actuation mode '{self.mode}' for Apisqueen"
+                " actuator. Only 'speed' mode is supported."
             )
         assert (
             summary_logger is not None
@@ -50,7 +50,8 @@ class ActuatorApisqueen(Actuator):
         self._command_state = np.zeros(config.n_actuators)
 
         summary_logger.info(
-            f"Connecting to Apisqueen hardware actuator for node: {self.config.name}"
+            "Connecting to Apisqueen hardware actuator for node:"
+            f" {self.config.name}"
         )
         self.serial_connection = self._connect()
         summary_logger.info("Hardware actuator connection established.")
@@ -121,11 +122,13 @@ class ActuatorApisqueen(Actuator):
                 self._feedback = np.array(json.loads(response)["rpm"])
             else:
                 episodic_logger.warning(
-                    f"rpm not in feedback response: {response}, node '{self.config.name}'"
+                    f"rpm not in feedback response: {response}, node"
+                    f" '{self.config.name}'"
                 )
         except json.JSONDecodeError as e:
             episodic_logger.error(
-                f"Bad actuation feedback response: {e}, node '{self.config.name}'"
+                f"Bad actuation feedback response: {e}, node"
+                f" '{self.config.name}'"
             )
             raise e
         return self._feedback
@@ -177,7 +180,8 @@ class ActuatorApisqueen(Actuator):
         response = self.serial_connection.readline().decode().strip()
         if "status" not in response:
             episodic_logger.error(
-                f"Unexpected response from the serial port: {response}, node '{self.config.name}'"
+                f"Unexpected response from the serial port: {response}, node"
+                f" '{self.config.name}'"
             )
             raise Exception("Unexpected response from the serial port.")
 
@@ -185,7 +189,8 @@ class ActuatorApisqueen(Actuator):
             response = json.loads(response)
         except Exception as e:
             episodic_logger.error(
-                f"Failed to parse response: {response}. Error: {e}, node '{self.config.name}'"
+                f"Failed to parse response: {response}. Error: {e}, node"
+                f" '{self.config.name}'"
             )
             raise e
 
@@ -196,7 +201,8 @@ class ActuatorApisqueen(Actuator):
             )
         else:
             episodic_logger.error(
-                f"Failed to set actuation: {response}, node '{self.config.name}'"
+                f"Failed to set actuation: {response}, node"
+                f" '{self.config.name}'"
             )
             raise Exception("Failed to set actuation.")
 
@@ -227,7 +233,7 @@ class ActuatorApisqueen(Actuator):
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Apisqueen actuator. "
-                f"Only 'speed' mode is supported."
+                "Only 'speed' mode is supported."
             )
         summary_logger.info(f"Setting Apisqueen actuator mode to: {mode}")
 

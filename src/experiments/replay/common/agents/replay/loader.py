@@ -144,7 +144,8 @@ def _load_dense_csv(
             continue
         if len(row) != len(header):
             raise ValueError(
-                f"{path}:{row_num}: expected {len(header)} columns, got {len(row)}"
+                f"{path}:{row_num}: expected {len(header)} columns, got"
+                f" {len(row)}"
             )
         for name, cell in zip(header, row):
             try:

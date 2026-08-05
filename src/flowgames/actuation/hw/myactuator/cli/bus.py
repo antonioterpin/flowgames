@@ -2,15 +2,42 @@
 
 from __future__ import annotations
 
+import importlib
 import time
 from collections.abc import Callable
-
-from canlib import Frame, canlib
-from canlib.canlib import MessageFlag
+from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import (
+    ERROR_FRAME_FLAG,
     tx_id,
 )
+
+# ERROR_FRAME_FLAG is re-exported (see __all__) so the CLI's parser and pure
+# helpers read the flag without importing a module that loads the native
+# Kvaser library; the backend loads only when a bus is actually constructed.
+
+
+def _load_canlib_backend() -> tuple[Any, Any]:
+    """Load the Kvaser Python/native backend or raise a regular exception.
+
+    Returns:
+        The backend's CAN frame type and ``canlib`` module.
+
+    Raises:
+        RuntimeError: If the Python package or native Kvaser library cannot be
+            loaded.
+    """
+    try:
+        # Loaded through importlib, not imported: the vendor's dll loader
+        # calls exit(1) when libcanlib is absent, and the tests intercept
+        # this call to cover that path without aborting the process.
+        package = importlib.import_module("canlib")
+        return package.Frame, package.canlib
+    except (Exception, SystemExit) as error:
+        raise RuntimeError(
+            "Unable to load the Kvaser CAN backend. Install both the canlib "
+            "Python package and its native libcanlib.so dependency."
+        ) from error
 
 
 def monotonic_time() -> float:
@@ -30,13 +57,14 @@ class MyActuatorBus:
 
     def __init__(self, channel: int, bitrate: int):
         """Initialize with Kvaser channel index and CAN bitrate constant."""
+        self._frame_type, self._canlib = _load_canlib_backend()
         self.channel = channel
         self.bitrate = bitrate
         self.ch = None
 
     def __enter__(self) -> MyActuatorBus:
         """Open the CAN channel and go bus-on."""
-        self.ch = canlib.openChannel(self.channel)
+        self.ch = self._canlib.openChannel(self.channel)
         self.ch.setBusParams(self.bitrate)
         self.ch.busOn()
         # Read status to clear stale error flags from previous sessions.
@@ -54,9 +82,10 @@ class MyActuatorBus:
 
     def read_status(self):
         """Read and return the current CAN bus status flags."""
-        assert (
-            self.ch is not None
-        ), "CAN channel is None in read_status; use the bus as a context manager"
+        assert self.ch is not None, (
+            "CAN channel is None in read_status; use the bus as a context"
+            " manager"
+        )
         return self.ch.readStatus()
 
     def write(self, arb_id: int, payload: bytes) -> None:
@@ -64,7 +93,9 @@ class MyActuatorBus:
         assert (
             self.ch is not None
         ), "CAN channel is None in write; use the bus as a context manager"
-        self.ch.write(Frame(id_=arb_id, data=bytearray(payload), dlc=8))
+        self.ch.write(
+            self._frame_type(id_=arb_id, data=bytearray(payload), dlc=8)
+        )
 
     def write_motor(self, motor_id: int, payload: bytes) -> None:
         """Send a CAN frame addressed to the given motor ID."""
@@ -81,7 +112,7 @@ class MyActuatorBus:
         ), "CAN channel is None in read_frame; use the bus as a context manager"
         try:
             return self.ch.read(timeout=max(0, int(timeout_ms)))
-        except canlib.CanNoMsg:
+        except self._canlib.CanNoMsg:
             return None
 
     def drain(self, duration_ms: int = 100) -> None:
@@ -92,7 +123,7 @@ class MyActuatorBus:
 
     def wait_for(
         self,
-        predicate: Callable[[Frame], bool],
+        predicate: Callable[[Any], bool],
         timeout_s: float,
         ignore_error_frames: bool = True,
     ):
@@ -103,7 +134,7 @@ class MyActuatorBus:
             f = self.read_frame(timeout_ms=min(100, remaining_ms))
             if f is None:
                 continue
-            if ignore_error_frames and (f.flags & MessageFlag.ERROR_FRAME):
+            if ignore_error_frames and (f.flags & ERROR_FRAME_FLAG):
                 continue
             if predicate(f):
                 return f
@@ -111,7 +142,8 @@ class MyActuatorBus:
 
 
 __all__ = [
+    "ERROR_FRAME_FLAG",
     "MyActuatorBus",
-    "monotonic_time",
     "maybe_write_sync",
+    "monotonic_time",
 ]

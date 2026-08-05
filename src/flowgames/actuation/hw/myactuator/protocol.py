@@ -26,6 +26,16 @@ try:
 except BaseException:  # pragma: no cover - driver-absent path
     _canlib = None
 
+# canlib's ``MessageFlag.ERROR_FRAME``, carried on ``Frame.flags`` for
+# bus-error frames. Callers holding a loaded driver read the live value and
+# fall back to this; callers that must stay driver-free use it directly. It
+# lives here because this module imports without libcanlib.
+ERROR_FRAME_FLAG = 0x20
+
+# Wire unit is deg/s; the public actuator interface and the CLI use RPM.
+# 1 RPM = 360 deg / 60 s = 6 deg/s.
+DEG_S_PER_RPM = 6.0
+
 
 class CanBitrate(str, Enum):
     """Supported CAN bus bitrates for Kvaser interfaces.
@@ -131,7 +141,7 @@ class MyActuatorSpeedCommand:
         payload[1] = 0x00
         payload[2] = 0x00
         payload[3] = 0x00
-        speed_control = int(round(self.speed_dps * 100.0))
+        speed_control = round(self.speed_dps * 100.0)
         speed_control = max(-(2**31), min(2**31 - 1, speed_control))
         payload[4:8] = struct.pack("<i", speed_control)
         return payload

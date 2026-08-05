@@ -14,8 +14,6 @@ from numpy.typing import NDArray
 
 from flowgames.settings import DEBUG
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
 logging_state: LoggingState
 LogValue = NDArray[np.generic] | int | float | np.number
 
@@ -47,6 +45,8 @@ class LoggingState:
     summary_start_time: float | None = None
     episode_start_time: float | None = None
     episodic_enabled: bool = True
+    summary_logger: gg.GogglesLogger | None = None
+    episodic_logger: gg.GogglesLogger | None = None
 
 
 # Initialize logging_state
@@ -154,13 +154,14 @@ def stop_episode_logging(*, create_next_logger: bool = True) -> None:
         new_name = logging_state.name
         logging_state.episode_number = new_episode_number
 
-    global episodic_logger
-    episodic_logger = gg.get_logger(
+    next_logger = gg.get_logger(
         f"flowgames.episode{new_episode_number}.{new_name}",
         scope=f"flowgames.episode{new_episode_number}.{new_name}",
         with_metrics=True,
         config_wandb={"node_id": new_name, "type": "episodes"},
     )
+    with logging_state.lock:
+        logging_state.episodic_logger = next_logger
 
 
 def start_episode_logging(
@@ -179,7 +180,8 @@ def get_loggers() -> tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
     Returns:
         Tuple of (summary_logger, episodic_logger).
     """
-    return summary_logger, episodic_logger
+    with logging_state.lock:
+        return logging_state.summary_logger, logging_state.episodic_logger
 
 
 def set_loggers(
@@ -192,9 +194,9 @@ def set_loggers(
         general_log: general Goggles logger.
         episodic_log: Episodic Goggles logger.
     """
-    global summary_logger, episodic_logger
-    summary_logger = general_log
-    episodic_logger = episodic_log
+    with logging_state.lock:
+        logging_state.summary_logger = general_log
+        logging_state.episodic_logger = episodic_log
 
 
 def log_value(
@@ -219,7 +221,7 @@ def log_value(
     now = time.perf_counter()
     with logging_state.lock:
         if logger_type == "summary":
-            logger = summary_logger
+            logger = logging_state.summary_logger
             step = logging_state.summary_step
             logging_state.summary_step += 1
             if custom_step is None:
@@ -231,7 +233,7 @@ def log_value(
         elif logger_type == "episodic":
             if not logging_state.episodic_enabled:
                 return
-            logger = episodic_logger
+            logger = logging_state.episodic_logger
             step = logging_state.episodic_step
             logging_state.episodic_step += 1
             if custom_step is None:

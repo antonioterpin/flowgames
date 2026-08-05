@@ -115,6 +115,44 @@ def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
     return max(900.0, per_episode * max(n_ep, 1) + 180.0)
 
 
+def _trial_env(
+    *,
+    run_timestamp: str,
+    trial_id: int,
+    solver_name: str | None,
+    extra_port_env_vars: tuple[str, ...],
+) -> dict[str, str]:
+    """Build the environment one trial subprocess runs under.
+
+    Args:
+        run_timestamp: Shared timestamp grouping this solver invocation.
+        trial_id: Index of the trial within the invocation.
+        solver_name: Solver to record for W&B, or None to leave it unset.
+        extra_port_env_vars: Port vars this setup binds beyond the shared
+            set.
+
+    Returns:
+        A copy of the current environment carrying the trial's ports,
+        socket path and run identifiers.
+    """
+    env = os.environ.copy()
+    # Fresh free port per resource per trial: never collide with a
+    # concurrent trial, a stale prior trial, or another operator.
+    # dict.fromkeys dedupes while preserving order.
+    for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
+        env[var] = str(_free_port())
+    if "GOGGLES_SOCKET" in env:
+        # Suffixed with the run timestamp too so concurrent solver
+        # invocations sharing a base path cannot collide on a trial id.
+        env["GOGGLES_SOCKET"] = (
+            f"{env['GOGGLES_SOCKET']}.{run_timestamp}.t{trial_id}"
+        )
+    env["FLOWGAMES_EXPERIMENT_TIMESTAMP"] = run_timestamp
+    if solver_name is not None:
+        env["FLOWGAMES_SOLVER"] = solver_name
+    return env
+
+
 def make_evaluator(
     *,
     base_cfg: DictConfig,
@@ -203,21 +241,12 @@ def make_evaluator(
             OmegaConf.save(trial_cfg, cfg_f)
             cfg_path = cfg_f.name
 
-        env = os.environ.copy()
-        # Fresh free port per resource per trial: never collide with a
-        # concurrent trial, a stale prior trial, or another operator.
-        # dict.fromkeys dedupes while preserving order.
-        for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
-            env[var] = str(_free_port())
-        if "GOGGLES_SOCKET" in env:
-            # Suffixed with the run timestamp too so concurrent solver
-            # invocations sharing a base path cannot collide on a trial id.
-            env["GOGGLES_SOCKET"] = (
-                f"{env['GOGGLES_SOCKET']}.{run_timestamp}.t{trial_id}"
-            )
-        env["FLOWGAMES_EXPERIMENT_TIMESTAMP"] = run_timestamp
-        if solver_name is not None:
-            env["FLOWGAMES_SOLVER"] = solver_name
+        env = _trial_env(
+            run_timestamp=run_timestamp,
+            trial_id=trial_id,
+            solver_name=solver_name,
+            extra_port_env_vars=extra_port_env_vars,
+        )
 
         cmd = [sys.executable, "-m", run_one_module, cfg_path]
 

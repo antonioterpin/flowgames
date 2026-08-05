@@ -56,10 +56,10 @@ def run_sinusoidal_actuation(
 
     if max_possible_speed > MAX_SPEED or min_possible_speed < -MAX_SPEED:
         raise ValueError(
-            f"Speed would exceed safety limit of {MAX_SPEED}. "
-            f"Max speed: {max_possible_speed:.3f}, Min speed: {min_possible_speed:.3f}. "
-            f"Please choose bias and ampl values such that "
-            f"|bias + ampl| <= {MAX_SPEED} and |bias - ampl| <= {MAX_SPEED}."
+            f"Speed would exceed safety limit of {MAX_SPEED}. Max speed:"
+            f" {max_possible_speed:.3f}, Min speed: {min_possible_speed:.3f}."
+            " Please choose bias and ampl values such that |bias + ampl| <="
+            f" {MAX_SPEED} and |bias - ampl| <= {MAX_SPEED}."
         )
     n_actuators = actuator.config.n_actuators
 
@@ -75,7 +75,8 @@ def run_sinusoidal_actuation(
                 time.sleep(0.1)
 
         logger.info(
-            f"Starting sinusoidal control | freq={freq_hz} Hz | ampl={ampl} | bias={bias}"
+            f"Starting sinusoidal control | freq={freq_hz} Hz | ampl={ampl} |"
+            f" bias={bias}"
         )
 
         pace = PacedLoop(rate_hz=30.0)
@@ -139,8 +140,10 @@ def main() -> None:
     parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG,
-        help="Path to the Apisqueen config YAML (default: the copy next to "
-        "this script, so any working directory works).",
+        help=(
+            "Path to the Apisqueen config YAML (default: the copy next to "
+            "this script, so any working directory works)."
+        ),
     )
     parser.add_argument(
         "--detect-port",

@@ -45,9 +45,10 @@ def test_sim_set_and_get_datarate(
 ) -> None:
     """Valid datarates are accepted and returned correctly."""
     sim_sensor.set_datarate(50)
-    assert (
-        sim_sensor.get_datarate() == "50"
-    ), f"The datarate must round-trip as a string, got {sim_sensor.get_datarate()}"
+    assert sim_sensor.get_datarate() == "50", (
+        "The datarate must round-trip as a string, got"
+        f" {sim_sensor.get_datarate()}"
+    )
 
 
 @pytest.mark.parametrize("rate", [0, -10, "fast", None])

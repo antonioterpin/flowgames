@@ -108,7 +108,6 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
     create_component_loggers,
-    get_loggers,
     log_value,
     set_loggers,
 )
@@ -242,8 +241,7 @@ def _publish_lifecycle_info(
             publisher.log_transport_health(force=True)
     except Exception as e:
         logger.error(
-            f"Failed to publish camera lifecycle state '{message.state}': "
-            f"{e}"
+            f"Failed to publish camera lifecycle state '{message.state}': {e}"
         )
 
 
@@ -274,7 +272,9 @@ def _log_full_payloads_if_due(
     return True
 
 
-def launch_camera(
+# The real-time loop owns coupled deadlines and per-frame buffers in one scope;
+# keeping that state local makes missed-slot and fresh-frame behavior explicit.
+def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     config: dict[str, Any],
     _: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -307,29 +307,24 @@ def launch_camera(
 
     # Lazy import JAX and ImagePublisher: must run after CUDA_VISIBLE_DEVICES
     # is set above, else JAX grabs the wrong/all GPUs at import.
-    import jax  # noqa: PLC0415
-    import jax.numpy as jnp  # noqa: PLC0415
+    import jax  # noqa: PLC0415 - must follow CUDA device selection
+    import jax.numpy as jnp  # noqa: PLC0415 - same initialization constraint
 
-    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
+    # ImagePublisher imports JAX, so loading it earlier has the same GPU hazard.
+    from flowgames.vision.publisher import (  # noqa: PLC0415
+        ImagePublisher,
+    )
 
     name = config["name"]
     info_topic = config["info_topic"]
     run_start_time = config.get("run_start_time")
 
-    global summary_logger, episodic_logger
-    _summary_logger, _episodic_logger = create_component_loggers(
+    summary_logger, episodic_logger = create_component_loggers(
         name=name,
         first_episode_number=config["first_episode_number"],
         run_start_time=run_start_time,
     )
-    set_loggers(_summary_logger, _episodic_logger)
-    summary_logger, episodic_logger = get_loggers()
-    assert (
-        summary_logger is not None
-    ), "summary_logger is None in camera_launcher"
-    assert (
-        episodic_logger is not None
-    ), "episodic_logger is None in camera_launcher"
+    set_loggers(summary_logger, episodic_logger)
 
     if run_start_time is None:
         summary_logger.warning(
@@ -489,8 +484,7 @@ def launch_camera(
                 image_publisher.stop()
         except Exception as e:
             summary_logger.error(
-                f"Error while stopping camera node '{name}' after startup: "
-                f"{e}"
+                f"Error while stopping camera node '{name}' after startup: {e}"
             )
         if not startup_failed:
             _publish_lifecycle_info(
@@ -591,7 +585,9 @@ def launch_camera(
                         log_array_stats(
                             array=image_pair,
                             prefix=f"{name}/image",
-                            timing_prefix=f"timing/{name}/images_stats_compute_time_s",
+                            timing_prefix=(
+                                f"timing/{name}/images_stats_compute_time_s"
+                            ),
                             channel_names=("1", "2"),
                         )
                     _log_full_payloads_if_due(
@@ -622,12 +618,14 @@ def launch_camera(
                 seeding_image2_jax = None
 
                 if "flow" in due_topics or "seeding_density" in due_topics:
-                    assert (
-                        image1 is not None
-                    ), "image1 is None when trying to compute flow or seeding density"
-                    assert (
-                        image2 is not None
-                    ), "image2 is None when trying to compute flow or seeding density"
+                    assert image1 is not None, (
+                        "image1 is None when trying to compute flow or seeding"
+                        " density"
+                    )
+                    assert image2 is not None, (
+                        "image2 is None when trying to compute flow or seeding"
+                        " density"
+                    )
                     start_moving_to_device = time.perf_counter()
 
                     same_input_shape = (
@@ -732,7 +730,9 @@ def launch_camera(
                         log_array_stats(
                             array=flow,
                             prefix=f"{name}/flow",
-                            timing_prefix=f"timing/{name}/flow_stats_compute_time_s",
+                            timing_prefix=(
+                                f"timing/{name}/flow_stats_compute_time_s"
+                            ),
                             channel_names=("x", "y"),
                         )
                     _log_full_payloads_if_due(
@@ -773,12 +773,14 @@ def launch_camera(
                     summary_logger.debug(
                         "Computing and publishing seeding density."
                     )
-                    assert (
-                        seeding_image1_jax is not None
-                    ), "seeding_image1_jax is None when trying to compute seeding density"
-                    assert (
-                        seeding_image2_jax is not None
-                    ), "seeding_image2_jax is None when trying to compute seeding density"
+                    assert seeding_image1_jax is not None, (
+                        "seeding_image1_jax is None when trying to compute"
+                        " seeding density"
+                    )
+                    assert seeding_image2_jax is not None, (
+                        "seeding_image2_jax is None when trying to compute"
+                        " seeding density"
+                    )
                     start_computing_seeding_density = time.perf_counter()
                     seeding_density_jax = (
                         image_publisher.compute_seeding_density(
@@ -869,7 +871,8 @@ def launch_camera(
                 image_publisher.stop()
         except Exception as e:
             summary_logger.error(
-                f"Error while stopping camera node '{image_publisher.name}': error:{e}"
+                f"Error while stopping camera node '{image_publisher.name}':"
+                f" error:{e}"
             )
         if not launcher_failed:
             _publish_lifecycle_info(

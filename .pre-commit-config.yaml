@@ -10,31 +10,9 @@ repos:
     hooks:
       - id: ruff
         stages: [pre-commit, pre-push]
-        # Use hook-level exclude so it actually skips in pre-commit
-        exclude: ^(examples/|src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/)
-        args:
-          [
-            "--fix",
-            "--line-length=80",
-            "--config=lint.pycodestyle.max-doc-length=80",
-            # Docstring & pandas rules; D includes D419 so this is enough.
-            # W505 enforces 80-col limit on docstrings/comments too.
-            # PT is flake8-pytest-style: parametrize/fixture hygiene and
-            # pytest.raises narrowness, the test-suite rules pyproject.toml
-            # selects but this --select overrides away.
-            "--select=D,PD,W505,PT",
-            # Keep D211 (no-blank-line-before-class) by ignoring conflicts:
-          ]
-      - id: ruff
-        name: ruff-typing-modernizer
-        stages: [pre-commit, pre-push]
+        # Vendored Dreamer code is outside the project's lint contract.
         exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
-        args:
-          [
-            "--fix",
-            "--select=UP,F401,F811,I",  # UP = pyupgrade rules for modern typing, F401 = unused imports, F811 = redefined unused, I = isort
-            "--line-length=80",
-          ]
+        args: ["--fix"]
 
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.19.0
@@ -76,6 +54,15 @@ repos:
         language: script
         types_or: [python, markdown]
         exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+      - id: lint-conventions
+        name: lint-conventions
+        # language: script for the same reason as the hooks above -- it runs
+        # in the code-style CI job, which installs pre-commit only.
+        entry: scripts/check_lint_conventions.py
+        language: script
+        files: ^(src|tests|scripts)/
+        types: [python]
+        exclude: ^src/experiments/drag_control/common/agents/dreamer/
       - id: assert-messages
         name: assert-messages
         # language: script for the same reason as the hooks above -- it runs

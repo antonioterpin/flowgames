@@ -102,8 +102,7 @@ class CommandNode(TinyNode):
         self.seeding_density_count += 1
         if self.verbose:
             logger.info(
-                "Seeding density message "
-                f"#{self.seeding_density_count}: {msg}"
+                f"Seeding density message #{self.seeding_density_count}: {msg}"
             )
 
     def on_info(self, info_data: dict[str, Any]) -> None:
@@ -245,7 +244,8 @@ def main(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=(
-            "Vision Launcher Analysis - Monitor images, flow, and seeding density"
+            "Vision Launcher Analysis - Monitor images, flow, and seeding"
+            " density"
         )
     )
     parser.add_argument(

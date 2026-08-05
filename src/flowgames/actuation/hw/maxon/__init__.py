@@ -3,4 +3,4 @@
 from .actuator import ActuatorMaxon
 from .config import ActuatorConfigMaxon
 
-__all__ = ["ActuatorMaxon", "ActuatorConfigMaxon"]
+__all__ = ["ActuatorConfigMaxon", "ActuatorMaxon"]

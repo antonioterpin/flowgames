@@ -14,8 +14,7 @@ import numpy as np
 import pytest
 from serial import SerialException
 
-import flowgames.torque.hw.gsv3 as gsv3
-from flowgames.torque.hw import TorqueSensorGSV
+from flowgames.torque.hw import TorqueSensorGSV, gsv3
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from flowgames.usb import UsbSerialPort
 

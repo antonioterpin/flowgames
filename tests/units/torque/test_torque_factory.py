@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-import flowgames.torque.factory as factory
+from flowgames.torque import factory
 from flowgames.torque.factory import get_torque_sensor
 from flowgames.torque.sim.sinusoid import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
@@ -72,9 +72,10 @@ def test_hardware_builds_the_gsv_sensor(
 
     sensor = get_torque_sensor(config)
 
-    assert isinstance(
-        sensor, StubGSV
-    ), f"On hardware the factory must build the GSV-3 driver, got {type(sensor)}"
+    assert isinstance(sensor, StubGSV), (
+        "On hardware the factory must build the GSV-3 driver, got"
+        f" {type(sensor)}"
+    )
     assert built == [config], "The caller's config must reach the driver"
 
 
@@ -99,9 +100,10 @@ def test_the_factory_reads_its_own_module_level_flag() -> None:
     Anything trying to flip the backend must patch it in this module;
     setting ``FLOWGAMES_SIM`` after import has no effect here.
     """
-    assert isinstance(
-        factory.RUN_ON_HARDWARE, bool
-    ), f"The flag is imported by value and bound at import time, got {factory.RUN_ON_HARDWARE!r}"
+    assert isinstance(factory.RUN_ON_HARDWARE, bool), (
+        "The flag is imported by value and bound at import time, got"
+        f" {factory.RUN_ON_HARDWARE!r}"
+    )
 
 
 def test_the_built_sensor_exposes_the_publisher_facing_interface(

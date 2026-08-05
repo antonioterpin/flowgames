@@ -30,7 +30,8 @@ class ActuatorSimApisqueen(ActuatorSim):
             summary_logger is not None
         ), "summary_logger is None in ActuatorSimApisqueen __init__"
         summary_logger.info(
-            f"Initialized simulated Apisqueen actuator with {config.n_actuators} motors."
+            "Initialized simulated Apisqueen actuator with"
+            f" {config.n_actuators} motors."
         )
 
     def _apply_command(
@@ -78,7 +79,7 @@ class ActuatorSimApisqueen(ActuatorSim):
         if mode != "speed":
             raise ValueError(
                 f"Unsupported actuation mode '{mode}' for Apisqueen actuator. "
-                f"Only 'speed' mode is supported."
+                "Only 'speed' mode is supported."
             )
         summary_logger.info(
             f"Setting simulated Apisqueen actuator mode to: {mode}"

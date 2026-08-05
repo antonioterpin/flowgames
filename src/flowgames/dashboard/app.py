@@ -149,6 +149,8 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
     absent node; the reason lands in the log and in the UI's not-detected
     strip. The web server itself always comes up.
     """
+    # settings reads the environment at import; deferring keeps the web
+    # server importable before the hardware flag is set.
     from flowgames.settings import RUN_ON_HARDWARE  # noqa: PLC0415
 
     if not RUN_ON_HARDWARE:
@@ -166,6 +168,8 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
                     "has no bus scan; keeping the configured motors."
                 )
                 continue
+            # The MyActuator driver needs the Kvaser bindings, which
+            # only the hardware branch may require.
             from flowgames.actuation.hw.myactuator import (  # noqa: PLC0415
                 CanBitrate,
             )
@@ -276,6 +280,7 @@ def shared(name: str) -> Response:
     mimetype = _SHARED_ASSETS.get(name)
     if mimetype is None:
         return Response("Not found", status=404)
+    # Only the static-asset route reads packaged files.
     import importlib.resources as ir  # noqa: PLC0415
 
     asset = ir.files("flowgames.viewer").joinpath("static", name)

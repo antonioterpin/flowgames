@@ -235,6 +235,7 @@ select = [
     "I",      # isort
     "N",      # pep8-naming
     "D",      # pydocstyle
+    "PD",     # pandas-vet
     "PL",     # pylint
     "PT",     # flake8-pytest-style (parametrize, fixtures, raises)
     "RUF",    # ruff-specific rules
@@ -252,9 +253,21 @@ ignore = [
 [tool.ruff.lint.pyupgrade]
 # Keep this empty to use all pyupgrade rules
 
+[tool.ruff.lint.pep8-naming]
+# Tensor dimensions are the repository's documented uppercase-name exception.
+extend-ignore-names = ["H", "W", "B", "N", "T"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Allow magic values in tests
 "examples/*" = ["D"]          # Ignore docstring rules in examples
+# MyActuator tests import the driver only after the fake canlib fixture has
+# replaced the optional hardware bindings.
+"tests/units/actuation/hw/conftest.py" = ["PLC0415"]
+"tests/units/actuation/hw/test_myactuator_*.py" = ["PLC0415"]
+# The canlib fakes mirror the Kvaser SDK's camelCase method names, which is
+# what makes them substitutable for the real bindings.
+"tests/support/fake_canlib.py" = ["N802"]
+"tests/units/actuation/hw/test_myactuator_scan_bus.py" = ["N802"]
 # flake8-pytest-style describes test code; shipped modules and the
 # pre-commit scanners assert for their own reasons.
 "src/*" = ["PT"]

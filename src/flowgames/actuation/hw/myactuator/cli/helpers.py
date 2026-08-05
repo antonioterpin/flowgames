@@ -7,6 +7,7 @@ import argparse
 import goggles as gg
 
 from flowgames.actuation.hw.myactuator.protocol import (
+    DEG_S_PER_RPM,
     CanBitrate,
     MyActuatorFeedback,
     to_canlib_bitrate,
@@ -17,9 +18,6 @@ from flowgames.actuation.hw.myactuator.protocol import (
 logger = gg.get_logger(
     "flowgames.myactuator_cli", scope="flowgames.myactuator_cli"
 )
-
-# Wire unit is deg/s; CLI uses RPM.  1 RPM = 360 deg / 60 s = 6 deg/s.
-_DEG_S_PER_RPM = 6.0
 
 
 def parse_bitrate(value: str) -> int:
@@ -79,7 +77,7 @@ def format_can_status(status) -> str:
 
 def log_motor_status(feedback: MyActuatorFeedback) -> None:
     """Log a one-line summary of motor feedback in human-readable units."""
-    speed_rpm = feedback.speed_dps / _DEG_S_PER_RPM
+    speed_rpm = feedback.speed_dps / DEG_S_PER_RPM
     logger.info(
         f"motor={feedback.motor_id} "
         f"temp={feedback.temp_c}C "
@@ -90,10 +88,9 @@ def log_motor_status(feedback: MyActuatorFeedback) -> None:
 
 
 __all__ = [
+    "format_can_status",
+    "log_motor_status",
     "logger",
     "parse_bitrate",
     "parse_motor_speed",
-    "format_can_status",
-    "log_motor_status",
-    "_DEG_S_PER_RPM",
 ]

@@ -77,13 +77,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--seconds",
         type=float,
         default=10.0,
-        help="How long to keep running before finishing (default: 10.0). Use 0 for send-once.",
+        help=(
+            "How long to keep running before finishing (default: 10.0). Use 0"
+            " for send-once."
+        ),
     )
     p_speed.add_argument(
         "--send-rate-hz",
         type=float,
         default=20.0,
-        help="If > 0, re-send speed commands cyclically at this rate (default: 20.0). Use 0 for send-once.",
+        help=(
+            "If > 0, re-send speed commands cyclically at this rate (default:"
+            " 20.0). Use 0 for send-once."
+        ),
     )
     p_speed.add_argument(
         "--startup-burst",
@@ -95,7 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--inter-frame-delay-ms",
         type=float,
         default=2.0,
-        help="Delay between writes to different motors in a batch (default: 2.0 ms)",
+        help=(
+            "Delay between writes to different motors in a batch (default:"
+            " 2.0 ms)"
+        ),
     )
     p_speed.add_argument(
         "--monitor",
@@ -111,7 +120,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--read-timeout-ms",
         type=int,
         default=50,
-        help="CAN read timeout in ms while monitoring / waiting for acks (default: 50)",
+        help=(
+            "CAN read timeout in ms while monitoring / waiting for acks"
+            " (default: 50)"
+        ),
     )
     p_speed.add_argument(
         "--stop-ack-timeout",

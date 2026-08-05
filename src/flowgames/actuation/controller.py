@@ -19,9 +19,6 @@ from flowgames.logging import (
     log_value,
 )
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 VALID_CMDS = [
     "set_actuators",  # Set the actuators values
 ]
@@ -42,10 +39,9 @@ class ActuationController(ComponentNode):
             network_config: The network configuration.
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuationController __init__"
-        summary_logger.info(f"Initializing for node {actuator_config.name}.")
+        self._summary_logger.info(
+            f"Initializing for node {actuator_config.name}."
+        )
         self.actuator = get_actuator(actuator_config=actuator_config)
         self.actuator.register_callbacks(self)
         self.is_stopping = False
@@ -61,18 +57,17 @@ class ActuationController(ComponentNode):
         """Stop the ActuationController."""
         if self.is_stopping:
             return
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in ActuationController stop"
-        summary_logger.info(f"Stopping ActuationController node {self.name}...")
+        self._summary_logger.info(
+            f"Stopping ActuationController node {self.name}..."
+        )
         self.is_stopping = True
         try:
             self.actuator.stop()
-            summary_logger.info(
+            self._summary_logger.info(
                 f"Actuation stopped successfully for node {self.name}."
             )
         except Exception as e:
-            summary_logger.error(
+            self._summary_logger.error(
                 f"Failed to stop actuation for node {self.name}: {e}"
             )
         # stop() is terminal (guarded by is_stopping). Release any
@@ -83,23 +78,21 @@ class ActuationController(ComponentNode):
             try:
                 close()
             except Exception as e:
-                summary_logger.error(
+                self._summary_logger.error(
                     f"Failed to close actuator for node {self.name}: {e}"
                 )
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle actuation-controller specific commands."""
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in on_cmd actuation controller"
         t = time.perf_counter()
-        summary_logger.debug(
+        self._summary_logger.debug(
             f"Node '{self.name}' received command: {cmd.command}"
         )
 
         if self.is_stopping:
-            summary_logger.warning(
-                f"Node '{self.name}' received command '{cmd.command}' while stopping. Ignoring."
+            self._summary_logger.warning(
+                f"Node '{self.name}' received command '{cmd.command}' while"
+                " stopping. Ignoring."
             )
             return
 
@@ -110,7 +103,9 @@ class ActuationController(ComponentNode):
                 or "wait" not in cmd.data
             ):
                 raise ValueError(
-                    f"Command 'set_actuators' requires 'values', 'actuation_mode', and 'wait' in data. Received data: {cmd.data} in node '{self.name}'"
+                    "Command 'set_actuators' requires 'values',"
+                    " 'actuation_mode', and 'wait' in data. Received data:"
+                    f" {cmd.data} in node '{self.name}'"
                 )
             value = self._to_actuation_command(cmd.data["values"])
             actuation_mode = cmd.data["actuation_mode"]
@@ -162,7 +157,7 @@ class ActuationController(ComponentNode):
                     motor_id = int(k)
                 except (TypeError, ValueError) as e:
                     raise ValueError(
-                        f"motor id must be an integer or decimal string, "
+                        "motor id must be an integer or decimal string, "
                         f"got {k!r}"
                     ) from e
                 command[motor_id] = float(v)
@@ -185,17 +180,15 @@ class ActuationController(ComponentNode):
             np.ndarray: The current feedback of the actuators after applying the
             command.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in on_actuation_command"
         command = self._to_actuation_command(command)
-        episodic_logger.debug(f"Actuation command received: {command}.")
+        self._episodic_logger.debug(f"Actuation command received: {command}.")
         if self.is_stopping:
-            episodic_logger.warning(
-                f"Node '{self.name}' received actuation command while stopping. Ignoring."
+            self._episodic_logger.warning(
+                f"Node '{self.name}' received actuation command while stopping."
+                " Ignoring."
             )
             return np.zeros(len(command))
-        episodic_logger.debug(f"Received actuation command: {command}.")
+        self._episodic_logger.debug(f"Received actuation command: {command}.")
         start_command = time.perf_counter()
         success = False
         n_attempts = 0
@@ -204,12 +197,12 @@ class ActuationController(ComponentNode):
                 # Apply the command and get feedback
                 self.actuator.apply(command, wait=wait)
                 success = True
-                episodic_logger.debug(f"Set actuation to {command}.")
+                self._episodic_logger.debug(f"Set actuation to {command}.")
             except Exception as e:
-                episodic_logger.warning(f"Failed to set actuation: {e}.")
+                self._episodic_logger.warning(f"Failed to set actuation: {e}.")
                 n_attempts += 1
         if not success:
-            episodic_logger.error(
+            self._episodic_logger.error(
                 "Too many attempts to set actuation... Skipping."
             )
             self.fatal(
@@ -217,7 +210,7 @@ class ActuationController(ComponentNode):
             )
 
         feedback = self.actuator.get_feedback()
-        episodic_logger.debug(
+        self._episodic_logger.debug(
             f"Set actuation {command} with feedback {feedback}"
         )
         time_elapsed = time.perf_counter() - start_command
@@ -241,18 +234,17 @@ class ActuationController(ComponentNode):
         self,
     ) -> None:
         """Set the loggers for the ActuationController and its actuator."""
-        global summary_logger, episodic_logger
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.actuation.controller",
                 scope="flowgames.actuation.controller",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger
 
         # Also set loggers on the internal actuator if it exists
         if hasattr(self, "actuator"):

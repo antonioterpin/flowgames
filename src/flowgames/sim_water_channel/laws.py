@@ -16,6 +16,7 @@ under a deceptive transient rather than for a static optimum.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -101,6 +102,187 @@ def resonant_drag_law(
     return {"torque": gain * amplitude_at_f0}, new_state
 
 
+@dataclass(frozen=True)
+class _FactoredLawConfig:
+    """Normalized parameters for the factored drag benchmark law."""
+
+    window_s: float
+    gain: float
+    f_low: float
+    f_high: float
+    f_scan_max: float
+    update_hz: float
+    clock: Any
+    max_samples: int
+    min_samples: int
+
+    @classmethod
+    def from_params(cls, sim_params: dict[str, Any]) -> _FactoredLawConfig:
+        """Build and validate normalized law parameters.
+
+        Args:
+            sim_params: Raw factored-law tuning parameters.
+
+        Returns:
+            Normalized timing, frequency, gain, and buffer settings.
+
+        Raises:
+            ValueError: If the upper frequency bound is not greater than the
+                lower bound.
+        """
+        window_s = float(sim_params.get("window_s", 2.0))
+        f_low = float(sim_params.get("f_low", 1.0))
+        f_high = float(sim_params.get("f_high", 3.0))
+        if f_high <= f_low:
+            raise ValueError(
+                "factored_drag_law requires f_high > f_low (the band width "
+                f"divides the frequency term); got f_low={f_low}, "
+                f"f_high={f_high}."
+            )
+        f_scan_max = float(sim_params.get("freq_scan_max", 4.0))
+        update_hz = float(sim_params.get("update_hz", 30.0))
+        min_samples = max(2, int(np.ceil(2.0 * f_scan_max * window_s)))
+        max_samples = int(sim_params.get("max_samples", 0)) or max(
+            4 * min_samples,
+            int(np.ceil(8.0 * window_s * update_hz)),
+        )
+        return cls(
+            window_s=window_s,
+            gain=float(sim_params.get("gain", 1.0)),
+            f_low=f_low,
+            f_high=f_high,
+            f_scan_max=f_scan_max,
+            update_hz=update_hz,
+            clock=sim_params.get("clock"),
+            max_samples=max_samples,
+            min_samples=min_samples,
+        )
+
+
+def _resolve_factored_command(
+    sim_params: dict[str, Any], actuator_values: dict[str, Any]
+) -> tuple[Any, Any] | None:
+    """Resolve the oscillating command without selecting the shift actuator.
+
+    Args:
+        sim_params: Law parameters containing optional actuator keys.
+        actuator_values: Latest commands keyed by actuator name.
+
+    Returns:
+        The shift-actuator key and oscillating command, or ``None`` when no
+        oscillating command is available.
+    """
+    shift_key = sim_params.get("freq_shift_key")
+    key = sim_params.get("actuator_key")
+    if key is None:
+        candidates = [
+            candidate for candidate in actuator_values if candidate != shift_key
+        ]
+        if not candidates:
+            return None
+        key = candidates[0]
+    command = actuator_values.get(key)
+    if command is None:
+        return None
+    return shift_key, command
+
+
+def _update_factored_window(
+    settings: _FactoredLawConfig,
+    state_values: dict[str, Any],
+    command: Any,
+) -> tuple[list[tuple[float, float]], dict[str, Any], bool]:
+    """Append one sample, prune the window, and report warm-up readiness.
+
+    Args:
+        settings: Normalized factored-law timing and buffer settings.
+        state_values: Persistent step counter and sample-window state.
+        command: Latest oscillating actuator command.
+
+    Returns:
+        The pruned sample window, updated persistent state, and whether enough
+        time and samples have accumulated for estimation.
+    """
+    step = int(state_values.get("step", 0))
+    now = (
+        float(settings.clock())
+        if settings.clock is not None
+        else step / settings.update_hz
+    )
+    value = float(np.atleast_1d(command)[0])
+    previous: list[tuple[float, float]] = list(state_values.get("buf", []))
+    buffer = [
+        (timestamp, sample)
+        for timestamp, sample in previous
+        if timestamp > now - settings.window_s
+    ]
+    t_start = (
+        now
+        if previous and not buffer
+        else float(state_values.get("t_start", now))
+    )
+    buffer.append((now, value))
+    buffer = buffer[-settings.max_samples :]
+    new_state = {"buf": buffer, "t_start": t_start, "step": step + 1}
+    ready = (
+        now - t_start >= settings.window_s
+        and len(buffer) >= settings.min_samples
+    )
+    return buffer, new_state, ready
+
+
+def _estimate_factored_signal(
+    buffer: list[tuple[float, float]], settings: _FactoredLawConfig
+) -> tuple[float, float]:
+    """Estimate the dominant frequency and amplitude in the current window.
+
+    Args:
+        buffer: Timestamped command samples from the current window.
+        settings: Normalized window and frequency-scan settings.
+
+    Returns:
+        The dominant frequency in hertz and its estimated amplitude.
+    """
+    t0 = buffer[0][0]
+    timestamps = np.array([timestamp - t0 for timestamp, _ in buffer])
+    samples = np.array([value for _, value in buffer])
+    samples -= float(np.mean(samples))
+    resolution = 1.0 / (4.0 * settings.window_s)
+    frequencies = np.arange(resolution, settings.f_scan_max + 1e-9, resolution)
+    phase = 2.0 * np.pi * np.outer(timestamps, frequencies)
+    real = samples @ np.cos(phase) / len(samples)
+    imaginary = samples @ np.sin(phase) / len(samples)
+    amplitudes = 2.0 * np.hypot(real, imaginary)
+    peak = int(np.argmax(amplitudes))
+    return float(frequencies[peak]), float(amplitudes[peak])
+
+
+def _factored_frequency_shift(
+    shift_key: Any,
+    actuator_values: dict[str, Any],
+    sim_params: dict[str, Any],
+) -> float:
+    """Return the optional propeller-driven resonance-band shift.
+
+    Args:
+        shift_key: Actuator key controlling the frequency shift, or ``None``.
+        actuator_values: Latest commands keyed by actuator name.
+        sim_params: Law parameters containing shift neutral and gain values.
+
+    Returns:
+        The resonance-band shift in hertz, or zero when coupling is inactive.
+    """
+    if shift_key is None:
+        return 0.0
+    propeller_command = actuator_values.get(shift_key)
+    if propeller_command is None:
+        return 0.0
+    propeller_level = float(np.mean(np.atleast_1d(propeller_command)))
+    neutral = float(sim_params.get("freq_shift_neutral", 0.0))
+    shift_gain = float(sim_params.get("freq_shift_gain", 0.0))
+    return shift_gain * (propeller_level - neutral)
+
+
 def factored_drag_law(
     sim_params: dict[str, Any],
     actuator_values: dict[str, Any],
@@ -184,92 +366,19 @@ def factored_drag_law(
     Raises:
         ValueError: If ``f_high`` is not strictly greater than ``f_low``.
     """
-    shift_key = sim_params.get("freq_shift_key")
-    key = sim_params.get("actuator_key")
-    if key is None:
-        # Never fall back to the propeller topic: with coupling on, its
-        # command is a band *shift*, not the oscillation being measured, and
-        # dict insertion order could otherwise silently pick it.
-        candidates = [k for k in actuator_values if k != shift_key]
-        if not candidates:
-            return {"torque": None}, state_values
-        key = candidates[0]
-    cmd = actuator_values.get(key)
-    if cmd is None:
+    resolved = _resolve_factored_command(sim_params, actuator_values)
+    if resolved is None:
         return {"torque": None}, state_values
+    shift_key, command = resolved
+    settings = _FactoredLawConfig.from_params(sim_params)
 
-    window_s = float(sim_params.get("window_s", 2.0))
-    gain = float(sim_params.get("gain", 1.0))
-    f_low = float(sim_params.get("f_low", 1.0))
-    f_high = float(sim_params.get("f_high", 3.0))
-    if f_high <= f_low:
-        raise ValueError(
-            "factored_drag_law requires f_high > f_low (the band width "
-            f"divides the frequency term); got f_low={f_low}, "
-            f"f_high={f_high}."
-        )
-    f_scan_max = float(sim_params.get("freq_scan_max", 4.0))
-    hz = float(sim_params.get("update_hz", 30.0))
-    clock = sim_params.get("clock")
-
-    # Time base: logical update time by default, matching resonant_drag_law
-    # and keeping the law reproducible (the module contract). A wall clock
-    # would make the result depend on how fast the caller loops -- a sweep
-    # running faster than real time never clears the warm-up gate. ``clock``
-    # stays injectable so tests can drive an explicit time base.
-    step = int(state_values.get("step", 0))
-    now = float(clock()) if clock is not None else step / hz
-    u = float(np.atleast_1d(cmd)[0])
-
-    # Resolving frequencies up to f_scan_max over the window needs at least
-    # Nyquist-many samples, which is the real warm-up requirement.
-    # Safety valve only. With the logical time base the window is already
-    # self-limiting (pruning retains ~window_s*update_hz samples); this just
-    # stops an injected clock driven far above the nominal rate from growing
-    # the buffer -- and the O(N*F) matmul -- without bound. Deliberately well
-    # above any legitimate rate (several actuators re-pushing per update), so
-    # it never truncates a real window.
-    min_samples = max(2, int(np.ceil(2.0 * f_scan_max * window_s)))
-    max_samples = int(sim_params.get("max_samples", 0)) or max(
-        4 * min_samples, int(np.ceil(8.0 * window_s * hz))
+    buffer, new_state, ready = _update_factored_window(
+        settings, state_values, command
     )
-
-    # Real-time sliding window: stamping each sample makes the matched filter
-    # robust to non-uniform invocation. The channel recomputes on EVERY
-    # actuator push, so a second actuator (e.g. fixed propellers) re-samples
-    # this command -- but those extra samples land at their own times, so the
-    # recovered frequency is unaffected (just denser sampling).
-    prev: list[tuple[float, float]] = list(state_values.get("buf", []))
-    buf: list[tuple[float, float]] = [
-        (t, v) for t, v in prev if t > now - window_s
-    ]
-    # A gap longer than the window prunes the buffer empty. Restart the
-    # warm-up there, otherwise the law would resume emitting after a handful
-    # of fresh samples without ever re-accumulating a full window.
-    if prev and not buf:
-        t_start = now
-    else:
-        t_start = float(state_values.get("t_start", now))
-    buf.append((now, u))
-    buf = buf[-max_samples:]
-    new_state = {"buf": buf, "t_start": t_start, "step": step + 1}
-
-    if now - t_start < window_s or len(buf) < min_samples:
+    if not ready:
         return {"torque": None}, new_state
 
-    t0 = buf[0][0]
-    ts = np.array([t - t0 for t, _ in buf])
-    us = np.array([v for _, v in buf])
-    us = us - float(np.mean(us))  # drop the DC term (the command bias)
-
-    # Fine matched-filter scan: recover the dominant frequency + its amplitude.
-    df = 1.0 / (4.0 * window_s)  # 4x the window's native frequency resolution
-    freqs = np.arange(df, f_scan_max + 1e-9, df)
-    re = us @ np.cos(2.0 * np.pi * np.outer(ts, freqs)) / len(us)
-    im = us @ np.sin(2.0 * np.pi * np.outer(ts, freqs)) / len(us)
-    amps = 2.0 * np.hypot(re, im)
-    k = int(np.argmax(amps))
-    a_hat = float(amps[k])
+    frequency, amplitude = _estimate_factored_signal(buffer, settings)
 
     # Propeller coupling (optional): a second actuator slides the whole
     # resonance band rigidly by ``df = freq_shift_gain * (prop - neutral)``.
@@ -277,16 +386,10 @@ def factored_drag_law(
     # propeller above its neutral raises the resonant frequency and one below
     # lowers it. With no ``freq_shift_key`` (or no such actuator pushed yet)
     # the band is unshifted and the law reduces to single-actuator behaviour.
-    df_shift = 0.0
-    if shift_key is not None:
-        prop_cmd = actuator_values.get(shift_key)
-        if prop_cmd is not None:
-            prop_level = float(np.mean(np.atleast_1d(prop_cmd)))
-            neutral = float(sim_params.get("freq_shift_neutral", 0.0))
-            shift_gain = float(sim_params.get("freq_shift_gain", 0.0))
-            df_shift = shift_gain * (prop_level - neutral)
-    f_low_eff = f_low + df_shift
-    f_high_eff = f_high + df_shift
+    frequency_shift = _factored_frequency_shift(
+        shift_key, actuator_values, sim_params
+    )
+    f_low_effective = settings.f_low + frequency_shift
 
     # No clamp: clamping to f_high_eff would make every frequency above the
     # trough produce the identical minimum, so torque-minimization would see a
@@ -295,12 +398,18 @@ def factored_drag_law(
     # past the trough keeps a real gradient back toward it. The next minimum
     # is a full 2*(f_high-f_low) higher, well outside freq_scan_max for any
     # sane band, so the trough stays the only one in range.
-    f_hat = float(freqs[k])
-
-    g = min(max(a_hat, 0.0), 1.0)
+    amplitude_gain = min(max(amplitude, 0.0), 1.0)
     # Denominator is the (shift-invariant) band width f_high - f_low.
-    h = float(np.cos(np.pi * (f_hat - f_low_eff) / (f_high - f_low)))
-    return {"torque": -gain * g * h}, new_state
+    frequency_gain = float(
+        np.cos(
+            np.pi
+            * (frequency - f_low_effective)
+            / (settings.f_high - settings.f_low)
+        )
+    )
+    return {
+        "torque": -settings.gain * amplitude_gain * frequency_gain
+    }, new_state
 
 
 # Registry so a YAML/subprocess-driven sim run can select a law by name (a

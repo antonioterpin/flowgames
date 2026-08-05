@@ -148,9 +148,10 @@ def test_grid_solver_drives_real_sim_to_resonant_optimum(
     assert (
         scored[1.0] > scored[2.0]
     ), f"Resonance must beat the high tone: {scored}"
-    assert result.objective_value == pytest.approx(
-        1.0, abs=1e-6
-    ), f"The solver must report the resonant optimum, got {result.objective_value}"
+    assert result.objective_value == pytest.approx(1.0, abs=1e-6), (
+        "The solver must report the resonant optimum, got"
+        f" {result.objective_value}"
+    )
     assert (
         len(result.trials) == 4
     ), f"Every grid point must be recorded, got {len(result.trials)}"

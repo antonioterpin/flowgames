@@ -38,6 +38,7 @@ from typing import Any
 
 import goggles as gg
 import numpy as np
+from tinyros import TinyNetworkConfig
 
 from flowgames.logging import attach_console
 from flowgames.vision.camera import (
@@ -157,8 +158,6 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 def _build_network_config():
     """Build a minimal TinyROS config required by ImagePublisher."""
-    from tinyros import TinyNetworkConfig
-
     return TinyNetworkConfig.load_from_config(
         config={
             "nodes": {"vision_hw_debug": {"port": 9781, "host": "localhost"}},
@@ -219,15 +218,19 @@ def _save_dashboard(
 def run_flow(config: dict[str, Any]) -> None:
     """Run the live flow + seeding dashboard via ImagePublisher."""
     _require_matplotlib()
-    import jax
+    # jax reads XLA_PYTHON_CLIENT_PREALLOCATE at import, which this module
+    # sets above its own imports, so it cannot be imported at module scope.
+    import jax  # noqa: PLC0415
 
-    # The shipped transforms import matplotlib at module scope; deferring
-    # them keeps the grab/stop modes usable without the dev extra.
-    from flowgames.viewer.transforms import (
+    # The transforms import matplotlib at module scope; loading them only for
+    # --flow keeps the grab/stop modes usable without the dev extra.
+    from flowgames.viewer.transforms import (  # noqa: PLC0415
         flow_magnitude_heatmap,
         visualize_flow,
     )
-    from flowgames.vision.publisher import ImagePublisher
+
+    # ImagePublisher imports JAX, so it loads on the --flow path only.
+    from flowgames.vision.publisher import ImagePublisher  # noqa: PLC0415
 
     config = _build_publisher_config(config)
     publisher = ImagePublisher(

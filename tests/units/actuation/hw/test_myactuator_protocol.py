@@ -29,12 +29,14 @@ def test_can_arbitration_ids(
 
     Wrong IDs would silently route commands to the wrong motor on a shared bus.
     """
-    assert (
-        tx_id(motor_id) == expected_tx
-    ), f"Motor {motor_id} must transmit on its own arbitration id, got {tx_id(motor_id)}"
-    assert (
-        rx_id(motor_id) == expected_rx
-    ), f"Motor {motor_id} must reply on its own arbitration id, got {rx_id(motor_id)}"
+    assert tx_id(motor_id) == expected_tx, (
+        f"Motor {motor_id} must transmit on its own arbitration id, got"
+        f" {tx_id(motor_id)}"
+    )
+    assert rx_id(motor_id) == expected_rx, (
+        f"Motor {motor_id} must reply on its own arbitration id, got"
+        f" {rx_id(motor_id)}"
+    )
 
 
 @pytest.mark.parametrize("speed_dps", [100.0, -200.0, 0.0, 36.5])
@@ -49,7 +51,7 @@ def test_speed_command_encodes_target_speed(speed_dps: float) -> None:
     assert (
         data[0] == 0xA2
     ), f"A speed command must carry the A2 command byte, got {data[0]:#04x}"
-    expected_int = int(round(speed_dps * 100.0))
+    expected_int = round(speed_dps * 100.0)
     decoded = struct.unpack("<i", bytes(data[4:8]))[0]
     assert (
         decoded == expected_int
@@ -161,9 +163,10 @@ def test_can_bitrate_enum_members_are_strings(bitrate: CanBitrate) -> None:
     compatibility means config files can use '1M' and the enum value
     compares equal.
     """
-    assert isinstance(
-        bitrate, str
-    ), f"CanBitrate members must be strings to survive YAML, got {type(bitrate)}"
+    assert isinstance(bitrate, str), (
+        "CanBitrate members must be strings to survive YAML, got"
+        f" {type(bitrate)}"
+    )
     assert (
         CanBitrate(bitrate.value) is bitrate
     ), f"A bitrate must round-trip through its own value, got {bitrate!r}"

@@ -213,9 +213,9 @@ class _SubscriberDispatcher:
                 )
             )
         if warn:
+            policy = "bounded-reliable" if self._reliable else "latest-value"
             self._logger.warning(
-                f"Transport backpressure for {self.key}; "
-                f"policy={'bounded-reliable' if self._reliable else 'latest-value'}."
+                f"Transport backpressure for {self.key}; policy={policy}."
             )
         return future, backpressure_started
 
@@ -499,10 +499,7 @@ class FlowGamesNode(TinyNode):
                 )
                 self.clients[client_key] = portal.Client(
                     address,
-                    name=(
-                        f"{self.name} -> {subscription.actor} "
-                        f"[{topic_name}]"
-                    ),
+                    name=f"{self.name} -> {subscription.actor} [{topic_name}]",
                     maxinflight=1,
                 )
                 self.topic_calls[topic_name].append(

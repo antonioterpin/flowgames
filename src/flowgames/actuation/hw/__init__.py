@@ -11,8 +11,8 @@ from .myactuator import ActuatorConfigMyActuator, ActuatorMyActuator
 __all__ = [
     "ActuatorApisqueen",
     "ActuatorConfigApisqueen",
-    "ActuatorMaxon",
     "ActuatorConfigMaxon",
-    "ActuatorMyActuator",
     "ActuatorConfigMyActuator",
+    "ActuatorMaxon",
+    "ActuatorMyActuator",
 ]

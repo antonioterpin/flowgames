@@ -231,10 +231,9 @@ def test_bootstrap_output_retries_until_the_environment_accepts(
 
     pub.bootstrap_output()
 
-    assert len(calls) == accepted_on, (
-        "Publishing must be retried until accepted, got "
-        f"{len(calls)} attempts"
-    )
+    assert (
+        len(calls) == accepted_on
+    ), f"Publishing must be retried until accepted, got {len(calls)} attempts"
     assert calls[-1] == (
         "/filter/output",
         42.0,
@@ -293,9 +292,10 @@ def test_bootstrap_output_requires_every_future_to_accept(
 
     pub.bootstrap_output()
 
-    assert (
-        len(rounds) == 2
-    ), f"One rejecting subscriber must retry the whole publish, got {len(rounds)} rounds"
+    assert len(rounds) == 2, (
+        "One rejecting subscriber must retry the whole publish, got"
+        f" {len(rounds)} rounds"
+    )
 
 
 def test_bootstrap_output_reports_progress_once_per_second(
@@ -309,9 +309,7 @@ def test_bootstrap_output_reports_progress_once_per_second(
     """
     pub = make_publisher(_constant_factory(42.0))
     logger = MagicMock()
-    monkeypatch.setattr(
-        "flowgames.aux_nodes.filter_bank.publisher.summary_logger", logger
-    )
+    monkeypatch.setattr(pub, "_summary_logger", logger)
     # One second of fake wait elapses per retry, so a per-attempt log and a
     # per-second log are distinguishable.
     clock = iter([0.0, 0.0] + [float(i) for i in range(1, 200)])
@@ -358,9 +356,7 @@ def test_bootstrap_output_has_one_bounded_delivery_deadline(
     """A stalled environment cannot hold an episode-start callback forever."""
     pub = make_publisher(_constant_factory(42.0))
     logger = MagicMock()
-    monkeypatch.setattr(
-        "flowgames.aux_nodes.filter_bank.publisher.summary_logger", logger
-    )
+    monkeypatch.setattr(pub, "_summary_logger", logger)
     monkeypatch.setattr(
         "flowgames.aux_nodes.filter_bank.publisher.BOOTSTRAP_DELIVERY_TIMEOUT_S",
         0.02,
@@ -396,9 +392,10 @@ def test_bootstrap_output_does_not_publish_in_timer_mode(
 
     pub.bootstrap_output()
 
-    assert (
-        pub.publish.mock_calls == []
-    ), f"A timer-driven bank must leave publishing to the timer, got {pub.publish.mock_calls}"
+    assert pub.publish.mock_calls == [], (
+        "A timer-driven bank must leave publishing to the timer, got"
+        f" {pub.publish.mock_calls}"
+    )
     assert pub.get_filtered_output() == (
         True,
         42.0,
@@ -448,7 +445,6 @@ def test_on_cmd_rejects_an_unknown_command_and_lists_the_valid_ones(
 
     message = str(excinfo.value)
     for command in BASE_VALID_CMDS + VALID_CMDS:
-        assert command in message, (
-            f"The error must list the valid command {command!r}, got: "
-            f"{message}"
-        )
+        assert (
+            command in message
+        ), f"The error must list the valid command {command!r}, got: {message}"

@@ -96,7 +96,10 @@ def test_motor_names_restricts_and_orders(tmp_path: Path) -> None:
     assert traj.motor_names == (
         "c",
         "a",
-    ), f"motor_names must restrict and reorder the motors, got {traj.motor_names}"
+    ), (
+        "motor_names must restrict and reorder the motors, got"
+        f" {traj.motor_names}"
+    )
     cmd: dict[str, float] = traj.command_at(t=0.0)
     assert list[str](cmd.keys()) == [
         "c",
@@ -197,15 +200,18 @@ def test_csv_event_unsorted_rows_are_sorted(
         ],
     )
     traj = load_trajectory(path)
-    assert traj.command_at(t=0.0)["a"] == pytest.approx(
-        expected=0.0
-    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=0.0)}"
-    assert traj.command_at(t=0.5)["a"] == pytest.approx(
-        expected=0.25
-    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=0.5)}"
-    assert traj.command_at(t=1.0)["a"] == pytest.approx(
-        expected=0.5
-    ), f"Events must be sorted by timestamp, not file order, got {traj.command_at(t=1.0)}"
+    assert traj.command_at(t=0.0)["a"] == pytest.approx(expected=0.0), (
+        "Events must be sorted by timestamp, not file order, got"
+        f" {traj.command_at(t=0.0)}"
+    )
+    assert traj.command_at(t=0.5)["a"] == pytest.approx(expected=0.25), (
+        "Events must be sorted by timestamp, not file order, got"
+        f" {traj.command_at(t=0.5)}"
+    )
+    assert traj.command_at(t=1.0)["a"] == pytest.approx(expected=0.5), (
+        "Events must be sorted by timestamp, not file order, got"
+        f" {traj.command_at(t=1.0)}"
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -225,5 +231,5 @@ def test_empty_csv_raises(tmp_path: Path) -> None:
     """Empty CSV is rejected."""
     path: Path = tmp_path / "traj.csv"
     path.write_text(data="")
-    with pytest.raises(ValueError, match="[Ee]mpty"):
+    with pytest.raises(ValueError, match=r"[Ee]mpty"):
         load_trajectory(path, rate_hz=10.0)

@@ -75,9 +75,6 @@ from flowgames.logging import (
 )
 from flowgames.settings import RUN_ON_HARDWARE
 
-summary_logger: gg.GogglesLogger | None = None
-episodic_logger: gg.GogglesLogger | None = None
-
 ActuationMode = Literal["speed", "current", "position"]
 ActuatorModelName = Literal["Apisqueen", "Maxon", "MyActuator"]
 
@@ -159,7 +156,7 @@ class ActuatorConfig(gg.PrettyConfig):
         if self.actuation_mode not in ("speed", "current", "position"):
             raise ValueError(
                 f"Unsupported actuation mode: {self.actuation_mode}. "
-                f"Supported modes are: ['speed', 'current', 'position']"
+                "Supported modes are: ['speed', 'current', 'position']"
             )
         if not isinstance(self.max_attempts, int) or self.max_attempts <= 0:
             raise ValueError("max_attempts must be a positive integer.")
@@ -186,9 +183,6 @@ class Actuator(Component):
             config: The configuration for the actuator.
         """
         self.set_loggers()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in Actuator __init__"
         self.config = config
         self.mode = config.actuation_mode
         self._feedback = np.zeros(0)
@@ -200,8 +194,9 @@ class Actuator(Component):
         self._last_paced_feedback_ts: float = 0.0
 
         # Dump configuration
-        summary_logger.info(
-            f"Initialization completed for actuator: {self.config.name}, with params {self.config}."
+        self._summary_logger.info(
+            f"Initialization completed for actuator: {self.config.name}, with"
+            f" params {self.config}."
         )
 
     @abstractmethod
@@ -257,10 +252,7 @@ class Actuator(Component):
             dict: Data to publish. Hardware components return an empty dict.
                 Simulation components return a dict with the command and topic.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in Actuator apply"
-        episodic_logger.debug(f"Sending actuation command: {command}")
+        self._episodic_logger.debug(f"Sending actuation command: {command}")
         if any(not math.isfinite(v) or abs(v) > 1.0 for v in command.values()):
             raise ValueError(
                 f"Command {command} is not within the valid range "
@@ -274,14 +266,12 @@ class Actuator(Component):
         Returns:
             np.ndarray: The feedback of the actuators.
         """
-        assert (
-            episodic_logger is not None
-        ), "episodic_logger is None in Actuator get_feedback"
         try:
             self._feedback = self._get_feedback()
         except Exception as e:
-            episodic_logger.warning(
-                f"Failed to get actuation values: {e}, node '{self.config.name}'"
+            self._episodic_logger.warning(
+                f"Failed to get actuation values: {e}, node"
+                f" '{self.config.name}'"
             )
         return self._feedback.copy()
 
@@ -343,18 +333,17 @@ class Actuator(Component):
         self,
     ) -> None:
         """Set the loggers for the actuator."""
-        global summary_logger, episodic_logger
-        _summary_logger, _episodic_logger = get_loggers()
-        if _summary_logger is not None and _episodic_logger is not None:
-            summary_logger = _summary_logger
-            episodic_logger = _episodic_logger
+        summary, episodic = get_loggers()
+        if summary is not None and episodic is not None:
+            self._summary_logger = summary
+            self._episodic_logger = episodic
         else:
-            summary_logger = gg.get_logger(
+            self._summary_logger = gg.get_logger(
                 "flowgames.actuation.actuator",
                 scope="flowgames.actuation.actuator",
                 with_metrics=True,
             )
-            episodic_logger = summary_logger
+            self._episodic_logger = self._summary_logger
         self._set_loggers()
 
     def get_loggers(
@@ -366,7 +355,7 @@ class Actuator(Component):
             tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
                 The summary and episodic loggers.
         """
-        return summary_logger, episodic_logger
+        return self._summary_logger, self._episodic_logger
 
 
 # Keys consumed by the actuator *launcher* (not the config dataclass).
@@ -407,15 +396,17 @@ def get_actuator_config_from_dict(config_dict: dict) -> ActuatorConfig:
     base_actuator_config = ActuatorConfig.from_config(config_dict)
     actuator_model_info = ACTUATOR_MODELS[base_actuator_config.actuator_model]
     module = importlib.import_module("flowgames.actuation.hw")
-    ActuatorConfigClass = getattr(module, actuator_model_info.config_class_name)
-    actuator_config = ActuatorConfigClass.from_config(config_dict)
+    actuator_config_class = getattr(
+        module, actuator_model_info.config_class_name
+    )
+    actuator_config = actuator_config_class.from_config(config_dict)
     assert (
         actuator_config is not None
     ), "Failed to load actuator configuration from dict."
 
     warn_unknown_config_keys(
         config_dict,
-        ActuatorConfigClass,
+        actuator_config_class,
         scope="flowgames.actuation.actuator",
         subject=f"{base_actuator_config.actuator_model} actuator",
         launcher_keys=_LAUNCHER_LEVEL_KEYS,
@@ -433,21 +424,25 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
     Returns:
         Actuator: A newly constructed actuator instance.
     """
+    summary, _ = get_loggers()
+    if summary is None:
+        summary = gg.get_logger(
+            "flowgames.actuation.actuator",
+            scope="flowgames.actuation.actuator",
+            with_metrics=True,
+        )
+
     if RUN_ON_HARDWARE:
         actuator_model = ACTUATOR_MODELS[actuator_config.actuator_model]
         actuator_module = importlib.import_module("flowgames.actuation.hw")
-        ActuatorClass = getattr(actuator_module, actuator_model.class_name)
-        actuator = ActuatorClass(actuator_config)
+        actuator_class = getattr(actuator_module, actuator_model.class_name)
+        actuator = actuator_class(actuator_config)
         assert actuator is not None, (
             "Failed to initialize actuator of "
             f"type {actuator_config.actuator_model} "
             f"with config {actuator_config}."
         )
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in get_actuator"
-
-        summary_logger.debug(
+        summary.debug(
             f"Running on hardware: using {actuator_config.actuator_model}."
         )
     else:
@@ -455,18 +450,19 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
         if actuator_config.actuator_model in SIM_ACTUATOR_MODELS:
             sim_model = SIM_ACTUATOR_MODELS[actuator_config.actuator_model]
             sim_module = importlib.import_module("flowgames.actuation.sim")
-            ActuatorClass = getattr(sim_module, sim_model.class_name)
-            actuator = ActuatorClass(actuator_config)
+            actuator_class = getattr(sim_module, sim_model.class_name)
+            actuator = actuator_class(actuator_config)
         else:
-            # Fallback to generic simulation
-            from flowgames.actuation.sim.ideal import ActuatorSim
+            # Fallback to generic simulation. ActuatorSim subclasses
+            # Actuator from this module, so importing it at module scope
+            # would be circular.
+            from flowgames.actuation.sim.ideal import (  # noqa: PLC0415
+                ActuatorSim,
+            )
 
             actuator = ActuatorSim(actuator_config)
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in get_actuator"
-
-        summary_logger.debug(
-            f"Running in simulation: using simulation for {actuator_config.actuator_model}."
+        summary.debug(
+            "Running in simulation: using simulation for"
+            f" {actuator_config.actuator_model}."
         )
     return actuator  # type: ignore

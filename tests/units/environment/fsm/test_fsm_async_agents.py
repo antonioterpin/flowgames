@@ -45,12 +45,14 @@ def test_async_agent_excluded_from_both_barrier_subsets(
 ) -> None:
     """A fully-async agent is absent from both barrier subsets."""
     fsm = FlowGamesFSM(sync_actions_with_async_cfg)
-    assert fsm._obs_sync_agent_ids == (
-        "A",
-    ), f"A fully-async agent must not hold the obs barrier, got {fsm._obs_sync_agent_ids}"
-    assert fsm._action_sync_agent_ids == (
-        "A",
-    ), f"A fully-async agent must not hold the action barrier, got {fsm._action_sync_agent_ids}"
+    assert fsm._obs_sync_agent_ids == ("A",), (
+        "A fully-async agent must not hold the obs barrier, got"
+        f" {fsm._obs_sync_agent_ids}"
+    )
+    assert fsm._action_sync_agent_ids == ("A",), (
+        "A fully-async agent must not hold the action barrier, got"
+        f" {fsm._action_sync_agent_ids}"
+    )
     assert "V" in fsm._agent_ids, "The async agent must still be tracked."
 
 
@@ -69,11 +71,17 @@ def test_async_split_flags_select_their_barrier(
     assert fsm._obs_sync_agent_ids == (
         "A",
         "W",
-    ), f"Only async_obs may leave the obs barrier, got {fsm._obs_sync_agent_ids}"
+    ), (
+        "Only async_obs may leave the obs barrier, got"
+        f" {fsm._obs_sync_agent_ids}"
+    )
     assert fsm._action_sync_agent_ids == (
         "A",
         "V",
-    ), f"Only async_actions may leave the action barrier, got {fsm._action_sync_agent_ids}"
+    ), (
+        "Only async_actions may leave the action barrier, got"
+        f" {fsm._action_sync_agent_ids}"
+    )
 
 
 def test_sync_action_barrier_releases_without_async_agent(
@@ -207,9 +215,10 @@ def test_async_obs_three_state_freshness(
     assert out.fresh == (
         "b",
     ), f"Only the newly arrived topic is new, got {out.fresh}"
-    assert out.pending == (
-        "a",
-    ), f"A topic glimpsed while incomplete is pending, not old, got {out.pending}"
+    assert out.pending == ("a",), (
+        "A topic glimpsed while incomplete is pending, not old, got"
+        f" {out.pending}"
+    )
 
     # Poll 3: the complete delivery reset the baseline; nothing new arrived, so
     # both are stale carry-overs (genuinely old: neither new nor pending).
@@ -292,12 +301,14 @@ def test_all_async_run_has_empty_barrier_subsets(
             async_action_agents={"V1", "V2"},
         )
     )
-    assert (
-        fsm._obs_sync_agent_ids == ()
-    ), f"An all-async run must have no obs barrier, got {fsm._obs_sync_agent_ids}"
-    assert (
-        fsm._action_sync_agent_ids == ()
-    ), f"An all-async run must have no action barrier, got {fsm._action_sync_agent_ids}"
+    assert fsm._obs_sync_agent_ids == (), (
+        "An all-async run must have no obs barrier, got"
+        f" {fsm._obs_sync_agent_ids}"
+    )
+    assert fsm._action_sync_agent_ids == (), (
+        "An all-async run must have no action barrier, got"
+        f" {fsm._action_sync_agent_ids}"
+    )
     # Async agents are served via on_obs_requested freshness, not the phase.
     fsm.on_observation_received("obs1")
     out = fsm.on_obs_requested("V1")

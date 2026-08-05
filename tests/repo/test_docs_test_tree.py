@@ -89,7 +89,7 @@ def test_documented_files_exist() -> None:
     assert not phantoms, (
         "docs/tests/ names files that do not exist. Fix the row, or add the "
         "path to _FORWARD_REFERENCES when the file lands in this pull "
-        f"request:\n  "
+        "request:\n  "
         + "\n  ".join(
             f"{ref} ({', '.join(pages)})"
             for ref, pages in sorted(phantoms.items())

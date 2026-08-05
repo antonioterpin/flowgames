@@ -96,12 +96,14 @@ def test_from_dense_builds_a_usable_trajectory() -> None:
     traj = ReplayTrajectory.from_dense(
         {"m0": np.array([0.0, 1.0])}, rate_hz=1.0
     )
-    assert (
-        traj.command_at(0.0)["m0"] == 0.0
-    ), f"from_dense must index by time like any trajectory, got {traj.command_at(0.0)}"
-    assert (
-        traj.command_at(1.0)["m0"] == 1.0
-    ), f"from_dense must index by time like any trajectory, got {traj.command_at(1.0)}"
+    assert traj.command_at(0.0)["m0"] == 0.0, (
+        "from_dense must index by time like any trajectory, got"
+        f" {traj.command_at(0.0)}"
+    )
+    assert traj.command_at(1.0)["m0"] == 1.0, (
+        "from_dense must index by time like any trajectory, got"
+        f" {traj.command_at(1.0)}"
+    )
     assert (
         traj.command_at(100.0)["m0"] == 1.0
     ), f"from_dense must hold past the end, got {traj.command_at(100.0)}"

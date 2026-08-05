@@ -7,7 +7,7 @@ from .loader import load_trajectory
 from .trajectory import ReplayTrajectory
 
 __all__ = [
+    "ReplayTrajectory",
     "launch_replay_agent",
     "load_trajectory",
-    "ReplayTrajectory",
 ]

@@ -95,7 +95,10 @@ def test_group_by_device_uses_serial(fake_comports: None) -> None:
     assert [p.device for p in groups["AAA"]] == [
         "/dev/ttyUSB0",
         "/dev/ttyUSB1",
-    ], f"Both interfaces of one amplifier belong to its serial, got {groups['AAA']}"
+    ], (
+        "Both interfaces of one amplifier belong to its serial, got"
+        f" {groups['AAA']}"
+    )
 
 
 def test_find_devices_returns_interface_zero_per_device(
@@ -179,7 +182,10 @@ def test_group_by_device_without_serial_or_location_keys_on_the_device(
     assert list(groups.keys()) == [
         "/dev/ttyUSB0",
         "/dev/ttyUSB1",
-    ], f"With neither identifier each port must key on its own node, got {list(groups)}"
+    ], (
+        "With neither identifier each port must key on its own node, got"
+        f" {list(groups)}"
+    )
     assert [p.device for p in groups["/dev/ttyUSB0"]] == [
         "/dev/ttyUSB0"
     ], f"Each group must hold only its own port, got {groups['/dev/ttyUSB0']}"
@@ -190,4 +196,7 @@ def test_group_by_device_without_serial_or_location_keys_on_the_device(
     assert [p.device for p in found] == [
         "/dev/ttyUSB0",
         "/dev/ttyUSB1",
-    ], f"Both adapters must be discoverable without either identifier, got {found}"
+    ], (
+        "Both adapters must be discoverable without either identifier, got"
+        f" {found}"
+    )

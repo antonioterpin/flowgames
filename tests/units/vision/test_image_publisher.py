@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import yaml
 
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.vision.publisher import ImagePublisher
 
 
@@ -498,6 +499,7 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     pub._frame_seq = 0
     pub._camera_worker_error = None
     pub._last_acquisition_error = None
+    pub._episodic_logger = MagicMock()
 
     def stop() -> None:
         pub._camera_running = False
@@ -506,12 +508,9 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     return pub
 
 
-def test_camera_read_loop_records_camera_start_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_camera_read_loop_records_camera_start_failure() -> None:
     """A start exception becomes terminal worker state for the launcher."""
     logger = MagicMock()
-    monkeypatch.setattr("flowgames.vision.publisher.episodic_logger", logger)
     camera = _ScriptedCamera([])
 
     def fail_start() -> None:
@@ -519,6 +518,7 @@ def test_camera_read_loop_records_camera_start_failure(
 
     camera.start = fail_start  # type: ignore[method-assign]
     pub = _read_loop_publisher(camera)
+    pub._episodic_logger = logger
 
     pub._camera_read_loop()
 
@@ -531,13 +531,8 @@ def test_camera_read_loop_records_camera_start_failure(
     assert logger.error.called, "Worker startup failure must reach Goggles"
 
 
-def test_camera_read_loop_stores_each_grabbed_pair(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_camera_read_loop_stores_each_grabbed_pair() -> None:
     """A successful pair lands in the buffer and bumps the sequence."""
-    monkeypatch.setattr(
-        "flowgames.vision.publisher.episodic_logger", MagicMock()
-    )
     first = np.full((4, 4), 1, dtype=np.uint8)
     second = np.full((4, 4), 2, dtype=np.uint8)
     camera = _ScriptedCamera([first, second])
@@ -557,20 +552,18 @@ def test_camera_read_loop_stores_each_grabbed_pair(
     ), f"A stored pair must bump the sequence, got {pub._frame_seq}"
 
 
-def test_camera_read_loop_keeps_going_after_a_grab_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_camera_read_loop_keeps_going_after_a_grab_failure() -> None:
     """A failed grab is warned about and retried, not fatal.
 
     A single dropped frame must not take the worker down: the next
     iteration has to produce a usable pair.
     """
     logger = MagicMock()
-    monkeypatch.setattr("flowgames.vision.publisher.episodic_logger", logger)
     good = np.full((4, 4), 7, dtype=np.uint8)
     camera = _ScriptedCamera([RuntimeError("USB hiccup"), good, good])
     # Iteration 1 raises on its first grab; iteration 2 grabs the pair.
     pub = _read_loop_publisher(camera)
+    pub._episodic_logger = logger
 
     pub._camera_read_loop()
 
@@ -587,18 +580,16 @@ def test_camera_read_loop_keeps_going_after_a_grab_failure(
     ), f"The warning must carry the underlying cause, got {warnings}"
 
 
-def test_camera_read_loop_stays_silent_about_failures_while_stopping(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_camera_read_loop_stays_silent_about_failures_while_stopping() -> None:
     """Grab errors during shutdown are expected, so they are not warned about.
 
     Closing the camera makes the in-flight grab fail; warning about it
     would report normal shutdown as a fault.
     """
     logger = MagicMock()
-    monkeypatch.setattr("flowgames.vision.publisher.episodic_logger", logger)
     camera = _ScriptedCamera([RuntimeError("camera closed")])
     pub = _read_loop_publisher(camera)
+    pub._episodic_logger = logger
 
     original = camera.grab_image
 
@@ -613,9 +604,10 @@ def test_camera_read_loop_stays_silent_about_failures_while_stopping(
     assert (
         logger.warning.mock_calls == []
     ), "A grab that fails because the node is stopping is not a fault"
-    assert (
-        pub._frame_seq == 0
-    ), f"A grab failing during shutdown must store nothing, got {pub._frame_seq}"
+    assert pub._frame_seq == 0, (
+        "A grab failing during shutdown must store nothing, got"
+        f" {pub._frame_seq}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -635,7 +627,6 @@ def test_camera_read_loop_stays_silent_about_failures_while_stopping(
     ],
 )
 def test_camera_read_loop_discards_an_incomplete_pair(
-    monkeypatch: pytest.MonkeyPatch,
     script: list[object],
     expected_fragment: str,
 ) -> None:
@@ -645,41 +636,39 @@ def test_camera_read_loop_discards_an_incomplete_pair(
     half-pair would hand the estimator a ``None`` frame later.
     """
     logger = MagicMock()
-    monkeypatch.setattr("flowgames.vision.publisher.episodic_logger", logger)
     camera = _ScriptedCamera(script)
     pub = _read_loop_publisher(camera)
+    pub._episodic_logger = logger
 
     pub._camera_read_loop()
 
     assert pub._latest_image_pair is None, "An incomplete pair must be dropped"
-    assert (
-        pub._frame_seq == 0
-    ), f"An incomplete pair must be dropped, not published, got {pub._frame_seq}"
+    assert pub._frame_seq == 0, (
+        "An incomplete pair must be dropped, not published, got"
+        f" {pub._frame_seq}"
+    )
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
     assert (
         expected_fragment in warnings
     ), f"The dropped pair must be warned about, got {warnings}"
 
 
-def test_camera_read_loop_does_not_start_when_already_stopping(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
     """A worker launched during shutdown grabs nothing."""
-    monkeypatch.setattr(
-        "flowgames.vision.publisher.episodic_logger", MagicMock()
-    )
     camera = _ScriptedCamera([])
     pub = _read_loop_publisher(camera)
     pub.stopping = True
 
     pub._camera_read_loop()
 
-    assert (
-        camera.grabs == 0
-    ), f"A worker launched during shutdown must grab nothing, got {camera.grabs}"
-    assert (
-        pub._frame_seq == 0
-    ), f"A worker launched during shutdown must store nothing, got {pub._frame_seq}"
+    assert camera.grabs == 0, (
+        "A worker launched during shutdown must grab nothing, got"
+        f" {camera.grabs}"
+    )
+    assert pub._frame_seq == 0, (
+        "A worker launched during shutdown must store nothing, got"
+        f" {pub._frame_seq}"
+    )
 
 
 class FakeGroundTruthCamera(FakeHwCamera):
@@ -785,8 +774,6 @@ def test_ground_truth_estimator_reset_state_is_a_noop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """reset_state must not touch estimator state that does not exist."""
-    from flowgames.environment.types import FlowGamesCmd
-
     pub = _ground_truth_publisher(monkeypatch, minimal_config)
 
     pub._on_cmd(FlowGamesCmd(command="reset_state"))

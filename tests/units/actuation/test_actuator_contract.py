@@ -5,6 +5,7 @@ ActuatorSim's key-aligned feedback, the unknown-config-key warning, and
 the public re-exports.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import goggles as gg
@@ -12,8 +13,10 @@ import numpy as np
 import pytest
 
 import flowgames.actuation as fa
+import flowgames.actuation.actuator as actuator_module
 from flowgames.actuation.actuator import (
     ActuatorConfig,
+    get_actuator,
     get_actuator_config_from_dict,
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
@@ -55,9 +58,10 @@ def test_sim_feedback_is_key_aligned_not_insertion_order(
     [0.1, 0.3] the old list(values()) produced.
     """
     sim._apply_command({2: 0.1, 0: 0.3})
-    assert np.allclose(
-        sim.get_feedback(), [0.3, 0.0, 0.1]
-    ), f"Feedback must be keyed by motor id, not insertion order: {sim.get_feedback()}"
+    assert np.allclose(sim.get_feedback(), [0.3, 0.0, 0.1]), (
+        "Feedback must be keyed by motor id, not insertion order:"
+        f" {sim.get_feedback()}"
+    )
 
 
 def test_sim_empty_command_yields_empty_feedback(
@@ -65,9 +69,10 @@ def test_sim_empty_command_yields_empty_feedback(
 ) -> None:
     """An empty dict is valid and produces empty feedback (base contract)."""
     sim._apply_command({})
-    assert sim.get_feedback().shape == (
-        0,
-    ), f"An empty command must give empty feedback, got {sim.get_feedback().shape}"
+    assert sim.get_feedback().shape == (0,), (
+        "An empty command must give empty feedback, got"
+        f" {sim.get_feedback().shape}"
+    )
 
 
 def test_sim_dense_command_unchanged(sim: ActuatorSim) -> None:
@@ -89,6 +94,99 @@ def test_maxon_apply_command_handles_empty_dict() -> None:
     assert (
         maxon._apply_command({}) == {}
     ), "An empty command must return an empty dict, not raise."
+
+
+def test_maxon_velocity_normalizes_and_clips_before_dispatch() -> None:
+    """The normalized velocity path rounds and clamps before hardware I/O."""
+    maxon = object.__new__(ActuatorMaxon)
+    maxon.max_actuation_speed = 100.0
+    maxon.set_velocity = MagicMock()
+
+    maxon._apply_velocity(1.5)
+
+    maxon.set_velocity.assert_called_once_with(100)
+    assert (
+        type(maxon.set_velocity.call_args.args[0]) is int
+    ), "The hardware API must receive a built-in int, not a NumPy scalar."
+
+
+def test_maxon_current_scales_before_dispatch() -> None:
+    """The normalized current path converts the command to milliamps."""
+    maxon = object.__new__(ActuatorMaxon)
+    maxon.max_actuation_current = 800.0
+    maxon.set_current = MagicMock()
+
+    maxon._apply_current(0.25)
+
+    maxon.set_current.assert_called_once_with(200)
+
+
+def test_get_actuator_uses_registered_hardware_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hardware factory resolves and constructs the registered class."""
+    config = ActuatorConfig(name="maxon", actuator_model="Maxon")
+    built = object()
+    factory = MagicMock(return_value=built)
+    module = SimpleNamespace(ActuatorMaxon=factory)
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
+    monkeypatch.setattr(
+        actuator_module.importlib, "import_module", lambda _name: module
+    )
+
+    actuator = get_actuator(config)
+
+    assert actuator is built, (
+        "The hardware factory must return the instance built by the "
+        "registered actuator class."
+    )
+    factory.assert_called_once_with(config)
+
+
+def test_get_actuator_uses_registered_simulation_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The simulation factory resolves the model-specific simulator."""
+    config = ActuatorConfig(name="maxon", actuator_model="Maxon")
+    built = object()
+    factory = MagicMock(return_value=built)
+    module = SimpleNamespace(ActuatorSimMaxon=factory)
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
+    monkeypatch.setattr(
+        actuator_module.importlib, "import_module", lambda _name: module
+    )
+
+    actuator = get_actuator(config)
+
+    assert actuator is built, (
+        "The simulation factory must return the instance built by the "
+        "model-specific simulator."
+    )
+    factory.assert_called_once_with(config)
+
+
+def test_get_actuator_falls_back_to_ideal_simulation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model without a specialized simulator uses the ideal backend."""
+    config = ActuatorConfig(name="maxon", actuator_model="Maxon")
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(actuator_module, "SIM_ACTUATOR_MODELS", {})
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
+
+    actuator = get_actuator(config)
+
+    assert isinstance(
+        actuator, ActuatorSim
+    ), "A missing model-specific simulator must fall back to ActuatorSim."
 
 
 def test_get_actuator_config_warns_on_unknown_key(
@@ -113,9 +211,10 @@ def test_get_actuator_config_warns_on_unknown_key(
     assert (
         log.warning.called
     ), "A dropped unknown key must be warned about, not silently lost."
-    assert (
-        "max_actuaton_current" in log.warning.call_args[0][0]
-    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
+    assert "max_actuaton_current" in log.warning.call_args[0][0], (
+        "The warning must name the dropped key, got"
+        f" {log.warning.call_args[0][0]}"
+    )
 
 
 def test_get_actuator_config_no_warning_for_launcher_keys(
@@ -133,9 +232,10 @@ def test_get_actuator_config_no_warning_for_launcher_keys(
             "log_feedback": False,
         }
     )
-    assert (
-        not log.warning.called
-    ), f"Launcher-level keys are expected here, got {log.warning.call_args_list}"
+    assert not log.warning.called, (
+        "Launcher-level keys are expected here, got"
+        f" {log.warning.call_args_list}"
+    )
 
 
 def test_get_actuator_config_no_warning_for_declared_injected_keys(

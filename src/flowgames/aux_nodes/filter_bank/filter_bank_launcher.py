@@ -138,7 +138,6 @@ def launch_filter_bank(
     input_checks(config, network_config, filter_fn_factory)
 
     name = str(config["name"])
-    info_topic = str(config["info_topic"])
     should_publish = bool(config.get("publish", True))
     should_log = bool(config.get("log", True))
     if not should_publish and not should_log:
@@ -226,7 +225,8 @@ def launch_filter_bank(
                 publisher.stop()
             except Exception as e:
                 summary_logger.error(
-                    f"Error while stopping filter bank node '{publisher.name}': error:{e}"
+                    f"Error while stopping filter bank node '{publisher.name}':"
+                    f" error:{e}"
                 )
         publisher.terminated()
         summary_logger.info("Filter bank node has been stopped.")

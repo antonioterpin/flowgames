@@ -84,9 +84,10 @@ def test_unknown_camera_config_key_warns(
     assert (
         log.warning.called
     ), "A dropped unknown key must be warned about, not silently lost."
-    assert (
-        "image_widht" in log.warning.call_args[0][0]
-    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
+    assert "image_widht" in log.warning.call_args[0][0], (
+        "The warning must name the dropped key, got"
+        f" {log.warning.call_args[0][0]}"
+    )
 
 
 def test_known_camera_config_keys_are_silent(

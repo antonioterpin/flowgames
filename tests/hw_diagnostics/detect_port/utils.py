@@ -33,8 +33,8 @@ def detect_first_port(component: type[HasDetectPort]) -> str:
     ports = component.detect_port()
     if not ports:
         raise RuntimeError(
-            "No port detected. "
-            "Check cabling, permissions, and that the device enumerates under /dev/ttyUSB* or /dev/ttyACM*."
+            "No port detected. Check cabling, permissions, and that the device"
+            " enumerates under /dev/ttyUSB* or /dev/ttyACM*."
         )
     return ports[0]
 

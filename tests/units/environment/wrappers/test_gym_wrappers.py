@@ -231,13 +231,13 @@ def test_continuous_and_moe_descriptions_map_to_their_spaces(
         "A 'continuous' action description must map to a Box space, got "
         f"{type(steering).__name__}"
     )
-    assert steering.shape == (1,), (
-        "The Box shape must follow the description's size, got "
-        f"{steering.shape}"
+    assert steering.shape == (
+        1,
+    ), f"The Box shape must follow the description's size, got {steering.shape}"
+    assert steering.dtype == np.float32, (
+        "A continuous description must yield a float32 Box, got"
+        f" {steering.dtype}"
     )
-    assert (
-        steering.dtype == np.float32
-    ), f"A continuous description must yield a float32 Box, got {steering.dtype}"
 
     selector = monkeypatched_env.action_space["expert_selector"]
     assert isinstance(selector, spec.spaces.Discrete), (
@@ -268,16 +268,16 @@ def test_observation_space_mirrors_obs_shapes(
     assert isinstance(
         monkeypatched_env.observation_space, spec.spaces.Dict
     ), f"Observation space should be a {spec.spaces.__name__}.Dict"
-    assert set(monkeypatched_env.observation_space.spaces) == set(
-        obs_shapes
-    ), f"Every configured obs topic must appear in the space, got {monkeypatched_env.observation_space.spaces}"
+    assert set(monkeypatched_env.observation_space.spaces) == set(obs_shapes), (
+        "Every configured obs topic must appear in the space, got"
+        f" {monkeypatched_env.observation_space.spaces}"
+    )
 
     for topic, shape in obs_shapes.items():
         box = monkeypatched_env.observation_space[topic]
-        assert isinstance(box, spec.spaces.Box), (
-            f"Obs topic '{topic}' must map to a Box, got "
-            f"{type(box).__name__}"
-        )
+        assert isinstance(
+            box, spec.spaces.Box
+        ), f"Obs topic '{topic}' must map to a Box, got {type(box).__name__}"
         assert box.shape == shape, (
             f"Obs topic '{topic}' must keep its configured shape {shape}, "
             f"got {box.shape}"
@@ -401,9 +401,10 @@ def test_step_forwards_the_encoded_action_over_rpc(
         np.ones(3, dtype=np.float32),
         err_msg="Discrete indices must be encoded before leaving the wrapper",
     )
-    assert (
-        sent["actions"]["expert_selector"] == 2
-    ), f"The RPC layer must receive the encoded action, not the raw index, got {sent['actions']}"
+    assert sent["actions"]["expert_selector"] == 2, (
+        "The RPC layer must receive the encoded action, not the raw index, got"
+        f" {sent['actions']}"
+    )
 
 
 def test_step_rejects_an_action_outside_the_space(

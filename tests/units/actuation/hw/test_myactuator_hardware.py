@@ -27,7 +27,8 @@ def myactuator_hw() -> Generator[Any, Any, Any]:
     motor_ids = ActuatorMyActuator.scan_bus(channel=channel)
     if not motor_ids:
         pytest.skip(
-            f"Kvaser channel {channel} open but no MyActuator motor replied on the bus."
+            f"Kvaser channel {channel} open but no MyActuator motor replied on"
+            " the bus."
         )
 
     config = ActuatorConfigMyActuator(

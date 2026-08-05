@@ -16,7 +16,7 @@ import pytest
 from matplotlib.figure import Figure
 from tinyros import TinyNetworkConfig
 
-import flowgames.utils as utils
+from flowgames import utils
 from flowgames.utils import (
     TimeoutError as FlowGamesTimeoutError,
 )
@@ -305,9 +305,10 @@ def test_to_scalar_falls_back_to_float_when_not_array_convertible() -> None:
             """Convert to the underlying float."""
             return 8.5
 
-    assert to_scalar(NotArrayLike()) == pytest.approx(
-        8.5
-    ), f"A value numpy cannot ingest must still convert through float, got {to_scalar(NotArrayLike())}"
+    assert to_scalar(NotArrayLike()) == pytest.approx(8.5), (
+        "A value numpy cannot ingest must still convert through float, got"
+        f" {to_scalar(NotArrayLike())}"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -369,9 +370,10 @@ def test_synchronized_locks_are_per_instance() -> None:
     first.work()
     second.work()
 
-    assert (
-        first._synchronization_lock is not second._synchronization_lock
-    ), "Each instance must hold its own lock, or two objects would block each other."
+    assert first._synchronization_lock is not second._synchronization_lock, (
+        "Each instance must hold its own lock, or two objects would block each"
+        " other."
+    )
 
 
 def test_synchronized_is_reentrant() -> None:
@@ -381,9 +383,10 @@ def test_synchronized_is_reentrant() -> None:
     """
     guarded = _Guarded()
 
-    assert (
-        guarded.outer() == 1
-    ), "A synchronized method must be able to call another one on the same instance."
+    assert guarded.outer() == 1, (
+        "A synchronized method must be able to call another one on the same"
+        " instance."
+    )
 
 
 def test_synchronized_serializes_concurrent_callers() -> None:
@@ -408,15 +411,17 @@ def test_synchronized_serializes_concurrent_callers() -> None:
 
 def test_synchronized_preserves_the_wrapped_identity() -> None:
     """The decorator keeps the method's name and docstring."""
-    assert (
-        _Guarded.work.__name__ == "work"
-    ), f"The decorator must keep the method's name, got {_Guarded.work.__name__}"
+    assert _Guarded.work.__name__ == "work", (
+        "The decorator must keep the method's name, got"
+        f" {_Guarded.work.__name__}"
+    )
     assert (
         _Guarded.work.__doc__ is not None
     ), "The decorator must keep the method's docstring."
-    assert (
-        "peak concurrency" in _Guarded.work.__doc__
-    ), f"The kept docstring must be the original one, got {_Guarded.work.__doc__}"
+    assert "peak concurrency" in _Guarded.work.__doc__, (
+        "The kept docstring must be the original one, got"
+        f" {_Guarded.work.__doc__}"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -576,9 +581,10 @@ def test_timeout_thread_returns_the_value_within_budget() -> None:
     def compute(a: int, b: int) -> int:
         return a + b
 
-    assert (
-        compute(2, 3) == 5
-    ), f"The thread strategy must forward the worker's return value, got {compute(2, 3)}"
+    assert compute(2, 3) == 5, (
+        "The thread strategy must forward the worker's return value, got"
+        f" {compute(2, 3)}"
+    )
 
 
 def test_timeout_thread_raises_when_the_worker_outlives_the_budget() -> None:
@@ -655,14 +661,14 @@ def test_timeout_raises_the_requested_exception_type(
 ) -> None:
     """``timeout_exc`` replaces the default exception class."""
 
-    class DriverTimeout(Exception):
+    class DriverTimeoutError(Exception):
         """Caller-supplied timeout exception."""
 
-    @timeout(0.0, timeout_exc=DriverTimeout)
+    @timeout(0.0, timeout_exc=DriverTimeoutError)
     def compute() -> str:
         return "value"
 
-    with pytest.raises(DriverTimeout, match="compute timed out"):
+    with pytest.raises(DriverTimeoutError, match="compute timed out"):
         compute()
 
 
@@ -677,9 +683,10 @@ def test_timeout_preserves_the_wrapped_identity() -> None:
     assert (
         compute.__name__ == "compute"
     ), f"The decorator must keep the function's name, got {compute.__name__}"
-    assert (
-        compute.__doc__ == "Do the thing."
-    ), f"The decorator must keep the function's docstring, got {compute.__doc__}"
+    assert compute.__doc__ == "Do the thing.", (
+        "The decorator must keep the function's docstring, got"
+        f" {compute.__doc__}"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -716,9 +723,10 @@ def test_sleep_with_progress_sleeps_for_the_requested_duration(
     """
     sleep_with_progress(duration)
 
-    assert recorded_sleeps == pytest.approx(
-        expected
-    ), f"Ticks must decompose into whole seconds plus the residual, got {recorded_sleeps}"
+    assert recorded_sleeps == pytest.approx(expected), (
+        "Ticks must decompose into whole seconds plus the residual, got"
+        f" {recorded_sleeps}"
+    )
     assert sum(recorded_sleeps) == pytest.approx(
         max(float(duration), 0.0)
     ), "The ticks plus the residual must add up to the requested duration"
@@ -739,9 +747,10 @@ def test_sleep_with_progress_labels_the_progress_bar(
 
     sleep_with_progress(1.0, desc="Filling the channel")
 
-    assert (
-        seen["desc"] == "Filling the channel"
-    ), f"The caller's description must reach the progress bar, got {seen['desc']}"
+    assert seen["desc"] == "Filling the channel", (
+        "The caller's description must reach the progress bar, got"
+        f" {seen['desc']}"
+    )
     assert (
         seen["unit"] == "s"
     ), f"The progress bar counts seconds, got {seen['unit']}"
@@ -792,7 +801,7 @@ def test_load_network_config_rejects_a_non_python_file(tmp_path: Path) -> None:
     path = tmp_path / "network.txt"
     path.write_text(_VALID_CONFIG)
 
-    with pytest.raises(ValueError, match="Expected a .py file"):
+    with pytest.raises(ValueError, match=r"Expected a \.py file"):
         load_network_config(str(path))
 
 
@@ -842,10 +851,11 @@ def test_figure_to_numpy_returns_rgb_pixels_at_figure_resolution() -> None:
 
     image = figure_to_numpy(fig)
 
-    assert image.shape == (50, 100, 3), (
-        "A 2x1 inch figure at 50 dpi must render 100x50 RGB, got "
-        f"{image.shape}"
-    )
+    assert image.shape == (
+        50,
+        100,
+        3,
+    ), f"A 2x1 inch figure at 50 dpi must render 100x50 RGB, got {image.shape}"
     assert (
         image.dtype == np.uint8
     ), f"A rendered figure must come back as uint8 pixels, got {image.dtype}"

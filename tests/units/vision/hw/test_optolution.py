@@ -12,6 +12,9 @@ The laser itself is faked, so nothing here touches a device.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 
 from flowgames.vision.camera import TriggeredCameraConfig
@@ -101,3 +104,33 @@ def test_build_laser_raises_when_none_detected(
         optolution.OptolutionCamera._build_laser(
             _triggered_cfg(triggered_mode=True, detect_laser_port=True)
         )
+
+
+def test_set_pixel_format_logs_available_values_after_sdk_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rejected format reports both the error and available alternatives."""
+
+    class FakeGenicamError(Exception):
+        """Stand-in for the vendor SDK exception."""
+
+    logger = MagicMock()
+    camera = object.__new__(optolution.OptolutionCamera)
+    camera.camera = SimpleNamespace(
+        PixelFormat=SimpleNamespace(
+            SetValue=MagicMock(side_effect=FakeGenicamError("unsupported")),
+            GetAvailableValues=MagicMock(return_value=["Mono8"]),
+        )
+    )
+    camera._summary_logger = logger
+    monkeypatch.setattr(
+        optolution,
+        "genicam",
+        SimpleNamespace(GenericException=FakeGenicamError),
+    )
+
+    camera.set_pixel_format("RGB8")
+
+    assert logger.error.call_args_list[-1].args[0] == (
+        "Available pixel formats: ['Mono8']"
+    ), "The recovery log must name the formats accepted by the camera."

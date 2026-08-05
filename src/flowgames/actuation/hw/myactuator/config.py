@@ -1,9 +1,144 @@
 """Configuration for the MyActuator L-series CAN motor actuator."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.hw.myactuator.protocol import CanBitrate
+
+
+def _coerce_bitrate(config: ActuatorConfigMyActuator) -> None:
+    """Normalize a YAML bitrate string to ``CanBitrate`` and validate it.
+
+    Args:
+        config: Configuration whose bitrate is normalized in place.
+
+    Raises:
+        ValueError: If the bitrate is not a supported ``CanBitrate`` value.
+    """
+    bitrate = config.bitrate
+    if isinstance(bitrate, str) and not isinstance(bitrate, CanBitrate):
+        try:
+            object.__setattr__(config, "bitrate", CanBitrate(bitrate))
+        except ValueError as error:
+            valid = [candidate.value for candidate in CanBitrate]
+            raise ValueError(
+                f"Unsupported bitrate '{bitrate}'. Valid values: {valid}"
+            ) from error
+    if not isinstance(config.bitrate, CanBitrate):
+        valid = [candidate.value for candidate in CanBitrate]
+        raise ValueError(
+            "bitrate must be a CanBitrate (or a valid bitrate string), "
+            f"got {config.bitrate!r}. Valid values: {valid}"
+        )
+
+
+def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
+    """Normalize and validate the safety-critical motor-id sequence.
+
+    Args:
+        config: Configuration whose motor IDs are normalized in place.
+
+    Returns:
+        The validated tuple of unique motor IDs.
+
+    Raises:
+        ValueError: If motor IDs are absent, empty, duplicated, or outside the
+            supported integer range.
+    """
+    if config.motor_ids is None:
+        raise ValueError(
+            "motor_ids is required for MyActuator and was not set. "
+            "It is normally injected by build_config.build_motor_layout "
+            "from the selected cylinders / propellers."
+        )
+    motor_ids = config.motor_ids
+    if isinstance(motor_ids, list):
+        object.__setattr__(config, "motor_ids", tuple(motor_ids))
+        motor_ids = config.motor_ids
+    if not motor_ids:
+        raise ValueError("motor_ids must not be empty.")
+    for motor_id in motor_ids:
+        if not isinstance(motor_id, int) or not (1 <= motor_id <= 32):
+            raise ValueError(
+                "Each motor_id must be an integer in range 1..32, got"
+                f" {motor_id!r}."
+            )
+    if len(set(motor_ids)) != len(motor_ids):
+        raise ValueError(f"motor_ids must be unique, got {motor_ids!r}.")
+    return motor_ids
+
+
+def _coerce_speed_limits(
+    config: ActuatorConfigMyActuator, motor_ids: tuple[int, ...]
+) -> None:
+    """Broadcast or normalize per-motor speed limits, then validate them.
+
+    Args:
+        config: Configuration whose speed limits are normalized in place.
+        motor_ids: Validated motor IDs that determine the required limit count.
+
+    Raises:
+        ValueError: If speed limits do not match the motors or contain a
+            non-positive value.
+    """
+    speed = config.max_actuation_speed
+    if isinstance(speed, (int, float)) and not isinstance(speed, (list, tuple)):
+        object.__setattr__(
+            config,
+            "max_actuation_speed",
+            tuple(float(speed) for _ in motor_ids),
+        )
+    elif isinstance(speed, (list, tuple)):
+        object.__setattr__(
+            config,
+            "max_actuation_speed",
+            tuple(float(value) for value in speed),
+        )
+    speed = config.max_actuation_speed
+    if not isinstance(speed, tuple) or len(speed) != len(motor_ids):
+        raise ValueError(
+            "max_actuation_speed must be a scalar or a sequence with one"
+            f" entry per motor_id ({len(motor_ids)}), got"
+            f" {len(speed) if isinstance(speed, tuple) else speed!r}."
+        )
+    if any(value <= 0 for value in speed):
+        raise ValueError(
+            "Every max_actuation_speed entry must be a positive number."
+        )
+
+
+def _validate_timing(config: ActuatorConfigMyActuator) -> None:
+    """Validate non-negative/positive timing fields.
+
+    Args:
+        config: MyActuator configuration containing timing fields.
+
+    Raises:
+        ValueError: If an inter-frame delay is negative or a timeout is not
+            positive.
+    """
+    if (
+        not isinstance(config.inter_frame_delay_s, (int, float))
+        or config.inter_frame_delay_s < 0
+    ):
+        raise ValueError("inter_frame_delay_s must be a non-negative number.")
+    if (
+        not isinstance(config.read_timeout_ms, int)
+        or config.read_timeout_ms <= 0
+    ):
+        raise ValueError("read_timeout_ms must be a positive integer.")
+    if (
+        not isinstance(config.feedback_stale_after_s, (int, float))
+        or config.feedback_stale_after_s <= 0
+    ):
+        raise ValueError("feedback_stale_after_s must be a positive number.")
+    if (
+        not isinstance(config.wait_timeout_s, (int, float))
+        or config.wait_timeout_s <= 0
+    ):
+        raise ValueError("wait_timeout_s must be a positive number.")
 
 
 @dataclass(frozen=True)
@@ -51,91 +186,10 @@ class ActuatorConfigMyActuator(ActuatorConfig):
             )
         if not isinstance(self.channel, int) or self.channel < 0:
             raise ValueError("channel must be a non-negative integer.")
-        # YAML loads bitrate as a plain string; coerce to CanBitrate.
-        bitrate = self.bitrate
-        if isinstance(bitrate, str) and not isinstance(bitrate, CanBitrate):
-            try:
-                object.__setattr__(self, "bitrate", CanBitrate(bitrate))
-            except ValueError as e:
-                valid = [b.value for b in CanBitrate]
-                raise ValueError(
-                    f"Unsupported bitrate '{bitrate}'. "
-                    f"Valid values: {valid}"
-                ) from e
-        if not isinstance(self.bitrate, CanBitrate):
-            valid = [b.value for b in CanBitrate]
-            raise ValueError(
-                f"bitrate must be a CanBitrate (or a valid bitrate string), "
-                f"got {self.bitrate!r}. Valid values: {valid}"
-            )
+        _coerce_bitrate(self)
         # motor_ids is safety-critical: no silent single-phantom-motor
         # default. build_motor_layout must inject it; if it didn't, fail
         # loudly here instead of commanding an unintended motor 1.
-        if self.motor_ids is None:
-            raise ValueError(
-                "motor_ids is required for MyActuator and was not set. "
-                "It is normally injected by build_config.build_motor_layout "
-                "from the selected cylinders / propellers."
-            )
-        # YAML loads sequences as lists; coerce to tuple for frozen dataclass.
-        motor_ids = self.motor_ids
-        if isinstance(motor_ids, list):
-            object.__setattr__(self, "motor_ids", tuple(motor_ids))
-            motor_ids = self.motor_ids
-        if not motor_ids:
-            raise ValueError("motor_ids must not be empty.")
-        for mid in motor_ids:
-            if not isinstance(mid, int) or not (1 <= mid <= 32):
-                raise ValueError(
-                    f"Each motor_id must be an integer in range 1..32, got {mid!r}."
-                )
-        if len(set(motor_ids)) != len(motor_ids):
-            raise ValueError(f"motor_ids must be unique, got {motor_ids!r}.")
-        # Coerce max_actuation_speed: scalar -> broadcast tuple, list -> tuple.
-        mas = self.max_actuation_speed
-        if isinstance(mas, (int, float)) and not isinstance(mas, (list, tuple)):
-            object.__setattr__(
-                self,
-                "max_actuation_speed",
-                tuple(float(mas) for _ in motor_ids),
-            )
-        elif isinstance(mas, (list, tuple)):
-            object.__setattr__(
-                self,
-                "max_actuation_speed",
-                tuple(float(v) for v in mas),
-            )
-        mas = self.max_actuation_speed
-        if not isinstance(mas, tuple) or len(mas) != len(motor_ids):
-            raise ValueError(
-                f"max_actuation_speed must be a scalar or a sequence with one "
-                f"entry per motor_id ({len(motor_ids)}), got {len(mas) if isinstance(mas, tuple) else mas!r}."
-            )
-        if any(v <= 0 for v in mas):
-            raise ValueError(
-                "Every max_actuation_speed entry must be a positive number."
-            )
-        if (
-            not isinstance(self.inter_frame_delay_s, (int, float))
-            or self.inter_frame_delay_s < 0
-        ):
-            raise ValueError(
-                "inter_frame_delay_s must be a non-negative number."
-            )
-        if (
-            not isinstance(self.read_timeout_ms, int)
-            or self.read_timeout_ms <= 0
-        ):
-            raise ValueError("read_timeout_ms must be a positive integer.")
-        if (
-            not isinstance(self.feedback_stale_after_s, (int, float))
-            or self.feedback_stale_after_s <= 0
-        ):
-            raise ValueError(
-                "feedback_stale_after_s must be a positive number."
-            )
-        if (
-            not isinstance(self.wait_timeout_s, (int, float))
-            or self.wait_timeout_s <= 0
-        ):
-            raise ValueError("wait_timeout_s must be a positive number.")
+        motor_ids = _coerce_motor_ids(self)
+        _coerce_speed_limits(self, motor_ids)
+        _validate_timing(self)

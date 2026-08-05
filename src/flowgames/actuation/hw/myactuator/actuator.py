@@ -18,11 +18,28 @@ distinguishable from a genuinely stopped one.
 import math
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import goggles as gg
 import numpy as np
+
+from flowgames.actuation.actuator import ActuationCommand, Actuator
+from flowgames.utils import synchronized
+
+from .config import ActuatorConfigMyActuator
+from .protocol import (
+    DEG_S_PER_RPM,
+    ERROR_FRAME_FLAG,
+    CanBitrate,
+    MyActuatorFeedback,
+    MyActuatorSpeedCommand,
+    MyActuatorStopCommand,
+    rx_id,
+    to_canlib_bitrate,
+    tx_id,
+)
 
 # canlib loads the Kvaser driver (libcanlib) at import time. Guard it so
 # this module is importable -- and its tests collectable -- on machines
@@ -42,36 +59,12 @@ try:
 except BaseException:  # pragma: no cover - driver-absent path
     pass
 
-from flowgames.actuation.actuator import ActuationCommand, Actuator
-from flowgames.utils import synchronized
-
-from .config import ActuatorConfigMyActuator
-from .protocol import (
-    CanBitrate,
-    MyActuatorFeedback,
-    MyActuatorSpeedCommand,
-    MyActuatorStopCommand,
-    rx_id,
-    to_canlib_bitrate,
-    tx_id,
-)
-
-# Wire unit is deg/s; public interface uses RPM.  1 RPM = 360 deg / 60 s = 6
-# deg/s.
-_DEG_S_PER_RPM = 6.0
-
 # Kvaser channel-capability bit marking a virtual (non-physical) channel. It
 # lives in ``ChannelData.channel_cap`` -- NOT ``.channel_flags``, which only
 # carries transient state (IS_OPEN, ...) and is 0 for an unopened channel, so
 # reading the wrong field silently classifies every channel as physical. Value
 # equals canlib ``ChannelCap.VIRTUAL`` (0x10000).
 _CHANNEL_CAP_VIRTUAL = 0x00010000
-
-# canlib ``MessageFlag.ERROR_FRAME``: set on bus-error frames surfaced by
-# ``read()``. They are not motor replies and must be skipped while scanning.
-# Hard-coding the documented value keeps the scan usable without resolving the
-# enum; the live value is preferred when canlib is present (see ``scan_bus``).
-_ERROR_FRAME_FLAG = 0x20
 
 # canlib ``Stat`` bits that mean the controller left the healthy
 # (error-active) state: ERROR_PASSIVE (0x1), BUS_OFF (0x2), ERROR_WARNING
@@ -101,7 +94,17 @@ _KVASER_FIX_HINT = (
 
 # Log the no-channel diagnosis once per process: discovery paths (detect_port,
 # scan_bus) may retry many times and must not spam the same error.
-_no_channel_diagnosis_logged = False
+_no_channel_diagnosis_logged = threading.Event()
+
+
+@dataclass
+class _ScanEvidence:
+    """Bus-health evidence accumulated during a MyActuator scan."""
+
+    tx_acked: bool | None = None
+    write_errors: int = 0
+    error_frames: int = 0
+    read_errors: int = 0
 
 
 class _NoTimeoutSentinel(BaseException):
@@ -321,7 +324,7 @@ class ActuatorMyActuator(Actuator):
 
         for motor_id, speed_normalized in motors:
             speed_rpm = speed_normalized * self._max_speed[motor_id]
-            speed_dps = speed_rpm * _DEG_S_PER_RPM
+            speed_dps = speed_rpm * DEG_S_PER_RPM
             cmd_msg = MyActuatorSpeedCommand(
                 motor_id=motor_id, speed_dps=speed_dps
             )
@@ -409,7 +412,7 @@ class ActuatorMyActuator(Actuator):
                 else:
                     speeds.append(
                         float(self._last_feedback[mid].speed_dps)
-                        / _DEG_S_PER_RPM
+                        / DEG_S_PER_RPM
                     )
         return np.array(speeds, dtype=float)
 
@@ -582,8 +585,7 @@ class ActuatorMyActuator(Actuator):
         *open* an existing channel (busy, permissions) is a different
         problem and must not surface as a driver-conflict error.
         """
-        global _no_channel_diagnosis_logged
-        if _no_channel_diagnosis_logged:
+        if _no_channel_diagnosis_logged.is_set():
             return
         if _canlib_module is not None:
             try:
@@ -594,7 +596,7 @@ class ActuatorMyActuator(Actuator):
         msg = cls.diagnose_missing_channels()
         if msg is None:
             return
-        _no_channel_diagnosis_logged = True
+        _no_channel_diagnosis_logged.set()
         gg.get_logger(
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",
@@ -727,6 +729,252 @@ class ActuatorMyActuator(Actuator):
                 f"channel {channel} -- the channel went unusable mid-scan."
             )
 
+    @staticmethod
+    def _close_scan_channel(channel: Any) -> None:
+        """Best-effort bus-off and close for a scan-owned channel.
+
+        Args:
+            channel: Open Kvaser channel handle owned by the discovery scan.
+        """
+        try:
+            channel.busOff()
+        except Exception:
+            pass
+        try:
+            channel.close()
+        except Exception:
+            pass
+
+    @classmethod
+    def _open_scan_channel(
+        cls,
+        channel: int,
+        bitrate: CanBitrate,
+        log: Any,
+    ) -> Any | None:
+        """Open and configure a scan-owned channel, logging failures.
+
+        Args:
+            channel: Zero-based Kvaser channel index to open.
+            bitrate: CAN bus bitrate to configure on the channel.
+            log: Logger used to report channel setup failures.
+
+        Returns:
+            The bus-on channel handle, or ``None`` when setup fails.
+        """
+        handle = None
+        try:
+            handle = _canlib_module.openChannel(channel)
+            handle.setBusParams(to_canlib_bitrate(bitrate))
+            handle.busOn()
+            return handle
+        except Exception as error:
+            log.warning(
+                f"scan_bus could not open CAN channel {channel} "
+                f"(returning no motors): {error}"
+            )
+            cls._log_missing_channels()
+            if handle is not None:
+                cls._close_scan_channel(handle)
+            return None
+
+    @staticmethod
+    def _scan_error_frame_flag() -> int:
+        """Return canlib's live error-frame flag or its documented fallback.
+
+        Returns:
+            The integer bit mask identifying CAN error frames.
+        """
+        message_flags = getattr(_canlib_module, "MessageFlag", None)
+        if message_flags is None:
+            return ERROR_FRAME_FLAG
+        try:
+            return int(message_flags.ERROR_FRAME)
+        except Exception:
+            return ERROR_FRAME_FLAG
+
+    @staticmethod
+    def _send_scan_probes(
+        channel: Any,
+        candidates: list[int],
+        present: set[int],
+        inter_frame_delay_s: float,
+        evidence: _ScanEvidence,
+    ) -> bool:
+        """Send zero-speed probes for every candidate not yet discovered.
+
+        Args:
+            channel: Bus-on Kvaser channel used to transmit probes.
+            candidates: Motor IDs included in this scan.
+            present: Motor IDs already discovered in earlier rounds.
+            inter_frame_delay_s: Delay between successful probe writes.
+            evidence: Mutable scan diagnostics updated on write failures.
+
+        Returns:
+            Whether at least one probe was written successfully.
+        """
+        wrote_probe = False
+        for motor_id in candidates:
+            if motor_id in present:
+                continue
+            try:
+                command = MyActuatorSpeedCommand(
+                    motor_id=motor_id, speed_dps=0.0
+                )
+                channel.write(
+                    _Frame(
+                        id_=tx_id(motor_id),
+                        data=command.to_bytes(),
+                        dlc=8,
+                    )
+                )
+                wrote_probe = True
+            except Exception:
+                evidence.write_errors += 1
+                continue
+            if inter_frame_delay_s > 0:
+                time.sleep(inter_frame_delay_s)
+        return wrote_probe
+
+    @staticmethod
+    def _sync_scan_writes(
+        channel: Any, wrote_probe: bool, evidence: _ScanEvidence
+    ) -> None:
+        """Use TX completion as evidence that another CAN node acknowledged.
+
+        Args:
+            channel: Bus-on Kvaser channel whose writes may be synchronized.
+            wrote_probe: Whether the current round queued a probe frame.
+            evidence: Mutable scan diagnostics updated with acknowledgement
+                evidence.
+        """
+        write_sync = getattr(channel, "writeSync", None)
+        if not callable(write_sync) or not wrote_probe:
+            return
+        try:
+            write_sync(50)
+            evidence.tx_acked = True
+        except Exception:
+            if evidence.tx_acked is None:
+                evidence.tx_acked = False
+
+    @staticmethod
+    def _collect_scan_replies(
+        channel: Any,
+        *,
+        candidates: list[int],
+        present: set[int],
+        rx_to_motor: dict[int, int],
+        reply_window_ms: int,
+        error_frame_flag: int,
+        no_message: type[BaseException],
+        evidence: _ScanEvidence,
+        log: Any,
+        channel_index: int,
+    ) -> None:
+        """Collect matching status replies during one bounded scan window.
+
+        Args:
+            channel: Bus-on Kvaser channel used to receive replies.
+            candidates: Motor IDs included in this scan.
+            present: Mutable set populated with discovered motor IDs.
+            rx_to_motor: Mapping from reply arbitration IDs to motor IDs.
+            reply_window_ms: Maximum collection time for this round.
+            error_frame_flag: Bit mask used to discard CAN error frames.
+            no_message: Backend exception raised when no frame is available.
+            evidence: Mutable scan diagnostics updated for receive failures.
+            log: Logger used to report the first receive failures.
+            channel_index: Kvaser channel index included in diagnostics.
+        """
+        deadline = time.perf_counter() + reply_window_ms / 1000.0
+        while time.perf_counter() < deadline and len(present) < len(candidates):
+            remaining = max(1, int((deadline - time.perf_counter()) * 1000))
+            try:
+                frame = channel.read(timeout=min(remaining, 20))
+            except no_message:
+                continue
+            except Exception as error:
+                evidence.read_errors += 1
+                if evidence.read_errors <= 3:
+                    log.warning(
+                        f"scan_bus: CAN read error #{evidence.read_errors} "
+                        f"while collecting replies on channel "
+                        f"{channel_index}: {error}"
+                    )
+                continue
+            if frame is None:
+                continue
+            if error_frame_flag and (
+                getattr(frame, "flags", 0) & error_frame_flag
+            ):
+                evidence.error_frames += 1
+                continue
+            motor_id = rx_to_motor.get(frame.id)
+            if (
+                motor_id is not None
+                and frame.dlc == 8
+                and len(frame.data) >= 8
+                and frame.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+            ):
+                present.add(motor_id)
+
+    @classmethod
+    def _run_scan_rounds(
+        cls,
+        channel: Any,
+        *,
+        candidates: list[int],
+        rounds: int,
+        inter_frame_delay_s: float,
+        reply_window_ms: int,
+        error_frame_flag: int,
+        log: Any,
+        channel_index: int,
+    ) -> tuple[set[int], _ScanEvidence]:
+        """Run probe/collect rounds and return discovered IDs plus evidence.
+
+        Args:
+            channel: Bus-on Kvaser channel used for discovery.
+            candidates: Motor IDs to probe.
+            rounds: Maximum number of probe/collect rounds.
+            inter_frame_delay_s: Delay between successful probe writes.
+            reply_window_ms: Maximum reply-collection time per round.
+            error_frame_flag: Bit mask used to discard CAN error frames.
+            log: Logger passed to reply collection diagnostics.
+            channel_index: Kvaser channel index included in diagnostics.
+
+        Returns:
+            The discovered motor IDs and accumulated bus evidence.
+        """
+        present: set[int] = set()
+        evidence = _ScanEvidence()
+        rx_to_motor = {rx_id(motor_id): motor_id for motor_id in candidates}
+        no_message = _can_no_msg_type()
+        for _ in range(max(1, rounds)):
+            if len(present) >= len(candidates):
+                break
+            wrote_probe = cls._send_scan_probes(
+                channel,
+                candidates,
+                present,
+                inter_frame_delay_s,
+                evidence,
+            )
+            cls._sync_scan_writes(channel, wrote_probe, evidence)
+            cls._collect_scan_replies(
+                channel,
+                candidates=candidates,
+                present=present,
+                rx_to_motor=rx_to_motor,
+                reply_window_ms=reply_window_ms,
+                error_frame_flag=error_frame_flag,
+                no_message=no_message,
+                evidence=evidence,
+                log=log,
+                channel_index=channel_index,
+            )
+        return present, evidence
+
     @classmethod
     def scan_bus(
         cls,
@@ -783,13 +1031,8 @@ class ActuatorMyActuator(Actuator):
             correctly wired CAN node ACKs valid frames regardless of
             protocol -- see :meth:`_log_silent_scan`.
         """
-        if bitrate is None:
-            bitrate = CanBitrate.RATE_1M
-        if ids is None:
-            ids = range(1, 33)
-        candidates = list(ids)
-        rx_to_motor = {rx_id(mid): mid for mid in candidates}
-
+        bitrate = bitrate if bitrate is not None else CanBitrate.RATE_1M
+        candidates = list(ids if ids is not None else range(1, 33))
         log = gg.get_logger(
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",
@@ -799,154 +1042,46 @@ class ActuatorMyActuator(Actuator):
         # the handle -- close it before returning, or the next scan / actuator
         # construction sees "channel busy". ``ch`` stays None until openChannel
         # returns so the cleanup only fires on a handle we actually acquired.
-        ch = None
-        try:
-            ch = _canlib_module.openChannel(channel)
-            ch.setBusParams(to_canlib_bitrate(bitrate))
-            ch.busOn()
-        except Exception as exc:
-            log.warning(
-                f"scan_bus could not open CAN channel {channel} "
-                f"(returning no motors): {exc}"
-            )
-            cls._log_missing_channels()
-            if ch is not None:
-                try:
-                    ch.busOff()
-                except Exception:
-                    pass
-                try:
-                    ch.close()
-                except Exception:
-                    pass
+        scan_channel = cls._open_scan_channel(channel, bitrate, log)
+        if scan_channel is None:
             return []
-
-        # Prefer the live canlib value; fall back to the documented constant
-        # so the scan still filters error frames if the enum is unavailable.
-        error_frame_flag = _ERROR_FRAME_FLAG
-        msg_flag = getattr(_canlib_module, "MessageFlag", None)
-        if msg_flag is not None:
-            try:
-                error_frame_flag = int(msg_flag.ERROR_FRAME)
-            except Exception:
-                pass
-
-        # CanNoMsg is the expected "no reply yet" signal; anything else from
-        # a read is a real fault and is counted/logged rather than ignored.
-        no_msg = _can_no_msg_type()
-        read_errors = 0
-
-        # Bus-health evidence for the empty-scan diagnosis. ``writeSync``
-        # returning means the TX queue drained, which on CAN requires an
-        # ACK from some other node -- so it discriminates "bus electrically
-        # dead" (wiring / termination / bitrate) from "bus fine, nobody
-        # home". It is only meaningful when at least one probe write
-        # succeeded in that round.
-        tx_acked: bool | None = None
-        write_errors = 0
-        error_frames = 0
 
         present: set[int] = set()
         try:
             # Clear stale bus-error flags from a previous session, then drop
             # anything already buffered before the scan starts.
             try:
-                ch.readStatus()
+                scan_channel.readStatus()
             except Exception:
                 pass
-            cls._drain_channel(ch, log=log)
-
-            for _ in range(max(1, rounds)):
-                if len(present) >= len(candidates):
-                    break
-                wrote_this_round = False
-                for mid in candidates:
-                    if mid in present:
-                        continue
-                    try:
-                        cmd = MyActuatorSpeedCommand(
-                            motor_id=mid, speed_dps=0.0
-                        )
-                        ch.write(
-                            _Frame(id_=tx_id(mid), data=cmd.to_bytes(), dlc=8)
-                        )
-                        wrote_this_round = True
-                    except Exception:
-                        write_errors += 1
-                        continue
-                    if inter_frame_delay_s > 0:
-                        time.sleep(inter_frame_delay_s)
-                write_sync = getattr(ch, "writeSync", None)
-                if callable(write_sync) and wrote_this_round:
-                    try:
-                        write_sync(50)
-                        tx_acked = True
-                    except Exception:
-                        if tx_acked is None:
-                            tx_acked = False
-
-                deadline = time.perf_counter() + reply_window_ms / 1000.0
-                while time.perf_counter() < deadline and len(present) < len(
-                    candidates
-                ):
-                    remaining = max(
-                        1, int((deadline - time.perf_counter()) * 1000)
-                    )
-                    try:
-                        f = ch.read(timeout=min(remaining, 20))
-                    except no_msg:
-                        continue  # No reply yet within this window.
-                    except Exception as exc:
-                        # A genuine read error is not "no reply". Keep
-                        # scanning so one bad read cannot abort discovery,
-                        # but surface it (rate-limited) instead of hiding it.
-                        read_errors += 1
-                        if read_errors <= 3:
-                            log.warning(
-                                f"scan_bus: CAN read error #{read_errors} "
-                                f"while collecting replies on channel "
-                                f"{channel}: {exc}"
-                            )
-                        continue
-                    if f is None:
-                        continue
-                    if error_frame_flag and (
-                        getattr(f, "flags", 0) & error_frame_flag
-                    ):
-                        error_frames += 1
-                        continue
-                    mid = rx_to_motor.get(f.id)
-                    if (
-                        mid is not None
-                        and f.dlc == 8
-                        and len(f.data) >= 8
-                        and f.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
-                    ):
-                        present.add(mid)
+            cls._drain_channel(scan_channel, log=log)
+            present, evidence = cls._run_scan_rounds(
+                scan_channel,
+                candidates=candidates,
+                rounds=rounds,
+                inter_frame_delay_s=inter_frame_delay_s,
+                reply_window_ms=reply_window_ms,
+                error_frame_flag=cls._scan_error_frame_flag(),
+                log=log,
+                channel_index=channel,
+            )
             if not present:
                 end_status: int | None = None
                 try:
-                    end_status = int(ch.readStatus())
+                    end_status = int(scan_channel.readStatus())
                 except Exception:
                     pass
                 cls._log_silent_scan(
                     log,
                     channel=channel,
                     bitrate=bitrate,
-                    tx_acked=tx_acked,
-                    write_errors=write_errors,
-                    error_frames=error_frames,
+                    tx_acked=evidence.tx_acked,
+                    write_errors=evidence.write_errors,
+                    error_frames=evidence.error_frames,
                     status=end_status,
                 )
         finally:
-            try:
-                ch.busOff()
-            except Exception:
-                pass
-            try:
-                ch.close()
-            except Exception:
-                pass
+            cls._close_scan_channel(scan_channel)
         return sorted(present)
 
     # ------------------------------------------------------------------ #

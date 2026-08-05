@@ -25,7 +25,9 @@ live smoke tests run against the fake canlib stack in
 | `test_myactuator_actuator.py` | One actuator's runtime on a fake bus: command routing and exact payloads, the RX thread, staleness-aware feedback, malformed frames, real-vs-timeout read errors, `wait=True`, lifecycle/close; `set_mode` accepting only `speed`, `stop()` zeroing every motor, `_send_emergency_stop`'s per-motor 0x81 frames and its abort-on-first-failure contract, `_flush_tx` on a backend without `writeSync`, and the construction guards (missing canlib, non-speed mode) |
 | `test_myactuator_scan_bus.py` | `scan_bus` motor auto-detection: re-probing firmware that ignores the first probe, error-frame filtering, read faults at either read site, channel release, and dead-bus vs quiet-bus classification when nothing replies |
 | `test_myactuator_discovery.py` | `detect_channel` ordering (physical before virtual) and `diagnose_missing_channels`: socketcan conflict, unbound adapter, canlib/linuxcan skew, no Kvaser hardware, missing canlib |
+| `test_myactuator_cli_commands.py` | Speed CLI validation, resend pacing, feedback monitoring, per-motor stop frames and bounded stop acknowledgements without physical CAN hardware |
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
+| `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout |
 
 **Note:** `test_myactuator_hardware.py` requires a Kvaser CAN interface
 and a MyActuator device. It is auto-marked `live_hw` and skipped unless

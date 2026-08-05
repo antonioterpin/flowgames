@@ -32,6 +32,76 @@ def _wait_until(predicate: object, *, timeout_s: float = 2.0) -> bool:
     return False
 
 
+def _backpressure_network(
+    publisher_port: int, stalled_port: int, healthy_port: int
+) -> TinyNetworkConfig:
+    """Build the three-node topology used by the backpressure test."""
+    return TinyNetworkConfig(
+        nodes={
+            "publisher": TinyNodeDescription(
+                port=publisher_port, host="127.0.0.1"
+            ),
+            "stalled": TinyNodeDescription(port=stalled_port, host="127.0.0.1"),
+            "healthy": TinyNodeDescription(port=healthy_port, host="127.0.0.1"),
+        },
+        connections={
+            "publisher": {
+                "/value": [
+                    TinySubscription(actor="stalled", cb_name="on_value"),
+                    TinySubscription(actor="healthy", cb_name="on_value"),
+                ]
+            }
+        },
+    )
+
+
+def _publish_burst(
+    publisher: FlowGamesNode,
+    delivery_futures: list[concurrent.futures.Future[object]],
+) -> list[float]:
+    """Publish the coalescing burst and return producer-side latencies."""
+    latencies: list[float] = []
+    for value in range(1, 48):
+        started = time.perf_counter()
+        delivery_futures.extend(publisher.publish("/value", value))
+        latencies.append(time.perf_counter() - started)
+        time.sleep(0.005)
+    return latencies
+
+
+def _assert_backpressure_health(
+    publisher: FlowGamesNode, transport_logger: MagicMock
+) -> None:
+    """Assert isolation, accounting, and prompt Goggles health reporting."""
+    health = publisher.transport_health_snapshot()
+    stalled = health["/value->stalled.on_value"]
+    healthy = health["/value->healthy.on_value"]
+    assert (
+        stalled["attempted_total"] == 48
+    ), "Every per-subscriber publish attempt must be counted"
+    assert (
+        stalled["completed_total"] == 0
+    ), "A held callback must not look like confirmed delivery"
+    assert (
+        stalled["coalesced_total"] > 0
+    ), "Stale values must be explicitly counted as coalesced"
+    assert (
+        stalled["in_flight_depth"] == 1
+    ), "Only one RPC may be in flight to a subscriber"
+    assert (
+        stalled["backpressure_count_total"] >= 1
+    ), "The stalled queue must record a backpressure episode"
+    assert (
+        stalled["backpressure_s_total"] > 0.0
+    ), "Active backpressure duration must be included in health snapshots"
+    assert (
+        healthy["completed_total"] >= 10
+    ), "The healthy subscriber must complete independently"
+    assert (
+        transport_logger.dictionary.call_count >= 4
+    ), "Initial and first-backpressure health must reach Goggles promptly"
+
+
 def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -73,23 +143,7 @@ def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
     stalled_server.start(block=False)
     healthy_server.start(block=False)
 
-    network = TinyNetworkConfig(
-        nodes={
-            "publisher": TinyNodeDescription(
-                port=publisher_port, host="127.0.0.1"
-            ),
-            "stalled": TinyNodeDescription(port=stalled_port, host="127.0.0.1"),
-            "healthy": TinyNodeDescription(port=healthy_port, host="127.0.0.1"),
-        },
-        connections={
-            "publisher": {
-                "/value": [
-                    TinySubscription(actor="stalled", cb_name="on_value"),
-                    TinySubscription(actor="healthy", cb_name="on_value"),
-                ]
-            }
-        },
-    )
+    network = _backpressure_network(publisher_port, stalled_port, healthy_port)
 
     publisher: FlowGamesNode | None = None
     shutdown_elapsed = float("inf")
@@ -101,12 +155,7 @@ def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
             timeout=2.0
         ), "The stalled callback must receive the first value"
 
-        publish_latencies: list[float] = []
-        for value in range(1, 48):
-            started = time.perf_counter()
-            delivery_futures.extend(publisher.publish("/value", value))
-            publish_latencies.append(time.perf_counter() - started)
-            time.sleep(0.005)
+        publish_latencies = _publish_burst(publisher, delivery_futures)
 
         assert _wait_until(
             lambda: bool(healthy_values) and healthy_values[-1] == 47
@@ -115,33 +164,7 @@ def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
             max(publish_latencies) < 0.1
         ), "Producer publish latency must remain bounded by enqueue work"
 
-        health = publisher.transport_health_snapshot()
-        stalled = health["/value->stalled.on_value"]
-        healthy = health["/value->healthy.on_value"]
-        assert (
-            stalled["attempted_total"] == 48
-        ), "Every per-subscriber publish attempt must be counted"
-        assert (
-            stalled["completed_total"] == 0
-        ), "A held callback must not look like confirmed delivery"
-        assert (
-            stalled["coalesced_total"] > 0
-        ), "Stale values must be explicitly counted as coalesced"
-        assert (
-            stalled["in_flight_depth"] == 1
-        ), "Only one RPC may be in flight to a subscriber"
-        assert (
-            stalled["backpressure_count_total"] >= 1
-        ), "The stalled queue must record a backpressure episode"
-        assert (
-            stalled["backpressure_s_total"] > 0.0
-        ), "Active backpressure duration must be included in health snapshots"
-        assert (
-            healthy["completed_total"] >= 10
-        ), "The healthy subscriber must complete independently"
-        assert (
-            transport_logger.dictionary.call_count >= 4
-        ), "Initial and first-backpressure health must reach Goggles promptly"
+        _assert_backpressure_health(publisher, transport_logger)
 
         shutdown_started = time.perf_counter()
         publisher.shutdown()

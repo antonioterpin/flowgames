@@ -15,9 +15,9 @@ from .protocol import (
 )
 
 __all__ = [
-    "ActuatorMyActuator",
-    "ActuatorConfigMyActuator",
     "CANID_CONFIG_ARB_ID",
+    "ActuatorConfigMyActuator",
+    "ActuatorMyActuator",
     "CanBitrate",
     "MyActuatorFeedback",
     "MyActuatorReadIdCommand",
