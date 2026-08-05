@@ -90,20 +90,6 @@ class ActuatorMaxon(Actuator):
         """
         super().__init__(config)
 
-        # Validate configuration
-        if self.mode not in ["speed", "position", "current"]:
-            raise ValueError(
-                f"Unsupported actuation mode '{self.mode}' for Maxon actuator. "
-                "Supported modes are 'speed', 'position', and 'current'."
-            )
-        if not (
-            0 <= config.position_min <= 1 and 0 <= config.position_max <= 1
-        ):
-            raise ValueError(
-                "position_min and position_max must be in the range [0, 1] for"
-                " Maxon motor."
-            )
-
         self._summary_logger.info("Initializing Maxon motor...")
 
         # Store configuration parameters
