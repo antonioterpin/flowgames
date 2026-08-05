@@ -14,6 +14,11 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesAction
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 
+# Sleep between observation polls while waiting for a fresh clock tick.
+# Bounds the RPC load on the environment: at the default, an agent polls
+# at most ~500 times per second instead of busy-waiting at RPC speed.
+DEFAULT_CLOCK_POLL_INTERVAL_S: float = 0.002
+
 
 @dataclass(frozen=True)
 class _SineConfig:
@@ -26,6 +31,8 @@ class _SineConfig:
     frequencies: list[float]
     biases: list[float]
     period: float
+    clock_topic: str | None
+    poll_interval_s: float
 
 
 def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
@@ -64,6 +71,7 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
             )
 
     rate_hz = float(config.get("rate_hz", 0.0))
+    clock_topic = config.get("clock_topic")
     return _SineConfig(
         agent_id=str(config["agent_id"]),
         action_topic=str(config["action_topic"]),
@@ -72,6 +80,10 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
         frequencies=frequencies,
         biases=biases,
         period=1.0 / rate_hz if rate_hz > 0.0 else 0.0,
+        clock_topic=str(clock_topic) if clock_topic is not None else None,
+        poll_interval_s=float(
+            config.get("poll_interval_s", DEFAULT_CLOCK_POLL_INTERVAL_S)
+        ),
     )
 
 
@@ -154,43 +166,82 @@ def _sine_commands(settings: _SineConfig, elapsed_s: float) -> list[float]:
     return commands
 
 
-def launch_sine_agent(
-    config: dict[str, Any],
-    agents_config: AgentsConfig,
-    _: TinyNetworkConfig,
-) -> int:
-    r"""Launch a sinusoidal agent.
-
-    Generates sinusoidal commands, one per actuator:
-
-    .. math::
-
-        u_i(t) = \text{bias}_i + \text{amp}_i \cdot
-                 \sin(2\pi \cdot \text{freq\_hz}_i \cdot t)
-
-    Parameters can be scalars (broadcast to all actuators) or lists
-    (per-actuator).
+def _publish_commands(
+    client: Any, settings: _SineConfig, elapsed_s: float
+) -> None:
+    """Publish the sine commands sampled at ``elapsed_s``.
 
     Args:
-        config: Agent config dictionary.
-        agents_config: AgentsConfig instance.
-        _: TinyNetworkConfig (unused).
+        client: Portal client used to submit the action RPC.
+        settings: Validated settings naming the motors and action topic.
+        elapsed_s: Time the sine is sampled at, in seconds.
+    """
+    commands = _sine_commands(settings, elapsed_s)
+    action_value = {
+        str(settings.motor_ids[i]): value for i, value in enumerate(commands)
+    }
+    action = FlowGamesAction(
+        agent_id=settings.agent_id,
+        actions={settings.action_topic: action_value},
+    )
+    client.perform_action(action.to_dict()).result()
+
+
+def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
+    """Step once per fresh environment clock tick.
+
+    A step requires a complete delivery (the clock topic fresh since the
+    last step); anything else -- partial deliveries between ticks,
+    not-ready during episode transitions -- is waited out at
+    ``poll_interval_s``. The published simulated time is the sine's time
+    base, so every episode observes the waveform from phase 0 without
+    wall-clock anchoring.
+
+    Args:
+        client: Portal client used for the observation and action RPCs.
+        settings: Validated settings with a non-``None`` ``clock_topic``.
 
     Returns:
-        Exit code (0 = clean exit, non-zero = error).
+        Exit code 0 when the environment reports the run done.
 
     Raises:
-        ValueError: If parameters are invalid or mismatched.
+        RuntimeError: If the environment returns no observation feedback.
     """
-    settings = _parse_sine_config(config)
+    assert (
+        settings.clock_topic is not None
+    ), "clock-paced loop requires a clock_topic"
+    while True:
+        feedback = client.get_obs(settings.agent_id).result()
+        if feedback is None:
+            raise RuntimeError(
+                f"Agent '{settings.agent_id}' received None feedback"
+            )
+        if flag_to_bool(feedback.get("run_done", False)):
+            return 0
 
-    client = portal.Client(
-        f"127.0.0.1:{agents_config.env_agent_rpc_port}",
-        name=f"sine-agent-{settings.agent_id}",
-        logging=False,
-        maxinflight=1,  # Ensure the agent sends only one request at a time.
-    )
+        obs = feedback.get("observation") or {}
+        if not (
+            flag_to_bool(feedback.get("ready", False))
+            and flag_to_bool(feedback.get("complete", False))
+            and settings.clock_topic in obs
+        ):
+            time.sleep(settings.poll_interval_s)
+            continue
 
+        _publish_commands(client, settings, float(obs[settings.clock_topic]))
+
+
+def _run_wall_clock(client: Any, settings: _SineConfig) -> int:
+    """Free-run on wall-clock time, optionally limited to ``rate_hz``.
+
+    Args:
+        client: Portal client used for the observation and action RPCs.
+        settings: Validated settings; ``period`` paces the loop (0 = as
+            fast as the RPC allows).
+
+    Returns:
+        Exit code 0 when the environment reports the run done.
+    """
     # Anchor the sine phase to the first ready observation of each episode.
     # The reset / torque-reference window before an episode starts is
     # jitter-dependent, so this keeps every episode reproducible from phase 0.
@@ -215,22 +266,60 @@ def launch_sine_agent(
         # then sample the sine at the (post-wait) tick time.
         next_tick = _pace(next_tick, settings.period)
 
-        # Compute elapsed time and generate sinusoidal commands
-        t = time.perf_counter() - t_start
+        _publish_commands(client, settings, time.perf_counter() - t_start)
 
-        # Compute command for each actuator
-        commands = _sine_commands(settings, t)
-        action_value = {
-            str(settings.motor_ids[i]): value
-            for i, value in enumerate(commands)
-        }
 
-        action = FlowGamesAction(
-            agent_id=settings.agent_id,
-            actions={settings.action_topic: action_value},
-        )
+def launch_sine_agent(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    _: TinyNetworkConfig,
+) -> int:
+    r"""Launch a sinusoidal agent.
 
-        client.perform_action(action.to_dict()).result()
+    Generates sinusoidal commands, one per actuator:
+
+    .. math::
+
+        u_i(t) = \text{bias}_i + \text{amp}_i \cdot
+                 \sin(2\pi \cdot \text{freq\_hz}_i \cdot t)
+
+    Parameters can be scalars (broadcast to all actuators) or lists
+    (per-actuator).
+
+    The time base ``t`` depends on the configuration:
+
+    - With ``clock_topic`` set, the agent steps once per fresh tick of
+      that environment-produced topic and samples the sine at the
+      published simulated time. The environment's clock rate paces the
+      whole loop, so the agent cannot exhaust the episode step budget by
+      polling faster (issue #146).
+    - Without ``clock_topic``, the agent free-runs on wall-clock time
+      anchored to the first ready observation of each episode, at most
+      at ``rate_hz`` commands per second (0 = unlimited).
+
+    Args:
+        config: Agent config dictionary.
+        agents_config: AgentsConfig instance.
+        _: TinyNetworkConfig (unused).
+
+    Returns:
+        Exit code (0 = clean exit, non-zero = error).
+
+    Raises:
+        ValueError: If parameters are invalid or mismatched.
+    """
+    settings = _parse_sine_config(config)
+
+    client = portal.Client(
+        f"127.0.0.1:{agents_config.env_agent_rpc_port}",
+        name=f"sine-agent-{settings.agent_id}",
+        logging=False,
+        maxinflight=1,  # Ensure the agent sends only one request at a time.
+    )
+
+    if settings.clock_topic is not None:
+        return _run_clock_paced(client, settings)
+    return _run_wall_clock(client, settings)
 
 
 def _as_list(param: Any, n: int, name: str) -> list[float]:

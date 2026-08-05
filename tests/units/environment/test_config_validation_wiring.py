@@ -78,6 +78,7 @@ def _validate(
         ("max_steps_per_episode", "100"),
         ("max_episodes", 2.5),
         ("filters_config", 123),
+        ("clock", "30hz"),
     ],
 )
 def test_config_validation_rejects_wrong_optional_key_types(
@@ -510,3 +511,89 @@ def test_filters_config_accepts_path_to_valid_yaml(tmp_path: Path) -> None:
         "config_validation should accept a filters_config path to a "
         f"valid YAML dict, got {result!r}."
     )
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Clock block
+# ──────────────────────────────────────────────────────────────────────
+
+
+def _clock_config(base_env_config: dict, topic: str = "env.clock") -> dict:
+    """base_env_config with a clock block on the given topic."""
+    return {**base_env_config, "clock": {"topic": topic, "rate_hz": 30.0}}
+
+
+def test_clock_topic_is_valid_obs_spec_entry(base_env_config: dict) -> None:
+    """An obs spec may require the configured clock topic."""
+    agents = _agents_config(
+        {"A": AgentConfig(obs_spec=["env.clock"], reward_fn="zero_reward")}
+    )
+
+    _validate(_clock_config(base_env_config), agents_config=agents)
+
+
+def test_clock_topic_in_obs_spec_requires_clock_config(
+    base_env_config: dict,
+) -> None:
+    """Without a clock block, a clock-only obs topic is still unknown."""
+    agents = _agents_config(
+        {"A": AgentConfig(obs_spec=["env.clock"], reward_fn="zero_reward")}
+    )
+
+    with pytest.raises(
+        ValueError, match=r"neither subscribes to nor publishes"
+    ):
+        _validate(dict(base_env_config), agents_config=agents)
+
+
+def test_clock_topic_must_not_collide_with_published_topic(
+    base_env_config: dict,
+) -> None:
+    """The clock topic cannot be a topic the env publishes on the bus."""
+    network = _network_with_env_publishing(topics=("motors.cmd",))
+
+    with pytest.raises(ValueError, match=r"collides with a bus topic"):
+        _validate(
+            _clock_config(base_env_config, topic="motors.cmd"),
+            network_config=network,
+        )
+
+
+def test_clock_topic_must_not_collide_with_subscribed_topic(
+    base_env_config: dict,
+) -> None:
+    """The clock topic cannot be a topic the env subscribes to."""
+    network = TinyNetworkConfig(
+        nodes={
+            "env": TinyNodeDescription(port=5555, host="localhost"),
+            "sensor": TinyNodeDescription(port=5600, host="localhost"),
+        },
+        connections={
+            "sensor": {
+                "camera": [TinySubscription(actor="env", cb_name="on_camera")],
+            },
+        },
+    )
+
+    with pytest.raises(ValueError, match=r"collides with a bus topic"):
+        _validate(
+            _clock_config(base_env_config, topic="camera"),
+            network_config=network,
+        )
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        {"topic": "env.clock"},
+        {"topic": "env.clock", "rate_hz": 0.0},
+        {"topic": "", "rate_hz": 30.0},
+        {"topic": "env.clock", "rate_hz": 30.0, "time_scal": 1.0},
+    ],
+)
+def test_invalid_clock_block_is_rejected(
+    base_env_config: dict, clock: dict
+) -> None:
+    """Malformed clock blocks fail validation."""
+    with pytest.raises(ValueError, match="clock"):
+        _validate({**base_env_config, "clock": clock})

@@ -45,6 +45,14 @@ from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 RESET_ENV_SLEEP_S: float = 60.0 if RUN_ON_HARDWARE else 0.0
 TORQUE_REFERENCE_KEY: str = "torque_reference"
 
+# The environment clock paces every team's observation-action loop: an agent
+# steps once per tick, so max_steps_per_episode ticks at this rate define the
+# episode duration (1800 steps at 30 Hz = 60 s). Without the clock, agents
+# with no observation requirements step at RPC speed and exhaust the episode
+# budget in seconds (issue #146). The trial config's ``clock`` block can
+# override rate and time scale (see common.run_one.run_trial).
+CLOCK_RATE_HZ: float = 30.0
+
 _SHARED = "src/experiments/shared/configs"
 _VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
@@ -254,6 +262,9 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                 "amp": [m.sine.amp for m in team.motors],
                 "bias": [m.sine.bias for m in team.motors],
                 "freq_hz": [m.sine.freq_hz for m in team.motors],
+                # One step per environment clock tick, sampled at the
+                # published simulated time.
+                "clock_topic": Topics.CLOCK,
             },
         }
 
@@ -282,6 +293,11 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
 
     env_config: dict[str, Any] = {
         "env_node_name": Nodes.ENV,
+        "clock": {
+            "topic": Topics.CLOCK,
+            "rate_hz": CLOCK_RATE_HZ,
+            "time_scale": 1.0,
+        },
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             Nodes.TORQUE: Topics.TORQUE_CMD,

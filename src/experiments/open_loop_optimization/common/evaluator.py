@@ -164,8 +164,9 @@ def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
     """Generous per-trial wall-clock bound derived from the run config.
 
     A trial does a long env reset + torque-stability wait per episode;
-    we budget that plus the step budget (control loop ~30 Hz) plus a
-    fixed safety margin, with an absolute floor so short configs still
+    we budget that plus the step budget (the environment clock rate
+    times its time scale, 30 Hz real time by default) plus a fixed
+    safety margin, with an absolute floor so short configs still
     tolerate hardware hiccups.
 
     Args:
@@ -178,9 +179,13 @@ def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
     try:
         n_ep = int(base_cfg.get("n_episodes", 1))
         max_steps = int(base_cfg.get("max_steps_per_episode", 1800))
+        clock = base_cfg.get("clock") or {}
+        steps_hz = float(clock.get("rate_hz", 30.0)) * float(
+            clock.get("time_scale", 1.0)
+        )
     except Exception:
-        n_ep, max_steps = 1, 1800
-    per_episode = 90.0 + max_steps / 30.0 + 120.0
+        n_ep, max_steps, steps_hz = 1, 1800, 30.0
+    per_episode = 90.0 + max_steps / steps_hz + 120.0
     return max(900.0, per_episode * max(n_ep, 1) + 180.0)
 
 

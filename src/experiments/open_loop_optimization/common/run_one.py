@@ -107,12 +107,49 @@ def _wrap_reward(base_fn: _RewardFn, bucket: list[float]) -> _RewardFn:
     return wrapped
 
 
+def _resolve_clock(
+    env_config: dict[str, Any], trial_cfg: dict[str, Any]
+) -> str | None:
+    """Apply trial clock overrides to ``env_config``; return the topic.
+
+    The trial config may tune the environment clock (e.g. a larger
+    ``time_scale`` for validation runs without hardware). The topic
+    itself is wired by the setup's base config into both the env and the
+    agents, so a per-trial topic override would desync them and is
+    rejected. Setups without a clock (no ``clock`` in their env config)
+    are left unchanged.
+
+    Args:
+        env_config: Environment config from ``build_base_configs``;
+            its ``clock`` block is updated in place.
+        trial_cfg: Fully-resolved trial config, whose optional ``clock``
+            block overrides rate and time scale.
+
+    Returns:
+        The clock topic every team must require as its obs spec, or
+        ``None`` when the setup has no clock.
+
+    Raises:
+        ValueError: If the trial config tries to override the topic.
+    """
+    overrides = trial_cfg.get("clock")
+    if isinstance(overrides, dict) and "clock" in env_config:
+        if "topic" in overrides:
+            raise ValueError(
+                "clock.topic cannot be overridden per trial; the setup's "
+                "base config wires it into the agents"
+            )
+        env_config["clock"] = {**env_config["clock"], **overrides}
+    return (env_config.get("clock") or {}).get("topic")
+
+
 def _build_agents_config(
     *,
     teams: list[Any],
     reward_fn_keys: dict[str, str],
     agent_server: AgentServerConstants,
     team_agent_id: Callable[[str], str],
+    clock_topic: str | None,
     viewer_obs_spec: list[str] | None = None,
 ) -> AgentsConfig:
     """Assemble the :class:`AgentsConfig` shared by a trial's teams.
@@ -123,6 +160,11 @@ def _build_agents_config(
             used to register the per-team game and async-agent sets.
         agent_server: Setup-specific agent-server wiring constants.
         team_agent_id: Mapping from a team name to its agent id.
+        clock_topic: Environment clock topic every team requires as its
+            obs spec, so agents step once per tick instead of at RPC
+            speed. ``None`` leaves the team obs specs empty (unpaced).
+            The viewer never requires it: a display loop must read the
+            bus topics as they arrive, not once per tick.
         viewer_obs_spec: Observation spec of the viewer agent, or ``None``
             when the trial runs without a viewer. The viewer is async on
             obs and actions whatever the setup's sync constants say: it is
@@ -131,7 +173,10 @@ def _build_agents_config(
     Returns:
         The assembled :class:`AgentsConfig` for the trial environment.
     """
-    obs_specs: dict[str, list[str]] = {team_agent_id(t.name): [] for t in teams}
+    team_obs_spec = [clock_topic] if clock_topic is not None else []
+    obs_specs: dict[str, list[str]] = {
+        team_agent_id(t.name): list(team_obs_spec) for t in teams
+    }
     viewer_ids: set[str] = set()
     if viewer_obs_spec is not None:
         obs_specs[VIEWER_AGENT_ID] = list(viewer_obs_spec)
@@ -299,6 +344,8 @@ def run_trial(
         build_base_configs(teams)
     )
 
+    clock_topic = _resolve_clock(env_config, cfg_dict)
+
     team_totals: dict[str, list[float]] = {
         team_agent_id(t.name): [] for t in teams
     }
@@ -332,6 +379,7 @@ def run_trial(
         reward_fn_keys=reward_fn_keys,
         agent_server=agent_server,
         team_agent_id=team_agent_id,
+        clock_topic=clock_topic,
         viewer_obs_spec=viewer_obs_spec,
     )
 

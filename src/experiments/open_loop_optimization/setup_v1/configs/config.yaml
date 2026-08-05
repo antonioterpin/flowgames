@@ -11,6 +11,14 @@ max_steps_per_episode: 1800
 # serves its own viewer, so the page reconnects at each trial boundary.
 viewer: false
 
+# Environment clock pacing every team's observation-action loop: one step
+# per tick, so 1800 steps at 30 Hz = 60 s episodes. time_scale > 1 ticks
+# faster than real time (validation without hardware only). The clock
+# topic is wired by the setup and cannot be overridden here.
+clock:
+  rate_hz: 30.0
+  time_scale: 1.0
+
 hydra:
   searchpath:
     - pkg://experiments.shared.configs

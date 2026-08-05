@@ -10,6 +10,7 @@ import numpy as np
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.clock import ClockConfig
 from flowgames.environment.filters import FLOWGAMES_FILTERS
 from flowgames.environment.types import FlowGamesCmd
 
@@ -35,6 +36,7 @@ OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "max_steps_per_episode": (int, type(None)),
     "max_episodes": (int, type(None)),
     "filters_config": (dict, str, type(None)),
+    "clock": (dict, type(None)),
     "component_startup_timeout_s": (int, float),
     "component_ready_timeout_s": (int, float),
     "data_collection_timeout_s": (int, float),
@@ -176,14 +178,29 @@ def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
     ):
         raise ValueError("reward_fns must be a dict of str to callable.")
 
+    # The clock topic is produced by the environment itself, so it must not
+    # collide with a bus topic and is a valid obs-spec entry below.
+    env_subscribes = network_config.get_subscribers_for_node(env_node_name)
+    env_publishes = network_config.get_publishers_for_node(env_node_name)
+    clock_topic: str | None = None
+    if config.get("clock") is not None:
+        clock_topic = ClockConfig.from_config(config["clock"]).topic
+        if clock_topic in env_subscribes or clock_topic in env_publishes:
+            raise ValueError(
+                f"Clock topic '{clock_topic}' collides with a bus topic of "
+                f"the environment node."
+            )
+
     # Checks that env is subscribing to (or itself publishing) all the topics
     # in all observation specs, to avoid deadlocks (i.e. an agent waiting for
     # obs that never arrive)
-    env_subscribes = network_config.get_subscribers_for_node(env_node_name)
-    env_publishes = network_config.get_publishers_for_node(env_node_name)
     for agent_id, agent_cfg in agents_config.agents.items():
         for topic in agent_cfg.obs_spec:
-            if topic not in env_subscribes and topic not in env_publishes:
+            if (
+                topic not in env_subscribes
+                and topic not in env_publishes
+                and topic != clock_topic
+            ):
                 raise ValueError(
                     f"Environment node neither subscribes to nor publishes "
                     f"topic '{topic}' required by agent '{agent_id}'."
