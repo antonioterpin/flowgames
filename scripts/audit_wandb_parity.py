@@ -24,6 +24,9 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
+
+import wandb
 
 
 def _newest_results_jsonl() -> Path | None:
@@ -64,8 +67,8 @@ def _since_from_run_dir(jsonl: Path) -> str:
         return (datetime.now() - timedelta(days=1)).isoformat()
 
 
-def main() -> int:  # noqa: PLR0912 - ordered argument and audit flow
-    """Run the parity audit; see the module docstring for semantics."""
+def _build_parser() -> argparse.ArgumentParser:
+    """Return the command-line parser for the audit."""
     parser = argparse.ArgumentParser(
         description="Check that every local goggles metric is in W&B."
     )
@@ -85,18 +88,85 @@ def main() -> int:  # noqa: PLR0912 - ordered argument and audit flow
         default=None,
         help="W&B entity; default: the API key's default entity.",
     )
-    args = parser.parse_args()
+    return parser
 
-    jsonl = args.results
-    if jsonl is None:
-        jsonl = _newest_results_jsonl()
-        if jsonl is None:
+
+def _resolve_jsonl(results: Path | None) -> Path | None:
+    """Return the log.jsonl to audit, or None after reporting why not.
+
+    Args:
+        results: The ``--results`` value: a run directory, its log.jsonl, or
+            None to pick the newest run under ``results/``.
+
+    Returns:
+        The record file, or None when no readable one was found.
+    """
+    if results is None:
+        newest = _newest_results_jsonl()
+        if newest is None:
             print("No results/*/*/log.jsonl found; pass --results.")
-            return 2
-    elif jsonl.is_dir():
-        jsonl = jsonl / "log.jsonl"
+            return None
+        return newest
+    jsonl = results / "log.jsonl" if results.is_dir() else results
     if not jsonl.is_file():
         print(f"No log.jsonl at {jsonl}.")
+        return None
+    return jsonl
+
+
+def _newest_runs_by_name(api: Any, path: str, since: str) -> dict[str, Any]:
+    """Return the newest W&B run per name created at or after ``since``.
+
+    Args:
+        api: The W&B API client.
+        path: The ``entity/project`` to query.
+        since: ISO timestamp bounding the session window.
+
+    Returns:
+        Run name mapped to its newest run within the window.
+    """
+    runs_by_name: dict[str, Any] = {}
+    for run in api.runs(path, order="-created_at", per_page=50):
+        if run.created_at < since:
+            break
+        runs_by_name.setdefault(run.name, run)
+    return runs_by_name
+
+
+def _audit_scope(scope: str, run: Any, expected: set[str]) -> str | None:
+    """Report one scope's parity, returning a failure description or None.
+
+    Args:
+        scope: The goggles scope being audited.
+        run: Its W&B run, or None when no run carries that name.
+        expected: The metric keys the local records hold for the scope.
+
+    Returns:
+        A description of what is missing, or None when the scope is complete.
+    """
+    if run is None:
+        print(f"  {scope}: MISSING RUN")
+        return f"{scope}: no W&B run named 'run-{scope}'"
+    history_keys: set[str] = set()
+    rows = 0
+    for row in run.scan_history():
+        rows += 1
+        history_keys.update(k for k in row if not k.startswith("_"))
+    state = f"state={run.state} rows={rows}"
+    missing = expected - history_keys
+    if missing:
+        print(f"  {scope}: {state} MISSING {sorted(missing)}")
+        return f"{scope}: missing {sorted(missing)}"
+    print(f"  {scope}: {state} all {len(expected)} keys present")
+    return None
+
+
+def main() -> int:
+    """Run the parity audit; see the module docstring for semantics."""
+    args = _build_parser().parse_args()
+
+    jsonl = _resolve_jsonl(args.results)
+    if jsonl is None:
         return 2
 
     local = _scope_keys(jsonl)
@@ -106,38 +176,20 @@ def main() -> int:  # noqa: PLR0912 - ordered argument and audit flow
     since = _since_from_run_dir(jsonl)
     print(f"Auditing {jsonl} ({len(local)} scopes) vs W&B runs since {since}")
 
-    # wandb authenticates on import, so the local checks above run first.
-    import wandb  # noqa: PLC0415
-
     api = wandb.Api(timeout=60)
     entity = args.entity or api.default_entity
-    path = f"{entity}/{args.project}"
-    # Newest run per name, restricted to this session's window.
-    runs_by_name: dict[str, object] = {}
-    for run in api.runs(path, order="-created_at", per_page=50):
-        if run.created_at < since:
-            break
-        runs_by_name.setdefault(run.name, run)
+    runs_by_name = _newest_runs_by_name(api, f"{entity}/{args.project}", since)
 
-    failures: list[str] = []
-    for scope in sorted(local):
-        run = runs_by_name.get(f"run-{scope}")
-        if run is None:
-            failures.append(f"{scope}: no W&B run named 'run-{scope}'")
-            print(f"  {scope}: MISSING RUN")
-            continue
-        history_keys: set[str] = set()
-        rows = 0
-        for row in run.scan_history():
-            rows += 1
-            history_keys.update(k for k in row if not k.startswith("_"))
-        missing = local[scope] - history_keys
-        state = f"state={run.state} rows={rows}"
-        if missing:
-            failures.append(f"{scope}: missing {sorted(missing)}")
-            print(f"  {scope}: {state} MISSING {sorted(missing)}")
-        else:
-            print(f"  {scope}: {state} all {len(local[scope])} keys present")
+    failures = [
+        failure
+        for scope in sorted(local)
+        if (
+            failure := _audit_scope(
+                scope, runs_by_name.get(f"run-{scope}"), local[scope]
+            )
+        )
+        is not None
+    ]
 
     if failures:
         print(f"\nFAIL: {len(failures)} scope(s) with missing data.")

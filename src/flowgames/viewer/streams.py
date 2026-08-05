@@ -189,7 +189,7 @@ class TopicStreamBuffer:
             )
         }
 
-    def ingest(  # noqa: PLR0912 - one branch per series kind
+    def ingest(
         self,
         obs: dict[str, Any],
         new_topics: set[str] | None = None,
@@ -215,34 +215,81 @@ class TopicStreamBuffer:
         now = perf_counter()
         cutoff = None if self._retention_s is None else now - self._retention_s
         with self._lock:
-            stored_frame = False
             if counts is not None:
-                for topic, count in counts.items():
-                    for spec in self._specs_by_topic.get(topic, []):
-                        self._append_count(spec.name, now, count, cutoff)
-                    for s in self._series_by_topic.get(topic, []):
-                        self._append_count(s.name, now, count, cutoff)
+                self._ingest_counts(counts, now, cutoff)
+            stored_frame = False
             for topic, value in obs.items():
                 if new_topics is not None and topic not in new_topics:
                     continue
                 for spec in self._specs_by_topic.get(topic, []):
-                    self._store_frame(spec, value)
+                    self._ingest_frame(spec, value, now, cutoff)
                     stored_frame = True
-                    ts = self._frame_ts[spec.name]
-                    ts.append(now)
-                    if cutoff is not None:
-                        while ts and ts[0] < cutoff:
-                            ts.popleft()
-                for s in self._series_by_topic.get(topic, []):
-                    extracted = _extract_scalar(s, value)
-                    if extracted is not None:
-                        samples = self._series[s.name]
-                        samples.append((now, extracted))
-                        if cutoff is not None:
-                            while samples and samples[0][0] < cutoff:
-                                samples.popleft()
+                for series in self._series_by_topic.get(topic, []):
+                    self._ingest_sample(series, value, now, cutoff)
             if stored_frame:
                 self._cond.notify_all()
+
+    def _ingest_counts(
+        self, counts: dict[str, int], now: float, cutoff: float | None
+    ) -> None:
+        """Record the env-side arrival count of each stream and series.
+
+        Args:
+            counts: Cumulative arrival count per topic.
+            now: Arrival timestamp shared by this poll.
+            cutoff: Drop samples older than this, or None to keep them all.
+        """
+        for topic, count in counts.items():
+            for spec in self._specs_by_topic.get(topic, []):
+                self._append_count(spec.name, now, count, cutoff)
+            for series in self._series_by_topic.get(topic, []):
+                self._append_count(series.name, now, count, cutoff)
+
+    def _ingest_frame(
+        self,
+        spec: StreamSpec,
+        value: Any,
+        now: float,
+        cutoff: float | None,
+    ) -> None:
+        """Store one image frame and record its arrival time (lock held).
+
+        Args:
+            spec: The image stream the frame belongs to.
+            value: The raw message carrying the frame.
+            now: Arrival timestamp shared by this poll.
+            cutoff: Drop arrival times older than this, or None to keep them.
+        """
+        self._store_frame(spec, value)
+        arrivals = self._frame_ts[spec.name]
+        arrivals.append(now)
+        if cutoff is not None:
+            while arrivals and arrivals[0] < cutoff:
+                arrivals.popleft()
+
+    def _ingest_sample(
+        self,
+        series: SeriesSpec,
+        value: Any,
+        now: float,
+        cutoff: float | None,
+    ) -> None:
+        """Append one numeric sample, dropping a malformed payload.
+
+        Args:
+            series: The numeric series the sample belongs to.
+            value: The raw message the scalar is extracted from.
+            now: Arrival timestamp shared by this poll.
+            cutoff: Drop samples older than this, or None to keep them all.
+        """
+        extracted = _extract_scalar(series, value)
+        if extracted is None:
+            return
+        samples = self._series[series.name]
+        samples.append((now, extracted))
+        if cutoff is not None:
+            while samples and samples[0][0] < cutoff:
+                samples.popleft()
 
     def _append_count(
         self, name: str, now: float, count: int, cutoff: float | None

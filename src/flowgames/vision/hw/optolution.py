@@ -42,55 +42,51 @@ class OptolutionCamera(Camera):
 
     # The vendor SDK requires a strictly ordered, stateful initialization
     # sequence; keeping it linear makes partial hardware setup auditable.
-    def __init__(  # noqa: PLR0915 - ordered SDK initialization
-        self,
-        config: TriggeredCameraConfig,
-    ) -> None:
-        """Initializes the camera object.
+    def _validated_homography(
+        self, config: TriggeredCameraConfig
+    ) -> np.ndarray | None:
+        """Check the settings the SDK cannot reject itself.
 
         Args:
-            config: The camera configuration (with laser settings).
+            config: The camera configuration to validate.
+
+        Returns:
+            The homography as an array, or None when none was configured.
+
+        Raises:
+            ValueError: If the frame rate, image height, pixel format or
+                homography is outside what this camera accepts.
         """
-        super().__init__(config)
-        buffer_size = config.buffer_size
-        frame_rate = config.frame_rate
-        image_width = config.image_width
-        image_height = config.image_height
-        offset_x = config.offset_x
-        offset_y = config.offset_y
-        homography = config.homography
-        pixel_format = config.pixel_format
-        triggered_mode = config.triggered_mode
-        if frame_rate not in self.available_frame_rates:
+        if config.frame_rate not in self.available_frame_rates:
             raise ValueError(
                 f"Invalid frame rate. Must be in {self.available_frame_rates}"
             )
-        if image_height is not None and image_height % 4 != 0:
+        if config.image_height is not None and config.image_height % 4 != 0:
             raise ValueError("Invalid image height.")
-        if homography is not None:
-            try:
-                homography = np.array(homography)
-            except Exception as err:
-                raise ValueError("Invalid homography matrix.") from err
         if (
-            not isinstance(pixel_format, str)
-            or pixel_format not in self.pixel_formats_data
+            not isinstance(config.pixel_format, str)
+            or config.pixel_format not in self.pixel_formats_data
         ):
             raise ValueError(
                 "Invalid pixel format. Choices:"
                 f" {self.pixel_formats_data.keys()}"
             )
+        if config.homography is None:
+            return None
+        try:
+            return np.array(config.homography)
+        except Exception as err:
+            raise ValueError("Invalid homography matrix.") from err
 
-        self.camera = pylon.InstantCamera(
-            pylon.TlFactory.GetInstance().CreateFirstDevice()
-        )
-        self.camera.Open()
-        self._summary_logger.info(
-            f"Using device {self.camera.GetDeviceInfo().GetModelName()}"
-        )
+    def _configure_acquisition(
+        self, frame_rate: float, triggered_mode: bool
+    ) -> None:
+        """Put the camera in trigger or free-run mode.
 
-        exposure_time = self.exposure_time(frame_rate, pixel_format)
-        self.camera.ExposureTime.SetValue(exposure_time)
+        Args:
+            frame_rate: Frames per second requested for free-run acquisition.
+            triggered_mode: Whether an external line drives frame starts.
+        """
         if triggered_mode:
             self._summary_logger.info("Camera configured in trigger mode.")
             self.camera.AcquisitionFrameRateEnable.Value = False
@@ -103,40 +99,82 @@ class OptolutionCamera(Camera):
             self.camera.AcquisitionFrameRateEnable.Value = True
             self.camera.AcquisitionFrameRate.Value = frame_rate
 
-        self.camera.MaxNumBuffer.Value = buffer_size
-        self.set_pixel_format(pixel_format)
+    def _configure_geometry(self, config: TriggeredCameraConfig) -> None:
+        """Apply the region of interest, centring it when no offset is given.
 
-        self.image_width = image_width or self.camera.Width.Max
-        self.image_height = image_height or self.camera.Height.Max
+        Args:
+            config: The camera configuration carrying the size and offsets.
+        """
+        self.image_width = config.image_width or self.camera.Width.Max
+        self.image_height = config.image_height or self.camera.Height.Max
         self.camera.Width.SetValue(self.image_width)
         self.camera.Height.SetValue(self.image_height)
 
-        self.offset_x = offset_x
-        self.offset_y = offset_y
-        if not offset_x:
-            self.offset_x = int((self.camera.Width.Max - self.image_width) / 2)
-        if not offset_y:
-            self.offset_y = int(
-                (self.camera.Height.Max - self.image_height) / 2
-            )
+        self.offset_x = config.offset_x or int(
+            (self.camera.Width.Max - self.image_width) / 2
+        )
+        self.offset_y = config.offset_y or int(
+            (self.camera.Height.Max - self.image_height) / 2
+        )
         self.camera.OffsetX.SetValue(self.offset_x)
         self.camera.OffsetY.SetValue(self.offset_y)
 
-        self.rectify = lambda img: img
-        if homography is not None:
-            self.rectify = lambda img: rectify_image(
+    def __init__(
+        self,
+        config: TriggeredCameraConfig,
+    ) -> None:
+        """Initializes the camera object.
+
+        Args:
+            config: The camera configuration (with laser settings).
+        """
+        super().__init__(config)
+        homography = self._validated_homography(config)
+
+        self.camera = pylon.InstantCamera(
+            pylon.TlFactory.GetInstance().CreateFirstDevice()
+        )
+        self.camera.Open()
+        self._summary_logger.info(
+            f"Using device {self.camera.GetDeviceInfo().GetModelName()}"
+        )
+
+        exposure_time = self.exposure_time(
+            config.frame_rate, config.pixel_format
+        )
+        self.camera.ExposureTime.SetValue(exposure_time)
+        self._configure_acquisition(config.frame_rate, config.triggered_mode)
+
+        self.camera.MaxNumBuffer.Value = config.buffer_size
+        self.set_pixel_format(config.pixel_format)
+        self._configure_geometry(config)
+
+        def _rectify(img: np.ndarray) -> np.ndarray:
+            """Apply the configured homography to one image.
+
+            Args:
+                img: The raw image to rectify.
+
+            Returns:
+                The rectified image, or the input when no homography is set.
+            """
+            if homography is None:
+                return img
+            return rectify_image(
                 img, homography, (self.image_width, self.image_height)
             )
+
+        self.rectify = _rectify
 
         self._summary_logger.info(
             f"""Camera initialized with parameters:
             Real frame rate: {self.camera.ResultingFrameRate.Value} Hz,
             Exposure time: {exposure_time} µs,
-            Image width: {image_width} px,
-            Image height: {image_height} px,
+            Image width: {config.image_width} px,
+            Image height: {config.image_height} px,
             Offset X: {self.camera.OffsetX.Value},
             Offset Y: {self.camera.OffsetY.Value},
-            Buffer size: {buffer_size}"""
+            Buffer size: {config.buffer_size}"""
         )
         self.camera.StartGrabbing()
 
