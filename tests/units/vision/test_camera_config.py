@@ -10,6 +10,10 @@ driver then does with those laser settings is covered by
 from __future__ import annotations
 
 from dataclasses import fields
+from unittest.mock import MagicMock
+
+import goggles as gg
+import pytest
 
 from flowgames.vision.camera import (
     CameraConfig,
@@ -56,3 +60,50 @@ def test_dispatch_optolution_yields_triggered_config() -> None:
     assert cfg.laser_freq == 2, "Laser frequency was not preserved."
     assert cfg.laser_ener_percent == 75, "Laser energy was not preserved."
     assert cfg.laser_interf == 3, "Laser interface timing was not preserved."
+
+
+def test_unknown_camera_config_key_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typo'd key in the camera_config block is named, not silently lost.
+
+    ``PrettyConfig.from_config`` drops unknown keys, so e.g. ``image_widht``
+    would leave the default width in force on the bench.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    cfg = get_camera_config_from_dict(
+        {
+            "camera_model": "optolution",
+            "image_widht": 1156,  # deliberate typo
+        }
+    )
+    assert isinstance(
+        cfg, TriggeredCameraConfig
+    ), "The known keys must still be read."
+    assert (
+        log.warning.called
+    ), "A dropped unknown key must be warned about, not silently lost."
+    assert (
+        "image_widht" in log.warning.call_args[0][0]
+    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
+
+
+def test_known_camera_config_keys_are_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A camera_config block using only declared fields raises no warning."""
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    get_camera_config_from_dict(
+        {
+            "camera_model": "optolution",
+            "image_width": 1156,
+            "image_height": 904,
+            "laser_port": "/dev/ttyUSB7",
+            "triggered_mode": True,
+        }
+    )
+    assert (
+        not log.warning.called
+    ), f"Declared fields are expected here, got {log.warning.call_args_list}"

@@ -7,6 +7,7 @@ import goggles as gg
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
+from flowgames.component import warn_unknown_config_keys
 from flowgames.logging import (
     create_component_loggers,
     log_value,
@@ -25,6 +26,45 @@ from flowgames.utils import (
 # measurement before signalling ``fatal`` and shutting down. Overridable via
 # the ``first_measurement_timeout_s`` config key.
 DEFAULT_FIRST_MEASUREMENT_TIMEOUT_S = 10.0
+
+# Keys consumed by this launcher (not the config dataclass). They
+# legitimately appear in the same YAML block, so they must not be flagged
+# as unknown/typo'd keys. ``detect_port`` is not listed: it is popped by
+# ``_resolve_torque_port`` before the config is parsed.
+_LAUNCHER_LEVEL_KEYS: frozenset[str] = frozenset(
+    {
+        "publish_torque",
+        "log_torque",
+        "sampling_hz",
+        "measure_hz",
+        "run_start_time",
+        "first_measurement_timeout_s",
+    }
+)
+
+
+def parse_torque_config(config: dict[str, Any]) -> TorqueSensorConfig:
+    """Parse the launcher config, warning about keys nothing reads.
+
+    Unknown keys (typos, or stale flat-config names) are silently dropped
+    by ``PrettyConfig.from_config``, leaving the default in force;
+    ``warn_unknown_config_keys`` names them instead.
+
+    Args:
+        config: The launcher config dict.
+
+    Returns:
+        TorqueSensorConfig: The parsed torque sensor configuration.
+    """
+    torque_config = TorqueSensorConfig.from_config(config)
+    warn_unknown_config_keys(
+        config,
+        TorqueSensorConfig,
+        scope="flowgames.torque.torque_sensor",
+        subject="torque sensor",
+        launcher_keys=_LAUNCHER_LEVEL_KEYS,
+    )
+    return torque_config
 
 
 class _TorqueLoopPublisher(Protocol):
@@ -236,7 +276,7 @@ def launch_torque_sensor(
         network_config: TinyROS network config.
     """
     _resolve_torque_port(config)
-    torque_config = TorqueSensorConfig.from_config(config)
+    torque_config = parse_torque_config(config)
     name = torque_config.name
     info_topic = torque_config.info_topic
     run_start_time = config.get("run_start_time")

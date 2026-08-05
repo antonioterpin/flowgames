@@ -41,7 +41,6 @@ image_height: 128
 
 camera_config:
   camera_model: optolution
-  seed: 42
   buffer_size: 100
   frame_rate: 160
   image_width: 1156

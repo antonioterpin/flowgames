@@ -28,6 +28,11 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 - `camera_config` (dict): Backend camera parameters (`camera_model`, resolution, `triggered_mode`, ...).
   - On hardware with the Optolution camera this is also where the laser keys live: `laser_port`, `laser_name`, `laser_baud_rate`, `laser_freq`, `laser_ener_percent`, `laser_interf`, `detect_laser_port`.
   - In simulation the laser keys are not required.
+  - Every key in this block must be a field of the model's config class
+    (`CameraConfig`, or `TriggeredCameraConfig` for Optolution);
+    `get_camera_config_from_dict` drops anything else and logs a warning
+    naming the known fields, so a typo leaves the default in force rather
+    than raising.
 - `first_episode_number` (int): First episode index for the episodic logger.
   - Not in `REQUIRED_CONFIG_KEYS`, but hard-indexed by the launcher, so omitting it raises `KeyError` at startup rather than the `ValueError` above.
 
