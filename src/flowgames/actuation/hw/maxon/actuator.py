@@ -90,19 +90,11 @@ class ActuatorMaxon(Actuator):
         """
         super().__init__(config)
 
-        # Validate configuration
-        if self.mode not in ["speed", "position", "current"]:
-            raise ValueError(
-                f"Unsupported actuation mode '{self.mode}' for Maxon actuator. "
-                "Supported modes are 'speed', 'position', and 'current'."
-            )
-        if not (
-            0 <= config.position_min <= 1 and 0 <= config.position_max <= 1
-        ):
-            raise ValueError(
-                "position_min and position_max must be in the range [0, 1] for"
-                " Maxon motor."
-            )
+        # The mode and the position bounds are validated by the config:
+        # ActuatorConfig accepts exactly the three modes EPOS drives, and
+        # ActuatorConfigMaxon requires 0 <= position_min < position_max <= 1.
+        # Re-checking them here could never fire, unlike the Apisqueen and
+        # MyActuator drivers, which accept fewer modes than their config.
 
         self._summary_logger.info("Initializing Maxon motor...")
 
