@@ -12,12 +12,14 @@ returns as soon as the trial itself is done.
 
 from __future__ import annotations
 
+import socket
 import time
 from pathlib import Path
 
 import pytest
 from omegaconf import OmegaConf
 
+import experiments.open_loop_optimization.common.evaluator as evaluator_module
 from experiments.open_loop_optimization.common.evaluator import (
     TEAM_SCORES_MARKER,
     make_evaluator,
@@ -99,6 +101,88 @@ def test_evaluate_returns_when_trial_exits_despite_lingering_child(
         f"evaluate() must return when the trial exits, not wait out the "
         f"lingering child's pipes; took {elapsed:.1f}s"
     )
+
+
+def test_trial_ports_are_distinct_and_below_the_ephemeral_range() -> None:
+    """One trial's ports never collide with each other or outbound churn.
+
+    Ports handed to a trial come from below the kernel's ephemeral range:
+    a port from ``bind(("", 0))`` shares the pool every outgoing TCP
+    connection allocates from, so on a machine with active W&B uploads a
+    just-released port can be taken as a source port before the trial
+    binds it. Distinctness within one draw guards the trial against
+    binding the same port for two of its own nodes.
+    """
+    ports = evaluator_module._free_ports(16)
+
+    assert len(set(ports)) == 16, f"Ports must be distinct, got {ports}"
+    floor = evaluator_module._ephemeral_floor()
+    outside = [p for p in ports if not (20000 <= p < floor)]
+    assert outside == [], (
+        f"All ports must sit in [20000, ephemeral floor {floor}), these "
+        f"do not: {outside}"
+    )
+
+
+def test_free_ports_waits_and_retries_when_the_band_is_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exhausted band stalls the sweep visibly instead of crashing it.
+
+    A crashed sweep loses every remaining trial; port pressure is
+    transient (other trials and services release theirs), so allocation
+    warns, waits, and rescans until it succeeds.
+    """
+    # Claim two adjacent ports to serve as a fully-blocked two-port band.
+    while True:
+        first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        first.bind(("", 0))
+        low = first.getsockname()[1]
+        second = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            second.bind(("", low + 1))
+            break
+        except OSError:
+            first.close()
+    blockers = [first, second]
+    monkeypatch.setattr(evaluator_module, "_PORT_SCAN_LOW", low)
+    monkeypatch.setattr(evaluator_module, "_ephemeral_floor", lambda: low + 2)
+
+    waits: list[float] = []
+
+    def release_and_record(seconds: float) -> None:
+        waits.append(seconds)
+        for blocker in blockers:
+            blocker.close()
+        blockers.clear()
+
+    monkeypatch.setattr(evaluator_module.time, "sleep", release_and_record)
+
+    ports = evaluator_module._free_ports(1)
+
+    assert waits == [
+        evaluator_module._PORT_RETRY_WAIT_S
+    ], f"Allocation must wait out an exhausted band, waited {waits}"
+    assert ports, "The retry must succeed once ports free up"
+    assert (
+        low <= ports[0] < low + 2
+    ), f"The retried port must come from the band, got {ports}"
+
+
+def test_free_ports_skips_a_port_that_is_already_bound() -> None:
+    """A port something else holds is never handed to a trial."""
+    taken = evaluator_module._free_ports(1)[0]
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        holder.bind(("", taken))
+        # The scan starts at a random offset; drawing a large batch makes
+        # it overwhelmingly likely to sweep past the held port either way.
+        ports = evaluator_module._free_ports(512)
+        assert (
+            taken not in ports
+        ), f"Port {taken} is bound by another socket and must be skipped"
+    finally:
+        holder.close()
 
 
 def test_sequential_trials_are_not_serialized_by_lingering_children(

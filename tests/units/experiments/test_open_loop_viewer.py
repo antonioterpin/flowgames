@@ -248,7 +248,11 @@ def fake_env(monkeypatch: pytest.MonkeyPatch) -> type[_FakeEnv]:
         kwargs: ClassVar[dict[str, Any]] = {}
 
     monkeypatch.setattr(run_one_module, "FlowGamesEnvironment", _Fresh)
-    monkeypatch.setattr(run_one_module.gg, "finish", lambda timeout=None: None)
+    monkeypatch.setattr(
+        run_one_module.gg,
+        "finish",
+        lambda timeout=None, wait_for_host=True: None,
+    )
     return _Fresh
 
 

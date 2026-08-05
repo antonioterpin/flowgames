@@ -30,6 +30,7 @@ import contextlib
 import copy
 import json
 import os
+import random
 import signal
 import socket
 import subprocess
@@ -75,20 +76,88 @@ _PIPE_QUIESCENT_S: float = 0.3
 _PIPE_DRAIN_MAX_S: float = 2.0
 
 
-def _free_port() -> int:
-    """Return a currently-free TCP port (bind to 0, read, release).
+# Trial ports are drawn from below the kernel's ephemeral range. A port
+# from ``bind(("", 0))`` comes from the same pool every outgoing TCP
+# connection allocates from, so on a machine with active W&B uploads a
+# just-released port number can be taken as a source port before the
+# trial subprocess binds it. Nothing allocates below the ephemeral floor
+# on its own, so a bind-tested port from this band stays free in the
+# handover window unless another process explicitly binds it.
+_PORT_SCAN_LOW = 20000
+_PORT_SCAN_FALLBACK_HIGH = 32768
 
-    There is an unavoidable small TOCTOU window between releasing the
-    socket here and the subprocess binding it, but this is dramatically
-    safer than a hard-coded shared port and is the standard approach for
-    handing a fresh port to a child process.
+# Seconds between scans when the band is (transiently) exhausted. Waiting
+# beats failing: a crashed sweep loses every remaining trial, while port
+# pressure resolves as other trials and services release theirs.
+_PORT_RETRY_WAIT_S = 5.0
+
+
+def _ephemeral_floor() -> int:
+    """Return the lowest port of the kernel's ephemeral range.
 
     Returns:
-        A TCP port number that was free at the moment it was read.
+        The first ephemeral port, or the Linux default when the sysctl
+        is unreadable (non-Linux platforms).
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("", 0))
-        return int(s.getsockname()[1])
+    try:
+        with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return _PORT_SCAN_FALLBACK_HIGH
+
+
+def _free_ports(n: int) -> list[int]:
+    """Return ``n`` distinct free TCP ports from below the ephemeral range.
+
+    Every allocation socket is held open until all ``n`` ports are drawn,
+    so the ports are distinct by construction. Candidates that are bound
+    (or parked in TIME_WAIT) fail the bind test and are skipped. The scan
+    starts at a random offset so concurrent sweeps on one machine spread
+    over the band instead of racing for the same first free port. A band
+    with fewer than ``n`` free ports is treated as transient pressure:
+    the scan warns, waits, and retries until it succeeds, so a sweep
+    stalls visibly instead of crashing away its remaining trials.
+
+    A handover window remains between releasing the sockets here and the
+    trial subprocess binding the ports, but outside the ephemeral range
+    only another explicit binder can take them in that window.
+
+    Args:
+        n: Number of ports to allocate.
+
+    Returns:
+        ``n`` distinct TCP ports that were free when drawn.
+    """
+    high = _ephemeral_floor()
+    if high <= _PORT_SCAN_LOW:
+        high = _PORT_SCAN_FALLBACK_HIGH
+    band = high - _PORT_SCAN_LOW
+    while True:
+        start = random.randrange(band)
+        ports: list[int] = []
+        socks: list[socket.socket] = []
+        try:
+            for offset in range(band):
+                candidate = _PORT_SCAN_LOW + (start + offset) % band
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                try:
+                    s.bind(("", candidate))
+                except OSError:
+                    s.close()
+                    continue
+                socks.append(s)
+                ports.append(candidate)
+                if len(ports) == n:
+                    return ports
+        finally:
+            for s in socks:
+                s.close()
+        print(
+            f"[evaluator] Only {len(ports)} of {n} ports free in "
+            f"[{_PORT_SCAN_LOW}, {high}); retrying in "
+            f"{_PORT_RETRY_WAIT_S:.0f}s."
+        )
+        time.sleep(_PORT_RETRY_WAIT_S)
 
 
 def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
@@ -139,8 +208,9 @@ def _trial_env(
     # Fresh free port per resource per trial: never collide with a
     # concurrent trial, a stale prior trial, or another operator.
     # dict.fromkeys dedupes while preserving order.
-    for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
-        env[var] = str(_free_port())
+    port_vars = list(dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars))
+    for var, port in zip(port_vars, _free_ports(len(port_vars))):
+        env[var] = str(port)
     if "GOGGLES_SOCKET" in env:
         # Suffixed with the run timestamp too so concurrent solver
         # invocations sharing a base path cannot collide on a trial id.
