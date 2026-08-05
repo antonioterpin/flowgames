@@ -994,7 +994,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
     { name = "pytest-randomly", marker = "extra == 'dev'", specifier = ">=4.1.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.4" },
+    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.6" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.1.3" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.1.0" },
@@ -3521,7 +3521,7 @@ wheels = [
 
 [[package]]
 name = "robo-goggles"
-version = "0.3.4"
+version = "0.3.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imageio" },
@@ -3532,9 +3532,9 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/e2/65b3c64a64f70da7e6399a5bb83bd1fdce481bd2d80603f79b087f5fe6f5/robo_goggles-0.3.4.tar.gz", hash = "sha256:55df2e63b9bc8ba0adc1b9bf5c15b6eb5b089e4b851f0cb3458db0cb3d81f1f4", size = 112752, upload-time = "2026-08-05T14:15:02.006Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/26/ef2d940cd3bd77bdf3574c139cd5e3c38998102e67ad79ccf525f7e80b65/robo_goggles-0.3.6.tar.gz", hash = "sha256:ecbdcfaf43e88bb3731f9c35f87eb39190347b9732504aebf152ec826c4425ec", size = 113429, upload-time = "2026-08-05T15:34:25.348Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/89/53bb1af3a605feb9f32a2091f8fdd3b112f88e4e6b60768d5fcf6c4f1ba9/robo_goggles-0.3.4-py3-none-any.whl", hash = "sha256:7973543b477bc84eb3db018d6edbb2290e9ae5631effd8c3b2eb7616370b7f80", size = 101769, upload-time = "2026-08-05T14:15:00.676Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/29/3199a9d7c3ec5a63d25d0692e3eef327315c8f6c6122a0104d205f4a7901/robo_goggles-0.3.6-py3-none-any.whl", hash = "sha256:76e1f0182c5c10227262ea1b00db95a6f8d8eecf87cc365fd243b4cec31f9d84", size = 102448, upload-time = "2026-08-05T15:34:24.121Z" },
 ]
 
 [package.optional-dependencies]
