@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -223,7 +223,7 @@ def test_v0_panels_follow_the_teams_the_trial_runs() -> None:
 class _FakeEnv:
     """Stand-in for ``FlowGamesEnvironment`` that records how it was wired."""
 
-    kwargs: dict[str, Any] = {}
+    kwargs: ClassVar[dict[str, Any]] = {}
 
     def __init__(self, **kwargs: Any) -> None:
         """Record the wiring the trial assembled."""
@@ -245,10 +245,10 @@ def fake_env(monkeypatch: pytest.MonkeyPatch) -> type[_FakeEnv]:
     """A fresh recording env, installed in place of the real one."""
 
     class _Fresh(_FakeEnv):
-        kwargs: dict[str, Any] = {}
+        kwargs: ClassVar[dict[str, Any]] = {}
 
     monkeypatch.setattr(run_one_module, "FlowGamesEnvironment", _Fresh)
-    monkeypatch.setattr(run_one_module.gg, "finish", lambda: None)
+    monkeypatch.setattr(run_one_module.gg, "finish", lambda timeout=None: None)
     return _Fresh
 
 

@@ -152,6 +152,58 @@ def _build_agents_config(
     )
 
 
+def _wandb_extras(
+    trial_id: Any,
+    teams_cfg: dict[str, Any],
+    extra_wandb_config: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build the fields that identify a trial's W&B run.
+
+    Args:
+        trial_id: Identifier the parent evaluator assigned this trial.
+        teams_cfg: The trial's ``teams`` block, flattened into dotted keys so
+            a run is identifiable by its grid/optuna point (the swept
+            amp/freq, the reward, ...).
+        extra_wandb_config: Optional setup-specific fields (e.g. the solver).
+
+    Returns:
+        The mapping the environment merges into its W&B run config.
+    """
+    extras: dict[str, Any] = {"trial_id": trial_id}
+    extras.update(_flatten_config("teams", teams_cfg))
+    if extra_wandb_config:
+        extras.update(extra_wandb_config)
+    return extras
+
+
+def _viewer_config(
+    cfg_dict: dict[str, Any],
+    build_viewer_config: Callable[[list[Any]], str | dict[str, Any]] | None,
+    teams: list[Any],
+) -> str | dict[str, Any] | None:
+    """Resolve the trial's viewer config, or ``None`` when it runs without.
+
+    Args:
+        cfg_dict: The resolved trial config; ``viewer`` turns the viewer on.
+        build_viewer_config: The setup's viewer-config factory, if it has one.
+        teams: Resolved teams the factory builds the panels from.
+
+    Returns:
+        The viewer config to serve, or ``None``.
+
+    Raises:
+        ValueError: If the config asks for a viewer the setup cannot build.
+    """
+    if not bool(cfg_dict.get("viewer", False)):
+        return None
+    if build_viewer_config is None:
+        raise ValueError(
+            "cfg sets 'viewer: true' but this setup passed no "
+            "build_viewer_config to run_trial."
+        )
+    return build_viewer_config(teams)
+
+
 def run_trial(
     *,
     cfg_path: str,
@@ -215,12 +267,7 @@ def run_trial(
         raise ValueError("cfg is missing a 'teams' mapping")
     teams = teams_from_config(teams_cfg)
 
-    show_viewer = bool(cfg_dict.get("viewer", False))
-    if show_viewer and build_viewer_config is None:
-        raise ValueError(
-            "cfg sets 'viewer: true' but this setup passed no "
-            "build_viewer_config to run_trial."
-        )
+    viewer_config = _viewer_config(cfg_dict, build_viewer_config, teams)
 
     # Reproducible payoff measurement depends on these limits; a silent
     # default (e.g. an override that strips them) would quietly change
@@ -268,15 +315,17 @@ def run_trial(
         )
         reward_fn_keys[aid] = key
 
-    viewer_obs_spec: list[str] | None = None
-    if show_viewer and build_viewer_config is not None:
-        viewer_obs_spec = add_viewer_agent(
-            build_viewer_config(teams),
+    viewer_obs_spec = (
+        None
+        if viewer_config is None
+        else add_viewer_agent(
+            viewer_config,
             process_configs=process_configs,
             launcher_fns=launcher_fns,
             reward_fns=reward_fns,
             reward_fn_keys=reward_fn_keys,
         )
+    )
 
     agents_config = _build_agents_config(
         teams=teams,
@@ -292,15 +341,11 @@ def run_trial(
     env_config["max_episodes"] = n_episodes
     env_config["max_steps_per_episode"] = max_steps_per_episode
 
-    wandb_extras: dict[str, Any] = {"trial_id": trial_id}
-    # Surface each trial's resolved team params (the swept amp/freq, reward,
-    # ...) so a W&B run is identifiable by its grid/optuna point.
-    wandb_extras.update(_flatten_config("teams", teams_cfg))
-    if extra_wandb_config:
-        wandb_extras.update(extra_wandb_config)
     # The environment attaches the trial's single W&B handler; these fields
     # ride along in the run config it builds.
-    env_config["wandb_extras"] = wandb_extras
+    env_config["wandb_extras"] = _wandb_extras(
+        trial_id, teams_cfg, extra_wandb_config
+    )
 
     env = None
     try:
