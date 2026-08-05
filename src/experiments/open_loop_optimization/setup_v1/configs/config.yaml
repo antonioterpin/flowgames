@@ -6,6 +6,11 @@ defaults:
 n_episodes: 5
 max_steps_per_episode: 1800
 
+# Serve the trial's torque and per-motor speeds in the browser (see
+# configs/viewer.yaml for the port and the panels). Every trial of a sweep
+# serves its own viewer, so the page reconnects at each trial boundary.
+viewer: false
+
 hydra:
   searchpath:
     - pkg://experiments.shared.configs

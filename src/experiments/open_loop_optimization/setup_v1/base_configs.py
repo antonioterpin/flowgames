@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
@@ -44,6 +45,7 @@ RESET_ENV_SLEEP_S: float = 60.0 if RUN_ON_HARDWARE else 0.0
 TORQUE_REFERENCE_KEY: str = "torque_reference"
 
 _SHARED = "src/experiments/shared/configs"
+_VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,49 @@ def team_agent_id(team_name: str) -> str:
         The agent identifier string for the team.
     """
     return f"team_{team_name}"
+
+
+def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
+    """Viewer config for a v1 trial: torque plus one panel per motor.
+
+    The static parts (ports, rates, the torque panel) come from
+    ``configs/viewer.yaml``; the motor panels are generated here so they
+    follow the trial's team preset. Each reads the measured speed at its
+    motor's index in the actuator's feedback array -- every team's motors,
+    in team order, exactly as :func:`build_base_configs` configures the
+    node. The commanded speeds are not plotted: all teams publish to the
+    same action topic, so the value the environment caches belongs to
+    whichever team wrote last and cannot be attributed to a motor.
+
+    Args:
+        teams: Resolved teams whose motors each get a panel.
+
+    Returns:
+        The viewer config dict, ready to serve.
+    """
+    config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    config["panels"] = [
+        *config.get("panels", []),
+        *(
+            {
+                "name": f"{team.name} {motor.id}",
+                "unit": "rpm",
+                "series": [
+                    {
+                        "label": "measured",
+                        "topic": Topics.MOTOR_SPEED,
+                        "kind": "feedback",
+                        "index": position,
+                        "node": Nodes.MOTORS,
+                    }
+                ],
+            }
+            for position, (team, motor) in enumerate(
+                (t, m) for t in teams for m in t.motors
+            )
+        ),
+    ]
+    return config
 
 
 def build_base_configs(teams: list[TeamSpec]) -> tuple[

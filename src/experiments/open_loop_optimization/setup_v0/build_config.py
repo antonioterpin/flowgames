@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
@@ -42,6 +43,7 @@ PROP_BASELINE: float = 0.23
 RESET_ENV_SLEEP_S: float = 60.0 if RUN_ON_HARDWARE else 0.0
 TORQUE_REFERENCE_KEY: str = "torque_reference"
 _SHARED_CFG_DIR: str = "src/experiments/shared/configs"
+_VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 _ALLOWED_TEAM_NAMES: frozenset[str] = frozenset({"motor", "prop"})
 _N_PROPS: int = 3
@@ -124,6 +126,21 @@ def teams_from_config(teams_cfg: dict[str, dict[str, Any]]) -> list[TeamSpec]:
         )
 
     return teams
+
+
+def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
+    """Viewer config for a v0 trial: torque, cylinder, and propellers.
+
+    Args:
+        teams: Resolved teams for the trial. Unused: v0's node layout is
+            fixed, so the panels are the same for every team preset (see
+            ``configs/viewer.yaml``).
+
+    Returns:
+        The viewer config from ``configs/viewer.yaml``.
+    """
+    del teams
+    return dict(gg.load_configuration(str(_VIEWER_CFG)))
 
 
 def _motor_config(motor_team: TeamSpec | None) -> dict[str, Any]:
