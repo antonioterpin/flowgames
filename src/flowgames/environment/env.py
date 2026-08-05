@@ -6,7 +6,6 @@ a unified interface to the FlowGames.
 
 import _thread
 import concurrent.futures
-import contextlib
 import functools
 import os
 import threading
@@ -75,11 +74,6 @@ class _DataCollectionProgress:
 # are meant to run in separate processes,
 # so there is no shared memory concurrency to worry about.
 loggers: dict[str, Loggers] = {}
-
-# W&B handler names this process has attached, so a successor environment can
-# tell a stale same-name handler (detach it before re-attaching) from a fresh
-# logging host (where a blind detach would only log an error host-side).
-_ATTACHED_WANDB_HANDLER_NAMES: set[str] = set()
 
 # Time interval (in seconds) between logging messages while waiting for
 # components/data in the environment.
@@ -2884,26 +2878,12 @@ class FlowGamesEnvironment(FlowGamesNode):
         #
         # The name is a constructor argument because goggles serializes the
         # handler to the bus process and rebuilds it from those arguments
-        # alone; a name assigned afterwards never reaches the registry that
-        # detach calls look in. This is also the only place that writes
+        # alone; a name assigned afterwards never reaches the registry the
+        # shutdown detach looks in. This is also the only place that writes
         # ``_wandb_handler_name``, so no later step of __init__ can clear it.
         self._wandb_handler_name: str | None = None
         if self.use_wandb:
             self._wandb_handler_name = f"flowgames_wandb_{self.name}"
-            # A prior environment in this process may still hold this name:
-            # goggles keeps the first registration on a name conflict, which
-            # would route this run's events into that environment's W&B runs.
-            # The stale handler is detached here rather than at its own
-            # environment's shutdown: the logging host applies a detach
-            # immediately, ahead of the events it still has queued, so a
-            # shutdown-time detach discards every not-yet-dispatched event of
-            # the run being shut down (issue #153). By the time a successor
-            # attaches, those events have long been dispatched; without a
-            # successor the host's own wind-down closes the handler after the
-            # full drain.
-            if self._wandb_handler_name in _ATTACHED_WANDB_HANDLER_NAMES:
-                with contextlib.suppress(ValueError):
-                    gg.detach(self._wandb_handler_name, scope="flowgames")
             gg.attach(
                 gg.WandBHandler(
                     name=self._wandb_handler_name,
@@ -2916,7 +2896,6 @@ class FlowGamesEnvironment(FlowGamesNode):
                 ),
                 scopes=["flowgames"],
             )
-            _ATTACHED_WANDB_HANDLER_NAMES.add(self._wandb_handler_name)
 
         # Console output is independent of W&B: the node reports on stdout
         # whether or not metrics are also streamed to a W&B run.
@@ -3006,12 +2985,19 @@ class FlowGamesEnvironment(FlowGamesNode):
         except Exception as e:
             logger.error(f"Exception during environment shutdown: {e}")
         finally:
-            # The W&B handler stays attached: the logging host applies a
-            # detach ahead of the events it still has queued, so detaching
-            # here discards every not-yet-dispatched event of this run
-            # (issue #153). A successor environment detaches it in
-            # ``_init_loggers``; otherwise the host's own wind-down closes
-            # it after the full drain.
+            # Detach WandB handler if enabled
+            if self._wandb_handler_name is not None:
+                try:
+                    gg.detach(self._wandb_handler_name, scope="flowgames")
+                    logger.debug(
+                        f"WandB handler '{self._wandb_handler_name}' detached."
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Failed to detach WandB handler "
+                        f"'{self._wandb_handler_name}': {e}"
+                    )
+
             self._shutdown_completed.set()
 
     def request_shutdown(

@@ -9,16 +9,9 @@ The handler must also carry, at construction:
 
 - the project from ``flowgames.settings.WANDB_PROJECT`` (the
   ``FLOWGAMES_WANDB_PROJECT`` override), not a hardcoded literal;
-- its name, so the bus rebuilds it under the name a successor environment's
-  ``_init_loggers`` detaches. goggles keys handlers by name and serializes
-  only what the constructor takes -- a name assigned after construction is
-  dropped in transit.
-
-Nothing detaches the handler at shutdown: the logging host applies a detach
-ahead of the events it still has queued, so a shutdown-time detach discards
-every not-yet-dispatched event of the run being shut down (issue #153). The
-stale handler is instead detached by the next environment that wants the
-name, and the host's own wind-down closes it otherwise.
+- its name, so the bus rebuilds it under the name the shutdown path detaches.
+  goggles keys handlers by name and serializes only what the constructor
+  takes -- a name assigned after construction is dropped in transit.
 
 Rather than stand up the whole environment process machinery, we drive the
 ``_init_loggers`` seam directly with a lightweight stub ``self`` and spy on
@@ -68,9 +61,8 @@ def _stub_env(
 def goggles_spy(monkeypatch: pytest.MonkeyPatch) -> GogglesSpy:
     """Patch goggles so ``_init_loggers`` records instead of really logging."""
     spy = spy_goggles(monkeypatch, env_module)
-    # Isolate the module-global registries from other tests.
+    # Isolate the module-global loggers registry from other tests.
     monkeypatch.setattr(env_module, "loggers", {})
-    monkeypatch.setattr(env_module, "_ATTACHED_WANDB_HANDLER_NAMES", set())
     return spy
 
 
@@ -119,8 +111,8 @@ def test_init_loggers_attaches_one_handler_under_its_detach_name(
     ], f"Expected ['flowgames'], got {attached.get('scopes')}"
     detach_name = cast(Any, stub)._wandb_handler_name
     assert attached.get("name") == detach_name, (
-        f"The handler must be constructed under the name a successor env "
-        f"detaches ({detach_name!r}), got {attached.get('name')!r}"
+        "The handler must be constructed under the name shutdown detaches "
+        f"({detach_name!r}), got {attached.get('name')!r}"
     )
 
 
@@ -149,9 +141,9 @@ def test_the_detach_name_has_a_single_writer() -> None:
     """Only ``_init_loggers`` writes ``_wandb_handler_name``.
 
     ``__init__`` used to re-initialize it to ``None`` further down, after its
-    own call to ``_init_loggers`` had set it -- so the detach gated on that
-    attribute never ran and the stale handler was never replaced. Nothing at
-    run time distinguishes that from a run with W&B disabled, so pin the
+    own call to ``_init_loggers`` had set it -- so the shutdown detach, gated
+    on that attribute, never ran and the handler was never detached. Nothing
+    at run time distinguishes that from a run with W&B disabled, so pin the
     single-writer shape instead.
     """
     tree = ast.parse(Path(inspect.getfile(env_module)).read_text())
@@ -170,68 +162,6 @@ def test_the_detach_name_has_a_single_writer() -> None:
     assert writers == {
         "_init_loggers"
     }, f"Expected only _init_loggers to assign the detach name, got {writers}"
-
-
-def test_init_loggers_detaches_only_a_stale_same_name_handler(
-    goggles_spy: GogglesSpy,
-) -> None:
-    """A fresh process never detaches; a successor env detaches, then attaches.
-
-    The first environment in a process must not send a detach for a name the
-    logging host has never seen (the host would log an error for it). A
-    second environment reusing the name must detach the stale handler before
-    attaching its own, or goggles' first-registration-wins dedup routes its
-    events into the previous run.
-    """
-    env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
-
-    assert goggles_spy.detach == [], (
-        f"The first attach in a process must not be preceded by a detach, "
-        f"got {goggles_spy.detach}"
-    )
-
-    env_module.FlowGamesEnvironment._init_loggers(_stub_env(use_wandb=True))
-
-    assert goggles_spy.detach == [
-        {"name": "flowgames_wandb_env", "scope": "flowgames"}
-    ], (
-        f"A successor env must detach exactly the stale handler, got "
-        f"{goggles_spy.detach}"
-    )
-    wandb_ops = [op for op in goggles_spy.ops if "wandb" in op[1]]
-    assert wandb_ops == [
-        ("attach", "flowgames_wandb_env"),
-        ("detach", "flowgames_wandb_env"),
-        ("attach", "flowgames_wandb_env"),
-    ], f"The stale detach must precede the re-attach, got {wandb_ops}"
-
-
-def test_nothing_detaches_the_wandb_handler_outside_init_loggers() -> None:
-    """``_init_loggers`` is the only ``gg.detach`` call site in the module.
-
-    The shutdown path used to detach the handler; the logging host applies a
-    detach ahead of the events it still has queued, so that discarded every
-    not-yet-dispatched event of the run being shut down -- all of the final
-    episode's W&B data in an online run (issue #153).
-    """
-    tree = ast.parse(Path(inspect.getfile(env_module)).read_text())
-    callers = {
-        function.name
-        for function in ast.walk(tree)
-        if isinstance(function, ast.FunctionDef)
-        and any(
-            isinstance(node, ast.Attribute)
-            and node.attr == "detach"
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "gg"
-            for node in ast.walk(function)
-        )
-    }
-
-    assert callers == {"_init_loggers"}, (
-        f"gg.detach must only be called by _init_loggers (a shutdown-time "
-        f"detach loses queued W&B events), got {callers}"
-    )
 
 
 def test_wandb_handler_name_survives_a_goggles_round_trip() -> None:

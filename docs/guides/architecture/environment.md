@@ -49,7 +49,7 @@ What happens during initialization (in order):
 - Creates shutdown coordination: `_closing` flag, `_rpc_calls_active` counter, `_rpc_calls_drained` condition for graceful RPC draining.
 - Creates episode transition coordination: `_episode_transition` flag to block RPC during component reset.
 - Creates done flag tracking: sets to ensure agents observe `episode_done` / `run_done`.
-- Records the name of the single W&B handler `_init_loggers` attached, so a successor environment in the same process can detach the stale one before re-attaching. Shutdown leaves the handler attached: the logging host applies a detach ahead of its queued events, so a shutdown-time detach would discard the run's not-yet-dispatched W&B data (issue #153); the host's own wind-down closes the handler after the full drain.
+- Records the name of the single W&B handler `_init_loggers` attached, so shutdown can detach it.
 
 **Background Workers:**
 - Starts `_new_episode_worker` thread to handle episode transitions.
