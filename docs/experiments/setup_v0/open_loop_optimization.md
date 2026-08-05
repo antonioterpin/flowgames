@@ -65,7 +65,11 @@ output directory, and returns the best scalar objective from the team
 named in ``objective_team``.
 
 Each trial runs in an isolated subprocess so hardware / W&B state can
-never leak between points.
+never leak between points. Each trial also hosts its goggles logging on
+its own socket path derived from ``GOGGLES_SOCKET``. The next trial
+starts as soon as the previous trial's process exits; the previous
+trial's logging host keeps syncing its W&B runs in the background and
+exits on its own once the upload completes.
 
 ## Usage
 
@@ -74,10 +78,12 @@ never leak between points.
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_only
 
-# Two-agent sweep (replaces legacy open_loop_grid_two_agents)
+# Two-agent sweep (replaces legacy open_loop_grid_two_agents). The
+# override replaces the whole params dict: its keys are dotted literals,
+# so a single-key dotted-path override does not parse.
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
-    solver.params.teams.motor.sine.freq_hz=[0.0,1.0,3.0]
+    'solver.params={teams.motor.sine.amp:[1.0],teams.motor.sine.freq_hz:[0.0,1.0,3.0]}'
 ```
 
 ## Outputs

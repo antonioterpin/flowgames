@@ -11,6 +11,14 @@ Trial params use Hydra / OmegaConf dotted paths (e.g.
 directly. Per-team scores come back via a single marker line on
 ``run_one``'s stdout; everything else streams to W&B.
 
+A trial is finished when its process exits. The goggles logging host it
+spawned deliberately outlives it to finish syncing the trial's W&B runs;
+that sync continues in the background while the solver moves on to the
+next trial, and console lines the host emits after the trial's exit are
+not relayed to the solver's stdout. Every trial hosts goggles on its own
+socket path (derived from ``GOGGLES_SOCKET``), so a next trial never
+attaches to the prior trial's still-winding-down host.
+
 Setup-specific call sites pass their ``run_one`` module path and any
 extra env vars (e.g. ``solver_name`` for v1); the core behavior is
 otherwise identical across setups.
@@ -27,7 +35,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
+from typing import IO
 
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -42,13 +53,26 @@ TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
 # Port env vars consumed by the per-setup ``configs/network.py``. Each trial
 # subprocess gets a fresh free port for each so concurrent / back-to-back
-# trials never collide on a shared port. goggles is not among them: it hosts
-# over a unix socket (``GOGGLES_SOCKET``), so it has no port to freshen.
+# trials never collide on a shared port. The goggles unix socket
+# (``GOGGLES_SOCKET``) is freshened separately with a per-trial path suffix:
+# the prior trial's logging host keeps its socket alive for a while after
+# that trial exits (it still has W&B syncing and an event backlog to work
+# through), and a next trial reusing the path would attach to that dying
+# host and leak its console/W&B events into the prior trial's runs.
 _PORT_ENV_VARS: tuple[str, ...] = (
     "FLOWGAMES_ENVIRONMENT_PORT",
     "FLOWGAMES_MOTORS_PORT",
     "FLOWGAMES_TORQUE_PORT",
 )
+
+# After the trial process exits, processes it left behind (the detached
+# goggles host and the wandb service, which finish syncing W&B runs on
+# their own schedule) may still write trial console lines through the
+# inherited stdout/stderr pipes. The relayed output is snapshotted once
+# both streams have been quiet for ``_PIPE_QUIESCENT_S``, waiting at most
+# ``_PIPE_DRAIN_MAX_S`` in total.
+_PIPE_QUIESCENT_S: float = 0.3
+_PIPE_DRAIN_MAX_S: float = 2.0
 
 
 def _free_port() -> int:
@@ -185,6 +209,12 @@ def make_evaluator(
         # dict.fromkeys dedupes while preserving order.
         for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
             env[var] = str(_free_port())
+        if "GOGGLES_SOCKET" in env:
+            # Suffixed with the run timestamp too so concurrent solver
+            # invocations sharing a base path cannot collide on a trial id.
+            env["GOGGLES_SOCKET"] = (
+                f"{env['GOGGLES_SOCKET']}.{run_timestamp}.t{trial_id}"
+            )
         env["FLOWGAMES_EXPERIMENT_TIMESTAMP"] = run_timestamp
         if solver_name is not None:
             env["FLOWGAMES_SOLVER"] = solver_name
@@ -202,13 +232,22 @@ def make_evaluator(
                 text=True,
                 start_new_session=True,
             )
+            # Wait on process exit, not Popen.communicate(): communicate
+            # returns only at pipe EOF, and the trial's detached goggles
+            # host (plus the wandb service it spawns) inherits the pipes
+            # and holds them long after the trial exits while it finishes
+            # syncing W&B runs. Waiting for EOF serialized that sync into
+            # the sweep as tens of idle seconds between trials.
+            out_chunks, err_chunks = [], []
+            readers = _start_pipe_readers(proc, out_chunks, err_chunks)
             try:
-                out, err = proc.communicate(timeout=timeout_s)
+                proc.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:
                 _kill_process_group(proc)
-                out, err = proc.communicate()
-                sys.stdout.write(out or "")
-                sys.stderr.write(err or "")
+                proc.wait()
+                _await_pipe_quiescence(readers, out_chunks, err_chunks)
+                sys.stdout.write("".join(out_chunks))
+                sys.stderr.write("".join(err_chunks))
                 print(
                     f"[evaluator] Trial {trial_id} timed out after "
                     f"{timeout_s:.0f}s; killed. Continuing sweep."
@@ -219,8 +258,10 @@ def make_evaluator(
                 }
                 return {}
 
-            sys.stdout.write(out or "")
-            sys.stderr.write(err or "")
+            _await_pipe_quiescence(readers, out_chunks, err_chunks)
+            out = "".join(out_chunks)
+            sys.stdout.write(out)
+            sys.stderr.write("".join(err_chunks))
             if proc.returncode != 0:
                 print(
                     f"[evaluator] Trial {trial_id} subprocess failed "
@@ -266,6 +307,90 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
         pass
     with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(pgid, signal.SIGKILL)
+
+
+def _start_pipe_readers(
+    proc: subprocess.Popen,
+    out_chunks: list[str],
+    err_chunks: list[str],
+) -> list[threading.Thread]:
+    """Start daemon threads draining the trial's stdout/stderr pipes.
+
+    Continuous draining keeps the trial (and every process sharing its
+    pipes) from blocking on a full pipe buffer. Daemon threads: after the
+    quiescence snapshot they linger only to consume what stragglers still
+    write, and must not block solver exit.
+
+    Args:
+        proc: Trial subprocess whose ``stdout`` / ``stderr`` pipes are read.
+        out_chunks: Destination list for stdout chunks.
+        err_chunks: Destination list for stderr chunks.
+
+    Returns:
+        The two started reader threads.
+    """
+    streams: list[tuple[IO[str] | None, list[str]]] = [
+        (proc.stdout, out_chunks),
+        (proc.stderr, err_chunks),
+    ]
+    readers: list[threading.Thread] = []
+    for stream, chunks in streams:
+        assert (
+            stream is not None
+        ), "The trial Popen must pipe both stdout and stderr"
+        reader = threading.Thread(
+            target=_drain_pipe, args=(stream, chunks), daemon=True
+        )
+        reader.start()
+        readers.append(reader)
+    return readers
+
+
+def _drain_pipe(stream: IO[str], chunks: list[str]) -> None:
+    """Accumulate a subprocess stream into ``chunks`` until EOF.
+
+    Reads line by line: ``read(n)`` on a blocking pipe returns only once
+    ``n`` characters accumulated (or EOF), which would hold the trial's
+    final lines hostage inside the read call for as long as some straggler
+    process keeps the pipe open.
+
+    Args:
+        stream: Text-mode pipe to read.
+        chunks: Destination list; each line is appended as it arrives.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        for line in stream:
+            chunks.append(line)
+
+
+def _await_pipe_quiescence(
+    readers: list[threading.Thread],
+    out_chunks: list[str],
+    err_chunks: list[str],
+) -> None:
+    """Wait (bounded) until the trial's output streams stop growing.
+
+    Called after the trial process has exited: everything the trial itself
+    wrote is already in the pipes, so a short quiet period is enough to
+    capture it plus any console lines its logging host relays right around
+    exit. Output the host produces later (while it finishes syncing W&B in
+    the background) is intentionally not waited for.
+
+    Args:
+        readers: Pipe reader threads; both finishing (EOF) ends the wait.
+        out_chunks: Stdout chunk list observed for growth.
+        err_chunks: Stderr chunk list observed for growth.
+    """
+    deadline = time.monotonic() + _PIPE_DRAIN_MAX_S
+    sizes = (len(out_chunks), len(err_chunks))
+    while time.monotonic() < deadline:
+        if not any(reader.is_alive() for reader in readers):
+            return
+        time.sleep(_PIPE_QUIESCENT_S)
+        new_sizes = (len(out_chunks), len(err_chunks))
+        if new_sizes == sizes:
+            return
+        sizes = new_sizes
 
 
 def _parse_team_scores_marker(
