@@ -174,6 +174,10 @@ addopts = [
         "--strict-markers",
         "--strict-config",
         "--cov=flowgames",
+        # Reporting only: scripts/check_patch_coverage.py excludes
+        # src/experiments, so the patch gate still scores src/flowgames
+        # alone -- see docs/workflows/test-suite-health.md.
+        "--cov=experiments",
         "--cov-branch",
         "--cov-report=term-missing",
         "--cov-report=html",

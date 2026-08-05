@@ -9,9 +9,10 @@ result depends on the diff under review and on nothing else.
 
 Reads the ``coverage.xml`` that the pre-push ``pytest`` hook writes, so it
 must run after it; running it on its own scores whatever the last test run
-left behind. Only files inside the coverage report count, which means the
-gate applies to ``src/flowgames`` and stays quiet for changes to tests,
-scripts, or docs.
+left behind. Only files inside the coverage report count, so the gate
+stays quiet for changes to tests, scripts, or docs. ``src/experiments``
+is in the report too, but only for the coverage numbers: this gate
+excludes it and applies to ``src/flowgames`` alone.
 
 Run by the ``patch-coverage`` pre-commit hook at the push stage -- see
 docs/workflows/test-suite-health.md.
@@ -26,6 +27,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COVERAGE_REPORT = REPO_ROOT / "coverage.xml"
 MIN_PATCH_COVERAGE = 80
+# Measured for reporting only. diff-cover matches exclude patterns
+# against basenames and absolute paths, not repo-relative ones, so the
+# pattern needs the leading `*/`; fnmatch's `*` crosses directory
+# separators, so the one pattern spans the whole tree.
+UNGATED_PATTERNS = ("*/src/experiments/*",)
 # Ordered by preference: the remote branch is what the pull request will be
 # merged into, and the local one is the fallback for a clone with no remote.
 BASE_BRANCHES = ("origin/main", "main")
@@ -77,6 +83,8 @@ def main() -> int:
             str(COVERAGE_REPORT),
             f"--compare-branch={base}",
             f"--fail-under={MIN_PATCH_COVERAGE}",
+            "--exclude",
+            *UNGATED_PATTERNS,
         ],
         cwd=REPO_ROOT,
         check=False,
