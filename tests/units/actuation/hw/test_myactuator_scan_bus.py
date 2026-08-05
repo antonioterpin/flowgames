@@ -114,8 +114,8 @@ def test_scan_bus_single_round_misses_first_probe_ignorer(
 ) -> None:
     """One round is not enough for first-probe-ignoring firmware.
 
-    Documents *why* the scan re-probes: with rounds=1 the same motor is
-    missed, which is precisely the old behaviour.
+    Documents *why* the scan re-probes: at rounds=1 a motor that ignores
+    its first probe is never found.
     """
     ch = FakeScanChannel(present_ids={5}, reply_after=2)
     found = _scan(ch, monkeypatch, ids=[5], rounds=1)

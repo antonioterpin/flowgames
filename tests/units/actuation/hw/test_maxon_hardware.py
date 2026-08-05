@@ -1,10 +1,9 @@
 """Tests for the Maxon EPOS driver against a fake command library.
 
-Until now this driver was only ever reached through
-``object.__new__(ActuatorMaxon)``, which skips ``__init__`` and therefore
-every line that talks to the controller. These build a real actuator on
-:mod:`tests.support.fake_epos`, so construction, port resolution, mode
-dispatch, setpoint scaling and the wait-for-setpoint loop all execute.
+``__init__`` loads the EPOS shared library and opens the controller, so a
+real actuator needs a stand-in for both. These build one on
+:mod:`tests.support.fake_epos` and exercise construction, port resolution,
+mode dispatch, setpoint scaling and the wait-for-setpoint loop.
 
 The fake is an ideal controller -- a commanded value is the value read
 back -- which is what makes the wait path meaningful: it converges, so a
@@ -132,8 +131,7 @@ def test_an_unsupported_mode_is_rejected_by_the_config() -> None:
     """A mode EPOS has no controller for never reaches the driver.
 
     ActuatorConfig accepts exactly the three modes EPOS drives, so the
-    config is where an unsupported one is refused; the driver used to
-    re-check it, which could never fire.
+    config is where an unsupported one is refused.
     """
     with pytest.raises(ValueError, match="Unsupported actuation mode"):
         ActuatorConfigMaxon(

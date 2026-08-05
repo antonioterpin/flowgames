@@ -1,9 +1,9 @@
 """Cross-backend actuator config validation.
 
 Guards that every concrete config chains the base ActuatorConfig
-validation (subclass __post_init__ used to silently bypass it) and that
-the Maxon config rejects values that previously only blew up on the
-bench.
+validation from its own ``__post_init__``, which a subclass silently
+bypasses unless it calls up, and that the Maxon config rejects an
+out-of-range value itself rather than leaving it to fail on the bench.
 """
 
 import pytest

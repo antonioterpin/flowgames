@@ -90,12 +90,6 @@ class ActuatorMaxon(Actuator):
         """
         super().__init__(config)
 
-        # The mode and the position bounds are validated by the config:
-        # ActuatorConfig accepts exactly the three modes EPOS drives, and
-        # ActuatorConfigMaxon requires 0 <= position_min < position_max <= 1.
-        # Re-checking them here could never fire, unlike the Apisqueen and
-        # MyActuator drivers, which accept fewer modes than their config.
-
         self._summary_logger.info("Initializing Maxon motor...")
 
         # Store configuration parameters
