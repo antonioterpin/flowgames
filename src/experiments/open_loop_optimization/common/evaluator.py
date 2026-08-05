@@ -214,7 +214,9 @@ def make_evaluator(
         Overlays ``params`` onto a deep copy of ``base_cfg``, dumps it to
         a scratch YAML, spawns ``run_one`` as a process group, and parses
         the per-team scores marker from its stdout. Records the outcome on
-        ``evaluate.last_status``.
+        ``evaluate.last_status``. A trial that fails on a port collision
+        ("Address already in use") is retried once on fresh ports before
+        it counts as failed.
 
         Args:
             params: Dotted-path overrides to apply to the base config for
@@ -241,57 +243,76 @@ def make_evaluator(
             OmegaConf.save(trial_cfg, cfg_f)
             cfg_path = cfg_f.name
 
-        env = _trial_env(
-            run_timestamp=run_timestamp,
-            trial_id=trial_id,
-            solver_name=solver_name,
-            extra_port_env_vars=extra_port_env_vars,
-        )
-
         cmd = [sys.executable, "-m", run_one_module, cfg_path]
 
         try:
-            # start_new_session so a hung trial (and any env-node
-            # subprocesses it spawned) can be killed as a whole group.
-            proc = subprocess.Popen(
-                cmd,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-            # Wait on process exit, not Popen.communicate(): communicate
-            # returns only at pipe EOF, and the trial's detached goggles
-            # host (plus the wandb service it spawns) inherits the pipes
-            # and holds them long after the trial exits while it finishes
-            # syncing W&B runs. Waiting for EOF serialized that sync into
-            # the sweep as tens of idle seconds between trials.
-            out_chunks, err_chunks = [], []
-            readers = _start_pipe_readers(proc, out_chunks, err_chunks)
-            try:
-                proc.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                _kill_process_group(proc)
-                proc.wait()
-                _await_pipe_quiescence(readers, out_chunks, err_chunks)
-                sys.stdout.write("".join(out_chunks))
-                sys.stderr.write("".join(err_chunks))
-                print(
-                    f"[evaluator] Trial {trial_id} timed out after "
-                    f"{timeout_s:.0f}s; killed. Continuing sweep."
+            for attempt in range(2):
+                # Rebuilt per attempt: a retried trial must get freshly
+                # allocated ports.
+                env = _trial_env(
+                    run_timestamp=run_timestamp,
+                    trial_id=trial_id,
+                    solver_name=solver_name,
+                    extra_port_env_vars=extra_port_env_vars,
                 )
-                evaluate.last_status = {  # type: ignore[attr-defined]
-                    "status": "timeout",
-                    "timeout_s": timeout_s,
-                }
-                return {}
 
-            _await_pipe_quiescence(readers, out_chunks, err_chunks)
-            out = "".join(out_chunks)
-            sys.stdout.write(out)
-            sys.stderr.write("".join(err_chunks))
-            if proc.returncode != 0:
+                # start_new_session so a hung trial (and any env-node
+                # subprocesses it spawned) can be killed as a whole group.
+                proc = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                # Wait on process exit, not Popen.communicate(): communicate
+                # returns only at pipe EOF, and the trial's detached goggles
+                # host (plus the wandb service it spawns) inherits the pipes
+                # and holds them long after the trial exits while it finishes
+                # syncing W&B runs. Waiting for EOF serialized that sync into
+                # the sweep as tens of idle seconds between trials.
+                out_chunks, err_chunks = [], []
+                readers = _start_pipe_readers(proc, out_chunks, err_chunks)
+                try:
+                    proc.wait(timeout=timeout_s)
+                except subprocess.TimeoutExpired:
+                    _kill_process_group(proc)
+                    proc.wait()
+                    _await_pipe_quiescence(readers, out_chunks, err_chunks)
+                    sys.stdout.write("".join(out_chunks))
+                    sys.stderr.write("".join(err_chunks))
+                    print(
+                        f"[evaluator] Trial {trial_id} timed out after "
+                        f"{timeout_s:.0f}s; killed. Continuing sweep."
+                    )
+                    evaluate.last_status = {  # type: ignore[attr-defined]
+                        "status": "timeout",
+                        "timeout_s": timeout_s,
+                    }
+                    return {}
+
+                _await_pipe_quiescence(readers, out_chunks, err_chunks)
+                out = "".join(out_chunks)
+                err = "".join(err_chunks)
+                sys.stdout.write(out)
+                sys.stderr.write(err)
+                if proc.returncode == 0:
+                    break
+
+                # A fresh free port can be grabbed by another process
+                # between allocation here and the trial binding it (the
+                # _free_port TOCTOU window, widened on a machine running
+                # several sweeps). That is the trial's environment failing,
+                # not the parameter point: retry the point once on fresh
+                # ports instead of recording a bogus empty score.
+                if attempt == 0 and "Address already in use" in (out + err):
+                    print(
+                        f"[evaluator] Trial {trial_id} lost a port race "
+                        f"(Address already in use); retrying on fresh ports."
+                    )
+                    continue
+
                 print(
                     f"[evaluator] Trial {trial_id} subprocess failed "
                     f"(returncode={proc.returncode})"
