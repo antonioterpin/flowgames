@@ -75,6 +75,12 @@ against `origin/main`, using the `coverage.xml` that the `pytest` run
 writes, and fails under 80%. Only files present in the coverage report
 count, so changes to tests, scripts, or docs are not scored.
 
+The report also carries `src/experiments`, but only so its numbers show
+up in coverage output: the gate passes `--exclude` for that tree and
+scores `src/flowgames` alone. Widening the gate to experiments is a
+separate decision, tracked in issue #159, because it would hold
+experiments changes to the 80% bar the moment it lands.
+
 To see the report without pushing:
 
 ```bash

@@ -14,8 +14,9 @@ they sit outside [`tests/units/`](units/index.md).
 | `test_assert_message_guard.py` | The pre-commit scanner `scripts/check_assert_messages.py`: a message-free assert is reported with its line in both `src/` and `tests/`, a described one is not, vendored code and paths outside those roots are skipped, and the repository itself is clean |
 | `test_ruff_config.py` | Ruff remains a pre-commit gate, while rule selection and other lint settings come only from `pyproject.toml` instead of hook arguments that silently override it |
 | `test_lint_conventions_guard.py` | The pre-commit scanner `scripts/check_lint_conventions.py`: module-global rebinding is flagged in the tuple-unpacked form Ruff's `PLW0603` misses, a statically-known symbol resolved through `importlib` is flagged while a computed module path or attribute is not, a `# noqa` that states no reason is flagged while one motivated inline or on the line above is not, and the allowlist of modules awaiting the per-instance logger migration only shrinks |
+| `test_patch_coverage_gate.py` | The pre-push gate `scripts/check_patch_coverage.py`: `pyproject.toml` keeps measuring both `flowgames` and `experiments`, the diff-cover invocation excludes the ungated `src/experiments` patterns, and those patterns span nested experiments files without touching `src/flowgames` |
 
-The four scanner guards check `scripts/`, not a `flowgames` module, so
+The scanner and gate guards check `scripts/`, not a `flowgames` module, so
 they belong here rather than under `tests/units/`. Keeping them out of
 `tests/units/` also keeps them out of the mutation run, which works on a
 copy of the tree where a repository check can only be wrong.
