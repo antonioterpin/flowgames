@@ -1,0 +1,10 @@
+# @package solver
+name: grid
+objective_team: team_cyl
+direction: maximize  # 'maximize' or 'minimize' the objective_team score
+# Quick-test preset: 2 trials at full speed, 1 Hz vs 3 Hz. Both points are
+# also points of grid.yaml, so a debug run is comparable with the dense
+# sweep. Swap in solver=grid_debug for a fast sweep.
+params:
+  teams.cyl.sine.freq_hz: [1.0, 3.0]
+  teams.cyl.sine.max_rpm: [150.0]

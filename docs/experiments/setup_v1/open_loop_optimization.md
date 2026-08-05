@@ -145,6 +145,17 @@ grid with a CLI dict literal:
 ... solver.params='{teams.cyl.sine.freq_hz:[0,1,3,5],teams.cyl.sine.max_rpm:[50,100,150]}'
 ```
 
+For a short validation run, [`configs/solver/grid_debug.yaml`](../../../src/experiments/open_loop_optimization/setup_v1/configs/solver/grid_debug.yaml)
+sweeps the same team with 2 trials at full speed, 1 Hz vs 3 Hz. Both are
+points of the dense grid, so a debug run is comparable with the full
+sweep:
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl1_solo solver=grid_debug
+```
+
 ### Cylinders vs cylinders (intra-cylinder adversarial)
 
 Cylinders 1-3 optimise `drag_reduction`, cylinders 4-6 optimise
