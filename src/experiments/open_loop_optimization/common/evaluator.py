@@ -30,6 +30,7 @@ import contextlib
 import copy
 import json
 import os
+import random
 import signal
 import socket
 import subprocess
@@ -75,20 +76,80 @@ _PIPE_QUIESCENT_S: float = 0.3
 _PIPE_DRAIN_MAX_S: float = 2.0
 
 
-def _free_port() -> int:
-    """Return a currently-free TCP port (bind to 0, read, release).
+# Trial ports are drawn from below the kernel's ephemeral range. A port
+# from ``bind(("", 0))`` comes from the same pool every outgoing TCP
+# connection allocates from, so on a machine with active W&B uploads a
+# just-released port number can be taken as a source port before the
+# trial subprocess binds it. Nothing allocates below the ephemeral floor
+# on its own, so a bind-tested port from this band stays free in the
+# handover window unless another process explicitly binds it.
+_PORT_SCAN_LOW = 20000
+_PORT_SCAN_FALLBACK_HIGH = 32768
 
-    There is an unavoidable small TOCTOU window between releasing the
-    socket here and the subprocess binding it, but this is dramatically
-    safer than a hard-coded shared port and is the standard approach for
-    handing a fresh port to a child process.
+
+def _ephemeral_floor() -> int:
+    """Return the lowest port of the kernel's ephemeral range.
 
     Returns:
-        A TCP port number that was free at the moment it was read.
+        The first ephemeral port, or the Linux default when the sysctl
+        is unreadable (non-Linux platforms).
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("", 0))
-        return int(s.getsockname()[1])
+    try:
+        with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return _PORT_SCAN_FALLBACK_HIGH
+
+
+def _free_ports(n: int) -> list[int]:
+    """Return ``n`` distinct free TCP ports from below the ephemeral range.
+
+    Every allocation socket is held open until all ``n`` ports are drawn,
+    so the ports are distinct by construction. Candidates that are bound
+    (or parked in TIME_WAIT) fail the bind test and are skipped. The scan
+    starts at a random offset so concurrent sweeps on one machine spread
+    over the band instead of racing for the same first free port.
+
+    A handover window remains between releasing the sockets here and the
+    trial subprocess binding the ports, but outside the ephemeral range
+    only another explicit binder can take them in that window.
+
+    Args:
+        n: Number of ports to allocate.
+
+    Returns:
+        ``n`` distinct TCP ports that were free when drawn.
+
+    Raises:
+        RuntimeError: If the band below the ephemeral range has fewer
+            than ``n`` free ports.
+    """
+    high = _ephemeral_floor()
+    if high <= _PORT_SCAN_LOW:
+        high = _PORT_SCAN_FALLBACK_HIGH
+    band = high - _PORT_SCAN_LOW
+    start = random.randrange(band)
+    ports: list[int] = []
+    socks: list[socket.socket] = []
+    try:
+        for offset in range(band):
+            candidate = _PORT_SCAN_LOW + (start + offset) % band
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.bind(("", candidate))
+            except OSError:
+                s.close()
+                continue
+            socks.append(s)
+            ports.append(candidate)
+            if len(ports) == n:
+                return ports
+        raise RuntimeError(
+            f"No {n} free ports in [{_PORT_SCAN_LOW}, {high}) for a trial"
+        )
+    finally:
+        for s in socks:
+            s.close()
 
 
 def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
@@ -139,8 +200,9 @@ def _trial_env(
     # Fresh free port per resource per trial: never collide with a
     # concurrent trial, a stale prior trial, or another operator.
     # dict.fromkeys dedupes while preserving order.
-    for var in dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars):
-        env[var] = str(_free_port())
+    port_vars = list(dict.fromkeys(_PORT_ENV_VARS + extra_port_env_vars))
+    for var, port in zip(port_vars, _free_ports(len(port_vars))):
+        env[var] = str(port)
     if "GOGGLES_SOCKET" in env:
         # Suffixed with the run timestamp too so concurrent solver
         # invocations sharing a base path cannot collide on a trial id.
@@ -214,9 +276,7 @@ def make_evaluator(
         Overlays ``params`` onto a deep copy of ``base_cfg``, dumps it to
         a scratch YAML, spawns ``run_one`` as a process group, and parses
         the per-team scores marker from its stdout. Records the outcome on
-        ``evaluate.last_status``. A trial that fails on a port collision
-        ("Address already in use") is retried once on fresh ports before
-        it counts as failed.
+        ``evaluate.last_status``.
 
         Args:
             params: Dotted-path overrides to apply to the base config for
@@ -243,76 +303,57 @@ def make_evaluator(
             OmegaConf.save(trial_cfg, cfg_f)
             cfg_path = cfg_f.name
 
+        env = _trial_env(
+            run_timestamp=run_timestamp,
+            trial_id=trial_id,
+            solver_name=solver_name,
+            extra_port_env_vars=extra_port_env_vars,
+        )
+
         cmd = [sys.executable, "-m", run_one_module, cfg_path]
 
         try:
-            for attempt in range(2):
-                # Rebuilt per attempt: a retried trial must get freshly
-                # allocated ports.
-                env = _trial_env(
-                    run_timestamp=run_timestamp,
-                    trial_id=trial_id,
-                    solver_name=solver_name,
-                    extra_port_env_vars=extra_port_env_vars,
-                )
-
-                # start_new_session so a hung trial (and any env-node
-                # subprocesses it spawned) can be killed as a whole group.
-                proc = subprocess.Popen(
-                    cmd,
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    start_new_session=True,
-                )
-                # Wait on process exit, not Popen.communicate(): communicate
-                # returns only at pipe EOF, and the trial's detached goggles
-                # host (plus the wandb service it spawns) inherits the pipes
-                # and holds them long after the trial exits while it finishes
-                # syncing W&B runs. Waiting for EOF serialized that sync into
-                # the sweep as tens of idle seconds between trials.
-                out_chunks, err_chunks = [], []
-                readers = _start_pipe_readers(proc, out_chunks, err_chunks)
-                try:
-                    proc.wait(timeout=timeout_s)
-                except subprocess.TimeoutExpired:
-                    _kill_process_group(proc)
-                    proc.wait()
-                    _await_pipe_quiescence(readers, out_chunks, err_chunks)
-                    sys.stdout.write("".join(out_chunks))
-                    sys.stderr.write("".join(err_chunks))
-                    print(
-                        f"[evaluator] Trial {trial_id} timed out after "
-                        f"{timeout_s:.0f}s; killed. Continuing sweep."
-                    )
-                    evaluate.last_status = {  # type: ignore[attr-defined]
-                        "status": "timeout",
-                        "timeout_s": timeout_s,
-                    }
-                    return {}
-
+            # start_new_session so a hung trial (and any env-node
+            # subprocesses it spawned) can be killed as a whole group.
+            proc = subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            # Wait on process exit, not Popen.communicate(): communicate
+            # returns only at pipe EOF, and the trial's detached goggles
+            # host (plus the wandb service it spawns) inherits the pipes
+            # and holds them long after the trial exits while it finishes
+            # syncing W&B runs. Waiting for EOF serialized that sync into
+            # the sweep as tens of idle seconds between trials.
+            out_chunks, err_chunks = [], []
+            readers = _start_pipe_readers(proc, out_chunks, err_chunks)
+            try:
+                proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                _kill_process_group(proc)
+                proc.wait()
                 _await_pipe_quiescence(readers, out_chunks, err_chunks)
-                out = "".join(out_chunks)
-                err = "".join(err_chunks)
-                sys.stdout.write(out)
-                sys.stderr.write(err)
-                if proc.returncode == 0:
-                    break
+                sys.stdout.write("".join(out_chunks))
+                sys.stderr.write("".join(err_chunks))
+                print(
+                    f"[evaluator] Trial {trial_id} timed out after "
+                    f"{timeout_s:.0f}s; killed. Continuing sweep."
+                )
+                evaluate.last_status = {  # type: ignore[attr-defined]
+                    "status": "timeout",
+                    "timeout_s": timeout_s,
+                }
+                return {}
 
-                # A fresh free port can be grabbed by another process
-                # between allocation here and the trial binding it (the
-                # _free_port TOCTOU window, widened on a machine running
-                # several sweeps). That is the trial's environment failing,
-                # not the parameter point: retry the point once on fresh
-                # ports instead of recording a bogus empty score.
-                if attempt == 0 and "Address already in use" in (out + err):
-                    print(
-                        f"[evaluator] Trial {trial_id} lost a port race "
-                        f"(Address already in use); retrying on fresh ports."
-                    )
-                    continue
-
+            _await_pipe_quiescence(readers, out_chunks, err_chunks)
+            out = "".join(out_chunks)
+            sys.stdout.write(out)
+            sys.stderr.write("".join(err_chunks))
+            if proc.returncode != 0:
                 print(
                     f"[evaluator] Trial {trial_id} subprocess failed "
                     f"(returncode={proc.returncode})"

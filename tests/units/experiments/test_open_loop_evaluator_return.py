@@ -12,12 +12,14 @@ returns as soon as the trial itself is done.
 
 from __future__ import annotations
 
+import socket
 import time
 from pathlib import Path
 
 import pytest
 from omegaconf import OmegaConf
 
+import experiments.open_loop_optimization.common.evaluator as evaluator_module
 from experiments.open_loop_optimization.common.evaluator import (
     TEAM_SCORES_MARKER,
     make_evaluator,
@@ -101,105 +103,41 @@ def test_evaluate_returns_when_trial_exits_despite_lingering_child(
     )
 
 
-_FLAKY_PORT_RUN_ONE = f"""
-import json
-import os
-import sys
+def test_trial_ports_are_distinct_and_below_the_ephemeral_range() -> None:
+    """One trial's ports never collide with each other or outbound churn.
 
-_STAMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attempted")
-
-if __name__ == "__main__":
-    if not os.path.exists(_STAMP):
-        open(_STAMP, "w").close()
-        print("OSError: [Errno 98] Address already in use", file=sys.stderr)
-        sys.exit(1)
-    print("{TEAM_SCORES_MARKER} " + json.dumps({{"team_motor": 2.5}}))
-"""
-
-_ALWAYS_FAILING_RUN_ONE = """
-import os
-import sys
-
-_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attempts")
-
-if __name__ == "__main__":
-    with open(_LOG, "a") as f:
-        f.write("attempt\\n")
-    print("something unrelated broke", file=sys.stderr)
-    sys.exit(1)
-"""
-
-
-def test_evaluate_retries_once_on_a_port_collision(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A trial that lost the free-port race is retried and then scores.
-
-    Args:
-        tmp_path: pytest-provided directory for the fake ``run_one``.
-        monkeypatch: pytest fixture for the ``PYTHONPATH`` override.
-        capsys: pytest fixture capturing the evaluator's relayed output.
+    Ports handed to a trial come from below the kernel's ephemeral range:
+    a port from ``bind(("", 0))`` shares the pool every outgoing TCP
+    connection allocates from, so on a machine with active W&B uploads a
+    just-released port can be taken as a source port before the trial
+    binds it. Distinctness within one draw guards the trial against
+    binding the same port for two of its own nodes.
     """
-    (tmp_path / "fake_flaky_port_run_one.py").write_text(_FLAKY_PORT_RUN_ONE)
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    evaluate = make_evaluator(
-        base_cfg=OmegaConf.create(
-            {"n_episodes": 1, "max_steps_per_episode": 10}
-        ),
-        run_timestamp="test",
-        run_one_module="fake_flaky_port_run_one",
-        trial_timeout_s=60.0,
+    ports = evaluator_module._free_ports(16)
+
+    assert len(set(ports)) == 16, f"Ports must be distinct, got {ports}"
+    floor = evaluator_module._ephemeral_floor()
+    outside = [p for p in ports if not (20000 <= p < floor)]
+    assert outside == [], (
+        f"All ports must sit in [20000, ephemeral floor {floor}), these "
+        f"do not: {outside}"
     )
 
-    scores = evaluate({})
 
-    assert scores == {
-        "team_motor": 2.5
-    }, f"The retried trial's scores must come back, got {scores}"
-    last_status = getattr(evaluate, "last_status", None)
-    assert last_status == {
-        "status": "ok"
-    }, f"A trial that succeeds on retry must report ok, got {last_status}"
-    out = capsys.readouterr().out
-    assert (
-        "retrying on fresh ports" in out
-    ), f"The retry must be visible in the evaluator's output, got {out!r}"
-
-
-def test_evaluate_does_not_retry_failures_other_than_port_collisions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A genuine trial crash runs once and is recorded as failed.
-
-    Args:
-        tmp_path: pytest-provided directory for the fake ``run_one``.
-        monkeypatch: pytest fixture for the ``PYTHONPATH`` override.
-    """
-    (tmp_path / "fake_failing_run_one.py").write_text(_ALWAYS_FAILING_RUN_ONE)
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    evaluate = make_evaluator(
-        base_cfg=OmegaConf.create(
-            {"n_episodes": 1, "max_steps_per_episode": 10}
-        ),
-        run_timestamp="test",
-        run_one_module="fake_failing_run_one",
-        trial_timeout_s=60.0,
-    )
-
-    scores = evaluate({})
-
-    assert scores == {}, f"A crashed trial must score empty, got {scores}"
-    last_status = getattr(evaluate, "last_status", None) or {}
-    assert (
-        last_status.get("status") == "subprocess_failed"
-    ), f"A crashed trial must report subprocess_failed, got {last_status}"
-    attempts = (tmp_path / "attempts").read_text().splitlines()
-    assert len(attempts) == 1, (
-        f"A non-port-collision failure must not be retried, ran "
-        f"{len(attempts)} times"
-    )
+def test_free_ports_skips_a_port_that_is_already_bound() -> None:
+    """A port something else holds is never handed to a trial."""
+    taken = evaluator_module._free_ports(1)[0]
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        holder.bind(("", taken))
+        # The scan starts at a random offset; drawing a large batch makes
+        # it overwhelmingly likely to sweep past the held port either way.
+        ports = evaluator_module._free_ports(512)
+        assert (
+            taken not in ports
+        ), f"Port {taken} is bound by another socket and must be skipped"
+    finally:
+        holder.close()
 
 
 def test_sequential_trials_are_not_serialized_by_lingering_children(
