@@ -109,15 +109,30 @@ class TorquePublisher(ComponentNode):
         if cmd.command == "reset_simulation":
             if self.torque_sensor.hw:
                 raise ValueError(
-                    "reset_simulation is only valid for simulated torque "
-                    "sensors."
+                    "reset_simulation is only"
+                    " valid for simulated torque sensors."
                 )
+
             with self._acquisition_lock:
-                self.torque_sensor.reset_episode()
-                self.filter.reset()
                 with self._lock:
-                    self.latest_torque = None
-                self._first_measurement_event.clear()
+                    self.torque_sensor.reset_episode()
+                    self.filter.reset()
+
+                    last_valid_time = time.perf_counter()
+                    meas = self.read_once()
+
+                    while meas is None:
+                        now = time.perf_counter()
+                        if now - last_valid_time > self.config.timeout:
+                            raise TimeoutError(
+                                "No valid torque measurement received after "
+                                f"simulation reset. node='{self.name}'"
+                            )
+                        meas = self.read_once()
+
+                    self.latest_torque = self.filter(np.array([meas])).item()
+
+            self._first_measurement_event.set()
             self.ready()
             return
 
