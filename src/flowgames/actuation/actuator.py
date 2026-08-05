@@ -63,13 +63,13 @@ actuator instance is shared across threads.
 import importlib
 import math
 from abc import abstractmethod
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Literal
 
 import goggles as gg
 import numpy as np
 
-from flowgames.component import Component
+from flowgames.component import Component, warn_unknown_config_keys
 from flowgames.logging import (
     get_loggers,
 )
@@ -394,8 +394,9 @@ def get_actuator_config_from_dict(config_dict: dict) -> ActuatorConfig:
     the resolved concrete config) are silently dropped by
     ``PrettyConfig.from_config``; this would let e.g.
     ``max_actuaton_current`` load with the default and misbehave on the
-    bench. We log a clear warning for any key that is neither a field of
-    the concrete config class nor a known launcher-level key.
+    bench. ``warn_unknown_config_keys`` logs a clear warning for any key
+    that is not a field of the concrete config class, a launcher-level
+    key, or a key the spawning orchestrator recorded as injected.
 
     Args:
         config_dict: The dictionary containing the actuator configuration.
@@ -412,18 +413,13 @@ def get_actuator_config_from_dict(config_dict: dict) -> ActuatorConfig:
         actuator_config is not None
     ), "Failed to load actuator configuration from dict."
 
-    declared = {f.name for f in fields(ActuatorConfigClass)}
-    unknown = set(config_dict) - declared - _LAUNCHER_LEVEL_KEYS
-    if unknown:
-        gg.get_logger(
-            "flowgames.actuation.actuator",
-            scope="flowgames.actuation.actuator",
-        ).warning(
-            f"Ignoring unrecognized actuator config key(s) for "
-            f"{base_actuator_config.actuator_model}: {sorted(unknown)}. "
-            "These are silently dropped (likely a typo or a stale "
-            f"flat-config name). Known fields: {sorted(declared)}."
-        )
+    warn_unknown_config_keys(
+        config_dict,
+        ActuatorConfigClass,
+        scope="flowgames.actuation.actuator",
+        subject=f"{base_actuator_config.actuator_model} actuator",
+        launcher_keys=_LAUNCHER_LEVEL_KEYS,
+    )
     return actuator_config
 
 

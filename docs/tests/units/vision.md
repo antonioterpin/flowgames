@@ -5,7 +5,7 @@ Located under `tests/units/vision/`.
 | File | What it tests |
 |---|---|
 | `test_camera_base.py` | `CameraConfig` validation and the `get_camera` factory/singleton (sim mode via `CameraSim`). |
-| `test_camera_config.py` | Camera config dispatch: `get_camera_config_from_dict` picks `CameraConfig` vs `TriggeredCameraConfig` by `camera_model`. |
+| `test_camera_config.py` | Camera config dispatch: `get_camera_config_from_dict` picks `CameraConfig` vs `TriggeredCameraConfig` by `camera_model`; a typo'd key in the `camera_config` block warns naming the key, declared fields stay silent. |
 | `test_image_publisher.py` | `ImagePublisher` wiring in isolation — image-pair handling, flow/seeding guards and shapes — with the camera, laser, estimators and TinyROS mocked. Also `_camera_read_loop`: a grabbed pair reaching the buffer and bumping the frame sequence, a failed grab warned about and retried rather than fatal, grab errors during shutdown staying silent, and a pair with a missing image dropped instead of published. |
 | `test_camera_sim_pacing.py` | `CameraSim` paces pairs on an absolute period grid: the long-run rate holds the configured `frame_rate` even when every sleep overshoots (a minimum-interval pace drifts slower and starves absolute-grid publishers). |
 | `test_camera_sim_ground_truth.py` | `CameraSim.ground_truth_flow`: returns the field the frames are generated from, as one stable object per `set_flow_field` (the zero-latency estimator caches by identity), and raises before any field is set. |

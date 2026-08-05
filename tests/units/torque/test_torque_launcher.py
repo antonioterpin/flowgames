@@ -6,15 +6,18 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import goggles as gg
 import pytest
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.torque.torque_sensor_launcher import (
     _publish_loop,
     _resolve_rates,
     _resolve_torque_port,
     launch_torque_sensor,
+    parse_torque_config,
 )
 
 # Sentinel: the parametrized mutation deletes the key instead of setting it.
@@ -404,3 +407,54 @@ def test_launch_torque_sensor_resolves_port_before_config(
     assert (
         torque_config.port == "/dev/ttyUSB3"
     ), f"The sensor config must carry the detected port, got {torque_config.port}"
+
+
+def test_parse_torque_config_warns_on_unknown_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typo'd key in the torque config is named, not silently lost.
+
+    ``PrettyConfig.from_config`` drops unknown keys, so e.g. ``baudrate``
+    would leave the default baud rate in force on the bench.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    cfg = parse_torque_config(
+        {
+            "name": "torque",
+            "port": "/dev/ttyUSB7",
+            "baudrate": 38400,  # deliberate typo (baud_rate)
+        }
+    )
+    assert cfg.port == "/dev/ttyUSB7", "The known keys must still be read."
+    assert (
+        log.warning.called
+    ), "A dropped unknown key must be warned about, not silently lost."
+    assert (
+        "baudrate" in log.warning.call_args[0][0]
+    ), f"The warning must name the dropped key, got {log.warning.call_args[0][0]}"
+
+
+def test_parse_torque_config_accepts_launcher_and_injected_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Launcher-level keys and declared injected keys are not flagged."""
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    parse_torque_config(
+        {
+            "name": "torque",
+            "publish_torque": True,
+            "log_torque": False,
+            "sampling_hz": 10.0,
+            "measure_hz": 50.0,
+            "first_measurement_timeout_s": 5.0,
+            "run_start_time": 123.0,
+            "env_node_name": "env",
+            "command_topic": "/torque/cmd",
+            INJECTED_KEYS_KEY: ["env_node_name", "command_topic", "name"],
+        }
+    )
+    assert (
+        not log.warning.called
+    ), f"Expected keys must be silent, got {log.warning.call_args_list}"

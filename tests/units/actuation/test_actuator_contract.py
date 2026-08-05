@@ -18,6 +18,7 @@ from flowgames.actuation.actuator import (
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
 from flowgames.actuation.sim.ideal import ActuatorSim
+from flowgames.environment.types import INJECTED_KEYS_KEY
 
 
 @pytest.fixture
@@ -135,6 +136,55 @@ def test_get_actuator_config_no_warning_for_launcher_keys(
     assert (
         not log.warning.called
     ), f"Launcher-level keys are expected here, got {log.warning.call_args_list}"
+
+
+def test_get_actuator_config_no_warning_for_declared_injected_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keys recorded under INJECTED_KEYS_KEY are accepted, not flagged.
+
+    The environment records the names of the keys it adds to every spawned
+    process config (``FlowGamesEnvironment._spawn_config``), so the actuator
+    does not need to know what the environment injects.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    get_actuator_config_from_dict(
+        {
+            "actuator_model": "Maxon",
+            "name": "m",
+            "env_node_name": "env",
+            "command_topic": "/m/cmd",
+            INJECTED_KEYS_KEY: ["command_topic", "env_node_name", "name"],
+        }
+    )
+    assert (
+        not log.warning.called
+    ), f"Declared injected keys are expected, got {log.warning.call_args_list}"
+
+
+def test_get_actuator_config_warns_on_undeclared_orchestration_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Env-style keys not recorded as injected still warn.
+
+    Only keys the orchestrator declares under INJECTED_KEYS_KEY are accepted;
+    a hand-written config with a stray ``env_node_name`` reads nothing from it
+    and must be told so.
+    """
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    get_actuator_config_from_dict(
+        {
+            "actuator_model": "Maxon",
+            "name": "m",
+            "env_node_name": "env",
+        }
+    )
+    assert log.warning.called, "An undeclared unknown key must be warned about."
+    assert (
+        "env_node_name" in log.warning.call_args[0][0]
+    ), f"The warning must name the key, got {log.warning.call_args[0][0]}"
 
 
 def test_typed_configs_and_aliases_are_publicly_exported() -> None:

@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Callable
+from dataclasses import fields
 from typing import Any
 
+import goggles as gg
 from tinyros import TinyNetworkConfig
 
-from flowgames.environment.types import FlowGamesCmd, FlowGamesInfo
+from flowgames.environment.types import (
+    INJECTED_KEYS_KEY,
+    FlowGamesCmd,
+    FlowGamesInfo,
+)
 from flowgames.logging import start_episode_logging, stop_episode_logging
 from flowgames.transport import (
     LIFECYCLE_DELIVERY_TIMEOUT_S,
@@ -17,6 +23,43 @@ from flowgames.transport import (
 )
 
 VALID_CMDS = ["stop", "stop_episode", "start_episode"]
+
+
+def warn_unknown_config_keys(
+    config_dict: dict,
+    config_cls: Any,
+    *,
+    scope: str,
+    subject: str,
+    launcher_keys: frozenset[str] = frozenset(),
+) -> None:
+    """Warn about config keys that nothing will read.
+
+    ``gg.PrettyConfig.from_config`` silently drops keys that are not fields
+    of the config class, so a typo'd key loads the default and misbehaves
+    without a trace. A key is accepted if it is a field of ``config_cls``,
+    listed in ``launcher_keys`` (read by the component's launch function
+    rather than the config class), or recorded under ``INJECTED_KEYS_KEY``
+    (added by the orchestrator that spawned the process, which records the
+    names of the keys it injects there). Every other key is warned about,
+    naming the dropped keys and the known fields.
+
+    Args:
+        config_dict: The raw config dict handed to the component.
+        config_cls: The dataclass type the config is parsed into.
+        scope: Goggles logger scope to emit the warning under.
+        subject: Description of the component, used in the warning message.
+        launcher_keys: Keys consumed by the component's launch function.
+    """
+    declared = {f.name for f in fields(config_cls)}
+    injected = set(config_dict.get(INJECTED_KEYS_KEY, ())) | {INJECTED_KEYS_KEY}
+    unknown = set(config_dict) - declared - launcher_keys - injected
+    if unknown:
+        gg.get_logger(scope, scope=scope).warning(
+            f"Ignoring unrecognized {subject} config key(s): "
+            f"{sorted(unknown)}. These are silently dropped (likely a typo "
+            f"or a stale flat-config name). Known fields: {sorted(declared)}."
+        )
 
 
 class Component(abc.ABC):

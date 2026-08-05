@@ -126,7 +126,6 @@ def build_vision_config(
         config["image_height"] = 904
         config["camera_config"] = {
             "camera_model": "optolution",
-            "seed": 42,
             "buffer_size": 100,
             "frame_rate": 60,
             "image_height": 904,

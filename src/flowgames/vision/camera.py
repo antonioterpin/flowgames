@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import goggles as gg
 import numpy as np
 
-from flowgames.component import Component
+from flowgames.component import Component, warn_unknown_config_keys
 from flowgames.logging import (
     get_loggers,
 )
@@ -118,10 +118,22 @@ def get_camera_config_from_dict(config_dict: dict) -> CameraConfig:
     The base config is read first for ``camera_model``, then the dict is
     re-parsed as that model's config class (e.g. a TriggeredCameraConfig for
     the laser-triggered Optolution); other models keep the base CameraConfig.
+
+    This parses the nested ``camera_config`` block of the vision launcher
+    config, which contains only fields of the resolved config class; any
+    other key is warned about (``PrettyConfig.from_config`` would drop it
+    silently, leaving the default in force).
     """
     base = CameraConfig.from_config(config_dict)
     config_cls = _CAMERA_CONFIG_CLASSES.get(base.camera_model, CameraConfig)
-    return config_cls.from_config(config_dict)
+    camera_config = config_cls.from_config(config_dict)
+    warn_unknown_config_keys(
+        config_dict,
+        config_cls,
+        scope="flowgames.vision.camera",
+        subject=f"{base.camera_model} camera",
+    )
+    return camera_config
 
 
 class Camera(Component):
