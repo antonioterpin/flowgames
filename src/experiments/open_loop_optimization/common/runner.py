@@ -8,6 +8,7 @@ from typing import Any, Protocol, cast
 
 from omegaconf import DictConfig, OmegaConf
 
+from experiments.open_loop_optimization.common.report import summarize_result
 from experiments.open_loop_optimization.common.solvers import (
     IMPLEMENTED_SOLVERS,
     SOLVER_CONFIGS,
@@ -80,6 +81,9 @@ def run_solver(
         "dict[str, Any]",
         OmegaConf.to_container(cfg=cfg.solver, resolve=True),
     )
+    # The summary reads the objective fields from the untouched block; the
+    # copy below is mutated into constructor arguments.
+    report_cfg: dict[str, Any] = dict(solver_cfg_dict)
     solver_cfg_dict.pop("name", None)
     solver_cfg_dict["artifacts_dir"] = artifacts_dir
     solver_cfg = SOLVER_CONFIGS[solver_name](**solver_cfg_dict)
@@ -98,8 +102,7 @@ def run_solver(
     )
     result: SolverResult = solver.run(evaluator)
     print(
-        f"[run] solver done: {len(result.trials)} trials | "
-        f"objective_value={result.objective_value}"
+        summarize_result(result, solver_name=solver_name, solver_cfg=report_cfg)
     )
     return result.objective_value
 

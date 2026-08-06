@@ -381,6 +381,22 @@ def make_evaluator(
             evaluate.last_status = {  # type: ignore[attr-defined]
                 "status": "ok" if scores else "no_scores"
             }
+            # One line per finished trial, so a sweep is readable from the
+            # console without opening W&B or trials.jsonl.
+            rendered_params = " ".join(
+                f"{k}={v}" for k, v in sorted(params.items())
+            )
+            rendered_scores = (
+                " ".join(
+                    f"{team}={score:.4g}"
+                    for team, score in sorted(scores.items())
+                )
+                or "no scores"
+            )
+            print(
+                f"[evaluator] Trial {trial_id} done: {rendered_params}"
+                f" -> {rendered_scores}"
+            )
             return scores
         finally:
             try:

@@ -353,6 +353,10 @@ dispatchable until its `run()` is done.
 
 ## Logged signals
 
+- Console: one `[evaluator] Trial N done: <params> -> <scores>` line
+  per finished trial, and an end-of-run summary with the winner, a
+  ranked table over the swept parameters, the bilevel outer-point
+  structure, and the failure count (see `common/report.py`).
 - Per-motor commanded and measured speed (RPM).
 - Filtered torque.
 - Per-team reward (per step, per episode, cumulative).
