@@ -75,6 +75,12 @@ FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
 Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
 `--port` (default `8000`).
 
+W&B is opt-in (same flag as the viewer demos): set
+`FLOWGAMES_USE_WANDB=true` to also stream the workers' metrics and
+hardware-failure logs to the `FLOWGAMES_WANDB_PROJECT` project. Without
+it the dashboard is a live diagnostics page only, judged in the browser
+and the terminal.
+
 ```{note}
 Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
 graceful shutdown that stops **and joins** every worker so its teardown runs —

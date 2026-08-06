@@ -25,6 +25,7 @@ from flowgames.dashboard.workers import (
     TorqueWorker,
     Worker,
 )
+from tests.support.goggles_spy import spy_goggles
 
 
 class _SetupFails(Worker):
@@ -132,6 +133,38 @@ def test_camera_loops_reject_use_before_setup(
         worker._grab_loop()
     with pytest.raises(RuntimeError, match="requires successful setup"):
         worker.loop()
+
+
+def test_wandb_attach_is_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FLOWGAMES_USE_WANDB gates the dashboard's W&B handler.
+
+    Same flag as the viewer demos: without it the dashboard stays a live
+    diagnostics page (no W&B run); with it the workers' metrics and
+    hardware-failure logs stream to the configured project.
+    """
+    spy = spy_goggles(monkeypatch, app)
+
+    monkeypatch.delenv("FLOWGAMES_USE_WANDB", raising=False)
+    app._maybe_attach_wandb()
+    assert (
+        spy.wandb == []
+    ), f"Without the opt-in no W&B handler may attach, got {spy.wandb}"
+
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    app._maybe_attach_wandb()
+    assert (
+        len(spy.wandb) == 1
+    ), f"The opt-in must attach exactly one handler, got {spy.wandb}"
+    handler = spy.wandb[0]
+    assert handler["project"] == settings.WANDB_PROJECT, (
+        "The dashboard must stream to the configured project, got"
+        f" {handler['project']}"
+    )
+    assert handler["scopes"] == [
+        "flowgames"
+    ], f"The handler must cover the flowgames scope, got {handler}"
 
 
 def test_actuator_worker_pushes_native_feedback(
