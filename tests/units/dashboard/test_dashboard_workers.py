@@ -13,6 +13,7 @@ import pathlib
 import threading
 import time
 from typing import Any
+from unittest.mock import MagicMock
 
 import jax
 import jax.numpy as jnp
@@ -235,6 +236,48 @@ def test_wandb_attach_is_opt_in(
     ], f"The handler must cover the flowgames scope, got {handler}"
 
 
+def test_torque_worker_streams_its_samples_as_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """Torque readings reach the goggles sinks, not only the web state.
+
+    Without the metric stream, the W&B opt-in attaches a handler that
+    never receives a value and the session run stays empty.
+    """
+    metrics = MagicMock()
+    monkeypatch.setattr(workers_module, "logger", metrics)
+    worker = TorqueWorker("torque_1", dashboard_state, {"rate_hz": 200})
+
+    class _StubSensor:
+        """Sensor stand-in returning a constant reading, no serial port."""
+
+        def read_measurement(self) -> float:
+            """Return a fixed torque value."""
+            return 0.5
+
+    monkeypatch.setattr(worker, "_sensor", _StubSensor())
+    thread = threading.Thread(target=worker.loop)
+    thread.start()
+    time.sleep(0.05)
+    worker.stop()
+    thread.join(timeout=2.0)
+    assert not thread.is_alive(), "The worker loop must stop when asked."
+
+    torque_samples = [
+        call.kwargs["data"]
+        for call in metrics.dictionary.call_args_list
+        if call.kwargs.get("name") == "dashboard_torque_1"
+        and "torque" in call.kwargs["data"]
+    ]
+    assert torque_samples, (
+        "Torque readings must stream as goggles metrics for the W&B" " opt-in."
+    )
+    assert torque_samples[-1]["torque"] == pytest.approx(
+        0.5
+    ), f"The streamed value must be the reading, got {torque_samples[-1]}"
+
+
 def test_actuator_worker_pushes_native_feedback(
     tmp_path: object,
     monkeypatch: pytest.MonkeyPatch,
@@ -250,6 +293,8 @@ def test_actuator_worker_pushes_native_feedback(
     """
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    metrics = MagicMock()
+    monkeypatch.setattr(workers_module, "logger", metrics)
     config_yaml = pathlib.Path(str(tmp_path)) / "simmotors.yaml"
     config_yaml.write_text(
         "actuator_model: MyActuator\n"
@@ -284,6 +329,22 @@ def test_actuator_worker_pushes_native_feedback(
     assert target == pytest.approx(
         800.0
     ), f"The commanded speed is plotted in native units, got {target}"
+    metric_calls = [
+        call.kwargs
+        for call in metrics.dictionary.call_args_list
+        if call.kwargs.get("name") == "dashboard_myactuator"
+    ]
+    motor_samples = [
+        c["data"] for c in metric_calls if "19/feedback" in c["data"]
+    ]
+    assert motor_samples, (
+        "The worker must stream its motor samples as goggles metrics"
+        f" (for the W&B opt-in), got {metric_calls}"
+    )
+    assert motor_samples[-1]["19/feedback"] == pytest.approx(800.0), (
+        f"The streamed feedback must be the native value, got"
+        f" {motor_samples[-1]}"
+    )
     assert feedback == pytest.approx(800.0), (
         "The feedback is already in native units and must not be"
         f" re-scaled by the motor max, got {feedback}"

@@ -34,7 +34,9 @@ from .state import DashboardState
 # startup, so everything logged here reaches the terminal as well as the
 # goggles sinks (socket / W&B / log files) -- hardware failures must land
 # in all of them.
-logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
+logger = gg.get_logger(
+    "flowgames.dashboard", scope="flowgames.dashboard", with_metrics=True
+)
 
 # Valid GSV-3 stream rates (Hz). We stream no faster than we display, so the
 # serial buffer never backs up (a backlog grows the display lag, then overflows
@@ -82,10 +84,30 @@ class Worker(threading.Thread):
         self._rate_ema = 0.0
         self._last_tick: float | None = None
         self._last_rate_report = 0.0
+        self._metric_step = 0
 
     def stop(self) -> None:
         """Request the worker to stop after the current iteration."""
         self._stop_event.set()
+
+    def _log_metrics(self, data: dict[str, float]) -> None:
+        """Stream one metrics sample for this node through goggles.
+
+        The web UI reads ``DashboardState`` directly; these dictionaries
+        feed the goggles sinks, so a session run with the W&B opt-in
+        (``FLOWGAMES_USE_WANDB``, see the app) leaves the same signals
+        inspectable after the fact.
+
+        Args:
+            data: Metric values keyed by topic, one sample per call.
+        """
+        logger.dictionary(
+            name=f"dashboard_{self.node_name}",
+            data=data,
+            step=self._metric_step,
+            custom_step={"time": self.state.now()},
+        )
+        self._metric_step += 1
 
     def _tick(self) -> None:
         """Measure the actual loop frequency (EMA) and report it ~2x/s."""
@@ -105,6 +127,7 @@ class Worker(threading.Thread):
         self._last_tick = now
         if now - self._last_rate_report >= 0.5:
             self.state.set_rate(self.node_name, self._rate_ema)
+            self._log_metrics({"rate_hz": self._rate_ema})
             self._last_rate_report = now
 
     def run(self) -> None:
@@ -267,6 +290,7 @@ class TorqueWorker(Worker):
                     self.state.set_status(self.node_name, "ok")
                     ok = True
                 self.state.push_torque(self.node_name, float(value))
+                self._log_metrics({"torque": float(value)})
             time.sleep(self._period)
 
     def teardown(self) -> None:
@@ -438,6 +462,7 @@ class ActuatorWorker(Worker):
                 cmd_scale, _ = self._scales.get(mid, (1.0, 1.0))
                 command[mid] = speed / cmd_scale
             actuator.apply(command)
+            samples: dict[str, float] = {}
             feedback = actuator.get_feedback() if self._read_feedback else []
             for i, mid in enumerate(self._motor_ids):
                 # None (not NaN) for missing/disabled feedback: NaN serializes
@@ -450,6 +475,10 @@ class ActuatorWorker(Worker):
                     _, fb_scale = self._scales.get(mid, (1.0, 1.0))
                     fb *= fb_scale
                 self.state.push_motor(self.node_name, mid, targets[mid], fb)
+                samples[f"{mid}/target"] = targets[mid]
+                if fb is not None:
+                    samples[f"{mid}/feedback"] = fb
+            self._log_metrics(samples)
             time.sleep(self._period)
 
     def teardown(self) -> None:
