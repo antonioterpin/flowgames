@@ -77,9 +77,12 @@ Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
 
 W&B is opt-in (same flag as the viewer demos): set
 `FLOWGAMES_USE_WANDB=true` to also stream the session to the
-`FLOWGAMES_WANDB_PROJECT` project -- per-motor commanded and feedback
-values (native units), each torque sensor's readings, every node's loop
-rate, and the hardware-failure logs. The run identity is the session
+`FLOWGAMES_WANDB_PROJECT` project. The series follow the component
+naming convention: per-motor `commanded_speed` / `measured_speed`
+(native units) under the actuator node, each torque sensor's
+`torque_raw`, per-node loop intervals under `timing/<node>/dt_loop_s`,
+the hardware-failure logs, and -- when `log_full_s` is configured --
+the periodic PIV pairs and flow estimates. The run identity is the session
 itself: the experiment is `dashboard`, the training run is the
 session's start date and time, the metrics carry `node_id: dashboard`
 with the `episodes` type (the component-logger convention), and
@@ -223,6 +226,13 @@ camera:
   frames, so the buffer never overflows and drops frames; the displayed
   acquisition rate (the camera badge) tells you whether it is keeping up.
 - `sim_config` — synthetic-camera parameters used only under `FLOWGAMES_SIM`.
+- `log_full_s` *(optional)* — periodic full-payload logging of the PIV pair
+  and the flow estimate, seconds per stream (e.g.
+  `{image: 10.0, flow: 10.0}`): the same `log_full_s` convention as the
+  environment's camera node, logged as `camera/image1`, `camera/image2`,
+  and `camera/flow`. With the W&B opt-in these land in the session run, so
+  the raw data of a manual session can be re-analyzed later. Off by
+  default.
 
 ## Notes
 

@@ -20,13 +20,14 @@ from __future__ import annotations
 import math
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import goggles as gg
 
 from flowgames.actuation.units import overlay_scales
-from flowgames.utils import pick_detected_device
+from flowgames.utils import advance_periodic_deadline, pick_detected_device
 
 from .state import DashboardState
 
@@ -116,20 +117,24 @@ class Worker(threading.Thread):
         """Request the worker to stop after the current iteration."""
         self._stop_event.set()
 
-    def _log_metrics(self, data: dict[str, float]) -> None:
-        """Stream one metrics sample for this node through goggles.
+    def _log_metrics(self, name: str, data: Mapping[str, Any]) -> None:
+        """Stream one metrics sample through goggles.
 
         The web UI reads ``DashboardState`` directly; these dictionaries
         feed the goggles sinks, so a session run with the W&B opt-in
         (``FLOWGAMES_USE_WANDB``, see the app) leaves the same signals
-        inspectable after the fact.
+        inspectable after the fact. Series names follow the component
+        convention: values under the node name (``torque_1/torque_raw``,
+        ``myactuator/19/measured_speed``) and loop intervals in seconds
+        under ``timing/`` -- the same shapes the experiment nodes log.
 
         Args:
+            name: Series group, the node name or ``"timing"``.
             data: Metric values keyed by topic, one sample per call.
         """
         self._metrics.dictionary(
-            name=f"dashboard_{self.node_name}",
-            data=data,
+            name=name,
+            data=dict(data),
             step=self._metric_step,
             custom_step={"time": self.state.now()},
         )
@@ -150,10 +155,10 @@ class Worker(threading.Thread):
                     if self._rate_ema == 0.0
                     else 0.85 * self._rate_ema + 0.15 * inst
                 )
+                self._log_metrics("timing", {f"{self.node_name}/dt_loop_s": dt})
         self._last_tick = now
         if now - self._last_rate_report >= 0.5:
             self.state.set_rate(self.node_name, self._rate_ema)
-            self._log_metrics({"rate_hz": self._rate_ema})
             self._last_rate_report = now
 
     def run(self) -> None:
@@ -316,7 +321,7 @@ class TorqueWorker(Worker):
                     self.state.set_status(self.node_name, "ok")
                     ok = True
                 self.state.push_torque(self.node_name, float(value))
-                self._log_metrics({"torque": float(value)})
+                self._log_metrics(self.node_name, {"torque_raw": float(value)})
             time.sleep(self._period)
 
     def teardown(self) -> None:
@@ -501,10 +506,10 @@ class ActuatorWorker(Worker):
                     _, fb_scale = self._scales.get(mid, (1.0, 1.0))
                     fb *= fb_scale
                 self.state.push_motor(self.node_name, mid, targets[mid], fb)
-                samples[f"{mid}/target"] = targets[mid]
+                samples[f"{mid}/commanded_speed"] = targets[mid]
                 if fb is not None:
-                    samples[f"{mid}/feedback"] = fb
-            self._log_metrics(samples)
+                    samples[f"{mid}/measured_speed"] = fb
+            self._log_metrics(self.node_name, samples)
             time.sleep(self._period)
 
     def teardown(self) -> None:
@@ -534,6 +539,17 @@ class CameraWorker(Worker):
         # Per-panel display height of the composite JPEG (configurable so the
         # render and browser payload can be downsized).
         self._display_height = int(cfg.get("display_height", 360))
+        # Optional periodic full-payload logging of the PIV pair and the
+        # flow estimate, per stream in seconds -- the ``log_full_s``
+        # convention of the environment's camera node, so a manual
+        # session's raw data is analyzable the same way afterwards
+        # (reaches W&B with the app's opt-in).
+        self._full_log_periods: dict[str, float] = {
+            stream: float(period)
+            for stream, period in (cfg.get("log_full_s") or {}).items()
+            if period
+        }
+        self._next_full_log: dict[str, float] = {}
         # Acquisition and display are decoupled: a grab thread drains the
         # camera as fast as it delivers (so its buffer never overflows and
         # drops frames), publishing the latest consecutive pair here; the
@@ -630,6 +646,39 @@ class CameraWorker(Worker):
         )
         self._grab_thread.start()
 
+    def _log_full_if_due(
+        self,
+        stream: str,
+        payloads: list[tuple[str, Any]],
+        now: float,
+    ) -> None:
+        """Log a stream's full payloads when its period has elapsed.
+
+        The first check only arms the deadline, so a session logs its
+        first full payload one period in -- the same schedule the
+        environment's camera node uses for ``log_full_s``.
+
+        Args:
+            stream: Config key of the stream (``image`` or ``flow``).
+            payloads: ``(topic, value)`` pairs to log when due.
+            now: Current ``time.perf_counter()`` reading.
+        """
+        interval = self._full_log_periods.get(stream)
+        if interval is None:
+            return
+        deadline = self._next_full_log.get(stream)
+        if deadline is None:
+            self._next_full_log[stream] = now + interval
+            return
+        if now < deadline:
+            return
+        self._log_metrics(self.node_name, dict(payloads))
+        self._next_full_log[stream] = advance_periodic_deadline(
+            deadline=deadline,
+            period=interval,
+            completed_at=time.perf_counter(),
+        )
+
     def _set_cam_status(self, msg: str, ok: bool) -> None:
         """Report camera status only on a healthy<->unhealthy transition."""
         if ok != self._cam_ok:
@@ -699,6 +748,16 @@ class CameraWorker(Worker):
             if est_state is None:
                 est_state = make_state(i1)
             flow = np.asarray(step(i1, i2, est_state))
+            now = time.perf_counter()
+            self._log_full_if_due(
+                "image",
+                [
+                    ("image1", np.asarray(prev)),
+                    ("image2", np.asarray(curr)),
+                ],
+                now,
+            )
+            self._log_full_if_due("flow", [("flow", flow)], now)
             self.state.set_camera(
                 _compose_jpeg(
                     np.asarray(image2), flow, target_h=self._display_height
