@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+import flowgames.sim_water_channel.laws as laws_module
 from flowgames.sim_water_channel.laws import factored_drag_law
 
 _HZ = 30.0
@@ -321,15 +322,56 @@ def test_geometry_propeller_shifts_the_band_without_freq_shift_key() -> None:
 # --- Time base, windowing, and robustness --------------------------------
 
 
-def test_default_time_base_is_logical_not_wall_clock() -> None:
-    """Without a ``clock`` the law uses ``step/update_hz``, so it warms up.
+def test_default_time_base_is_the_wall_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two pushing actuators on the default clock keep the frequency.
 
-    A wall clock would break the module's "pure and reproducible" contract:
-    a sweep looping faster than real time never clears the ``window_s``
-    warm-up gate, so every call returns ``None``. No ``clock`` is injected
-    here on purpose -- this is the path the experiment actually runs.
+    The channel recomputes once per push, so with the cylinder AND the
+    propellers pushing at 30 Hz each the law runs at ~60 updates/s.
+    Counting updates as 1/update_hz steps stretched time by the number
+    of pushers and halved every recovered frequency (a 3 Hz drive read
+    as 1.5 Hz), which is why the default time base is the wall clock.
     """
-    sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
+    push_hz = 2.0 * _HZ
+    fake = _uniform_clock(push_hz)
+    monkeypatch.setattr(laws_module.time, "perf_counter", fake)
+    sim_params = {"actuator_key": "m", "window_s": _WINDOW_S}
+    state: dict = {}
+    torque = None
+    for step in range(int(_WINDOW_S * push_hz) + 5):
+        # The motor command updates at 30 Hz; the propeller push in
+        # between re-reads the held value, exactly as the channel does.
+        motor_t = (step // 2) / _HZ
+        u = math.sin(2.0 * math.pi * 1.0 * motor_t)
+        out, state = factored_drag_law(
+            sim_params, {"m": [u], "p": [0.5]}, {}, state
+        )
+        torque = out["torque"]
+    assert (
+        torque is not None
+    ), "The wall-clock time base must warm up in wall time."
+    assert -float(torque) == pytest.approx(1.0, abs=1e-2), (
+        "Two pushers must not stretch the recovered frequency, got"
+        f" {-float(torque)}"
+    )
+
+
+def test_time_scale_converts_wall_time_to_simulated_time() -> None:
+    """An accelerated env clock keeps the simulated-time frequency axis.
+
+    With ``clock.time_scale > 1`` the agents sample their sines at
+    simulated time while pushes arrive at compressed wall time; the law
+    multiplies its wall timestamps by ``time_scale`` so the recovered
+    frequencies stay in simulated hertz.
+    """
+    scale = 4.0
+    sim_params = {
+        "actuator_key": "m",
+        "window_s": _WINDOW_S,
+        "clock": _uniform_clock(_HZ * scale),
+        "time_scale": scale,
+    }
     state: dict = {}
     torque = None
     for step in range(int(_WINDOW_S * _HZ) + 5):
@@ -338,51 +380,33 @@ def test_default_time_base_is_logical_not_wall_clock() -> None:
         torque = out["torque"]
     assert (
         torque is not None
-    ), "The logical time base must warm up like any other."
-    assert -float(torque) == pytest.approx(
-        1.0, abs=1e-6
-    ), f"step/update_hz must recover the same peak torque, got {-float(torque)}"
-
-
-def test_default_time_base_is_independent_of_wall_clock_rate() -> None:
-    """Two runs of identical steps agree, however fast the caller loops."""
-
-    def run() -> float:
-        sim_params = {
-            "actuator_key": "m",
-            "window_s": _WINDOW_S,
-            "update_hz": _HZ,
-        }
-        state: dict = {}
-        torque = None
-        for step in range(int(_WINDOW_S * _HZ) + 5):
-            u = math.sin(2.0 * math.pi * 2.0 * (step / _HZ))
-            out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
-            torque = out["torque"]
-        assert (
-            torque is not None
-        ), "The law must have warmed up and published a torque."
-        return -float(torque)
-
-    assert run() == pytest.approx(
-        run(), abs=1e-12
-    ), "The logical time base must not depend on how fast the caller loops."
+    ), "The law must have warmed up and published a torque."
+    assert -float(torque) == pytest.approx(1.0, abs=1e-6), (
+        "time_scale must map wall time to simulated time, got"
+        f" {-float(torque)}"
+    )
 
 
 def test_window_stays_bounded_under_rapid_pushes() -> None:
     """The sample buffer cannot grow without bound.
 
-    Pruning by elapsed time alone would let a loop running faster than real
-    time retain every sample (and the O(N*F) matched filter grow with it).
+    Pruning by elapsed time alone would let a push storm faster than the
+    nominal rate retain every sample (and the O(N*F) matched filter grow
+    with it); the ``max_samples`` cap sized from ``update_hz`` bounds it.
     """
-    sim_params = {"actuator_key": "m", "window_s": _WINDOW_S, "update_hz": _HZ}
+    sim_params = {
+        "actuator_key": "m",
+        "window_s": _WINDOW_S,
+        "update_hz": _HZ,
+        "clock": _uniform_clock(100.0 * _HZ),
+    }
     state: dict = {}
-    for step in range(2000):
+    for step in range(5000):
         u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
         _, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
-    # A 2 s window at 30 Hz holds ~60 samples, never thousands.
+    cap = max(4 * 16, int(8.0 * _WINDOW_S * _HZ))
     assert (
-        len(state["buf"]) <= int(_WINDOW_S * _HZ) + 2
+        len(state["buf"]) <= cap
     ), f"The sample window must stay bounded, got {len(state['buf'])}"
 
 

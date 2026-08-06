@@ -18,6 +18,7 @@ learning under a deceptive transient rather than for a static optimum.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -115,6 +116,7 @@ class _FactoredLawConfig:
     f_high: float
     f_scan_max: float
     update_hz: float
+    time_scale: float
     clock: Any
     max_samples: int
     min_samples: int
@@ -149,6 +151,9 @@ class _FactoredLawConfig:
             4 * min_samples,
             int(np.ceil(8.0 * window_s * update_hz)),
         )
+        time_scale = float(sim_params.get("time_scale", 1.0))
+        if time_scale <= 0.0:
+            raise ValueError(f"time_scale must be > 0, got {time_scale}.")
         return cls(
             window_s=window_s,
             gain=float(sim_params.get("gain", 1.0)),
@@ -156,7 +161,8 @@ class _FactoredLawConfig:
             f_high=f_high,
             f_scan_max=f_scan_max,
             update_hz=update_hz,
-            clock=sim_params.get("clock"),
+            time_scale=time_scale,
+            clock=sim_params.get("clock", time.perf_counter),
             max_samples=max_samples,
             min_samples=min_samples,
         )
@@ -231,12 +237,7 @@ def _update_factored_window(
         The pruned sample window, updated persistent state, and whether enough
         time and samples have accumulated for estimation.
     """
-    step = int(state_values.get("step", 0))
-    now = (
-        float(settings.clock())
-        if settings.clock is not None
-        else step / settings.update_hz
-    )
+    now = float(settings.clock()) * settings.time_scale
     value = float(np.atleast_1d(command)[0])
     previous: list[tuple[float, float]] = list(state_values.get("buf", []))
     buffer = [
@@ -251,7 +252,7 @@ def _update_factored_window(
     )
     buffer.append((now, value))
     buffer = buffer[-settings.max_samples :]
-    new_state = {"buf": buffer, "t_start": t_start, "step": step + 1}
+    new_state = {"buf": buffer, "t_start": t_start}
     ready = (
         now - t_start >= settings.window_s
         and len(buffer) >= settings.min_samples
@@ -354,9 +355,10 @@ def factored_drag_law(
             ``cylinder_ids`` entry when the trial's ``geometry`` block
             declares exactly one cylinder, else the sole pushed key
             excluding the shift actuator).
-        window_s: sliding-window length in seconds (default 2.0).
-        update_hz: channel update rate, for the default time base
-            (default 30.0). Ignored when ``clock`` is given.
+        window_s: sliding-window length in simulated seconds
+            (default 2.0).
+        update_hz: nominal push rate, used only to size the default
+            sample cap (default 30.0).
         gain: output scale (default 1.0).
         f_low: frequency rewarded by torque-maximization (default 1.0).
         f_high: frequency rewarded by torque-minimization (default 3.0).
@@ -373,9 +375,14 @@ def factored_drag_law(
             neutral (default 0.0).
         freq_shift_neutral: propeller level at which the band is unshifted
             (default 0.0).
-        clock: zero-arg time source, for testing. Defaults to the logical
-            ``step / update_hz`` time base, which keeps the law reproducible
-            regardless of how fast the caller loops.
+        time_scale: environment-clock wall speedup; wall timestamps are
+            multiplied by it to recover simulated seconds (default 1.0).
+        clock: zero-arg wall-time source (default ``time.perf_counter``).
+            Injectable for reproducible tests. A wall clock, not a push
+            counter: several actuator nodes push concurrently (e.g. the
+            cylinder and the propellers) and the channel recomputes once
+            per push, so counting pushes as time stretches every
+            recovered frequency by the number of pushers.
 
     Args:
         sim_params: Tuning knobs for the law (the keys documented above).
@@ -385,8 +392,7 @@ def factored_drag_law(
         sensor_values: Current sensor readings (unused; present for the
             ``UpdateStateFn`` signature).
         state_values: Persistent law state across updates, holding ``t_start``
-            (the warm-up origin), ``step`` (the update counter backing the
-            default time base) and ``buf``, the sliding window of
+            (the warm-up origin) and ``buf``, the sliding window of
             ``(time, command)`` samples.
 
     Returns:
