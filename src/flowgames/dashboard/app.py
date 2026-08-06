@@ -27,8 +27,8 @@ from typing import Any
 import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
+from flowgames import settings
 from flowgames.logging import attach_console
-from flowgames.settings import WANDB_PROJECT
 
 from .state import DashboardState
 from .workers import (
@@ -372,6 +372,13 @@ def _maybe_attach_wandb() -> None:
     hardware-failure logs also land in the ``FLOWGAMES_WANDB_PROJECT``
     project. Off by default -- a diagnostics session is usually judged
     live in the browser.
+
+    A dashboard session is a manual, interactive drive of the tabletop
+    water channel, so the run identity is the session itself: the
+    experiment groups one day's sessions (``dashboard-YYYY-MM-DD``), the
+    training run is the session's start time, and ``backend`` records
+    whether the session drove hardware or the simulation -- enough to
+    find and compare sessions when analyzing the data later.
     """
     if os.environ.get("FLOWGAMES_USE_WANDB", "").lower() not in (
         "1",
@@ -382,8 +389,12 @@ def _maybe_attach_wandb() -> None:
     gg.attach(
         gg.WandBHandler(
             name="flowgames_wandb_dashboard",
-            project=WANDB_PROJECT,
-            config={"experiment": "dashboard"},
+            project=settings.WANDB_PROJECT,
+            config={
+                "experiment": time.strftime("dashboard-%Y-%m-%d"),
+                "training_run": time.strftime("%H-%M-%S"),
+                "backend": ("hardware" if settings.RUN_ON_HARDWARE else "sim"),
+            },
         ),
         scopes=["flowgames"],
     )

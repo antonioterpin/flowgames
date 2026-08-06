@@ -79,8 +79,13 @@ W&B is opt-in (same flag as the viewer demos): set
 `FLOWGAMES_USE_WANDB=true` to also stream the session to the
 `FLOWGAMES_WANDB_PROJECT` project -- per-motor commanded and feedback
 values (native units), each torque sensor's readings, every node's loop
-rate, and the hardware-failure logs. Without it the dashboard is a live
-diagnostics page only, judged in the browser and the terminal.
+rate, and the hardware-failure logs. The run identity is the session
+itself: the experiment groups one day's sessions
+(`dashboard-YYYY-MM-DD`), the training run is the session's start time,
+and `backend` records hardware vs sim -- enough to find and compare
+manual sessions when analyzing the data later. Without the flag the
+dashboard is a live diagnostics page only, judged in the browser and
+the terminal.
 
 ```{note}
 Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
