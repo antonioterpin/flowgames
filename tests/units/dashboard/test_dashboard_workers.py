@@ -13,6 +13,7 @@ import pathlib
 import re
 import threading
 import time
+from typing import Any
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -216,6 +217,152 @@ def test_session_storage_attaches_under_the_session_dir(
     assert handlers[0].get("scopes") == [
         "flowgames"
     ], f"The handler must cover the flowgames scope, got {handlers[0]}"
+
+
+def test_actuator_resolves_its_detected_device_on_hardware(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """On hardware the detected CAN channel or port lands in the config.
+
+    A configured default that survives a failed detection would point the
+    worker at the wrong device, so detection results are resolved through
+    ``pick_detected_device``: the driver's answer replaces the config
+    value, and nothing detected is an error rather than a fallback.
+    """
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
+
+    class _Driver:
+        """Actuator class stub reporting what it found on the bus."""
+
+        @staticmethod
+        def detect_channel() -> list[str]:
+            return ["1"]
+
+        @staticmethod
+        def detect_port() -> list[str]:
+            return ["/dev/ttyUSB3"]
+
+    worker = ActuatorWorker(
+        "myactuator",
+        dashboard_state,
+        {"rate_hz": 30, "motors": [{"id": 1}], "detect_channel": True},
+    )
+    monkeypatch.setattr(worker, "_actuator_cls", lambda: _Driver)
+    channel_config: dict[str, Any] = {"channel": 0}
+    worker._resolve_device(channel_config)
+    assert (
+        channel_config["channel"] == 1
+    ), f"The detected channel must win, got {channel_config}"
+
+    port_worker = ActuatorWorker(
+        "maxon",
+        dashboard_state,
+        {"rate_hz": 30, "motors": [{"id": 1}], "detect_port": True},
+    )
+    monkeypatch.setattr(port_worker, "_actuator_cls", lambda: _Driver)
+    port_config: dict[str, Any] = {"port": "/dev/ttyUSB0"}
+    port_worker._resolve_device(port_config)
+    assert (
+        port_config["port"] == "/dev/ttyUSB3"
+    ), f"The detected port must win, got {port_config}"
+
+
+def test_pacer_holds_the_configured_period_and_drops_missed_slots() -> None:
+    """A loop's interval is its period, not its period plus its work.
+
+    Sleeping a full period after the work would put the interval at the
+    work plus the period -- the camera's display loop reported 343 ms on
+    a 200 ms period, so the configured rate was unreachable and the
+    reported interval carried the work twice. Work that overruns the
+    period must not accumulate catch-up debt either.
+    """
+    now = 100.0
+    slept: list[float] = []
+
+    def clock() -> float:
+        return now
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        slept.append(seconds)
+        now += seconds
+
+    pacer = workers_module._Pacer(0.2, clock=clock, sleep=sleep)
+
+    now += 0.14  # the estimator step, well inside the period
+    pacer.wait()
+    assert slept == [
+        pytest.approx(0.06)
+    ], f"The pacer must sleep the remainder of the period, got {slept}"
+    assert now == pytest.approx(
+        100.2
+    ), f"One iteration must take exactly one period, got {now - 100.0}"
+
+    now += 0.5  # work overruns the period by more than a full slot
+    pacer.wait()
+    assert slept == [
+        pytest.approx(0.06)
+    ], f"An overrun must not sleep, got {slept}"
+
+    now += 0.01
+    pacer.wait()
+    assert slept[-1] == pytest.approx(0.19), (
+        "After an overrun the grid re-anchors one period after the work,"
+        f" got {slept}"
+    )
+
+
+def test_concurrent_emissions_keep_the_scope_step_ordered(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """Two threads of one worker must dispatch steps in order.
+
+    The goggles handlers enforce a monotone step per scope and drop any
+    event arriving below the highest step seen, so a worker that emits
+    from two threads (the camera acquires and displays) must not
+    interleave taking the step with dispatching the event -- an
+    inversion silently loses the event from the session log and W&B.
+    """
+    dispatched: list[int] = []
+    took_step = threading.Event()
+
+    class _StaggeredLogger:
+        """Dispatches slowly on the first thread, instantly on the second.
+
+        Announces that a step was taken, then stalls, so the second
+        thread reaches its own emission while the first is mid-dispatch:
+        the interleaving that inverts the steps, deterministically.
+        """
+
+        def dictionary(self, **kwargs: object) -> None:
+            step = kwargs["step"]
+            assert isinstance(step, int), f"An integer step, got {step!r}"
+            if not took_step.is_set():
+                took_step.set()
+                time.sleep(0.2)
+            dispatched.append(step)
+
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: _StaggeredLogger()
+    )
+    worker = Worker("camera", dashboard_state)
+
+    def emit_after_the_first_step() -> None:
+        assert took_step.wait(timeout=10.0), "The first thread must emit."
+        worker._log_metrics("timing", {"camera/dt_display_s": 0.2})
+
+    display = threading.Thread(target=emit_after_the_first_step)
+    display.start()
+    worker._log_metrics("timing", {"camera/dt_loop_s": 0.01})
+    display.join(timeout=30.0)
+
+    assert not display.is_alive(), "Both emissions must complete."
+    assert dispatched == [0, 1], (
+        "Steps must reach the handlers in order; an out-of-order step is"
+        f" dropped and its event lost, got {dispatched}"
+    )
 
 
 def test_capture_flag_sets_both_camera_streams(
