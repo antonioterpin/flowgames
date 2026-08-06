@@ -11,6 +11,7 @@ pipeline rate also paces the sine agent's command loop.
 
 from __future__ import annotations
 
+import goggles as gg
 import pytest
 
 import experiments.viewer_demo.common.vision as vision_cfg
@@ -114,11 +115,37 @@ def test_build_components_ground_truth_flow_swaps_the_estimator(
     ), "the flag must swap vision to the ground-truth estimator"
 
 
-def test_build_viewer_config_default_is_the_shipped_path() -> None:
-    """Without --topic-hz the viewer runs off the shipped yaml."""
-    assert (
-        v0.build_viewer_config() == v0.viewer_config_path()
-    ), "the default viewer config must be the shipped yaml path"
+def test_build_viewer_config_default_keeps_the_shipped_rates() -> None:
+    """Without --topic-hz the viewer runs at the shipped yaml's rates."""
+    shipped = dict(gg.load_configuration(v0.viewer_config_path()))
+    config = v0.build_viewer_config()
+    assert config.get("pull_hz") == shipped.get("pull_hz"), (
+        "the default viewer config must keep the shipped pull rate, got"
+        f" {config.get('pull_hz')}"
+    )
+
+
+def test_build_viewer_config_scales_maxon_feedback_onto_the_axis() -> None:
+    """The RPM feedback series lands on the panel's normalized axis.
+
+    The Maxon reports feedback in RPM on both backends; the shipped yaml
+    plots it against the normalized command, so the builder must inject
+    the ``1 / max_rpm`` scale on the feedback series and leave every
+    other series alone.
+    """
+    config = v0.build_viewer_config()
+    feedback = [
+        series
+        for panel in config["panels"]
+        for series in panel["series"]
+        if series.get("topic") == v0.MAXON_FEEDBACK_TOPIC
+    ]
+    assert feedback, "the Maxon feedback series must be in the config"
+    for series in feedback:
+        assert series["scale"] == pytest.approx(1.0 / v0._MAXON_MAX_RPM), (
+            "RPM feedback must be scaled onto the normalized axis, got"
+            f" {series}"
+        )
 
 
 def test_build_viewer_config_topic_hz_raises_pull_rate() -> None:

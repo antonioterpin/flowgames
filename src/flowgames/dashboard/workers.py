@@ -25,6 +25,7 @@ from typing import Any
 
 import goggles as gg
 
+from flowgames.actuation.units import overlay_scales
 from flowgames.utils import pick_detected_device
 
 from .state import DashboardState
@@ -313,6 +314,9 @@ class ActuatorWorker(Worker):
         # MUST NOT be conflated: normalize by _norm_max, clamp by _max_speed.
         self._norm_max: dict[int, float] = {}
         self._max_speed: dict[int, float] = {}
+        # Per-motor (command, feedback) series scales, resolved in setup()
+        # from the shared unit convention (flowgames.actuation.units).
+        self._scales: dict[int, tuple[float, float]] = {}
         # Some actuators report feedback in a different unit than they command
         # (the apisqueen ESC takes a throttle fraction but reports RPM), so an
         # overlay is meaningless -- feedback: false plots the command only.
@@ -352,6 +356,14 @@ class ActuatorWorker(Worker):
         self._resolve_device(config)
         self._actuator = get_actuator(get_actuator_config_from_dict(config))
         self._norm_max = self._resolve_norm_max()
+        # Per-motor (command, feedback) series scales from the shared
+        # convention (flowgames.actuation.units): the command is
+        # normalized against the native max for apply(), the feedback
+        # arrives in native units on every backend. The viewers take
+        # their scales from the same function.
+        self._scales = {
+            mid: overlay_scales(cap) for mid, cap in self._norm_max.items()
+        }
         cap = self._cfg.get("max_command")
         self._max_speed = {
             mid: (v if cap is None else min(v, float(cap)))
@@ -423,19 +435,20 @@ class ActuatorWorker(Worker):
                 cap = self._max_speed.get(mid, 1.0)
                 speed = max(-cap, min(cap, speed))
                 targets[mid] = speed
-                norm = self._norm_max.get(mid, 1.0)
-                command[mid] = speed / norm if norm else 0.0
+                cmd_scale, _ = self._scales.get(mid, (1.0, 1.0))
+                command[mid] = speed / cmd_scale
             actuator.apply(command)
             feedback = actuator.get_feedback() if self._read_feedback else []
             for i, mid in enumerate(self._motor_ids):
                 # None (not NaN) for missing/disabled feedback: NaN serializes
                 # to an invalid-JSON token that breaks the browser's parser.
                 fb = float(feedback[i]) if i < len(feedback) else None
-                if self._sim and self._read_feedback and fb is not None:
-                    # sim actuators echo the normalized command; scale back to
-                    # native units so feedback overlays the commanded value
-                    # (the sim tracks perfectly -- the two lines coincide).
-                    fb *= self._norm_max.get(mid, 1.0)
+                if fb is not None:
+                    # Feedback arrives in native units on every backend, so
+                    # it goes on the native-unit plot with the shared
+                    # feedback scale (1.0) -- no hardware/sim branch.
+                    _, fb_scale = self._scales.get(mid, (1.0, 1.0))
+                    fb *= fb_scale
                 self.state.push_motor(self.node_name, mid, targets[mid], fb)
             time.sleep(self._period)
 

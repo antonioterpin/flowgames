@@ -21,6 +21,7 @@ from experiments.viewer_demo.common import (
     ComponentSpec,
     build_vision_config,
 )
+from flowgames.actuation.units import overlay_scales
 from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
@@ -92,7 +93,7 @@ def _maxon_config(sampling_hz: float) -> dict[str, Any]:
         "epos_library_path": (
             "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
         ),
-        "max_actuation_speed": 500.0,
+        "max_actuation_speed": _MAXON_MAX_RPM,
         "counts_per_rev": 2560,
         "n_actuators": 1,
         # Stream feedback so the viewer can overlay it on the command.
@@ -250,19 +251,29 @@ def viewer_config_path() -> str:
 
 def build_viewer_config(
     topic_hz: float | None = None,
-) -> str | dict[str, Any]:
+) -> dict[str, Any]:
     """Viewer config for the demo, rate-adjusted for a rate-stress run.
+
+    The Maxon panel plots on the commanded ``[-1, 1]`` axis: the command
+    arrives normalized and the feedback in RPM on both backends, so the
+    feedback series gets the normalized-axis scale of
+    :mod:`flowgames.actuation.units` (injected here -- the shipped YAML
+    does not know the motor's cap).
 
     Args:
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
-            ``PULL_HEADROOM`` times it. None keeps the shipped config.
+            ``PULL_HEADROOM`` times it. None keeps the shipped pull rate.
 
     Returns:
-        The shipped config path, or a dict with ``pull_hz`` raised.
+        The viewer config dict, ready for the demo runner.
     """
-    if topic_hz is None:
-        return viewer_config_path()
     config = dict(gg.load_configuration(viewer_config_path()))
-    config["pull_hz"] = PULL_HEADROOM * topic_hz
+    if topic_hz is not None:
+        config["pull_hz"] = PULL_HEADROOM * topic_hz
+    _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
+    for panel in config.get("panels", []):
+        for series in panel.get("series", []):
+            if series.get("topic") == MAXON_FEEDBACK_TOPIC:
+                series["scale"] = fb_scale
     return config

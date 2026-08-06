@@ -69,12 +69,32 @@ def test_maxon_apply_publishes_the_command(maxon: ActuatorSimMaxon) -> None:
     """The applied command is stored and echoed on the sim publish topic."""
     published = maxon._apply_command({0: 0.5})
 
-    assert maxon._feedback[0] == pytest.approx(
+    assert maxon._applied[0] == pytest.approx(
         0.5
-    ), f"The command must land in feedback, got {maxon._feedback}"
+    ), f"The command must be stored as applied, got {maxon._applied}"
     assert published == {
         maxon.config.sim_publish_topic: {0: 0.5}
     }, f"The command must be echoed for the sim bus, got {published}"
+
+
+def test_maxon_speed_feedback_is_rpm(maxon: ActuatorSimMaxon) -> None:
+    """Speed feedback is the command scaled to RPM, the hardware unit.
+
+    The EPOS reports velocity in RPM; the sim must report the same unit
+    so no consumer branches on the backend. Two consecutive reads must
+    agree: ``get_feedback`` caches its result, and deriving the scaled
+    value from that cache would compound the scale on every read.
+    """
+    maxon.apply({0: 0.5})
+    rpm = 0.5 * float(maxon.config.max_actuation_speed)
+    first = maxon.get_feedback()
+    assert first[0] == pytest.approx(
+        rpm
+    ), f"Speed feedback must be in RPM, got {first}"
+    second = maxon.get_feedback()
+    assert second[0] == pytest.approx(
+        rpm
+    ), f"A repeated read must not re-scale the feedback, got {second}"
 
 
 @pytest.mark.parametrize("mode", ["speed", "current", "position"])

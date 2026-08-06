@@ -288,10 +288,12 @@ The server binds `0.0.0.0`, so from another machine--e.g. over
 **Tailscale**--use the host's IP: `http://<host-ip>:9925`.
 
 A one-team trial also overlays each motor's commanded speed on its
-measured one, the normalized command scaled up by that motor's `max_rpm`
-(in simulation the feedback echoes the normalized command, so it takes the
-same scale and the lines coincide)--the same overlay the hardware
-[dashboard](../../hw_diagnostics/dashboard.md) draws. With two or more
+measured one: the normalized command is scaled up by that motor's
+`max_rpm` and the measured speed arrives in RPM on both backends, so the
+lines coincide (an ideal tracker in simulation). The scales come from
+the shared unit convention in `flowgames/actuation/units.py`, the same
+one the hardware [dashboard](../../hw_diagnostics/dashboard.md) draws
+with. With two or more
 teams the command is not plotted: they all publish to the shared motors
 action topic, so the value the environment caches belongs to whichever
 team wrote last, in that team's own motor order, and cannot be attributed

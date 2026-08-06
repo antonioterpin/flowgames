@@ -26,7 +26,6 @@ from experiments.open_loop_optimization.common.sim_channel import (
     torque_sensor_config,
 )
 from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
-from experiments.open_loop_optimization.common.viewer import rpm_scales
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
     team_agent_id,
 )
@@ -37,6 +36,7 @@ from experiments.open_loop_optimization.setup_v0.configs.network import (
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.data_collection import collect_torque_reference
 from flowgames.actuation import launch_actuator
+from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
@@ -134,7 +134,7 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
     trial shows the teams it runs and nothing else. Each team drives its
     own node on its own action topic, so a command is always attributable:
     the motor panel overlays the commanded speed on the cylinder's measured
-    one, both on an RPM axis (see :func:`rpm_scales`). The propellers plot
+    one, both on an RPM axis (see :func:`overlay_scales`). The propellers plot
     their command alone -- the ESC reports RPM for a throttle command, so
     an overlay would put two different quantities on one axis, and it
     publishes no feedback for this experiment.
@@ -151,7 +151,7 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
     motor_team = next((t for t in teams if t.name == "motor"), None)
     if motor_team is not None:
         max_rpm = float(_motor_config(motor_team)["max_actuation_speed"])
-        cmd_scale, fb_scale = rpm_scales(max_rpm)
+        cmd_scale, fb_scale = overlay_scales(max_rpm)
         panels.append(
             {
                 "name": "Cylinder",

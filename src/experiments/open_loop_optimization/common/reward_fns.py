@@ -45,12 +45,13 @@ def make_resonance_reward(
     """Reward = the resonant amplitude of the actuator's commanded speed.
 
     Applies the ``resonant_drag_law`` matched filter to the actuator speed read
-    from ``state.latest_measurements[speed_topic]``. In simulation the actuator
-    publishes its applied command as feedback, so that speed equals the sine
-    command -- making this reward peak when the agent drives at
-    ``resonant_freq_hz``. The open-loop experiment's optimum is then the known
-    resonant frequency, so the whole sweep returns a predictable value. One
-    reward per team (each reads its own speed topic) keeps it multi-team ready.
+    from ``state.latest_measurements[speed_topic]``. The actuator reports its
+    measured speed in RPM on both backends (in simulation an ideal tracker of
+    the sine command), so this reward peaks when the agent drives at
+    ``resonant_freq_hz`` and its magnitude scales with the motor's speed cap.
+    The open-loop experiment's optimum is then the known resonant frequency,
+    so the whole sweep returns a predictable value. One reward per team (each
+    reads its own speed topic) keeps it multi-team ready.
 
     Args:
         speed_topic: Measurement key holding the actuator's commanded speed

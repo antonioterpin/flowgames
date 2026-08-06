@@ -23,9 +23,31 @@ class ActuatorSimMaxon(ActuatorSim):
         self.config = config
         # We use a single-element array for feedback
         self._feedback = np.zeros(1)
+        # The applied normalized command, kept separate from the base
+        # ``_feedback`` cache: ``Actuator.get_feedback`` writes the
+        # (scaled) ``_get_feedback`` result back into that cache, so
+        # deriving the scaled value from it would compound the scale on
+        # every read.
+        self._applied = np.zeros(1)
         self._summary_logger.info(
             f"Initialized simulated Maxon actuator on node {config.node_id}."
         )
+
+    def _get_feedback(self) -> np.ndarray:
+        """Feedback in the hardware unit: RPM in speed mode.
+
+        The sim is an ideal tracker, so speed feedback is the applied
+        normalized command scaled by ``max_actuation_speed`` -- RPM, the
+        unit the EPOS reports (see :mod:`flowgames.actuation.units`).
+        The current and position modes keep the raw command echo: the
+        sim models no plant for them.
+
+        Returns:
+            np.ndarray: Speed feedback in RPM, shape (1,).
+        """
+        if self.mode == "speed":
+            return self._applied * float(self.config.max_actuation_speed)
+        return self._applied.copy()
 
     def _apply_command(
         self, command: ActuationCommand, wait: bool = False
@@ -40,9 +62,9 @@ class ActuatorSimMaxon(ActuatorSim):
         Returns:
             dict: Contains the command and topic for publishing.
         """
-        self._feedback[0] = next(iter(command.values()))
+        self._applied[0] = next(iter(command.values()))
         self._episodic_logger.debug(
-            f"Set simulated Maxon actuator to: {self._feedback}"
+            f"Set simulated Maxon actuator to: {self._applied}"
         )
 
         # Return publish data

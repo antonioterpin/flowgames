@@ -92,10 +92,11 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 <http://localhost:9925/>: filtered torque, then one panel per team the
 trial runs. The cylinder panel overlays its commanded speed on its
 measured one, both on an RPM axis--the normalized command is scaled up by
-the motor's ``max_actuation_speed``, and in simulation the feedback (which
-echoes the normalized command) takes the same scale, so the two lines
-coincide. This is what the hardware
-[dashboard](../../hw_diagnostics/dashboard.md) does in code. The propellers
+the motor's ``max_actuation_speed`` and the feedback arrives in RPM on
+both backends, so the two lines coincide (an ideal tracker in
+simulation). The scales come from the shared unit convention in
+`flowgames/actuation/units.py`, the same one the hardware
+[dashboard](../../hw_diagnostics/dashboard.md) uses. The propellers
 plot their command alone: their ESC reports RPM for a throttle command, so
 an overlay would put two quantities on one axis.
 
