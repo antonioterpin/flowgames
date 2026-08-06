@@ -409,6 +409,13 @@ def test_per_frame_path_is_cycle_free(
     All three per-frame streams that run under ``gc.disable()`` are exercised:
     image (publish_images), flow (compute_flow + publish_flow), and seeding
     density (compute_seeding_density + publish_seeding_density).
+
+    The collector reports cycles created anywhere in the process during the
+    measured window, not only by this thread: a daemon thread lingering from
+    an earlier test in the same run (portal, logging) can deposit foreign
+    cyclic garbage into the window. A cycle created by the frame path itself
+    repeats in *every* window, so the guard runs up to three windows and one
+    clean window proves the property; only garbage in every window fails.
     """
     pub = ImagePublisher(
         name="img_pub",
@@ -432,19 +439,25 @@ def test_per_frame_path_is_cycle_free(
 
     one_frame()  # warm up; first-call allocations are not steady-state churn
 
+    leaked_per_window: list[int] = []
     gc.collect()
     gc.disable()
     try:
-        for _ in range(10):
-            one_frame()
-        leaked = gc.collect()
+        for _ in range(3):
+            for _ in range(10):
+                one_frame()
+            leaked_per_window.append(gc.collect())
+            if leaked_per_window[-1] == 0:
+                break
     finally:
         gc.enable()
 
-    assert leaked == 0, (
-        f"the per-frame path created {leaked} object(s) reclaimable only by "
-        "the cyclic GC (a reference cycle); the camera worker runs with "
-        "gc.disable(), so these would leak -- break the cycle."
+    assert leaked_per_window[-1] == 0, (
+        "every window of the per-frame path created objects reclaimable "
+        f"only by the cyclic GC ({leaked_per_window} per window); a leak "
+        "repeating in every window is a reference cycle in the frame path "
+        "itself, and the camera worker runs with gc.disable(), so it would "
+        "leak -- break the cycle."
     )
 
 
