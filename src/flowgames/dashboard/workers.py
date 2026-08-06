@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +74,9 @@ def _metrics_logger_for(node_name: str) -> gg.GogglesLogger:
 # and desyncs the byte stream -- the "fine then weird after a while" symptom).
 _GSV_DATARATES = (1, 10, 50, 100, 500, 1000)
 
+# Acquisition rate the simulated camera is paced at (Hz).
+_SIM_GRAB_HZ = 60.0
+
 
 def load_node_config(path: str) -> gg.PrettyConfig:
     """Load a dashboard sub-config with the machine-local overlay applied.
@@ -98,6 +101,49 @@ def _nearest_datarate(hz: float) -> int:
     return min(_GSV_DATARATES, key=lambda r: abs(r - hz))
 
 
+class _Pacer:
+    """Absolute-grid pacing for one loop of one worker.
+
+    Sleeping a full period after each iteration would make the interval
+    the work plus the period, so a loop would report an interval above
+    its configured one and never reach the configured rate: at the
+    camera's display rate the estimator step alone doubled it. Sleeping
+    the remainder to the next grid point keeps the loop on its
+    configured period and makes an interval above it mean the work no
+    longer fits. Missed slots are dropped instead of bursting.
+    """
+
+    def __init__(
+        self,
+        period: float,
+        *,
+        clock: Callable[[], float] = time.perf_counter,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Anchor the grid one period ahead of now.
+
+        Args:
+            period: Loop period in seconds.
+            clock: Monotonic clock, in seconds.
+            sleep: Blocking sleep, in seconds.
+        """
+        self._period = period
+        self._clock = clock
+        self._sleep = sleep
+        self._deadline = clock() + period
+
+    def wait(self) -> None:
+        """Sleep until this loop's next slot, then advance the grid."""
+        remaining = self._deadline - self._clock()
+        if remaining > 0.0:
+            self._sleep(remaining)
+        self._deadline = advance_periodic_deadline(
+            deadline=self._deadline,
+            period=self._period,
+            completed_at=self._clock(),
+        )
+
+
 class Worker(threading.Thread):
     """Base worker: a daemon thread with cooperative stop + status reporting."""
 
@@ -116,6 +162,13 @@ class Worker(threading.Thread):
         self._last_tick: float | None = None
         self._last_rate_report = 0.0
         self._metric_step = 0
+        # Every emission on this worker's scope holds this lock across
+        # BOTH taking the step and dispatching the event: the handlers
+        # enforce a monotone step per scope and drop anything that
+        # arrives below the highest step seen. A worker with more than
+        # one emitting thread (the camera acquires and displays) would
+        # otherwise interleave the two operations and lose events.
+        self._emit_lock = threading.Lock()
         self._metrics = _metrics_logger_for(name)
 
     def stop(self) -> None:
@@ -137,19 +190,21 @@ class Worker(threading.Thread):
             name: Series group, the node name or ``"timing"``.
             data: Metric values keyed by topic, one sample per call.
         """
-        self._metrics.dictionary(
-            name=name,
-            data=dict(data),
-            step=self._next_step(),
-            custom_step={"time": self.state.now()},
-        )
+        with self._emit_lock:
+            self._metrics.dictionary(
+                name=name,
+                data=dict(data),
+                step=self._next_step(),
+                custom_step={"time": self.state.now()},
+            )
 
     def _next_step(self) -> int:
         """Return the next step of this worker's metric scope.
 
         One counter per worker: every event kind on the scope (metric
         dictionaries, images, vector fields) shares it, keeping the
-        scope's step sequence monotone.
+        scope's step sequence monotone. Call with ``_emit_lock`` held and
+        dispatch the event before releasing it.
 
         Returns:
             The step index to stamp on the next event.
@@ -302,6 +357,7 @@ class TorqueWorker(Worker):
         conn = getattr(sensor, "serial_connection", None)
         misses = 0
         ok = True
+        pacer = _Pacer(self._period)
         while not self._stop_event.is_set():
             self._tick()
             try:
@@ -340,7 +396,7 @@ class TorqueWorker(Worker):
                     ok = True
                 self.state.push_torque(self.node_name, float(value))
                 self._log_metrics(self.node_name, {"torque_raw": float(value)})
-            time.sleep(self._period)
+            pacer.wait()
 
     def teardown(self) -> None:
         """Stop the stream and close the serial connection."""
@@ -491,6 +547,7 @@ class ActuatorWorker(Worker):
                 "ActuatorWorker.loop() requires successful setup()."
             )
         t0 = time.perf_counter()
+        pacer = _Pacer(self._period)
         while not self._stop_event.is_set():
             self._tick()
             t = time.perf_counter() - t0
@@ -528,7 +585,7 @@ class ActuatorWorker(Worker):
                 if fb is not None:
                     samples[f"{mid}/measured_speed"] = fb
             self._log_metrics(self.node_name, samples)
-            time.sleep(self._period)
+            pacer.wait()
 
     def teardown(self) -> None:
         """Zero + release the actuator."""
@@ -715,26 +772,28 @@ class CameraWorker(Worker):
         session_time = self.state.now()
         if self._full_log_due("image", now):
             image1, image2 = np.asarray(prev), np.asarray(curr)
-            self._metrics.image(
-                image1,
-                step=self._next_step(),
-                name="camera/image1",
-                custom_step={"time": session_time},
-            )
-            self._metrics.image(
-                image2,
-                step=self._next_step(),
-                name="camera/image2",
-                custom_step={"time": session_time},
-            )
+            with self._emit_lock:
+                self._metrics.image(
+                    image1,
+                    step=self._next_step(),
+                    name="camera/image1",
+                    custom_step={"time": session_time},
+                )
+                self._metrics.image(
+                    image2,
+                    step=self._next_step(),
+                    name="camera/image2",
+                    custom_step={"time": session_time},
+                )
         if self._full_log_due("flow", now):
             flow_np = np.asarray(flow)
-            self._metrics.vector_field(
-                flow_np,
-                step=self._next_step(),
-                name="camera/flow",
-                custom_step={"time": session_time},
-            )
+            with self._emit_lock:
+                self._metrics.vector_field(
+                    flow_np,
+                    step=self._next_step(),
+                    name="camera/flow",
+                    custom_step={"time": session_time},
+                )
 
     def _set_cam_status(self, msg: str, ok: bool) -> None:
         """Report camera status only on a healthy<->unhealthy transition."""
@@ -754,10 +813,13 @@ class CameraWorker(Worker):
             raise RuntimeError(
                 "CameraWorker._grab_loop() requires successful setup()."
             )
+        # The sim grab returns as soon as a pair exists, so pace it to a
+        # realistic acquisition rate; on hardware the camera itself paces.
+        pacer = _Pacer(1.0 / _SIM_GRAB_HZ) if self._sim else None
         while not self._stop_event.is_set():
             self._tick()  # camera badge reports the acquisition rate
-            if self._sim:  # sim grab is instant -> pace to a realistic rate
-                time.sleep(1.0 / 60.0)
+            if pacer is not None:
+                pacer.wait()
             try:
                 image1 = camera.grab_image()
                 image2 = camera.grab_image()
@@ -794,11 +856,12 @@ class CameraWorker(Worker):
             )
         est_state = None
         last_display: float | None = None
+        pacer = _Pacer(self._period)
         while not self._stop_event.is_set():
             with self._frame_lock:
                 image_pair = self._latest_image_pair
             if image_pair is None:
-                time.sleep(self._period)
+                pacer.wait()
                 continue
             image1, image2 = image_pair
             i1 = jnp.asarray(np.asarray(image1), dtype=jnp.float32)[None]
@@ -816,13 +879,13 @@ class CameraWorker(Worker):
                 timing[f"{self.node_name}/dt_display_s"] = now - last_display
             last_display = now
             self._log_metrics("timing", timing)
-            self._emit_full_payloads(prev, curr, flow, now)
+            self._emit_full_payloads(image1, image2, flow, now)
             self.state.set_camera(
                 _compose_jpeg(
                     np.asarray(image2), flow, target_h=self._display_height
                 )
             )
-            time.sleep(self._period)
+            pacer.wait()
 
     def teardown(self) -> None:
         """Stop the grab thread, disable the laser, release the camera."""
