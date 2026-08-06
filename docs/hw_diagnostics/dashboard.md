@@ -82,7 +82,12 @@ naming convention: per-motor `commanded_speed` / `measured_speed`
 (native units) under the actuator node, each torque sensor's
 `torque_raw`, per-node loop intervals under `timing/<node>/dt_loop_s`,
 the hardware-failure logs, and -- when `log_full_s` is configured --
-the periodic PIV pairs and flow estimates. The run identity is the session
+the periodic PIV pairs and flow estimates. Independently of W&B, every
+session leaves a local goggles log under `results/dashboard/<session>/`
+(metrics as JSONL, captured payloads as media files). On shutdown that
+directory is additionally uploaded byte-exact as a `dashboard-session`
+W&B artifact, so the session's data can be pulled back from W&B for
+postprocessing. The run identity is the session
 itself: the experiment is `dashboard`, the training run is the
 session's start date and time, the metrics carry `node_id: dashboard`
 with the `episodes` type (the component-logger convention), and
@@ -226,13 +231,19 @@ camera:
   frames, so the buffer never overflows and drops frames; the displayed
   acquisition rate (the camera badge) tells you whether it is keeping up.
 - `sim_config` — synthetic-camera parameters used only under `FLOWGAMES_SIM`.
-- `log_full_s` *(optional)* — periodic full-payload logging of the PIV pair
-  and the flow estimate, seconds per stream (e.g.
-  `{image: 10.0, flow: 10.0}`): the same `log_full_s` convention as the
-  environment's camera node, logged as `camera/image1`, `camera/image2`,
-  and `camera/flow`. With the W&B opt-in these land in the session run, so
-  the raw data of a manual session can be re-analyzed later. Off by
-  default.
+- `log_full_s` *(optional)* — periodic full-payload capture of the PIV
+  pair and the flow estimate, seconds per stream (e.g.
+  `{image: 10.0, flow: 10.0}`), the `log_full_s` convention of the
+  environment's camera node. Due captures are emitted through goggles:
+  the pair as image events (`camera/image1`, `camera/image2`), the flow
+  as a vector field (`camera/flow`). The session's local storage
+  persists them under `results/dashboard/<session>/` — images as files,
+  the flow as raw `.npy` — for postprocessing, and with the W&B opt-in
+  the run shows the renderings and receives the session directory as an
+  artifact on shutdown. The `<session>` stamp equals the run's
+  `training_run`, so files and run correlate. Off by default;
+  `--log-full-s <seconds>` sets both streams for one session without
+  touching the config (`0` disables).
 
 ## Notes
 
