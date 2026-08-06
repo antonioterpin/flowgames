@@ -22,6 +22,7 @@ import math
 import signal
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import goggles as gg
@@ -32,6 +33,7 @@ from flowgames.logging import attach_console
 
 from .state import DashboardState
 from .workers import (
+    SESSION_STAMP,
     ActuatorWorker,
     CameraWorker,
     TorqueWorker,
@@ -365,6 +367,84 @@ def stream_camera() -> Response:
     return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
 
+def _attach_session_storage() -> None:
+    """Attach the session's local goggles storage.
+
+    Every dashboard session leaves an inspectable local log under
+    ``results/dashboard/<session>/``: metrics as JSONL, the captured PIV
+    pairs as images, and the flow estimates as raw ``.npy`` vector
+    fields -- the data copy of a manual session, with or without W&B.
+    """
+    gg.attach(
+        gg.LocalStorageHandler(
+            path=Path("results/dashboard") / SESSION_STAMP, name="jsonl"
+        ),
+        scopes=["flowgames"],
+    )
+
+
+def _apply_capture_override(
+    config: dict[str, Any], log_full_s: float | None
+) -> None:
+    """Apply the ``--log-full-s`` capture period to the camera section.
+
+    Sets ``camera.log_full_s`` for both streams (the PIV pair and the
+    flow estimate) for this session; ``0`` disables a capture the
+    config enables. Per-stream periods stay a config concern
+    (``camera.log_full_s`` in the dashboard YAML).
+
+    Args:
+        config: Loaded dashboard config, mutated in place.
+        log_full_s: Capture period in seconds, or ``None`` to keep the
+            config value.
+    """
+    if log_full_s is None:
+        return
+    camera = config.get("camera")
+    if camera is None:
+        return
+    camera["log_full_s"] = {"image": log_full_s, "flow": log_full_s}
+
+
+def _publish_session_artifact() -> None:
+    """Register the session's local log as a W&B artifact on shutdown.
+
+    The local storage under ``results/dashboard/<session>/`` holds the
+    session's exact data: metrics as JSONL, the captured PIV pairs, the
+    flow estimates as raw ``.npy``. With the ``FLOWGAMES_USE_WANDB``
+    opt-in that directory is uploaded byte-exact as a
+    ``dashboard-session`` artifact of the session's run family, so the
+    data can be pulled back from W&B for postprocessing.
+    """
+    if os.environ.get("FLOWGAMES_USE_WANDB", "").lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        return
+    session_dir = Path("results/dashboard") / SESSION_STAMP
+    if not session_dir.exists():
+        return
+    logger = gg.get_logger(
+        "flowgames.dashboard",
+        scope="flowgames.dashboard",
+        with_metrics=True,
+        config_wandb={"node_id": "dashboard", "type": "episodes"},
+    )
+    # A path-mapping payload is the W&B artifact contract: the tree at
+    # ``path`` is uploaded recursively. Artifacts are step-less in the
+    # W&B integration; the local log stores the mapping as a manifest.
+    logger.artifact(
+        {
+            "path": str(session_dir),
+            "name": f"dashboard-{SESSION_STAMP}",
+            "type": "dashboard-session",
+        },
+        step=0,
+        format="json",
+    )
+
+
 def _maybe_attach_wandb() -> None:
     """Attach the W&B handler when ``FLOWGAMES_USE_WANDB`` opts in.
 
@@ -392,7 +472,7 @@ def _maybe_attach_wandb() -> None:
             project=settings.WANDB_PROJECT,
             config={
                 "experiment": "dashboard",
-                "training_run": time.strftime("%Y-%m-%d_%H-%M-%S"),
+                "training_run": SESSION_STAMP,
                 "backend": ("hardware" if settings.RUN_ON_HARDWARE else "sim"),
             },
         ),
@@ -413,12 +493,23 @@ def main() -> None:
     )
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--log-full-s",
+        type=float,
+        default=None,
+        help=(
+            "Capture period (seconds) for the PIV pair and the flow "
+            "estimate this session; sets camera.log_full_s for both "
+            "streams, 0 disables. Per-stream periods go in the config."
+        ),
+    )
     args = parser.parse_args()
 
     # Surface device-level worker logs (sensor/actuator init + errors) in the
     # terminal -- by default they only go to the goggles socket, so the console
     # shows nothing about node startup.
     attach_console()
+    _attach_session_storage()
     _maybe_attach_wandb()
 
     # Checkout-only config layering; imported lazily -- see the package
@@ -428,6 +519,7 @@ def main() -> None:
     )
 
     config = load_local_config("dashboard", path=args.config)
+    _apply_capture_override(config, args.log_full_s)
     _autodetect_motors(config)
     torque = config.get("torque", {})
     window_s = _window_seconds(config)
@@ -455,6 +547,7 @@ def main() -> None:
         pass
     finally:
         _stop_all()
+        _publish_session_artifact()
 
 
 def _raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:
