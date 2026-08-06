@@ -96,6 +96,21 @@ sessions when analyzing the data later. Without the flag the dashboard
 is a live diagnostics page only, judged in the browser and the
 terminal.
 
+To see what a session recorded, run the inspector from the directory the
+session wrote to:
+
+```bash
+uv run python scripts/inspect_dashboard_session.py            # newest
+uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<session>
+```
+
+It prints the captured payload counts, each `timing/` series with its
+median and 95th percentile, and each scope's step sequence. A step
+number that never appears is an emission the goggles handlers dropped
+(they drop any step arriving below the highest one seen on that scope),
+so it is data missing from both the session log and W&B; the script
+exits non-zero when it finds one.
+
 ```{note}
 Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
 graceful shutdown that stops **and joins** every worker so its teardown runs —

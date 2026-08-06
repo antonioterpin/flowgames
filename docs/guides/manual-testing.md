@@ -216,15 +216,57 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
     uv run --extra dev python -m flowgames.dashboard.app \
     --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
-    --log-full-s 10
+    --log-full-s 2
 ```
 
-**Expected:** everything above, plus every 10 s the PIV pair and the
+**Expected:** everything above, plus every 2 s the PIV pair and the
 flow estimate land in the session's local log under
 `results/dashboard/<session>/` (images as files, flow as raw `.npy`),
 the W&B run shows the renderings (`camera/image1`, `camera/image2`,
 `camera/flow`), and on Ctrl-C the session directory is uploaded as a
 `dashboard-session` W&B artifact (visible in the run's Artifacts tab).
+
+The two runs above are an A/B: the same session with the capture off and
+on. Inspect what each one left on disk, from the directory the session
+wrote to:
+
+```bash
+uv run python scripts/inspect_dashboard_session.py            # newest
+uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<session>
+```
+
+**Expected — capture cost.** Logging the payloads must not perturb the
+session: the two runs' `timing/camera/dt_loop_s` (acquisition) and
+`timing/camera/dt_display_s` medians must agree, the capture run must add
+no `dropping frames` warning, and the camera badge must hold its
+acquisition rate. A capture costs one image encode and one array write
+per stream per period, so at a period of seconds it is expected to sit in
+the noise; a visible shift means the payload path is doing work in the
+loop that it should not.
+
+**Expected — nothing dropped.** The script's step report must say `ok`
+for every scope. A worker stamps its scope with a step per emission and
+the goggles handlers drop any step that arrives below the highest one
+they have seen, so a missing step number is a sample that reached neither
+the session log nor W&B. The captured counts must match the configured
+period: about one PIV pair and one flow field per period of session (the
+first capture arms one period in), with the image and flow counts in step
+with each other.
+
+**Expected — timings match the configured rates.** Every component must
+report, and each median must sit at its configured period: torque
+`timing/torque_N/dt_loop_s` at 20 ms (50 Hz), each actuator at 33 ms
+(30 Hz), `timing/camera/dt_display_s` at 200 ms (5 Hz), and
+`timing/camera/flow_compute_s` below the display period. The camera's
+`dt_loop_s` averages the 17 ms acquisition period, but in sim the second
+image of each pair is served as soon as the pair exists, so its intervals
+alternate short and long and the median reads lower. A missing series
+means a component is not timed. A median above the configured period
+means that loop cannot keep up -- for the camera, compare
+`flow_compute_s` against `dt_display_s` to see whether the estimator is
+what does not fit (on a machine without a CUDA-enabled `jaxlib` the
+estimator runs on the CPU and takes ~145 ms, which leaves the 5 Hz
+display period barely met and caps it near 7 Hz).
 
 #### Step 4 — open-loop v0: baseline sweep with designed optimum
 
