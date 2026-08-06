@@ -14,12 +14,8 @@ from flowgames.sim_water_channel.laws import factored_drag_law
 def _uniform_clock(hz: float) -> Any:
     """A zero-arg clock returning 0, 1/hz, 2/hz, ... on successive calls.
 
-    The law timestamps pushes on the wall clock (several actuator nodes
-    push concurrently in a real run); injecting a uniform clock keeps
-    these tests deterministic and fast. The tick is derived by division,
-    not accumulation: accumulated float steps round the window-span
-    check differently at different absolute offsets, which would make
-    the two episodes warm up at different indices.
+    Injected so the tests are deterministic and fast; ticks come from a
+    division, not accumulated float steps.
     """
     state = {"i": -1}
 
@@ -33,12 +29,8 @@ def _uniform_clock(hz: float) -> Any:
 def _channel() -> SimWaterChannel:
     """Build the setup-v0 factored-drag channel at a compact test rate.
 
-    The window is deliberately not a multiple of the clock tick: a
-    sample landing exactly on the prune boundary is kept or dropped by
-    float rounding that differs with the absolute time offset, which
-    would make the two episodes' windows differ structurally. Off the
-    grid, pruning is offset-independent (as it is for the irregular
-    timestamps of a real run).
+    The window sits off the synthetic clock's tick grid so no sample
+    lands exactly on the prune boundary.
     """
     return SimWaterChannel(
         update_state_fn=factored_drag_law,
