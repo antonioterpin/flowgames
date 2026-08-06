@@ -18,6 +18,9 @@ from experiments.open_loop_optimization.common.run_one import (
     AgentServerConstants,
     run_trial,
 )
+from experiments.open_loop_optimization.common.sim_channel import (
+    maybe_start_channel,
+)
 from experiments.open_loop_optimization.setup_v1.base_configs import (
     build_base_configs,
     build_viewer_config,
@@ -74,5 +77,10 @@ def run_one(cfg_path: str) -> dict[str, float]:
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("usage: run_one.py <cfg.yaml>")
-    team_scores: dict[str, float] = run_one(cfg_path=sys.argv[1])
+    channel = maybe_start_channel(sys.argv[1])
+    try:
+        team_scores: dict[str, float] = run_one(cfg_path=sys.argv[1])
+    finally:
+        if channel is not None:
+            channel.close()
     print(f"{TEAM_SCORES_MARKER} {json.dumps(team_scores)}")

@@ -13,4 +13,12 @@ teams:
     motors:
       - {id: 19}
       - {id: 20}
-      - {id: 21}
+
+# Cylinders in flow order (upstream first), then the propellers.
+geometry:
+  cylinders: [1, 2, 3]
+  propellers: [19, 20]
+
+simulation:
+  sim_params:
+    freq_shift_neutral: 0.975

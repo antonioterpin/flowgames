@@ -22,6 +22,9 @@ import goggles as gg
 from experiments.open_loop_optimization.common.reward_fns import (
     build_open_loop_reward_fns,
 )
+from experiments.open_loop_optimization.common.sim_channel import (
+    torque_sensor_config,
+)
 from experiments.open_loop_optimization.common.sine import (
     SINE_KEYS,
     SineSpec,
@@ -245,7 +248,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": f"{_SHARED}/torque_sensor.yaml",
+            "config": torque_sensor_config(_SHARED),
         },
     }
 
@@ -274,14 +277,13 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         "launch_sine_agent": launch_sine_agent,
     }
 
-    # Unlike v0, v1 targets CAN hardware only -- there is no sim water-channel
-    # path whose no-actuation baseline is exactly 0. So the per-trial torque
-    # baseline is always calibrated: reference_key is set unconditionally (and
-    # the data_collection reset step below is always appended), with none of
-    # v0's hardware-conditional gating.
     reward_fns = build_open_loop_reward_fns(
         torque_topic=Topics.TORQUE_FILTERED,
-        reference_key=TORQUE_REFERENCE_KEY,
+        # In sim the no-actuation baseline is exactly 0 (motors at rest ->
+        # the wake-coupled law reports 0 torque), so the reward uses a 0
+        # reference directly and the per-trial calibration below is
+        # skipped. On hardware the baseline drifts, so we calibrate it.
+        reference_key=TORQUE_REFERENCE_KEY if RUN_ON_HARDWARE else None,
         speed_topic=Topics.MOTOR_SPEED,
     )
 
@@ -338,11 +340,18 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                     ),
                 ),
             ],
-            # CAN-hardware only: the torque baseline drifts, so calibrate it
-            # every reset by waiting for the reading to stabilise. There is no
-            # sim water-channel path here, so this step is never gated out (v0
-            # skips it in sim, where the baseline is 0 and nothing drives the
-            # channel during reset).
+        ],
+        "info_topic": Topics.INFO,
+        "first_episode_number": 0,
+        "experiment": "open_loop_optimization",
+    }
+    if RUN_ON_HARDWARE:
+        # Hardware only: the torque baseline drifts, so calibrate it every
+        # reset by waiting for the reading to stabilise. In sim the
+        # baseline is exactly 0 (the water-channel law reports 0 torque
+        # for motors at rest) and the channel is quiet during reset, so a
+        # stability wait would idle on stale readings instead of settling.
+        env_config["reset_spec"].append(
             [
                 (
                     Nodes.ENV,
@@ -361,13 +370,9 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                         },
                     ),
                 ),
-            ],
-        ],
-        "info_topic": Topics.INFO,
-        "first_episode_number": 0,
-        "experiment": "open_loop_optimization",
-    }
-    if not RUN_ON_HARDWARE:
+            ]
+        )
+    else:
         env_config["reset_spec"].insert(
             0,
             [

@@ -271,6 +271,53 @@ def test_props_ignored_without_freq_shift_key() -> None:
     )
 
 
+def test_geometry_selects_the_command_and_shift_actuators() -> None:
+    """A sole geometry cylinder/propeller replaces the explicit keys.
+
+    The trial's common ``geometry`` block reaches the law as
+    ``cylinder_ids`` / ``propeller_ids``; with one entry each, the law
+    needs neither ``actuator_key`` nor ``freq_shift_key``. The propeller
+    is pushed first, so dict order would otherwise select it as the
+    command source.
+    """
+    clk = {"t": 0.0}
+    sim_params = {
+        "window_s": _WINDOW_S,
+        "clock": lambda: clk["t"],
+        "cylinder_ids": ["m"],
+        "propeller_ids": ["p"],
+        "freq_shift_gain": 0.0,
+    }
+    state: dict = {}
+    torque = None
+    for step in range(int(_WINDOW_S * _HZ) + 5):
+        clk["t"] = step / _HZ
+        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
+        out, state = factored_drag_law(
+            sim_params, {"p": [0.5], "m": [u]}, {}, state
+        )
+        torque = out["torque"]
+    assert (
+        torque is not None
+    ), "The law must have warmed up and published a torque."
+    assert -float(torque) == pytest.approx(1.0, abs=1e-6), (
+        "The geometry cylinder must be the command source, got"
+        f" {-float(torque)}"
+    )
+
+
+def test_geometry_propeller_shifts_the_band_without_freq_shift_key() -> None:
+    """A sole geometry propeller drives the band shift by itself."""
+    prop = _SHIFT_NEUTRAL + 0.5  # df = +0.5 Hz -> peak at 2.5 Hz
+    peak = _SHIFT_F_LOW + _SHIFT_GAIN * (prop - _SHIFT_NEUTRAL)
+    params = _shift_params(propeller_ids=["p"])
+    del params["freq_shift_key"]
+    torque = _published_torque(1.0, peak, prop=prop, **params)
+    assert torque == pytest.approx(
+        1.0, abs=1e-6
+    ), f"The geometry propeller must shift the band, got {torque}"
+
+
 # --- Time base, windowing, and robustness --------------------------------
 
 

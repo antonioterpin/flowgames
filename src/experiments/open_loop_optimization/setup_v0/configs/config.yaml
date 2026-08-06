@@ -14,6 +14,12 @@ max_steps_per_episode: 300
 # serves its own viewer, so the page reconnects at each trial boundary.
 viewer: false
 
+# The cylinder and propeller actuator nodes, common to hardware and sim
+# (the sim law reads them to attribute the pushed commands).
+geometry:
+  cylinders: [cylinder]
+  propellers: [propellers]
+
 # Sim-only: host a water channel whose torque depends on the motor action, so
 # the sweep has a designed optimum (max at 1 Hz, min at 3 Hz, both at full
 # amplitude). The propellers slide the resonance band: above their 0.23 reset
@@ -24,13 +30,11 @@ simulation:
   law: factored_drag
   sensor_topics: [torque]
   sim_params:
-    actuator_key: cylinder
     window_s: 2.0
     gain: 1.0
     f_low: 1.0
     f_high: 3.0
     # Propeller -> resonance-frequency coupling.
-    freq_shift_key: propellers
     freq_shift_gain: 2.0
     freq_shift_neutral: 0.23
 

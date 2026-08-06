@@ -22,6 +22,9 @@ import goggles as gg
 from experiments.open_loop_optimization.common.reward_fns import (
     build_open_loop_reward_fns,
 )
+from experiments.open_loop_optimization.common.sim_channel import (
+    torque_sensor_config,
+)
 from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
 from experiments.open_loop_optimization.common.viewer import rpm_scales
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
@@ -59,12 +62,6 @@ _DC_STABLE_AFTER_S: float = 3.0 if RUN_ON_HARDWARE else 1.0
 _DC_STABILITY_RANGE: tuple[float, float] = (
     (0.0, 0.095) if RUN_ON_HARDWARE else (-0.05, 0.05)
 )
-# Sim torque smoothing. The matched-filter law re-estimates the amplitude every
-# push, and its 2 s wall-clock window drifts off an integer number of periods,
-# so the raw estimate wobbles (~0.3 s leakage ripple). A ~1 s trailing average
-# smooths that ripple into a clean signal without the hardware filter's ~33 s
-# lag (a 1000-sample window at 30 Hz).
-_SIM_TORQUE_AVG_WINDOW: int = 30
 
 
 @dataclass(frozen=True)
@@ -223,40 +220,6 @@ def _motor_config(motor_team: TeamSpec | None) -> dict[str, Any]:
     return cfg
 
 
-def _torque_config() -> str | dict[str, Any]:
-    """Torque-sensor config: the shared YAML on hardware, sim-clean in sim.
-
-    The shared ``torque_sensor.yaml`` carries the GSV-3USB hardware noise
-    chain -- a 1000-sample ``AverageFilter`` (~33 s of lag at 30 Hz) and a
-    small additive disturbance sinusoid. In sim the water-channel law already
-    produces an exact torque, so the long average only adds lag (it also stops
-    the reset baseline from ever settling) and the disturbance only adds noise.
-    In sim we keep the ``ScaleFilter`` sign flip, swap the 1000-sample average
-    for a short (~1 s) one that smooths the matched filter's leakage wobble,
-    and disable the disturbance.
-
-    Returns:
-        The shared YAML path on hardware, or a sim-clean config dict in sim.
-    """
-    if RUN_ON_HARDWARE:
-        return f"{_SHARED_CFG_DIR}/torque_sensor.yaml"
-    cfg: dict[str, Any] = dict(
-        gg.load_configuration(f"{_SHARED_CFG_DIR}/torque_sensor.yaml")
-    )
-    # Keep the sign flip the law pre-compensates; swap the long hardware average
-    # for a short one that smooths the matched-filter ripple without the lag.
-    cfg["filter_configs"] = [
-        {"type": "ScaleFilter", "parameters": {"scale": -1.0}},
-        {
-            "type": "AverageFilter",
-            "parameters": {"window_size": _SIM_TORQUE_AVG_WINDOW},
-        },
-    ]
-    # Silence the simulated-sensor disturbance so the baseline is exactly 0.
-    cfg["sim_config"] = {"sin_amplitude": 0.0}
-    return cfg
-
-
 def build_base_configs(teams: list[TeamSpec]) -> tuple[
     dict[str, dict[str, Any]],
     dict[str, Any],
@@ -290,7 +253,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": _torque_config(),
+            "config": torque_sensor_config(_SHARED_CFG_DIR),
         },
     }
 

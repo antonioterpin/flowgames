@@ -64,12 +64,27 @@ class ActuatorSim(Actuator):
                 time.sleep(wait)
         self._last_paced_feedback_ts = time.perf_counter()
 
+    def _channel_payload(self, command: ActuationCommand) -> object:
+        """Value pushed to the water channel for one applied command.
+
+        The base payload is the command's values ordered by motor id (a
+        plain list of floats, kept RPC-serialisable). A backend whose
+        channel law needs motor identity or physical units overrides this.
+
+        Args:
+            command: The applied command, motor ID -> normalized value.
+
+        Returns:
+            The RPC-serialisable payload stored under this actuator's name.
+        """
+        return [float(command[k]) for k in sorted(command)]
+
     def apply(self, command: ActuationCommand, wait: bool = False) -> dict:
         """Apply the command and, when coupled, push it to the water channel.
 
-        The pushed value is the command's values ordered by motor id (a plain
-        list of floats, kept RPC-serialisable), stored under this actuator's
-        name so ``update_state_fn`` can read it.
+        The pushed value is ``_channel_payload`` of the applied command,
+        stored under this actuator's name so ``update_state_fn`` can read
+        it.
 
         Args:
             command: Motor ID -> normalized value in [-1, 1].
@@ -85,7 +100,7 @@ class ActuatorSim(Actuator):
                     settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
                 )
             self._channel_client.set_actuators(
-                {self.config.name: [float(command[k]) for k in sorted(command)]}
+                {self.config.name: self._channel_payload(command)}
             )
         return result
 

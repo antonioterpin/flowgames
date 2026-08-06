@@ -1,6 +1,6 @@
 # Experiment: open loop optimization (setup v1)
 
-Open-loop sinusoidal control for 1-6 cylinders and 1-3 propellers on a
+Open-loop sinusoidal control for 1-6 cylinders and 2 propellers on a
 shared MyActuator CAN bus, with a pluggable solver layer for sweeping
 or optimising the sinusoid parameters. Supports single-team baselines,
 adversarial inflow perturbation, and team-vs-team games--all from one
@@ -71,13 +71,18 @@ any resolved motor.
 
 Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/):
 
-- `cyl1_solo.yaml`: one cylinder (id 1) against three fixed propellers.
+- `cyl1_solo.yaml`: one cylinder (id 1) against two fixed propellers.
   Baseline single-agent OLO.
 - `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
   4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
-- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-21 as the
+- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-20 as the
   adversary.
-- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-21.
+- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-20.
+
+Each preset also declares its `geometry`: the cylinder ids in flow
+order (upstream first) and the propeller ids. The block is common to
+hardware and simulation; in sim the water-channel law reads it to
+attribute the commanded trajectories.
 
 ### Episode pacing (environment clock)
 
@@ -147,6 +152,69 @@ strategy:
 # Propellers as adversary, all six cylinders defending
 ... solver=grid teams=cyl6_vs_prop3
 ```
+
+## Simulation
+
+With `FLOWGAMES_SIM=true`, every trial hosts a simulated water channel
+whose torque responds to the commanded cylinder and propeller
+trajectories, so any sweep or game runs end to end without touching the
+tabletop water channel:
+
+```bash
+FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl3_vs_cyl3 solver=grid_debug
+```
+
+`run_one` starts a per-trial channel RPC server (shared with setup_v0,
+see
+[`common/sim_channel.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/common/sim_channel.py));
+the sim actuator pushes its physical output (RPM per CAN id) in and the
+sim torque sensor pulls the computed torque out, so the component network
+is identical to the hardware run. The physics is the `wake_coupled_drag`
+law
+([`flowgames/sim_water_channel/wake_coupled.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/sim_water_channel/wake_coupled.py)),
+configured by the `simulation` block in
+[`configs/config.yaml`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/configs/config.yaml).
+The motors come from each preset's common `geometry` block; the preset's
+own `simulation.sim_params` adds `freq_shift_neutral`, the propeller
+level at which the resonance band is unshifted.
+
+The law is designed for debugging the solvers, including the adversarial
+ones: it is non-trivial (cylinders couple through the flow) but its
+equilibria are closed-form, so a solver's output can be checked against a
+hand-computed value. With shielding `sigma` (default 0.5), band edges
+`f_low = 1 Hz` / `f_high = 3 Hz`, and speed reference `rpm_ref = 150`:
+
+- Every cylinder has a **dominant strategy**: full speed at its team's
+  band edge (`f_low` to maximize torque, `f_high` to minimize). Nash and
+  Stackelberg solutions therefore coincide.
+- At the equilibrium the published torque is
+  `gain * sum_i s_i * (1 - sigma)^(r_i)`, with `s_i` the cylinder's
+  objective sign and `r_i` its rank in the flow order.
+- `teams=cyl1_solo`: the sweep peaks at `(150 RPM, 1 Hz)` with torque
+  `+1` and bottoms at `(150 RPM, 3 Hz)` with `-1`.
+- 1 vs 1 (one cylinder after the other): the upstream cylinder wins by
+  exactly `sigma` -- position in the flow matters, and swapping the two
+  flips the sign.
+- `teams=cyl3_vs_cyl3` (reducers 1-3 upstream of increasers 4-6): the
+  equilibrium torque is `-S3 + (1 - sigma)^3 * S3` with
+  `S3 = 1 + (1-sigma) + (1-sigma)^2`, i.e. `-1.53125` at the defaults.
+  A solo team of `n` cylinders reaches `(1 - (1-sigma)^n) / sigma`, so
+  numbers show diminishing returns while `sigma` tunes how much position
+  beats them.
+- `teams=cyl*_vs_prop3`: the propeller level slides the whole resonance
+  band by `freq_shift_gain` Hz per unit of normalized inflow above the
+  preset's neutral (the cylinders must re-tune to the shifted edge) and
+  adds `prop_drag_gain * level^2` of inflow drag, so adversarial
+  propellers have a real, known-optimal lever. Fixed propellers at the
+  neutral level leave the band at `(f_low, f_high)`.
+
+The torque baseline in sim is exactly 0, so the per-trial baseline
+calibration (and its reset stability wait) is skipped and the reward uses
+a 0 reference directly, mirroring setup_v0. The environment clock's
+`time_scale` is forwarded to the law, which recovers frequencies in
+simulated seconds, so accelerated validation runs keep the same optima.
 
 ## Modes of operation
 
