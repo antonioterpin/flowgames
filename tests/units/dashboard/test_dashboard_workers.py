@@ -257,15 +257,26 @@ def test_torque_worker_streams_its_samples_as_metrics(
     torque_samples = [
         call.kwargs["data"]
         for call in metrics.dictionary.call_args_list
-        if call.kwargs.get("name") == "dashboard_torque_1"
-        and "torque" in call.kwargs["data"]
+        if call.kwargs.get("name") == "torque_1"
+        and "torque_raw" in call.kwargs["data"]
     ]
     assert torque_samples, (
         "Torque readings must stream as goggles metrics for the W&B" " opt-in."
     )
-    assert torque_samples[-1]["torque"] == pytest.approx(
+    assert torque_samples[-1]["torque_raw"] == pytest.approx(
         0.5
     ), f"The streamed value must be the reading, got {torque_samples[-1]}"
+    timing = [
+        call.kwargs["data"]
+        for call in metrics.dictionary.call_args_list
+        if call.kwargs.get("name") == "timing"
+    ]
+    assert timing, (
+        "The loop interval must stream under timing/, like the" " components'."
+    )
+    assert all(
+        "torque_1/dt_loop_s" in d for d in timing
+    ), f"The timing series is the per-iteration interval, got {timing}"
 
 
 def test_actuator_worker_pushes_native_feedback(
@@ -324,20 +335,71 @@ def test_actuator_worker_pushes_native_feedback(
     metric_calls = [
         call.kwargs
         for call in metrics.dictionary.call_args_list
-        if call.kwargs.get("name") == "dashboard_myactuator"
+        if call.kwargs.get("name") == "myactuator"
     ]
     motor_samples = [
-        c["data"] for c in metric_calls if "19/feedback" in c["data"]
+        c["data"] for c in metric_calls if "19/measured_speed" in c["data"]
     ]
     assert motor_samples, (
         "The worker must stream its motor samples as goggles metrics"
         f" (for the W&B opt-in), got {metric_calls}"
     )
-    assert motor_samples[-1]["19/feedback"] == pytest.approx(800.0), (
-        f"The streamed feedback must be the native value, got"
+    assert motor_samples[-1]["19/measured_speed"] == pytest.approx(800.0), (
+        f"The streamed measured speed must be the native value, got"
         f" {motor_samples[-1]}"
+    )
+    assert motor_samples[-1]["19/commanded_speed"] == pytest.approx(800.0), (
+        f"The commanded speed must stream alongside the measured one,"
+        f" got {motor_samples[-1]}"
     )
     assert feedback == pytest.approx(800.0), (
         "The feedback is already in native units and must not be"
         f" re-scaled by the motor max, got {feedback}"
     )
+
+
+def test_camera_full_payload_logging_is_periodic(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """log_full_s arms on the first check and logs once per period.
+
+    The dashboard reuses the environment camera node's ``log_full_s``
+    convention so a manual session's PIV pair and flow estimate are
+    stored for later analysis (through the W&B opt-in). Without the
+    option nothing is logged.
+    """
+    metrics = MagicMock()
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: metrics
+    )
+    worker = CameraWorker(
+        "camera",
+        dashboard_state,
+        {"rate_hz": 5, "log_full_s": {"image": 2.0}},
+    )
+
+    worker._log_full_if_due("image", [("image1", 1)], now=100.0)
+    assert (
+        metrics.dictionary.call_count == 0
+    ), "The first check only arms the deadline; nothing logs yet."
+    worker._log_full_if_due("image", [("image1", 1)], now=101.0)
+    assert (
+        metrics.dictionary.call_count == 0
+    ), "Before the period elapses nothing may log."
+    worker._log_full_if_due("image", [("image1", 7)], now=102.5)
+    assert (
+        metrics.dictionary.call_count == 1
+    ), "One period in, the full payload must log exactly once."
+    logged = metrics.dictionary.call_args.kwargs
+    assert (
+        logged["name"] == "camera"
+    ), f"Full payloads log under the node name, got {logged}"
+    assert logged["data"] == {
+        "image1": 7
+    }, f"The due payloads must be logged as given, got {logged}"
+    worker._log_full_if_due("flow", [("flow", 3)], now=200.0)
+    worker._log_full_if_due("flow", [("flow", 3)], now=300.0)
+    assert (
+        metrics.dictionary.call_count == 1
+    ), "A stream without a configured period must never log."
