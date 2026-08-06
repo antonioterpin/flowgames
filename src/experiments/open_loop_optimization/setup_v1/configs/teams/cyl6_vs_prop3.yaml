@@ -17,3 +17,13 @@ teams:
       - {id: 19}
       - {id: 20}
       - {id: 21}
+
+# Sim geometry for the water-channel law (see config.yaml). The neutral
+# matches the props' reset level (bias 0.975), so the band starts
+# unshifted; adversarial props move it (and buy quadratic inflow drag),
+# forcing the cylinders to re-tune to the shifted band edge.
+simulation:
+  sim_params:
+    cylinder_ids: [1, 2, 3, 4, 5, 6]
+    propeller_ids: [19, 20, 21]
+    freq_shift_neutral: 0.975

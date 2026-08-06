@@ -19,6 +19,34 @@ clock:
   rate_hz: 30.0
   time_scale: 1.0
 
+# Sim-only: host a water channel whose torque responds to the commanded
+# cylinder and propeller trajectories, so a sweep has a designed optimum
+# with a closed-form equilibrium value (see
+# flowgames.sim_water_channel.wake_coupled). Each cylinder's torque
+# contribution peaks at full speed on a resonance-band edge (f_low to
+# maximize, f_high to minimize); an oscillating cylinder shields
+# everything downstream of it by (1 - wake_shielding); the propeller
+# level slides the band by freq_shift_gain Hz per unit of normalized
+# inflow above the preset's neutral, and buys prop_drag_gain * level^2
+# of extra drag. The per-preset motor geometry (cylinder_ids in flow
+# order, propeller_ids, freq_shift_neutral) lives in each teams/*.yaml.
+# Ignored on hardware.
+simulation:
+  law: wake_coupled_drag
+  sensor_topics: [torque]
+  sim_params:
+    actuator_key: motors
+    window_s: 2.0
+    gain: 1.0
+    f_low: 1.0
+    f_high: 3.0
+    freq_scan_max: 11.0  # covers the solvers' 10 Hz search band
+    rpm_ref: 150.0
+    wake_shielding: 0.5
+    prop_rpm_ref: 800.0
+    freq_shift_gain: 2.0
+    prop_drag_gain: 0.5
+
 hydra:
   searchpath:
     - pkg://experiments.shared.configs

@@ -60,6 +60,14 @@ Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAW
   and a frequency sign; the published torque is maximal at (full amplitude,
   `f_low`) and minimal at (full amplitude, `f_high`), with an optional
   propeller actuator sliding the whole band.
+- **`wake_coupled_drag`** — deterministic multi-motor generalization of
+  `factored_drag` for one actuator node driving several CAN motors
+  (setup_v1). Each cylinder contributes its factored response, an
+  oscillating cylinder shields everything downstream of it in the declared
+  flow order, and the propeller level slides the resonance band and adds a
+  quadratic inflow drag. Every cylinder has a dominant strategy, so
+  team-vs-team games have a closed-form equilibrium value (see
+  `flowgames.sim_water_channel.wake_coupled`).
 - **`wake_mode`** — stochastic minimal wake model (complex shedding-mode
   amplitude, drag `|a|^2`, noisy `drag`/`flow` channels) from A. Terpin and
   R. D'Andrea, *The value of feedback for learning*, preprint, July 24, 2026

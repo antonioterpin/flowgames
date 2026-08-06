@@ -64,6 +64,28 @@ class ActuatorSimMyActuator(ActuatorSim):
             if k < len(self.motor_ids)
         }
 
+    def _channel_payload(self, command: ActuationCommand) -> dict[str, float]:
+        """Full physical output pushed to the simulated water channel.
+
+        Speed in RPM per configured motor, keyed by the CAN id as a string
+        (RPC-serialisable). Teams command disjoint id subsets of this one
+        node and the channel replaces the actuator's entry wholesale on
+        every push, so the payload is the complete post-command state: a
+        subset push cannot erase the other teams' motors, and the channel
+        law can attribute every motor's trajectory.
+
+        Args:
+            command: The applied command (already folded into the state).
+
+        Returns:
+            Mapping of CAN id (string) to the motor's speed in RPM.
+        """
+        del command  # the stored state already reflects the applied subset
+        return {
+            str(motor_id): float(rpm)
+            for motor_id, rpm in zip(self.motor_ids, self._get_feedback())
+        }
+
     def _get_feedback(self) -> np.ndarray:
         """Get feedback in RPM for all motors in motor_ids order.
 

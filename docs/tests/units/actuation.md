@@ -46,3 +46,4 @@ and a MyActuator device. It is auto-marked `live_hw` and skipped unless
 |---|---|
 | `test_actuator_commands.py` | Simulated actuator command semantics, initial feedback shape, round-trip dict commands, defensive copying, stop() clearing, range enforcement |
 | `sim/test_sim_backends.py` | The per-model sim backends stand in for their hardware: Maxon's single-motor feedback and three accepted modes, Apisqueen's `n_actuators` array and speed-only mode, and MyActuator's CAN-id addressing -- positional keys remapped through `motor_ids`, out-of-range positions dropped, and feedback reported in RPM per motor. |
+| `sim/test_channel_payload.py` | The payload a sim actuator pushes to the water channel: the base id-sorted value list, and MyActuator's override -- the complete physical output (RPM keyed by CAN id) so a team's subset push cannot erase the other teams' motors -- through both `_channel_payload` and the real RPC coupling. |
