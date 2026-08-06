@@ -30,7 +30,6 @@ from experiments.open_loop_optimization.common.sine import (
     SineSpec,
     parse_sine,
 )
-from experiments.open_loop_optimization.common.viewer import rpm_scales
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Nodes,
     Topics,
@@ -38,6 +37,7 @@ from experiments.open_loop_optimization.setup_v1.configs.network import (
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.data_collection import collect_torque_reference
 from flowgames.actuation import launch_actuator
+from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
@@ -166,7 +166,7 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
     follow the trial's team preset. Each reads the measured speed at its
     motor's index in the actuator's feedback array -- every team's motors,
     in team order, exactly as :func:`build_base_configs` configures the
-    node -- on an RPM axis (see :func:`rpm_scales`).
+    node -- on an RPM axis (see :func:`overlay_scales`).
 
     A one-team trial also overlays the commanded speed on each panel. Every
     team publishes to the same motors action topic, so with two or more the
@@ -186,7 +186,7 @@ def build_viewer_config(teams: list[TeamSpec]) -> dict[str, Any]:
     for position, (team, motor) in enumerate(
         (t, m) for t in teams for m in t.motors
     ):
-        cmd_scale, fb_scale = rpm_scales(motor.max_rpm)
+        cmd_scale, fb_scale = overlay_scales(motor.max_rpm)
         series: list[dict[str, Any]] = []
         if attributable_command:
             series.append(

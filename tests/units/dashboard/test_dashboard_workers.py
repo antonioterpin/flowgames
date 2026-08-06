@@ -9,8 +9,14 @@ per-worker loops refuse to run before setup rather than reading a
 half-initialized device.
 """
 
+import pathlib
+import threading
+import time
+
 import pytest
 
+import flowgames.actuation.actuator as actuator_module
+from flowgames import settings
 from flowgames.dashboard import app
 from flowgames.dashboard.state import DashboardState
 from flowgames.dashboard.workers import (
@@ -126,3 +132,58 @@ def test_camera_loops_reject_use_before_setup(
         worker._grab_loop()
     with pytest.raises(RuntimeError, match="requires successful setup"):
         worker.loop()
+
+
+def test_actuator_worker_pushes_native_feedback(
+    tmp_path: object,
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """The plotted feedback equals the commanded speed in native units.
+
+    Every backend reports feedback in its native hardware unit (RPM for
+    the CAN motors), so the worker overlays it with the shared feedback
+    scale of ``flowgames.actuation.units`` and never re-scales by the
+    motor max. Re-scaling was issue #173: an 800 RPM sim feedback was
+    displayed as 640000.
+    """
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    config_yaml = pathlib.Path(str(tmp_path)) / "simmotors.yaml"
+    config_yaml.write_text(
+        "actuator_model: MyActuator\n"
+        "actuation_mode: speed\n"
+        "channel: 0\n"
+        'bitrate: "1M"\n'
+        "max_actuation_speed: [150.0, 800.0]\n"
+    )
+    worker = ActuatorWorker(
+        "myactuator",
+        dashboard_state,
+        {
+            "config": str(config_yaml),
+            "motors": [{"id": 1}, {"id": 19}],
+            "rate_hz": 200.0,
+        },
+    )
+    worker.setup()
+    dashboard_state.set_command(
+        "myactuator", 19, bias=800.0, amplitude=0.0, freq_hz=0.0
+    )
+    thread = threading.Thread(target=worker.loop)
+    thread.start()
+    time.sleep(0.1)
+    worker.stop()
+    thread.join(timeout=2.0)
+    assert not thread.is_alive(), "The worker loop must stop when asked."
+
+    history = dashboard_state.motor_hist_snapshot()["myactuator/19"]
+    assert history, "The worker must have pushed motor samples."
+    _, target, feedback = history[-1]
+    assert target == pytest.approx(
+        800.0
+    ), f"The commanded speed is plotted in native units, got {target}"
+    assert feedback == pytest.approx(800.0), (
+        "The feedback is already in native units and must not be"
+        f" re-scaled by the motor max, got {feedback}"
+    )

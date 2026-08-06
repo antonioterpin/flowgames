@@ -34,10 +34,20 @@ _SHARED_CFG_DIR = "src/experiments/shared/configs"
 
 
 def _channel_free(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start from a clean, uncoupled sim-channel state."""
+    """Start from a clean, uncoupled sim-channel state.
+
+    The env pair below registers a restore-to-absent even when the
+    variable does not exist: a bare ``delenv(raising=False)`` records
+    nothing then, so the ``FLOWGAMES_CHANNEL_RPC`` that
+    ``maybe_start_channel`` exports would outlive the test -- and the
+    settings-reload fixture of ``test_settings.py`` would resurrect the
+    dead address into ``settings.CHANNEL_RPC``, failing every sim
+    actuator test that runs later with a 10 s connect timeout each.
+    """
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(settings, "CHANNEL_RPC", None)
-    monkeypatch.delenv("FLOWGAMES_CHANNEL_RPC", raising=False)
+    monkeypatch.setenv("FLOWGAMES_CHANNEL_RPC", "")
+    monkeypatch.delenv("FLOWGAMES_CHANNEL_RPC")
 
 
 # --- maybe_start_channel ---------------------------------------------------

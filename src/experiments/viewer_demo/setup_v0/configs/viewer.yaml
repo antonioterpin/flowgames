@@ -43,8 +43,10 @@ panels:
         kind: feedback
         index: 0
         node: env
-      # The sim Maxon reports a single-element feedback array, so the speed
-      # is at index 0 (it is not keyed by motor_id).
+      # The Maxon reports a single-element feedback array, so the speed is
+      # at index 0 (it is not keyed by motor_id). The feedback arrives in
+      # RPM on both backends; build_viewer_config injects the scale that
+      # puts it on this normalized axis (the YAML does not know the cap).
       - label: feedback
         topic: /maxon/feedback
         kind: feedback

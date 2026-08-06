@@ -8,7 +8,14 @@ from flowgames.actuation.sim.ideal import ActuatorSim
 
 
 class ActuatorSimApisqueen(ActuatorSim):
-    """Simulated actuator implementation for Apisqueen motors."""
+    """Simulated actuator implementation for Apisqueen motors.
+
+    Feedback is the applied throttle command. The hardware ESC reports
+    RPM for a throttle command, so its feedback is not comparable to the
+    command in any unit; node configs declare that
+    (``publish_feedback: false`` / ``feedback: false``) and no consumer
+    overlays it, on either backend.
+    """
 
     def __init__(self, config: ActuatorConfigApisqueen) -> None:
         """Initializes the simulated Apisqueen actuator.

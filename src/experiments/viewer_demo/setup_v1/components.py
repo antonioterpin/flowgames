@@ -28,6 +28,7 @@ from experiments.viewer_demo.common import (
     ComponentSpec,
     build_vision_config,
 )
+from flowgames.actuation.units import overlay_scales
 from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
@@ -114,9 +115,8 @@ def _myactuator_config(
         "max_actuation_speed": motors["max_rpm"],  # scalar -> broadcast
         # Stream feedback so the viewer can plot per-motor measured speed, and
         # log it so timing/dt_pub_feedback_s reaches goggles + W&B.
-        # NOTE: sim feedback is the normalized command ([-1, 1]); hw feedback is
-        # measured RPM. The viewer feedback panels read normalized in sim, RPM
-        # on hardware (commanded is always normalized).
+        # Feedback is the measured speed in RPM on both backends (see
+        # flowgames.actuation.units); commanded is always normalized.
         "publish_feedback": True,
         "log_feedback": True,
         "sampling_hz": rate_hz,
@@ -220,8 +220,9 @@ def build_viewer_config(
     The static parts (streams, ports, rates) come from
     ``configs/viewer.yaml``; the per-motor panels are generated from the
     layout in ``configs/motors.yaml`` -- commanded and feedback
-    superimposed per motor, the feedback scaled by ``1 / max_rpm`` onto
-    the commanded [-1, 1] axis.
+    superimposed per motor, the feedback (RPM on both backends) scaled
+    onto the commanded [-1, 1] axis by the shared unit convention of
+    :mod:`flowgames.actuation.units`.
 
     Args:
         cylinders: Active cylinder count; None keeps the configured value.
@@ -239,7 +240,9 @@ def build_viewer_config(
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]
-    fb_scale = 1.0 / motors["max_rpm"]
+    cmd_scale, fb_scale = overlay_scales(
+        motors["max_rpm"], normalized_axis=True
+    )
     config["panels"] = [
         {
             "name": f"{kind} {motor_id}",
@@ -251,6 +254,7 @@ def build_viewer_config(
                     "kind": "feedback",
                     "index": position,
                     "node": "env",
+                    "scale": cmd_scale,
                 },
                 {
                     "label": "feedback",
