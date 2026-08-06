@@ -126,6 +126,8 @@ def _myactuator_config(
 def build_components(
     cylinders: int | None = None,
     topic_hz: float | None = None,
+    ground_truth_flow: bool = False,
+    log_full_s: float | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
@@ -136,6 +138,12 @@ def build_components(
             with this value (a sim rate-stress run, e.g. 100 Hz). The
             flow rate then shows what the configured estimator sustains
             at that demand.
+        ground_truth_flow: Publish the sim camera's known flow instead of
+            estimating it (zero latency), so a rate-stress run measures the
+            pipeline rather than estimation compute. Sim only.
+        log_full_s: Optional period (seconds) for the camera node's
+            full-payload capture of the PIV pair and the flow estimate;
+            ``None``/``0`` disables it (see ``build_vision_config``).
 
     Returns:
         The component specs, ready for :func:`run_demo`.
@@ -150,7 +158,11 @@ def build_components(
             # Sim camera self-paces pair generation at the pipeline rate (small
             # jitter) like a real camera, so the pipeline is sensor-paced.
             config=build_vision_config(
-                image_hz=rate_hz, flow_hz=rate_hz, sim_frame_jitter_s=0.002
+                image_hz=rate_hz,
+                flow_hz=rate_hz,
+                sim_frame_jitter_s=0.002,
+                ground_truth_flow=ground_truth_flow,
+                log_full_s=log_full_s,
             ),
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
@@ -209,6 +221,27 @@ def build_agents(
             obs_spec=[],
         ),
     ]
+
+
+def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
+    """Expected publish periods per timing series, for the timing self-test.
+
+    One entry per publisher the demo runs: the vision node's image and
+    flow streams at the pipeline rate, and the MyActuator feedback.
+
+    Args:
+        topic_hz: The pipeline rate (see :func:`build_components`); None
+            keeps the configured value.
+
+    Returns:
+        Mapping of ``timing/...`` series name to its expected period (s).
+    """
+    period = 1.0 / _load_rate(topic_hz)
+    return {
+        f"timing/{VISION}/dt_pub_img_s": period,
+        f"timing/{VISION}/dt_pub_flow_s": period,
+        f"timing/{MYACTUATOR}/dt_pub_feedback_s": period,
+    }
 
 
 def build_viewer_config(

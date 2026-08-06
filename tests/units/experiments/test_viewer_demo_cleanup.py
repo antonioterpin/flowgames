@@ -1,11 +1,11 @@
-"""Focused tests for viewer-demo process-tree cleanup."""
+"""Focused tests for env process-tree cleanup (shared assembly)."""
 
 from __future__ import annotations
 
 import psutil
 import pytest
 
-from experiments.viewer_demo.common import assemble
+from flowgames.environment import assemble
 
 
 def test_sigkill_tree_handles_process_access_error(
@@ -18,7 +18,7 @@ def test_sigkill_tree_handles_process_access_error(
 
     monkeypatch.setattr(assemble.psutil, "Process", deny_access)
 
-    assemble._sigkill_tree(1234, "vision")
+    assemble._sigkill_tree(1234, "vision", tag="viewer_demo")
 
     assert (
         "accessing process 'vision' failed" in capsys.readouterr().out
@@ -50,6 +50,6 @@ def test_sigkill_tree_kills_root_when_child_enumeration_fails(
     proc = FakeProcess()
     monkeypatch.setattr(assemble.psutil, "Process", lambda _pid: proc)
 
-    assemble._sigkill_tree(proc.pid, "vision")
+    assemble._sigkill_tree(proc.pid, "vision", tag="viewer_demo")
 
     assert proc.killed, "The root process should still be killed."

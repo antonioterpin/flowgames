@@ -1,8 +1,9 @@
-"""Thread-safe shared state between the dashboard workers and the web app.
+"""Thread-safe shared state between the dashboard's observer and the web app.
 
-Workers (torque/actuator/camera) write measurements, feedback and frames here;
-the Flask handlers read snapshots for ``/api/state`` and the MJPEG stream, and
-write per-motor sinusoid commands that the actuator workers read each loop.
+The observer poller writes measurements, feedback rows and camera frames
+here; the Flask handlers read snapshots for ``/api/state`` and the MJPEG
+stream. Motor commands do not pass through this state: the web routes push
+them straight to the per-actuator agents over their command RPC.
 """
 
 from __future__ import annotations
@@ -10,20 +11,10 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
-
-
-@dataclass
-class MotorCommand:
-    """A per-motor sinusoid: ``bias + amplitude * sin(2*pi*freq*t)`` (norm)."""
-
-    bias: float = 0.0
-    amplitude: float = 0.0
-    freq_hz: float = 0.0
 
 
 class DashboardState:
-    """Central, lock-guarded state shared by all workers and the web app."""
+    """Central, lock-guarded state shared by the poller and the web app."""
 
     def __init__(self, torque_window: int, motor_window: int) -> None:
         """Initialize empty state.
@@ -36,7 +27,6 @@ class DashboardState:
         self._torque_window = torque_window
         self._motor_window = motor_window
         self._torque: dict[str, deque] = {}
-        self._commands: dict[str, MotorCommand] = {}
         self._motor_hist: dict[str, deque] = {}
         self._motor_max: dict[str, float] = {}
         self._camera_jpeg: bytes | None = None
@@ -63,33 +53,7 @@ class DashboardState:
         with self._lock:
             return {name: list(dq) for name, dq in self._torque.items()}
 
-    # ---- per-motor commands (UI -> actuator workers) --------------------
-    def set_command(
-        self,
-        actuator: str,
-        motor_id: int,
-        bias: float,
-        amplitude: float,
-        freq_hz: float,
-    ) -> None:
-        """Set a motor's sinusoid command in RPM.
-
-        Bias/amplitude are in RPM (the actuator worker clamps the resulting
-        speed to the motor's physical max before commanding it -- so an
-        out-of-range value clamps to the motor max, never silently to full).
-        """
-        with self._lock:
-            self._commands[f"{actuator}/{motor_id}"] = MotorCommand(
-                bias=bias,
-                amplitude=max(0.0, amplitude),
-                freq_hz=max(0.0, freq_hz),
-            )
-
-    def get_command(self, actuator: str, motor_id: int) -> MotorCommand:
-        """Return the current command for one motor (zeros if unset)."""
-        with self._lock:
-            return self._commands.get(f"{actuator}/{motor_id}", MotorCommand())
-
+    # ---- per-motor UI bounds --------------------------------------------
     def set_motor_max(
         self, actuator: str, motor_id: int, max_rpm: float
     ) -> None:
@@ -102,13 +66,7 @@ class DashboardState:
         with self._lock:
             return dict(self._motor_max)
 
-    def zero_all_commands(self) -> None:
-        """Reset every motor command to zero (used by the stop button)."""
-        with self._lock:
-            for key in self._commands:
-                self._commands[key] = MotorCommand()
-
-    # ---- per-motor history (workers -> UI plots) ------------------------
+    # ---- per-motor history (poller -> UI plots) -------------------------
     def push_motor(
         self,
         actuator: str,

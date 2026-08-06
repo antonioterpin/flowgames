@@ -53,7 +53,9 @@ def _torque_config(sampling_hz: float) -> dict[str, Any]:
     """Torque sensor config; sim emits a sine via sim_config."""
     config: dict[str, Any] = {
         "publish_torque": True,
-        "log_torque": False,
+        # Log so timing/torque/dt_pub_torque_s reaches goggles + W&B (and
+        # the timing self-test can judge the publish cadence).
+        "log_torque": True,
         "sampling_hz": sampling_hz,
         # The sensor must sample faster than it publishes.
         "measure_hz": max(2.0 * sampling_hz, 50.0),
@@ -96,9 +98,11 @@ def _maxon_config(sampling_hz: float) -> dict[str, Any]:
         "max_actuation_speed": _MAXON_MAX_RPM,
         "counts_per_rev": 2560,
         "n_actuators": 1,
-        # Stream feedback so the viewer can overlay it on the command.
+        # Stream feedback so the viewer can overlay it on the command, and
+        # log it so timing/maxon/dt_pub_feedback_s reaches goggles + W&B
+        # (the timing self-test judges that cadence).
         "publish_feedback": True,
-        "log_feedback": False,
+        "log_feedback": True,
         "sampling_hz": sampling_hz,
     }
 
@@ -145,6 +149,7 @@ def _load_rates(topic_hz: float | None) -> dict[str, float]:
 def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
+    log_full_s: float | None = None,
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
@@ -160,6 +165,9 @@ def build_components(
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the
             pipeline rather than estimation compute. Sim only.
+        log_full_s: Optional period (seconds) for the camera node's
+            full-payload capture of the PIV pair and the flow estimate;
+            ``None``/``0`` disables it (see ``build_vision_config``).
 
     Returns:
         The component specs, ready for :func:`run_demo`.
@@ -170,6 +178,7 @@ def build_components(
         flow_hz=rates["flow_hz"],
         sim_frame_rate=rates["camera_pair_hz"],
         ground_truth_flow=ground_truth_flow,
+        log_full_s=log_full_s,
     )
     torque_config = _torque_config(sampling_hz=rates["torque_hz"])
     maxon_config = _maxon_config(sampling_hz=rates["maxon_feedback_hz"])
@@ -242,6 +251,30 @@ def build_agents() -> list[AgentSpec]:
             obs_spec=[TORQUE_TOPIC],
         ),
     ]
+
+
+def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
+    """Expected publish periods per timing series, for the timing self-test.
+
+    One entry per publisher the demo runs: the vision node's image and
+    flow streams, the torque sensor, and the Maxon feedback. The
+    apisqueen node publishes no feedback (ESC reports RPM, command is
+    throttle), so it has no cadence to judge.
+
+    Args:
+        topic_hz: The rate every publisher runs at (see
+            :func:`build_components`); None keeps the configured rates.
+
+    Returns:
+        Mapping of ``timing/...`` series name to its expected period (s).
+    """
+    rates = _load_rates(topic_hz)
+    return {
+        f"timing/{VISION}/dt_pub_img_s": 1.0 / rates["image_hz"],
+        f"timing/{VISION}/dt_pub_flow_s": 1.0 / rates["flow_hz"],
+        f"timing/{TORQUE}/dt_pub_torque_s": 1.0 / rates["torque_hz"],
+        f"timing/{MAXON}/dt_pub_feedback_s": 1.0 / rates["maxon_feedback_hz"],
+    }
 
 
 def viewer_config_path() -> str:

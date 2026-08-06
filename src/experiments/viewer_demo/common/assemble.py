@@ -1,9 +1,10 @@
 """Assemble and run the viewer demo from a list of component specs.
 
-This module is setup-agnostic: ``setup_v0`` / ``setup_v1`` describe their nodes
-as :class:`ComponentSpec` / :class:`AgentSpec` values and call :func:`run_demo`.
-The wiring (network, env config, agents, launcher registry) is built here so the
-per-setup code stays a thin description of *what* runs, not *how* it is wired.
+The generic wiring (specs, network, env/agents/process configs, port
+preflight, teardown) lives in :mod:`flowgames.environment.assemble`; this
+module adds what is demo-specific -- the launcher registry, the viewer agent,
+the results directory, and the blocking run loop -- so ``setup_v0`` /
+``setup_v1`` stay a thin description of *what* runs, not *how* it is wired.
 """
 
 from __future__ import annotations
@@ -11,49 +12,43 @@ from __future__ import annotations
 import gc
 import os
 import signal
-import socket
+import threading
 import time
 from copy import deepcopy
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import goggles as gg
-import psutil
 from tinyros import TinyNetworkConfig
 
 from experiments.shared.agents.sine import launch_sine_agent
 from flowgames.actuation.actuator_launcher import launch_actuator
-from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.assemble import (
+    INFO_TOPIC,
+    PULL_HEADROOM,
+    AgentSpec,
+    ComponentSpec,
+    build_agents_config,
+    build_env_config,
+    build_network,
+    build_process_configs,
+    collect_ports,
+    force_kill_spawned,
+    preflight_ports,
+    zero_reward,
+)
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.logging import attach_console
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 from flowgames.vision.camera_launcher import launch_camera
 
-# Shared info/lifecycle topic. The env forces every component onto its own
-# info_topic (see FlowGamesEnvironment._create_process), so this is the single
-# value the env subscribes to for "ready"/"fatal"/"terminated" messages.
-INFO_TOPIC = "system.info"
-
-# Viewer pull-rate headroom over the fastest topic: the env's freshness
-# protocol delivers at most one fresh sample per poll, so the measured topic
-# rate is capped by the pull rate; the margin absorbs poll-gap jitter.
-PULL_HEADROOM = 1.6
-
-# Topic the env publishes the *orchestration* command to, per component (reset /
-# start_episode); distinct from the agent action topic below.
-_CMD_SUFFIX = "/cmd"
-
-
-def _cmd_topic(name: str) -> str:
-    """Orchestration-command topic the env publishes to component ``name``."""
-    return f"/{name}{_CMD_SUFFIX}"
-
-
-def _obs_cb(topic: str) -> str:
-    """Env-side callback name for an observation topic (must be unique)."""
-    return "on" + "".join(c if c.isalnum() else "_" for c in topic)
-
+__all__ = [
+    "INFO_TOPIC",
+    "PULL_HEADROOM",
+    "AgentSpec",
+    "ComponentSpec",
+    "run_demo",
+]
 
 # Launcher registry: every launch_fn_name a component/agent spec may reference.
 LAUNCHER_FNS: dict[str, Any] = {
@@ -63,166 +58,7 @@ LAUNCHER_FNS: dict[str, Any] = {
     "launch_sine_agent": launch_sine_agent,
 }
 
-
-def zero_reward(_state: Any) -> float:
-    """Reward used by the demo: the run streams, it does not optimize."""
-    return 0.0
-
-
 REWARD_FNS: dict[str, Any] = {"zero_reward": zero_reward}
-
-
-@dataclass
-class ComponentSpec:
-    """One bus node the env orchestrates (vision, actuator, or torque).
-
-    Attributes:
-        name: Node name; also the process-config key and the network node.
-        type: Component category passed to the env (``"vision"``,
-            ``"actuator"``, ``"torque"``).
-        launch_fn_name: Key into :data:`LAUNCHER_FNS`.
-        config: Component config dict (the env injects ``name``/``info_topic``/
-            ``command_topic``/``first_episode_number``/``run_start_time``).
-        port: TinyROS port for the node.
-        data_topics: Topics this node publishes (used for viewer taps).
-        action_topic: Agent action topic the env publishes to this node, or
-            ``None`` if the node takes no agent action.
-        action_cb: Node callback that receives the action.
-        observe_topics: Subset of ``data_topics`` (values) the env subscribes
-            to so they are available as agent observations.
-    """
-
-    name: str
-    type: str
-    launch_fn_name: str
-    config: dict[str, Any]
-    port: int
-    data_topics: dict[str, str] = field(default_factory=dict)
-    action_topic: str | None = None
-    action_cb: str = "on_actuation_command"
-    observe_topics: list[str] = field(default_factory=list)
-
-
-@dataclass
-class AgentSpec:
-    """An agent on the env RPC plane (a controller, or the async viewer).
-
-    Attributes:
-        agent_id: Agent identifier (also its process-config key).
-        config: Agent config (controller params, or viewer_config/poll_hz).
-        obs_spec: Observation topics the env must deliver before each step.
-        is_async: Register as async on obs and actions: excluded from the sync
-            barriers, takes anything that has arrived, never blocks other
-            agents. The viewer (a non-acting monitor) is one such use case.
-        launch_fn_name: Launcher key override (default ``launch_sine_agent``).
-    """
-
-    agent_id: str
-    config: dict[str, Any]
-    obs_spec: list[str] = field(default_factory=list)
-    is_async: bool = False
-    launch_fn_name: str | None = None
-
-
-def _build_network(
-    components: list[ComponentSpec],
-    env_name: str,
-    env_port: int,
-) -> dict[str, Any]:
-    """Build the raw network dict (nodes + connections) for the demo."""
-    nodes: dict[str, Any] = {env_name: {"host": "localhost", "port": env_port}}
-    connections: dict[str, Any] = {env_name: {}}
-
-    for comp in components:
-        nodes[comp.name] = {"host": "localhost", "port": comp.port}
-        # env -> component: orchestration command (reset/start_episode).
-        connections[env_name][_cmd_topic(comp.name)] = [
-            {"actor": comp.name, "cb_name": "on_cmd"}
-        ]
-        # env -> component: agent action (optional).
-        if comp.action_topic is not None:
-            connections[env_name][comp.action_topic] = [
-                {"actor": comp.name, "cb_name": comp.action_cb}
-            ]
-        # component -> env: lifecycle info, plus each published data topic
-        # (declared so the publisher is known; the viewer taps these later).
-        comp_conns: dict[str, list[dict[str, str]]] = {
-            INFO_TOPIC: [{"actor": env_name, "cb_name": "on_info"}]
-        }
-        for topic in comp.data_topics.values():
-            subs: list[dict[str, str]] = []
-            if topic in comp.observe_topics:
-                subs.append({"actor": env_name, "cb_name": _obs_cb(topic)})
-            comp_conns[topic] = subs
-        connections[comp.name] = comp_conns
-
-    return {"nodes": nodes, "connections": connections}
-
-
-def _build_env_config(
-    components: list[ComponentSpec],
-    env_name: str,
-    experiment: str,
-    training_run_name: str,
-    max_episodes: int | None = None,
-    max_steps_per_episode: int | None = None,
-    reset_spec: list | None = None,
-) -> dict[str, Any]:
-    """Build the env config (defaults: zero reward, no resets, run forever)."""
-    return {
-        "env_node_name": env_name,
-        "command_topics": {c.name: _cmd_topic(c.name) for c in components},
-        "reset_spec": reset_spec if reset_spec is not None else [],
-        "info_topic": INFO_TOPIC,
-        "first_episode_number": 0,
-        "experiment": experiment,
-        "training_run_name": training_run_name,
-        # Off by default (the demo just streams); opt in to W&B so the
-        # timing/dt metrics also land in the flowgames W&B project.
-        "use_wandb": os.environ.get("FLOWGAMES_USE_WANDB", "").lower()
-        in ("1", "true", "yes"),
-        "max_episodes": max_episodes,
-        "max_steps_per_episode": max_steps_per_episode,
-    }
-
-
-def _build_agents_config(agents: list[AgentSpec]) -> AgentsConfig:
-    """Build the AgentsConfig (single, unsynchronized sine agent by default)."""
-    return AgentsConfig(
-        obs_barrier=False,
-        env_agent_rpc_port=2222,
-        env_agent_server_name="flowgames_viewer_demo",
-        agents={
-            spec.agent_id: AgentConfig(
-                obs_spec=list(spec.obs_spec),
-                reward_fn="zero_reward",
-                async_obs=spec.is_async,
-                async_actions=spec.is_async,
-            )
-            for spec in agents
-        },
-    )
-
-
-def _build_process_configs(
-    components: list[ComponentSpec],
-    agents: list[AgentSpec],
-) -> dict[str, dict[str, Any]]:
-    """Build process_configs for components (started first) and agents."""
-    procs: dict[str, dict[str, Any]] = {}
-    for comp in components:
-        procs[comp.name] = {
-            "type": comp.type,
-            "launch_fn_name": comp.launch_fn_name,
-            "config": dict(comp.config),
-        }
-    for spec in agents:
-        procs[spec.agent_id] = {
-            "type": "agent",
-            "launch_fn_name": spec.launch_fn_name or "launch_sine_agent",
-            "config": {"agent_id": spec.agent_id, **spec.config},
-        }
-    return procs
 
 
 def _add_viewer_agent(
@@ -272,78 +108,6 @@ def _add_viewer_agent(
     return components, [*agents, viewer_agent]
 
 
-def _collect_ports(
-    network: dict[str, Any],
-    agents_config: AgentsConfig,
-    viewer_config: str | dict[str, Any] | None,
-) -> dict[int, str]:
-    """Map every port the demo will bind to a human label (for diagnostics)."""
-    ports: dict[int, str] = {
-        int(node["port"]): name
-        for name, node in network.get("nodes", {}).items()
-    }
-    ports[int(agents_config.env_agent_rpc_port)] = "agent RPC"
-    if viewer_config is not None:
-        cfg = (
-            gg.load_configuration(viewer_config)
-            if isinstance(viewer_config, str)
-            else viewer_config
-        )
-        ports[int(cfg.get("port", 9925))] = "viewer HTTP"
-    return ports
-
-
-def _occupied_ports(ports: dict[int, str]) -> list[int]:
-    """Return the ports with a *live listener*, by trying to bind each one.
-
-    We set ``SO_REUSEADDR`` exactly like portal's server (server_socket.py), so
-    this matches what the real component servers tolerate: a live listener
-    still fails (two listeners are never allowed), but a lingering ``TIME_WAIT``
-    socket from a previous run -- which portal binds straight over -- does not
-    count as occupied. Without ``SO_REUSEADDR`` the check false-positives on
-    ``TIME_WAIT`` (kernel-owned, no process), blocking a perfectly fine start.
-    """
-    busy: list[int] = []
-    for port in sorted(ports):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind(("0.0.0.0", port))
-        except OSError:
-            busy.append(port)
-        finally:
-            sock.close()
-    return busy
-
-
-def _preflight_ports(ports: dict[int, str]) -> None:
-    """Abort before spawning anything if a port the demo needs is taken.
-
-    Without this the env spawns component processes that each crash on
-    ``bind()`` with a noisy traceback. A taken port almost always means an
-    orphaned process from a previous run (e.g. one killed with ``kill -9``,
-    which skips the graceful teardown), so we point at the exact fix.
-
-    Raises:
-        SystemExit: If any required port is already in use.
-    """
-    busy = _occupied_ports(ports)
-    if not busy:
-        return
-    listing = "\n".join(f"  - {p} ({ports[p]})" for p in busy)
-    kill_cmd = (
-        "for p in "
-        + " ".join(str(p) for p in busy)
-        + "; do pids=$(lsof -ti tcp:$p); "
-        '[ -n "$pids" ] && kill -9 $pids; done'
-    )
-    raise SystemExit(
-        f"Cannot start: {len(busy)} port(s) already in use:\n{listing}\n\n"
-        "This is usually an orphaned process from a previous run. Free them "
-        f"with:\n\n  {kill_cmd}\n"
-    )
-
-
 def run_demo(
     components: list[ComponentSpec],
     agents: list[AgentSpec],
@@ -356,7 +120,8 @@ def run_demo(
     max_episodes: int | None = None,
     max_steps_per_episode: int | None = None,
     reset_spec: list | None = None,
-) -> None:
+    run_seconds: float | None = None,
+) -> Path:
     """Wire the network + env and run the demo until interrupted.
 
     Args:
@@ -371,6 +136,12 @@ def run_demo(
         max_steps_per_episode: Agent steps per episode (None = unbounded).
         reset_spec: Reset steps run at each episode transition (e.g. an
             env-local sleep as an inter-episode gap); None = no resets.
+        run_seconds: End the run after this many seconds (None = until
+            interrupted). Used by the timing self-test for a bounded run.
+
+    Returns:
+        The run's results directory (``results/viewer_demo/<run>/``), holding
+        the local goggles log the timing check reads back.
     """
     # Assembly adds viewer observation topics and display settings to component
     # specs.  Isolate those mutations from caller-owned templates while the
@@ -402,25 +173,35 @@ def run_demo(
             components, agents, viewer_config
         )
 
-    network = _build_network(components, env_name, env_port)
-    process_configs = _build_process_configs(components, agents)
+    network = build_network(components, env_name, env_port)
+    process_configs = build_process_configs(
+        components, agents, default_agent_launch_fn="launch_sine_agent"
+    )
 
     network_config = TinyNetworkConfig.load_from_config(config=network)
-    env_config = _build_env_config(
+    env_config = build_env_config(
         components,
         env_name,
-        experiment,
-        run_name,
+        experiment=experiment,
+        training_run_name=run_name,
+        # Off by default (the demo just streams); opt in to W&B so the
+        # timing/dt metrics also land in the flowgames W&B project.
+        use_wandb=os.environ.get("FLOWGAMES_USE_WANDB", "").lower()
+        in ("1", "true", "yes"),
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
         reset_spec=reset_spec,
     )
-    agents_config = _build_agents_config(agents)
+    agents_config = build_agents_config(
+        agents, rpc_port=2222, server_name="flowgames_viewer_demo"
+    )
 
     # Every port the demo binds (nodes + agent RPC + viewer HTTP). Used both to
     # fail fast if one is taken and to guarantee they are freed on teardown.
-    ports = _collect_ports(network, agents_config, viewer_config)
-    _preflight_ports(ports)
+    ports = collect_ports(
+        network, agents_config, _viewer_extra_ports(viewer_config)
+    )
+    preflight_ports(ports)
 
     env = FlowGamesEnvironment(
         config=env_config,
@@ -435,11 +216,22 @@ def run_demo(
     # finally below (otherwise component/viewer processes are orphaned).
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
 
+    # A bounded run (the timing self-test) ends itself; the timer thread asks
+    # for the same clean shutdown a Ctrl-C would.
+    timer: threading.Timer | None = None
+    if run_seconds is not None:
+        timer = threading.Timer(
+            run_seconds, env.request_shutdown, kwargs={"wait": False}
+        )
+        timer.daemon = True
+
     try:
         env.setup()
         # Freeze the warmed heap so periodic gen2 GC never rescans it.
         gc.collect()
         gc.freeze()
+        if timer is not None:
+            timer.start()
         env.wait_for_shutdown()
     except KeyboardInterrupt:
         pass
@@ -448,6 +240,8 @@ def run_demo(
         # impatient repeated Ctrl-C must not abort the reap below.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if timer is not None:
+            timer.cancel()
         try:
             env.request_shutdown(wait=True, timeout=30.0)
         finally:
@@ -456,70 +250,26 @@ def run_demo(
             # never sent to the viewer. Lingering TIME_WAIT sockets on the
             # ports are harmless -- portal's servers bind over them.
             try:
-                _force_kill_spawned(env)
+                force_kill_spawned(env, tag="viewer_demo")
             finally:
                 # Always finish goggles last, even if reaping raised: this is
                 # what drains the bus and flushes/finalizes the W&B run(s).
                 gg.finish()
+    return results_dir
 
 
-def _force_kill_spawned(env: FlowGamesEnvironment) -> None:
-    """Force-kill every process the env spawned (and its whole tree).
-
-    Belt and suspenders: call ``portal.Process.kill()`` (its own bookkeeping)
-    AND SIGKILL the recorded OS pid + descendants directly via psutil. We do
-    not trust ``process.running`` -- ``portal`` can report ``False`` for a
-    process still alive in teardown (e.g. blocked closing a server), and that
-    is exactly the one that would otherwise orphan and hold a port.
-    """
-    processes = getattr(getattr(env, "state", None), "processes", {}) or {}
-    if not processes:
-        return
-    # stdout, not goggles: the reap below SIGKILLs process trees that can
-    # contain the goggles host, and ``gg.finish()`` runs right after. See
-    # the logging rule in docs/standards/code-organization.md.
-    print(f"[viewer_demo] reaping {len(processes)} spawned process(es)...")
-    for name, process in processes.items():
-        pid = getattr(process, "pid", None)
-        try:
-            process.kill()
-        except Exception as exc:  # never let cleanup raise out of finally
-            print(f"[viewer_demo] portal kill of '{name}' failed: {exc}")
-        if pid:
-            _sigkill_tree(pid, name)
-
-
-def _sigkill_tree(pid: int, name: str) -> None:
-    """SIGKILL ``pid`` and all its descendants directly (idempotent)."""
-    try:
-        proc = psutil.Process(pid)
-    except psutil.NoSuchProcess:
-        return  # already gone; nothing to kill
-    except psutil.Error as exc:
-        print(f"[viewer_demo] accessing process '{name}' failed: {exc}")
-        return  # no valid process handle; let the outer reap continue
-
-    try:
-        # ``children()`` re-validates the process, so it raises NoSuchProcess
-        # when ``pid`` exits between the lookup and here -- a normal teardown
-        # race. Guard it: an unhandled raise here escapes the run's finally
-        # and skips ``gg.finish()``, leaving the W&B run unflushed.
-        children = proc.children(recursive=True)
-    except psutil.NoSuchProcess:
-        return  # exited after lookup; nothing remains to kill
-    except psutil.Error as exc:  # AccessDenied/Zombie: still kill the root
-        print(f"[viewer_demo] enumerating tree of '{name}' failed: {exc}")
-        children = []
-    for victim in [*children, proc]:
-        try:
-            victim.kill()
-        except psutil.NoSuchProcess:
-            pass
-        except Exception as exc:
-            print(
-                f"[viewer_demo] SIGKILL of '{name}' (pid {victim.pid}) "
-                f"failed: {exc}"
-            )
+def _viewer_extra_ports(
+    viewer_config: str | dict[str, Any] | None,
+) -> dict[int, str]:
+    """The viewer's HTTP port for the preflight (empty without a viewer)."""
+    if viewer_config is None:
+        return {}
+    cfg = (
+        gg.load_configuration(viewer_config)
+        if isinstance(viewer_config, str)
+        else viewer_config
+    )
+    return {int(cfg.get("port", 9925)): "viewer HTTP"}
 
 
 def _raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:

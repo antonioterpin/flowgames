@@ -4,8 +4,8 @@
 list is empty (nothing configured, or the startup scan found nothing) so
 no dead panel appears, buckets the remaining motors into the configured
 id-range groups, and passes the scan's hidden ids through for the panel
-note. Which workers then start, and what status they report, is covered
-by ``test_dashboard_workers.py``.
+note. What the environment then runs, and what status it reports, is
+covered by ``test_dashboard_wiring.py`` and ``test_dashboard_poller.py``.
 """
 
 from flowgames.dashboard import app
