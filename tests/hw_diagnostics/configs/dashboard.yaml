@@ -60,6 +60,7 @@ actuators:
       - {id: 19, label: "propeller 19"}
       - {id: 20, label: "propeller 20"}
       - {id: 25, label: "seeding 25"}
+      - {id: 26, label: "seeding 26"}
       - {id: 31, label: "motor 31"}
 
   - name: maxon

@@ -28,6 +28,7 @@ import goggles as gg
 from flask import Flask, Response, jsonify, render_template, request
 
 from flowgames.logging import attach_console
+from flowgames.settings import WANDB_PROJECT
 
 from .state import DashboardState
 from .workers import (
@@ -364,6 +365,30 @@ def stream_camera() -> Response:
     return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
 
+def _maybe_attach_wandb() -> None:
+    """Attach the W&B handler when ``FLOWGAMES_USE_WANDB`` opts in.
+
+    Same flag as the viewer demos: with it set, the workers' metrics and
+    hardware-failure logs also land in the ``FLOWGAMES_WANDB_PROJECT``
+    project. Off by default -- a diagnostics session is usually judged
+    live in the browser.
+    """
+    if os.environ.get("FLOWGAMES_USE_WANDB", "").lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        return
+    gg.attach(
+        gg.WandBHandler(
+            name="flowgames_wandb_dashboard",
+            project=WANDB_PROJECT,
+            config={"experiment": "dashboard"},
+        ),
+        scopes=["flowgames"],
+    )
+
+
 def main() -> None:
     """Parse args, load config, start workers, and serve the dashboard."""
     parser = argparse.ArgumentParser(description="FlowGames dashboard server.")
@@ -383,6 +408,7 @@ def main() -> None:
     # terminal -- by default they only go to the goggles socket, so the console
     # shows nothing about node startup.
     attach_console()
+    _maybe_attach_wandb()
 
     # Checkout-only config layering; imported lazily -- see the package
     # docstring. Deliberately trips PLC0415.
