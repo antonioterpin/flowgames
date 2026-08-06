@@ -44,7 +44,10 @@ def _metrics_logger_for(node_name: str) -> gg.GogglesLogger:
     scope, and every worker counts its own steps -- on a shared scope
     the fastest worker's step ceiling would drop every other worker's
     events as out-of-order. The per-node scopes sit under ``flowgames``,
-    so the app's opt-in handler receives them all.
+    so the app's opt-in handler receives them all. The W&B metadata
+    identifies the whole page as one node (``node_id: dashboard``) with
+    the ``episodes`` metric type, matching the component-logger
+    convention of :mod:`flowgames.logging`.
 
     Args:
         node_name: The worker's node name.
@@ -56,6 +59,7 @@ def _metrics_logger_for(node_name: str) -> gg.GogglesLogger:
         f"flowgames.dashboard.{node_name}",
         scope=f"flowgames.dashboard.{node_name}",
         with_metrics=True,
+        config_wandb={"node_id": "dashboard", "type": "episodes"},
     )
 
 

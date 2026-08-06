@@ -375,10 +375,10 @@ def _maybe_attach_wandb() -> None:
 
     A dashboard session is a manual, interactive drive of the tabletop
     water channel, so the run identity is the session itself: the
-    experiment groups one day's sessions (``dashboard-YYYY-MM-DD``), the
-    training run is the session's start time, and ``backend`` records
-    whether the session drove hardware or the simulation -- enough to
-    find and compare sessions when analyzing the data later.
+    experiment is ``dashboard``, the training run is the session's start
+    date and time, and ``backend`` records whether the session drove
+    hardware or the simulation -- enough to find and compare sessions
+    when analyzing the data later.
     """
     if os.environ.get("FLOWGAMES_USE_WANDB", "").lower() not in (
         "1",
@@ -391,8 +391,8 @@ def _maybe_attach_wandb() -> None:
             name="flowgames_wandb_dashboard",
             project=settings.WANDB_PROJECT,
             config={
-                "experiment": time.strftime("dashboard-%Y-%m-%d"),
-                "training_run": time.strftime("%H-%M-%S"),
+                "experiment": "dashboard",
+                "training_run": time.strftime("%Y-%m-%d_%H-%M-%S"),
                 "backend": ("hardware" if settings.RUN_ON_HARDWARE else "sim"),
             },
         ),

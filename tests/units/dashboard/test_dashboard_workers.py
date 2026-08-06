@@ -237,14 +237,14 @@ def test_wandb_attach_is_opt_in(
         "flowgames"
     ], f"The handler must cover the flowgames scope, got {handler}"
     identity = handler["config"]
+    assert (
+        identity["experiment"] == "dashboard"
+    ), f"The experiment must name the dashboard, got {identity}"
     assert re.fullmatch(
-        r"dashboard-\d{4}-\d{2}-\d{2}", identity["experiment"]
+        r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", identity["training_run"]
     ), (
-        "The experiment must group the day's dashboard sessions, got"
-        f" {identity}"
-    )
-    assert re.fullmatch(r"\d{2}-\d{2}-\d{2}", identity["training_run"]), (
-        "The training run must be the session's start time, got" f" {identity}"
+        "The training run must be the session's start date and time,"
+        f" got {identity}"
     )
     assert (
         identity["backend"] == "sim"
@@ -279,6 +279,13 @@ def test_each_worker_streams_on_its_own_scope(
         "flowgames.dashboard.torque_1",
         "flowgames.dashboard.maxon",
     ], f"Each worker must get its own metrics scope, got {scopes}"
+    metadata = [entry.get("config_wandb") for entry in created]
+    assert all(
+        m == {"node_id": "dashboard", "type": "episodes"} for m in metadata
+    ), (
+        "The W&B metadata must identify the dashboard node with the"
+        f" episodes type, got {metadata}"
+    )
     assert all(
         entry.get("with_metrics") for entry in created
     ), f"The per-worker loggers must be metrics-enabled, got {created}"
