@@ -1,12 +1,24 @@
 name: Dependency audit
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
   pull_request:
     branches: [main]
+    # What gets audited is the dependency tree uv.lock pins, so a change
+    # that leaves the lockfile alone produces an identical verdict. The
+    # weekly run is what catches an advisory published against a tree that
+    # has not moved; the pull-request run catches one that arrives with a
+    # dependency bump.
+    paths:
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - '.github/workflows/audit.yaml'
   schedule:
     - cron: '0 7 * * 1' # Monday 07:00 UTC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,6 +26,7 @@ permissions:
 jobs:
   pip-audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Check out code
