@@ -2911,9 +2911,8 @@ class FlowGamesEnvironment(FlowGamesNode):
         #
         # The name is a constructor argument because goggles serializes the
         # handler to the bus process and rebuilds it from those arguments
-        # alone; a name assigned afterwards never reaches the registry the
-        # shutdown detach looks in. This is also the only place that writes
-        # ``_wandb_handler_name``, so no later step of __init__ can clear it.
+        # alone. Handler draining and finalization belong to ``gg.finish()``
+        # (and its atexit backstop), after every producer has disconnected.
         self._wandb_handler_name: str | None = None
         if self.use_wandb:
             self._wandb_handler_name = f"flowgames_wandb_{self.name}"
@@ -3033,19 +3032,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         except Exception as e:
             logger.error(f"Exception during environment shutdown: {e}")
         finally:
-            # Detach WandB handler if enabled
-            if self._wandb_handler_name is not None:
-                try:
-                    gg.detach(self._wandb_handler_name, scope="flowgames")
-                    logger.debug(
-                        f"WandB handler '{self._wandb_handler_name}' detached."
-                    )
-                except Exception as e:
-                    logger.error(
-                        f"Failed to detach WandB handler "
-                        f"'{self._wandb_handler_name}': {e}"
-                    )
-
+            # Do not queue a handler DETACH here. The shared goggles host may
+            # already be finalizing after the component clients disconnected;
+            # gg.finish() owns the ordered drain and handler close lifecycle.
             self._shutdown_completed.set()
 
     def request_shutdown(

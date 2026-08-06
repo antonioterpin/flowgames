@@ -9,7 +9,7 @@ The handler must also carry, at construction:
 
 - the project from ``flowgames.settings.WANDB_PROJECT`` (the
   ``FLOWGAMES_WANDB_PROJECT`` override), not a hardcoded literal;
-- its name, so the bus rebuilds it under the name the shutdown path detaches.
+- its name, so the bus rebuilds the single registration under a stable key.
   goggles keys handlers by name and serializes only what the constructor
   takes -- a name assigned after construction is dropped in transit.
 
@@ -93,10 +93,10 @@ def test_init_loggers_skips_wandb_handler_when_disabled(
     ), f"use_wandb=False must build no handler, got {goggles_spy.wandb}"
 
 
-def test_init_loggers_attaches_one_handler_under_its_detach_name(
+def test_init_loggers_attaches_one_stably_named_handler(
     goggles_spy: GogglesSpy,
 ) -> None:
-    """One handler reaches the ``flowgames`` scope, named at construction."""
+    """One stably named handler reaches the ``flowgames`` scope."""
     stub = _stub_env(use_wandb=True)
 
     env_module.FlowGamesEnvironment._init_loggers(stub)
@@ -109,10 +109,10 @@ def test_init_loggers_attaches_one_handler_under_its_detach_name(
     assert attached.get("scopes") == [
         "flowgames"
     ], f"Expected ['flowgames'], got {attached.get('scopes')}"
-    detach_name = cast(Any, stub)._wandb_handler_name
-    assert attached.get("name") == detach_name, (
-        "The handler must be constructed under the name shutdown detaches "
-        f"({detach_name!r}), got {attached.get('name')!r}"
+    handler_name = cast(Any, stub)._wandb_handler_name
+    assert attached.get("name") == handler_name, (
+        "The handler must be constructed under its stable registry name "
+        f"({handler_name!r}), got {attached.get('name')!r}"
     )
 
 
@@ -137,14 +137,12 @@ def test_init_loggers_merges_wandb_extras_into_the_run_config(
     )
 
 
-def test_the_detach_name_has_a_single_writer() -> None:
+def test_the_handler_name_has_a_single_writer() -> None:
     """Only ``_init_loggers`` writes ``_wandb_handler_name``.
 
     ``__init__`` used to re-initialize it to ``None`` further down, after its
-    own call to ``_init_loggers`` had set it -- so the shutdown detach, gated
-    on that attribute, never ran and the handler was never detached. Nothing
-    at run time distinguishes that from a run with W&B disabled, so pin the
-    single-writer shape instead.
+    own call to ``_init_loggers`` had set it. Pin the single-writer shape so
+    the stable handler name cannot silently be lost again.
     """
     tree = ast.parse(Path(inspect.getfile(env_module)).read_text())
     writers = {
@@ -161,7 +159,15 @@ def test_the_detach_name_has_a_single_writer() -> None:
 
     assert writers == {
         "_init_loggers"
-    }, f"Expected only _init_loggers to assign the detach name, got {writers}"
+    }, f"Expected only _init_loggers to assign the handler name, got {writers}"
+
+
+def test_shutdown_worker_leaves_handler_finalization_to_goggles() -> None:
+    """FlowGames must not race goggles finalization with a stale DETACH."""
+    source = inspect.getsource(FlowGamesEnvironment._shutdown_worker)
+
+    assert "gg.detach" not in source
+    assert "gg.finish() owns" in source
 
 
 def test_wandb_handler_name_survives_a_goggles_round_trip() -> None:
@@ -169,8 +175,8 @@ def test_wandb_handler_name_survives_a_goggles_round_trip() -> None:
 
     ``gg.attach`` serializes the handler to the bus process, which rebuilds it
     from the payload. A goggles that drops ``name`` there re-registers the
-    env's handler as ``"wandb"``: the shutdown detach then fails, and any
-    second handler on the scope silently wins or loses the name-keyed dedup.
+    env's handler as ``"wandb"``, and any second handler on the scope silently
+    wins or loses the name-keyed dedup.
     """
     handler = gg.WandBHandler(
         name="flowgames_wandb_env", project="proj", config={}
