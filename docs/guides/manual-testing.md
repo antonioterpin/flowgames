@@ -203,7 +203,28 @@ poll, 20 s window), the sliders command the sim motors and the feedback
 traces overlay the commanded value, and Ctrl-C shuts down gracefully
 (workers joined, no orphan processes). In W&B: the dashboard session
 run with the workers' metrics (`FLOWGAMES_USE_WANDB=true` is the
-dashboard's opt-in, same flag as the demos).
+dashboard's opt-in, same flag as the demos). PIV/flow capture is off in
+this variant: no `camera/image*` or `camera/flow` entries appear.
+
+To also capture the PIV pairs and the flow estimates, add
+`--log-full-s <seconds>` (sets `camera.log_full_s` for both streams;
+`0` turns a config-enabled capture off):
+
+```bash
+FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
+    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
+    GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
+    uv run --extra dev python -m flowgames.dashboard.app \
+    --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
+    --log-full-s 10
+```
+
+**Expected:** everything above, plus every 10 s the PIV pair and the
+flow estimate land in the session's local log under
+`results/dashboard/<session>/` (images as files, flow as raw `.npy`),
+the W&B run shows the renderings (`camera/image1`, `camera/image2`,
+`camera/flow`), and on Ctrl-C the session directory is uploaded as a
+`dashboard-session` W&B artifact (visible in the run's Artifacts tab).
 
 #### Step 4 — open-loop v0: baseline sweep with designed optimum
 

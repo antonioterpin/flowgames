@@ -89,9 +89,11 @@ camera:
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
   rate_hz: 5
-  # Optional periodic full-payload logging of the PIV pair and the flow
-  # estimate (seconds per stream) -- the env camera node's log_full_s
-  # convention; reaches W&B with the FLOWGAMES_USE_WANDB opt-in.
+  # Optional periodic full-payload capture of the PIV pair and the flow
+  # estimate (seconds per stream), emitted through goggles: persisted in
+  # the session's local log under results/dashboard/<session>/ and, with
+  # the FLOWGAMES_USE_WANDB opt-in, rendered in the session run. The
+  # --log-full-s CLI flag sets both streams for one session (0 disables).
   # log_full_s: {image: 10.0, flow: 10.0}
   display_height: 360     # per-panel height of the composite (lower = lighter)
   sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)

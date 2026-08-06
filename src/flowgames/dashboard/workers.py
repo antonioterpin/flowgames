@@ -37,6 +37,11 @@ from .state import DashboardState
 # in all of them.
 logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
 
+# One stamp per dashboard process, taken at import: it names the W&B
+# training run and the camera worker's full-payload store directory, so
+# a session's on-disk data and its run correlate.
+SESSION_STAMP = time.strftime("%Y-%m-%d_%H-%M-%S")
+
 
 def _metrics_logger_for(node_name: str) -> gg.GogglesLogger:
     """One metrics logger per node, each on its own scope.
@@ -135,10 +140,23 @@ class Worker(threading.Thread):
         self._metrics.dictionary(
             name=name,
             data=dict(data),
-            step=self._metric_step,
+            step=self._next_step(),
             custom_step={"time": self.state.now()},
         )
+
+    def _next_step(self) -> int:
+        """Return the next step of this worker's metric scope.
+
+        One counter per worker: every event kind on the scope (metric
+        dictionaries, images, vector fields) shares it, keeping the
+        scope's step sequence monotone.
+
+        Returns:
+            The step index to stamp on the next event.
+        """
+        step = self._metric_step
         self._metric_step += 1
+        return step
 
     def _tick(self) -> None:
         """Measure the actual loop frequency (EMA) and report it ~2x/s."""
@@ -539,11 +557,12 @@ class CameraWorker(Worker):
         # Per-panel display height of the composite JPEG (configurable so the
         # render and browser payload can be downsized).
         self._display_height = int(cfg.get("display_height", 360))
-        # Optional periodic full-payload logging of the PIV pair and the
-        # flow estimate, per stream in seconds -- the ``log_full_s``
-        # convention of the environment's camera node, so a manual
-        # session's raw data is analyzable the same way afterwards
-        # (reaches W&B with the app's opt-in).
+        # Optional periodic full-payload capture of the PIV pair and
+        # the flow estimate, per stream in seconds -- the ``log_full_s``
+        # convention of the environment's camera node. Due captures are
+        # emitted through goggles (the pair as image events, the flow as
+        # a vector field); the attached handlers persist them -- the
+        # session's local log stores the raw data, W&B shows renderings.
         self._full_log_periods: dict[str, float] = {
             stream: float(period)
             for stream, period in (cfg.get("log_full_s") or {}).items()
@@ -646,38 +665,76 @@ class CameraWorker(Worker):
         )
         self._grab_thread.start()
 
-    def _log_full_if_due(
-        self,
-        stream: str,
-        payloads: list[tuple[str, Any]],
-        now: float,
-    ) -> None:
-        """Log a stream's full payloads when its period has elapsed.
+    def _full_log_due(self, stream: str, now: float) -> bool:
+        """Report whether a stream's full-payload period has elapsed.
 
-        The first check only arms the deadline, so a session logs its
-        first full payload one period in -- the same schedule the
+        The first check only arms the deadline, so a session captures
+        its first full payload one period in -- the same schedule the
         environment's camera node uses for ``log_full_s``.
 
         Args:
             stream: Config key of the stream (``image`` or ``flow``).
-            payloads: ``(topic, value)`` pairs to log when due.
             now: Current ``time.perf_counter()`` reading.
+
+        Returns:
+            Whether the stream is due (and its deadline was advanced).
         """
         interval = self._full_log_periods.get(stream)
         if interval is None:
-            return
+            return False
         deadline = self._next_full_log.get(stream)
         if deadline is None:
             self._next_full_log[stream] = now + interval
-            return
+            return False
         if now < deadline:
-            return
-        self._log_metrics(self.node_name, dict(payloads))
+            return False
         self._next_full_log[stream] = advance_periodic_deadline(
             deadline=deadline,
             period=interval,
             completed_at=time.perf_counter(),
         )
+        return True
+
+    def _emit_full_payloads(
+        self, prev: Any, curr: Any, flow: Any, now: float
+    ) -> None:
+        """Emit the due full payloads through goggles.
+
+        The PIV pair goes out as image events and the flow estimate as a
+        vector field, stamped with the session clock; the attached
+        goggles handlers own persistence.
+
+        Args:
+            prev: First image of the latest PIV pair.
+            curr: Second image of the latest PIV pair.
+            flow: Latest flow estimate, shape ``(H, W, 2)``.
+            now: Current ``time.perf_counter()`` reading.
+        """
+        import numpy as np
+
+        session_time = self.state.now()
+        if self._full_log_due("image", now):
+            image1, image2 = np.asarray(prev), np.asarray(curr)
+            self._metrics.image(
+                image1,
+                step=self._next_step(),
+                name="camera/image1",
+                custom_step={"time": session_time},
+            )
+            self._metrics.image(
+                image2,
+                step=self._next_step(),
+                name="camera/image2",
+                custom_step={"time": session_time},
+            )
+        if self._full_log_due("flow", now):
+            flow_np = np.asarray(flow)
+            self._metrics.vector_field(
+                flow_np,
+                step=self._next_step(),
+                name="camera/flow",
+                custom_step={"time": session_time},
+            )
 
     def _set_cam_status(self, msg: str, ok: bool) -> None:
         """Report camera status only on a healthy<->unhealthy transition."""
@@ -736,6 +793,7 @@ class CameraWorker(Worker):
                 "CameraWorker.loop() requires successful setup()."
             )
         est_state = None
+        last_display: float | None = None
         while not self._stop_event.is_set():
             with self._frame_lock:
                 image_pair = self._latest_image_pair
@@ -747,17 +805,18 @@ class CameraWorker(Worker):
             i2 = jnp.asarray(np.asarray(image2), dtype=jnp.float32)[None]
             if est_state is None:
                 est_state = make_state(i1)
+            compute_started = time.perf_counter()
             flow = np.asarray(step(i1, i2, est_state))
             now = time.perf_counter()
-            self._log_full_if_due(
-                "image",
-                [
-                    ("image1", np.asarray(prev)),
-                    ("image2", np.asarray(curr)),
-                ],
-                now,
-            )
-            self._log_full_if_due("flow", [("flow", flow)], now)
+            # The grab loop's _tick covers acquisition; the display loop
+            # times its own interval and the estimator step, mirroring
+            # the env camera node's flow_compute_time_s.
+            timing = {f"{self.node_name}/flow_compute_s": now - compute_started}
+            if last_display is not None:
+                timing[f"{self.node_name}/dt_display_s"] = now - last_display
+            last_display = now
+            self._log_metrics("timing", timing)
+            self._emit_full_payloads(prev, curr, flow, now)
             self.state.set_camera(
                 _compose_jpeg(
                     np.asarray(image2), flow, target_h=self._display_height

@@ -251,6 +251,136 @@ def test_wandb_attach_is_opt_in(
     ), f"The backend must record sim vs hardware, got {identity}"
 
 
+def test_session_storage_attaches_under_the_session_dir(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session's local goggles storage covers the flowgames scope.
+
+    Persistence is a handler concern: the app attaches a local storage
+    handler under ``results/dashboard/<session>/``, so every session
+    leaves its data copy with or without W&B.
+    """
+    spy = spy_goggles(monkeypatch, app)
+    handlers: list[dict[str, object]] = []
+
+    def fake_storage(*, path: object, name: str) -> dict[str, object]:
+        record: dict[str, object] = {"path": path, "name": name}
+        handlers.append(record)
+        return record
+
+    monkeypatch.setattr(app.gg, "LocalStorageHandler", fake_storage)
+    app._attach_session_storage()
+
+    assert spy is not None, "The goggles spy must be active."
+    assert (
+        len(handlers) == 1
+    ), f"Exactly one storage handler must attach, got {handlers}"
+    stored_path = str(handlers[0]["path"])
+    assert stored_path == str(
+        pathlib.Path("results/dashboard") / app.SESSION_STAMP
+    ), f"The storage must sit under the session directory, got {stored_path}"
+    assert handlers[0].get("scopes") == [
+        "flowgames"
+    ], f"The handler must cover the flowgames scope, got {handlers[0]}"
+
+
+def test_capture_flag_sets_both_camera_streams(
+    dashboard_state: DashboardState,
+) -> None:
+    """``--log-full-s`` turns the capture on or off for one session.
+
+    The flag sets ``camera.log_full_s`` for both streams and wins over
+    the config; ``0`` disables a capture the config enables (the camera
+    worker drops zero periods); ``None`` keeps the config value; a
+    config without a camera section is left alone.
+    """
+    config: dict[str, object] = {"camera": {"rate_hz": 5}}
+    app._apply_capture_override(config, 10.0)
+    camera = config["camera"]
+    assert isinstance(camera, dict), f"The camera section, got {config}"
+    assert camera["log_full_s"] == {
+        "image": 10.0,
+        "flow": 10.0,
+    }, f"The flag must set both streams, got {camera}"
+
+    app._apply_capture_override(config, 0.0)
+    worker = CameraWorker("camera", dashboard_state, dict(camera))
+    assert worker._full_log_periods == {}, (
+        "A zero period must disable the capture, got"
+        f" {worker._full_log_periods}"
+    )
+
+    untouched: dict[str, object] = {"camera": {"rate_hz": 5}}
+    app._apply_capture_override(untouched, None)
+    assert untouched == {
+        "camera": {"rate_hz": 5}
+    }, f"Without the flag the config must win, got {untouched}"
+    cameraless: dict[str, object] = {"torque": {}}
+    app._apply_capture_override(cameraless, 10.0)
+    assert cameraless == {
+        "torque": {}
+    }, f"A config without a camera section is left alone, got {cameraless}"
+
+
+def test_session_artifact_uploads_the_local_log(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On shutdown the session's local log is registered as an artifact.
+
+    A path-mapping payload is the W&B artifact contract: the session
+    directory is uploaded byte-exact, so the run's data can be pulled
+    back from W&B for postprocessing.
+    """
+    logger = MagicMock()
+    monkeypatch.setattr(app.gg, "get_logger", lambda name, **kwargs: logger)
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    monkeypatch.chdir(str(tmp_path))
+    session_dir = tmp_path / "results" / "dashboard" / app.SESSION_STAMP
+    session_dir.mkdir(parents=True)
+
+    app._publish_session_artifact()
+
+    assert (
+        logger.artifact.call_count == 1
+    ), f"Exactly one artifact must be emitted, got {logger.artifact}"
+    payload = logger.artifact.call_args.args[0]
+    assert payload["path"] == str(
+        pathlib.Path("results/dashboard") / app.SESSION_STAMP
+    ), f"The artifact must point at the session directory, got {payload}"
+    assert (
+        payload["type"] == "dashboard-session"
+    ), f"The artifact type must identify a dashboard session, got {payload}"
+    assert (
+        app.SESSION_STAMP in payload["name"]
+    ), f"The artifact name must carry the session stamp, got {payload}"
+
+
+def test_session_artifact_respects_opt_in_and_missing_log(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No artifact without the W&B opt-in or without a local log."""
+    logger = MagicMock()
+    monkeypatch.setattr(app.gg, "get_logger", lambda name, **kwargs: logger)
+    monkeypatch.chdir(str(tmp_path))
+    session_dir = tmp_path / "results" / "dashboard" / app.SESSION_STAMP
+
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "")
+    session_dir.mkdir(parents=True)
+    app._publish_session_artifact()
+    assert (
+        logger.artifact.call_count == 0
+    ), f"Without the opt-in no artifact may be emitted, got {logger.artifact}"
+
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    session_dir.rmdir()
+    app._publish_session_artifact()
+    assert (
+        logger.artifact.call_count == 0
+    ), f"Without a local log no artifact may be emitted, got {logger.artifact}"
+
+
 def test_each_worker_streams_on_its_own_scope(
     monkeypatch: pytest.MonkeyPatch,
     dashboard_state: DashboardState,
@@ -425,16 +555,50 @@ def test_actuator_worker_pushes_native_feedback(
     )
 
 
-def test_camera_full_payload_logging_is_periodic(
+def test_camera_full_payload_schedule_arms_then_fires(
     monkeypatch: pytest.MonkeyPatch,
     dashboard_state: DashboardState,
 ) -> None:
-    """log_full_s arms on the first check and logs once per period.
+    """log_full_s arms on the first check and fires once per period.
 
-    The dashboard reuses the environment camera node's ``log_full_s``
-    convention so a manual session's PIV pair and flow estimate are
-    stored for later analysis (through the W&B opt-in). Without the
-    option nothing is logged.
+    An unconfigured stream is never due, so the option stays a no-op by
+    default.
+    """
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: MagicMock()
+    )
+    worker = CameraWorker(
+        "camera",
+        dashboard_state,
+        {"rate_hz": 5, "log_full_s": {"image": 2.0}},
+    )
+
+    assert not worker._full_log_due(
+        "image", now=100.0
+    ), "The first check only arms the deadline."
+    assert not worker._full_log_due(
+        "image", now=101.0
+    ), "Before the period elapses the stream is not due."
+    assert worker._full_log_due(
+        "image", now=102.5
+    ), "One period in, the stream must be due exactly once."
+    assert not worker._full_log_due(
+        "image", now=102.6
+    ), "Right after firing, the deadline must be re-armed."
+    assert not worker._full_log_due(
+        "flow", now=300.0
+    ), "A stream without a configured period is never due."
+
+
+def test_camera_full_payloads_emit_the_raw_arrays(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """A due capture emits the raw arrays through goggles.
+
+    The attached handlers own persistence, so the events must carry the
+    unmodified arrays: the PIV pair as image events, the flow estimate
+    as a vector field, each stamped with the session clock.
     """
     metrics = MagicMock()
     monkeypatch.setattr(
@@ -443,30 +607,124 @@ def test_camera_full_payload_logging_is_periodic(
     worker = CameraWorker(
         "camera",
         dashboard_state,
-        {"rate_hz": 5, "log_full_s": {"image": 2.0}},
+        {"rate_hz": 5, "log_full_s": {"image": 1.0, "flow": 1.0}},
     )
+    prev = np.full((4, 4), 7, dtype=np.uint8)
+    curr = np.full((4, 4), 9, dtype=np.uint8)
+    flow = np.ones((2, 2, 2), dtype=np.float32)
 
-    worker._log_full_if_due("image", [("image1", 1)], now=100.0)
+    worker._emit_full_payloads(prev, curr, flow, now=100.0)  # arms
+    worker._emit_full_payloads(prev, curr, flow, now=101.5)  # fires
+
     assert (
-        metrics.dictionary.call_count == 0
-    ), "The first check only arms the deadline; nothing logs yet."
-    worker._log_full_if_due("image", [("image1", 1)], now=101.0)
+        metrics.image.call_count == 2
+    ), f"Both PIV images must be emitted, got {metrics.image.call_count}"
+    emitted_first = metrics.image.call_args_list[0].args[0]
+    assert np.array_equal(
+        emitted_first, prev
+    ), "The emitted image must be the raw array."
     assert (
-        metrics.dictionary.call_count == 0
-    ), "Before the period elapses nothing may log."
-    worker._log_full_if_due("image", [("image1", 7)], now=102.5)
+        emitted_first.dtype == np.uint8
+    ), f"The emitted dtype must be preserved, got {emitted_first.dtype}"
+    assert metrics.vector_field.call_count == 1, (
+        "The flow must be emitted as a vector field, got"
+        f" {metrics.vector_field.call_count}"
+    )
+    emitted_flow = metrics.vector_field.call_args.args[0]
+    assert np.array_equal(
+        emitted_flow, flow
+    ), "The emitted flow must be the raw estimate."
+    for call in [*metrics.image.call_args_list, metrics.vector_field.call_args]:
+        assert (
+            "time" in call.kwargs["custom_step"]
+        ), f"Every payload carries the session clock, got {call.kwargs}"
+
+
+def test_camera_worker_runs_the_sim_pipeline_end_to_end(
+    tmp_path: object,
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """The sim camera pipeline produces a composite, timing, and payloads.
+
+    Exercises the real chain -- ``CameraSim`` grab thread, flow
+    estimation, the composite JPEG for the browser, the display-loop
+    timing series, and the ``log_full_s`` capture events -- so the sim
+    dashboard's camera panel is known to work before a hardware session.
+    """
+    metrics = MagicMock()
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: metrics
+    )
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
+    vision_cfg = str(
+        pathlib.Path("tests/hw_diagnostics/configs/vision.yaml").resolve()
+    )
+    estimator_cfg = str(
+        pathlib.Path(
+            "tests/hw_diagnostics/configs/flow_estimator.yaml"
+        ).resolve()
+    )
+    monkeypatch.chdir(str(tmp_path))
+    worker = CameraWorker(
+        "camera",
+        dashboard_state,
+        {
+            "config": vision_cfg,
+            "flow_estimator": estimator_cfg,
+            "rate_hz": 20,
+            "log_full_s": {"image": 0.15, "flow": 0.15},
+            "sim_config": {
+                "image_shape": [64, 64],
+                "seeding_density_range": [0.02, 0.04],
+            },
+        },
+    )
+    worker.setup()
+    display = threading.Thread(target=worker.loop)
+    display.start()
+
+    def captured() -> bool:
+        """Whether timing and both capture kinds have all been emitted."""
+        timing_seen = any(
+            call.kwargs.get("name") == "timing"
+            and "camera/dt_display_s" in call.kwargs["data"]
+            for call in metrics.dictionary.call_args_list
+        )
+        return (
+            timing_seen
+            and metrics.image.call_count >= 2
+            and metrics.vector_field.call_count >= 1
+        )
+
+    # The first display pass compiles the estimator; wait for a second
+    # pass and a due capture, stopping as soon as the evidence is in.
+    deadline = time.perf_counter() + 30.0
+    while time.perf_counter() < deadline and not captured():
+        time.sleep(0.1)
+    worker.stop()
+    display.join(timeout=10.0)
+    worker.teardown()
+    assert not display.is_alive(), "The display loop must stop when asked."
+
     assert (
-        metrics.dictionary.call_count == 1
-    ), "One period in, the full payload must log exactly once."
-    logged = metrics.dictionary.call_args.kwargs
+        dashboard_state.get_camera()
+    ), "The composite JPEG must reach the browser state."
+    timing_keys = {
+        key
+        for call in metrics.dictionary.call_args_list
+        if call.kwargs.get("name") == "timing"
+        for key in call.kwargs["data"]
+    }
     assert (
-        logged["name"] == "camera"
-    ), f"Full payloads log under the node name, got {logged}"
-    assert logged["data"] == {
-        "image1": 7
-    }, f"The due payloads must be logged as given, got {logged}"
-    worker._log_full_if_due("flow", [("flow", 3)], now=200.0)
-    worker._log_full_if_due("flow", [("flow", 3)], now=300.0)
+        "camera/flow_compute_s" in timing_keys
+    ), f"The estimator step must be timed, got {timing_keys}"
     assert (
-        metrics.dictionary.call_count == 1
-    ), "A stream without a configured period must never log."
+        "camera/dt_display_s" in timing_keys
+    ), f"The display loop interval must be timed, got {timing_keys}"
+    assert (
+        metrics.image.call_count >= 2
+    ), f"The PIV pair must be captured, got {metrics.image.call_count}"
+    assert metrics.vector_field.call_count >= 1, (
+        "The flow must be captured, got" f" {metrics.vector_field.call_count}"
+    )
