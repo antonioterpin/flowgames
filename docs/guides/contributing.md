@@ -41,7 +41,7 @@ uv run pytest
 ---
 
 ## Coding style
-The `Coding style validation` action will fail if the pre-commit checks do not pass. To make sure that these are checked automatically on commit, run:
+The `Checks` action will fail if the pre-commit checks do not pass. To make sure that these are checked automatically on commit, run:
 ```sh
 uv run pre-commit install --hook-type pre-commit
 ```
@@ -242,7 +242,8 @@ Principles:
   6. Close the branch.
 
 - `main` and `dev` branches are protected from push, and require a PR.
-- We run github actions, [code-style](../../.github/workflows/code-style.yaml) and [commit-lint](../../.github/workflows/commit-lint.yaml), on push on any branch. The rationale is that we want to know the state of each feature without polling the developer.
+- [checks](../../.github/workflows/checks.yaml) runs the pre-commit hooks and commitlint on push on any branch. The rationale is that we want to know the state of each feature without polling the developer. Both gates share one job: runner time is billed per job rounded up to the minute, and each gate on its own finishes well inside that minute. A push that supersedes a still-running check cancels it.
+- [audit](../../.github/workflows/audit.yaml) runs pip-audit weekly, and on a pull request that touches `uv.lock` or `pyproject.toml`. The audited tree is the one the lockfile pins, so a change that leaves it alone has nothing new to report.
 - [test](../../.github/workflows/test.yaml) runs on pull requests to `main` instead of on every branch push: it runs the suite in shuffled order and gates patch coverage, which is worth paying for at the merge rather than on work in progress. The same two checks run locally at the pre-push hook, so you normally have the answer before you push. See [test-suite health](../workflows/test-suite-health.md) for what each gate catches.
 - We open a PR to `main` only for milestones.
 
@@ -346,7 +347,7 @@ When you have edited the commit, press `Esc` and then type `:wq` to save. In `Vi
 git config core.editor "code --wait"
 ```
 You may need to [setup the `code` command](https://code.visualstudio.com/docs/setup/mac).
-The `Commit style validation` action will fail if you do not adhere to the recommended style.
+The `Checks` action will fail if you do not adhere to the recommended style.
 
 Tip: When something fails, fix the issue and use:
 ```bash

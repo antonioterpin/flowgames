@@ -1,10 +1,8 @@
 /**
  * commitlint configuration.
  *
- * `.github/workflows/commit-lint.yaml` has always passed
- * `configFile: commitlint.config.js`, but the file did not exist, so
- * commitlint silently fell back to its built-in defaults. This makes the
- * reference resolve and puts the rules under our control.
+ * `.github/workflows/checks.yaml` passes this file as `configFile`. Without
+ * it commitlint falls back to its built-in defaults.
  *
  * Rules match `.gitmessage`: a conventional `<type>(<scope>): <subject>`
  * header, with the body wrapped.
