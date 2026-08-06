@@ -2,8 +2,8 @@
 
 This is an ``UpdateStateFn`` (see :mod:`flowgames.sim_water_channel.channel`)
 built for setups that drive several CAN motors through one actuator node
-(setup_v1): a row of actuated cylinders in the flow, one after the other,
-with propellers setting the inflow. The actuator sim backend pushes its
+(setup_v1): a set of actuated cylinders in the flow, with propellers
+setting the inflow. The actuator sim backend pushes its
 **physical output** -- the per-motor speed in RPM, keyed by the motor id --
 and the law turns those trajectories into a scalar ``torque`` with a known
 closed-form equilibrium, so the same simulation can verify single-team
@@ -300,7 +300,7 @@ def wake_coupled_drag_law(
     sensor_values: dict[str, Any],
     state_values: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Torque of a cylinder row with wake shielding and propeller inflow.
+    """Torque of a cylinder set with wake shielding and propeller inflow.
 
     See the module docstring for the model and its closed-form equilibria.
 
@@ -308,8 +308,10 @@ def wake_coupled_drag_law(
         actuator_key: which actuator payload to read (default: the sole
             pushed key). The payload must map motor id -> speed in RPM.
         cylinder_ids: ids of the actuated cylinders in flow order,
-            upstream first. Required.
-        propeller_ids: ids of the inflow propellers (default: none).
+            upstream first. Required. The open-loop setups fold this in
+            from the trial's common ``geometry`` block.
+        propeller_ids: ids of the inflow propellers (default: none;
+            folded in from ``geometry`` like ``cylinder_ids``).
         window_s: sliding-window length in simulated seconds (default 2.0).
         update_hz: nominal push rate, used only to size the default
             sample cap (default 30.0).

@@ -20,16 +20,12 @@ teams:
     motors:
       - {id: 19}
       - {id: 20}
-      - {id: 21}
 
-# Sim geometry for the water-channel law (see config.yaml). Flow order:
-# the reducers (1-3) sit upstream of the increasers (4-6), so at the
-# dominant-strategy equilibrium (every cylinder at full speed on its
-# band edge) the published torque is -S3 + (1 - sigma)^3 * S3 with
-# S3 = 1 + (1-sigma) + (1-sigma)^2: -1.53125 for sigma = 0.5. The
-# neutral matches the props' fixed level (bias 1.0).
+# Cylinders in flow order (upstream first), then the propellers.
+geometry:
+  cylinders: [1, 2, 3, 4, 5, 6]
+  propellers: [19, 20]
+
 simulation:
   sim_params:
-    cylinder_ids: [1, 2, 3, 4, 5, 6]
-    propeller_ids: [19, 20, 21]
     freq_shift_neutral: 1.0

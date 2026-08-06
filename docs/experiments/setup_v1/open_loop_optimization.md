@@ -1,6 +1,6 @@
 # Experiment: open loop optimization (setup v1)
 
-Open-loop sinusoidal control for 1-6 cylinders and 1-3 propellers on a
+Open-loop sinusoidal control for 1-6 cylinders and 2 propellers on a
 shared MyActuator CAN bus, with a pluggable solver layer for sweeping
 or optimising the sinusoid parameters. Supports single-team baselines,
 adversarial inflow perturbation, and team-vs-team games--all from one
@@ -71,13 +71,18 @@ any resolved motor.
 
 Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/):
 
-- `cyl1_solo.yaml`: one cylinder (id 1) against three fixed propellers.
+- `cyl1_solo.yaml`: one cylinder (id 1) against two fixed propellers.
   Baseline single-agent OLO.
 - `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
   4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
-- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-21 as the
+- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-20 as the
   adversary.
-- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-21.
+- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-20.
+
+Each preset also declares its `geometry`: the cylinder ids in flow
+order (upstream first) and the propeller ids. The block is common to
+hardware and simulation; in sim the water-channel law reads it to
+attribute the commanded trajectories.
 
 ### Episode pacing (environment clock)
 
@@ -170,9 +175,10 @@ is identical to the hardware run. The physics is the `wake_coupled_drag`
 law
 ([`flowgames/sim_water_channel/wake_coupled.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/sim_water_channel/wake_coupled.py)),
 configured by the `simulation` block in
-[`configs/config.yaml`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/configs/config.yaml)
-plus a per-preset geometry block (`cylinder_ids` in flow order,
-`propeller_ids`, `freq_shift_neutral`) in each `teams/*.yaml`.
+[`configs/config.yaml`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/configs/config.yaml).
+The motors come from each preset's common `geometry` block; the preset's
+own `simulation.sim_params` adds `freq_shift_neutral`, the propeller
+level at which the resonance band is unshifted.
 
 The law is designed for debugging the solvers, including the adversarial
 ones: it is non-trivial (cylinders couple through the flow) but its

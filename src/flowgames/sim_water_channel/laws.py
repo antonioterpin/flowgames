@@ -162,6 +162,27 @@ class _FactoredLawConfig:
         )
 
 
+def _sole_geometry_key(sim_params: dict[str, Any], ids_key: str) -> Any:
+    """Return the single id declared under ``ids_key``, else ``None``.
+
+    The trial's common ``geometry`` block reaches the laws as
+    ``cylinder_ids`` / ``propeller_ids``. This law drives one actuator per
+    role, so only a sole entry is usable as a key default.
+
+    Args:
+        sim_params: Law parameters, possibly carrying the folded-in
+            geometry lists.
+        ids_key: ``"cylinder_ids"`` or ``"propeller_ids"``.
+
+    Returns:
+        The sole declared id as a string, or ``None``.
+    """
+    ids = sim_params.get(ids_key) or ()
+    if len(ids) == 1:
+        return str(ids[0])
+    return None
+
+
 def _resolve_factored_command(
     sim_params: dict[str, Any], actuator_values: dict[str, Any]
 ) -> tuple[Any, Any] | None:
@@ -175,8 +196,12 @@ def _resolve_factored_command(
         The shift-actuator key and oscillating command, or ``None`` when no
         oscillating command is available.
     """
-    shift_key = sim_params.get("freq_shift_key")
-    key = sim_params.get("actuator_key")
+    shift_key = sim_params.get("freq_shift_key") or _sole_geometry_key(
+        sim_params, "propeller_ids"
+    )
+    key = sim_params.get("actuator_key") or _sole_geometry_key(
+        sim_params, "cylinder_ids"
+    )
     if key is None:
         candidates = [
             candidate for candidate in actuator_values if candidate != shift_key
@@ -325,8 +350,10 @@ def factored_drag_law(
     ``torque.filtered`` is therefore ``+gain*G*H``.
 
     ``sim_params`` keys (with defaults):
-        actuator_key: which actuator to read (default: the sole pushed key,
-            excluding ``freq_shift_key``).
+        actuator_key: which actuator to read (default: the sole
+            ``cylinder_ids`` entry when the trial's ``geometry`` block
+            declares exactly one cylinder, else the sole pushed key
+            excluding the shift actuator).
         window_s: sliding-window length in seconds (default 2.0).
         update_hz: channel update rate, for the default time base
             (default 30.0). Ignored when ``clock`` is given.
@@ -338,8 +365,10 @@ def factored_drag_law(
         max_samples: cap on retained samples (default ``4x`` the Nyquist
             minimum for ``freq_scan_max`` over ``window_s``), so a push rate
             above nominal cannot grow the window without bound.
-        freq_shift_key: actuator whose command shifts the resonance band, e.g.
-            ``"propellers"`` (default ``None`` -- no coupling).
+        freq_shift_key: actuator whose command shifts the resonance band,
+            e.g. ``"propellers"`` (default: the sole ``propeller_ids``
+            entry when the trial's ``geometry`` block declares exactly
+            one propeller actuator, else no coupling).
         freq_shift_gain: Hz of band shift per unit of propeller command above
             neutral (default 0.0).
         freq_shift_neutral: propeller level at which the band is unshifted

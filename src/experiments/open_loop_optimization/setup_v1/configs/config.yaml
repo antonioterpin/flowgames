@@ -28,9 +28,9 @@ clock:
 # everything downstream of it by (1 - wake_shielding); the propeller
 # level slides the band by freq_shift_gain Hz per unit of normalized
 # inflow above the preset's neutral, and buys prop_drag_gain * level^2
-# of extra drag. The per-preset motor geometry (cylinder_ids in flow
-# order, propeller_ids, freq_shift_neutral) lives in each teams/*.yaml.
-# Ignored on hardware.
+# of extra drag. The law reads the motors from each preset's common
+# `geometry` block; the preset also sets freq_shift_neutral to its
+# props' reset level. Ignored on hardware.
 simulation:
   law: wake_coupled_drag
   sensor_topics: [torque]

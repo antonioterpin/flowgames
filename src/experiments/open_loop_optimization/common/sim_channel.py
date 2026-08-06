@@ -79,22 +79,35 @@ def torque_sensor_config(shared_cfg_dir: str) -> str | dict[str, Any]:
 def resolve_sim_params(
     cfg: dict[Any, Any], sim: dict[Any, Any]
 ) -> dict[str, Any]:
-    """Law parameters with the trial clock's ``time_scale`` folded in.
+    """Law parameters with the trial's common blocks folded in.
 
-    A law that timestamps pushes on the wall clock must convert them to
-    simulated seconds when the environment clock runs faster than real
-    time; the trial's ``clock.time_scale`` is that conversion factor. An
-    explicit ``sim_params.time_scale`` wins over the clock block.
+    Two parts of the trial config outside the ``simulation`` block feed
+    the law, and both are folded in here (explicit ``sim_params`` values
+    win):
+
+    - ``geometry``: the setup's physical arrangement -- ``cylinders`` (in
+      flow order, upstream first) and ``propellers``. It describes the
+      hardware, so it is not a simulation parameter; the laws read it as
+      ``cylinder_ids`` / ``propeller_ids``.
+    - ``clock.time_scale``: a law that timestamps pushes on the wall
+      clock must convert them to simulated seconds when the environment
+      clock runs faster than real time.
 
     Args:
-        cfg: Fully-resolved trial config, whose optional ``clock`` block
-            carries the wall speedup.
+        cfg: Fully-resolved trial config, whose optional ``geometry`` and
+            ``clock`` blocks are folded in.
         sim: The trial's ``simulation`` block.
 
     Returns:
         The ``sim_params`` dict to bind into the law.
     """
     params = dict(sim.get("sim_params", {}))
+    geometry = cfg.get("geometry")
+    if isinstance(geometry, dict):
+        if "cylinders" in geometry:
+            params.setdefault("cylinder_ids", list(geometry["cylinders"]))
+        if "propellers" in geometry:
+            params.setdefault("propeller_ids", list(geometry["propellers"]))
     clock = cfg.get("clock")
     if isinstance(clock, dict) and "time_scale" in clock:
         params.setdefault("time_scale", float(clock["time_scale"]))

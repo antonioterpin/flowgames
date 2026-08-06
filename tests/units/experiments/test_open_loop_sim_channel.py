@@ -78,12 +78,14 @@ def test_channel_serves_the_law_and_publishes_the_address(
     _channel_free(monkeypatch)
     cfg = tmp_path / "cfg.yaml"
     cfg.write_text(
+        "geometry:\n"
+        "  cylinders: [1]\n"
+        "  propellers: [19, 20]\n"
         "simulation:\n"
         "  law: wake_coupled_drag\n"
         "  sensor_topics: [torque]\n"
         "  sim_params:\n"
         "    actuator_key: motors\n"
-        "    cylinder_ids: [1]\n"
     )
     server = maybe_start_channel(str(cfg))
     assert server is not None, "A sim trial must get a channel server."
@@ -122,6 +124,34 @@ def test_unknown_law_fails_fast(
     cfg.write_text("simulation:\n  law: no_such_law\n")
     with pytest.raises(ValueError, match="no_such_law"):
         maybe_start_channel(str(cfg))
+
+
+def test_geometry_is_folded_into_sim_params() -> None:
+    """The common geometry block reaches the law as the id lists."""
+    params = resolve_sim_params(
+        {"geometry": {"cylinders": [1, 2], "propellers": [19, 20]}},
+        {"sim_params": {"freq_shift_neutral": 1.0}},
+    )
+    assert params["cylinder_ids"] == [
+        1,
+        2,
+    ], f"geometry.cylinders must reach the law, got {params}"
+    assert params["propeller_ids"] == [
+        19,
+        20,
+    ], f"geometry.propellers must reach the law, got {params}"
+
+
+def test_explicit_ids_win_over_the_geometry() -> None:
+    """Explicit sim_params id lists override the geometry block."""
+    params = resolve_sim_params(
+        {"geometry": {"cylinders": [1, 2]}},
+        {"sim_params": {"cylinder_ids": [2, 1]}},
+    )
+    assert params["cylinder_ids"] == [
+        2,
+        1,
+    ], f"An explicit sim_params.cylinder_ids must win, got {params}"
 
 
 def test_clock_time_scale_is_folded_into_sim_params() -> None:
@@ -279,7 +309,7 @@ def test_v1_hardware_keeps_the_calibrated_reference(
     ), f"There is no channel to reset on hardware, got {commands}"
 
 
-# --- The simulation block composes across config.yaml and the presets ------
+# --- The geometry and simulation blocks compose across the presets ---------
 
 
 def _config_yaml_sim_params() -> dict[str, Any]:
@@ -296,42 +326,45 @@ def _config_yaml_sim_params() -> dict[str, Any]:
     sorted((_V1_CONFIGS / "teams").glob("*.yaml")),
     ids=lambda p: p.stem,
 )
-def test_v1_presets_declare_a_consistent_sim_geometry(
+def test_v1_presets_declare_a_consistent_geometry(
     preset: pathlib.Path,
 ) -> None:
-    """Every preset's sim geometry is complete and collision-free.
+    """Every preset's geometry is complete and collision-free.
 
-    Hydra deep-merges the preset's ``simulation`` block with
-    config.yaml's, and ``_self_`` is listed last -- a key shipped in both
-    would silently drop the preset's value. The geometry must also cover
-    exactly the preset's motors, each id a cylinder or a propeller.
+    The common ``geometry`` block (cylinders in flow order, propellers)
+    must cover exactly the preset's motors, each id a cylinder or a
+    propeller. The preset's ``simulation.sim_params`` carries its
+    propeller neutral; Hydra deep-merges that block with config.yaml's
+    and ``_self_`` is listed last, so a key shipped in both would
+    silently drop the preset's value.
     """
     loaded = OmegaConf.to_container(OmegaConf.load(preset), resolve=False)
     assert isinstance(loaded, dict), f"{preset.name} must load as a mapping"
-    sim_params = loaded["simulation"]["sim_params"]
-
-    shared_keys = set(sim_params) & set(_config_yaml_sim_params())
-    assert not shared_keys, (
-        f"{preset.name}: keys {sorted(shared_keys)} collide with"
-        " config.yaml's simulation block; _self_ wins the merge, so the"
-        " preset value would be dropped silently."
-    )
 
     motor_ids = {
         motor["id"]
         for team in loaded["teams"].values()
         for motor in team["motors"]
     }
-    cylinders = set(sim_params["cylinder_ids"])
-    propellers = set(sim_params["propeller_ids"])
+    geometry = loaded["geometry"]
+    cylinders = set(geometry["cylinders"])
+    propellers = set(geometry["propellers"])
     assert cylinders | propellers == motor_ids, (
-        f"{preset.name}: the sim geometry must cover exactly the preset's"
+        f"{preset.name}: the geometry must cover exactly the preset's"
         f" motors; teams={sorted(motor_ids)},"
         f" geometry={sorted(cylinders | propellers)}"
     )
     assert not cylinders & propellers, (
         f"{preset.name}: ids {sorted(cylinders & propellers)} are declared"
         " both cylinder and propeller."
+    )
+
+    sim_params = loaded["simulation"]["sim_params"]
+    shared_keys = set(sim_params) & set(_config_yaml_sim_params())
+    assert not shared_keys, (
+        f"{preset.name}: keys {sorted(shared_keys)} collide with"
+        " config.yaml's simulation block; _self_ wins the merge, so the"
+        " preset value would be dropped silently."
     )
     assert "freq_shift_neutral" in sim_params, (
         f"{preset.name}: the propeller neutral matches the preset's reset"
