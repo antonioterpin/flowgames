@@ -34,9 +34,30 @@ from .state import DashboardState
 # startup, so everything logged here reaches the terminal as well as the
 # goggles sinks (socket / W&B / log files) -- hardware failures must land
 # in all of them.
-logger = gg.get_logger(
-    "flowgames.dashboard", scope="flowgames.dashboard", with_metrics=True
-)
+logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
+
+
+def _metrics_logger_for(node_name: str) -> gg.GogglesLogger:
+    """One metrics logger per node, each on its own scope.
+
+    The W&B integration enforces a monotonically increasing step per
+    scope, and every worker counts its own steps -- on a shared scope
+    the fastest worker's step ceiling would drop every other worker's
+    events as out-of-order. The per-node scopes sit under ``flowgames``,
+    so the app's opt-in handler receives them all.
+
+    Args:
+        node_name: The worker's node name.
+
+    Returns:
+        A metrics-enabled logger scoped to the node.
+    """
+    return gg.get_logger(
+        f"flowgames.dashboard.{node_name}",
+        scope=f"flowgames.dashboard.{node_name}",
+        with_metrics=True,
+    )
+
 
 # Valid GSV-3 stream rates (Hz). We stream no faster than we display, so the
 # serial buffer never backs up (a backlog grows the display lag, then overflows
@@ -85,6 +106,7 @@ class Worker(threading.Thread):
         self._last_tick: float | None = None
         self._last_rate_report = 0.0
         self._metric_step = 0
+        self._metrics = _metrics_logger_for(name)
 
     def stop(self) -> None:
         """Request the worker to stop after the current iteration."""
@@ -101,7 +123,7 @@ class Worker(threading.Thread):
         Args:
             data: Metric values keyed by topic, one sample per call.
         """
-        logger.dictionary(
+        self._metrics.dictionary(
             name=f"dashboard_{self.node_name}",
             data=data,
             step=self._metric_step,

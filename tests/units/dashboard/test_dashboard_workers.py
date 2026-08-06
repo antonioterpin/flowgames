@@ -236,6 +236,39 @@ def test_wandb_attach_is_opt_in(
     ], f"The handler must cover the flowgames scope, got {handler}"
 
 
+def test_each_worker_streams_on_its_own_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard_state: DashboardState,
+) -> None:
+    """Two workers' metric streams must not share a goggles scope.
+
+    The W&B integration enforces a monotonically increasing step per
+    scope while every worker counts its own steps: on a shared scope the
+    fastest worker's step ceiling drops every other worker's events as
+    out-of-order (the step-regressed flood, W&B stuck at a few steps).
+    """
+    created: list[dict[str, object]] = []
+
+    def fake_get_logger(name: str, **kwargs: object) -> MagicMock:
+        created.append({"name": name, **kwargs})
+        return MagicMock()
+
+    monkeypatch.setattr(workers_module.gg, "get_logger", fake_get_logger)
+    TorqueWorker("torque_1", dashboard_state, {"rate_hz": 50})
+    ActuatorWorker(
+        "maxon", dashboard_state, {"rate_hz": 30, "motors": [{"id": 1}]}
+    )
+
+    scopes = [entry["scope"] for entry in created]
+    assert scopes == [
+        "flowgames.dashboard.torque_1",
+        "flowgames.dashboard.maxon",
+    ], f"Each worker must get its own metrics scope, got {scopes}"
+    assert all(
+        entry.get("with_metrics") for entry in created
+    ), f"The per-worker loggers must be metrics-enabled, got {created}"
+
+
 def test_torque_worker_streams_its_samples_as_metrics(
     monkeypatch: pytest.MonkeyPatch,
     dashboard_state: DashboardState,
@@ -246,7 +279,9 @@ def test_torque_worker_streams_its_samples_as_metrics(
     never receives a value and the session run stays empty.
     """
     metrics = MagicMock()
-    monkeypatch.setattr(workers_module, "logger", metrics)
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: metrics
+    )
     worker = TorqueWorker("torque_1", dashboard_state, {"rate_hz": 200})
 
     class _StubSensor:
@@ -294,7 +329,9 @@ def test_actuator_worker_pushes_native_feedback(
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
     metrics = MagicMock()
-    monkeypatch.setattr(workers_module, "logger", metrics)
+    monkeypatch.setattr(
+        workers_module, "_metrics_logger_for", lambda name: metrics
+    )
     config_yaml = pathlib.Path(str(tmp_path)) / "simmotors.yaml"
     config_yaml.write_text(
         "actuator_model: MyActuator\n"
