@@ -199,6 +199,59 @@ def set_loggers(
         logging_state.episodic_logger = episodic_log
 
 
+def log_payload(
+    value: NDArray[np.generic],
+    prefix: str,
+    kind: Literal["image", "vector_field"],
+    logger_type: Literal["summary", "episodic"] = "episodic",
+) -> None:
+    """Log a full tensor payload as a typed goggles event.
+
+    Unlike :func:`log_value`, which wraps everything in a metric dictionary,
+    this emits the payload as the matching goggles event type -- ``image``
+    for a 2D frame, ``vector_field`` for an ``(H, W, 2)`` field -- so the
+    attached handlers persist it as data (the local storage writes images as
+    image files and fields as raw arrays; W&B shows renderings). Step
+    bookkeeping is shared with :func:`log_value`: one step per emission on
+    the component's scope.
+
+    Args:
+        value: The payload tensor.
+        prefix: Event name (e.g. ``"vision/image1"``).
+        kind: Which goggles event type to emit.
+        logger_type: "summary" or "episodic" to select the logger.
+    """
+    now = time.perf_counter()
+    with logging_state.lock:
+        if logger_type == "summary":
+            logger = logging_state.summary_logger
+            step = logging_state.summary_step
+            logging_state.summary_step += 1
+            start_time = logging_state.summary_start_time
+            assert (
+                start_time is not None
+            ), "General start time must be set by design"
+        else:
+            if not logging_state.episodic_enabled:
+                return
+            logger = logging_state.episodic_logger
+            step = logging_state.episodic_step
+            logging_state.episodic_step += 1
+            start_time = logging_state.episode_start_time
+            assert (
+                start_time is not None
+            ), "Episode start time must be set by design"
+        if logger is None:
+            return  # No logger set, skip logging
+        emit = logger.image if kind == "image" else logger.vector_field
+        emit(
+            value,
+            step=step,
+            name=prefix,
+            custom_step={"time": now - start_time},
+        )
+
+
 def log_value(
     value: LogValue,
     prefix: str,

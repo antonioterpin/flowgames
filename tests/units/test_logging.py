@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 import flowgames.logging as flowgames_logging
@@ -252,3 +253,87 @@ def test_log_value_episodic_gated_when_episode_not_started() -> None:
     flowgames_logging.log_value(0.5, "motors/speed", "episodic")
 
     mock_episodic.dictionary.assert_not_called()
+
+
+def test_log_payload_episodic_image_event() -> None:
+    """An image payload goes out as a typed image event, time-stamped."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
+    frame = np.zeros((4, 4), dtype=np.uint8)
+
+    flowgames_logging.log_payload(frame, "vision/image1", "image")
+
+    mock_episodic.image.assert_called_once()
+    kwargs = mock_episodic.image.call_args.kwargs
+    assert (
+        kwargs["name"] == "vision/image1"
+    ), f"The event must carry the full prefix, got {kwargs['name']}"
+    assert "time" in kwargs["custom_step"], (
+        "Payload events need the time custom-step axis, got"
+        f" {kwargs['custom_step']}"
+    )
+    mock_episodic.vector_field.assert_not_called()
+    mock_episodic.dictionary.assert_not_called()
+
+
+def test_log_payload_vector_field_dispatch() -> None:
+    """A flow payload goes out as a vector-field event."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
+    flow = np.zeros((4, 4, 2), dtype=np.float32)
+
+    flowgames_logging.log_payload(flow, "vision/flow", "vector_field")
+
+    mock_episodic.vector_field.assert_called_once()
+    mock_episodic.image.assert_not_called()
+
+
+def test_log_payload_shares_the_episodic_step_counter() -> None:
+    """Payload events and metric dictionaries share one step sequence."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
+
+    flowgames_logging.log_payload(
+        np.zeros((2, 2), dtype=np.uint8), "vision/image1", "image"
+    )
+    flowgames_logging.log_value(0.5, "vision/metric", "episodic")
+
+    image_step = mock_episodic.image.call_args.kwargs["step"]
+    metric_step = mock_episodic.dictionary.call_args.kwargs["step"]
+    assert (image_step, metric_step) == (0, 1), (
+        "Both event kinds must draw from one monotone scope step, got"
+        f" {(image_step, metric_step)}"
+    )
+
+
+def test_log_payload_episodic_gated_when_episode_not_started() -> None:
+    """Payloads are silently skipped until an episode is active."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episodic_enabled = False
+
+    flowgames_logging.log_payload(
+        np.zeros((2, 2), dtype=np.uint8), "vision/image1", "image"
+    )
+
+    mock_episodic.image.assert_not_called()
+
+
+def test_log_payload_summary_routes_to_summary_logger() -> None:
+    """A summary payload goes to the summary logger."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.summary_start_time = 0.0
+
+    flowgames_logging.log_payload(
+        np.zeros((2, 2), dtype=np.uint8), "vision/image1", "image", "summary"
+    )
+
+    mock_summary.image.assert_called_once()
+    mock_episodic.image.assert_not_called()

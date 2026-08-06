@@ -57,6 +57,7 @@ def build_vision_config(
     sim_frame_rate: float | None = None,
     sim_frame_jitter_s: float = 0.0,
     ground_truth_flow: bool = False,
+    log_full_s: float | None = None,
 ) -> dict[str, Any]:
     """Camera + flow-estimator config; sim uses a self-contained static flow.
 
@@ -74,6 +75,12 @@ def build_vision_config(
         ground_truth_flow: Publish the sim camera's known flow directly
             (zero latency) instead of estimating it, so the flow rate is
             never bounded by estimation compute. Sim only.
+        log_full_s: Optional period (seconds) for the camera node's
+            full-payload capture of the PIV pair and the flow estimate
+            (``log_full_s`` for both streams): the raw tensors go out as
+            goggles image / vector-field events, so the run's local log
+            stores them as files and W&B shows renderings. ``None`` or
+            ``0`` disables the capture.
 
     Returns:
         The vision-node config dict (camera backend + flow estimator + laser).
@@ -121,6 +128,8 @@ def build_vision_config(
         "preallocate": _prealloc,
         "preallocate_fraction": _frac,
     }
+    if log_full_s:
+        config["log_full_s"] = {"image": log_full_s, "flow": log_full_s}
     if RUN_ON_HARDWARE:
         config["image_width"] = 1156
         config["image_height"] = 904

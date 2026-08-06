@@ -23,12 +23,18 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import sys
 
 from experiments.viewer_demo.common import run_demo
+from experiments.viewer_demo.common.timing_check import (
+    check_timing,
+    format_report,
+)
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
     build_viewer_config,
+    expected_timing,
 )
 
 
@@ -61,14 +67,50 @@ def parse_args() -> argparse.Namespace:
             "configs/rates.yaml; the viewer pull rate is raised to match."
         ),
     )
+    parser.add_argument(
+        "--ground-truth-flow",
+        action="store_true",
+        help=(
+            "Publish the sim camera's known flow instead of estimating it "
+            "(zero latency), so a rate-stress run measures the pipeline "
+            "rather than estimation compute. Sim only."
+        ),
+    )
+    parser.add_argument(
+        "--log-full-s",
+        type=float,
+        default=None,
+        help=(
+            "Capture period (seconds) for the PIV pair and the flow "
+            "estimate: the camera node periodically emits the raw payloads "
+            "through goggles, so they land in the run's local log (and, "
+            "with FLOWGAMES_USE_WANDB, in W&B). 0 disables."
+        ),
+    )
+    parser.add_argument(
+        "--timing-test",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "Run for this many seconds, then check every publisher's "
+            "measured cadence (timing/*/dt_pub_* medians) against the "
+            "configured rates and exit non-zero on a mismatch."
+        ),
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     """Build the v1 component list and run the demo until interrupted."""
     args = parse_args()
-    run_demo(
-        build_components(cylinders=args.cylinders, topic_hz=args.topic_hz),
+    results_dir = run_demo(
+        build_components(
+            cylinders=args.cylinders,
+            topic_hz=args.topic_hz,
+            ground_truth_flow=args.ground_truth_flow,
+            log_full_s=args.log_full_s,
+        ),
         build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
         viewer_config=(
             build_viewer_config(
@@ -78,7 +120,16 @@ def main() -> None:
             else None
         ),
         experiment="viewer_demo_v1",
+        run_seconds=args.timing_test,
     )
+    if args.timing_test is not None:
+        verdicts = check_timing(
+            results_dir,
+            expected_timing(topic_hz=args.topic_hz),
+            run_seconds=args.timing_test,
+        )
+        print(format_report(verdicts))
+        sys.exit(0 if all(v.ok for v in verdicts) else 1)
 
 
 if __name__ == "__main__":

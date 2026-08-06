@@ -171,6 +171,29 @@ Optional variant: re-run without `--ground-truth-flow` -- the flow
 panel's rate then shows what the DIS estimator sustains under 100 Hz
 demand (check `nvidia-smi` first; it grabs the GPU).
 
+The judged-in-W&B rate check also has an automated form: add
+`--timing-test 30` (seconds; drop `--viewer`) and the demo runs bounded,
+reads its local log back, and prints one verdict per publisher — the
+median of every `timing/*/dt_pub_*` series against its configured
+period, plus a sample-count check that catches a mid-run stall — with a
+non-zero exit on any mismatch. Add `--log-full-s 2` to also capture the
+PIV pair + flow estimate every 2 s (the same `log_full_s` convention as
+the dashboard): the payloads land under `results/viewer_demo/<run>/` as
+image files and raw `.npy`, and render in the W&B run.
+
+```bash
+FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
+    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
+    GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
+    experiments.viewer_demo.setup_v0.run --topic-hz 100 \
+    --ground-truth-flow --timing-test 30 --log-full-s 2
+```
+
+**Expected:** the report ends with `all series at their configured
+rates` (exit 0): `timing/vision/dt_pub_img_s`, `.../dt_pub_flow_s`,
+`timing/torque/dt_pub_torque_s`, and `timing/maxon/dt_pub_feedback_s`
+all with medians ≈ 10 ms; ~15 captured PIV pairs + flow fields on disk.
+
 #### Step 2 — viewer demo v1: 6 cylinders + propellers at 100 Hz
 
 ```bash
@@ -183,7 +206,23 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
 **Expected:** the same stress on the v1 layout -- one CAN node driving
 all motors. Six cylinder panels plus the propellers all live at 100 Hz,
 ids labeled correctly, commanded/measured overlapping. In W&B:
-`timing/dt_pub_feedback_s` ≈ 10 ms.
+`timing/myactuator/dt_pub_feedback_s` ≈ 10 ms.
+
+The automated form (same flags as step 1; `--ground-truth-flow` keeps
+the 100 Hz flow demand off the estimator so the check judges the
+pipeline):
+
+```bash
+FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
+    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
+    GOGGLES_SOCKET=/run/user/$UID/gg-demo1.sock uv run python -m \
+    experiments.viewer_demo.setup_v1.run --topic-hz 100 --cylinders 6 \
+    --ground-truth-flow --timing-test 30 --log-full-s 2
+```
+
+**Expected:** exit 0 with `timing/vision/dt_pub_img_s`,
+`.../dt_pub_flow_s`, and `timing/myactuator/dt_pub_feedback_s` medians
+≈ 10 ms; the captured payloads under `results/viewer_demo/<run>/`.
 
 #### Step 3 — dashboard in sim
 
@@ -195,15 +234,25 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 
+The dashboard is the environment: it detects what is connected (in sim,
+everything), instantiates the same `FlowGamesEnvironment` the demos run
+-- every node in its own process with the production launcher -- and
+drives the motors through per-actuator agents on the env's action RPC
+plane, their sine parameters set live by the page's sliders. The
+terminal therefore shows the env's component lifecycle (every node
+`ready`), exactly as in steps 1-2.
+
 **Expected:** at <http://localhost:4321> every node runs on its sim
 backend and is detected (nothing spuriously `missing`), the sim motor
 set shows all groups -- cylinders, propellers 19-20, and the seeding
 device's two motors (25, 26) -- torque and motor plots stream (10 Hz
 poll, 20 s window), the sliders command the sim motors and the feedback
-traces overlay the commanded value, and Ctrl-C shuts down gracefully
-(workers joined, no orphan processes). In W&B: the dashboard session
-run with the workers' metrics (`FLOWGAMES_USE_WANDB=true` is the
-dashboard's opt-in, same flag as the demos). PIV/flow capture is off in
+traces overlay the commanded value (a value beyond a motor's cap clamps:
+e.g. the apisqueen propellers pin at 0.25), and Ctrl-C shuts down
+gracefully through the env teardown (processes joined + reaped, no
+orphans). In W&B: the session run comes from the environment
+(`FLOWGAMES_USE_WANDB=true`, same opt-in as the demos) with the
+component nodes' metrics. PIV/flow capture is off in
 this variant: no `camera/image*` or `camera/flow` entries appear.
 
 To also capture the PIV pairs and the flow estimates, add
@@ -236,37 +285,34 @@ uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<
 ```
 
 **Expected — capture cost.** Logging the payloads must not perturb the
-session: the two runs' `timing/camera/dt_loop_s` (acquisition) and
-`timing/camera/dt_display_s` medians must agree, the capture run must add
-no `dropping frames` warning, and the camera badge must hold its
-acquisition rate. A capture costs one image encode and one array write
+session: the two runs' `timing/camera/dt_pub_img_s` and
+`timing/camera/dt_pub_flow_s` medians must agree and the camera badge
+must hold its rate. A capture costs one image encode and one array write
 per stream per period, so at a period of seconds it is expected to sit in
 the noise; a visible shift means the payload path is doing work in the
 loop that it should not.
 
 **Expected — nothing dropped.** The script's step report must say `ok`
-for every scope. A worker stamps its scope with a step per emission and
-the goggles handlers drop any step that arrives below the highest one
-they have seen, so a missing step number is a sample that reached neither
-the session log nor W&B. The captured counts must match the configured
-period: about one PIV pair and one flow field per period of session (the
-first capture arms one period in), with the image and flow counts in step
-with each other.
+for every scope. Every emitter stamps its scope with a step per emission
+and the goggles handlers drop any step that arrives below the highest one
+they have seen, so a step number missing from inside a scope's range is a
+sample that reached neither the session log nor W&B. The captured counts
+must match the configured period: about one PIV pair and one flow field
+per period of session (the first capture arms one period in), with the
+image and flow counts in step with each other.
 
-**Expected — timings match the configured rates.** Every component must
-report, and each median must sit at its configured period: torque
-`timing/torque_N/dt_loop_s` at 20 ms (50 Hz), each actuator at 33 ms
-(30 Hz), `timing/camera/dt_display_s` at 200 ms (5 Hz), and
-`timing/camera/flow_compute_s` below the display period. The camera's
-`dt_loop_s` averages the 17 ms acquisition period, but in sim the second
-image of each pair is served as soon as the pair exists, so its intervals
-alternate short and long and the median reads lower. A missing series
-means a component is not timed. A median above the configured period
-means that loop cannot keep up -- for the camera, compare
-`flow_compute_s` against `dt_display_s` to see whether the estimator is
-what does not fit (on a machine without a CUDA-enabled `jaxlib` the
-estimator runs on the CPU and takes ~145 ms, which leaves the 5 Hz
-display period barely met and caps it near 7 Hz).
+**Expected — timings match the configured rates.** These are the same
+series the demos log, at the dashboard's configured rates: each torque
+node's `timing/torque_N/dt_pub_torque_s` at 20 ms (50 Hz), each
+actuator's `timing/<name>/dt_pub_feedback_s` at 33 ms (30 Hz), the
+camera's `timing/camera/dt_pub_img_s` and `dt_pub_flow_s` at 200 ms
+(5 Hz) with `flow_compute_time_s` well below that period, and the env's
+arrival intervals (`timing/dt_on_<topic>_s`) matching the publish rates.
+A missing series means a component is not timed; a median above the
+configured period means that node cannot keep up (for the camera,
+compare `flow_compute_time_s` against the flow period -- without a
+CUDA-enabled `jaxlib` the estimator runs on the CPU at ~145 ms, which
+leaves the 5 Hz period barely met).
 
 #### Step 4 — open-loop v0: baseline sweep with designed optimum
 

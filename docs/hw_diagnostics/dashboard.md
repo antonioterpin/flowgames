@@ -1,10 +1,12 @@
 # FlowGames dashboard
 
-A config-driven web dashboard that runs every enabled node (torque sensors,
-actuators, camera) in its own background thread and serves a single-page UI:
+A config-driven web dashboard over the **FlowGamesEnvironment**: it detects
+what is connected, instantiates the same environment the demos and
+experiments run — every detected node (torque sensors, actuators, camera) in
+its own process with its production launcher — and serves a single-page UI:
 sliding-window torque plots, per-motor sinusoid controls with an overlaid
-commanded-vs-feedback plot, a live camera + flow stream, and a measured loop
-frequency and status badge per component.
+commanded-vs-feedback plot, a live camera + flow stream, and a measured
+topic rate and status badge per component.
 
 It is a shipped app: the code lives in `src/flowgames/dashboard/` (a sibling
 of the `flowgames.viewer` Flask app), its committed configs live with the
@@ -12,23 +14,34 @@ diagnostics family in `tests/hw_diagnostics/configs/`, and it is the
 all-in-one successor to the individual diagnostic scripts — use it to drive
 and watch the whole setup at once.
 
+Architecturally the dashboard adds nothing to the data plane: the web app
+polls the env as an async, non-acting observer agent (exactly the role the
+browser viewer plays in the demos), and each actuator is driven by its own
+agent process on the env's action RPC plane — a sine agent whose bias /
+amplitude / frequency are set live over the agent's command RPC by the
+page's sliders instead of fixed in config. Timing series, logging, and the
+W&B run all come from the environment and its component nodes, so a
+dashboard session has the same properties (and the same metric names) as a
+demo run — in sim, the behavior is identical.
+
 The dashboard is **dynamic**: every node is enabled in the default config,
-and whatever is not detected at startup simply does not show up. A node whose
-worker fails setup (Maxon unreachable, a torque amplifier unplugged, no
-camera) reports `missing`; the frontend hides its panel — per-sensor card for
-torque — and lists it in a compact "not detected" strip at the top, with the
-reason on hover. A node that breaks **after** being online keeps its panel
-with a red `error` badge: hardware that was there and died must stay visible,
-only hardware that was never there disappears. Detection happens at startup —
-after replugging something, restart the dashboard.
+and whatever is not detected at startup simply does not show up. Detection
+runs *before* the environment is wired: an absent node (Maxon unreachable, a
+torque amplifier unplugged) is left out of the env, the frontend hides its
+panel — per-sensor card for torque — and lists it in a compact "not
+detected" strip at the top, with the reason on hover. A node that passes
+detection but breaks afterwards is a real fault: the environment fails fast
+and every node badge reports the error. Detection happens at startup — after
+replugging something, restart the dashboard.
 
 ## What this tests
 
-- All sensors and actuators running concurrently, each in its own worker.
+- The full environment stack running concurrently — each node in its own
+  process, orchestrated exactly as in the demos and experiments.
 - Live torque readings (one sliding-window plot per sensor).
 - Per-motor sinusoid tracking on the CAN/EPOS motors (commanded vs feedback).
 - Camera acquisition + flow estimation (image / flow magnitude / vorticity).
-- That each loop holds its target rate (shown per component).
+- That each node holds its configured publish rate (shown per component).
 
 ## Running
 
@@ -76,22 +89,23 @@ Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
 `--port` (default `8000`).
 
 W&B is opt-in (same flag as the viewer demos): set
-`FLOWGAMES_USE_WANDB=true` to also stream the session to the
-`FLOWGAMES_WANDB_PROJECT` project. The series follow the component
-naming convention: per-motor `commanded_speed` / `measured_speed`
-(native units) under the actuator node, each torque sensor's
-`torque_raw`, per-node loop intervals under `timing/<node>/dt_loop_s`,
-the hardware-failure logs, and -- when `log_full_s` is configured --
-the periodic PIV pairs and flow estimates. Independently of W&B, every
+`FLOWGAMES_USE_WANDB=true` and the **environment** attaches its W&B
+handler, exactly as in a demo run — the dashboard adds no handler of its
+own. The series are the component nodes' own: each actuator's
+`command_speed` / `measured_speed` (native units) and
+`timing/<node>/dt_pub_feedback_s`, each torque sensor's `torque_filtered`
+and `timing/<node>/dt_pub_torque_s`, the camera's
+`timing/camera/dt_pub_img_s` / `dt_pub_flow_s` / `flow_compute_time_s`,
+the env's `timing/dt_on_<topic>_s` arrival intervals, the
+hardware-failure logs, and — when `log_full_s` is configured — the
+periodic PIV pairs and flow estimates. Independently of W&B, every
 session leaves a local goggles log under `results/dashboard/<session>/`
 (metrics as JSONL, captured payloads as media files). On shutdown that
 directory is additionally uploaded byte-exact as a `dashboard-session`
 W&B artifact, so the session's data can be pulled back from W&B for
-postprocessing. The run identity is the session
-itself: the experiment is `dashboard`, the training run is the
-session's start date and time, the metrics carry `node_id: dashboard`
-with the `episodes` type (the component-logger convention), and
-`backend` records hardware vs sim -- enough to find and compare manual
+postprocessing. The run identity is the session itself: the experiment is
+`dashboard`, the training run is the session's start date and time, and
+`backend` records hardware vs sim — enough to find and compare manual
 sessions when analyzing the data later. Without the flag the dashboard
 is a live diagnostics page only, judged in the browser and the
 terminal.
@@ -112,20 +126,21 @@ so it is data missing from both the session log and W&B; the script
 exits non-zero when it finds one.
 
 ```{note}
-Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers a
-graceful shutdown that stops **and joins** every worker so its teardown runs —
-motors are zeroed and the laser is disabled. A hard `kill -9` (`SIGKILL`) skips
-that, leaving motors spinning / the laser lit, so avoid it.
+Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers
+the environment's graceful shutdown — every node process is stopped and
+joined so its teardown runs (motors zeroed, laser disabled), then a
+force-kill sweep guarantees nothing orphans. A hard `kill -9` (`SIGKILL`)
+skips that, leaving motors spinning / the laser lit, so avoid it.
 ```
 
 ## Configuration
 
 The dashboard is entirely driven by a YAML layout file
 (`tests/hw_diagnostics/configs/dashboard.yaml`). Each section can be turned
-off with
-`enabled: false`; every enabled node is started in its own worker. The
-component configs it points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are
-the same ones the standalone diagnostics use.
+off with `enabled: false`; every enabled (and detected) node becomes one
+component of the environment, in its own process. The component configs it
+points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are the same ones the
+standalone diagnostics use.
 
 Machine-local values (the torque amplifier serials, the calibration
 homography, port pins) are **not** in these committed files: they come from
@@ -158,15 +173,17 @@ torque:
       serial: "24364234"
 ```
 
-- `rate_hz` — the display read rate. The worker sets the GSV stream to this
-  rate (not the config's 1000 Hz) and drains the serial buffer each cycle, so
-  it never backs up and freezes; a stalled stream auto-resyncs.
-- `sensors` — one entry per amplifier. Resolve each amplifier one of three
-  ways (checked in order): `port: /dev/ttyUSBx` pins an exact tty (not stable
-  across replug), `serial: "…"` pins by USB serial number (stable —
-  preferred), `detect_port: true` assigns amplifiers by slot order (fragile
-  if the order swaps). A sensor that cannot be resolved reports `missing` and
-  its card is hidden. Readings are shown raw (N·m).
+- `rate_hz` — the publish rate of each torque node (the plot's sample rate).
+  The sensor itself samples at the node config's `measure_hz` (1000 Hz on
+  hardware) with the configured filter chain — the same production torque
+  node the experiments run.
+- `sensors` — one entry per amplifier, each its own env component. Resolve
+  each amplifier one of three ways (checked in order): `port: /dev/ttyUSBx`
+  pins an exact tty (not stable across replug), `serial: "…"` pins by USB
+  serial number (stable — preferred), `detect_port: true` assigns amplifiers
+  by slot order (fragile if the order swaps). A sensor that cannot be
+  resolved reports `missing`, its card is hidden, and the env runs without
+  it. Readings are shown raw (N·m).
 
 ### `actuators`
 
@@ -208,10 +225,13 @@ actuators:
   not-detected strip and, for bus faults, a checklist in the server log (see
   [MyActuator troubleshooting](myactuator.md#troubleshooting-linux)). Skipped
   in simulation.
-- `rate_hz` — how fast the worker applies the command and reads feedback.
+- `rate_hz` — the actuator's command and feedback rate: its dashboard agent
+  publishes one action per period on the env's action plane, and the node
+  publishes feedback at the same rate.
 - `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
   for a positional ESC (apisqueen) it is the 0-based index. Each card exposes
-  independent `bias` / `amplitude` / `freq` inputs and the motor tracks
+  independent `bias` / `amplitude` / `freq` inputs; the slider values are
+  pushed over the agent's command RPC and the motor tracks
   `clip(bias + amplitude·sin(2π·freq·t))` clamped to its max.
 - `max_command` *(optional)* — a safety ceiling on the commanded value (in the
   actuator's native units). It bounds both the clamp and the UI scale, e.g.
@@ -241,15 +261,16 @@ camera:
 - `config` / `flow_estimator` — the camera and flow-estimator configs (shared
   with the vision diagnostic).
 - `detect_port` — auto-detect the laser serial port (hardware only).
-- `rate_hz` — the **display** rate (flow estimate + JPEG). Acquisition is
-  separate: a dedicated grab thread drains the camera as fast as it delivers
-  frames, so the buffer never overflows and drops frames; the displayed
-  acquisition rate (the camera badge) tells you whether it is keeping up.
+- `rate_hz` — the camera node's publish rate for both streams (the image
+  pair and the flow estimate); the composite re-renders on each fresh flow.
+  Acquisition stays decoupled inside the node (its grab worker drains the
+  camera at the sensor's own pace); the camera badge shows the published
+  image rate.
 - `sim_config` — synthetic-camera parameters used only under `FLOWGAMES_SIM`.
 - `log_full_s` *(optional)* — periodic full-payload capture of the PIV
   pair and the flow estimate, seconds per stream (e.g.
-  `{image: 10.0, flow: 10.0}`), the `log_full_s` convention of the
-  environment's camera node. Due captures are emitted through goggles:
+  `{image: 10.0, flow: 10.0}`), handled by the environment's camera node
+  itself. Due captures are emitted through goggles:
   the pair as image events (`camera/image1`, `camera/image2`), the flow
   as a vector field (`camera/flow`). The session's local storage
   persists them under `results/dashboard/<session>/` — images as files,
@@ -262,12 +283,13 @@ camera:
 
 ## Notes
 
-- **Status vocabulary** per node: `online` (green), `starting`, `warn: …`
-  (transient trouble, stays visible), `error: …` (broke after being online,
-  stays visible with a red badge), and `missing` (not detected at setup — the
-  panel is hidden and the node appears in the "not detected" strip, reason on
-  hover). Worker startup also prints to the server terminal
-  (`[dashboard] <node>: online` / `NOT DETECTED (…)`).
+- **Status vocabulary** per node: `online` (green) once the env reports the
+  component ready, `starting` while it comes up, `error: …` (a detected node
+  failed — the env fails fast and the badge carries the reason), `off`
+  (disabled in config or terminated), and `missing` (not detected at startup
+  — the panel is hidden and the node appears in the "not detected" strip,
+  reason on hover). Node lifecycle also prints to the server terminal
+  (the env's `ready` / `fatal` component reports).
 - **Stop all** zeroes every motor command immediately.
 - The camera stream shows three panels: grayscale image, flow magnitude, and
   vorticity.

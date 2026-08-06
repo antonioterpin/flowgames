@@ -1,17 +1,20 @@
 """Report what a dashboard session left in its local goggles log.
 
 The dashboard attaches a ``gg.LocalStorageHandler`` per session, so
-``results/dashboard/<session>/`` holds everything the workers emitted:
-``log.jsonl`` with the metrics, ``images/`` with the captured PIV pairs,
-``vector_fields/`` with the flow estimates as raw ``.npy``. This script
-summarizes that directory: the timing series per component, the captured
-payload counts, and whether any event was lost on the way to the
-handlers.
+``results/dashboard/<session>/`` holds everything the environment and its
+component nodes emitted: ``log.jsonl`` with the metrics, ``images/`` with
+the captured PIV pairs, ``vector_fields/`` with the flow estimates as raw
+``.npy``. This script summarizes that directory: the timing series per
+component, the captured payload counts, and whether any event was lost on
+the way to the handlers.
 
-Lost data is detectable because each worker stamps its scope with a step
-that increases by one per emission: a step number that never appears is
-an emission the handlers dropped, which they do when a step arrives
-below the highest one they have seen on that scope.
+Lost data is detectable because each emitter stamps its scope with a step
+that increases by one per emission: a step number inside the seen range
+that never appears is an emission the handlers dropped, which they do when
+a step arrives below the highest one they have seen on that scope. The
+range starts at the scope's lowest seen step -- the environment's loggers
+count from 1 while the component nodes count from 0, and neither is a
+drop.
 
 Usage (from the repository root, after a dashboard session):
 
@@ -109,7 +112,9 @@ def _step_report(events: list[dict[str, Any]]) -> tuple[list[str], int]:
 
     A step covers one emission, and a metric dictionary emits one event
     per key, so several events legitimately share a step. A step number
-    that never appears is the dropped one.
+    inside the scope's seen range that never appears is the dropped one;
+    the range floor is the scope's lowest step, since the environment's
+    loggers count from 1 and the component nodes from 0.
 
     Args:
         events: Parsed events.
@@ -127,7 +132,7 @@ def _step_report(events: list[dict[str, Any]]) -> tuple[list[str], int]:
     for scope in sorted(steps):
         seen = steps[scope]
         emitted = set(seen)
-        missing = sorted(set(range(max(emitted) + 1)) - emitted)
+        missing = sorted(set(range(min(emitted), max(emitted) + 1)) - emitted)
         dropped += len(missing)
         note = "ok" if not missing else "DROPPED"
         lines.append(

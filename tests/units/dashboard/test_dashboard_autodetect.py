@@ -1,18 +1,20 @@
 """Tests for the dashboard's startup CAN motor auto-detection.
 
-``_autodetect_motors`` lets a bus scan decide the myactuator motor set so the
-dashboard shows the motors that are actually powered: configured entries label
-the ids that reply, unlisted responders are added, and configured ids that do
-not reply are hidden. When nothing is detected -- an empty scan or a scan
-failure -- the motor list is emptied so the whole actuator is hidden like any
-other absent node. The scan must never take the dashboard down: failures are
-recorded (``detect_note``) and the web server still comes up.
+``wiring._autodetect_motors`` lets a bus scan decide the myactuator motor
+set so the dashboard shows the motors that are actually powered: configured
+entries label the ids that reply, unlisted responders are added, and
+configured ids that do not reply are hidden. When nothing is detected -- an
+empty scan or a scan failure -- the motor list is emptied so the whole
+actuator is left out of the environment like any other absent node. The scan
+must never take the dashboard down: failures are recorded (``detect_note``)
+and the web server still comes up. ``detect_nodes`` gates every probe on the
+hardware backend; in sim the env gets everything as configured.
 """
 
 import pytest
 
 from flowgames import settings
-from flowgames.dashboard import app
+from flowgames.dashboard import wiring
 
 
 class _FakeActuator:
@@ -42,7 +44,7 @@ def on_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
     """Force the hardware path and a trivial actuator-config loader."""
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        app, "load_node_config", lambda _p: {"channel": 0, "bitrate": "1M"}
+        wiring, "load_node_config", lambda _p: {"channel": 0, "bitrate": "1M"}
     )
 
 
@@ -67,7 +69,7 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
 ) -> None:
     """Responders keep labels and order; non-responders hide; extras append."""
     fake = _FakeActuator([[11, 12, 30, 7]])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry(
         [
             {"id": 1, "label": "cylinder 1"},
@@ -77,7 +79,7 @@ def test_hidden_non_responders_kept_responders_and_added_unlisted(
             {"id": 30, "label": "propeller 30"},
         ]
     )
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     motors = config["actuators"][0]["motors"]
     # 1, 2 hidden (no reply); 11, 12, 30 kept in configured order with labels;
     # 7 appended as a generic card.
@@ -102,7 +104,7 @@ def test_added_motors_are_labeled_by_their_id_group(
 ) -> None:
     """Unlisted responders default to their id group's motor label."""
     fake = _FakeActuator([[5, 20, 26, 31]])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry(
         [],
         groups=[
@@ -126,7 +128,7 @@ def test_added_motors_are_labeled_by_their_id_group(
             },
         ],
     )
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert config["actuators"][0]["motors"] == [
         {"id": 5, "label": "cylinder 5"},
         {"id": 20, "label": "propeller 20"},
@@ -143,7 +145,7 @@ def test_two_pass_union_retains_motor_seen_in_only_one_pass(
 ) -> None:
     """A motor that answers only the second probe is still kept."""
     fake = _FakeActuator([[11, 12], [11, 12, 30]])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry(
         [
             {"id": 11, "label": "p11"},
@@ -151,7 +153,7 @@ def test_two_pass_union_retains_motor_seen_in_only_one_pass(
             {"id": 30, "label": "p30"},
         ]
     )
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert _ids(config) == [
         11,
         12,
@@ -167,9 +169,9 @@ def test_empty_scan_hides_the_whole_actuator(
 ) -> None:
     """An empty scan (bus down / access denied) empties the motor list."""
     fake = _FakeActuator([[]])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 1, "label": "a"}, {"id": 2, "label": "b"}])
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert (
         _ids(config) == []
     ), f"An empty scan must leave no motors, got {_ids(config)}"
@@ -184,9 +186,9 @@ def test_detect_channel_overrides_config_channel(
 ) -> None:
     """detect_channel picks the first detected channel for the scan."""
     fake = _FakeActuator([[5]], channels=["2", "0"])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 5, "label": "x"}], detect_channel=True)
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert fake.scan_calls[0][0] == 2, (
         "detect_channel must override the config channel, got"
         f" {fake.scan_calls[0]}"
@@ -201,9 +203,9 @@ def test_failure_hides_the_actuator_and_does_not_raise(
     def _boom(_name: str) -> object:
         raise RuntimeError("driver exploded")
 
-    monkeypatch.setattr(app, "actuator_cls", _boom)
+    monkeypatch.setattr(wiring, "actuator_cls", _boom)
     config = _actuator_entry([{"id": 9, "label": "z"}])
-    app._autodetect_motors(config)  # must not raise
+    wiring._autodetect_motors(config)  # must not raise
     assert (
         _ids(config) == []
     ), f"A scan that raised must leave no motors, got {_ids(config)}"
@@ -221,17 +223,17 @@ def test_actuator_without_scan_bus_keeps_list(
     class _NoScan:
         pass
 
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: _NoScan())
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: _NoScan())
     config = _actuator_entry([{"id": 1, "label": "m"}])
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert _ids(config) == [1], (
         "An actuator with no bus scan keeps its configured motors, got"
         f" {_ids(config)}"
     )
 
 
-def test_simulation_skips_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Under simulation the scan never runs; sim builds from the config."""
+def test_simulation_skips_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under simulation no probe runs; sim builds from the config."""
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     called: list[int] = []
 
@@ -240,9 +242,9 @@ def test_simulation_skips_scan(monkeypatch: pytest.MonkeyPatch) -> None:
             called.append(1)
             return [1]
 
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: _Boom())
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: _Boom())
     config = _actuator_entry([{"id": 1, "label": "m"}])
-    app._autodetect_motors(config)
+    wiring.detect_nodes(config)
     assert not called, "Simulation must never probe a physical bus."
     assert _ids(config) == [
         1
@@ -254,9 +256,9 @@ def test_disabled_actuator_is_not_scanned(
 ) -> None:
     """A disabled actuator entry is skipped even with detect_motors set."""
     fake = _FakeActuator([[11]])
-    monkeypatch.setattr(app, "actuator_cls", lambda _n: fake)
+    monkeypatch.setattr(wiring, "actuator_cls", lambda _n: fake)
     config = _actuator_entry([{"id": 1, "label": "m"}], enabled=False)
-    app._autodetect_motors(config)
+    wiring._autodetect_motors(config)
     assert (
         not fake.scan_calls
     ), f"A disabled actuator must not be scanned, got {fake.scan_calls}"
