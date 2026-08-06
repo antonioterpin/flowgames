@@ -10,6 +10,7 @@ half-initialized device.
 """
 
 import pathlib
+import re
 import threading
 import time
 from unittest.mock import MagicMock
@@ -155,6 +156,7 @@ def test_wandb_attach_is_opt_in(
     ), f"Without the opt-in no W&B handler may attach, got {spy.wandb}"
 
     monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     app._maybe_attach_wandb()
     assert (
         len(spy.wandb) == 1
@@ -167,6 +169,19 @@ def test_wandb_attach_is_opt_in(
     assert handler["scopes"] == [
         "flowgames"
     ], f"The handler must cover the flowgames scope, got {handler}"
+    identity = handler["config"]
+    assert re.fullmatch(
+        r"dashboard-\d{4}-\d{2}-\d{2}", identity["experiment"]
+    ), (
+        "The experiment must group the day's dashboard sessions, got"
+        f" {identity}"
+    )
+    assert re.fullmatch(r"\d{2}-\d{2}-\d{2}", identity["training_run"]), (
+        "The training run must be the session's start time, got" f" {identity}"
+    )
+    assert (
+        identity["backend"] == "sim"
+    ), f"The backend must record sim vs hardware, got {identity}"
 
 
 def test_each_worker_streams_on_its_own_scope(
