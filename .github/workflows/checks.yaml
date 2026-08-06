@@ -21,7 +21,10 @@ jobs:
     # Runner minutes are billed per job rounded up to the minute, so the
     # style and commit-message gates share one job rather than paying that
     # rounding twice on every push.
-    timeout-minutes: 10
+    #
+    # The pair measures ~1 minute with the hook cache cold. Five bounds a
+    # hang close to that without tripping on an ordinary run.
+    timeout-minutes: 5
 
     steps:
       # Full history: commitlint reads the range of commits the push added,
