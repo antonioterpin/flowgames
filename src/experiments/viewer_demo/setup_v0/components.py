@@ -16,10 +16,10 @@ import goggles as gg
 from experiments.viewer_demo.common import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
-    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     build_vision_config,
+    pull_hz_for,
 )
 from flowgames.actuation.units import overlay_scales
 from flowgames.settings import RUN_ON_HARDWARE
@@ -57,8 +57,8 @@ def _torque_config(sampling_hz: float) -> dict[str, Any]:
         # the timing self-test can judge the publish cadence).
         "log_torque": True,
         "sampling_hz": sampling_hz,
-        # The sensor must sample faster than it publishes.
-        "measure_hz": max(2.0 * sampling_hz, 50.0),
+        # The amp's datarate.
+        "measure_hz": 1000,
     }
     if RUN_ON_HARDWARE:
         config.update(
@@ -69,7 +69,6 @@ def _torque_config(sampling_hz: float) -> dict[str, Any]:
             port="/dev/ttyUSB0",
             baud_rate=38400,
             timeout=1,
-            measure_hz=1000,
             filter_configs=[
                 {"type": "ScaleFilter", "parameters": {"scale": -1.0}},
                 {"type": "AverageFilter", "parameters": {"window_size": 100}},
@@ -305,7 +304,7 @@ def build_viewer_config(
         The viewer config dict, ready for the demo runner.
     """
     config = dict(gg.load_configuration(viewer_config_path()))
-    config["pull_hz"] = PULL_HEADROOM * max(_load_rates(topic_hz).values())
+    config["pull_hz"] = pull_hz_for(max(_load_rates(topic_hz).values()))
     _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
     for panel in config.get("panels", []):
         for series in panel.get("series", []):
