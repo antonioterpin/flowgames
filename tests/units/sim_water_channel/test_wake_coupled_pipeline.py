@@ -70,6 +70,9 @@ def test_subset_pushes_recover_the_upstream_advantage(
         },
         sensor_topics=["torque"],
         port=pick_free_port(),
+        # The injected clock advances once per law call, so the closed
+        # form only holds with exactly one call per push.
+        advance_on_push=True,
     )
     server.start()
     monkeypatch.setattr(settings, "CHANNEL_RPC", f"127.0.0.1:{server.port}")

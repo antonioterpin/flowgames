@@ -73,6 +73,11 @@ def _measure_resonant_torque(
         },
         sensor_topics=["torque"],
         port=port,
+        # The drive below applies _N commands back to back with no pacing,
+        # so the law must advance once per push for the window to fill.
+        # This exercises the ActuatorSim -> channel -> sensor chain, not
+        # the tick.
+        advance_on_push=True,
     )
     server.start()
     monkeypatch.setattr(settings, "CHANNEL_RPC", f"127.0.0.1:{server.port}")
