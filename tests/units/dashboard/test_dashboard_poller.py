@@ -43,7 +43,7 @@ def _plan() -> DashboardPlan:
         "myactuator": {1: 1000.0, 19: 1000.0},
         "apisqueen": {0: 1.0, 1: 1.0, 2: 1.0},
     }
-    plan.poll_hz = 80.0
+    plan.pull_hz = 80.0
     return plan
 
 

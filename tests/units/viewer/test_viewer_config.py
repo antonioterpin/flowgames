@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from flowgames.rates import DEFAULT_UI_HZ
 from flowgames.viewer.app import (
     _SERIES_COLORS,
     TRANSFORMS,
@@ -172,7 +173,10 @@ def test_layout_defaults_match_the_frontend() -> None:
 
     assert layout["title"] == "FlowGames viewer", "The title must default"
     assert layout["panels_title"] == "Motors", "The panels title must default"
-    assert layout["poll_hz"] == pytest.approx(4), "poll_hz must default to 4"
+    assert layout["ui_hz"] == pytest.approx(DEFAULT_UI_HZ), (
+        "the browser refresh must default to the shared rate, so the\n"
+        f" viewer and the dashboard redraw alike, got {layout['ui_hz']}"
+    )
     assert layout["window_seconds"] == pytest.approx(
         20
     ), "window_seconds must default to 20"

@@ -1,7 +1,7 @@
 "use strict";
 
 const LAYOUT = window.DASHBOARD_LAYOUT || {};
-const POLL_MS = 1000 / (LAYOUT.poll_hz || 10);
+const POLL_MS = 1000 / (LAYOUT.ui_hz || 10);
 const WINDOW_S = LAYOUT.window_seconds || 20;
 const C_CMD = "#2563eb"; // commanded / torque
 const C_FB = "#d97706"; // feedback

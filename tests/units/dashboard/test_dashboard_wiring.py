@@ -243,9 +243,9 @@ def test_observer_spec_covers_every_plotted_topic(
         "/camera/images",
         "/camera/flow",
     }, "every plotted topic must be observable"
-    assert plan.poll_hz == pytest.approx(
+    assert plan.pull_hz == pytest.approx(
         10.0
-    ), "the in-process observer follows the configured UI rate"
+    ), "the in-process observer pulls at its own configured rate"
 
 
 def test_badges_map_topics_to_ui_nodes(

@@ -118,7 +118,7 @@ def _base_config(**overrides: Any) -> dict[str, Any]:
         "amp": [0.5],
         "bias": [0.25],
         "freq_hz": [0.75],
-        "poll_interval_s": 0.001,
+        "tick_wait_s": 0.001,
     }
     config.update(overrides)
     return config

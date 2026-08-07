@@ -334,7 +334,7 @@ class DashboardPlan:
         actuator_motors: Per actuator: its motor ids, in action order.
         actuator_feedback: Per actuator: whether it publishes feedback.
         missing: UI node name -> reason, for nodes detection left out.
-        poll_hz: The in-process observer/UI sampling rate.
+        pull_hz: The in-process observer's env pull rate.
     """
 
     def __init__(self) -> None:
@@ -349,7 +349,7 @@ class DashboardPlan:
         self.actuator_motors: dict[str, list[int]] = {}
         self.actuator_feedback: dict[str, bool] = {}
         self.missing: dict[str, str] = {}
-        self.poll_hz: float = 10.0
+        self.pull_hz: float = 10.0
         self.torque_rate_hz: float = 0.0
         self.actuator_rate_hz: float = 0.0
 
@@ -688,7 +688,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
             ),
         }
     )
-    plan.poll_hz = float(config.get("poll_hz", 10.0))
+    plan.pull_hz = float(config.get("pull_hz", 10.0))
     return plan
 
 

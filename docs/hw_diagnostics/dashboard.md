@@ -172,7 +172,8 @@ server terminal.
 | key              | meaning                                                  |
 | ---------------- | -------------------------------------------------------- |
 | `title`          | Page title.                                              |
-| `poll_hz`        | Browser, observer, and camera-composite refresh rate (Hz). |
+| `pull_hz`        | The in-process observer's env pull rate (Hz).              |
+| `ui_hz`          | Browser refresh and camera-composite render rate (Hz).     |
 | `window_seconds` | Sliding-window time span shared by **all** plots.        |
 
 The CLI `--topic-hz N` overrides torque, every actuator feedback/command
