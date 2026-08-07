@@ -10,6 +10,8 @@ _ = load_dotenv()
 RUN_ON_HARDWARE = os.getenv("FLOWGAMES_SIM", "false").lower() == "false"
 DEBUG = os.getenv("FLOWGAMES_DEBUG", "false").lower() == "true"
 
+# Every uncoupled sim publisher/command loop defaults to the protocol rate.
+
 # Sim-only: "host:port" of the simulated water channel's RPC state server, set
 # when a run couples its sim backends to the channel (sensors pull, actuators
 # push). Unset on hardware. This is a sim-runtime value, never device config.

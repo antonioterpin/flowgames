@@ -5,6 +5,12 @@ const POLL_MS = 1000 / (LAYOUT.poll_hz || 10);
 const WINDOW_S = LAYOUT.window_seconds || 20;
 const C_CMD = "#2563eb"; // commanded / torque
 const C_FB = "#d97706"; // feedback
+const torqueHistory = {};
+const motorHistory = {};
+let stateCursor = null;
+let stateHistoryId = null;
+let statePollInFlight = false;
+let statePollPending = false;
 
 // ---- motor controls: debounced POST on input ----------------------------
 function sendCommand(card) {
@@ -179,16 +185,62 @@ function applyMotorMax(motorMax) {
     });
 }
 
+function mergeHistory(target, incoming, now, replace) {
+    if (replace) {
+        for (const key in target) delete target[key];
+    }
+    for (const key in incoming) {
+        const history = target[key] || (target[key] = []);
+        history.push(...incoming[key]);
+    }
+    const horizon = now - WINDOW_S;
+    for (const key in target) {
+        const history = target[key];
+        let drop = 0;
+        while (drop < history.length && history[drop][0] < horizon) drop++;
+        if (drop > 0) history.splice(0, drop);
+    }
+}
+
 async function poll() {
+    if (statePollInFlight) {
+        statePollPending = true;
+        return;
+    }
+    statePollInFlight = true;
     try {
-        const data = await (await fetch("/api/state")).json();
+        const url =
+            stateCursor === null
+                ? "/api/state"
+                : "/api/state?since=" + stateCursor;
+        const data = await (await fetch(url)).json();
+        const historyChanged =
+            stateHistoryId !== null && data.history_id !== stateHistoryId;
+        if (historyChanged) {
+            mergeHistory(torqueHistory, {}, data.now || 0, true);
+            mergeHistory(motorHistory, {}, data.now || 0, true);
+            stateHistoryId = data.history_id;
+            stateCursor = null;
+            statePollPending = true;
+            return;
+        }
+        mergeHistory(torqueHistory, data.torque || {}, data.now || 0, false);
+        mergeHistory(motorHistory, data.motors || {}, data.now || 0, false);
+        stateHistoryId = data.history_id;
+        stateCursor = Number(data.cursor);
         applyStatus(data.status || {});
         applyRates(data.rates || {});
-        renderTorque(data.torque || {}, data.now || 0);
-        renderMotors(data.motors || {}, data.now || 0);
+        renderTorque(torqueHistory, data.now || 0);
+        renderMotors(motorHistory, data.now || 0);
         applyMotorMax(data.motor_max || {});
     } catch (e) {
         /* transient: keep polling */
+    } finally {
+        statePollInFlight = false;
+        if (statePollPending) {
+            statePollPending = false;
+            setTimeout(poll, 0);
+        }
     }
     document.getElementById("clock").textContent =
         new Date().toLocaleTimeString();

@@ -148,3 +148,22 @@ def test_latest_measurements_concurrent_writes_do_not_lose_keys(
             )
     finally:
         sys.setswitchinterval(old_switch)
+
+
+def test_full_arrays_skip_duplicate_environment_measurement_logs() -> None:
+    """Camera arrays stay in state but are logged by their component only."""
+    assert not FlowGamesEnvironment._should_log_measurement(
+        np.zeros((2, 256, 256), dtype=np.uint8)
+    ), "an image pair is logged by the camera node, not by the environment"
+    assert not FlowGamesEnvironment._should_log_measurement(
+        np.zeros((16, 16, 2), dtype=np.float32)
+    ), "a flow field is logged by the camera node, not by the environment"
+    assert FlowGamesEnvironment._should_log_measurement(
+        np.array([1.0])
+    ), "a scalar-sized array is a measurement the environment must log"
+    assert FlowGamesEnvironment._should_log_measurement(
+        1.0
+    ), "a plain float is a measurement the environment must log"
+    assert FlowGamesEnvironment._should_log_measurement(
+        {"speed": 10.0}
+    ), "a measurement mapping must still be logged by the environment"

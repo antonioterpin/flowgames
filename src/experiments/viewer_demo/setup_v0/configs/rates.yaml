@@ -1,9 +1,9 @@
 # Publish and acquisition rates for the setup-v0 demo components.
-# `--topic-hz N` overrides every value here with N (a sim rate-stress run).
-torque_hz: 20.0 # torque sensor publish rate
-maxon_feedback_hz: 20.0 # Maxon feedback publish rate
+# Shared hardware and simulation defaults. --topic-hz overrides every rate.
+torque_hz: 30.0 # torque sensor publish rate
+maxon_feedback_hz: 30.0 # Maxon feedback publish rate
 # Camera acquisition rate (image pairs per second) for the sim camera. On
 # hardware, acquisition is paced by the camera_config trigger settings.
-camera_pair_hz: 20.0
-image_hz: 20.0 # published image-pair rate
-flow_hz: 20.0 # published flow rate (one field per pair)
+camera_pair_hz: 30.0
+image_hz: 30.0 # published image-pair rate
+flow_hz: 30.0 # published flow rate (one field per pair)

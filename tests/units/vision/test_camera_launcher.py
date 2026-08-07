@@ -23,14 +23,16 @@ def test_full_payload_logging_drops_deadline_debt(
     logged_at: list[float] = []
     next_full_log = {stream: 0.1}
     full_log_periods = {stream: 0.1}
+    kind = "image" if stream == "image" else "vector_field"
     payloads = tuple(
-        (object(), f"camera/{stream}/{index}") for index in range(payload_count)
+        (object(), f"camera/{stream}/{index}", kind)
+        for index in range(payload_count)
     )
 
     def _record_log(**_: Any) -> None:
         logged_at.append(now)
 
-    monkeypatch.setattr(camera_launcher, "log_value", _record_log)
+    monkeypatch.setattr(camera_launcher, "log_payload", _record_log)
     monkeypatch.setattr(camera_launcher.time, "perf_counter", lambda: now)
 
     first_logged = camera_launcher._log_full_payloads_if_due(

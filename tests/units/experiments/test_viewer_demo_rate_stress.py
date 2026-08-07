@@ -2,7 +2,7 @@
 
 The delivered-rate bar: measured topic rates stay true up to 100 Hz.
 This spawns the real demo and asserts every rate badge reaches its demand, in
-both configurations: the plain 20 Hz demo (`./cmd.sh 1` -- the guard that
+both configurations: the plain 30 Hz demo (`./cmd.sh 1` -- the guard that
 was missing when the default path sagged to ~17.8 Hz images) and the
 100 Hz rate-stress run with the zero-latency ground-truth flow.
 """
@@ -61,7 +61,7 @@ def _measured_rates() -> dict[str, float]:
 @pytest.mark.parametrize(
     ("extra_args", "demand_hz"),
     [
-        pytest.param((), 20.0, id="default-rates"),
+        pytest.param((), 30.0, id="default-rates"),
         pytest.param(
             ("--topic-hz", "100", "--ground-truth-flow"),
             100.0,

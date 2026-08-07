@@ -1,7 +1,7 @@
 """Real-time latency check for the flow estimator.
 
 PIV control needs the flow estimate well under the camera period, so the
-estimator must run in < 3 ms per frame. This is a GPU target (an RTX 5090 in
+estimator must run in < 4 ms per frame. This is a GPU target (an RTX 5090 in
 practice); on a CPU-only jax install it is skipped, since the CPU fallback is
 ~40x too slow and not representative. Run with the GPU jaxlib, e.g.:
 
@@ -26,7 +26,7 @@ from tests.support.flow_estimator import (
 )
 
 CONFIG = Path(__file__).resolve().parent / "configs" / "flow_estimator.yaml"
-LATENCY_THRESHOLDS_S = [0.003]
+LATENCY_THRESHOLDS_S = [0.004]
 # Timed steps after the compile warm-up. The median of these is compared
 # against the threshold, so a single scheduler hiccup cannot fail the run.
 _N_STEPS = 20

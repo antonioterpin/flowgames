@@ -108,6 +108,7 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
     create_component_loggers,
+    log_payload,
     log_value,
     set_loggers,
 )
@@ -248,21 +249,26 @@ def _publish_lifecycle_info(
 def _log_full_payloads_if_due(
     *,
     stream: str,
-    payloads: tuple[tuple[Any, str], ...],
+    payloads: tuple[tuple[Any, str, str], ...],
     now: float,
     full_log_periods: dict[str, float],
     next_full_log: dict[str, float],
 ) -> bool:
-    """Log one due payload set and drop any accumulated deadline debt."""
+    """Log one due payload set and drop any accumulated deadline debt.
+
+    Payloads go out as typed goggles events (``image`` / ``vector_field``),
+    so the attached handlers persist the raw data -- the local storage
+    writes image files and ``.npy`` fields, W&B shows renderings.
+    """
     deadline = next_full_log.get(stream)
     if deadline is None or now < deadline:
         return False
 
-    for value, prefix in payloads:
-        log_value(
+    for value, prefix, kind in payloads:
+        log_payload(
             value=value,
             prefix=prefix,
-            logger_type="episodic",
+            kind=kind,  # type: ignore[arg-type]  (literal from call sites)
         )
     next_full_log[stream] = advance_periodic_deadline(
         deadline=deadline,
@@ -593,8 +599,8 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                     _log_full_payloads_if_due(
                         stream="image",
                         payloads=(
-                            (image_pair[..., 0], f"{name}/image1"),
-                            (image_pair[..., 1], f"{name}/image2"),
+                            (image_pair[..., 0], f"{name}/image1", "image"),
+                            (image_pair[..., 1], f"{name}/image2", "image"),
                         ),
                         now=now,
                         full_log_periods=full_log_periods,
@@ -737,7 +743,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         )
                     _log_full_payloads_if_due(
                         stream="flow",
-                        payloads=((flow, f"{name}/flow"),),
+                        payloads=((flow, f"{name}/flow", "vector_field"),),
                         now=now,
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
