@@ -4,8 +4,8 @@
 per-trial channel server from (``maybe_start_channel``) and take their
 torque-sensor config from (``torque_sensor_config``). These tests pin the
 gating (hardware and channel-less configs get no server), the env-var
-handshake the sim backends connect through, the clock ``time_scale``
-fold-in, and setup_v1's sim-vs-hardware wiring around it: the sim-clean
+handshake the sim backends connect through, and setup_v1's sim-vs-hardware
+wiring around it: the sim-clean
 torque chain, the 0 torque reference, the ``reset_simulation`` reset step,
 and the composition of the ``simulation`` block across config.yaml and the
 teams presets.
@@ -164,26 +164,22 @@ def test_explicit_ids_win_over_the_geometry() -> None:
     ], f"An explicit sim_params.cylinder_ids must win, got {params}"
 
 
-def test_clock_time_scale_is_folded_into_sim_params() -> None:
-    """The env clock's wall speedup reaches the law's time base."""
+def test_the_clock_block_contributes_nothing_to_sim_params() -> None:
+    """The laws share the wall clock, so nothing is folded in from it.
+
+    ``clock.time_scale`` used to be folded in here so a law could convert
+    its wall timestamps to simulated seconds. It scaled the env clock and
+    the laws but not the channel physics or its sensor publishers, so an
+    accelerated run coarsened the physics rather than reproducing the
+    real-time one. With one clock there is nothing to convert.
+    """
     params = resolve_sim_params(
-        {"clock": {"rate_hz": 30.0, "time_scale": 4.0}},
+        {"clock": {"rate_hz": 30.0}},
         {"sim_params": {"cylinder_ids": [1]}},
     )
-    assert params["time_scale"] == pytest.approx(
-        4.0
-    ), f"clock.time_scale must reach the law, got {params}"
-
-
-def test_explicit_time_scale_wins_over_the_clock() -> None:
-    """An explicit sim_params.time_scale overrides the clock block."""
-    params = resolve_sim_params(
-        {"clock": {"time_scale": 4.0}},
-        {"sim_params": {"time_scale": 2.0}},
-    )
-    assert params["time_scale"] == pytest.approx(
-        2.0
-    ), f"An explicit sim_params.time_scale must win, got {params}"
+    assert params == {
+        "cylinder_ids": [1]
+    }, f"the clock block must contribute no sim_params, got {params}"
 
 
 # --- torque_sensor_config --------------------------------------------------

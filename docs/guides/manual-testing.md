@@ -377,7 +377,7 @@ resonance band by +1 Hz to (2, 4), so the **winner must be 4 Hz** (score
 ≈ +1); 2 Hz ≈ -1, 3 Hz ≈ 0. With the default bias the winner would be
 3 Hz -- the argmax moving is the coupling evidence.
 
-#### Step 6 — open-loop v1: baseline sweep, 3x accelerated clock
+#### Step 6 — open-loop v1: baseline sweep
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -385,15 +385,14 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-olo1.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
     teams=cyl1_solo solver=grid_debug viewer=true \
-    n_episodes=2 max_steps_per_episode=600 clock.time_scale=3
+    n_episodes=2 max_steps_per_episode=600
 ```
 
-**Expected:** episodes of 20 simulated seconds in ~6.7 wall seconds, and
-the same designed optimum as v0: **3 Hz wins ≈ +1**, 1 Hz ≈ -1. The
-accelerated run must reproduce the frequencies of a real-time run --
-that validates the law's wall-to-simulated time conversion (re-run with
-`clock.time_scale=1` for the explicit cross-check; scores match). The
-viewer shows the sines playing 3x fast.
+**Expected:** two episodes of 20 s each (600 ticks at 30 Hz), so ~40 s of
+episode time plus startup, and the same designed optimum as v0: **3 Hz
+wins ≈ +1**, 1 Hz ≈ -1. Ticks are real time, so the viewer plays the
+sines at their commanded frequency and a simulated second costs a wall
+second.
 
 #### Step 7 — open-loop v1: 100 Hz environment clock stress
 
@@ -422,7 +421,7 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-olo1p.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_prop3 teams.props.sine.bias=0.5 viewer=true \
-    n_episodes=2 max_steps_per_episode=600 clock.time_scale=3 \
+    n_episodes=2 max_steps_per_episode=600 \
     'solver.params={teams.cyl.sine.freq_hz:[1.0,2.0,3.0],teams.cyl.sine.max_rpm:[150.0]}'
 ```
 
@@ -442,10 +441,11 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_cyl3 solver=nested_optuna viewer=true \
     solver.n_outer_trials=4 solver.n_inner_trials=6 \
-    n_episodes=1 max_steps_per_episode=600 clock.time_scale=3
+    n_episodes=1 max_steps_per_episode=600
 ```
 
-**Expected:** 24 trials, roughly 10-20 min. The equilibrium is
+**Expected:** 24 trials, roughly 20-35 min (one 20 s real-time episode
+per trial plus per-trial startup). The equilibrium is
 closed-form: reducers (upstream, ids 1-3) at (150 RPM, ~3 Hz),
 increasers at (150 RPM, ~1 Hz), value ±1.53. Inner (reducer) trials
 converge toward high frequency at max speed with **reducer score ≈

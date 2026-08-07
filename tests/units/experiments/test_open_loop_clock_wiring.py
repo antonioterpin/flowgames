@@ -63,7 +63,6 @@ class TestSetupV1ClockWiring:
         assert env_config["clock"] == {
             "topic": Topics.CLOCK,
             "rate_hz": CLOCK_RATE_HZ,
-            "time_scale": 1.0,
         }, "the env config carries the real-time 30 Hz clock block"
 
     def test_every_team_agent_samples_the_clock_topic(self) -> None:
@@ -125,18 +124,15 @@ class TestBuildAgentsConfig:
 class TestResolveClock:
     """Trial-level clock overrides."""
 
-    def test_overrides_rate_and_scale(self) -> None:
-        """Trial overrides update rate and scale in the env config."""
+    def test_overrides_the_rate(self) -> None:
+        """A trial override updates the rate in the env config."""
         _, env_config = _v1_configs()
-        topic = _resolve_clock(
-            env_config, {"clock": {"rate_hz": 60.0, "time_scale": 30.0}}
-        )
+        topic = _resolve_clock(env_config, {"clock": {"rate_hz": 60.0}})
         assert topic == Topics.CLOCK, "the topic stays the setup's"
         assert env_config["clock"] == {
             "topic": Topics.CLOCK,
             "rate_hz": 60.0,
-            "time_scale": 30.0,
-        }, "trial overrides replace rate and scale in place"
+        }, "a trial override replaces the rate in place"
 
     def test_rejects_topic_override(self) -> None:
         """A per-trial topic override is rejected."""

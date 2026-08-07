@@ -9,12 +9,10 @@ seconds. Without this gate, an agent with no other observation
 requirements steps as fast as the RPC round-trip allows and exhausts the
 episode step budget in seconds (issue #146).
 
-``time_scale`` decouples simulated time from wall-clock time: each tick
-advances simulated time by ``1 / rate_hz`` seconds while the wall
-interval between ticks is ``1 / (rate_hz * time_scale)``. On hardware
-the scale must stay at 1.0 (the water channel runs in real time); larger
-values compress a 60 s episode into a few wall seconds for validation
-runs without hardware.
+Ticks are real time: each advances simulated time by ``1 / rate_hz``
+seconds and the wall interval between them is the same ``1 / rate_hz``.
+Simulated time and wall time are therefore the same clock, which is what
+makes a sim run comparable to a hardware run sample for sample.
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ from typing import Any
 _MAX_IDLE_WAIT_S = 0.05
 _MIN_IDLE_WAIT_S = 0.001
 
-_CLOCK_CONFIG_KEYS = frozenset({"topic", "rate_hz", "time_scale"})
+_CLOCK_CONFIG_KEYS = frozenset({"topic", "rate_hz"})
 
 
 @dataclass(frozen=True)
@@ -43,33 +41,27 @@ class ClockConfig:
         topic: Name the ticks are published under. The topic is produced
             by the environment itself and must not collide with any bus
             topic the environment subscribes to or publishes.
-        rate_hz: Tick rate in simulated time; each tick advances the
-            published time by ``1 / rate_hz`` seconds.
-        time_scale: Wall-clock speed-up factor. 1.0 ticks in real time;
-            larger values tick faster while the published simulated time
-            still advances by ``1 / rate_hz`` per tick.
+        rate_hz: Tick rate; each tick advances the published time by
+            ``1 / rate_hz`` seconds and waits that long in wall time.
     """
 
     topic: str
     rate_hz: float
-    time_scale: float = 1.0
 
     def __post_init__(self) -> None:
         """Validate field types and ranges."""
         if not isinstance(self.topic, str) or not self.topic:
             raise ValueError("clock 'topic' must be a non-empty string")
-        for name in ("rate_hz", "time_scale"):
-            value = getattr(self, name)
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value <= 0.0
-            ):
-                raise ValueError(
-                    f"clock '{name}' must be a positive finite number, "
-                    f"got {value!r}"
-                )
+        if (
+            isinstance(self.rate_hz, bool)
+            or not isinstance(self.rate_hz, (int, float))
+            or not math.isfinite(self.rate_hz)
+            or self.rate_hz <= 0.0
+        ):
+            raise ValueError(
+                "clock 'rate_hz' must be a positive finite number, "
+                f"got {self.rate_hz!r}"
+            )
 
     @property
     def dt_s(self) -> float:
@@ -78,16 +70,15 @@ class ClockConfig:
 
     @property
     def wall_period_s(self) -> float:
-        """Wall-clock seconds between consecutive ticks."""
-        return 1.0 / (float(self.rate_hz) * float(self.time_scale))
+        """Wall-clock seconds between consecutive ticks (== ``dt_s``)."""
+        return 1.0 / float(self.rate_hz)
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> ClockConfig:
         """Build a :class:`ClockConfig` from a config dict.
 
         Args:
-            config: Mapping with a required ``topic``, a required
-                ``rate_hz``, and an optional ``time_scale``.
+            config: Mapping with a required ``topic`` and ``rate_hz``.
 
         Returns:
             The validated clock configuration.
@@ -106,11 +97,7 @@ class ClockConfig:
         missing = [k for k in ("topic", "rate_hz") if k not in config]
         if missing:
             raise ValueError(f"clock config missing keys: {missing}")
-        return cls(
-            topic=config["topic"],
-            rate_hz=config["rate_hz"],
-            time_scale=config.get("time_scale", 1.0),
-        )
+        return cls(topic=config["topic"], rate_hz=config["rate_hz"])
 
 
 def run_clock(

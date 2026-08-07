@@ -59,9 +59,8 @@ shifted edge) and buy drag through ``p^2``; fixed propellers at the
 **Time base.** Several team agents push commands concurrently and the
 channel recomputes once per push, so a per-push step counter is no time
 base at all. Samples are timestamped with a wall clock (``clock``,
-defaulting to ``time.perf_counter``) multiplied by ``time_scale`` -- the
-environment clock's wall-speedup factor -- so frequencies are recovered
-in *simulated* seconds even in accelerated validation runs.
+defaulting to ``time.perf_counter``), which is also the environment
+clock's base, so recovered frequencies are the commanded ones.
 """
 
 from __future__ import annotations
@@ -90,7 +89,6 @@ class _WakeCoupledConfig:
     freq_shift_gain: float
     freq_shift_neutral: float
     prop_drag_gain: float
-    time_scale: float
     clock: Any
     max_samples: int
     min_samples: int
@@ -153,7 +151,6 @@ class _WakeCoupledConfig:
             ("window_s", window_s),
             ("rpm_ref", float(sim_params.get("rpm_ref", 150.0))),
             ("prop_rpm_ref", float(sim_params.get("prop_rpm_ref", 800.0))),
-            ("time_scale", float(sim_params.get("time_scale", 1.0))),
         ):
             if value <= 0.0:
                 raise ValueError(f"{name} must be > 0, got {value}.")
@@ -176,7 +173,6 @@ class _WakeCoupledConfig:
             freq_shift_gain=float(sim_params.get("freq_shift_gain", 0.0)),
             freq_shift_neutral=float(sim_params.get("freq_shift_neutral", 0.0)),
             prop_drag_gain=float(sim_params.get("prop_drag_gain", 0.0)),
-            time_scale=float(sim_params.get("time_scale", 1.0)),
             clock=sim_params.get("clock", time.perf_counter),
             max_samples=max_samples,
             min_samples=min_samples,
@@ -235,7 +231,7 @@ def _update_window(
         The pruned sample window, the updated persistent state, and
         whether enough simulated time and samples have accumulated.
     """
-    now = float(settings.clock()) * settings.time_scale
+    now = float(settings.clock())
     previous: list[tuple[float, tuple[float, ...]]] = list(
         state_values.get("buf", [])
     )
@@ -333,8 +329,6 @@ def wake_coupled_drag_law(
         freq_shift_neutral: inflow level at which the band is unshifted
             (default 0.0).
         prop_drag_gain: quadratic inflow drag coefficient (default 0.0).
-        time_scale: environment-clock wall speedup; wall timestamps are
-            multiplied by it to recover simulated seconds (default 1.0).
         clock: zero-arg wall-time source (default ``time.perf_counter``).
             Injectable for reproducible tests.
 

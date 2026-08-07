@@ -116,7 +116,6 @@ class _FactoredLawConfig:
     f_high: float
     f_scan_max: float
     update_hz: float
-    time_scale: float
     clock: Any
     max_samples: int
     min_samples: int
@@ -151,9 +150,6 @@ class _FactoredLawConfig:
             4 * min_samples,
             int(np.ceil(8.0 * window_s * update_hz)),
         )
-        time_scale = float(sim_params.get("time_scale", 1.0))
-        if time_scale <= 0.0:
-            raise ValueError(f"time_scale must be > 0, got {time_scale}.")
         return cls(
             window_s=window_s,
             gain=float(sim_params.get("gain", 1.0)),
@@ -161,7 +157,6 @@ class _FactoredLawConfig:
             f_high=f_high,
             f_scan_max=f_scan_max,
             update_hz=update_hz,
-            time_scale=time_scale,
             clock=sim_params.get("clock", time.perf_counter),
             max_samples=max_samples,
             min_samples=min_samples,
@@ -237,7 +232,7 @@ def _update_factored_window(
         The pruned sample window, updated persistent state, and whether enough
         time and samples have accumulated for estimation.
     """
-    now = float(settings.clock()) * settings.time_scale
+    now = float(settings.clock())
     value = float(np.atleast_1d(command)[0])
     previous: list[tuple[float, float]] = list(state_values.get("buf", []))
     buffer = [
@@ -375,8 +370,6 @@ def factored_drag_law(
             neutral (default 0.0).
         freq_shift_neutral: propeller level at which the band is unshifted
             (default 0.0).
-        time_scale: environment-clock wall speedup; wall timestamps are
-            multiplied by it to recover simulated seconds (default 1.0).
         clock: zero-arg wall-time source (default ``time.perf_counter``).
             Injectable for reproducible tests. A wall clock, not a push
             counter: several actuator nodes push concurrently (e.g. the

@@ -89,9 +89,6 @@ def resolve_sim_params(
       flow order, upstream first) and ``propellers``. It describes the
       hardware, so it is not a simulation parameter; the laws read it as
       ``cylinder_ids`` / ``propeller_ids``.
-    - ``clock.time_scale``: a law that timestamps pushes on the wall
-      clock must convert them to simulated seconds when the environment
-      clock runs faster than real time.
 
     Args:
         cfg: Fully-resolved trial config, whose optional ``geometry`` and
@@ -108,9 +105,6 @@ def resolve_sim_params(
             params.setdefault("cylinder_ids", list(geometry["cylinders"]))
         if "propellers" in geometry:
             params.setdefault("propeller_ids", list(geometry["propellers"]))
-    clock = cfg.get("clock")
-    if isinstance(clock, dict) and "time_scale" in clock:
-        params.setdefault("time_scale", float(clock["time_scale"]))
     return params
 
 

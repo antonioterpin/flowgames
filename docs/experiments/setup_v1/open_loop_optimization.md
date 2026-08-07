@@ -89,7 +89,7 @@ attribute the commanded trajectories.
 Every team agent is paced by the environment clock topic
 (`environment.clock`): a team steps once per tick and samples its
 sinusoid at the published simulated time. With the default
-`clock: {rate_hz: 30.0, time_scale: 1.0}` and
+`clock: {rate_hz: 30.0}` and
 `max_steps_per_episode: 1800`, an episode is 1800 ticks at 30 Hz = 60 s,
 and the environment ends it when the tick budget is spent.
 
@@ -100,12 +100,11 @@ length is defined by the clock, not by how fast an agent polls
 (issue #146). Fixed teams keep their reward stream, so an unswept
 adversary with a real reward still reports a meaningful score.
 
-`time_scale` compresses wall time for validation runs without hardware:
-`clock.time_scale=30` plays the same 1800-tick episode in 2 s of wall
-time while the sampled waveforms stay identical in simulated time. Runs
-on hardware must keep `time_scale: 1.0`. Both `clock.rate_hz` and
-`clock.time_scale` are overridable per run from the CLI; the topic name
-is wired by the setup and cannot be overridden.
+Ticks are real time: simulated and wall seconds are the same clock, so a
+sim episode costs the wall time it simulates and is comparable to a
+hardware run sample for sample. `clock.rate_hz` is overridable per run
+from the CLI; the topic name is wired by the setup and cannot be
+overridden.
 
 ### Solvers
 
@@ -212,9 +211,9 @@ hand-computed value. With shielding `sigma` (default 0.5), band edges
 
 The torque baseline in sim is exactly 0, so the per-trial baseline
 calibration (and its reset stability wait) is skipped and the reward uses
-a 0 reference directly, mirroring setup_v0. The environment clock's
-`time_scale` is forwarded to the law, which recovers frequencies in
-simulated seconds, so accelerated validation runs keep the same optima.
+a 0 reference directly, mirroring setup_v0. The law timestamps its
+samples on the same wall clock the environment ticks on, so recovered
+frequencies are the commanded ones with no conversion.
 
 ## Modes of operation
 

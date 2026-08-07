@@ -224,7 +224,6 @@ The optional `clock` config block makes the environment publish a simulated-time
 clock:
   topic: environment.clock  # must not collide with any bus topic
   rate_hz: 30.0             # value advances 1 / rate_hz seconds per tick
-  time_scale: 1.0           # wall speed-up; 1.0 ticks in real time
 ```
 
 An agent that lists the clock topic in its `obs_spec` gets a complete (steppable) delivery only when a fresh tick has arrived, so the tick rate bounds its observation-action loop. This is how open-loop agents with no sensor requirements are paced: without the clock they step as fast as the RPC round-trip allows and exhaust `max_steps_per_episode` in seconds (issue #146).
@@ -234,7 +233,7 @@ Clock behavior:
 - The published value is `tick * (1 / rate_hz)` in seconds, restarting from 0 at every episode start, so waveforms sampled at the clock are reproducible from phase 0 without wall-clock anchoring.
 - With `max_steps_per_episode` set, the environment requests the episode transition after that many accepted ticks. The per-agent step-count check still applies; under clock pacing an agent cannot step more often than the ticks, so the tick budget fires first.
 - Ticks are dropped during episode transitions (like any topic) and the tick count restarts with the next episode.
-- `time_scale > 1` publishes ticks faster than real time while the value still advances by `1 / rate_hz` per tick, compressing e.g. a 60 s episode into a few wall seconds. Runs on hardware must keep `time_scale: 1.0`.
+- Ticks are real time: the wall interval between them is the same `1 / rate_hz` the published value advances by, so simulated and wall seconds are one clock and a sim run is comparable to a hardware run sample for sample.
 - The clock topic is produced by the environment itself; config validation rejects a topic that collides with a bus topic the environment subscribes to or publishes.
 
 See `flowgames/environment/clock.py` for the implementation.
