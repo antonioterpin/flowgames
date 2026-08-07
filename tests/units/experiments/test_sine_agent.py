@@ -15,7 +15,12 @@ from typing import Any
 import portal
 import pytest
 
-from experiments.shared.agents.sine import launch_sine_agent
+from experiments.shared.agents.sine import (
+    MAX_TICK_WAIT_S,
+    MIN_TICK_WAIT_S,
+    launch_sine_agent,
+    tick_wait_for,
+)
 from flowgames.agents.types import AgentsConfig
 
 _CLOCK = "env.clock"
@@ -233,4 +238,118 @@ def _agents_cfg() -> AgentsConfig:
         env_agent_rpc_port=1,
         env_agent_server_name="unused",
         agents={},
+    )
+
+
+class TestCommandRate:
+    """command_hz decides when to act; the clock still gates the loop."""
+
+    def test_command_hz_decimates_actions_without_dropping_ticks(
+        self,
+    ) -> None:
+        """The agent acts at command_hz, consuming every tick in between.
+
+        A tick rate is the simulation's time resolution and its episode
+        budget; how often a controller acts is a separate choice. Acting
+        on every tick welded the two together, so raising the resolution
+        also raised the control rate.
+        """
+        # 100 Hz clock over 0.20 s, acting at 25 Hz -> every 4th tick.
+        script = [
+            _feedback(complete=True, observation={_CLOCK: k / 100.0})
+            for k in range(21)
+        ] + [_RUN_DONE]
+        with _ScriptedAgentServer(script) as server:
+            _run_agent(
+                _base_config(clock_topic=_CLOCK, command_hz=25.0), server.port
+            )
+
+        assert len(server.actions) == 6, (
+            "25 Hz over 0.20 s of simulated time is 6 actions, got"
+            f" {len(server.actions)}"
+        )
+
+    def test_without_command_hz_every_tick_acts(self) -> None:
+        """The default is unchanged: one action per tick."""
+        script = [
+            _feedback(complete=True, observation={_CLOCK: k / 100.0})
+            for k in range(5)
+        ] + [_RUN_DONE]
+        with _ScriptedAgentServer(script) as server:
+            _run_agent(_base_config(clock_topic=_CLOCK), server.port)
+
+        assert (
+            len(server.actions) == 5
+        ), f"every tick must act, got {len(server.actions)}"
+
+    def test_a_new_episode_re_anchors_the_command_clock(self) -> None:
+        """An episode restarts the clock at 0; the agent acts again.
+
+        Without re-anchoring, every episode after the first would skip
+        its opening ticks as "too soon" and the waveform would start
+        late by up to one command period.
+        """
+        script = [
+            _feedback(complete=True, observation={_CLOCK: t})
+            for t in (0.0, 0.04, 0.0, 0.04)
+        ] + [_RUN_DONE]
+        with _ScriptedAgentServer(script) as server:
+            _run_agent(
+                _base_config(clock_topic=_CLOCK, command_hz=25.0), server.port
+            )
+
+        assert len(server.actions) == 4, (
+            "a restarted clock must act from phase 0 again, got"
+            f" {len(server.actions)}"
+        )
+
+
+@pytest.mark.parametrize(
+    ("tick_hz", "expected"),
+    [
+        (0.0, MAX_TICK_WAIT_S),  # unknown -> the cap
+        (30.0, MAX_TICK_WAIT_S),  # 0.1/30 is over the cap
+        (100.0, 0.001),  # 10 ms tick -> 1 ms
+        (10000.0, MIN_TICK_WAIT_S),  # floored: an RPC poll is not free
+    ],
+)
+def test_tick_wait_scales_with_the_clock(
+    tick_hz: float, expected: float
+) -> None:
+    """The poll granularity is a fraction of a tick, capped and floored.
+
+    A fixed wait keeps a constant absolute jitter, so at a high tick rate
+    it becomes a large fraction of the period -- and once two ticks fit
+    between polls, one is lost to the freshness protocol.
+    """
+    assert tick_wait_for(tick_hz) == pytest.approx(
+        expected
+    ), f"a {tick_hz} Hz clock must wait {expected}s between polls"
+
+
+def test_command_slots_stay_on_the_grid() -> None:
+    """Actions land on the command grid, not on last-action + period.
+
+    Anchoring each action on the previous one accumulates the float
+    comparison's error: at 25 Hz over a 100 Hz clock the third slot
+    boundary computes as 0.039999999999999994 < 0.04, so that action is
+    dropped and every later one shifts off the grid (0, .04, .08, .13,
+    .17 instead of every .04). Deriving the slot from the grid keeps the
+    phase exact however the ticks round.
+    """
+    script = [
+        _feedback(complete=True, observation={_CLOCK: k / 100.0})
+        for k in range(21)
+    ] + [_RUN_DONE]
+    with _ScriptedAgentServer(script) as server:
+        _run_agent(
+            _base_config(
+                clock_topic=_CLOCK, command_hz=25.0, freq_hz=[0.0], amp=[0.0]
+            ),
+            server.port,
+        )
+
+    assert len(server.actions) == 6, (
+        "0.20 s at 25 Hz is 6 evenly spaced actions, got"
+        f" {len(server.actions)}"
     )

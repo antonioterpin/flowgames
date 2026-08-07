@@ -265,9 +265,12 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                 "amp": [m.sine.amp for m in team.motors],
                 "bias": [m.sine.bias for m in team.motors],
                 "freq_hz": [m.sine.freq_hz for m in team.motors],
-                # One step per environment clock tick, sampled at the
-                # published simulated time.
+                # Gated on the environment clock, sampled at the
+                # published simulated time. Without a command_hz the
+                # agent acts on every tick; with one it acts at that
+                # rate and the clock only bounds the loop.
                 "clock_topic": Topics.CLOCK,
+                "tick_hz": CLOCK_TICK_HZ,
             },
         }
 
