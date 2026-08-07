@@ -443,9 +443,9 @@ def test_cmd_set_id_verifies_the_readback(
     status = commands.cmd_set_id(_args(new_id=new_id, verify=True, timeout=0.1))
 
     assert status == 0, "A verified set-id must succeed."
-    sleep.assert_called_once_with(
-        0.1
-    ), f"The readback must be paced, got {sleep.call_args_list}"
+    # ``assert_called_once_with`` raises on a mismatch by itself, so it
+    # needs no assert wrapper (and a trailing message would be dead code).
+    sleep.assert_called_once_with(0.1)
     assert (
         bus.wait_for.call_count == 2
     ), "Verification must wait for the ack and then the readback."
