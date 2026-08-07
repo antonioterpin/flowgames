@@ -289,13 +289,13 @@ def test_build_agents_config_marks_async_agents_on_both_planes() -> None:
     )
 
     viewer = config.agents["viewer"]
-    assert (
-        viewer.async_obs and viewer.async_actions
-    ), "an async agent must be async on both planes"
+    assert viewer.async_obs, "an async agent must be async on observations"
+    assert viewer.async_actions, "an async agent must be async on actions"
     sine = config.agents["sine"]
-    assert not (
-        sine.async_obs or sine.async_actions
-    ), "a synchronous agent must stay on both barriers"
+    assert not sine.async_obs, "a sync agent must stay on the obs barrier"
+    assert (
+        not sine.async_actions
+    ), "a sync agent must stay on the action barrier"
 
 
 # ---- build_process_configs --------------------------------------------------
@@ -449,7 +449,7 @@ def test_preflight_ports_aborts_with_the_port_and_a_fix() -> None:
     assert str(port) in message, f"the busy port must be named, got {message}"
     assert "viewer" in message, f"its label must be named, got {message}"
     assert (
-        f"lsof -ti tcp:$p" in message
+        "lsof -ti tcp:$p" in message
     ), f"the message must offer the fix command, got {message}"
 
 
@@ -534,7 +534,7 @@ def test_force_kill_spawned_survives_a_refusing_handle(
 
 
 def test_force_kill_spawned_skips_the_tree_without_a_pid(
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No recorded pid means there is no tree to reap."""
     reaped: list[int] = []
