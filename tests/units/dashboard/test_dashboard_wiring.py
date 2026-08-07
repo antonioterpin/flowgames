@@ -116,7 +116,7 @@ def test_actuator_configs_follow_their_addressing_scheme(
             node.config["sampling_hz"] == 30.0
         ), f"{name} feedback loop must run at the shared configured rate"
     assert all(
-        agent.config["rate_hz"] == 30.0 for agent in plan.agents
+        agent.config["command_hz"] == 30.0 for agent in plan.agents
     ), "every dashboard command agent must run at the shared configured rate"
 
     myactuator = _component(plan, "myactuator")

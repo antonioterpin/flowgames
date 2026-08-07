@@ -109,14 +109,14 @@ def launch_dashboard_agent(
     """Drive one actuator with per-motor sinusoids set over RPC.
 
     Poll ``get_obs`` until the env is ready, then check lifecycle at
-    ``status_hz`` while publishing actions independently at ``rate_hz``. The
+    ``status_hz`` while publishing actions independently at ``command_hz``. The
     difference is where the waveform parameters come from -- a live
     ``_CommandTable`` the dashboard writes through this agent's command
     server instead of static config values.
 
     Args:
         config: Agent config: ``agent_id``, ``action_topic``, ``motor_ids``,
-            ``rate_hz``, ``status_hz``, ``command_port``, and ``caps``
+            ``command_hz``, ``status_hz``, ``command_port``, and ``caps``
             (normalized per-motor
             clamp, keyed by motor id).
         agents_config: AgentsConfig (provides the env agent RPC port).
@@ -132,8 +132,8 @@ def launch_dashboard_agent(
     action_topic = str(config["action_topic"])
     motor_ids = [int(m) for m in config["motor_ids"]]
     caps = {int(k): float(v) for k, v in dict(config["caps"]).items()}
-    rate_hz = float(config["rate_hz"])
-    period = 1.0 / rate_hz if rate_hz > 0.0 else 0.0
+    command_hz = float(config["command_hz"])
+    period = 1.0 / command_hz if command_hz > 0.0 else 0.0
     status_hz = float(config.get("status_hz", 10.0))
     status_period = 1.0 / status_hz if status_hz > 0.0 else 0.0
 
