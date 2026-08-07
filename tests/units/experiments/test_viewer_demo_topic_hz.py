@@ -40,12 +40,12 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
     configs = _configs_by_name(v0.build_components())
     agents = v0.build_agents()
 
-    assert set(rates.values()) == {30.0}, (
-        "every v0 publisher defaults to the configured 30 Hz rate"
-    )
-    assert all(agent.config["rate_hz"] == 30.0 for agent in agents), (
-        "every v0 command loop defaults to the configured 30 Hz rate"
-    )
+    assert set(rates.values()) == {
+        30.0
+    }, "every v0 publisher defaults to the configured 30 Hz rate"
+    assert all(
+        agent.config["rate_hz"] == 30.0 for agent in agents
+    ), "every v0 command loop defaults to the configured 30 Hz rate"
     assert (
         configs["torque"]["sampling_hz"] == rates["torque_hz"]
     ), "the torque sensor publishes at its own configured rate"
@@ -83,7 +83,9 @@ def test_build_components_topic_hz_sets_every_publisher(
     configs = _configs_by_name(v0.build_components(topic_hz=100.0))
     agents = v0.build_agents(topic_hz=100.0)
 
-    assert all(agent.config["rate_hz"] == 100.0 for agent in agents)
+    assert all(
+        agent.config["rate_hz"] == 100.0 for agent in agents
+    ), "every agent must command at the requested rate"
     assert (
         configs["torque"]["sampling_hz"] == 100.0
     ), "torque must publish at the requested rate"
@@ -121,7 +123,9 @@ def test_build_components_ground_truth_flow_swaps_the_estimator(
 def test_build_viewer_config_default_follows_the_shared_rate() -> None:
     """Without --topic-hz the viewer derives its pull rate from YAML."""
     config = v0.build_viewer_config()
-    assert config["pull_hz"] == pytest.approx(PULL_HEADROOM * 30.0)
+    assert config["pull_hz"] == pytest.approx(
+        PULL_HEADROOM * 30.0
+    ), "the default pull rate must be the YAML rate plus the headroom"
 
 
 def test_build_viewer_config_scales_maxon_feedback_onto_the_axis() -> None:
@@ -229,12 +233,22 @@ def test_rate_configuration_is_backend_independent(
 
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(v1, "RUN_ON_HARDWARE", True)
-    assert v0._load_rates(topic_hz=None) == sim_v0
-    assert v1._load_rate(topic_hz=None) == sim_v1
-    assert set(sim_v0.values()) == {30.0}
-    assert sim_v1 == 30.0
-    assert set(v0._load_rates(topic_hz=60.0).values()) == {60.0}
-    assert v1._load_rate(topic_hz=60.0) == 60.0
+    assert (
+        v0._load_rates(topic_hz=None) == sim_v0
+    ), "v0 must load the same defaults on hardware and in simulation"
+    assert (
+        v1._load_rate(topic_hz=None) == sim_v1
+    ), "v1 must load the same default on hardware and in simulation"
+    assert set(sim_v0.values()) == {
+        30.0
+    }, f"every v0 default rate must be the shared 30 Hz, got {sim_v0}"
+    assert sim_v1 == 30.0, f"the v1 default rate must be 30 Hz, got {sim_v1}"
+    assert set(v0._load_rates(topic_hz=60.0).values()) == {
+        60.0
+    }, "--topic-hz must override every v0 rate"
+    assert (
+        v1._load_rate(topic_hz=60.0) == 60.0
+    ), "--topic-hz must override the v1 rate"
 
 
 def test_v1_build_viewer_config_topic_hz_raises_pull_rate() -> None:

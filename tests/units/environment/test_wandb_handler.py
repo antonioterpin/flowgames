@@ -166,8 +166,12 @@ def test_shutdown_worker_leaves_handler_finalization_to_goggles() -> None:
     """FlowGames must not race goggles finalization with a stale DETACH."""
     source = inspect.getsource(FlowGamesEnvironment._shutdown_worker)
 
-    assert "gg.detach" not in source
-    assert "gg.finish() owns" in source
+    assert (
+        "gg.detach" not in source
+    ), "the shutdown worker must not race goggles with a stale DETACH"
+    assert (
+        "gg.finish() owns" in source
+    ), "the note pinning goggles as the finalization owner must stay"
 
 
 def test_wandb_handler_name_survives_a_goggles_round_trip() -> None:
