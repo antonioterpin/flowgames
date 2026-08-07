@@ -402,7 +402,7 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-olo1f.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
     teams=cyl1_solo solver=grid_debug viewer=true \
-    n_episodes=2 max_steps_per_episode=2000 clock.rate_hz=100 \
+    n_episodes=2 max_steps_per_episode=2000 clock.tick_hz=100 \
     '+simulation.sim_params.update_hz=100'
 ```
 

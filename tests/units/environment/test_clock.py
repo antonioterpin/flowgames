@@ -12,7 +12,7 @@ from flowgames.environment.clock import ClockConfig, run_clock
 # A rate fast enough that a full episode of ticks completes in well under
 # a second of wall time, so loop tests stay fast. Ticks are real time, so
 # the rate alone sets both the simulated step and the wall period.
-_FAST = ClockConfig(topic="clock", rate_hz=90_000.0)
+_FAST = ClockConfig(topic="clock", tick_hz=90_000.0)
 
 _JOIN_TIMEOUT_S = 5.0
 
@@ -73,25 +73,25 @@ class TestClockConfig:
     """Validation and derived quantities of ClockConfig."""
 
     def test_derived_periods(self) -> None:
-        """Both periods are 1/rate_hz: the clock ticks in real time."""
-        cfg = ClockConfig(topic="clock", rate_hz=30.0)
-        assert cfg.dt_s == pytest.approx(1.0 / 30.0), "dt is 1/rate_hz"
+        """Both periods are 1/tick_hz: the clock ticks in real time."""
+        cfg = ClockConfig(topic="clock", tick_hz=30.0)
+        assert cfg.dt_s == pytest.approx(1.0 / 30.0), "dt is 1/tick_hz"
         assert cfg.wall_period_s == pytest.approx(
             1.0 / 30.0
-        ), "the wall period is the same 1/rate_hz"
+        ), "the wall period is the same 1/tick_hz"
 
     def test_simulated_and_wall_time_are_one_clock(self) -> None:
         """A tick advances simulated time by exactly what it waits.
 
         The clock used to carry a ``time_scale`` that ticked faster than
-        real time while still advancing simulated time by ``1/rate_hz``.
+        real time while still advancing simulated time by ``1/tick_hz``.
         It scaled the env clock and the laws' timestamps but not the sim
         channel's physics or its sensor publishers, which stayed wall
         paced -- so an "accelerated" run silently coarsened the physics
         instead of reproducing the real-time one. Pin the one-clock
         invariant that replaced it.
         """
-        cfg = ClockConfig.from_config({"topic": "clock", "rate_hz": 30.0})
+        cfg = ClockConfig.from_config({"topic": "clock", "tick_hz": 30.0})
         assert (
             cfg.wall_period_s == cfg.dt_s
         ), "simulated and wall seconds must be the same clock"
@@ -101,15 +101,15 @@ class TestClockConfig:
         [
             ("topic", ""),
             ("topic", 3),
-            ("rate_hz", 0.0),
-            ("rate_hz", -1.0),
-            ("rate_hz", float("inf")),
-            ("rate_hz", True),
+            ("tick_hz", 0.0),
+            ("tick_hz", -1.0),
+            ("tick_hz", float("inf")),
+            ("tick_hz", True),
         ],
     )
     def test_invalid_fields_raise(self, field: str, value: object) -> None:
         """Empty topics and non-positive rates are rejected."""
-        kwargs: dict = {"topic": "clock", "rate_hz": 30.0}
+        kwargs: dict = {"topic": "clock", "tick_hz": 30.0}
         kwargs[field] = value
         with pytest.raises(ValueError, match="clock"):
             ClockConfig(**kwargs)
@@ -118,11 +118,11 @@ class TestClockConfig:
         """A typoed clock key fails instead of being ignored."""
         with pytest.raises(ValueError, match="unknown keys"):
             ClockConfig.from_config(
-                {"topic": "clock", "rate_hz": 30.0, "time_scal": 1.0}
+                {"topic": "clock", "tick_hz": 30.0, "time_scal": 1.0}
             )
 
     def test_from_config_rejects_missing_keys(self) -> None:
-        """Topic and rate_hz are required; a non-dict block is rejected."""
+        """Topic and tick_hz are required; a non-dict block is rejected."""
         with pytest.raises(ValueError, match="missing keys"):
             ClockConfig.from_config({"topic": "clock"})
         with pytest.raises(ValueError, match="must be a dict"):
@@ -205,7 +205,7 @@ class TestRunClock:
     def test_wall_pacing_matches_the_rate(self) -> None:
         """Consecutive ticks are separated by the wall period."""
         # 100 Hz -> 10 ms period; 5 ticks take >= 40 ms.
-        cfg = ClockConfig(topic="clock", rate_hz=100.0)
+        cfg = ClockConfig(topic="clock", tick_hz=100.0)
         with _Harness(cfg, max_ticks=5) as h:
             start = time.perf_counter()
             h.active = True

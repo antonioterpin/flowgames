@@ -221,7 +221,7 @@ def build_agents(
                 "freq_hz": freq_hz,
                 "bias": bias,
                 # The command loop rides the feedback rate, as in v0.
-                "rate_hz": rate_hz,
+                "command_hz": rate_hz,
             },
             obs_spec=[],
         ),

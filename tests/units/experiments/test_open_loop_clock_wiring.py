@@ -17,7 +17,7 @@ from experiments.open_loop_optimization.common.run_one import (
     _resolve_clock,
 )
 from experiments.open_loop_optimization.setup_v1.base_configs import (
-    CLOCK_RATE_HZ,
+    CLOCK_TICK_HZ,
     build_base_configs,
     team_agent_id,
     teams_from_config,
@@ -62,7 +62,7 @@ class TestSetupV1ClockWiring:
         _, env_config = _v1_configs()
         assert env_config["clock"] == {
             "topic": Topics.CLOCK,
-            "rate_hz": CLOCK_RATE_HZ,
+            "tick_hz": CLOCK_TICK_HZ,
         }, "the env config carries the real-time 30 Hz clock block"
 
     def test_every_team_agent_samples_the_clock_topic(self) -> None:
@@ -124,14 +124,14 @@ class TestBuildAgentsConfig:
 class TestResolveClock:
     """Trial-level clock overrides."""
 
-    def test_overrides_the_rate(self) -> None:
+    def test_overrides_the_tick_rate(self) -> None:
         """A trial override updates the rate in the env config."""
         _, env_config = _v1_configs()
-        topic = _resolve_clock(env_config, {"clock": {"rate_hz": 60.0}})
+        topic = _resolve_clock(env_config, {"clock": {"tick_hz": 60.0}})
         assert topic == Topics.CLOCK, "the topic stays the setup's"
         assert env_config["clock"] == {
             "topic": Topics.CLOCK,
-            "rate_hz": 60.0,
+            "tick_hz": 60.0,
         }, "a trial override replaces the rate in place"
 
     def test_rejects_topic_override(self) -> None:
@@ -143,7 +143,7 @@ class TestResolveClock:
     def test_no_clock_setup_stays_unpaced(self) -> None:
         """Setups without a clock ignore trial clock overrides."""
         env_config: dict = {"env_node_name": "environment"}
-        topic = _resolve_clock(env_config, {"clock": {"rate_hz": 60.0}})
+        topic = _resolve_clock(env_config, {"clock": {"tick_hz": 60.0}})
         assert topic is None, "no clock topic without a clock block"
         assert (
             "clock" not in env_config
