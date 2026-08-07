@@ -15,14 +15,14 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 import goggles as gg
 import numpy as np
 
 from flowgames.dashboard.state import DashboardState
 from flowgames.dashboard.wiring import (
-    CAMERA,
     FLOW_TOPIC,
     IMAGES_TOPIC,
     OBSERVER_AGENT_ID,
@@ -151,9 +151,7 @@ class DashboardPoller(threading.Thread):
                     name, _STATUS_MAP.get(env_state, env_state)
                 )
 
-    def _ingest_counts(
-        self, obs_counts: Any, now: float | None = None
-    ) -> None:
+    def _ingest_counts(self, obs_counts: Any, now: float | None = None) -> None:
         """Track arrival counts and refresh the rate badges ~2x/s."""
         if obs_counts is None:
             return
@@ -176,7 +174,7 @@ class DashboardPoller(threading.Thread):
 
     # ---- observation ingest ---------------------------------------------
 
-    def _ingest(
+    def _ingest(  # noqa: PLR0912 - one pass over a heterogeneous obs dict
         self,
         obs: dict[str, Any],
         fresh: set[str],

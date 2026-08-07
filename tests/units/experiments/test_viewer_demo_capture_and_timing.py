@@ -60,13 +60,19 @@ def test_vision_config_log_full_s_off_by_default(
 def test_v0_components_pass_the_capture_period_to_the_camera() -> None:
     """v0's vision node receives the capture period."""
     configs = {c.name: c.config for c in v0.build_components(log_full_s=3.0)}
-    assert configs[v0.VISION]["log_full_s"] == {"image": 3.0, "flow": 3.0}, "one CLI period must arm both v0 capture streams"
+    assert configs[v0.VISION]["log_full_s"] == {
+        "image": 3.0,
+        "flow": 3.0,
+    }, "one CLI period must arm both v0 capture streams"
 
 
 def test_v1_components_pass_the_capture_period_to_the_camera() -> None:
     """v1's vision node receives the capture period."""
     configs = {c.name: c.config for c in v1.build_components(log_full_s=3.0)}
-    assert configs[v1.VISION]["log_full_s"] == {"image": 3.0, "flow": 3.0}, "one CLI period must arm both v1 capture streams"
+    assert configs[v1.VISION]["log_full_s"] == {
+        "image": 3.0,
+        "flow": 3.0,
+    }, "one CLI period must arm both v1 capture streams"
 
 
 def test_v0_publishers_log_their_cadence() -> None:
@@ -77,8 +83,12 @@ def test_v0_publishers_log_their_cadence() -> None:
     emitted only when the node's log flag is on.
     """
     configs = {c.name: c.config for c in v0.build_components()}
-    assert configs[v0.TORQUE]["log_torque"] is True, "the torque node must log so its dt_pub series exists"
-    assert configs[v0.MAXON]["log_feedback"] is True, "the maxon node must log so its dt_pub series exists"
+    assert (
+        configs[v0.TORQUE]["log_torque"] is True
+    ), "the torque node must log so its dt_pub series exists"
+    assert (
+        configs[v0.MAXON]["log_feedback"] is True
+    ), "the maxon node must log so its dt_pub series exists"
 
 
 # ---- expected-timing maps ---------------------------------------------------
@@ -120,8 +130,12 @@ def test_check_timing_passes_series_on_their_configured_rate(
     verdicts = check_timing(
         tmp_path, {"timing/vision/dt_pub_img_s": 0.05}, run_seconds=5.0
     )
-    assert [v.ok for v in verdicts] == [True], "a series at its configured rate must pass"
-    assert "all series at their configured rates" in format_report(verdicts), "the report must state the clean verdict"
+    assert [v.ok for v in verdicts] == [
+        True
+    ], "a series at its configured rate must pass"
+    assert "all series at their configured rates" in format_report(
+        verdicts
+    ), "the report must state the clean verdict"
 
 
 def test_check_timing_fails_a_median_off_the_configured_rate(
@@ -136,7 +150,9 @@ def test_check_timing_fails_a_median_off_the_configured_rate(
         tmp_path, {"timing/vision/dt_pub_img_s": 0.05}, run_seconds=5.0
     )
     assert not verdicts[0].ok, "a median above the period must fail"
-    assert "off the configured" in verdicts[0].note, "the note must name the cadence mismatch"
+    assert (
+        "off the configured" in verdicts[0].note
+    ), "the note must name the cadence mismatch"
 
 
 def test_check_timing_fails_a_missing_series(tmp_path: Path) -> None:
@@ -147,7 +163,9 @@ def test_check_timing_fails_a_missing_series(tmp_path: Path) -> None:
     )
     assert not verdicts[0].ok, "an absent series must fail"
     assert verdicts[0].count == 0, "an absent series has no samples"
-    assert "missing" in verdicts[0].note, "the note must say the series is missing"
+    assert (
+        "missing" in verdicts[0].note
+    ), "the note must say the series is missing"
 
 
 def test_check_timing_fails_a_stalled_publisher(tmp_path: Path) -> None:
@@ -159,7 +177,9 @@ def test_check_timing_fails_a_stalled_publisher(tmp_path: Path) -> None:
     verdicts = check_timing(
         tmp_path, {"timing/vision/dt_pub_img_s": 0.05}, run_seconds=60.0
     )
-    assert not verdicts[0].ok, "too few samples must fail despite a clean median"
+    assert not verdicts[
+        0
+    ].ok, "too few samples must fail despite a clean median"
     assert "stalled" in verdicts[0].note, "the note must point at the stall"
 
 
@@ -180,7 +200,9 @@ def test_read_timing_series_skips_malformed_and_non_metric_lines(
         )
         + "\n"
     )
-    assert read_timing_series(tmp_path) == {"timing/x": [0.5]}, "only numeric timing metrics may be collected"
+    assert read_timing_series(tmp_path) == {
+        "timing/x": [0.5]
+    }, "only numeric timing metrics may be collected"
 
 
 def test_read_timing_series_requires_the_log(tmp_path: Path) -> None:
