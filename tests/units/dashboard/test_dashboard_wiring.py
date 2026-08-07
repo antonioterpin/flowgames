@@ -78,7 +78,7 @@ def test_sim_plan_spawns_one_command_agent_per_actuator(
 def test_torque_node_config_matches_the_diagnostics_node(
     sim: None, config: dict[str, Any]
 ) -> None:
-    """The torque node publishes and logs at the dashboard rate; sim paced."""
+    """The torque node publishes and logs at the dashboard rate."""
     plan = wiring.build_plan(config)
     node = _component(plan, "torque_1")
     assert (
@@ -94,9 +94,11 @@ def test_torque_node_config_matches_the_diagnostics_node(
     assert (
         node.config["sampling_hz"] == 30
     ), "both backends use the configured 30 Hz"
-    assert (
-        node.config["measure_hz"] == 60
-    ), "the sim sensor samples faster than it publishes"
+    assert node.config["measure_hz"] == 1000, (
+        "the sim sensor reads at the device rate from the node config,"
+        f" not one derived from the publish rate, got"
+        f" {node.config['measure_hz']}"
+    )
     assert "sim_config" in node.config, "sim needs a visible synthetic signal"
     assert node.observe_topics == [
         "/torque_1/value"

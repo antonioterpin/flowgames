@@ -22,7 +22,6 @@ from experiments.viewer_demo.common import (
     pull_hz_for,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.rates import sim_measure_hz_for
 from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
@@ -58,6 +57,8 @@ def _torque_config(sampling_hz: float) -> dict[str, Any]:
         # the timing self-test can judge the publish cadence).
         "log_torque": True,
         "sampling_hz": sampling_hz,
+        # The amp's datarate.
+        "measure_hz": 1000,
     }
     if RUN_ON_HARDWARE:
         config.update(
@@ -68,16 +69,12 @@ def _torque_config(sampling_hz: float) -> dict[str, Any]:
             port="/dev/ttyUSB0",
             baud_rate=38400,
             timeout=1,
-            measure_hz=1000,
             filter_configs=[
                 {"type": "ScaleFilter", "parameters": {"scale": -1.0}},
                 {"type": "AverageFilter", "parameters": {"window_size": 100}},
             ],
         )
     else:
-        # Sim has no device, so the read loop is paced off the publish
-        # rate. On hardware the amp's own datarate above wins.
-        config["measure_hz"] = sim_measure_hz_for(sampling_hz)
         config["sim_config"] = {"sin_freq_hz": 0.25, "sin_amplitude": 0.05}
     return config
 
