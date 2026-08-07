@@ -112,7 +112,7 @@ def _resolve_clock(
 ) -> str | None:
     """Apply trial clock overrides to ``env_config``; return the topic.
 
-    The trial config may tune the environment clock (e.g. ``rate_hz``).
+    The trial config may tune the environment clock (e.g. ``tick_hz``).
     The topic itself is wired by the setup's base config into both the
     env and the agents, so a per-trial topic override would desync them
     and is rejected. Setups without a clock (no ``clock`` in their env

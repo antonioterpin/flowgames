@@ -5,7 +5,7 @@
 name: viewer
 host: 0.0.0.0
 port: 9925         # HTTP port the browser connects to
-poll_hz: 6                  # browser plot-refresh rate
+ui_hz: 10                   # browser plot-refresh rate
 # Oversample the pipeline so per-stream rates are measured accurately up to
 # ~80 Hz; only topics flagged new by the env are counted, so polling faster
 # is harmless.

@@ -156,7 +156,7 @@ The dashboard is entirely driven by a YAML layout file
 off with `enabled: false`; every enabled (and detected) node becomes one
 component of the environment, in its own process. The component configs it
 points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are the same ones the
-standalone diagnostics use. Each section's `rate_hz` applies identically on
+standalone diagnostics use. Each section's `sampling_hz` applies identically on
 hardware and in simulation; change the YAML value to override it.
 
 Machine-local values (the torque amplifier serials, the calibration
@@ -172,19 +172,20 @@ server terminal.
 | key              | meaning                                                  |
 | ---------------- | -------------------------------------------------------- |
 | `title`          | Page title.                                              |
-| `poll_hz`        | Browser, observer, and camera-composite refresh rate (Hz). |
+| `pull_hz`        | The in-process observer's env pull rate (Hz).              |
+| `ui_hz`          | Browser refresh and camera-composite render rate (Hz).     |
 | `window_seconds` | Sliding-window time span shared by **all** plots.        |
 
 The CLI `--topic-hz N` overrides torque, every actuator feedback/command
 loop, and both camera streams for one session on either backend. Without it,
-the YAML `rate_hz` values apply.
+the YAML `sampling_hz` values apply.
 
 ### `torque`
 
 ```yaml
 torque:
   enabled: true
-  rate_hz: 30             # hardware and simulation publish rate
+  sampling_hz: 30             # hardware and simulation publish rate
   sensors:                # one card + plot per entry; add as many as you have
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
@@ -194,7 +195,7 @@ torque:
       serial: "24364234"
 ```
 
-- `rate_hz` — the publish rate of each torque node on either backend.
+- `sampling_hz` — the publish rate of each torque node on either backend.
   The sensor itself samples at the node config's `measure_hz` (1000 Hz on
   hardware) with the configured filter chain — the same production torque
   node the experiments run.
@@ -217,7 +218,7 @@ actuators:
     config: tests/hw_diagnostics/configs/myactuator.yaml
     detect_channel: true              # CAN channel (myactuator); else
                                       # detect_port
-    rate_hz: 30                       # hardware and simulation loop
+    sampling_hz: 30                       # hardware and simulation loop
     groups:                           # optional id-range sub-sections
       - {label: "cylinders", motor_label: "cylinder", min: 1, max: 18}
     motors:
@@ -246,7 +247,7 @@ actuators:
   not-detected strip and, for bus faults, a checklist in the server log (see
   [MyActuator troubleshooting](myactuator.md#troubleshooting-linux)). Skipped
   in simulation.
-- `rate_hz` — the actuator's command and feedback rate: its dashboard agent
+- `sampling_hz` — the actuator's command and feedback rate: its dashboard agent
   publishes one action per period on the env's action plane, and the node
   publishes feedback at the same rate.
 - `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
@@ -271,7 +272,7 @@ camera:
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
-  rate_hz: 30             # hardware and simulation publish rate
+  sampling_hz: 30             # hardware and simulation publish rate
   sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
     image_shape: [256, 256]
     seeding_density_range: [0.02, 0.04]
@@ -282,7 +283,7 @@ camera:
 - `config` / `flow_estimator` — the camera and flow-estimator configs (shared
   with the vision diagnostic).
 - `detect_port` — auto-detect the laser serial port (hardware only).
-- `rate_hz` — the camera node's publish rate for both streams (the image
+- `sampling_hz` — the camera node's publish rate for both streams (the image
   pair and the flow estimate); the composite re-renders on each fresh flow.
   Acquisition stays decoupled inside the node (its grab worker drains the
   camera at the sensor's own pace); the camera badge shows the published

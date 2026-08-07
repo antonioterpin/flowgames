@@ -334,7 +334,7 @@ class DashboardPlan:
         actuator_motors: Per actuator: its motor ids, in action order.
         actuator_feedback: Per actuator: whether it publishes feedback.
         missing: UI node name -> reason, for nodes detection left out.
-        poll_hz: The in-process observer/UI sampling rate.
+        pull_hz: The in-process observer's env pull rate.
     """
 
     def __init__(self) -> None:
@@ -349,7 +349,7 @@ class DashboardPlan:
         self.actuator_motors: dict[str, list[int]] = {}
         self.actuator_feedback: dict[str, bool] = {}
         self.missing: dict[str, str] = {}
-        self.poll_hz: float = 10.0
+        self.pull_hz: float = 10.0
         self.torque_rate_hz: float = 0.0
         self.actuator_rate_hz: float = 0.0
 
@@ -548,7 +548,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
 
     torque = config.get("torque", {})
     if torque.get("enabled"):
-        rate_hz = float(torque.get("rate_hz", 30))
+        rate_hz = float(torque.get("sampling_hz", 30))
         plan.torque_rate_hz = rate_hz
         for sensor in torque.get("sensors", []):
             name = sensor["name"]
@@ -586,7 +586,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
             continue
         motor_ids = [int(m["id"]) for m in a["motors"]]
         try:
-            rate_hz = float(a.get("rate_hz", 30))
+            rate_hz = float(a.get("sampling_hz", 30))
             node_config = _actuator_node_config(
                 a,
                 motor_ids,
@@ -628,7 +628,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
                 config={
                     "action_topic": action_topic(name),
                     "motor_ids": motor_ids,
-                    "rate_hz": rate_hz,
+                    "command_hz": rate_hz,
                     # These agents consume no observations. Poll lifecycle
                     # separately instead of issuing get_obs before every action.
                     "status_hz": status_hz_for(rate_hz),
@@ -655,7 +655,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
     camera = config.get("camera", {})
     if camera.get("enabled"):
         try:
-            camera_rate_hz = float(camera.get("rate_hz", 30))
+            camera_rate_hz = float(camera.get("sampling_hz", 30))
             node_config = _camera_node_config(
                 camera,
                 hardware=RUN_ON_HARDWARE,
@@ -688,7 +688,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
             ),
         }
     )
-    plan.poll_hz = float(config.get("poll_hz", 10.0))
+    plan.pull_hz = float(config.get("pull_hz", 10.0))
     return plan
 
 

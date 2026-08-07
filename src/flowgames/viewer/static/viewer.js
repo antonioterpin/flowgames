@@ -8,7 +8,7 @@
     const layout = window.VIEWER_LAYOUT || {
         streams: [],
         panels: [],
-        poll_hz: 4,
+        ui_hz: 10,
     };
     const WINDOW_S = layout.window_seconds || 20;
     const clock = document.getElementById("clock");
@@ -119,7 +119,7 @@
         }
     }
 
-    const periodMs = 1000 / (layout.poll_hz || 4);
+    const periodMs = 1000 / (layout.ui_hz || 10);
     pollStatus();
     pollState();
     setInterval(pollStatus, periodMs);

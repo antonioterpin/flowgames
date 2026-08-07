@@ -24,6 +24,11 @@ PULL_HEADROOM = 1.6
 # rate which has genuinely dropped shows up while someone is watching.
 RATE_WINDOW_S = 4.0
 
+# Browser refresh rate for the viewer and the dashboard. A plot redraw
+# is not a measurement, so this only has to look smooth; the observer's
+# pull rate is what decides whether the numbers are true.
+DEFAULT_UI_HZ = 10.0
+
 # Ceiling on an agent's lifecycle poll. An agent that consumes no
 # observations still has to notice a run ending, but at the command rate
 # that would issue a get_obs before every action for no reason.

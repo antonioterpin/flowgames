@@ -14,10 +14,41 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesAction
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 
-# Sleep between observation polls while waiting for a fresh clock tick.
-# Bounds the RPC load on the environment: at the default, an agent polls
-# at most ~500 times per second instead of busy-waiting at RPC speed.
-DEFAULT_CLOCK_POLL_INTERVAL_S: float = 0.002
+# How long to wait between re-polls while no fresh clock tick has
+# arrived. A wait granularity, not a rate: it bounds tick latency, it
+# paces nothing. Derived from the tick rate rather than fixed, so the
+# jitter it adds stays a fraction of a tick instead of growing with the
+# rate -- and so two ticks can never land between polls, which would
+# lose one to the freshness protocol. Capped and floored because each
+# poll is an RPC round-trip, not a local spin: polling far faster loads
+# the environment's RPC server and adds more jitter than it removes.
+MAX_TICK_WAIT_S: float = 0.002
+TICK_WAIT_FRACTION: float = 0.1
+MIN_TICK_WAIT_S: float = 0.0002
+
+# Nudge for the command-slot division: a tick that lands exactly on a
+# slot boundary must count as that slot, and binary floats put such a
+# tick a few ULPs either side of it.
+_SLOT_EPS: float = 1e-9
+
+
+def tick_wait_for(tick_hz: float) -> float:
+    """Poll granularity for an agent gated on a ``tick_hz`` clock.
+
+    Args:
+        tick_hz: The environment clock's tick rate, or ``0`` when the
+            agent does not know it (then the cap applies).
+
+    Returns:
+        A wait bounded to a fraction of the tick period, capped so a
+        slow clock does not idle and floored so a fast one does not
+        flood the RPC server.
+    """
+    if tick_hz <= 0.0:
+        return MAX_TICK_WAIT_S
+    return max(
+        MIN_TICK_WAIT_S, min(MAX_TICK_WAIT_S, TICK_WAIT_FRACTION / tick_hz)
+    )
 
 
 @dataclass(frozen=True)
@@ -32,7 +63,7 @@ class _SineConfig:
     biases: list[float]
     period: float
     clock_topic: str | None
-    poll_interval_s: float
+    tick_wait_s: float
 
 
 def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
@@ -70,7 +101,7 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
                 f"amp={amplitude}. Constraint: abs(bias) + abs(amp) <= 1.0"
             )
 
-    rate_hz = float(config.get("rate_hz", 0.0))
+    command_hz = float(config.get("command_hz", 0.0))
     clock_topic = config.get("clock_topic")
     return _SineConfig(
         agent_id=str(config["agent_id"]),
@@ -79,10 +110,13 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
         amplitudes=amplitudes,
         frequencies=frequencies,
         biases=biases,
-        period=1.0 / rate_hz if rate_hz > 0.0 else 0.0,
+        period=1.0 / command_hz if command_hz > 0.0 else 0.0,
         clock_topic=str(clock_topic) if clock_topic is not None else None,
-        poll_interval_s=float(
-            config.get("poll_interval_s", DEFAULT_CLOCK_POLL_INTERVAL_S)
+        tick_wait_s=float(
+            config.get(
+                "tick_wait_s",
+                tick_wait_for(float(config.get("tick_hz", 0.0))),
+            )
         ),
     )
 
@@ -188,14 +222,23 @@ def _publish_commands(
 
 
 def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
-    """Step once per fresh environment clock tick.
+    """Gate on the environment clock; act at ``command_hz``.
 
-    A step requires a complete delivery (the clock topic fresh since the
-    last step); anything else -- partial deliveries between ticks,
-    not-ready during episode transitions -- is waited out at
-    ``poll_interval_s``. The published simulated time is the sine's time
-    base, so every episode observes the waveform from phase 0 without
-    wall-clock anchoring.
+    The clock gates the loop: a step needs a complete delivery (the clock
+    topic fresh since the last step), and anything else -- partial
+    deliveries between ticks, not-ready during episode transitions -- is
+    waited out at ``tick_wait_s``. That is what stops an agent with no
+    sensor requirements from spinning at RPC speed (issue #146).
+
+    Acting is separate. With ``command_hz`` unset the agent acts on every
+    tick, as before. Set, it acts only once ``1 / command_hz`` of
+    *simulated* time has passed since its last action, so the control
+    rate is decoupled from the clock's time resolution and its episode
+    budget. Ticks in between are consumed and skipped; the actuator holds
+    its last command, which is the zero-order hold a real controller has.
+
+    The decision uses the published simulated time, never the wall clock,
+    so a run stays reproducible from phase 0.
 
     Args:
         client: Portal client used for the observation and action RPCs.
@@ -210,6 +253,9 @@ def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
     assert (
         settings.clock_topic is not None
     ), "clock-paced loop requires a clock_topic"
+    period = settings.period  # 0.0 => act on every tick
+    epoch: float | None = None
+    last_slot: int | None = None
     while True:
         feedback = client.get_obs(settings.agent_id).result()
         if feedback is None:
@@ -225,14 +271,28 @@ def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
             and flag_to_bool(feedback.get("complete", False))
             and settings.clock_topic in obs
         ):
-            time.sleep(settings.poll_interval_s)
+            time.sleep(settings.tick_wait_s)
             continue
 
-        _publish_commands(client, settings, float(obs[settings.clock_topic]))
+        now = float(obs[settings.clock_topic])
+        # An episode restarts the clock at 0, so a time before the epoch
+        # is a new episode: re-anchor and act from phase 0 again.
+        if epoch is None or now < epoch:
+            epoch, last_slot = now, None
+        if period > 0.0:
+            # Derive the slot from the grid rather than from the last
+            # action. Anchoring on the last action accumulates the
+            # comparison's floating-point error, which both drops actions
+            # at a slot boundary and shifts every later one off the grid.
+            slot = int((now - epoch) / period + _SLOT_EPS)
+            if slot == last_slot:
+                continue
+            last_slot = slot
+        _publish_commands(client, settings, now)
 
 
 def _run_wall_clock(client: Any, settings: _SineConfig) -> int:
-    """Free-run on wall-clock time, optionally limited to ``rate_hz``.
+    """Free-run on wall-clock time, optionally limited to ``command_hz``.
 
     Args:
         client: Portal client used for the observation and action RPCs.
@@ -262,7 +322,7 @@ def _run_wall_clock(client: Any, settings: _SineConfig) -> int:
             next_tick = None  # Reset the rate schedule across episodes.
             episode_terminated = False
 
-        # Rate limit: pace commands to ``rate_hz`` on a steady tick schedule,
+        # Rate limit: pace commands to ``command_hz`` on a steady tick schedule,
         # then sample the sine at the (post-wait) tick time.
         next_tick = _pace(next_tick, settings.period)
 
@@ -295,7 +355,7 @@ def launch_sine_agent(
       polling faster (issue #146).
     - Without ``clock_topic``, the agent free-runs on wall-clock time
       anchored to the first ready observation of each episode, at most
-      at ``rate_hz`` commands per second (0 = unlimited).
+      at ``command_hz`` commands per second (0 = unlimited).
 
     Args:
         config: Agent config dictionary.

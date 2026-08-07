@@ -411,31 +411,31 @@ def test_use_wandb_reads_the_shared_flag(
 def test_apply_topic_hz_override_sets_every_component_rate() -> None:
     """--topic-hz overrides all dashboard loops, independent of backend."""
     config: dict[str, Any] = {
-        "torque": {"rate_hz": 10},
-        "actuators": [{"rate_hz": 20}, {}],
-        "camera": {"rate_hz": 5},
+        "torque": {"sampling_hz": 10},
+        "actuators": [{"sampling_hz": 20}, {}],
+        "camera": {"sampling_hz": 5},
     }
 
     app_mod._apply_topic_hz_override(config, 100.0)
 
     assert (
-        config["torque"]["rate_hz"] == 100.0
+        config["torque"]["sampling_hz"] == 100.0
     ), "the torque loop must be overridden"
-    assert [a["rate_hz"] for a in config["actuators"]] == [
+    assert [a["sampling_hz"] for a in config["actuators"]] == [
         100.0,
         100.0,
     ], "every actuator must be overridden"
     assert (
-        config["camera"]["rate_hz"] == 100.0
+        config["camera"]["sampling_hz"] == 100.0
     ), "the camera loop must be overridden"
 
 
 def test_apply_topic_hz_override_keeps_yaml_and_rejects_nonpositive() -> None:
     """None preserves YAML; invalid explicit rates fail immediately."""
-    config: dict[str, Any] = {"torque": {"rate_hz": 30}}
+    config: dict[str, Any] = {"torque": {"sampling_hz": 30}}
     app_mod._apply_topic_hz_override(config, None)
     assert (
-        config["torque"]["rate_hz"] == 30
+        config["torque"]["sampling_hz"] == 30
     ), "an omitted override must preserve the YAML value"
     with pytest.raises(ValueError, match="must be positive"):
         app_mod._apply_topic_hz_override(config, 0.0)

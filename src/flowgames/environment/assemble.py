@@ -81,7 +81,7 @@ class AgentSpec:
 
     Attributes:
         agent_id: Agent identifier (also its process-config key).
-        config: Agent config (controller params, or viewer_config/poll_hz).
+        config: Agent config (controller params, or viewer_config/pull_hz).
         obs_spec: Observation topics the env must deliver before each step.
         is_async: Register as async on obs and actions: excluded from the sync
             barriers, takes anything that has arrived, never blocks other
