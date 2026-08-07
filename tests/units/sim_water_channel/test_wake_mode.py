@@ -418,6 +418,9 @@ def test_sensors_survive_the_channel_rpc(
         sim_params=_params(sigma_w=0.2, seed=4),
         sensor_topics=["drag", "flow"],
         port=pick_free_port(),
+        # One law call per push: this checks the wire format of a single
+        # update, not the pacing.
+        advance_on_push=True,
     )
     server.start()
     client = ChannelStateClient(f"127.0.0.1:{server.port}")

@@ -192,8 +192,9 @@ class SimWaterChannel(Component):
         that clock and distort the law's time base. The bus pipeline always runs
         a periodic physics tick, so this
         callback only needs to record the value and let the tick sample it. The
-        pull-based RPC path uses :meth:`set_actuators` instead, which recomputes
-        once per push on its own tick-free time base.
+        pull-based RPC path records through :meth:`record_actuators` and runs
+        its own periodic tick for the same reason (see
+        :class:`~flowgames.sim_water_channel.rpc.ChannelStateServer`).
 
         Args:
             topic: Actuator topic name.
@@ -263,18 +264,33 @@ class SimWaterChannel(Component):
                 )
             return self.sensor_values[topic]
 
-    def set_actuators(self, values: dict[str, Any]) -> None:
-        """Set several actuator values at once, then recompute state once.
+    def record_actuators(self, values: dict[str, Any]) -> None:
+        """Record several actuator values at once without advancing physics.
 
-        The pull-based RPC server uses this so a multi-actuator command
-        triggers a single state update (rather than one per actuator, as
-        repeated :meth:`on_actuator_data` calls would).
+        The multi-actuator counterpart of :meth:`on_actuator_data`, for
+        callers that drive the physics from their own periodic tick. Every
+        pipeline records and ticks separately, so the update rate is the
+        tick rate rather than however often commands happen to arrive --
+        which is the time base ``update_state_fn`` assumes.
 
         Args:
             values: Mapping of actuator topic name to its latest value.
         """
         with self._lock:
             self.actuator_values.update(values)
+
+    def set_actuators(self, values: dict[str, Any]) -> None:
+        """Set several actuator values at once, then recompute state once.
+
+        Records through :meth:`record_actuators` and advances the physics
+        immediately, so the update rate follows the caller's push rate. Use
+        it only where that is intended (a test driving the law step by
+        step); pipelines should record and run their own periodic tick.
+
+        Args:
+            values: Mapping of actuator topic name to its latest value.
+        """
+        self.record_actuators(values)
         self.update_state()
 
     def snapshot(self) -> dict[str, Any]:

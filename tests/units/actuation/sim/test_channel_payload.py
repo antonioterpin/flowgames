@@ -94,6 +94,10 @@ def test_myactuator_push_reaches_the_channel_with_identity(
         sim_params={},
         sensor_topics=["torque"],
         port=pick_free_port(),
+        # One law call per push, so the recorded payload is the pushed one
+        # rather than whatever a tick happened to sample. This checks the
+        # payload's shape and identity keys, not the pacing.
+        advance_on_push=True,
     )
     server.start()
     monkeypatch.setattr(settings, "CHANNEL_RPC", f"127.0.0.1:{server.port}")
