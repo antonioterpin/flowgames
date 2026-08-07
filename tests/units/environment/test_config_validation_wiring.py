@@ -520,7 +520,7 @@ def test_filters_config_accepts_path_to_valid_yaml(tmp_path: Path) -> None:
 
 def _clock_config(base_env_config: dict, topic: str = "env.clock") -> dict:
     """base_env_config with a clock block on the given topic."""
-    return {**base_env_config, "clock": {"topic": topic, "rate_hz": 30.0}}
+    return {**base_env_config, "clock": {"topic": topic, "tick_hz": 30.0}}
 
 
 def test_clock_topic_is_valid_obs_spec_entry(base_env_config: dict) -> None:
@@ -586,9 +586,9 @@ def test_clock_topic_must_not_collide_with_subscribed_topic(
     "clock",
     [
         {"topic": "env.clock"},
-        {"topic": "env.clock", "rate_hz": 0.0},
-        {"topic": "", "rate_hz": 30.0},
-        {"topic": "env.clock", "rate_hz": 30.0, "time_scal": 1.0},
+        {"topic": "env.clock", "tick_hz": 0.0},
+        {"topic": "", "tick_hz": 30.0},
+        {"topic": "env.clock", "tick_hz": 30.0, "time_scal": 1.0},
     ],
 )
 def test_invalid_clock_block_is_rejected(

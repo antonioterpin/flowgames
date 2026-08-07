@@ -51,7 +51,7 @@ _VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 _ALLOWED_TEAM_NAMES: frozenset[str] = frozenset({"motor", "prop"})
 _N_PROPS: int = 3
-_AGENT_RATE_HZ: float = 30.0
+_AGENT_COMMAND_HZ: float = 30.0
 
 # Reset-baseline (collect_torque_reference) tuning. In sim the channel torque
 # is clean and settles immediately, so a short, symmetric band is reliable and
@@ -269,7 +269,8 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                 "amp": motor_team.sine.amp,
                 "bias": motor_team.sine.bias,
                 "freq_hz": motor_team.sine.freq_hz,
-                "rate_hz": _AGENT_RATE_HZ,  # steady push rate for sim channel
+                # Steady push rate for the sim channel.
+                "command_hz": _AGENT_COMMAND_HZ,
             },
         }
 
@@ -285,7 +286,8 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                 "amp": prop_team.sine.amp,
                 "bias": prop_team.sine.bias,
                 "freq_hz": prop_team.sine.freq_hz,
-                "rate_hz": _AGENT_RATE_HZ,  # steady push rate for sim channel
+                # Steady push rate for the sim channel.
+                "command_hz": _AGENT_COMMAND_HZ,
             },
         }
 

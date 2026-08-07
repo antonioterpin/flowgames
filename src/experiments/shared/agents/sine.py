@@ -72,7 +72,7 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
                 f"amp={amplitude}. Constraint: abs(bias) + abs(amp) <= 1.0"
             )
 
-    rate_hz = float(config.get("rate_hz", 0.0))
+    command_hz = float(config.get("command_hz", 0.0))
     clock_topic = config.get("clock_topic")
     return _SineConfig(
         agent_id=str(config["agent_id"]),
@@ -81,7 +81,7 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
         amplitudes=amplitudes,
         frequencies=frequencies,
         biases=biases,
-        period=1.0 / rate_hz if rate_hz > 0.0 else 0.0,
+        period=1.0 / command_hz if command_hz > 0.0 else 0.0,
         clock_topic=str(clock_topic) if clock_topic is not None else None,
         tick_wait_s=float(config.get("tick_wait_s", DEFAULT_TICK_WAIT_S)),
     )
@@ -232,7 +232,7 @@ def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
 
 
 def _run_wall_clock(client: Any, settings: _SineConfig) -> int:
-    """Free-run on wall-clock time, optionally limited to ``rate_hz``.
+    """Free-run on wall-clock time, optionally limited to ``command_hz``.
 
     Args:
         client: Portal client used for the observation and action RPCs.
@@ -262,7 +262,7 @@ def _run_wall_clock(client: Any, settings: _SineConfig) -> int:
             next_tick = None  # Reset the rate schedule across episodes.
             episode_terminated = False
 
-        # Rate limit: pace commands to ``rate_hz`` on a steady tick schedule,
+        # Rate limit: pace commands to ``command_hz`` on a steady tick schedule,
         # then sample the sine at the (post-wait) tick time.
         next_tick = _pace(next_tick, settings.period)
 
@@ -295,7 +295,7 @@ def launch_sine_agent(
       polling faster (issue #146).
     - Without ``clock_topic``, the agent free-runs on wall-clock time
       anchored to the first ready observation of each episode, at most
-      at ``rate_hz`` commands per second (0 = unlimited).
+      at ``command_hz`` commands per second (0 = unlimited).
 
     Args:
         config: Agent config dictionary.

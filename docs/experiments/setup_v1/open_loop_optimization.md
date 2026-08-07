@@ -89,7 +89,7 @@ attribute the commanded trajectories.
 Every team agent is paced by the environment clock topic
 (`environment.clock`): a team steps once per tick and samples its
 sinusoid at the published simulated time. With the default
-`clock: {rate_hz: 30.0}` and
+`clock: {tick_hz: 30.0}` and
 `max_steps_per_episode: 1800`, an episode is 1800 ticks at 30 Hz = 60 s,
 and the environment ends it when the tick budget is spent.
 
@@ -102,7 +102,7 @@ adversary with a real reward still reports a meaningful score.
 
 Ticks are real time: simulated and wall seconds are the same clock, so a
 sim episode costs the wall time it simulates and is comparable to a
-hardware run sample for sample. `clock.rate_hz` is overridable per run
+hardware run sample for sample. `clock.tick_hz` is overridable per run
 from the CLI; the topic name is wired by the setup and cannot be
 overridden.
 

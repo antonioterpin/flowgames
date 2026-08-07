@@ -48,7 +48,7 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
         30.0
     }, "every v0 publisher defaults to the configured 30 Hz rate"
     assert all(
-        agent.config["rate_hz"] == 30.0 for agent in agents
+        agent.config["command_hz"] == 30.0 for agent in agents
     ), "every v0 command loop defaults to the configured 30 Hz rate"
     assert (
         configs["torque"]["sampling_hz"] == rates["torque_hz"]
@@ -88,7 +88,7 @@ def test_build_components_topic_hz_sets_every_publisher(
     agents = v0.build_agents(topic_hz=100.0)
 
     assert all(
-        agent.config["rate_hz"] == 100.0 for agent in agents
+        agent.config["command_hz"] == 100.0 for agent in agents
     ), "every agent must command at the requested rate"
     assert (
         configs["torque"]["sampling_hz"] == 100.0
@@ -215,7 +215,7 @@ def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
         configs["myactuator"]["sampling_hz"] == rate
     ), "motor feedback publishes at the configured pipeline rate"
     assert (
-        agent.config["rate_hz"] == rate
+        agent.config["command_hz"] == rate
     ), "the sine agent's command loop runs at the configured pipeline rate"
 
 
@@ -244,7 +244,7 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent(
         configs["myactuator"]["sampling_hz"] == 100.0
     ), "motor feedback must publish at the requested rate"
     assert (
-        agent.config["rate_hz"] == 100.0
+        agent.config["command_hz"] == 100.0
     ), "the agent must command at the requested rate"
 
 

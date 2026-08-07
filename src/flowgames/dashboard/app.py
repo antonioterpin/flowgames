@@ -361,12 +361,12 @@ def _apply_topic_hz_override(
     rate_hz = float(topic_hz)
     torque = config.get("torque")
     if torque is not None:
-        torque["rate_hz"] = rate_hz
+        torque["sampling_hz"] = rate_hz
     for actuator in config.get("actuators", []):
-        actuator["rate_hz"] = rate_hz
+        actuator["sampling_hz"] = rate_hz
     camera = config.get("camera")
     if camera is not None:
-        camera["rate_hz"] = rate_hz
+        camera["sampling_hz"] = rate_hz
 
 
 def _apply_capture_override(
