@@ -11,13 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import cv2
 import numpy as np
 import pytest
 
 from flowgames.dashboard import poller as poller_mod
-from flowgames.dashboard.poller import DashboardPoller
+from flowgames.dashboard.poller import DashboardPoller, compose_jpeg
 from flowgames.dashboard.state import DashboardState
 from flowgames.dashboard.wiring import DashboardPlan
+from flowgames.environment.finite_state_machine import ObsFreshness
 
 
 @dataclass
@@ -65,9 +67,9 @@ def test_fresh_torque_lands_in_the_window(
     poller._ingest({"/torque_1/value": 0.25}, fresh={"/torque_1/value"})
     poller._ingest({"/torque_1/value": 0.30}, fresh=set())  # stale re-poll
     samples = dashboard_state.torque_snapshot()["torque_1"]
-    assert [v for _, v in samples] == [0.25], (
-        "only the fresh sample may enter the plot window"
-    )
+    assert [v for _, v in samples] == [
+        0.25
+    ], "only the fresh sample may enter the plot window"
 
 
 def test_feedback_rows_carry_the_native_commanded_value(
@@ -85,8 +87,12 @@ def test_feedback_rows_carry_the_native_commanded_value(
         fresh={"/myactuator/feedback"},
     )
     rows = dashboard_state.motor_hist_snapshot()
-    assert [r[1:] for r in rows["myactuator/1"]] == [(300.0, 295.0)], "the row pairs the RPM command with its feedback"
-    assert [r[1:] for r in rows["myactuator/19"]] == [(-100.0, -98.0)], "negative commands convert to native units too"
+    assert [r[1:] for r in rows["myactuator/1"]] == [
+        (300.0, 295.0)
+    ], "the row pairs the RPM command with its feedback"
+    assert [r[1:] for r in rows["myactuator/19"]] == [
+        (-100.0, -98.0)
+    ], "negative commands convert to native units too"
 
 
 def test_nan_feedback_becomes_none(dashboard_state: DashboardState) -> None:
@@ -98,7 +104,9 @@ def test_nan_feedback_becomes_none(dashboard_state: DashboardState) -> None:
     )
     rows = dashboard_state.motor_hist_snapshot()
     assert rows["myactuator/1"][0][2] is None, "NaN feedback must become None"
-    assert rows["myactuator/19"][0][2] == 50.0, "a finite reading passes through"
+    assert (
+        rows["myactuator/19"][0][2] == 50.0
+    ), "a finite reading passes through"
 
 
 def test_feedbackless_actuator_plots_its_command_echo(
@@ -111,8 +119,12 @@ def test_feedbackless_actuator_plots_its_command_echo(
         fresh={"/apisqueen/action"},
     )
     rows = dashboard_state.motor_hist_snapshot()
-    assert [r[1:] for r in rows["apisqueen/0"]] == [(-0.25, None)], "the ESC row carries the command echo and no feedback"
-    assert [r[1:] for r in rows["apisqueen/2"]] == [(0.1, None)], "every position maps to its motor id"
+    assert [r[1:] for r in rows["apisqueen/0"]] == [
+        (-0.25, None)
+    ], "the ESC row carries the command echo and no feedback"
+    assert [r[1:] for r in rows["apisqueen/2"]] == [
+        (0.1, None)
+    ], "every position maps to its motor id"
 
 
 def test_composite_renders_when_flow_is_fresh(
@@ -123,21 +135,22 @@ def test_composite_renders_when_flow_is_fresh(
     monkeypatch.setattr(
         poller_mod,
         "compose_jpeg",
-        lambda image, flow, target_h: rendered.append((image, flow))
-        or b"jpeg",
+        lambda image, flow, target_h: rendered.append((image, flow)) or b"jpeg",
     )
     poller = _poller(dashboard_state)
     pair = np.dstack([np.zeros((4, 4)), np.ones((4, 4))])
     flow = np.zeros((2, 2, 2))
     poller._ingest({"/camera/images": pair}, fresh={"/camera/images"})
-    assert dashboard_state.get_camera() is None, (
-        "an image alone renders nothing: the composite needs the flow"
-    )
+    assert (
+        dashboard_state.get_camera() is None
+    ), "an image alone renders nothing: the composite needs the flow"
     poller._ingest({"/camera/flow": flow}, fresh={"/camera/flow"})
-    assert dashboard_state.get_camera() == b"jpeg", "a fresh flow must re-render the composite"
-    assert rendered[0][0] == pytest.approx(np.ones((4, 4))), (
-        "the composite uses the second frame of the latest pair"
-    )
+    assert (
+        dashboard_state.get_camera() == b"jpeg"
+    ), "a fresh flow must re-render the composite"
+    assert rendered[0][0] == pytest.approx(
+        np.ones((4, 4))
+    ), "the composite uses the second frame of the latest pair"
 
 
 def test_composite_render_is_capped_without_dropping_ingest(
@@ -171,7 +184,7 @@ def test_composite_render_is_capped_without_dropping_ingest(
 def test_status_badges_mirror_the_env_lifecycle(
     dashboard_state: DashboardState,
 ) -> None:
-    """ready -> ok; starting/processing -> starting; fatal -> error + msg."""
+    """Ready -> ok; starting/processing -> starting; fatal -> error + msg."""
     statuses = {
         "torque_1": _Status("ready"),
         "myactuator": _Status("starting"),
@@ -183,9 +196,13 @@ def test_status_badges_mirror_the_env_lifecycle(
     poller._update_status()
     status = dashboard_state.status_snapshot()
     assert status["torque_1"] == "ok", "a ready component shows online"
-    assert status["myactuator"] == "starting", "a starting component shows starting"
+    assert (
+        status["myactuator"] == "starting"
+    ), "a starting component shows starting"
     assert status["maxon"] == "starting", "processing maps to starting"
-    assert status["camera"] == "error: lens missing", "a fatal component shows the error message"
+    assert (
+        status["camera"] == "error: lens missing"
+    ), "a fatal component shows the error message"
     assert status["apisqueen"] == "off", "a terminated component shows off"
 
 
@@ -196,4 +213,185 @@ def test_rates_come_from_arrival_count_deltas(
     poller = _poller(dashboard_state)
     poller._ingest_counts([("/torque_1/value", 0)], now=100.0)
     poller._ingest_counts([("/torque_1/value", 100)], now=102.0)
-    assert dashboard_state.rate_snapshot()["torque_1"] == pytest.approx(50.0), "the rate is the count delta over the window"
+    assert dashboard_state.rate_snapshot()["torque_1"] == pytest.approx(
+        50.0
+    ), "the rate is the count delta over the window"
+
+
+def test_ingest_counts_ignores_a_poll_that_carries_none(
+    dashboard_state: DashboardState,
+) -> None:
+    """A feedback without counts must leave the badges untouched."""
+    poller = _poller(dashboard_state)
+
+    poller._ingest_counts(None)
+
+    assert (
+        dashboard_state.rate_snapshot() == {}
+    ), "a poll with no counts must not invent a rate"
+
+
+def test_rate_badges_refresh_no_faster_than_the_report_period(
+    dashboard_state: DashboardState,
+) -> None:
+    """Between refreshes the samples accumulate but the badge holds."""
+    poller = _poller(dashboard_state)
+    poller._ingest_counts([("/torque_1/value", 0)], now=100.0)
+    poller._ingest_counts([("/torque_1/value", 100)], now=102.0)
+
+    poller._ingest_counts([("/torque_1/value", 400)], now=102.1)
+
+    assert dashboard_state.rate_snapshot()["torque_1"] == pytest.approx(
+        50.0
+    ), "a sample inside the report period must not move the badge"
+
+
+def test_rate_window_forgets_samples_older_than_the_window(
+    dashboard_state: DashboardState,
+) -> None:
+    """The badge measures a trailing window, not the whole run."""
+    poller = _poller(dashboard_state)
+    poller._ingest_counts([("/torque_1/value", 0)], now=100.0)
+    # Far past the 4 s window: the first sample must be evicted, so the
+    # rate is measured from the second one on.
+    poller._ingest_counts([("/torque_1/value", 1000)], now=200.0)
+    poller._ingest_counts([("/torque_1/value", 1100)], now=202.0)
+
+    assert dashboard_state.rate_snapshot()["torque_1"] == pytest.approx(
+        50.0
+    ), "an evicted sample must not flatten the measured rate"
+
+
+def test_extra_motor_ids_beyond_the_command_vector_are_skipped(
+    dashboard_state: DashboardState,
+) -> None:
+    """A short command vector must not index past its end."""
+    poller = _poller(dashboard_state)
+
+    poller._ingest(
+        {"/apisqueen/action": np.asarray([0.5])},
+        fresh={"/apisqueen/action"},
+    )
+
+    rows = dashboard_state.motor_hist_snapshot()
+    assert list(rows) == [
+        "apisqueen/0"
+    ], f"only the commanded motor may get a row, got {list(rows)}"
+
+
+# ---- the poll loop ----------------------------------------------------------
+
+
+def test_run_polls_until_the_env_reports_the_run_done(
+    dashboard_state: DashboardState,
+) -> None:
+    """The loop consumes polls, skipping not-ready ones, then returns."""
+    polls: list[dict[str, Any]] = [
+        {"ready": False},
+        {"ready": True, "observation": {}, "obs_freshness": []},
+        {"run_done": True},
+    ]
+    poller = DashboardPoller(
+        get_obs=lambda _agent: polls.pop(0),
+        component_status=lambda: {},
+        state=dashboard_state,
+        plan=_plan(),
+    )
+
+    poller.run()
+
+    assert polls == [], "the loop must consume every poll up to run_done"
+
+
+def test_run_keeps_going_after_a_failed_poll(
+    dashboard_state: DashboardState,
+) -> None:
+    """A transient RPC failure is warned about, not fatal."""
+    calls: list[str] = []
+
+    def flaky(_agent: str) -> dict[str, Any]:
+        calls.append("poll")
+        if len(calls) == 1:
+            raise RuntimeError("env rpc down")
+        return {"run_done": True}
+
+    poller = DashboardPoller(
+        get_obs=flaky,
+        component_status=lambda: {},
+        state=dashboard_state,
+        plan=_plan(),
+    )
+
+    poller.run()
+
+    assert (
+        len(calls) == 2
+    ), f"the loop must poll again after a failure, got {calls}"
+
+
+def test_stop_ends_the_loop_before_it_polls(
+    dashboard_state: DashboardState,
+) -> None:
+    """A poller stopped before it runs must return without polling."""
+    polled: list[str] = []
+    poller = DashboardPoller(
+        get_obs=lambda _agent: polled.append("poll") or {"run_done": True},
+        component_status=lambda: {},
+        state=dashboard_state,
+        plan=_plan(),
+    )
+    poller.stop()
+
+    poller.run()
+
+    assert polled == [], f"a stopped poller must not poll, got {polled}"
+
+
+def test_fresh_topics_keeps_only_the_fresh_ones() -> None:
+    """Only FRESH-flagged topics count as this poll's new samples."""
+    fresh = DashboardPoller._fresh_topics(
+        {
+            "obs_freshness": [
+                ("/a", ObsFreshness.FRESH.value),
+                ("/b", ObsFreshness.STALE.value),
+            ]
+        }
+    )
+
+    assert fresh == {"/a"}, f"only fresh topics may be ingested, got {fresh}"
+    assert (
+        DashboardPoller._fresh_topics({}) == set()
+    ), "a feedback with no freshness data delivers no fresh samples"
+
+
+# ---- the composite render ---------------------------------------------------
+
+
+def test_compose_jpeg_lays_out_three_panels_at_the_target_height() -> None:
+    """The composite is [grayscale | magnitude | vorticity], as a JPEG."""
+    image = np.zeros((8, 8), dtype=np.uint8)
+    flow = np.zeros((8, 8, 2), dtype=np.float32)
+    flow[..., 0] = 1.0
+
+    data = compose_jpeg(image, flow, target_h=16)
+
+    assert data[:2] == b"\xff\xd8", "the payload must be JPEG-encoded"
+    decoded = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None, "the composite must decode back to an image"
+    assert (
+        decoded.shape[0] == 16
+    ), f"each panel scales to target_h, got {decoded.shape}"
+    assert (
+        decoded.shape[1] == 3 * 16
+    ), f"three panels must sit side by side, got {decoded.shape}"
+
+
+def test_compose_jpeg_survives_a_flat_flow_field() -> None:
+    """A zero flow must not divide by zero when normalizing."""
+    data = compose_jpeg(
+        np.zeros((8, 8), dtype=np.uint8),
+        np.zeros((8, 8, 2), dtype=np.float32),
+        target_h=16,
+    )
+
+    assert data[:2] == b"\xff\xd8", "a flat flow field must still encode"

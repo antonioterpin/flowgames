@@ -21,9 +21,13 @@ from experiments.viewer_demo.common import PULL_HEADROOM
 
 @pytest.fixture
 def sim_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin the sim backend: rate-stress runs are sim-only."""
+    """Pin the sim backend: rate-stress runs are sim-only.
+
+    v1 has no backend branch of its own -- its rates come straight from
+    ``configs/rates.yaml`` -- so only v0 and the shared vision config
+    need pinning.
+    """
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", False)
-    monkeypatch.setattr(v1, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(vision_cfg, "RUN_ON_HARDWARE", False)
 
 
@@ -225,14 +229,16 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent(
 def test_rate_configuration_is_backend_independent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Hardware and simulation load the same defaults and overrides."""
+    """Hardware and simulation load the same defaults and overrides.
+
+    v0 still branches on the backend, so it is flipped explicitly; v1
+    reads ``configs/rates.yaml`` unconditionally and has nothing to flip.
+    """
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", False)
-    monkeypatch.setattr(v1, "RUN_ON_HARDWARE", False)
     sim_v0 = v0._load_rates(topic_hz=None)
     sim_v1 = v1._load_rate(topic_hz=None)
 
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(v1, "RUN_ON_HARDWARE", True)
     assert (
         v0._load_rates(topic_hz=None) == sim_v0
     ), "v0 must load the same defaults on hardware and in simulation"

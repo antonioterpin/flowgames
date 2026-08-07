@@ -337,6 +337,7 @@ class DashboardPlan:
     """
 
     def __init__(self) -> None:
+        """Start empty; ``build_plan`` fills each field as it walks config."""
         self.components: list[ComponentSpec] = []
         self.agents: list[AgentSpec] = []
         self.obs_topics: list[str] = []
@@ -482,7 +483,10 @@ def _camera_node_config(
         # generation self-paced at the display rate (sensor-paced pipeline).
         sim_config: dict[str, Any] = dict(
             camera.get("sim_config")
-            or {"image_shape": [256, 256], "seeding_density_range": [0.02, 0.04]}
+            or {
+                "image_shape": [256, 256],
+                "seeding_density_range": [0.02, 0.04],
+            }
         )
         h, w = (int(v) for v in sim_config.get("image_shape", [256, 256]))
         sim_config.setdefault("initial_flow", {"kind": "vortex", "shift": 4.0})
@@ -522,7 +526,9 @@ def _camera_node_config(
     return config
 
 
-def build_plan(config: dict[str, Any]) -> DashboardPlan:
+def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
+    config: dict[str, Any],
+) -> DashboardPlan:
     """Turn the (detection-adjusted) dashboard config into env specs.
 
     A node whose config cannot be built (an unset machine-local value, a
@@ -593,9 +599,7 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             continue
         has_feedback = bool(a.get("feedback", True))
         plan.actuator_rate_hz = max(plan.actuator_rate_hz, rate_hz)
-        data_topics = (
-            {"feedback": feedback_topic(name)} if has_feedback else {}
-        )
+        data_topics = {"feedback": feedback_topic(name)} if has_feedback else {}
         plan.components.append(
             ComponentSpec(
                 name=name,
@@ -714,7 +718,8 @@ def build_environment(
             server's), labeled for the failure message.
 
     Returns:
-        The constructed :class:`~flowgames.environment.env.FlowGamesEnvironment`.
+        The constructed environment
+        (:class:`~flowgames.environment.env.FlowGamesEnvironment`).
 
     Raises:
         SystemExit: If a required port is already in use (preflight).

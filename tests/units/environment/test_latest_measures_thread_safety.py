@@ -12,7 +12,7 @@ asserts every key survives.
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -21,6 +21,7 @@ import flowgames.environment.env as env_module
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.finite_state_machine import FlowGamesFSM
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.types import ObservationValue
 from tests.support.null_logger import NullLogger
 
 # Concurrency stress parameters: enough contending writers, writes, and
@@ -164,6 +165,9 @@ def test_full_arrays_skip_duplicate_environment_measurement_logs() -> None:
     assert FlowGamesEnvironment._should_log_measurement(
         1.0
     ), "a plain float is a measurement the environment must log"
+    # The predicate documents mappings as logged sample-for-sample, but
+    # ``ObservationValue`` names only scalars and arrays, so the mapping
+    # case has to be cast past the alias to be exercised at all.
     assert FlowGamesEnvironment._should_log_measurement(
-        {"speed": 10.0}
+        cast(ObservationValue, {"speed": 10.0})
     ), "a measurement mapping must still be logged by the environment"

@@ -696,9 +696,21 @@ def test_timeout_preserves_the_wrapped_identity() -> None:
 
 @pytest.fixture
 def recorded_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Record every sleep instead of performing it, and silence tqdm."""
+    """Record this thread's sleeps instead of performing them; hush tqdm.
+
+    ``utils.time`` is the stdlib module, so the patch is process-wide: a
+    background thread another test left running would otherwise land its
+    own sleeps in this list and fail the case for reasons of its own.
+    Recording only the calling thread's sleeps keeps the case sealed.
+    """
     slept: list[float] = []
-    monkeypatch.setattr(utils.time, "sleep", slept.append)
+    caller = threading.get_ident()
+
+    def record(seconds: float) -> None:
+        if threading.get_ident() == caller:
+            slept.append(seconds)
+
+    monkeypatch.setattr(utils.time, "sleep", record)
     monkeypatch.setattr(utils, "tqdm", lambda iterable, **kwargs: iterable)
     return slept
 

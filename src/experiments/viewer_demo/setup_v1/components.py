@@ -28,7 +28,6 @@ from experiments.viewer_demo.common import (
     build_vision_config,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 

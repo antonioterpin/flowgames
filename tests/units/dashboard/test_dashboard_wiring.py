@@ -69,7 +69,9 @@ def test_sim_plan_spawns_one_command_agent_per_actuator(
         command_ports
     ), "each agent needs its own command RPC port"
     for spec in plan.agents:
-        assert spec.launch_fn_name == "launch_dashboard_agent", "the agents must use the dashboard launcher"
+        assert (
+            spec.launch_fn_name == "launch_dashboard_agent"
+        ), "the agents must use the dashboard launcher"
         assert spec.is_async, "command agents must never block each other"
 
 
@@ -79,16 +81,26 @@ def test_torque_node_config_matches_the_diagnostics_node(
     """The torque node publishes and logs at the dashboard rate; sim paced."""
     plan = wiring.build_plan(config)
     node = _component(plan, "torque_1")
-    assert node.launch_fn_name == "launch_torque_sensor", "the torque node runs the production launcher"
-    assert node.config["publish_torque"] is True, "the torque node must publish its value"
+    assert (
+        node.launch_fn_name == "launch_torque_sensor"
+    ), "the torque node runs the production launcher"
+    assert (
+        node.config["publish_torque"] is True
+    ), "the torque node must publish its value"
     assert node.config["log_torque"] is True, (
         "logging must be on so the value and timing/<name>/dt_pub_torque_s "
         "reach goggles"
     )
-    assert node.config["sampling_hz"] == 30, "both backends use the configured 30 Hz"
-    assert node.config["measure_hz"] == 60, "the sim sensor samples faster than it publishes"
+    assert (
+        node.config["sampling_hz"] == 30
+    ), "both backends use the configured 30 Hz"
+    assert (
+        node.config["measure_hz"] == 60
+    ), "the sim sensor samples faster than it publishes"
     assert "sim_config" in node.config, "sim needs a visible synthetic signal"
-    assert node.observe_topics == ["/torque_1/value"], "the env must observe the torque value"
+    assert node.observe_topics == [
+        "/torque_1/value"
+    ], "the env must observe the torque value"
 
 
 def test_actuator_configs_follow_their_addressing_scheme(
@@ -98,29 +110,48 @@ def test_actuator_configs_follow_their_addressing_scheme(
     plan = wiring.build_plan(config)
     for name in ("myactuator", "maxon", "apisqueen"):
         node = _component(plan, name)
-        assert node.config["sampling_hz"] == 30.0, (
-            f"{name} feedback loop must run at the shared configured rate"
-        )
-    assert all(agent.config["rate_hz"] == 30.0 for agent in plan.agents), (
-        "every dashboard command agent must run at the shared configured rate"
-    )
+        assert (
+            node.config["sampling_hz"] == 30.0
+        ), f"{name} feedback loop must run at the shared configured rate"
+    assert all(
+        agent.config["rate_hz"] == 30.0 for agent in plan.agents
+    ), "every dashboard command agent must run at the shared configured rate"
 
     myactuator = _component(plan, "myactuator")
-    assert myactuator.config["motor_ids"] == [1, 2, 3, 19, 20, 25, 26, 31], "the CAN node is keyed by the detected motor ids"
-    assert myactuator.config["publish_feedback"] is True, "feedback must stream for the overlay"
-    assert myactuator.config["log_feedback"] is True, "feedback must be logged for the timing series"
-    assert myactuator.action_topic == "/myactuator/action", "the action topic follows the node name"
-    assert myactuator.observe_topics == ["/myactuator/feedback"], "the env must observe the feedback"
+    assert myactuator.config["motor_ids"] == [
+        1,
+        2,
+        3,
+        19,
+        20,
+        25,
+        26,
+        31,
+    ], "the CAN node is keyed by the detected motor ids"
+    assert (
+        myactuator.config["publish_feedback"] is True
+    ), "feedback must stream for the overlay"
+    assert (
+        myactuator.config["log_feedback"] is True
+    ), "feedback must be logged for the timing series"
+    assert (
+        myactuator.action_topic == "/myactuator/action"
+    ), "the action topic follows the node name"
+    assert myactuator.observe_topics == [
+        "/myactuator/feedback"
+    ], "the env must observe the feedback"
 
     apisqueen = _component(plan, "apisqueen")
-    assert apisqueen.config["n_actuators"] == 3, (
-        "the positional ESC is sized by count, not motor ids"
-    )
-    assert apisqueen.config["publish_feedback"] is False, (
-        "the ESC reports RPM against a throttle command: no overlay"
-    )
+    assert (
+        apisqueen.config["n_actuators"] == 3
+    ), "the positional ESC is sized by count, not motor ids"
+    assert (
+        apisqueen.config["publish_feedback"] is False
+    ), "the ESC reports RPM against a throttle command: no overlay"
     assert apisqueen.data_topics == {}, "no feedback topic to declare"
-    assert apisqueen.action_topic == "/apisqueen/action", "the ESC still takes actions"
+    assert (
+        apisqueen.action_topic == "/apisqueen/action"
+    ), "the ESC still takes actions"
 
 
 def test_caps_come_from_native_max_and_the_safety_ceiling(
@@ -129,14 +160,22 @@ def test_caps_come_from_native_max_and_the_safety_ceiling(
     """UI bounds are native units; agent caps are normalized by them."""
     plan = wiring.build_plan(config)
     # myactuator: 1000 RPM native max, no extra cap -> full range.
-    assert plan.norm_max["myactuator"][1] == 1000.0, "the native max comes from the node config"
-    assert plan.cap_native["myactuator"][1] == 1000.0, "no max_command leaves the full range"
+    assert (
+        plan.norm_max["myactuator"][1] == 1000.0
+    ), "the native max comes from the node config"
+    assert (
+        plan.cap_native["myactuator"][1] == 1000.0
+    ), "no max_command leaves the full range"
     # apisqueen: throttle max 1.0 capped at 0.25 by max_command.
-    assert plan.cap_native["apisqueen"][0] == 0.25, "max_command lowers the native ceiling"
+    assert (
+        plan.cap_native["apisqueen"][0] == 0.25
+    ), "max_command lowers the native ceiling"
     agent = next(a for a in plan.agents if a.agent_id == "apisqueen_agent")
-    assert agent.config["caps"] == {"0": 0.25, "1": 0.25, "2": 0.25}, (
-        "the agent clamps in normalized units"
-    )
+    assert agent.config["caps"] == {
+        "0": 0.25,
+        "1": 0.25,
+        "2": 0.25,
+    }, "the agent clamps in normalized units"
 
 
 def test_camera_node_config_is_the_env_camera_convention(
@@ -145,10 +184,19 @@ def test_camera_node_config_is_the_env_camera_convention(
     """The camera runs the production launcher on the dashboard's configs."""
     plan = wiring.build_plan(config)
     camera = _component(plan, "camera")
-    assert camera.launch_fn_name == "launch_camera", "the camera runs the production launcher"
-    assert camera.config["sampling_hz"] == {"image": 30.0, "flow": 30.0}, "both streams use the configured rate"
-    assert camera.config["image_topic"] == "/camera/images", "the images topic follows the camera name"
-    assert camera.config["flow_topic"] == "/camera/flow", "the flow topic follows the camera name"
+    assert (
+        camera.launch_fn_name == "launch_camera"
+    ), "the camera runs the production launcher"
+    assert camera.config["sampling_hz"] == {
+        "image": 30.0,
+        "flow": 30.0,
+    }, "both streams use the configured rate"
+    assert (
+        camera.config["image_topic"] == "/camera/images"
+    ), "the images topic follows the camera name"
+    assert (
+        camera.config["flow_topic"] == "/camera/flow"
+    ), "the flow topic follows the camera name"
     # flow_estimator.yaml resizes flow to 16x16; the node must agree.
     assert (camera.config["flow_height"], camera.config["flow_width"]) == (
         16,
@@ -156,12 +204,12 @@ def test_camera_node_config_is_the_env_camera_convention(
     ), "the flow grid comes from the estimator config"
     sim_config = camera.config["camera_config"]["sim_config"]
     assert "initial_flow" in sim_config, "the sim camera needs a known flow"
-    assert sim_config["frame_rate"] == 30.0, (
-        "sim image-pair acquisition must run at the shared rate"
-    )
-    assert camera.config["preallocate"] is False, (
-        "a diagnostics page must not grab the GPU"
-    )
+    assert (
+        sim_config["frame_rate"] == 30.0
+    ), "sim image-pair acquisition must run at the shared rate"
+    assert (
+        camera.config["preallocate"] is False
+    ), "a diagnostics page must not grab the GPU"
 
 
 def test_capture_period_reaches_the_camera_node(
@@ -171,7 +219,10 @@ def test_capture_period_reaches_the_camera_node(
     config["camera"]["log_full_s"] = {"image": 2.0, "flow": 2.0}
     plan = wiring.build_plan(config)
     camera = _component(plan, "camera")
-    assert camera.config["log_full_s"] == {"image": 2.0, "flow": 2.0}, "the capture period must reach the node"
+    assert camera.config["log_full_s"] == {
+        "image": 2.0,
+        "flow": 2.0,
+    }, "the capture period must reach the node"
 
 
 def test_observer_spec_covers_every_plotted_topic(
@@ -190,9 +241,9 @@ def test_observer_spec_covers_every_plotted_topic(
         "/camera/images",
         "/camera/flow",
     }, "every plotted topic must be observable"
-    assert plan.poll_hz == pytest.approx(10.0), (
-        "the in-process observer follows the configured UI rate"
-    )
+    assert plan.poll_hz == pytest.approx(
+        10.0
+    ), "the in-process observer follows the configured UI rate"
 
 
 def test_badges_map_topics_to_ui_nodes(
@@ -200,12 +251,18 @@ def test_badges_map_topics_to_ui_nodes(
 ) -> None:
     """Rate badges: torque value, feedback (or command for the ESC), images."""
     plan = wiring.build_plan(config)
-    assert plan.topic_nodes["/torque_1/value"] == "torque_1", "the torque badge follows its value topic"
-    assert plan.topic_nodes["/myactuator/feedback"] == "myactuator", "the actuator badge follows its feedback"
-    assert plan.topic_nodes["/apisqueen/action"] == "apisqueen", (
-        "a feedback-less actuator shows its commanded rate"
-    )
-    assert plan.topic_nodes["/camera/images"] == "camera", "the camera badge follows the image stream"
+    assert (
+        plan.topic_nodes["/torque_1/value"] == "torque_1"
+    ), "the torque badge follows its value topic"
+    assert (
+        plan.topic_nodes["/myactuator/feedback"] == "myactuator"
+    ), "the actuator badge follows its feedback"
+    assert (
+        plan.topic_nodes["/apisqueen/action"] == "apisqueen"
+    ), "a feedback-less actuator shows its commanded rate"
+    assert (
+        plan.topic_nodes["/camera/images"] == "camera"
+    ), "the camera badge follows the image stream"
 
 
 def test_undetected_nodes_are_left_out_with_their_reason(
@@ -217,7 +274,8 @@ def test_undetected_nodes_are_left_out_with_their_reason(
     config["torque"]["sensors"][1]["detect_note"] = "no amplifier"
     plan = wiring.build_plan(config)
     names = [c.name for c in plan.components]
-    assert "maxon" not in names and "torque_2" not in names, "undetected nodes must be left out"
+    assert "maxon" not in names, "an undetected actuator must be left out"
+    assert "torque_2" not in names, "an undetected sensor must be left out"
     assert plan.missing == {
         "maxon": "no device detected",
         "torque_2": "no amplifier",
