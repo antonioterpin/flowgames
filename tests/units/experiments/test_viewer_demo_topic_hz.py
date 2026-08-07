@@ -40,7 +40,7 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
     sim_mode: None,
 ) -> None:
     """The shared config paces every v0 publisher and command agent."""
-    rates = v0._load_rates(topic_hz=None)
+    rates = v0._component_rates(topic_hz=None)
     configs = _configs_by_name(v0.build_components())
     agents = v0.build_agents()
 
@@ -51,14 +51,14 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
         agent.config["rate_hz"] == 30.0 for agent in agents
     ), "every v0 command loop defaults to the configured 30 Hz rate"
     assert (
-        configs["torque"]["sampling_hz"] == rates["torque_hz"]
+        configs["torque"]["sampling_hz"] == rates["torque"]
     ), "the torque sensor publishes at its own configured rate"
     assert (
-        configs["maxon"]["sampling_hz"] == rates["maxon_feedback_hz"]
+        configs["maxon"]["sampling_hz"] == rates["maxon"]
     ), "maxon feedback publishes at its own configured rate"
     assert configs["vision"]["sampling_hz"] == {
-        "image": rates["image_hz"],
-        "flow": rates["flow_hz"],
+        "image": rates["image"],
+        "flow": rates["flow"],
     }, "the publish rates are the configured values"
     assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
@@ -67,12 +67,12 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
 
 def test_sim_camera_rate_is_its_own_config_value(sim_mode: None) -> None:
     """The sim camera's acquisition rate comes straight from the config."""
-    rates = v0._load_rates(topic_hz=None)
+    rates = v0._component_rates(topic_hz=None)
     configs = _configs_by_name(v0.build_components())
 
     assert (
         configs["vision"]["camera_config"]["sim_config"]["frame_rate"]
-        == rates["camera_pair_hz"]
+        == rates["image"]
     ), "the sim camera frame rate is the configured acquisition rate"
 
 
@@ -173,6 +173,29 @@ def test_build_viewer_config_topic_hz_raises_pull_rate() -> None:
     ), "the shipped viewer settings must carry over unchanged"
 
 
+def test_rates_come_from_the_component_configs(sim_mode: None) -> None:
+    """Each rate is the component's own, and --topic-hz moves them all.
+
+    A component's rate belongs to the component, so hardware and
+    simulation read it from the same file and a run paces itself the
+    moment the component is instantiated.
+    """
+    rates = v0._component_rates(topic_hz=None)
+    assert set(rates) == {
+        "torque",
+        "maxon",
+        "myactuator",
+        "image",
+        "flow",
+    }, f"every paced component must name a rate, got {sorted(rates)}"
+    assert set(rates.values()) == {
+        30.0
+    }, f"the shipped component rates must agree, got {rates}"
+    assert set(v0._component_rates(topic_hz=80.0).values()) == {
+        80.0
+    }, "--topic-hz must override every component rate, not just one"
+
+
 def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
     """Every v1 rate is the single pipeline rate in configs/rates.yaml.
 
@@ -180,7 +203,7 @@ def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
     feedback, and the sine agent's command loop; nothing is derived in
     code.
     """
-    rate = v1._load_rate(topic_hz=None)
+    rate = v1._component_rates(topic_hz=None)["myactuator"]
     assert rate == 30.0, "the v1 pipeline uses the shared configured default"
     configs = _configs_by_name(v1.build_components())
     (agent,) = v1.build_agents()
@@ -229,31 +252,31 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent(
 def test_rate_configuration_is_backend_independent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Hardware and simulation load the same defaults and overrides.
+    """Hardware and simulation load the same rates.
 
-    v0 still branches on the backend, so it is flipped explicitly; v1
-    reads ``configs/rates.yaml`` unconditionally and has nothing to flip.
+    A component's rate comes from the component's own config, so nothing
+    about it depends on which backend reads that config.
     """
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", False)
-    sim_v0 = v0._load_rates(topic_hz=None)
-    sim_v1 = v1._load_rate(topic_hz=None)
+    sim_v0 = v0._component_rates(topic_hz=None)
+    sim_v1 = v1._component_rates(topic_hz=None)["myactuator"]
 
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
     assert (
-        v0._load_rates(topic_hz=None) == sim_v0
+        v0._component_rates(topic_hz=None) == sim_v0
     ), "v0 must load the same defaults on hardware and in simulation"
     assert (
-        v1._load_rate(topic_hz=None) == sim_v1
+        v1._component_rates(topic_hz=None)["myactuator"] == sim_v1
     ), "v1 must load the same default on hardware and in simulation"
     assert set(sim_v0.values()) == {
         30.0
     }, f"every v0 default rate must be the shared 30 Hz, got {sim_v0}"
     assert sim_v1 == 30.0, f"the v1 default rate must be 30 Hz, got {sim_v1}"
-    assert set(v0._load_rates(topic_hz=60.0).values()) == {
+    assert set(v0._component_rates(topic_hz=60.0).values()) == {
         60.0
     }, "--topic-hz must override every v0 rate"
     assert (
-        v1._load_rate(topic_hz=60.0) == 60.0
+        v1._component_rates(topic_hz=60.0)["myactuator"] == 60.0
     ), "--topic-hz must override the v1 rate"
 
 

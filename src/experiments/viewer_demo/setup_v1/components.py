@@ -27,6 +27,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
     pull_hz_for,
 )
+from experiments.viewer_demo.setup_v0.components import _component_rates
 from flowgames.actuation.units import overlay_scales
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
@@ -39,24 +40,6 @@ MYACTUATOR_ACTION_TOPIC = "/myactuator/action"
 VISION = "vision"
 MYACTUATOR = "myactuator"
 AGENT_ID = "sine"
-
-
-def _load_rate(topic_hz: float | None) -> float:
-    """Pipeline rate (Hz) from ``configs/rates.yaml``.
-
-    One value paces every publisher and the sine agent's command loop.
-
-    Args:
-        topic_hz: Override the configured rate for either backend, or None
-            to keep the value from ``configs/rates.yaml``.
-
-    Returns:
-        The rate every publisher and the agent's command loop run at.
-    """
-    if topic_hz is not None:
-        return float(topic_hz)
-    rates = gg.load_configuration(str(_CFG_DIR / "rates.yaml"))
-    return float(rates["pipeline_hz"])
 
 
 def _load_motors(cylinders: int | None) -> dict[str, Any]:
@@ -144,7 +127,7 @@ def build_components(
         The component specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
-    rate_hz = _load_rate(topic_hz)
+    rates = _component_rates(topic_hz)
     return [
         ComponentSpec(
             name=VISION,
@@ -153,8 +136,8 @@ def build_components(
             # Sim camera self-paces pair generation at the pipeline rate (small
             # jitter) like a real camera, so the pipeline is sensor-paced.
             config=build_vision_config(
-                image_hz=rate_hz,
-                flow_hz=rate_hz,
+                image_hz=rates["image"],
+                flow_hz=rates["flow"],
                 sim_frame_jitter_s=0.002,
                 ground_truth_flow=ground_truth_flow,
                 log_full_s=log_full_s,
@@ -166,7 +149,7 @@ def build_components(
             name=MYACTUATOR,
             type="actuator",
             launch_fn_name="launch_actuator",
-            config=_myactuator_config(motors, rate_hz),
+            config=_myactuator_config(motors, rates["myactuator"]),
             port=2002,
             data_topics={"feedback": MYACTUATOR_FEEDBACK_TOPIC},
             action_topic=MYACTUATOR_ACTION_TOPIC,
@@ -190,7 +173,7 @@ def build_agents(
         The agent specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
-    rate_hz = _load_rate(topic_hz)
+    rate_hz = _component_rates(topic_hz)["myactuator"]
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
     motor_ids = motors["cylinder_ids"] + motors["propeller_ids"]
@@ -211,7 +194,8 @@ def build_agents(
                 "amp": amp,
                 "freq_hz": freq_hz,
                 "bias": bias,
-                "rate_hz": rate_hz,  # command loop at the pipeline rate
+                # The command loop rides the feedback rate, as in v0.
+                "rate_hz": rate_hz,
             },
             obs_spec=[],
         ),
@@ -231,7 +215,7 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
     Returns:
         Mapping of ``timing/...`` series name to its expected period (s).
     """
-    period = 1.0 / _load_rate(topic_hz)
+    period = 1.0 / _component_rates(topic_hz)["myactuator"]
     return {
         f"timing/{VISION}/dt_pub_img_s": period,
         f"timing/{VISION}/dt_pub_flow_s": period,
@@ -263,7 +247,7 @@ def build_viewer_config(
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
-    config["pull_hz"] = pull_hz_for(_load_rate(topic_hz))
+    config["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

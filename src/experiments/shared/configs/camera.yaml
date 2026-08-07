@@ -1,0 +1,6 @@
+# Publish rates for the PIV camera node, shared by hardware and
+# simulation. On hardware acquisition is paced by the camera_config
+# trigger settings; the simulated camera paces its pair generation at the
+# image rate below, so the pipeline is sensor-paced on either backend.
+image_hz: 30.0 # published image-pair rate
+flow_hz: 30.0 # published flow rate (one field per pair)
