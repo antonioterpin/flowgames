@@ -111,15 +111,14 @@ is a live diagnostics page only, judged in the browser and the
 terminal.
 
 
-The dashboard prints exact W&B identities at startup. For the stamp in
-`results/dashboard/<session>/`, all scope runs share Group
-`dashboard-<session>`. The artifact-bearing run is exactly
-`dashboard-<session>-flowgames.dashboard`; after graceful Ctrl-C, open its
+For the dashboard session identified by `training_run=<session>`, the artifact
+is attached to the scope run named exactly `run-flowgames.dashboard` (not
+`run-flowgames.episode0.dashboard`). After graceful Ctrl-C, open that run's
 **Artifacts / Logged artifacts** and select `dashboard-<session>:v0` (type
-`dashboard-session`). Periodic `camera/image1`, `camera/image2`, and
-`camera/flow` renderings are in the separate, exact run
-`dashboard-<session>-flowgames.episode0.camera`. The artifact contains the
-downloadable raw session tree.
+`dashboard-session`). Periodic camera renderings are in the separate
+`run-flowgames.episode0.camera` scope run. The session stamp matches
+`results/dashboard/<session>/`.
+
 
 To see what a session recorded, run the inspector from the directory the
 session wrote to:

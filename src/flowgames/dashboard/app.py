@@ -511,13 +511,6 @@ def main() -> None:
     )
 
     config = load_local_config("dashboard", path=args.config)
-    if _use_wandb():
-        run_group = f"dashboard-{SESSION_STAMP}"
-        logger.info(
-            f"W&B session group: {run_group}; artifact run: "
-            f"{run_group}-flowgames.dashboard; camera media run: "
-            f"{run_group}-flowgames.episode0.camera"
-        )
     _apply_topic_hz_override(config, args.topic_hz)
     _apply_capture_override(config, args.log_full_s)
     wiring.detect_nodes(config)
