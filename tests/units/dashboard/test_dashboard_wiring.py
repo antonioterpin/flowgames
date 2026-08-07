@@ -190,8 +190,8 @@ def test_observer_spec_covers_every_plotted_topic(
         "/camera/images",
         "/camera/flow",
     }, "every plotted topic must be observable"
-    assert plan.poll_hz == pytest.approx(1.6 * 30), (
-        "the observer pulls with headroom over the fastest node"
+    assert plan.poll_hz == pytest.approx(10.0), (
+        "the in-process observer follows the configured UI rate"
     )
 
 

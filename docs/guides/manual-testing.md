@@ -255,9 +255,12 @@ drives the motors through per-actuator agents on the env's action RPC
 plane, their sine parameters set live by the page's sliders. Every publisher and
 command agent uses the same checked-in 30 Hz configuration on hardware and
 in simulation; this test uses the backend-independent `--topic-hz 100`
-session override. The terminal therefore
-shows the env's component lifecycle (every node `ready`), exactly as in
-steps 1-2.
+session override. The dashboard observer and its expensive camera JPEG
+composition remain at the configured 10 Hz UI rate; this does not throttle
+publishers, command loops, arrival counters, or W&B logging. Command agents
+poll lifecycle at 10 Hz instead of requesting unused observations before
+every action. The terminal therefore shows the env's component lifecycle
+(every node `ready`), exactly as in steps 1-2.
 
 **Expected:** at <http://localhost:4321> every node runs on its sim
 backend and is detected (nothing spuriously `missing`), the sim motor
@@ -265,7 +268,8 @@ set shows all groups -- cylinders, propellers 19-20, and the seeding
 device's two motors (25, 26) -- torque, motor, image, and flow nodes publish at the overridden 100 Hz while the page refreshes at 10 Hz
 (20 s window), the sliders command the sim motors and the feedback
 traces overlay the commanded value (a value beyond a motor's cap clamps:
-e.g. the apisqueen propellers pin at 0.25), and Ctrl-C shuts down
+e.g. the apisqueen propellers pin at 0.25), no steady-state transport
+backpressure warnings appear, and Ctrl-C shuts down
 gracefully through the env teardown (processes joined + reaped, no
 orphans). In W&B: the session run comes from the environment
 (`FLOWGAMES_USE_WANDB=true`, same opt-in as the demos) with the

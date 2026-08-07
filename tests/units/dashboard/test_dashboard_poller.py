@@ -140,6 +140,34 @@ def test_composite_renders_when_flow_is_fresh(
     )
 
 
+def test_composite_render_is_capped_without_dropping_ingest(
+    dashboard_state: DashboardState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 100 Hz camera stream renders at 10 Hz, independently of ingest."""
+    rendered: list[float] = []
+    monkeypatch.setattr(
+        poller_mod,
+        "compose_jpeg",
+        lambda image, flow, target_h: rendered.append(float(flow[0, 0, 0]))
+        or b"jpeg",
+    )
+    poller = DashboardPoller(
+        get_obs=lambda _agent: {"ready": False},
+        component_status=lambda: {},
+        state=dashboard_state,
+        plan=_plan(),
+        render_hz=10.0,
+    )
+    pair = np.dstack([np.zeros((2, 2)), np.ones((2, 2))])
+    poller._ingest({"/camera/images": pair}, {"/camera/images"}, now=0.0)
+    for step in range(100):
+        flow = np.full((2, 2, 2), float(step))
+        poller._ingest({"/camera/flow": flow}, {"/camera/flow"}, now=step / 100)
+
+    assert 9 <= len(rendered) <= 11, "100 Hz input must not cause 100 JPEGs/s"
+    assert rendered[-1] >= 90, "renders must continue using recent flow fields"
+
+
 def test_status_badges_mirror_the_env_lifecycle(
     dashboard_state: DashboardState,
 ) -> None:

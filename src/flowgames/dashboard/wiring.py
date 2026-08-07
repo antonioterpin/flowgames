@@ -31,7 +31,6 @@ from typing import Any
 import goggles as gg
 
 from flowgames.environment.assemble import (
-    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
 )
@@ -334,7 +333,7 @@ class DashboardPlan:
         actuator_motors: Per actuator: its motor ids, in action order.
         actuator_feedback: Per actuator: whether it publishes feedback.
         missing: UI node name -> reason, for nodes detection left out.
-        poll_hz: The observer's pull rate (headroom over the fastest node).
+        poll_hz: The in-process observer/UI sampling rate.
     """
 
     def __init__(self) -> None:
@@ -541,7 +540,6 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
     plan = DashboardPlan()
     next_port = _COMPONENT_PORT_BASE
     next_command_port = _COMMAND_PORT_BASE
-    rates: list[float] = []
 
     torque = config.get("torque", {})
     if torque.get("enabled"):
@@ -573,7 +571,6 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             )
             next_port += 1
             plan.topic_nodes[topic] = name
-            rates.append(rate_hz)
 
     for a in config.get("actuators", []):
         name = a["name"]
@@ -629,6 +626,9 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
                     "action_topic": action_topic(name),
                     "motor_ids": motor_ids,
                     "rate_hz": rate_hz,
+                    # These agents consume no observations. Poll lifecycle
+                    # separately instead of issuing get_obs before every action.
+                    "status_hz": min(rate_hz, 10.0),
                     "command_port": next_command_port,
                     # Normalized clamp per motor: the safety/UI ceiling over
                     # the native max the actuator normalizes against.
@@ -648,7 +648,6 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             feedback_topic(name) if has_feedback else action_topic(name)
         )
         plan.topic_nodes[badge_topic] = name
-        rates.append(rate_hz)
 
     camera = config.get("camera", {})
     if camera.get("enabled"):
@@ -675,7 +674,6 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             )
             next_port += 1
             plan.topic_nodes[IMAGES_TOPIC] = CAMERA
-            rates.append(camera_rate_hz)
 
     plan.obs_topics = sorted(
         {
@@ -687,7 +685,7 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             ),
         }
     )
-    plan.poll_hz = PULL_HEADROOM * max(rates or [10.0])
+    plan.poll_hz = float(config.get("poll_hz", 10.0))
     return plan
 
 

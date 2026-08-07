@@ -15,9 +15,11 @@ all-in-one successor to the individual diagnostic scripts — use it to drive
 and watch the whole setup at once.
 
 Architecturally the dashboard adds nothing to the data plane: the web app
-polls the env as an async, non-acting observer agent (exactly the role the
-browser viewer plays in the demos), and each actuator is driven by its own
-agent process on the env's action RPC plane — a sine agent whose bias /
+polls the env as an async, non-acting observer agent at the configured UI
+rate, while component publishers and W&B logging keep their independent full
+rates. The expensive camera composite is also rendered only at the UI rate.
+Each actuator is driven by its own agent process on the env's action RPC
+plane — a sine agent whose bias /
 amplitude / frequency are set live over the agent's command RPC by the
 page's sliders instead of fixed in config. Timing series, logging, and the
 W&B run all come from the environment and its component nodes, so a
@@ -170,7 +172,7 @@ server terminal.
 | key              | meaning                                                  |
 | ---------------- | -------------------------------------------------------- |
 | `title`          | Page title.                                              |
-| `poll_hz`        | How often the browser polls `/api/state` (Hz).           |
+| `poll_hz`        | Browser, observer, and camera-composite refresh rate (Hz). |
 | `window_seconds` | Sliding-window time span shared by **all** plots.        |
 
 The CLI `--topic-hz N` overrides torque, every actuator feedback/command

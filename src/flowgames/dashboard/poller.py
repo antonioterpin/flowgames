@@ -62,6 +62,7 @@ class DashboardPoller(threading.Thread):
         state: DashboardState,
         plan: DashboardPlan,
         display_height: int = 360,
+        render_hz: float = 10.0,
     ) -> None:
         """Wire the poller to the in-process env and the shared UI state.
 
@@ -73,6 +74,8 @@ class DashboardPoller(threading.Thread):
             state: Shared dashboard state the web routes read.
             plan: The wiring plan (topics, motor scales, poll rate).
             display_height: Per-panel height of the composite JPEG.
+            render_hz: Maximum camera-composite rate. Observation ingestion
+                and rate accounting remain at ``plan.poll_hz``.
         """
         super().__init__(daemon=True, name="dashboard-poll")
         self._get_obs = get_obs
@@ -80,6 +83,8 @@ class DashboardPoller(threading.Thread):
         self._state = state
         self._plan = plan
         self._display_height = display_height
+        self._render_period = 1.0 / render_hz if render_hz > 0.0 else 0.0
+        self._next_render_at: float | None = None
         self._stop_event = threading.Event()
         # Latest commanded value per (actuator, motor), in native units, so
         # a feedback row always carries the freshest command alongside it.
@@ -88,6 +93,7 @@ class DashboardPoller(threading.Thread):
         self._counts: dict[str, deque[tuple[float, int]]] = {}
         self._last_rate_report = 0.0
         self._latest_pair: np.ndarray | None = None
+        self._latest_flow: np.ndarray | None = None
 
     def stop(self) -> None:
         """Ask the poller to exit after the current iteration."""
@@ -170,7 +176,12 @@ class DashboardPoller(threading.Thread):
 
     # ---- observation ingest ---------------------------------------------
 
-    def _ingest(self, obs: dict[str, Any], fresh: set[str]) -> None:
+    def _ingest(
+        self,
+        obs: dict[str, Any],
+        fresh: set[str],
+        now: float | None = None,
+    ) -> None:
         """Store one poll's fresh samples into the UI state."""
         plan = self._plan
         for topic, node in plan.topic_nodes.items():
@@ -204,14 +215,27 @@ class DashboardPoller(threading.Thread):
 
         if IMAGES_TOPIC in fresh:
             self._latest_pair = np.asarray(obs[IMAGES_TOPIC])
-        if FLOW_TOPIC in fresh and self._latest_pair is not None:
+        if FLOW_TOPIC in fresh:
+            self._latest_flow = np.asarray(obs[FLOW_TOPIC])
+
+        # Component acquisition, arrival counts, and W&B stay at their full
+        # configured rates. Cap UI sampling and this expensive visualization
+        # (flow transforms + resize + JPEG), which runs in the env process.
+        camera_fresh = IMAGES_TOPIC in fresh or FLOW_TOPIC in fresh
+        if not camera_fresh:
+            return
+        now = time.perf_counter() if now is None else now
+        if self._next_render_at is not None and now < self._next_render_at:
+            return
+        if self._latest_pair is not None and self._latest_flow is not None:
             self._state.set_camera(
                 compose_jpeg(
                     self._latest_pair[..., -1],
-                    np.asarray(obs[FLOW_TOPIC]),
+                    self._latest_flow,
                     target_h=self._display_height,
                 )
             )
+            self._next_render_at = now + self._render_period
 
 
 def compose_jpeg(image: Any, flow: Any, target_h: int = 360) -> bytes:

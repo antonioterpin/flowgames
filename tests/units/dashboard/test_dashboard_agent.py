@@ -152,6 +152,7 @@ def _agent_config(**extra: Any) -> dict[str, Any]:
         "action_topic": "/myactuator/action",
         "motor_ids": [1, 19],
         "rate_hz": 0.0,  # unpaced: the scripted run finishes immediately
+        "status_hz": 0.0,  # lifecycle check every scripted iteration
         "command_port": 2431,
         "caps": {"1": 1.0, "19": 0.25},
     }

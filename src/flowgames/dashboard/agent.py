@@ -108,15 +108,16 @@ def launch_dashboard_agent(
 ) -> int:
     """Drive one actuator with per-motor sinusoids set over RPC.
 
-    The loop mirrors the sine agent's wall-clock mode: poll ``get_obs``
-    until the env is ready, then publish one action per period. The
+    Poll ``get_obs`` until the env is ready, then check lifecycle at
+    ``status_hz`` while publishing actions independently at ``rate_hz``. The
     difference is where the waveform parameters come from -- a live
     ``_CommandTable`` the dashboard writes through this agent's command
     server instead of static config values.
 
     Args:
         config: Agent config: ``agent_id``, ``action_topic``, ``motor_ids``,
-            ``rate_hz``, ``command_port``, and ``caps`` (normalized per-motor
+            ``rate_hz``, ``status_hz``, ``command_port``, and ``caps``
+            (normalized per-motor
             clamp, keyed by motor id).
         agents_config: AgentsConfig (provides the env agent RPC port).
         _: TinyNetworkConfig (unused).
@@ -133,6 +134,8 @@ def launch_dashboard_agent(
     caps = {int(k): float(v) for k, v in dict(config["caps"]).items()}
     rate_hz = float(config["rate_hz"])
     period = 1.0 / rate_hz if rate_hz > 0.0 else 0.0
+    status_hz = float(config.get("status_hz", 10.0))
+    status_period = 1.0 / status_hz if status_hz > 0.0 else 0.0
 
     table = _CommandTable(motor_ids)
     server = portal.Server(
@@ -153,18 +156,24 @@ def launch_dashboard_agent(
 
     t_start: float | None = None
     next_tick: float | None = None
+    next_status_at = float("-inf")
+    ready = False
     try:
         while True:
-            feedback = client.get_obs(agent_id).result()
-            if feedback is None:
-                raise RuntimeError(
-                    f"Agent '{agent_id}' received None feedback"
-                )
-            if flag_to_bool(feedback.get("run_done", False)):
-                return 0
-            if not flag_to_bool(feedback.get("ready", False)):
-                time.sleep(POLLING_TIME_S)
-                continue
+            now = time.perf_counter()
+            if not ready or now >= next_status_at:
+                feedback = client.get_obs(agent_id).result()
+                if feedback is None:
+                    raise RuntimeError(
+                        f"Agent {agent_id!r} received None feedback"
+                    )
+                if flag_to_bool(feedback.get("run_done", False)):
+                    return 0
+                ready = flag_to_bool(feedback.get("ready", False))
+                next_status_at = now + status_period
+                if not ready:
+                    time.sleep(POLLING_TIME_S)
+                    continue
 
             if t_start is None:
                 t_start = time.perf_counter()
