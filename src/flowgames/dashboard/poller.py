@@ -32,13 +32,13 @@ from flowgames.dashboard.wiring import (
     torque_topic,
 )
 from flowgames.environment.finite_state_machine import ObsFreshness
+from flowgames.rates import RATE_WINDOW_S
 from flowgames.utils import advance_periodic_deadline, flag_to_bool
 
 logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
 
-# Trailing window over which the rate badges are measured (seconds), and how
-# often the badges are refreshed.
-_RATE_WINDOW_S = 4.0
+# How often the rate badges are refreshed. The window they average over is
+# the shared RATE_WINDOW_S, so the viewer and the dashboard agree.
 _RATE_REPORT_S = 0.5
 
 # Env component lifecycle -> the UI's status vocabulary. Fatal keeps its
@@ -159,7 +159,7 @@ class DashboardPoller(threading.Thread):
         for topic, count in dict(obs_counts).items():
             samples = self._counts.setdefault(topic, deque())
             samples.append((now, int(count)))
-            while samples and samples[0][0] < now - _RATE_WINDOW_S:
+            while samples and samples[0][0] < now - RATE_WINDOW_S:
                 samples.popleft()
         if now - self._last_rate_report < _RATE_REPORT_S:
             return
