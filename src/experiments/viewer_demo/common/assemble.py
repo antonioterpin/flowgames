@@ -25,7 +25,6 @@ from experiments.shared.agents.sine import launch_sine_agent
 from flowgames.actuation.actuator_launcher import launch_actuator
 from flowgames.environment.assemble import (
     INFO_TOPIC,
-    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     build_agents_config,
@@ -39,6 +38,7 @@ from flowgames.environment.assemble import (
 )
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.logging import attach_console
+from flowgames.rates import PULL_HEADROOM, pull_hz_for
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 from flowgames.vision.camera_launcher import launch_camera
 
@@ -47,6 +47,7 @@ __all__ = [
     "PULL_HEADROOM",
     "AgentSpec",
     "ComponentSpec",
+    "pull_hz_for",
     "run_demo",
 ]
 

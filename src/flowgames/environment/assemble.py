@@ -23,10 +23,6 @@ from flowgames.agents.types import AgentConfig, AgentsConfig
 # value the env subscribes to for "ready"/"fatal"/"terminated" messages.
 INFO_TOPIC = "system.info"
 
-# Observer pull-rate headroom over the fastest topic: the env's freshness
-# protocol delivers at most one fresh sample per poll, so the measured topic
-# rate is capped by the pull rate; the margin absorbs poll-gap jitter.
-PULL_HEADROOM = 1.6
 
 # Topic the env publishes the *orchestration* command to, per component (reset /
 # start_episode); distinct from the agent action topic.

@@ -22,10 +22,10 @@ import goggles as gg
 from experiments.viewer_demo.common import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
-    PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     build_vision_config,
+    pull_hz_for,
 )
 from flowgames.actuation.units import overlay_scales
 
@@ -263,7 +263,7 @@ def build_viewer_config(
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
-    config["pull_hz"] = PULL_HEADROOM * _load_rate(topic_hz)
+    config["pull_hz"] = pull_hz_for(_load_rate(topic_hz))
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

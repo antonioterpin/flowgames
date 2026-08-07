@@ -21,6 +21,7 @@ from experiments.viewer_demo.common.assemble import (
     PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
+    pull_hz_for,
     run_demo,
 )
 from experiments.viewer_demo.common.vision import (
@@ -36,5 +37,6 @@ __all__ = [
     "AgentSpec",
     "ComponentSpec",
     "build_vision_config",
+    "pull_hz_for",
     "run_demo",
 ]

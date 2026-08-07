@@ -34,6 +34,7 @@ from flowgames.environment.assemble import (
     AgentSpec,
     ComponentSpec,
 )
+from flowgames.rates import measure_hz_for, status_hz_for
 from flowgames.utils import pick_detected_device
 
 # The dashboard's port block, distinct from the demos' (2000-2005, 2222) so a
@@ -386,7 +387,7 @@ def _torque_node_config(
             )
     else:
         # Sim: pace the read loop gently and emit a visible sine.
-        config["measure_hz"] = max(2.0 * rate_hz, 50.0)
+        config["measure_hz"] = measure_hz_for(rate_hz)
         config.setdefault(
             "sim_config", {"sin_freq_hz": 0.25, "sin_amplitude": 0.05}
         )
@@ -632,7 +633,7 @@ def build_plan(  # noqa: PLR0915 - one cohesive pass over the config
                     "rate_hz": rate_hz,
                     # These agents consume no observations. Poll lifecycle
                     # separately instead of issuing get_obs before every action.
-                    "status_hz": min(rate_hz, 10.0),
+                    "status_hz": status_hz_for(rate_hz),
                     "command_port": next_command_port,
                     # Normalized clamp per motor: the safety/UI ceiling over
                     # the native max the actuator normalizes against.
