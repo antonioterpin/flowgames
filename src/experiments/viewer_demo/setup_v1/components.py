@@ -29,7 +29,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.settings import RUN_ON_HARDWARE
+from flowgames.settings import DEFAULT_SIM_HZ, RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
@@ -58,8 +58,8 @@ def _load_rate(topic_hz: float | None) -> float:
     """
     if topic_hz is not None:
         return float(topic_hz)
-    if not RUN_ON_HARDWARE and "FLOWGAMES_SIM_HZ" in os.environ:
-        return float(os.environ["FLOWGAMES_SIM_HZ"])
+    if not RUN_ON_HARDWARE:
+        return float(os.environ.get("FLOWGAMES_SIM_HZ", DEFAULT_SIM_HZ))
     rates = gg.load_configuration(str(_CFG_DIR / "rates.yaml"))
     return float(rates["pipeline_hz"])
 
@@ -268,8 +268,8 @@ def build_viewer_config(
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
-    if topic_hz is not None:
-        config["pull_hz"] = PULL_HEADROOM * float(topic_hz)
+    if topic_hz is not None or not RUN_ON_HARDWARE:
+        config["pull_hz"] = PULL_HEADROOM * _load_rate(topic_hz)
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

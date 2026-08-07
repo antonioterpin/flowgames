@@ -61,7 +61,7 @@ def _measured_rates() -> dict[str, float]:
 @pytest.mark.parametrize(
     ("extra_args", "demand_hz"),
     [
-        pytest.param((), 20.0, id="default-rates"),
+        pytest.param(("--ground-truth-flow",), 100.0, id="default-sim-100"),
         pytest.param(
             ("--topic-hz", "100", "--ground-truth-flow"),
             100.0,

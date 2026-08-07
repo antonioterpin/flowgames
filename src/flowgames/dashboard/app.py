@@ -485,13 +485,9 @@ def main() -> None:
     wiring.detect_nodes(config)
     plan = wiring.build_plan(config)
 
-    torque = config.get("torque", {})
     window_s = _window_seconds(config)
-    actuator_rates = [
-        float(a.get("rate_hz", 30)) for a in config.get("actuators", [])
-    ]
-    torque_window = int(window_s * float(torque.get("rate_hz", 50)))
-    motor_window = int(window_s * max(actuator_rates or [30]))
+    torque_window = int(window_s * max(plan.torque_rate_hz, 1.0))
+    motor_window = int(window_s * max(plan.actuator_rate_hz, 1.0))
 
     state = DashboardState(
         torque_window=max(torque_window, 1),

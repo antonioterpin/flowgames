@@ -238,15 +238,17 @@ The dashboard is the environment: it detects what is connected (in sim,
 everything), instantiates the same `FlowGamesEnvironment` the demos run
 -- every node in its own process with the production launcher -- and
 drives the motors through per-actuator agents on the env's action RPC
-plane, their sine parameters set live by the page's sliders. The
-terminal therefore shows the env's component lifecycle (every node
-`ready`), exactly as in steps 1-2.
+plane, their sine parameters set live by the page's sliders. Every sim
+publisher and command agent uses the same 100 Hz default as steps 1-2
+(`FLOWGAMES_SIM_HZ` overrides them all together). The terminal therefore
+shows the env's component lifecycle (every node `ready`), exactly as in
+steps 1-2.
 
 **Expected:** at <http://localhost:4321> every node runs on its sim
 backend and is detected (nothing spuriously `missing`), the sim motor
 set shows all groups -- cylinders, propellers 19-20, and the seeding
-device's two motors (25, 26) -- torque and motor plots stream (10 Hz
-poll, 20 s window), the sliders command the sim motors and the feedback
+device's two motors (25, 26) -- torque, motor, image, and flow nodes publish at 100 Hz while the page refreshes at 10 Hz
+(20 s window), the sliders command the sim motors and the feedback
 traces overlay the commanded value (a value beyond a motor's cap clamps:
 e.g. the apisqueen propellers pin at 0.25), and Ctrl-C shuts down
 gracefully through the env teardown (processes joined + reaped, no

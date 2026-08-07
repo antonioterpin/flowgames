@@ -25,6 +25,7 @@ fails fast and the page reports it.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from flowgames.environment.assemble import (
     AgentSpec,
     ComponentSpec,
 )
+from flowgames.settings import DEFAULT_SIM_HZ
 from flowgames.utils import pick_detected_device
 
 # The dashboard's port block, distinct from the demos' (2000-2005, 2222) so a
@@ -57,6 +59,14 @@ OBSERVER_AGENT_ID = "dashboard"
 
 # Valid GSV-3 stream rates (Hz); the sensor's measure_hz must be one of them.
 _GSV_DATARATES = (1, 10, 50, 100, 500, 1000)
+
+
+def _effective_rate(configured_hz: float, *, hardware: bool) -> float:
+    """Use one 100 Hz demand for every sim loop; preserve hardware rates."""
+    if hardware:
+        return float(configured_hz)
+    return float(os.environ.get("FLOWGAMES_SIM_HZ", DEFAULT_SIM_HZ))
+
 
 logger = gg.get_logger("flowgames.dashboard", scope="flowgames.dashboard")
 
@@ -348,6 +358,8 @@ class DashboardPlan:
         self.actuator_feedback: dict[str, bool] = {}
         self.missing: dict[str, str] = {}
         self.poll_hz: float = 10.0
+        self.torque_rate_hz: float = 0.0
+        self.actuator_rate_hz: float = 0.0
 
 
 def _resolve_norm_max(
@@ -391,7 +403,11 @@ def _torque_node_config(
 
 
 def _actuator_node_config(
-    a: dict[str, Any], motor_ids: list[int], *, hardware: bool
+    a: dict[str, Any],
+    motor_ids: list[int],
+    *,
+    hardware: bool,
+    rate_hz: float,
 ) -> dict[str, Any]:
     """The actuator launcher config for one dashboard actuator."""
     from tests.hw_diagnostics._harness import (
@@ -419,7 +435,7 @@ def _actuator_node_config(
     config["publish_feedback"] = bool(a.get("feedback", True))
     # Log so timing/<name>/dt_pub_feedback_s reaches goggles + W&B.
     config["log_feedback"] = True
-    config["sampling_hz"] = float(a.get("rate_hz", 30))
+    config["sampling_hz"] = rate_hz
     if hardware:
         # The node resolves the device at launch (physical-first channel,
         # USB-identity port), same as the demos.
@@ -446,7 +462,7 @@ def _flow_shape(
 
 
 def _camera_node_config(
-    camera: dict[str, Any], *, hardware: bool
+    camera: dict[str, Any], *, hardware: bool, rate_hz: float
 ) -> dict[str, Any]:
     """The camera launcher config for the dashboard's vision node."""
     from tests.hw_diagnostics._harness import (
@@ -455,7 +471,6 @@ def _camera_node_config(
 
     vision_cfg = dict(load_node_config(camera["config"]))
     est_cfg = dict(load_node_config(camera["flow_estimator"]))
-    rate_hz = float(camera.get("rate_hz", 5))
     cam_cfg = dict(vision_cfg.get("camera_config", {}))
 
     if hardware:
@@ -539,7 +554,10 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
 
     torque = config.get("torque", {})
     if torque.get("enabled"):
-        rate_hz = float(torque.get("rate_hz", 50))
+        rate_hz = _effective_rate(
+            float(torque.get("rate_hz", 50)), hardware=RUN_ON_HARDWARE
+        )
+        plan.torque_rate_hz = rate_hz
         for sensor in torque.get("sensors", []):
             name = sensor["name"]
             if sensor.get("detect_note"):
@@ -577,14 +595,20 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             continue
         motor_ids = [int(m["id"]) for m in a["motors"]]
         try:
+            rate_hz = _effective_rate(
+                float(a.get("rate_hz", 30)), hardware=RUN_ON_HARDWARE
+            )
             node_config = _actuator_node_config(
-                a, motor_ids, hardware=RUN_ON_HARDWARE
+                a,
+                motor_ids,
+                hardware=RUN_ON_HARDWARE,
+                rate_hz=rate_hz,
             )
         except Exception as exc:
             plan.missing[name] = str(exc)
             continue
-        rate_hz = float(a.get("rate_hz", 30))
         has_feedback = bool(a.get("feedback", True))
+        plan.actuator_rate_hz = max(plan.actuator_rate_hz, rate_hz)
         data_topics = (
             {"feedback": feedback_topic(name)} if has_feedback else {}
         )
@@ -642,8 +666,13 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
     camera = config.get("camera", {})
     if camera.get("enabled"):
         try:
+            camera_rate_hz = _effective_rate(
+                float(camera.get("rate_hz", 5)), hardware=RUN_ON_HARDWARE
+            )
             node_config = _camera_node_config(
-                camera, hardware=RUN_ON_HARDWARE
+                camera,
+                hardware=RUN_ON_HARDWARE,
+                rate_hz=camera_rate_hz,
             )
         except Exception as exc:
             plan.missing[CAMERA] = str(exc)
@@ -661,7 +690,7 @@ def build_plan(config: dict[str, Any]) -> DashboardPlan:
             )
             next_port += 1
             plan.topic_nodes[IMAGES_TOPIC] = CAMERA
-            rates.append(float(camera.get("rate_hz", 5)))
+            rates.append(camera_rate_hz)
 
     plan.obs_topics = sorted(
         {

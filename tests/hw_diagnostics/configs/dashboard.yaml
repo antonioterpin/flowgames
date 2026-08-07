@@ -11,7 +11,10 @@
 # clip(bias + amplitude * sin(2*pi*freq*t)) is clamped to the motor's max.
 #
 # Works in simulation: run with FLOWGAMES_SIM=true and every node uses its sim
-# backend (sim torque/actuators, simulated camera)
+# backend (sim torque/actuators, simulated camera). Every simulated node and
+# command agent runs at 100 Hz by default, matching the viewer demos; set
+# FLOWGAMES_SIM_HZ to override all of them together. The per-section rate_hz
+# values below apply to hardware.
 
 title: "FlowGames dashboard"
 poll_hz: 10              # frontend state-poll rate (Hz)
@@ -19,7 +22,7 @@ window_seconds: 20       # sliding-window time span shared by ALL plots
 
 torque:
   enabled: true
-  rate_hz: 50            # sensor read rate
+  rate_hz: 50            # hardware publish rate (sim: 100 Hz)
   sensors:               # add more here -- one card + plot per sensor.
     # Resolve each sensor's amplifier one of three ways (checked in order):
     #   port:        pin an exact /dev/ttyUSB* (NOT stable across replug)
@@ -44,7 +47,7 @@ actuators:
                           # "motor <id>", and non-responders are hidden. A failed
                           # or empty scan hides the whole actuator (nothing
                           # detected -> nothing shown).
-    rate_hz: 30
+    rate_hz: 30        # hardware loop rate (sim: 100 Hz)
     groups:               # id convention -> panel sub-sections. Detected ids
                           # are bucketed by range (ids outside every range land
                           # in "other"); unlisted responders are labeled
@@ -67,7 +70,7 @@ actuators:
     enabled: true
     config: tests/hw_diagnostics/configs/maxon.yaml
     detect_port: true
-    rate_hz: 30
+    rate_hz: 30        # hardware loop rate (sim: 100 Hz)
     motors:
       - {id: 1, label: "maxon cylinder"}
 
@@ -75,7 +78,7 @@ actuators:
     enabled: true
     config: tests/hw_diagnostics/configs/apisqueen.yaml
     detect_port: true
-    rate_hz: 30
+    rate_hz: 30        # hardware loop rate (sim: 100 Hz)
     max_command: 0.25       # safety cap on the (normalized) propeller command
     feedback: false         # ESC reports RPM, command is throttle -> no overlay
     motors:
@@ -88,7 +91,7 @@ camera:
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
-  rate_hz: 5
+  rate_hz: 5            # hardware display rate (sim: 100 Hz)
   # Optional periodic full-payload capture of the PIV pair and the flow
   # estimate (seconds per stream), emitted through goggles: persisted in
   # the session's local log under results/dashboard/<session>/ and, with

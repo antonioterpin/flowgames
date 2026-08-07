@@ -8,6 +8,7 @@ hardware genuinely differ -- the camera backend and the laser. Everything else
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.settings import RUN_ON_HARDWARE
+from flowgames.settings import DEFAULT_SIM_HZ, RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
@@ -142,8 +143,12 @@ def _load_rates(topic_hz: float | None) -> dict[str, float]:
         ).items()
     }
     if topic_hz is not None:
-        rates = {key: float(topic_hz) for key in rates}
-    return rates
+        demand_hz = float(topic_hz)
+    elif not RUN_ON_HARDWARE:
+        demand_hz = float(os.environ.get("FLOWGAMES_SIM_HZ", DEFAULT_SIM_HZ))
+    else:
+        return rates
+    return {key: demand_hz for key in rates}
 
 
 def build_components(
@@ -221,8 +226,9 @@ def build_components(
     ]
 
 
-def build_agents() -> list[AgentSpec]:
-    """Sine agents: the Maxon (150 RPM @ 1 Hz) and props (constant -0.25)."""
+def build_agents(topic_hz: float | None = None) -> list[AgentSpec]:
+    """Sine agents paced with the publishers they command."""
+    rate_hz = _load_rates(topic_hz)["maxon_feedback_hz"]
     return [
         AgentSpec(
             agent_id=AGENT_ID,
@@ -234,6 +240,7 @@ def build_agents() -> list[AgentSpec]:
                 "amp": _MAXON_SINE_RPM / _MAXON_MAX_RPM,
                 "freq_hz": 1.0,
                 "bias": 0.0,
+                "rate_hz": rate_hz,
             },
             obs_spec=[TORQUE_TOPIC],
         ),
@@ -247,6 +254,7 @@ def build_agents() -> list[AgentSpec]:
                 "amp": 0.0,
                 "freq_hz": 0.0,
                 "bias": _PROP_THROTTLE,
+                "rate_hz": rate_hz,
             },
             obs_spec=[TORQUE_TOPIC],
         ),
@@ -302,8 +310,10 @@ def build_viewer_config(
         The viewer config dict, ready for the demo runner.
     """
     config = dict(gg.load_configuration(viewer_config_path()))
-    if topic_hz is not None:
-        config["pull_hz"] = PULL_HEADROOM * topic_hz
+    if topic_hz is not None or not RUN_ON_HARDWARE:
+        config["pull_hz"] = PULL_HEADROOM * max(
+            _load_rates(topic_hz).values()
+        )
     _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
     for panel in config.get("panels", []):
         for series in panel.get("series", []):

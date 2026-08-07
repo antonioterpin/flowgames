@@ -51,7 +51,7 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=None,
         help=(
-            "Run every publisher at this rate (sim rate-stress, e.g. 100); "
+            "Override the 100 Hz sim default for every publisher; "
             "the viewer pull rate is raised to match. The flow rate then "
             "shows what the configured estimator sustains at that demand."
         ),
@@ -99,7 +99,7 @@ def main() -> None:
             ground_truth_flow=args.ground_truth_flow,
             log_full_s=args.log_full_s,
         ),
-        build_agents(),
+        build_agents(topic_hz=args.topic_hz),
         viewer_config=(
             build_viewer_config(topic_hz=args.topic_hz) if args.viewer else None
         ),

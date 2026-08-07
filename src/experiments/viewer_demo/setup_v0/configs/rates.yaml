@@ -1,5 +1,6 @@
 # Publish and acquisition rates for the setup-v0 demo components.
-# `--topic-hz N` overrides every value here with N (a sim rate-stress run).
+# Hardware rates live here. Simulation defaults every loop to 100 Hz;
+# FLOWGAMES_SIM_HZ or --topic-hz overrides that shared sim demand.
 torque_hz: 20.0 # torque sensor publish rate
 maxon_feedback_hz: 20.0 # Maxon feedback publish rate
 # Camera acquisition rate (image pairs per second) for the sim camera. On

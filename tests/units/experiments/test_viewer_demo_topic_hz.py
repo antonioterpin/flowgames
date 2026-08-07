@@ -35,16 +35,20 @@ def _configs_by_name(components: list) -> dict[str, dict]:
     return {comp.name: comp.config for comp in components}
 
 
-def test_build_components_rates_come_from_the_config_file() -> None:
-    """Every rate is the explicit value in configs/rates.yaml.
-
-    Nothing is derived in code: the sim camera's acquisition rate is its
-    own config value (like the hardware camera's trigger settings), and
-    the publish rates are theirs.
-    """
+def test_v0_sim_defaults_every_publisher_and_agent_to_100_hz(
+    sim_mode: None,
+) -> None:
+    """The shared sim demand paces every v0 publisher and command agent."""
     rates = v0._load_rates(topic_hz=None)
     configs = _configs_by_name(v0.build_components())
+    agents = v0.build_agents()
 
+    assert set(rates.values()) == {100.0}, (
+        "every v0 sim publisher defaults to the protocol's 100 Hz rate"
+    )
+    assert all(agent.config["rate_hz"] == 100.0 for agent in agents), (
+        "every v0 sim command loop defaults to 100 Hz"
+    )
     assert (
         configs["torque"]["sampling_hz"] == rates["torque_hz"]
     ), "the torque sensor publishes at its own configured rate"
@@ -80,7 +84,9 @@ def test_build_components_topic_hz_sets_every_publisher(
     what the real estimator sustains at the requested demand.
     """
     configs = _configs_by_name(v0.build_components(topic_hz=100.0))
+    agents = v0.build_agents(topic_hz=100.0)
 
+    assert all(agent.config["rate_hz"] == 100.0 for agent in agents)
     assert (
         configs["torque"]["sampling_hz"] == 100.0
     ), "torque must publish at the requested rate"
@@ -174,6 +180,7 @@ def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
     code.
     """
     rate = v1._load_rate(topic_hz=None)
+    assert rate == 100.0, "the v1 sim pipeline defaults to 100 Hz"
     configs = _configs_by_name(v1.build_components())
     (agent,) = v1.build_agents()
 
@@ -216,6 +223,27 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent(
     assert (
         agent.config["rate_hz"] == 100.0
     ), "the agent must command at the requested rate"
+
+
+def test_v0_sim_rate_env_var_tunes_sim_and_loses_to_topic_hz(
+    sim_mode: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FLOWGAMES_SIM_HZ tunes every v0 sim loop; the CLI override wins."""
+    monkeypatch.setenv("FLOWGAMES_SIM_HZ", "60")
+
+    assert set(v0._load_rates(topic_hz=None).values()) == {60.0}
+    assert set(v0._load_rates(topic_hz=100.0).values()) == {100.0}
+
+
+def test_v0_hardware_keeps_its_configured_rates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shared sim default and env knob never alter v0 hardware rates."""
+    monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
+    monkeypatch.setenv("FLOWGAMES_SIM_HZ", "60")
+
+    assert set(v0._load_rates(topic_hz=None).values()) != {60.0}
+    assert set(v0._load_rates(topic_hz=None).values()) != {100.0}
 
 
 def test_v1_sim_rate_env_var_tunes_sim_and_loses_to_topic_hz(
