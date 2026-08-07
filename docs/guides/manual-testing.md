@@ -130,17 +130,17 @@ demos additionally always write a local JSONL under
 `results/viewer_demo/<run>/`.
 
 
-**Finding the W&B run and artifact.** Open the `flowgames-simtest` project's
-Runs table and filter the run config (not the display name):
-`experiment=dashboard`, `backend=sim`, and
-`training_run=<session>`. `<session>` is the timestamp used by the matching
-local directory `results/dashboard/<session>/` (for example,
-`2026-08-07_01-23-45`). Gracefully stop the dashboard with Ctrl-C; only then
-is `dashboard-<session>:v0` (type `dashboard-session`) finalized. Open that
-same run, then **Artifacts / Logged artifacts**, select
-`dashboard-<session>`, and browse or download the byte-exact session tree.
-The charts/media on the run are under `camera/image1`, `camera/image2`, and
-`camera/flow`. Viewer-demo runs are instead found with
+**Finding the exact W&B run and artifact.** At startup the dashboard prints
+its W&B group, artifact run, and camera-media run. For session
+`<session>` (the timestamp in `results/dashboard/<session>/`), the group is
+`dashboard-<session>`, the artifact-bearing run is exactly
+`dashboard-<session>-flowgames.dashboard`, and the image/flow renderings are
+in `dashboard-<session>-flowgames.episode0.camera`. Gracefully stop with
+Ctrl-C; then open the artifact run's **Artifacts / Logged artifacts**,
+select `dashboard-<session>:v0` (type `dashboard-session`), and browse or
+download the byte-exact session tree. Filtering W&B by the single Group value
+`dashboard-<session>` shows every scope run belonging to that session.
+Viewer-demo runs are instead found with
 `experiment=viewer_demo` (v0) or `viewer_demo_v1` (v1) and their timestamp
 `training_run`; they show the same media keys, but currently do **not** upload
 a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
@@ -293,9 +293,9 @@ flow estimate land in the session's local log under
 `results/dashboard/<session>/` (images as files, flow as raw `.npy`),
 the W&B run shows the renderings (`camera/image1`, `camera/image2`,
 `camera/flow`), and on Ctrl-C the session directory is uploaded as a
-`dashboard-session` W&B artifact. Find the run by filtering
-`experiment=dashboard`, `backend=sim`, and `training_run=<session>`; then
-open **Artifacts / Logged artifacts** and select `dashboard-<session>:v0`.
+`dashboard-session` W&B artifact. Open the exact run `dashboard-<session>-flowgames.dashboard`, then
+**Artifacts / Logged artifacts**, and select `dashboard-<session>:v0`. Camera
+renderings are in `dashboard-<session>-flowgames.episode0.camera`.
 
 The two runs above are an A/B: the same session with the capture off and
 on. Inspect what each one left on disk, from the directory the session

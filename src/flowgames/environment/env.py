@@ -2920,6 +2920,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 gg.WandBHandler(
                     name=self._wandb_handler_name,
                     project=WANDB_PROJECT,
+                    run_name=f"{self.experiment}-{self.training_run_name}",
+                    group=f"{self.experiment}-{self.training_run_name}",
                     config={
                         "experiment": self.experiment,
                         "training_run": self.training_run_name,

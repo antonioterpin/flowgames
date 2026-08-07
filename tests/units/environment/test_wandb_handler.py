@@ -114,6 +114,8 @@ def test_init_loggers_attaches_one_stably_named_handler(
         "The handler must be constructed under its stable registry name "
         f"({handler_name!r}), got {attached.get('name')!r}"
     )
+    assert attached.get("run_name") == "exp-run"
+    assert attached.get("group") == "exp-run"
 
 
 def test_init_loggers_merges_wandb_extras_into_the_run_config(

@@ -111,14 +111,15 @@ is a live diagnostics page only, judged in the browser and the
 terminal.
 
 
-To find the uploaded artifact, open the configured W&B project's Runs table
-and filter config fields `experiment=dashboard`,
-`training_run=<session>`, and `backend=hardware|sim`. The session is the
-stamp in `results/dashboard/<session>/`. After a graceful Ctrl-C, open that
-run's **Artifacts / Logged artifacts** and select
-`dashboard-<session>:v0` (type `dashboard-session`). The run's Workspace
-shows periodic renderings under `camera/image1`, `camera/image2`, and
-`camera/flow`; the artifact contains the downloadable raw session tree.
+The dashboard prints exact W&B identities at startup. For the stamp in
+`results/dashboard/<session>/`, all scope runs share Group
+`dashboard-<session>`. The artifact-bearing run is exactly
+`dashboard-<session>-flowgames.dashboard`; after graceful Ctrl-C, open its
+**Artifacts / Logged artifacts** and select `dashboard-<session>:v0` (type
+`dashboard-session`). Periodic `camera/image1`, `camera/image2`, and
+`camera/flow` renderings are in the separate, exact run
+`dashboard-<session>-flowgames.episode0.camera`. The artifact contains the
+downloadable raw session tree.
 
 To see what a session recorded, run the inspector from the directory the
 session wrote to:
