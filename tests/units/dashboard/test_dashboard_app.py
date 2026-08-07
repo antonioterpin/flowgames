@@ -210,6 +210,53 @@ def test_api_state_serves_nan_free_snapshots(ctx: app_mod._Ctx) -> None:
     assert data["status"] == {"torque_1": "ok"}, "statuses pass through"
 
 
+def test_api_state_initial_and_incremental_cursor(ctx: app_mod._Ctx) -> None:
+    """The first response is retained history; a cursor returns deltas."""
+    state = DashboardState(torque_window=8, motor_window=8)
+    state.push_torque("torque_1", 1.0)
+    state.push_motor("maxon", 1, 10.0, 9.0)
+    ctx.state = state
+    client = app_mod.app.test_client()
+
+    initial = client.get("/api/state").get_json()
+    assert initial["history_id"], "the API must identify its history session"
+    assert (
+        len(initial["torque"]["torque_1"]) == 1
+    ), "an initial request must include retained torque history"
+    assert (
+        len(initial["motors"]["maxon/1"]) == 1
+    ), "an initial request must include retained motor history"
+
+    boundary = initial["cursor"]
+    state.push_torque("torque_1", 2.0)
+    delta = client.get(f"/api/state?since={boundary}").get_json()
+    assert (
+        delta["history_id"] == initial["history_id"]
+    ), "ordinary incremental responses must retain the history ID"
+    assert [sample[1] for sample in delta["torque"]["torque_1"]] == [
+        2.0
+    ], "the boundary sample must not be duplicated and its successor must pass"
+    assert (
+        delta["motors"]["maxon/1"] == []
+    ), "independent motor streams must not repeat without a new sample"
+
+    state.push_motor("maxon", 1, 20.0, 19.0)
+    next_delta = client.get(f"/api/state?since={delta['cursor']}").get_json()
+    assert (
+        next_delta["torque"]["torque_1"] == []
+    ), "independent torque streams must not repeat without a new sample"
+    assert [sample[1:] for sample in next_delta["motors"]["maxon/1"]] == [
+        [20.0, 19.0]
+    ], "a motor sample immediately after the cursor must not be skipped"
+
+
+def test_dashboard_history_uses_observer_rate() -> None:
+    """A 20-second, 10 Hz observer retains about 20 seconds, not 200."""
+    assert (
+        app_mod._history_window_size(20.0, 10.0) == 200
+    ), "history capacity must use observer ingestion rate"
+
+
 # ---- startup / shutdown -----------------------------------------------------
 
 

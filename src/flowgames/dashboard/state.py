@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections import deque
+from typing import TypeAlias
+
+TorqueSample: TypeAlias = tuple[int, float, float]
+MotorSample: TypeAlias = tuple[int, float, float, float | None]
 
 
 class DashboardState:
@@ -26,8 +31,10 @@ class DashboardState:
         self._lock = threading.Lock()
         self._torque_window = torque_window
         self._motor_window = motor_window
-        self._torque: dict[str, deque] = {}
-        self._motor_hist: dict[str, deque] = {}
+        self._torque: dict[str, deque[TorqueSample]] = {}
+        self._motor_hist: dict[str, deque[MotorSample]] = {}
+        self._history_id = uuid.uuid4().hex
+        self._cursor = 0
         self._motor_max: dict[str, float] = {}
         self._camera_jpeg: bytes | None = None
         self._status: dict[str, str] = {}
@@ -46,12 +53,16 @@ class DashboardState:
             if dq is None:
                 dq = deque(maxlen=self._torque_window)
                 self._torque[name] = dq
-            dq.append((self.now(), value))
+            self._cursor += 1
+            dq.append((self._cursor, self.now(), value))
 
-    def torque_snapshot(self) -> dict[str, list[list[float]]]:
+    def torque_snapshot(self) -> dict[str, list[tuple[float, float]]]:
         """Return ``{sensor_name: [[t, value], ...]}`` for all sensors."""
         with self._lock:
-            return {name: list(dq) for name, dq in self._torque.items()}
+            return {
+                name: [(timestamp, value) for _, timestamp, value in dq]
+                for name, dq in self._torque.items()
+            }
 
     # ---- per-motor UI bounds --------------------------------------------
     def set_motor_max(
@@ -81,12 +92,55 @@ class DashboardState:
             if dq is None:
                 dq = deque(maxlen=self._motor_window)
                 self._motor_hist[key] = dq
-            dq.append((self.now(), target, feedback))
+            self._cursor += 1
+            dq.append((self._cursor, self.now(), target, feedback))
 
-    def motor_hist_snapshot(self) -> dict[str, list[list[float]]]:
+    def motor_hist_snapshot(
+        self,
+    ) -> dict[str, list[tuple[float, float, float | None]]]:
         """Return ``{"actuator/id": [[t, target, feedback], ...]}``."""
         with self._lock:
-            return {k: list(dq) for k, dq in self._motor_hist.items()}
+            return {
+                key: [
+                    (timestamp, target, feedback)
+                    for _, timestamp, target, feedback in dq
+                ]
+                for key, dq in self._motor_hist.items()
+            }
+
+    def history_snapshot(self, since: int | None = None) -> tuple[
+        str,
+        int,
+        dict[str, list[list[float]]],
+        dict[str, list[list[float | None]]],
+    ]:
+        """Atomically return plot histories newer than a server cursor.
+
+        The immutable history ID identifies this state instance. A cursor
+        identifies the last mutation included in a response. Samples are
+        selected strictly after ``since``, so using the returned cursor for
+        the next request neither repeats nor skips a boundary sample.
+        Omitting ``since`` returns each stream's retained window.
+        """
+        with self._lock:
+            cursor = self._cursor
+            torque = {
+                name: [
+                    [timestamp, value]
+                    for sequence, timestamp, value in samples
+                    if since is None or sequence > since
+                ]
+                for name, samples in self._torque.items()
+            }
+            motors = {
+                key: [
+                    [timestamp, target, feedback]
+                    for sequence, timestamp, target, feedback in samples
+                    if since is None or sequence > since
+                ]
+                for key, samples in self._motor_hist.items()
+            }
+            return self._history_id, cursor, torque, motors
 
     # ---- camera ---------------------------------------------------------
     def set_camera(self, jpeg: bytes) -> None:

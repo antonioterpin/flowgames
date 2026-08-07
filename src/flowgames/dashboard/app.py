@@ -146,6 +146,11 @@ def _window_seconds(config: dict[str, Any]) -> float:
     return float(config.get("torque", {}).get("window_seconds", 20))
 
 
+def _history_window_size(window_s: float, poll_hz: float) -> int:
+    """Number of observer samples needed for the visible plot window."""
+    return max(int(window_s * max(poll_hz, 1.0)), 1)
+
+
 def _group_motors(a: dict[str, Any]) -> list[dict[str, Any]]:
     """Bucket an actuator's motors into its configured id-range groups.
 
@@ -252,15 +257,22 @@ def _json_safe(obj: Any) -> Any:
 
 @app.route("/api/state")
 def api_state() -> Response:
-    """Return torque windows, per-motor command/feedback, and node status."""
+    """Return retained or cursor-incremental plot state and node status."""
     state = _ctx.state
     assert state is not None, "dashboard state is None in api_state"
+    try:
+        since = int(request.args["since"])
+    except (KeyError, ValueError):
+        since = None
+    history_id, cursor, torque, motors = state.history_snapshot(since)
     return jsonify(
         _json_safe(
             {
                 "now": state.now(),
-                "torque": state.torque_snapshot(),
-                "motors": state.motor_hist_snapshot(),
+                "history_id": history_id,
+                "cursor": cursor,
+                "torque": torque,
+                "motors": motors,
                 "motor_max": state.motor_max_snapshot(),
                 "status": state.status_snapshot(),
                 "rates": state.rate_snapshot(),
@@ -517,12 +529,11 @@ def main() -> None:
     plan = wiring.build_plan(config)
 
     window_s = _window_seconds(config)
-    torque_window = int(window_s * max(plan.torque_rate_hz, 1.0))
-    motor_window = int(window_s * max(plan.actuator_rate_hz, 1.0))
+    history_window = _history_window_size(window_s, plan.poll_hz)
 
     state = DashboardState(
-        torque_window=max(torque_window, 1),
-        motor_window=max(motor_window, 1),
+        torque_window=history_window,
+        motor_window=history_window,
     )
     _ctx.state = state
     _ctx.layout = _build_layout(config)
