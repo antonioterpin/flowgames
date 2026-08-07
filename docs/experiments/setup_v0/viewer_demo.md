@@ -59,10 +59,11 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
     --viewer --topic-hz 100 --ground-truth-flow
 ```
 
-Every component rate (torque sensor, Maxon feedback, camera acquisition,
-published image/flow rates) is an
-explicit value in `configs/rates.yaml`. `--topic-hz` overrides **every**
-rate there with the given value and raises the viewer's pull rate to match
+Every component rate (torque sensor, Maxon feedback, published
+image/flow rates) is an explicit value in that component's own config
+under `src/experiments/shared/configs/`, so the same file paces a
+hardware run. `--topic-hz` overrides **every** one of them with the given
+value and raises the viewer's pull rate to match
 (the env delivers at most one fresh sample per poll, so the pull loop must
 out-pace the fastest topic). The flow badge then shows what the configured estimator
 sustains at that demand — use this to verify whether the estimator can run
@@ -103,11 +104,11 @@ cylinder table (CAN ids and per-cylinder sinusoid frequencies), the
 propellers, and the RPM values — lives in `setup_v1/configs/motors.yaml`;
 the node config, the sine agent's per-motor parameters, and the viewer's
 per-motor panels are all generated from it. `--cylinders N` runs the first
-N cylinders of the table (1–6) alongside the configured propellers. The
-single pipeline rate lives in `setup_v1/configs/rates.yaml`; like v0,
-`--topic-hz N` overrides it everywhere — camera pacing, both vision
-streams, motor feedback, and the agent's command loop — and raises the
-viewer pull rate to match:
+N cylinders of the table (1–6) alongside the configured propellers. Rates come from
+each component's own config under `src/experiments/shared/configs/`; like
+v0, `--topic-hz N` overrides them everywhere — both vision streams, motor
+feedback, and the agent's command loop — and raises the viewer pull rate
+to match:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
