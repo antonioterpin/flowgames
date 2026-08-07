@@ -12,12 +12,17 @@ half-initialized device.
 import pathlib
 import threading
 import time
+from typing import Any
 
+import jax
+import jax.numpy as jnp
+import numpy as np
 import pytest
 
 import flowgames.actuation.actuator as actuator_module
 from flowgames import settings
 from flowgames.dashboard import app
+from flowgames.dashboard import workers as workers_module
 from flowgames.dashboard.state import DashboardState
 from flowgames.dashboard.workers import (
     ActuatorWorker,
@@ -132,6 +137,69 @@ def test_camera_loops_reject_use_before_setup(
         worker._grab_loop()
     with pytest.raises(RuntimeError, match="requires successful setup"):
         worker.loop()
+
+
+def test_camera_worker_preserves_logical_pairs_at_different_rates(
+    monkeypatch: pytest.MonkeyPatch, dashboard_state: DashboardState
+) -> None:
+    """A faster grab loop never gives the slower estimator crossed pairs."""
+
+    class TaggedCamera:
+        def __init__(self) -> None:
+            self.frame = 0
+
+        def grab_image(self) -> np.ndarray:
+            pair_id, side = divmod(self.frame, 2)
+            self.frame += 1
+            time.sleep(0.001)
+            return np.asarray([[pair_id, side]], dtype=np.float32)
+
+    worker = CameraWorker("camera", dashboard_state, {"rate_hz": 100})
+    worker._sim = False
+    camera = TaggedCamera()
+    monkeypatch.setattr(worker, "_camera", camera)
+    observed: list[tuple[int, int, int, int]] = []
+
+    def make_state(img1: np.ndarray) -> dict[str, Any]:
+        return {"shape": img1.shape}
+
+    def step(
+        img1: np.ndarray,
+        img2: np.ndarray,
+        state: dict[str, Any],
+    ) -> jax.Array:
+        assert (
+            state["shape"] == img1.shape
+        ), "The estimator state must be preserved across calls."
+        first = np.asarray(img1)[0, 0]
+        second = np.asarray(img2)[0, 0]
+        observed.append(
+            (int(first[0]), int(first[1]), int(second[0]), int(second[1]))
+        )
+        if len(observed) == 12:
+            worker.stop()
+        return jnp.zeros((1, 1, 2), dtype=jnp.float32)
+
+    monkeypatch.setattr(worker, "_make_state", make_state)
+    monkeypatch.setattr(worker, "_step", step)
+    monkeypatch.setattr(
+        workers_module, "_compose_jpeg", lambda *args, **kwargs: b""
+    )
+
+    grab_thread = threading.Thread(target=worker._grab_loop)
+    grab_thread.start()
+    worker.loop()
+    grab_thread.join(timeout=1.0)
+
+    assert not grab_thread.is_alive(), "The acquisition loop must stop cleanly."
+    assert len(observed) == 12, "The slower display loop must process 12 pairs."
+    assert all(
+        first_pair == second_pair and first_side == 0 and second_side == 1
+        for first_pair, first_side, second_pair, second_side in observed
+    ), f"Every estimator input must be one ordered logical pair, got {observed}"
+    assert camera.frame > 2 * len(
+        observed
+    ), "Acquisition must outrun display so the test covers pair coalescing."
 
 
 def test_actuator_worker_pushes_native_feedback(

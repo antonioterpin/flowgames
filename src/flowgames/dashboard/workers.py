@@ -484,8 +484,7 @@ class CameraWorker(Worker):
         # drops frames), publishing the latest consecutive pair here; the
         # worker's own loop estimates flow on that pair at the display rate.
         self._frame_lock = threading.Lock()
-        self._prev = None
-        self._curr = None
+        self._latest_image_pair = None
         self._grab_thread: threading.Thread | None = None
         self._cam_ok = True
         from flowgames.settings import RUN_ON_HARDWARE
@@ -599,12 +598,13 @@ class CameraWorker(Worker):
             if self._sim:  # sim grab is instant -> pace to a realistic rate
                 time.sleep(1.0 / 60.0)
             try:
-                img = camera.grab_image()
+                image1 = camera.grab_image()
+                image2 = camera.grab_image()
             except Exception as exc:  # transient grab error: warn, keep going
                 self._set_cam_status(f"warn: grab failed ({exc})", ok=False)
                 time.sleep(0.005)
                 continue
-            if img is None:
+            if image1 is None or image2 is None:
                 # None == acquisition couldn't keep up -> a dropped frame.
                 self._set_cam_status(
                     "warn: dropping frames (cable/code too slow)", ok=False
@@ -613,7 +613,7 @@ class CameraWorker(Worker):
                 continue
             self._set_cam_status("ok", ok=True)
             with self._frame_lock:
-                self._prev, self._curr = self._curr, img
+                self._latest_image_pair = (image1, image2)
 
     def loop(self) -> None:
         """Estimate flow on the latest frame pair and publish a JPEG.
@@ -634,18 +634,19 @@ class CameraWorker(Worker):
         est_state = None
         while not self._stop_event.is_set():
             with self._frame_lock:
-                prev, curr = self._prev, self._curr
-            if prev is None or curr is None:
+                image_pair = self._latest_image_pair
+            if image_pair is None:
                 time.sleep(self._period)
                 continue
-            i1 = jnp.asarray(np.asarray(prev), dtype=jnp.float32)[None]
-            i2 = jnp.asarray(np.asarray(curr), dtype=jnp.float32)[None]
+            image1, image2 = image_pair
+            i1 = jnp.asarray(np.asarray(image1), dtype=jnp.float32)[None]
+            i2 = jnp.asarray(np.asarray(image2), dtype=jnp.float32)[None]
             if est_state is None:
                 est_state = make_state(i1)
             flow = np.asarray(step(i1, i2, est_state))
             self.state.set_camera(
                 _compose_jpeg(
-                    np.asarray(curr), flow, target_h=self._display_height
+                    np.asarray(image2), flow, target_h=self._display_height
                 )
             )
             time.sleep(self._period)
