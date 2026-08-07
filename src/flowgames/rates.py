@@ -19,6 +19,11 @@ from __future__ import annotations
 # poll-gap jitter.
 PULL_HEADROOM = 1.6
 
+# Trailing window a measured topic rate is averaged over. Long enough
+# that one late sample does not swing the badge, short enough that a
+# rate which has genuinely dropped shows up while someone is watching.
+RATE_WINDOW_S = 4.0
+
 # Ceiling on an agent's lifecycle poll. An agent that consumes no
 # observations still has to notice a run ending, but at the command rate
 # that would issue a get_obs before every action for no reason.

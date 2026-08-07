@@ -2,12 +2,15 @@
 
 ``flowgames.rates`` holds the relationships between rates that are not
 chosen independently: an observer pulls faster than the topic it
-measures, and a lifecycle poll is capped below the command loop. A
-component's own rates are not there -- they come from the component
-config, which is the same file on hardware and in simulation.
+measures, a lifecycle poll is capped below the command loop, and every
+page measures a rate over the same window. A component's own rates are
+not there -- they come from the component config, which is the same file
+on hardware and in simulation.
 """
 
 from __future__ import annotations
+
+import inspect
 
 import pytest
 
@@ -15,9 +18,11 @@ from experiments.viewer_demo.setup_v0 import components
 from flowgames.rates import (
     MAX_STATUS_HZ,
     PULL_HEADROOM,
+    RATE_WINDOW_S,
     pull_hz_for,
     status_hz_for,
 )
+from flowgames.viewer.streams import TopicStreamBuffer
 
 
 def test_status_hz_caps_the_command_rate() -> None:
@@ -71,3 +76,16 @@ def test_the_device_rate_is_the_same_on_both_backends(
     assert (
         on_hw["sampling_hz"] == in_sim["sampling_hz"] == 30.0
     ), "the publish rate is the caller's choice on either backend"
+
+
+def test_the_rate_window_is_shared_by_both_pages() -> None:
+    """One window, so a stream reads the same on the viewer and dashboard.
+
+    A rate badge is what a protocol step is judged on, so the number must
+    not depend on which page is open.
+    """
+    default = inspect.signature(TopicStreamBuffer.get_hz).parameters["window_s"]
+    assert default.default == pytest.approx(
+        RATE_WINDOW_S
+    ), f"the viewer must measure over the shared window, got {default.default}"
+    assert RATE_WINDOW_S > 0.0, "a rate window must be a positive duration"
