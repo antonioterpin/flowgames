@@ -96,13 +96,13 @@ def test_v0_publishers_log_their_cadence() -> None:
 
 def test_v0_expected_timing_covers_every_judged_publisher() -> None:
     """One expected series per v0 publisher, at the configured periods."""
-    rates = v0._load_rates(topic_hz=None)
+    rates = v0._component_rates(topic_hz=None)
     expected = v0.expected_timing()
     assert expected == {
-        "timing/vision/dt_pub_img_s": 1.0 / rates["image_hz"],
-        "timing/vision/dt_pub_flow_s": 1.0 / rates["flow_hz"],
-        "timing/torque/dt_pub_torque_s": 1.0 / rates["torque_hz"],
-        "timing/maxon/dt_pub_feedback_s": 1.0 / rates["maxon_feedback_hz"],
+        "timing/vision/dt_pub_img_s": 1.0 / rates["image"],
+        "timing/vision/dt_pub_flow_s": 1.0 / rates["flow"],
+        "timing/torque/dt_pub_torque_s": 1.0 / rates["torque"],
+        "timing/maxon/dt_pub_feedback_s": 1.0 / rates["maxon"],
     }, "each v0 publisher is judged at its configured period"
 
 

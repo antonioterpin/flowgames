@@ -1,5 +1,0 @@
-# Pipeline rate for the setup-v1 demo: one value paces every publisher (the
-# sim camera's pair generation, both vision streams, the MyActuator feedback)
-# and the sine agent's command loop.
-# Shared hardware and simulation default. --topic-hz overrides it.
-pipeline_hz: 30.0

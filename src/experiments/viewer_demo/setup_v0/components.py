@@ -124,21 +124,34 @@ def _apisqueen_config() -> dict[str, Any]:
     }
 
 
-def _load_rates(topic_hz: float | None) -> dict[str, float]:
-    """Component rates from ``configs/rates.yaml``.
+_SHARED_CFG_DIR = Path(__file__).resolve().parents[2] / "shared" / "configs"
+
+
+def _component_rates(topic_hz: float | None) -> dict[str, float]:
+    """Publish rates, each from the component's own shared config.
+
+    A component's rate belongs to the component, so hardware and
+    simulation read it from the same file and a run paces itself the
+    moment the component is instantiated.
 
     Args:
-        topic_hz: Override every configured rate with this value, or None
-            to keep the file's values.
+        topic_hz: Override every rate with this value, or None to keep
+            what each component config declares.
 
     Returns:
-        Mapping of rate name to Hz.
+        Mapping of component key to its publish rate in Hz.
     """
+
+    def _rate(name: str, key: str = "sampling_hz") -> float:
+        config = gg.load_configuration(str(_SHARED_CFG_DIR / f"{name}.yaml"))
+        return float(config[key])
+
     rates = {
-        key: float(value)
-        for key, value in gg.load_configuration(
-            str(_CFG_DIR / "rates.yaml")
-        ).items()
+        "torque": _rate("torque_sensor"),
+        "maxon": _rate("maxon"),
+        "myactuator": _rate("myactuator"),
+        "image": _rate("camera", "image_hz"),
+        "flow": _rate("camera", "flow_hz"),
     }
     if topic_hz is not None:
         return {key: float(topic_hz) for key in rates}
@@ -152,12 +165,11 @@ def build_components(
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
-    Every rate comes from ``configs/rates.yaml``; nothing is derived in
-    code (the sim camera's acquisition rate is its own config value, like
-    the hardware camera's trigger settings).
+    Every rate comes from the component's own shared config, so the same
+    file paces hardware and simulation.
 
     Args:
-        topic_hz: Override every rate in ``configs/rates.yaml`` with this
+        topic_hz: Override every component's rate with this
             value (a backend-independent override, e.g. 100 Hz). The flow rate
             then shows what the configured
             estimator sustains at that demand.
@@ -171,16 +183,15 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    rates = _load_rates(topic_hz)
+    rates = _component_rates(topic_hz)
     vision_config = build_vision_config(
-        image_hz=rates["image_hz"],
-        flow_hz=rates["flow_hz"],
-        sim_frame_rate=rates["camera_pair_hz"],
+        image_hz=rates["image"],
+        flow_hz=rates["flow"],
         ground_truth_flow=ground_truth_flow,
         log_full_s=log_full_s,
     )
-    torque_config = _torque_config(sampling_hz=rates["torque_hz"])
-    maxon_config = _maxon_config(sampling_hz=rates["maxon_feedback_hz"])
+    torque_config = _torque_config(sampling_hz=rates["torque"])
+    maxon_config = _maxon_config(sampling_hz=rates["maxon"])
     return [
         ComponentSpec(
             name=VISION,
@@ -222,7 +233,7 @@ def build_components(
 
 def build_agents(topic_hz: float | None = None) -> list[AgentSpec]:
     """Sine agents paced with the publishers they command."""
-    rate_hz = _load_rates(topic_hz)["maxon_feedback_hz"]
+    rate_hz = _component_rates(topic_hz)["maxon"]
     return [
         AgentSpec(
             agent_id=AGENT_ID,
@@ -270,12 +281,12 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
     Returns:
         Mapping of ``timing/...`` series name to its expected period (s).
     """
-    rates = _load_rates(topic_hz)
+    rates = _component_rates(topic_hz)
     return {
-        f"timing/{VISION}/dt_pub_img_s": 1.0 / rates["image_hz"],
-        f"timing/{VISION}/dt_pub_flow_s": 1.0 / rates["flow_hz"],
-        f"timing/{TORQUE}/dt_pub_torque_s": 1.0 / rates["torque_hz"],
-        f"timing/{MAXON}/dt_pub_feedback_s": 1.0 / rates["maxon_feedback_hz"],
+        f"timing/{VISION}/dt_pub_img_s": 1.0 / rates["image"],
+        f"timing/{VISION}/dt_pub_flow_s": 1.0 / rates["flow"],
+        f"timing/{TORQUE}/dt_pub_torque_s": 1.0 / rates["torque"],
+        f"timing/{MAXON}/dt_pub_feedback_s": 1.0 / rates["maxon"],
     }
 
 
@@ -304,7 +315,7 @@ def build_viewer_config(
         The viewer config dict, ready for the demo runner.
     """
     config = dict(gg.load_configuration(viewer_config_path()))
-    config["pull_hz"] = pull_hz_for(max(_load_rates(topic_hz).values()))
+    config["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
     _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
     for panel in config.get("panels", []):
         for series in panel.get("series", []):
