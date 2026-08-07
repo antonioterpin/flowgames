@@ -30,6 +30,7 @@ from experiments.open_loop_optimization.common.viewer import (
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.rates import pull_hz_for
 
 __all__ = [
     "TEAM_SCORES_MARKER",
@@ -105,6 +106,73 @@ def _wrap_reward(base_fn: _RewardFn, bucket: list[float]) -> _RewardFn:
         return r
 
     return wrapped
+
+
+def apply_topic_hz(
+    process_configs: dict[str, dict[str, Any]],
+    env_config: dict[str, Any],
+    viewer_config: str | dict[str, Any] | None,
+    topic_hz: float | None,
+) -> str | dict[str, Any] | None:
+    """Run everything at ``topic_hz`` for this session.
+
+    The counterpart of the viewer demos' and the dashboard's
+    ``--topic-hz``: one knob that moves every rate in the run and leaves
+    the checked-in configs alone. It sets each component's publish rate,
+    the environment clock's tick rate (so the agents step at it too), and
+    the viewer's pull rate with the observer headroom, since the
+    environment delivers at most one fresh sample per poll.
+
+    Two things it deliberately does not touch. A device's own rate is not
+    a publish rate -- the torque amplifier's ``measure_hz`` is whatever
+    it serves. And an agent's ``command_hz`` is a control-rate choice,
+    not a session rate: with none set an agent already acts on every
+    tick, which is ``topic_hz``.
+
+    Raising the tick rate shortens the episode, which is
+    ``max_steps_per_episode / tick_hz`` seconds; raise the step budget
+    with it to hold a duration.
+
+    Args:
+        process_configs: Process configs to mutate in place.
+        env_config: Env config whose clock block is retimed in place.
+        viewer_config: The trial's viewer config, if it serves one.
+        topic_hz: The rate to run at, or ``None`` to keep every
+            configured rate.
+
+    Returns:
+        The viewer config, retimed when it is a dict this run owns.
+
+    Raises:
+        ValueError: If ``topic_hz`` is not positive.
+    """
+    if topic_hz is None:
+        return viewer_config
+    rate_hz = float(topic_hz)
+    if rate_hz <= 0.0:
+        raise ValueError(f"topic_hz must be positive, got {topic_hz!r}")
+
+    for process in process_configs.values():
+        config = process.get("config")
+        if isinstance(config, str):
+            # A component may name its config by path rather than inline
+            # it (the torque sensor does on hardware). Load it so the
+            # override reaches the same components on either backend;
+            # the launchers accept both shapes.
+            config = dict(gg.load_configuration(config))
+            process["config"] = config
+        if isinstance(config, dict) and "sampling_hz" in config:
+            config["sampling_hz"] = rate_hz
+
+    clock = env_config.get("clock")
+    if isinstance(clock, dict):
+        clock["tick_hz"] = rate_hz
+
+    if isinstance(viewer_config, str):
+        viewer_config = dict(gg.load_configuration(viewer_config))
+    if isinstance(viewer_config, dict):
+        viewer_config["pull_hz"] = pull_hz_for(rate_hz)
+    return viewer_config
 
 
 def _resolve_clock(
@@ -341,6 +409,9 @@ def run_trial(
 
     process_configs, env_config, launcher_fns, base_reward_fns = (
         build_base_configs(teams)
+    )
+    viewer_config = apply_topic_hz(
+        process_configs, env_config, viewer_config, cfg_dict.get("topic_hz")
     )
 
     clock_topic = _resolve_clock(env_config, cfg_dict)

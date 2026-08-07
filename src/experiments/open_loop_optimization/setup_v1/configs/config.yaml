@@ -11,6 +11,13 @@ max_steps_per_episode: 1800
 # serves its own viewer, so the page reconnects at each trial boundary.
 viewer: false
 
+# Run everything at this rate for one session: every component's
+# sampling_hz, the clock tick below (so the agents step at it), and the
+# viewer's pull rate. Leaves the checked-in configs alone; null keeps
+# each configured rate. Raising it shortens the episode, which is
+# max_steps_per_episode / tick_hz seconds.
+topic_hz: null
+
 # Environment clock pacing every team's observation-action loop: one step
 # per tick, so 1800 steps at 30 Hz = 60 s episodes. Ticks are real time,
 # so simulated and wall seconds are the same clock. The clock topic is
