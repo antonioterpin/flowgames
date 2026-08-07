@@ -93,9 +93,9 @@ def test_set_command_pushes_to_the_actuator_agent(
         "myactuator", 1, bias=0.3, amplitude=0.1, freq_hz=2.0
     )
     assert ok, "a push to a known actuator must succeed"
-    assert fake_clients[0].addr.endswith(":2431"), (
-        "the client must dial the actuator's command port"
-    )
+    assert fake_clients[0].addr.endswith(
+        ":2431"
+    ), "the client must dial the actuator's command port"
     assert fake_clients[0].pushes == [
         {"motor_id": 1, "bias": 0.3, "amplitude": 0.1, "freq_hz": 2.0}
     ], "the push carries the normalized sinusoid parameters"
@@ -133,9 +133,10 @@ def test_zero_all_reaches_every_agent(
     """The stop button zeroes every actuator's agent and reports success."""
     commands = app_mod._AgentCommands({"a": 2431, "b": 2432})
     assert commands.zero_all(), "zeroing healthy agents must succeed"
-    assert [c.zeroed for c in fake_clients] == [1, 1], (
-        "every actuator's agent must receive the zero"
-    )
+    assert [c.zeroed for c in fake_clients] == [
+        1,
+        1,
+    ], "every actuator's agent must receive the zero"
     commands.close()
     assert all(c.closed for c in fake_clients), "close releases every client"
 
@@ -159,9 +160,9 @@ def test_api_command_normalizes_by_the_native_max(
     assert response.get_json() == {"ok": True}, "a valid push must succeed"
     push = fake_clients[0].pushes[0]
     assert push["bias"] == pytest.approx(0.3), "bias normalizes by the max"
-    assert push["amplitude"] == pytest.approx(0.1), (
-        "amplitude normalizes by the max"
-    )
+    assert push["amplitude"] == pytest.approx(
+        0.1
+    ), "amplitude normalizes by the max"
     assert push["freq_hz"] == pytest.approx(0.5), "frequency is unit-free"
 
 
@@ -203,9 +204,9 @@ def test_api_state_serves_nan_free_snapshots(ctx: app_mod._Ctx) -> None:
 
     data = client.get("/api/state").get_json()
 
-    assert data["torque"]["torque_1"][0][1] is None, (
-        "non-finite floats must serialize as null"
-    )
+    assert (
+        data["torque"]["torque_1"][0][1] is None
+    ), "non-finite floats must serialize as null"
     assert data["status"] == {"torque_1": "ok"}, "statuses pass through"
 
 
@@ -248,9 +249,9 @@ def test_bootstrap_env_reports_a_setup_failure_on_every_node(
 
     app_mod._bootstrap_env()
 
-    assert state.status_snapshot() == {"myactuator": "error: bus died"}, (
-        "every spec'd node must carry the setup failure"
-    )
+    assert state.status_snapshot() == {
+        "myactuator": "error: bus died"
+    }, "every spec'd node must carry the setup failure"
     poller.start.assert_not_called()
 
 
@@ -293,23 +294,21 @@ def test_publish_session_artifact_uploads_the_session_dir(
     session_dir.mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
     metrics = MagicMock()
-    monkeypatch.setattr(
-        app_mod.gg, "get_logger", lambda *a, **k: metrics
-    )
+    monkeypatch.setattr(app_mod.gg, "get_logger", lambda *a, **k: metrics)
 
     app_mod._publish_session_artifact()
 
     metrics.artifact.assert_called_once()
     payload = metrics.artifact.call_args.args[0]
-    assert payload["path"] == "results/dashboard/stamp", (
-        "the artifact must upload the session directory byte-exact"
-    )
-    assert payload["type"] == "dashboard-session", (
-        "the artifact type identifies dashboard sessions"
-    )
-    assert metrics.artifact.call_args.kwargs["async_mode"] is False, (
-        "shutdown must wait for artifact delivery before closing goggles"
-    )
+    assert (
+        payload["path"] == "results/dashboard/stamp"
+    ), "the artifact must upload the session directory byte-exact"
+    assert (
+        payload["type"] == "dashboard-session"
+    ), "the artifact type identifies dashboard sessions"
+    assert (
+        metrics.artifact.call_args.kwargs["async_mode"] is False
+    ), "shutdown must wait for artifact delivery before closing goggles"
 
 
 def test_shutdown_orders_artifact_env_and_goggles(
@@ -325,9 +324,7 @@ def test_shutdown_orders_artifact_env_and_goggles(
         "_publish_session_artifact",
         lambda: calls.append("artifact"),
     )
-    monkeypatch.setattr(
-        app_mod.gg, "finish", lambda: calls.append("finish")
-    )
+    monkeypatch.setattr(app_mod.gg, "finish", lambda: calls.append("finish"))
     monkeypatch.setattr(
         "flowgames.environment.assemble.force_kill_spawned",
         lambda env, tag: calls.append("reap"),
@@ -340,9 +337,12 @@ def test_shutdown_orders_artifact_env_and_goggles(
 
     app_mod._shutdown()
 
-    assert calls == ["artifact", "close", "reap", "finish"], (
-        "teardown must run artifact -> env close -> reap -> goggles"
-    )
+    assert calls == [
+        "artifact",
+        "close",
+        "reap",
+        "finish",
+    ], "teardown must run artifact -> env close -> reap -> goggles"
     poller.stop.assert_called_once()
 
     calls.clear()
@@ -371,29 +371,49 @@ def test_apply_topic_hz_override_sets_every_component_rate() -> None:
 
     app_mod._apply_topic_hz_override(config, 100.0)
 
-    assert config["torque"]["rate_hz"] == 100.0
-    assert [a["rate_hz"] for a in config["actuators"]] == [100.0, 100.0]
-    assert config["camera"]["rate_hz"] == 100.0
+    assert (
+        config["torque"]["rate_hz"] == 100.0
+    ), "the torque loop must be overridden"
+    assert [a["rate_hz"] for a in config["actuators"]] == [
+        100.0,
+        100.0,
+    ], "every actuator must be overridden"
+    assert (
+        config["camera"]["rate_hz"] == 100.0
+    ), "the camera loop must be overridden"
 
 
 def test_apply_topic_hz_override_keeps_yaml_and_rejects_nonpositive() -> None:
     """None preserves YAML; invalid explicit rates fail immediately."""
     config: dict[str, Any] = {"torque": {"rate_hz": 30}}
     app_mod._apply_topic_hz_override(config, None)
-    assert config["torque"]["rate_hz"] == 30
+    assert (
+        config["torque"]["rate_hz"] == 30
+    ), "an omitted override must preserve the YAML value"
     with pytest.raises(ValueError, match="must be positive"):
         app_mod._apply_topic_hz_override(config, 0.0)
 
 
-def test_apply_capture_override_sets_both_streams() -> None:
-    """--log-full-s arms image and flow for one session; None keeps config."""
-    config: dict[str, Any] = {"camera": {}}
-    app_mod._apply_capture_override(config, 2.0)
-    assert config["camera"]["log_full_s"] == {"image": 2.0, "flow": 2.0}, (
-        "one CLI period must arm both capture streams"
-    )
+def test_apply_capture_override_sets_disables_or_preserves_streams() -> None:
+    """Positive arms both streams, zero disables, and None keeps config."""
+    configured = {"image": 5.0, "flow": 7.0}
+    config: dict[str, Any] = {"camera": {"log_full_s": configured}}
+
     app_mod._apply_capture_override(config, None)
-    assert config["camera"]["log_full_s"] == {"image": 2.0, "flow": 2.0}, (
-        "None must keep the configured capture"
-    )
+    assert (
+        config["camera"]["log_full_s"] == configured
+    ), "an omitted override must preserve the configured capture periods"
+
+    app_mod._apply_capture_override(config, 2.0)
+    assert config["camera"]["log_full_s"] == {
+        "image": 2.0,
+        "flow": 2.0,
+    }, "one CLI period must arm both capture streams"
+
+    app_mod._apply_capture_override(config, 0.0)
+    assert config["camera"]["log_full_s"] == {
+        "image": None,
+        "flow": None,
+    }, "zero must disable both capture streams"
+
     app_mod._apply_capture_override({}, 2.0)  # no camera section: no crash

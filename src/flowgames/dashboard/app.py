@@ -338,7 +338,6 @@ def _attach_session_storage() -> None:
     )
 
 
-
 def _apply_topic_hz_override(
     config: dict[str, Any], topic_hz: float | None
 ) -> None:
@@ -378,7 +377,8 @@ def _apply_capture_override(
     camera = config.get("camera")
     if camera is None:
         return
-    camera["log_full_s"] = {"image": log_full_s, "flow": log_full_s}
+    period = None if log_full_s == 0.0 else log_full_s
+    camera["log_full_s"] = {"image": period, "flow": period}
 
 
 def _use_wandb() -> bool:
