@@ -106,6 +106,29 @@ hardware run sample for sample. `clock.tick_hz` is overridable per run
 from the CLI; the topic name is wired by the setup and cannot be
 overridden.
 
+### Rates
+
+`topic_hz` runs everything at one rate for a session — every component's
+`sampling_hz`, the clock tick (so every team steps at it), and the
+viewer's pull rate with the observer headroom. It leaves the checked-in
+configs alone; `null` (the default) keeps each configured rate.
+
+```bash
+FLOWGAMES_SIM=true uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl1_solo solver=grid_debug \
+    n_episodes=2 max_steps_per_episode=2000 topic_hz=100
+```
+
+Raising it shortens the episode, which is
+`max_steps_per_episode / clock.tick_hz` seconds — raise the step budget
+with it to hold a duration.
+
+Two rates it does not touch. A device's own rate is not a publish rate:
+the torque amplifier's `measure_hz` stays whatever its config declares.
+And an agent's `command_hz` is a control-rate choice — with none set an
+agent acts on every tick, which is already `topic_hz`.
+
 ### Solvers
 
 A **solver** orchestrates the search over the sweep space and
