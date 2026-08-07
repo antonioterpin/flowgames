@@ -10,8 +10,9 @@ import pytest
 from flowgames.environment.clock import ClockConfig, run_clock
 
 # A rate fast enough that a full episode of ticks completes in well under
-# a second of wall time, so loop tests stay fast.
-_FAST = ClockConfig(topic="clock", rate_hz=30.0, time_scale=3000.0)
+# a second of wall time, so loop tests stay fast. Ticks are real time, so
+# the rate alone sets both the simulated step and the wall period.
+_FAST = ClockConfig(topic="clock", rate_hz=90_000.0)
 
 _JOIN_TIMEOUT_S = 5.0
 
@@ -72,20 +73,28 @@ class TestClockConfig:
     """Validation and derived quantities of ClockConfig."""
 
     def test_derived_periods(self) -> None:
-        """Dt and wall period derive from rate_hz and time_scale."""
-        cfg = ClockConfig(topic="clock", rate_hz=30.0, time_scale=2.0)
+        """Both periods are 1/rate_hz: the clock ticks in real time."""
+        cfg = ClockConfig(topic="clock", rate_hz=30.0)
         assert cfg.dt_s == pytest.approx(1.0 / 30.0), "dt is 1/rate_hz"
         assert cfg.wall_period_s == pytest.approx(
-            1.0 / 60.0
-        ), "wall period is dt / time_scale"
+            1.0 / 30.0
+        ), "the wall period is the same 1/rate_hz"
 
-    def test_time_scale_defaults_to_realtime(self) -> None:
-        """from_config defaults time_scale to real time."""
+    def test_simulated_and_wall_time_are_one_clock(self) -> None:
+        """A tick advances simulated time by exactly what it waits.
+
+        The clock used to carry a ``time_scale`` that ticked faster than
+        real time while still advancing simulated time by ``1/rate_hz``.
+        It scaled the env clock and the laws' timestamps but not the sim
+        channel's physics or its sensor publishers, which stayed wall
+        paced -- so an "accelerated" run silently coarsened the physics
+        instead of reproducing the real-time one. Pin the one-clock
+        invariant that replaced it.
+        """
         cfg = ClockConfig.from_config({"topic": "clock", "rate_hz": 30.0})
-        assert cfg.time_scale == 1.0, "time_scale defaults to 1.0"
         assert (
             cfg.wall_period_s == cfg.dt_s
-        ), "at scale 1.0 the clock ticks in real time"
+        ), "simulated and wall seconds must be the same clock"
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -96,12 +105,10 @@ class TestClockConfig:
             ("rate_hz", -1.0),
             ("rate_hz", float("inf")),
             ("rate_hz", True),
-            ("time_scale", 0.0),
-            ("time_scale", float("nan")),
         ],
     )
     def test_invalid_fields_raise(self, field: str, value: object) -> None:
-        """Empty topics and non-positive rates or scales are rejected."""
+        """Empty topics and non-positive rates are rejected."""
         kwargs: dict = {"topic": "clock", "rate_hz": 30.0}
         kwargs[field] = value
         with pytest.raises(ValueError, match="clock"):
@@ -195,10 +202,10 @@ class TestRunClock:
                 len(h.published) == 2
             ), "no ticks are published past the budget"
 
-    def test_wall_pacing_matches_time_scale(self) -> None:
+    def test_wall_pacing_matches_the_rate(self) -> None:
         """Consecutive ticks are separated by the wall period."""
-        # 100 Hz at scale 1 -> 10 ms period; 5 ticks take >= 40 ms.
-        cfg = ClockConfig(topic="clock", rate_hz=100.0, time_scale=1.0)
+        # 100 Hz -> 10 ms period; 5 ticks take >= 40 ms.
+        cfg = ClockConfig(topic="clock", rate_hz=100.0)
         with _Harness(cfg, max_ticks=5) as h:
             start = time.perf_counter()
             h.active = True

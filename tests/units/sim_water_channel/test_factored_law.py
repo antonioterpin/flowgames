@@ -357,36 +357,6 @@ def test_default_time_base_is_the_wall_clock(
     )
 
 
-def test_time_scale_converts_wall_time_to_simulated_time() -> None:
-    """An accelerated env clock keeps the simulated-time frequency axis.
-
-    With ``clock.time_scale > 1`` the agents sample their sines at
-    simulated time while pushes arrive at compressed wall time; the law
-    multiplies its wall timestamps by ``time_scale`` so the recovered
-    frequencies stay in simulated hertz.
-    """
-    scale = 4.0
-    sim_params = {
-        "actuator_key": "m",
-        "window_s": _WINDOW_S,
-        "clock": _uniform_clock(_HZ * scale),
-        "time_scale": scale,
-    }
-    state: dict = {}
-    torque = None
-    for step in range(int(_WINDOW_S * _HZ) + 5):
-        u = math.sin(2.0 * math.pi * 1.0 * (step / _HZ))
-        out, state = factored_drag_law(sim_params, {"m": [u]}, {}, state)
-        torque = out["torque"]
-    assert (
-        torque is not None
-    ), "The law must have warmed up and published a torque."
-    assert -float(torque) == pytest.approx(1.0, abs=1e-6), (
-        "time_scale must map wall time to simulated time, got"
-        f" {-float(torque)}"
-    )
-
-
 def test_window_stays_bounded_under_rapid_pushes() -> None:
     """The sample buffer cannot grow without bound.
 

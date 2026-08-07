@@ -180,9 +180,7 @@ def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
         n_ep = int(base_cfg.get("n_episodes", 1))
         max_steps = int(base_cfg.get("max_steps_per_episode", 1800))
         clock = base_cfg.get("clock") or {}
-        steps_hz = float(clock.get("rate_hz", 30.0)) * float(
-            clock.get("time_scale", 1.0)
-        )
+        steps_hz = float(clock.get("rate_hz", 30.0))
     except Exception:
         n_ep, max_steps, steps_hz = 1, 1800, 30.0
     per_episode = 90.0 + max_steps / steps_hz + 120.0

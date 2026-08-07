@@ -65,7 +65,6 @@ def _published_torque(
     drives: dict[int, _Drive],
     *,
     prop_rpm: dict[int, float] | None = None,
-    time_scale_pair: tuple[float, float] | None = None,
     **overrides: Any,
 ) -> float:
     """Drive per-cylinder RPM sines through the law; return published torque.
@@ -79,10 +78,6 @@ def _published_torque(
             flow order is the sorted id order unless ``cylinder_ids``
             overrides it.
         prop_rpm: Propeller id -> constant RPM, merged into every payload.
-        time_scale_pair: Optional ``(clock_hz, time_scale)`` replacing the
-            default clock: the clock ticks at ``clock_hz`` wall rate while
-            the sines stay sampled at ``_HZ`` simulated rate, exercising
-            the wall-to-simulated-time conversion.
         **overrides: Extra ``sim_params`` overrides.
 
     Returns:
@@ -93,10 +88,6 @@ def _published_torque(
     )
     if prop_rpm:
         params.setdefault("propeller_ids", sorted(prop_rpm))
-    if time_scale_pair is not None:
-        clock_hz, time_scale = time_scale_pair
-        params["clock"] = _uniform_clock(clock_hz)
-        params["time_scale"] = time_scale
 
     state: dict[str, Any] = {}
     torque = None
@@ -420,24 +411,6 @@ def test_without_propeller_ids_prop_motors_are_ignored() -> None:
 
 
 # --- Time base -------------------------------------------------------------
-
-
-def test_time_scale_converts_wall_time_to_simulated_time() -> None:
-    """A 4x-accelerated run recovers the same simulated-time frequency.
-
-    The env clock's ``time_scale`` compresses wall time; agents sample
-    their sines at simulated time. The law timestamps pushes on the wall
-    clock, so it must scale them back into simulated seconds or every
-    frequency would read ``time_scale`` times too high.
-    """
-    scale = 4.0
-    torque = _published_torque(
-        {1: (_RPM_REF, _F_LOW, 0.0)},
-        time_scale_pair=(_HZ * scale, scale),
-    )
-    assert torque == pytest.approx(
-        1.0, abs=1e-6
-    ), f"time_scale must map wall time to simulated time, got {torque}"
 
 
 def test_warmup_publishes_none_until_the_window_fills() -> None:

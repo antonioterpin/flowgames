@@ -295,11 +295,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
 
     env_config: dict[str, Any] = {
         "env_node_name": Nodes.ENV,
-        "clock": {
-            "topic": Topics.CLOCK,
-            "rate_hz": CLOCK_RATE_HZ,
-            "time_scale": 1.0,
-        },
+        "clock": {"topic": Topics.CLOCK, "rate_hz": CLOCK_RATE_HZ},
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             Nodes.TORQUE: Topics.TORQUE_CMD,

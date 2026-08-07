@@ -12,12 +12,11 @@ max_steps_per_episode: 1800
 viewer: false
 
 # Environment clock pacing every team's observation-action loop: one step
-# per tick, so 1800 steps at 30 Hz = 60 s episodes. time_scale > 1 ticks
-# faster than real time (validation without hardware only). The clock
-# topic is wired by the setup and cannot be overridden here.
+# per tick, so 1800 steps at 30 Hz = 60 s episodes. Ticks are real time,
+# so simulated and wall seconds are the same clock. The clock topic is
+# wired by the setup and cannot be overridden here.
 clock:
   rate_hz: 30.0
-  time_scale: 1.0
 
 # Sim-only: host a water channel whose torque responds to the commanded
 # cylinder and propeller trajectories, so a sweep has a designed optimum
