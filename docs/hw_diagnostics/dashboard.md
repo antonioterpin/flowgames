@@ -98,7 +98,11 @@ and `timing/<node>/dt_pub_torque_s`, the camera's
 `timing/camera/dt_pub_img_s` / `dt_pub_flow_s` / `flow_compute_time_s`,
 the env's `timing/dt_on_<topic>_s` arrival intervals, the
 hardware-failure logs, and — when `log_full_s` is configured — the
-periodic PIV pairs and flow estimates. Independently of W&B, every
+periodic PIV pairs and flow estimates. The environment does not recompute
+`measurements/camera_images_*` or `measurements/camera_flow_*`: those global
+array reductions duplicate camera-owned diagnostics and add work directly to
+the subscription callback. Scalar torque/feedback/actions and all timing and
+transport metrics remain complete. Independently of W&B, every
 session leaves a local goggles log under `results/dashboard/<session>/`
 (metrics as JSONL, captured payloads as media files). On shutdown that
 directory is additionally uploaded byte-exact as a `dashboard-session`

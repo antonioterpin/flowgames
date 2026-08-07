@@ -1805,6 +1805,17 @@ class FlowGamesEnvironment(FlowGamesNode):
                 )
         return values
 
+    @staticmethod
+    def _should_log_measurement(value: ObservationValue) -> bool:
+        """Skip duplicate summaries for full array observations.
+
+        Component nodes own image/flow statistics and optional full-payload
+        logging. Recomputing reductions after those arrays reach the
+        environment duplicates data and adds work to the transport callback.
+        Scalars, mappings, and 1D feedback remain logged sample-for-sample.
+        """
+        return not (isinstance(value, np.ndarray) and value.ndim >= 2)
+
     def _sanitize_log_value(self, value: ObservationValue) -> Any:
         """Return a compact logging representation for heavy payloads.
 
@@ -2467,19 +2478,22 @@ class FlowGamesEnvironment(FlowGamesNode):
                 measure_name=topic, value=data
             )
 
-        # Log received data values
-        log_dict = {metric_name: data}
-        start_sanitize_log_dict = time.perf_counter()
-        sanitized_log_dict = self._sanitize_log_dict(log_dict)
-        timing_log_dict[f"sanitize_on_{metric_name}_s"] = (
-            time.perf_counter() - start_sanitize_log_dict
-        )
-        self._log(
-            logger_id=self.name,
-            level="episodic",
-            prefix="measurements",
-            values=sanitized_log_dict,
-        )
+        # Component nodes already own statistics and full-payload logging for
+        # image/flow arrays. Keep every scalar/mapping sample here, but avoid
+        # recomputing duplicate reductions on the transport callback path.
+        if self._should_log_measurement(data):
+            log_dict = {metric_name: data}
+            start_sanitize_log_dict = time.perf_counter()
+            sanitized_log_dict = self._sanitize_log_dict(log_dict)
+            timing_log_dict[f"sanitize_on_{metric_name}_s"] = (
+                time.perf_counter() - start_sanitize_log_dict
+            )
+            self._log(
+                logger_id=self.name,
+                level="episodic",
+                prefix="measurements",
+                values=sanitized_log_dict,
+            )
 
         # Notify FSM of received observation
         start_fsm = time.perf_counter()

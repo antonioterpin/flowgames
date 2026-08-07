@@ -272,6 +272,12 @@ orphans). In W&B: the session run comes from the environment
 component nodes' metrics. PIV/flow capture is off in
 this variant: no `camera/image*` or `camera/flow` entries appear.
 
+The environment deliberately does not emit duplicate
+`measurements/camera_images_*` or `measurements/camera_flow_*` reductions:
+the camera component owns its statistics and timing, while `--log-full-s`
+owns inspectable payloads. Scalar torque, feedback, actions, timing, and
+transport health remain logged sample-for-sample.
+
 To also capture the PIV pairs and the flow estimates, add
 `--log-full-s <seconds>` (sets `camera.log_full_s` for both streams;
 `0` turns a config-enabled capture off):
