@@ -10,6 +10,8 @@ pin the behaviour now that there is a single definition.
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from experiments.viewer_demo.setup_v0 import components
@@ -17,11 +19,13 @@ from flowgames.rates import (
     MAX_STATUS_HZ,
     MIN_MEASURE_HZ,
     PULL_HEADROOM,
+    RATE_WINDOW_S,
     SENSOR_OVERSAMPLE,
     pull_hz_for,
     sim_measure_hz_for,
     status_hz_for,
 )
+from flowgames.viewer.streams import TopicStreamBuffer
 
 
 def test_measure_hz_oversamples_the_publish_rate() -> None:
@@ -118,3 +122,17 @@ def test_the_hardware_measure_rate_is_not_derived(
     assert in_sim["measure_hz"] == pytest.approx(
         sim_measure_hz_for(30.0)
     ), "with no device, the sim read loop follows the publish rate"
+
+
+def test_the_rate_window_is_shared_by_both_pages() -> None:
+    """One window, so a stream reads the same on the viewer and dashboard.
+
+    The two pages measured over 5.0 s and 4.0 s, so the same topic showed
+    two different rates depending on which one was open -- and a run
+    judged on the badge could pass on one page and fail on the other.
+    """
+    default = inspect.signature(TopicStreamBuffer.get_hz).parameters["window_s"]
+    assert default.default == pytest.approx(
+        RATE_WINDOW_S
+    ), f"the viewer must measure over the shared window, got {default.default}"
+    assert RATE_WINDOW_S > 0.0, "a rate window must be a positive duration"

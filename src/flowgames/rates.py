@@ -39,6 +39,15 @@ SENSOR_OVERSAMPLE = 2.0
 # single slow read shows up as a publish gap.
 MIN_MEASURE_HZ = 50.0
 
+# --- rate measurement --------------------------------------------------------
+
+# Trailing window a measured topic rate is averaged over. Long enough that
+# one late sample does not swing the badge, short enough that a rate which
+# has genuinely dropped shows up while someone is still looking. The viewer
+# and the dashboard used 5.0 and 4.0, so the same stream read as two
+# different rates depending on which page was open.
+RATE_WINDOW_S = 4.0
+
 # --- lifecycle polling -------------------------------------------------------
 
 # Ceiling on an agent's lifecycle poll. An agent that consumes no

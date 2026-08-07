@@ -27,6 +27,8 @@ import cv2
 import goggles as gg
 import numpy as np
 
+from flowgames.rates import RATE_WINDOW_S
+
 # Hard cap on samples kept per numeric series, behind the time-based
 # ``retention_s`` eviction: a bound on memory even if retention is disabled
 # or a topic bursts far above its nominal publish rate.
@@ -449,7 +451,7 @@ class TopicStreamBuffer:
             samples = samples[::-1][::stride][::-1]
         return [[t, v] for t, v in samples]
 
-    def get_hz(self, name: str, window_s: float = 5.0) -> float:
+    def get_hz(self, name: str, window_s: float = RATE_WINDOW_S) -> float:
         """Measured topic rate (Hz) over the last ``window_s`` seconds.
 
         Preferred source: env-side arrival-count deltas (see
