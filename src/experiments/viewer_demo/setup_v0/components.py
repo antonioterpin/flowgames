@@ -130,9 +130,8 @@ _SHARED_CFG_DIR = Path(__file__).resolve().parents[2] / "shared" / "configs"
 def _component_rates(topic_hz: float | None) -> dict[str, float]:
     """Publish rates, each from the component's own shared config.
 
-    A component's rate belongs to the component, so hardware and
-    simulation read it from the same file and a run paces itself the
-    moment the component is instantiated.
+    A component's rate belongs to the component, so a run paces itself
+    the moment its components are instantiated.
 
     Args:
         topic_hz: Override every rate with this value, or None to keep
@@ -165,8 +164,7 @@ def build_components(
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
-    Every rate comes from the component's own shared config, so the same
-    file paces hardware and simulation.
+    Every rate comes from the component's own shared config.
 
     Args:
         topic_hz: Override every component's rate with this

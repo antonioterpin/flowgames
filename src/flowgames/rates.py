@@ -6,9 +6,7 @@ command loop up to 100 Hz. Each rule is a named function here with its
 reasoning attached, so a change lands once and every caller inherits it.
 
 A component's own rates are not here. Those live in the component's
-config, which is the same file on hardware and in simulation, so a
-device's constraints reach both backends and the only thing a backend
-chooses is which implementation reads that config.
+config.
 """
 
 from __future__ import annotations

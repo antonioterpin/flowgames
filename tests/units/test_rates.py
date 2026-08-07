@@ -3,9 +3,8 @@
 ``flowgames.rates`` holds the relationships between rates that are not
 chosen independently: an observer pulls faster than the topic it
 measures, a lifecycle poll is capped below the command loop, and every
-page measures a rate over the same window. A component's own rates are
-not there -- they come from the component config, which is the same file
-on hardware and in simulation.
+page measures a rate over the same window. A component's own rates come
+from the component config instead.
 """
 
 from __future__ import annotations
@@ -57,12 +56,11 @@ def test_pull_hz_clears_the_topic_rate() -> None:
 def test_the_device_rate_is_the_same_on_both_backends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One config drives hardware and simulation alike.
+    """The config, not the backend, decides the device rate.
 
     Only the publish rate is free. ``measure_hz`` is a property of the
     device -- the GSV-3 amplifier serves a fixed set of datarates -- so
-    the simulated sensor takes the value the amp would use, and a sim run
-    reads its device at the rate a deployment reads at.
+    it comes from the config rather than being derived.
     """
     monkeypatch.setattr(components, "RUN_ON_HARDWARE", True)
     on_hw = components._torque_config(sampling_hz=30.0)
