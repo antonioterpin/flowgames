@@ -1,7 +1,7 @@
 """FlowGames viewer -- an MJPEG + plots view of the live environment.
 
 The viewer runs as an async, non-acting *agent*: it pulls a full observation
-from the env via ``get_obs`` at ``poll_hz`` (see :func:`launch_viewer_agent`),
+from the env via ``get_obs`` at ``pull_hz`` (see :func:`launch_viewer_agent`),
 feeds each frame into a :class:`TopicStreamBuffer`, and re-serves the latest of
 each as an MJPEG stream / JSON plots behind the same single-page styling as the
 hardware dashboard. It never acts, so it never blocks the synchronized agents;
@@ -139,7 +139,7 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
     return {
         "title": config.get("title", "FlowGames viewer"),
         "panels_title": config.get("panels_title", "Motors"),
-        "poll_hz": float(config.get("poll_hz", 4)),
+        "ui_hz": float(config.get("ui_hz", 4)),
         "window_seconds": float(config.get("window_seconds", 20)),
         "streams": [
             {
@@ -253,13 +253,13 @@ def launch_viewer_agent(
 ) -> int:
     """Run the viewer as an async, non-acting agent.
 
-    Pulls a full observation from the env via ``get_obs`` at ``poll_hz``, feeds
+    Pulls a full observation from the env via ``get_obs`` at ``pull_hz``, feeds
     each frame into the stream buffer, and serves the Flask UI. It never acts,
     so it never blocks the synchronized agents; a slow pull just skips frames.
 
     Args:
         config: Viewer-agent config: ``agent_id``, ``viewer_config`` (path or
-            dict), and optional ``poll_hz``.
+            dict), and optional ``pull_hz``.
         agents_config: AgentsConfig (provides the env agent RPC port).
         _: TinyNetworkConfig (unused).
 
@@ -308,7 +308,7 @@ def launch_viewer_agent(
     next_tick: float | None = None
     try:
         while True:
-            # Pace the poll at poll_hz on a steady tick schedule.
+            # Pace the pull at pull_hz on a steady tick schedule.
             if period > 0.0:
                 now = time.perf_counter()
                 if next_tick is None:

@@ -146,9 +146,9 @@ def _window_seconds(config: dict[str, Any]) -> float:
     return float(config.get("torque", {}).get("window_seconds", 20))
 
 
-def _history_window_size(window_s: float, poll_hz: float) -> int:
+def _history_window_size(window_s: float, pull_hz: float) -> int:
     """Number of observer samples needed for the visible plot window."""
-    return max(int(window_s * max(poll_hz, 1.0)), 1)
+    return max(int(window_s * max(pull_hz, 1.0)), 1)
 
 
 def _group_motors(a: dict[str, Any]) -> list[dict[str, Any]]:
@@ -194,7 +194,7 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
     camera = config.get("camera", {})
     return {
         "title": config.get("title", "FlowGames dashboard"),
-        "poll_hz": float(config.get("poll_hz", 10)),
+        "ui_hz": float(config.get("ui_hz", 10)),
         "window_seconds": _window_seconds(config),
         "torque": {
             "enabled": bool(torque.get("enabled")),
@@ -529,7 +529,7 @@ def main() -> None:
     plan = wiring.build_plan(config)
 
     window_s = _window_seconds(config)
-    history_window = _history_window_size(window_s, plan.poll_hz)
+    history_window = _history_window_size(window_s, plan.pull_hz)
 
     state = DashboardState(
         torque_window=history_window,
@@ -562,7 +562,7 @@ def main() -> None:
         state=state,
         plan=plan,
         display_height=int(config.get("camera", {}).get("display_height", 360)),
-        render_hz=float(config.get("poll_hz", 10.0)),
+        render_hz=float(config.get("ui_hz", 10.0)),
     )
     threading.Thread(
         target=_bootstrap_env, name="dashboard-env-setup", daemon=True

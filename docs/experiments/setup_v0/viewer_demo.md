@@ -151,7 +151,7 @@ often and skips frames.
 each delivery into the stream buffer, ingesting only the topics the environment
 marked `fresh` so that re-polled values do not inflate the displayed per-stream
 rates. The Flask layer re-serves that buffer to the browser, which refreshes on
-its own schedule at `poll_hz`.
+its own schedule at `ui_hz`.
 
 **It never acts.** The launcher never calls `perform_action` -- not even with
 an empty `actions={}` dictionary. Async actions are not what make it

@@ -75,7 +75,7 @@ class DashboardPoller(threading.Thread):
             plan: The wiring plan (topics, motor scales, poll rate).
             display_height: Per-panel height of the composite JPEG.
             render_hz: Maximum camera-composite rate. Observation ingestion
-                and rate accounting remain at ``plan.poll_hz``.
+                and rate accounting remain at ``plan.pull_hz``.
         """
         super().__init__(daemon=True, name="dashboard-poll")
         self._get_obs = get_obs
@@ -101,7 +101,7 @@ class DashboardPoller(threading.Thread):
 
     def run(self) -> None:
         """Poll until stopped or the env reports the run done."""
-        period = 1.0 / self._plan.poll_hz
+        period = 1.0 / self._plan.pull_hz
         deadline = time.perf_counter() + period
         while not self._stop_event.is_set():
             remaining = deadline - time.perf_counter()

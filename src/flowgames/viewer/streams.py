@@ -1,6 +1,6 @@
 """Buffer the latest value from each viewer observation topic.
 
-The viewer agent pulls a full observation from the env at ``poll_hz`` and feeds
+The viewer agent pulls a full observation from the env at ``pull_hz`` and feeds
 it here via :meth:`TopicStreamBuffer.ingest`; the Flask layer re-serves it. Two
 stream families are buffered:
 

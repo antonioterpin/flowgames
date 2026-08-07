@@ -172,7 +172,7 @@ def test_layout_defaults_match_the_frontend() -> None:
 
     assert layout["title"] == "FlowGames viewer", "The title must default"
     assert layout["panels_title"] == "Motors", "The panels title must default"
-    assert layout["poll_hz"] == pytest.approx(4), "poll_hz must default to 4"
+    assert layout["ui_hz"] == pytest.approx(4), "ui_hz must default to 4"
     assert layout["window_seconds"] == pytest.approx(
         20
     ), "window_seconds must default to 20"

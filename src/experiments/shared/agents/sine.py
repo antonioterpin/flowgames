@@ -14,10 +14,12 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesAction
 from flowgames.utils import POLLING_TIME_S, flag_to_bool
 
-# Sleep between observation polls while waiting for a fresh clock tick.
+# How long to wait between re-polls while no fresh clock tick has
+# arrived. A wait granularity, not a rate: it bounds tick latency,
+# it does not pace anything.
 # Bounds the RPC load on the environment: at the default, an agent polls
 # at most ~500 times per second instead of busy-waiting at RPC speed.
-DEFAULT_CLOCK_POLL_INTERVAL_S: float = 0.002
+DEFAULT_TICK_WAIT_S: float = 0.002
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ class _SineConfig:
     biases: list[float]
     period: float
     clock_topic: str | None
-    poll_interval_s: float
+    tick_wait_s: float
 
 
 def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
@@ -81,9 +83,7 @@ def _parse_sine_config(config: dict[str, Any]) -> _SineConfig:
         biases=biases,
         period=1.0 / rate_hz if rate_hz > 0.0 else 0.0,
         clock_topic=str(clock_topic) if clock_topic is not None else None,
-        poll_interval_s=float(
-            config.get("poll_interval_s", DEFAULT_CLOCK_POLL_INTERVAL_S)
-        ),
+        tick_wait_s=float(config.get("tick_wait_s", DEFAULT_TICK_WAIT_S)),
     )
 
 
@@ -193,7 +193,7 @@ def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
     A step requires a complete delivery (the clock topic fresh since the
     last step); anything else -- partial deliveries between ticks,
     not-ready during episode transitions -- is waited out at
-    ``poll_interval_s``. The published simulated time is the sine's time
+    ``tick_wait_s``. The published simulated time is the sine's time
     base, so every episode observes the waveform from phase 0 without
     wall-clock anchoring.
 
@@ -225,7 +225,7 @@ def _run_clock_paced(client: Any, settings: _SineConfig) -> int:
             and flag_to_bool(feedback.get("complete", False))
             and settings.clock_topic in obs
         ):
-            time.sleep(settings.poll_interval_s)
+            time.sleep(settings.tick_wait_s)
             continue
 
         _publish_commands(client, settings, float(obs[settings.clock_topic]))

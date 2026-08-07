@@ -15,7 +15,8 @@
 # a section to test another cadence.
 
 title: "FlowGames dashboard"
-poll_hz: 10              # frontend, observer, and camera-render rate (Hz)
+pull_hz: 10              # observer's env pull rate (Hz)
+ui_hz: 10                # browser refresh and camera-render rate (Hz)
 window_seconds: 20       # sliding-window time span shared by ALL plots
 
 torque:
