@@ -173,6 +173,28 @@ def test_build_viewer_config_topic_hz_raises_pull_rate() -> None:
     ), "the shipped viewer settings must carry over unchanged"
 
 
+def test_v1_rates_are_per_stream_like_v0(sim_mode: None) -> None:
+    """v1 ships one key per stream, all equal, and --topic-hz sets all.
+
+    v1 used to carry a single ``pipeline_hz``, so a stream could not be
+    moved on its own without a code change. The shipped values stay equal,
+    so the pipeline is single-rate by default.
+    """
+    rates = v1._load_rates(topic_hz=None)
+    assert set(rates) == {
+        "myactuator_feedback_hz",
+        "camera_pair_hz",
+        "image_hz",
+        "flow_hz",
+    }, f"v1 must name every stream it paces, got {sorted(rates)}"
+    assert set(rates.values()) == {
+        30.0
+    }, f"the shipped v1 rates must all be the shared default, got {rates}"
+    assert set(v1._load_rates(topic_hz=80.0).values()) == {
+        80.0
+    }, "--topic-hz must override every v1 rate, not just one"
+
+
 def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
     """Every v1 rate is the single pipeline rate in configs/rates.yaml.
 
@@ -180,7 +202,7 @@ def test_v1_rates_come_from_the_config_file(sim_mode: None) -> None:
     feedback, and the sine agent's command loop; nothing is derived in
     code.
     """
-    rate = v1._load_rate(topic_hz=None)
+    rate = v1._load_rates(topic_hz=None)["myactuator_feedback_hz"]
     assert rate == 30.0, "the v1 pipeline uses the shared configured default"
     configs = _configs_by_name(v1.build_components())
     (agent,) = v1.build_agents()
@@ -236,14 +258,14 @@ def test_rate_configuration_is_backend_independent(
     """
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", False)
     sim_v0 = v0._load_rates(topic_hz=None)
-    sim_v1 = v1._load_rate(topic_hz=None)
+    sim_v1 = v1._load_rates(topic_hz=None)["myactuator_feedback_hz"]
 
     monkeypatch.setattr(v0, "RUN_ON_HARDWARE", True)
     assert (
         v0._load_rates(topic_hz=None) == sim_v0
     ), "v0 must load the same defaults on hardware and in simulation"
     assert (
-        v1._load_rate(topic_hz=None) == sim_v1
+        v1._load_rates(topic_hz=None)["myactuator_feedback_hz"] == sim_v1
     ), "v1 must load the same default on hardware and in simulation"
     assert set(sim_v0.values()) == {
         30.0
@@ -253,7 +275,7 @@ def test_rate_configuration_is_backend_independent(
         60.0
     }, "--topic-hz must override every v0 rate"
     assert (
-        v1._load_rate(topic_hz=60.0) == 60.0
+        v1._load_rates(topic_hz=60.0)["myactuator_feedback_hz"] == 60.0
     ), "--topic-hz must override the v1 rate"
 
 
