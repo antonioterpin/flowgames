@@ -307,6 +307,9 @@ def test_publish_session_artifact_uploads_the_session_dir(
     assert payload["type"] == "dashboard-session", (
         "the artifact type identifies dashboard sessions"
     )
+    assert metrics.artifact.call_args.kwargs["async_mode"] is False, (
+        "shutdown must wait for artifact delivery before closing goggles"
+    )
 
 
 def test_shutdown_orders_artifact_env_and_goggles(

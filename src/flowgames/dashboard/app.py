@@ -423,6 +423,7 @@ def _publish_session_artifact() -> None:
         },
         step=0,
         format="json",
+        async_mode=False,
     )
 
 
