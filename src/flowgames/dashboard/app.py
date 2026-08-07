@@ -338,6 +338,26 @@ def _attach_session_storage() -> None:
     )
 
 
+
+def _apply_topic_hz_override(
+    config: dict[str, Any], topic_hz: float | None
+) -> None:
+    """Override every dashboard publisher and command loop rate."""
+    if topic_hz is None:
+        return
+    if topic_hz <= 0.0:
+        raise ValueError("--topic-hz must be positive")
+    rate_hz = float(topic_hz)
+    torque = config.get("torque")
+    if torque is not None:
+        torque["rate_hz"] = rate_hz
+    for actuator in config.get("actuators", []):
+        actuator["rate_hz"] = rate_hz
+    camera = config.get("camera")
+    if camera is not None:
+        camera["rate_hz"] = rate_hz
+
+
 def _apply_capture_override(
     config: dict[str, Any], log_full_s: float | None
 ) -> None:
@@ -458,6 +478,15 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
+        "--topic-hz",
+        type=float,
+        default=None,
+        help=(
+            "Override torque, actuator feedback/commands, and camera rates "
+            "for this session on either backend; defaults come from YAML."
+        ),
+    )
+    parser.add_argument(
         "--log-full-s",
         type=float,
         default=None,
@@ -481,6 +510,7 @@ def main() -> None:
     )
 
     config = load_local_config("dashboard", path=args.config)
+    _apply_topic_hz_override(config, args.topic_hz)
     _apply_capture_override(config, args.log_full_s)
     wiring.detect_nodes(config)
     plan = wiring.build_plan(config)

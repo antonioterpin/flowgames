@@ -129,6 +129,22 @@ environment attaches its W&B run unconditionally;
 demos additionally always write a local JSONL under
 `results/viewer_demo/<run>/`.
 
+
+**Finding the W&B run and artifact.** Open the `flowgames-simtest` project's
+Runs table and filter the run config (not the display name):
+`experiment=dashboard`, `backend=sim`, and
+`training_run=<session>`. `<session>` is the timestamp used by the matching
+local directory `results/dashboard/<session>/` (for example,
+`2026-08-07_01-23-45`). Gracefully stop the dashboard with Ctrl-C; only then
+is `dashboard-<session>:v0` (type `dashboard-session`) finalized. Open that
+same run, then **Artifacts / Logged artifacts**, select
+`dashboard-<session>`, and browse or download the byte-exact session tree.
+The charts/media on the run are under `camera/image1`, `camera/image2`, and
+`camera/flow`. Viewer-demo runs are instead found with
+`experiment=viewer_demo` (v0) or `viewer_demo_v1` (v1) and their timestamp
+`training_run`; they show the same media keys, but currently do **not** upload
+a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
+
 > [!NOTE]
 > **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
 > `camera_config` plus a flow-field source feeding it.** Supply both in the
@@ -231,7 +247,8 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
     GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
     uv run --extra dev python -m flowgames.dashboard.app \
-    --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
+    --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
+    --topic-hz 100
 ```
 
 The dashboard is the environment: it detects what is connected (in sim,
@@ -240,14 +257,15 @@ everything), instantiates the same `FlowGamesEnvironment` the demos run
 drives the motors through per-actuator agents on the env's action RPC
 plane, their sine parameters set live by the page's sliders. Every publisher and
 command agent uses the same checked-in 30 Hz configuration on hardware and
-in simulation; edit the YAML rates to override it. The terminal therefore
+in simulation; this test uses the backend-independent `--topic-hz 100`
+session override. The terminal therefore
 shows the env's component lifecycle (every node `ready`), exactly as in
 steps 1-2.
 
 **Expected:** at <http://localhost:4321> every node runs on its sim
 backend and is detected (nothing spuriously `missing`), the sim motor
 set shows all groups -- cylinders, propellers 19-20, and the seeding
-device's two motors (25, 26) -- torque, motor, image, and flow nodes publish at the configured 30 Hz while the page refreshes at 10 Hz
+device's two motors (25, 26) -- torque, motor, image, and flow nodes publish at the overridden 100 Hz while the page refreshes at 10 Hz
 (20 s window), the sliders command the sim motors and the feedback
 traces overlay the commanded value (a value beyond a motor's cap clamps:
 e.g. the apisqueen propellers pin at 0.25), and Ctrl-C shuts down
@@ -267,7 +285,7 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
     uv run --extra dev python -m flowgames.dashboard.app \
     --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
-    --log-full-s 2
+    --topic-hz 100 --log-full-s 2
 ```
 
 **Expected:** everything above, plus every 2 s the PIV pair and the
@@ -275,7 +293,9 @@ flow estimate land in the session's local log under
 `results/dashboard/<session>/` (images as files, flow as raw `.npy`),
 the W&B run shows the renderings (`camera/image1`, `camera/image2`,
 `camera/flow`), and on Ctrl-C the session directory is uploaded as a
-`dashboard-session` W&B artifact (visible in the run's Artifacts tab).
+`dashboard-session` W&B artifact. Find the run by filtering
+`experiment=dashboard`, `backend=sim`, and `training_run=<session>`; then
+open **Artifacts / Logged artifacts** and select `dashboard-<session>:v0`.
 
 The two runs above are an A/B: the same session with the capture off and
 on. Inspect what each one left on disk, from the directory the session

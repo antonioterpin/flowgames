@@ -110,6 +110,16 @@ sessions when analyzing the data later. Without the flag the dashboard
 is a live diagnostics page only, judged in the browser and the
 terminal.
 
+
+To find the uploaded artifact, open the configured W&B project's Runs table
+and filter config fields `experiment=dashboard`,
+`training_run=<session>`, and `backend=hardware|sim`. The session is the
+stamp in `results/dashboard/<session>/`. After a graceful Ctrl-C, open that
+run's **Artifacts / Logged artifacts** and select
+`dashboard-<session>:v0` (type `dashboard-session`). The run's Workspace
+shows periodic renderings under `camera/image1`, `camera/image2`, and
+`camera/flow`; the artifact contains the downloadable raw session tree.
+
 To see what a session recorded, run the inspector from the directory the
 session wrote to:
 
@@ -158,6 +168,10 @@ server terminal.
 | `title`          | Page title.                                              |
 | `poll_hz`        | How often the browser polls `/api/state` (Hz).           |
 | `window_seconds` | Sliding-window time span shared by **all** plots.        |
+
+The CLI `--topic-hz N` overrides torque, every actuator feedback/command
+loop, and both camera streams for one session on either backend. Without it,
+the YAML `rate_hz` values apply.
 
 ### `torque`
 

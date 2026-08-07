@@ -358,6 +358,30 @@ def test_use_wandb_reads_the_shared_flag(
     assert not app_mod._use_wandb(), "'no' must stay opted out"
 
 
+def test_apply_topic_hz_override_sets_every_component_rate() -> None:
+    """--topic-hz overrides all dashboard loops, independent of backend."""
+    config: dict[str, Any] = {
+        "torque": {"rate_hz": 10},
+        "actuators": [{"rate_hz": 20}, {}],
+        "camera": {"rate_hz": 5},
+    }
+
+    app_mod._apply_topic_hz_override(config, 100.0)
+
+    assert config["torque"]["rate_hz"] == 100.0
+    assert [a["rate_hz"] for a in config["actuators"]] == [100.0, 100.0]
+    assert config["camera"]["rate_hz"] == 100.0
+
+
+def test_apply_topic_hz_override_keeps_yaml_and_rejects_nonpositive() -> None:
+    """None preserves YAML; invalid explicit rates fail immediately."""
+    config: dict[str, Any] = {"torque": {"rate_hz": 30}}
+    app_mod._apply_topic_hz_override(config, None)
+    assert config["torque"]["rate_hz"] == 30
+    with pytest.raises(ValueError, match="must be positive"):
+        app_mod._apply_topic_hz_override(config, 0.0)
+
+
 def test_apply_capture_override_sets_both_streams() -> None:
     """--log-full-s arms image and flow for one session; None keeps config."""
     config: dict[str, Any] = {"camera": {}}
