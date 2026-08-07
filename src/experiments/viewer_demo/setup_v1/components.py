@@ -6,15 +6,14 @@ camera and laser. The motor layout (ids, per-cylinder frequencies, RPM
 values, active cylinder count) lives in ``configs/motors.yaml``; one sine
 agent drives every motor with per-motor parameters normalized by the
 actuator's ``max_actuation_speed``. The single pipeline rate lives in
-``configs/rates.yaml`` (``--topic-hz`` overrides it; in sim so does
-``FLOWGAMES_SIM_HZ``). The same list runs in sim or on hardware --
+``configs/rates.yaml`` (``--topic-hz`` overrides it for either backend).
+The same list runs in sim or on hardware --
 ``FLOWGAMES_SIM`` selects each node's backend; only the camera backend and
 the laser differ.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.settings import DEFAULT_SIM_HZ, RUN_ON_HARDWARE
+from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
@@ -49,17 +48,14 @@ def _load_rate(topic_hz: float | None) -> float:
     One value paces every publisher and the sine agent's command loop.
 
     Args:
-        topic_hz: Override the configured rate (a sim rate-stress run), or
-            None to keep the config value -- ``configs/rates.yaml``, or in
-            sim the ``FLOWGAMES_SIM_HZ`` environment variable when set.
+        topic_hz: Override the configured rate for either backend, or None
+            to keep the value from ``configs/rates.yaml``.
 
     Returns:
         The rate every publisher and the agent's command loop run at.
     """
     if topic_hz is not None:
         return float(topic_hz)
-    if not RUN_ON_HARDWARE:
-        return float(os.environ.get("FLOWGAMES_SIM_HZ", DEFAULT_SIM_HZ))
     rates = gg.load_configuration(str(_CFG_DIR / "rates.yaml"))
     return float(rates["pipeline_hz"])
 
@@ -135,7 +131,7 @@ def build_components(
         cylinders: Active cylinder count (see ``configs/motors.yaml``);
             None keeps the configured value.
         topic_hz: Override the pipeline rate in ``configs/rates.yaml``
-            with this value (a sim rate-stress run, e.g. 100 Hz). The
+            with this value (a backend-independent override, e.g. 100 Hz). The
             flow rate then shows what the configured estimator sustains
             at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
@@ -268,8 +264,7 @@ def build_viewer_config(
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
-    if topic_hz is not None or not RUN_ON_HARDWARE:
-        config["pull_hz"] = PULL_HEADROOM * _load_rate(topic_hz)
+    config["pull_hz"] = PULL_HEADROOM * _load_rate(topic_hz)
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

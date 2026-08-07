@@ -140,10 +140,8 @@ The dashboard is entirely driven by a YAML layout file
 off with `enabled: false`; every enabled (and detected) node becomes one
 component of the environment, in its own process. The component configs it
 points at (`torque_sensor.yaml`, `myactuator.yaml`, …) are the same ones the
-standalone diagnostics use. On hardware, each section's `rate_hz` applies.
-In simulation, every node and actuator command agent instead shares the same
-100 Hz default as the viewer demos; `FLOWGAMES_SIM_HZ=<hz>` changes them all
-together.
+standalone diagnostics use. Each section's `rate_hz` applies identically on
+hardware and in simulation; change the YAML value to override it.
 
 Machine-local values (the torque amplifier serials, the calibration
 homography, port pins) are **not** in these committed files: they come from
@@ -166,7 +164,7 @@ server terminal.
 ```yaml
 torque:
   enabled: true
-  rate_hz: 50             # sensor read rate
+  rate_hz: 30             # hardware and simulation publish rate
   sensors:                # one card + plot per entry; add as many as you have
     - name: torque_1
       config: tests/hw_diagnostics/configs/torque_sensor.yaml
@@ -176,7 +174,7 @@ torque:
       serial: "24364234"
 ```
 
-- `rate_hz` — the hardware publish rate of each torque node. Sim uses the shared 100 Hz default.
+- `rate_hz` — the publish rate of each torque node on either backend.
   The sensor itself samples at the node config's `measure_hz` (1000 Hz on
   hardware) with the configured filter chain — the same production torque
   node the experiments run.
@@ -199,7 +197,7 @@ actuators:
     config: tests/hw_diagnostics/configs/myactuator.yaml
     detect_channel: true              # CAN channel (myactuator); else
                                       # detect_port
-    rate_hz: 30                       # hardware loop (sim: shared 100 Hz)
+    rate_hz: 30                       # hardware and simulation loop
     groups:                           # optional id-range sub-sections
       - {label: "cylinders", motor_label: "cylinder", min: 1, max: 18}
     motors:
@@ -253,7 +251,7 @@ camera:
   config: tests/hw_diagnostics/configs/vision.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
-  rate_hz: 5              # flow-estimate / display rate
+  rate_hz: 30             # hardware and simulation publish rate
   sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
     image_shape: [256, 256]
     seeding_density_range: [0.02, 0.04]

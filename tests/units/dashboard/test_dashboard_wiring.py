@@ -85,8 +85,8 @@ def test_torque_node_config_matches_the_diagnostics_node(
         "logging must be on so the value and timing/<name>/dt_pub_torque_s "
         "reach goggles"
     )
-    assert node.config["sampling_hz"] == 100, "every sim node publishes at 100 Hz"
-    assert node.config["measure_hz"] == 200, "the sim sensor samples faster than it publishes"
+    assert node.config["sampling_hz"] == 30, "both backends use the configured 30 Hz"
+    assert node.config["measure_hz"] == 60, "the sim sensor samples faster than it publishes"
     assert "sim_config" in node.config, "sim needs a visible synthetic signal"
     assert node.observe_topics == ["/torque_1/value"], "the env must observe the torque value"
 
@@ -98,11 +98,11 @@ def test_actuator_configs_follow_their_addressing_scheme(
     plan = wiring.build_plan(config)
     for name in ("myactuator", "maxon", "apisqueen"):
         node = _component(plan, name)
-        assert node.config["sampling_hz"] == 100.0, (
-            f"{name} feedback loop must run at the shared sim rate"
+        assert node.config["sampling_hz"] == 30.0, (
+            f"{name} feedback loop must run at the shared configured rate"
         )
-    assert all(agent.config["rate_hz"] == 100.0 for agent in plan.agents), (
-        "every dashboard command agent must run at the shared sim rate"
+    assert all(agent.config["rate_hz"] == 30.0 for agent in plan.agents), (
+        "every dashboard command agent must run at the shared configured rate"
     )
 
     myactuator = _component(plan, "myactuator")
@@ -146,7 +146,7 @@ def test_camera_node_config_is_the_env_camera_convention(
     plan = wiring.build_plan(config)
     camera = _component(plan, "camera")
     assert camera.launch_fn_name == "launch_camera", "the camera runs the production launcher"
-    assert camera.config["sampling_hz"] == {"image": 100.0, "flow": 100.0}, "both sim streams publish at 100 Hz"
+    assert camera.config["sampling_hz"] == {"image": 30.0, "flow": 30.0}, "both streams use the configured rate"
     assert camera.config["image_topic"] == "/camera/images", "the images topic follows the camera name"
     assert camera.config["flow_topic"] == "/camera/flow", "the flow topic follows the camera name"
     # flow_estimator.yaml resizes flow to 16x16; the node must agree.
@@ -156,7 +156,7 @@ def test_camera_node_config_is_the_env_camera_convention(
     ), "the flow grid comes from the estimator config"
     sim_config = camera.config["camera_config"]["sim_config"]
     assert "initial_flow" in sim_config, "the sim camera needs a known flow"
-    assert sim_config["frame_rate"] == 100.0, (
+    assert sim_config["frame_rate"] == 30.0, (
         "sim image-pair acquisition must run at the shared rate"
     )
     assert camera.config["preallocate"] is False, (
@@ -190,7 +190,7 @@ def test_observer_spec_covers_every_plotted_topic(
         "/camera/images",
         "/camera/flow",
     }, "every plotted topic must be observable"
-    assert plan.poll_hz == pytest.approx(1.6 * 100), (
+    assert plan.poll_hz == pytest.approx(1.6 * 30), (
         "the observer pulls with headroom over the fastest node"
     )
 

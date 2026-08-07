@@ -8,7 +8,6 @@ hardware genuinely differ -- the camera backend and the laser. Everything else
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +22,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
 )
 from flowgames.actuation.units import overlay_scales
-from flowgames.settings import DEFAULT_SIM_HZ, RUN_ON_HARDWARE
+from flowgames.settings import RUN_ON_HARDWARE
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
@@ -143,12 +142,8 @@ def _load_rates(topic_hz: float | None) -> dict[str, float]:
         ).items()
     }
     if topic_hz is not None:
-        demand_hz = float(topic_hz)
-    elif not RUN_ON_HARDWARE:
-        demand_hz = float(os.environ.get("FLOWGAMES_SIM_HZ", DEFAULT_SIM_HZ))
-    else:
-        return rates
-    return {key: demand_hz for key in rates}
+        return {key: float(topic_hz) for key in rates}
+    return rates
 
 
 def build_components(
@@ -164,7 +159,7 @@ def build_components(
 
     Args:
         topic_hz: Override every rate in ``configs/rates.yaml`` with this
-            value (a sim rate-stress run, e.g. 100 Hz). The flow rate
+            value (a backend-independent override, e.g. 100 Hz). The flow rate
             then shows what the configured
             estimator sustains at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
@@ -310,10 +305,7 @@ def build_viewer_config(
         The viewer config dict, ready for the demo runner.
     """
     config = dict(gg.load_configuration(viewer_config_path()))
-    if topic_hz is not None or not RUN_ON_HARDWARE:
-        config["pull_hz"] = PULL_HEADROOM * max(
-            _load_rates(topic_hz).values()
-        )
+    config["pull_hz"] = PULL_HEADROOM * max(_load_rates(topic_hz).values())
     _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
     for panel in config.get("panels", []):
         for series in panel.get("series", []):
