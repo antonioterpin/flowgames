@@ -22,14 +22,21 @@ from __future__ import annotations
 # poll-gap jitter.
 PULL_HEADROOM = 1.6
 
-# --- sensor sampling ---------------------------------------------------------
+# --- sensor sampling, in simulation only -------------------------------------
+#
+# Only the publish rate is free. A real sensor's ``measure_hz`` is a
+# property of the device -- the GSV-3 amplifier serves a fixed set of
+# datarates, and a run picks one of those -- so on hardware it is read
+# from the device config and snapped to what the device supports, never
+# derived from anything. In simulation there is no device and the read
+# loop is ours to pace, so it is derived from the publish rate.
 
-# A sensor samples its device faster than it publishes, so a publish is a
+# A simulated sensor reads faster than it publishes, so a publish is a
 # fresh reading rather than a re-read of the same one.
 SENSOR_OVERSAMPLE = 2.0
 
-# Floor for that sampling rate: below this the read loop spins so slowly
-# that a single slow read shows up as a publish gap.
+# Floor for that read rate: below this the loop spins so slowly that a
+# single slow read shows up as a publish gap.
 MIN_MEASURE_HZ = 50.0
 
 # --- lifecycle polling -------------------------------------------------------
@@ -40,14 +47,18 @@ MIN_MEASURE_HZ = 50.0
 MAX_STATUS_HZ = 10.0
 
 
-def measure_hz_for(sampling_hz: float) -> float:
-    """Device sampling rate for a sensor publishing at ``sampling_hz``.
+def sim_measure_hz_for(sampling_hz: float) -> float:
+    """Read rate for a **simulated** sensor publishing at ``sampling_hz``.
+
+    Simulation only. On hardware ``measure_hz`` is whatever the device
+    supports and is taken from its config, not computed -- see the note
+    above this function.
 
     Args:
         sampling_hz: The rate the sensor publishes to the bus at.
 
     Returns:
-        The rate the sensor reads its device at: oversampled against the
+        The rate the simulated sensor reads at: oversampled against the
         publish rate, floored so a slow publisher does not crawl.
     """
     return max(SENSOR_OVERSAMPLE * float(sampling_hz), MIN_MEASURE_HZ)

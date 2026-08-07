@@ -34,7 +34,7 @@ from flowgames.environment.assemble import (
     AgentSpec,
     ComponentSpec,
 )
-from flowgames.rates import measure_hz_for, status_hz_for
+from flowgames.rates import sim_measure_hz_for, status_hz_for
 from flowgames.utils import pick_detected_device
 
 # The dashboard's port block, distinct from the demos' (2000-2005, 2222) so a
@@ -387,7 +387,7 @@ def _torque_node_config(
             )
     else:
         # Sim: pace the read loop gently and emit a visible sine.
-        config["measure_hz"] = measure_hz_for(rate_hz)
+        config["measure_hz"] = sim_measure_hz_for(rate_hz)
         config.setdefault(
             "sim_config", {"sin_freq_hz": 0.25, "sin_amplitude": 0.05}
         )
