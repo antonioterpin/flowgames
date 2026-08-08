@@ -26,20 +26,14 @@ otherwise identical across setups.
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import json
 import os
-import random
-import signal
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
-from typing import IO
 
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -49,6 +43,7 @@ from experiments.open_loop_optimization.common.solver_types import (
     Params,
     TeamScores,
 )
+from experiments.shared import isolated_run
 
 TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
@@ -66,16 +61,6 @@ _PORT_ENV_VARS: tuple[str, ...] = (
     "FLOWGAMES_TORQUE_PORT",
 )
 
-# After the trial process exits, processes it left behind (the detached
-# goggles host and the wandb service, which finish syncing W&B runs on
-# their own schedule) may still write trial console lines through the
-# inherited stdout/stderr pipes. The relayed output is snapshotted once
-# both streams have been quiet for ``_PIPE_QUIESCENT_S``, waiting at most
-# ``_PIPE_DRAIN_MAX_S`` in total.
-_PIPE_QUIESCENT_S: float = 0.3
-_PIPE_DRAIN_MAX_S: float = 2.0
-
-
 # Trial ports are drawn from below the kernel's ephemeral range. A port
 # from ``bind(("", 0))`` comes from the same pool every outgoing TCP
 # connection allocates from, so on a machine with active W&B uploads a
@@ -90,20 +75,6 @@ _PORT_SCAN_FALLBACK_HIGH = 32768
 # beats failing: a crashed sweep loses every remaining trial, while port
 # pressure resolves as other trials and services release theirs.
 _PORT_RETRY_WAIT_S = 5.0
-
-
-def _ephemeral_floor() -> int:
-    """Return the lowest port of the kernel's ephemeral range.
-
-    Returns:
-        The first ephemeral port, or the Linux default when the sysctl
-        is unreadable (non-Linux platforms).
-    """
-    try:
-        with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
-            return int(f.read().split()[0])
-    except (OSError, ValueError, IndexError):
-        return _PORT_SCAN_FALLBACK_HIGH
 
 
 def _free_ports(n: int) -> list[int]:
@@ -128,36 +99,15 @@ def _free_ports(n: int) -> list[int]:
     Returns:
         ``n`` distinct TCP ports that were free when drawn.
     """
-    high = _ephemeral_floor()
-    if high <= _PORT_SCAN_LOW:
-        high = _PORT_SCAN_FALLBACK_HIGH
-    band = high - _PORT_SCAN_LOW
-    while True:
-        start = random.randrange(band)
-        ports: list[int] = []
-        socks: list[socket.socket] = []
-        try:
-            for offset in range(band):
-                candidate = _PORT_SCAN_LOW + (start + offset) % band
-                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                try:
-                    s.bind(("", candidate))
-                except OSError:
-                    s.close()
-                    continue
-                socks.append(s)
-                ports.append(candidate)
-                if len(ports) == n:
-                    return ports
-        finally:
-            for s in socks:
-                s.close()
-        print(
-            f"[evaluator] Only {len(ports)} of {n} ports free in "
-            f"[{_PORT_SCAN_LOW}, {high}); retrying in "
-            f"{_PORT_RETRY_WAIT_S:.0f}s."
-        )
-        time.sleep(_PORT_RETRY_WAIT_S)
+    return isolated_run.free_ports(
+        n,
+        scan_low=_PORT_SCAN_LOW,
+        fallback_high=_PORT_SCAN_FALLBACK_HIGH,
+        floor_fn=isolated_run.ephemeral_floor,
+        retry_wait_s=_PORT_RETRY_WAIT_S,
+        sleep_fn=time.sleep,
+        message_prefix="evaluator",
+    )
 
 
 def _default_trial_timeout_s(base_cfg: DictConfig) -> float:
@@ -341,13 +291,17 @@ def make_evaluator(
             # syncing W&B runs. Waiting for EOF serialized that sync into
             # the sweep as tens of idle seconds between trials.
             out_chunks, err_chunks = [], []
-            readers = _start_pipe_readers(proc, out_chunks, err_chunks)
+            readers = isolated_run.start_pipe_readers(
+                proc, out_chunks, err_chunks
+            )
             try:
                 proc.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:
-                _kill_process_group(proc)
+                isolated_run.kill_process_group(proc)
                 proc.wait()
-                _await_pipe_quiescence(readers, out_chunks, err_chunks)
+                isolated_run.await_pipe_quiescence(
+                    readers, out_chunks, err_chunks
+                )
                 sys.stdout.write("".join(out_chunks))
                 sys.stderr.write("".join(err_chunks))
                 print(
@@ -360,7 +314,7 @@ def make_evaluator(
                 }
                 return {}
 
-            _await_pipe_quiescence(readers, out_chunks, err_chunks)
+            isolated_run.await_pipe_quiescence(readers, out_chunks, err_chunks)
             out = "".join(out_chunks)
             sys.stdout.write(out)
             sys.stderr.write("".join(err_chunks))
@@ -404,111 +358,6 @@ def make_evaluator(
 
     evaluate.last_status = {"status": "pending"}  # type: ignore[attr-defined]
     return evaluate
-
-
-def _kill_process_group(proc: subprocess.Popen) -> None:
-    """Best-effort SIGTERM->SIGKILL of the trial's whole process group.
-
-    Args:
-        proc: Trial subprocess whose process group is terminated.
-    """
-    try:
-        pgid = os.getpgid(proc.pid)
-    except (ProcessLookupError, OSError):
-        return
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(pgid, signal.SIGTERM)
-    try:
-        proc.wait(timeout=10)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(pgid, signal.SIGKILL)
-
-
-def _start_pipe_readers(
-    proc: subprocess.Popen,
-    out_chunks: list[str],
-    err_chunks: list[str],
-) -> list[threading.Thread]:
-    """Start daemon threads draining the trial's stdout/stderr pipes.
-
-    Continuous draining keeps the trial (and every process sharing its
-    pipes) from blocking on a full pipe buffer. Daemon threads: after the
-    quiescence snapshot they linger only to consume what stragglers still
-    write, and must not block solver exit.
-
-    Args:
-        proc: Trial subprocess whose ``stdout`` / ``stderr`` pipes are read.
-        out_chunks: Destination list for stdout chunks.
-        err_chunks: Destination list for stderr chunks.
-
-    Returns:
-        The two started reader threads.
-    """
-    streams: list[tuple[IO[str] | None, list[str]]] = [
-        (proc.stdout, out_chunks),
-        (proc.stderr, err_chunks),
-    ]
-    readers: list[threading.Thread] = []
-    for stream, chunks in streams:
-        assert (
-            stream is not None
-        ), "The trial Popen must pipe both stdout and stderr"
-        reader = threading.Thread(
-            target=_drain_pipe, args=(stream, chunks), daemon=True
-        )
-        reader.start()
-        readers.append(reader)
-    return readers
-
-
-def _drain_pipe(stream: IO[str], chunks: list[str]) -> None:
-    """Accumulate a subprocess stream into ``chunks`` until EOF.
-
-    Reads line by line: ``read(n)`` on a blocking pipe returns only once
-    ``n`` characters accumulated (or EOF), which would hold the trial's
-    final lines hostage inside the read call for as long as some straggler
-    process keeps the pipe open.
-
-    Args:
-        stream: Text-mode pipe to read.
-        chunks: Destination list; each line is appended as it arrives.
-    """
-    with contextlib.suppress(OSError, ValueError):
-        for line in stream:
-            chunks.append(line)
-
-
-def _await_pipe_quiescence(
-    readers: list[threading.Thread],
-    out_chunks: list[str],
-    err_chunks: list[str],
-) -> None:
-    """Wait (bounded) until the trial's output streams stop growing.
-
-    Called after the trial process has exited: everything the trial itself
-    wrote is already in the pipes, so a short quiet period is enough to
-    capture it plus any console lines its logging host relays right around
-    exit. Output the host produces later (while it finishes syncing W&B in
-    the background) is intentionally not waited for.
-
-    Args:
-        readers: Pipe reader threads; both finishing (EOF) ends the wait.
-        out_chunks: Stdout chunk list observed for growth.
-        err_chunks: Stderr chunk list observed for growth.
-    """
-    deadline = time.monotonic() + _PIPE_DRAIN_MAX_S
-    sizes = (len(out_chunks), len(err_chunks))
-    while time.monotonic() < deadline:
-        if not any(reader.is_alive() for reader in readers):
-            return
-        time.sleep(_PIPE_QUIESCENT_S)
-        new_sizes = (len(out_chunks), len(err_chunks))
-        if new_sizes == sizes:
-            return
-        sizes = new_sizes
 
 
 def _parse_team_scores_marker(

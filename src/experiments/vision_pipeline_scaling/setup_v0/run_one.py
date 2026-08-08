@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import sys
+from typing import Any, cast
 
+from omegaconf import OmegaConf
+
+from experiments.shared.sim_channel import maybe_start_channel
 from experiments.vision_pipeline_scaling.common.run_one import (
     AgentServerConstants,
     run_experiment,
@@ -47,3 +51,24 @@ def run_one(config: dict[str, Any]) -> None:
         build_base_configs=build_base_configs,
         build_viewer_config=build_viewer_config,
     )
+
+
+def run_config_file(config_path: str) -> None:
+    """Load and run one fully resolved vision-scaling configuration."""
+    config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=True)
+    if not isinstance(config, dict):
+        raise TypeError("Resolved vision-scaling config must be a dictionary.")
+    resolved_config = cast(dict[str, Any], config)
+
+    channel = maybe_start_channel(resolved_config)
+    try:
+        run_one(resolved_config)
+    finally:
+        if channel is not None:
+            channel.close()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: run_one.py <cfg.yaml>")
+    run_config_file(sys.argv[1])

@@ -7,6 +7,12 @@ from typing import Any
 
 from tinyros import TinyNetworkConfig
 
+ENV_PORT_ENV = "FLOWGAMES_ENVIRONMENT_PORT"
+PROP_PORT_ENV = "FLOWGAMES_PROPULSION_CONTROLLER_PORT"
+MOTOR_PORT_ENV = "FLOWGAMES_CYLINDER_CONTROLLER_PORT"
+VISION_PORT_ENV = "FLOWGAMES_VISION_PORT"
+TORQUE_PORT_ENV = "FLOWGAMES_TORQUE_PORT"
+
 
 class Nodes:
     """Process node names."""
@@ -37,27 +43,23 @@ class Topics:
 _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     "nodes": {
         Nodes.ENV: {
-            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", "6000")),
+            "port": int(os.getenv(ENV_PORT_ENV, "6000")),
             "host": "localhost",
         },
         Nodes.PROP: {
-            "port": int(
-                os.getenv("FLOWGAMES_PROPULSION_CONTROLLER_PORT", "6001")
-            ),
+            "port": int(os.getenv(PROP_PORT_ENV, "6001")),
             "host": "localhost",
         },
         Nodes.MOTOR: {
-            "port": int(
-                os.getenv("FLOWGAMES_CYLINDER_CONTROLLER_PORT", "6002")
-            ),
+            "port": int(os.getenv(MOTOR_PORT_ENV, "6002")),
             "host": "localhost",
         },
         Nodes.VISION: {
-            "port": int(os.getenv("FLOWGAMES_VISION_PORT", "6003")),
+            "port": int(os.getenv(VISION_PORT_ENV, "6003")),
             "host": "localhost",
         },
         Nodes.TORQUE: {
-            "port": int(os.getenv("FLOWGAMES_TORQUE_PORT", "6004")),
+            "port": int(os.getenv(TORQUE_PORT_ENV, "6004")),
             "host": "localhost",
         },
     },
