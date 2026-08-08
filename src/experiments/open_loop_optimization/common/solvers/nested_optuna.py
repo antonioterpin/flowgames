@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import goggles as gg
 import optuna
 from optuna.storages import JournalStorage
 from optuna.storages.journal import JournalFileBackend
@@ -37,6 +38,10 @@ from experiments.open_loop_optimization.common.solvers.base import (
 from experiments.open_loop_optimization.common.solvers.optuna import _suggest
 
 _OUTER_STUDY_NAME: str = "nested_optuna_outer"
+logger = gg.get_logger(
+    "flowgames.experiments.open_loop_optimization.nested_optuna",
+    scope="flowgames.experiments.open_loop_optimization.nested_optuna",
+)
 
 
 @dataclass
@@ -56,6 +61,9 @@ class NestedOptunaSolverConfig:
         inner_direction: ``"maximize"`` or ``"minimize"`` the inner team.
         artifacts_dir: Where the outer journal and ``trials.jsonl`` go.
         seed: Optional sampler seed for reproducibility.
+        outer_n_startup_trials: Outer trials sampled randomly before TPE.
+        inner_n_startup_trials: Trials sampled randomly before TPE in every
+            inner study.
     """
 
     outer_search_space: dict[str, dict[str, Any]]
@@ -68,6 +76,8 @@ class NestedOptunaSolverConfig:
     inner_direction: str
     artifacts_dir: Path
     seed: int | None = None
+    outer_n_startup_trials: int = 10
+    inner_n_startup_trials: int = 10
 
     def __post_init__(self) -> None:
         """Validate directions, trial counts, and the two search spaces.
@@ -76,7 +86,8 @@ class NestedOptunaSolverConfig:
             ValueError: If either ``outer_direction`` or ``inner_direction``
                 is neither ``"maximize"`` nor ``"minimize"``, if either
                 ``n_outer_trials`` or ``n_inner_trials`` is not a positive
-                int, or if either search space is empty.
+                int, if either startup count is not a non-negative int, or if
+                either search space is empty.
         """
         for direction, label in (
             (self.outer_direction, "outer_direction"),
@@ -94,6 +105,18 @@ class NestedOptunaSolverConfig:
             if not isinstance(count, int) or count <= 0:
                 raise ValueError(
                     f"{label} must be a positive int, got {count!r}."
+                )
+        for count, label in (
+            (self.outer_n_startup_trials, "outer_n_startup_trials"),
+            (self.inner_n_startup_trials, "inner_n_startup_trials"),
+        ):
+            if (
+                not isinstance(count, int)
+                or isinstance(count, bool)
+                or count < 0
+            ):
+                raise ValueError(
+                    f"{label} must be a non-negative int, got {count!r}."
                 )
         if not self.outer_search_space:
             raise ValueError(
@@ -138,6 +161,15 @@ class NestedOptunaSolver:
                 study produced no inner-team score; Optuna records the
                 outer trial as pruned rather than failing the study.
         """
+        if self.cfg.inner_n_startup_trials >= self.cfg.n_inner_trials:
+            logger.warning(
+                f"inner_n_startup_trials "
+                f"({self.cfg.inner_n_startup_trials}) >= n_inner_trials "
+                f"({self.cfg.n_inner_trials}): every inner NestedOptuna study "
+                "will use startup/random sampling only; model-based TPE will "
+                "not run."
+            )
+
         self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
         storage = JournalStorage(
             JournalFileBackend(
@@ -148,9 +180,33 @@ class NestedOptunaSolver:
             study_name=_OUTER_STUDY_NAME,
             storage=storage,
             direction=self.cfg.outer_direction,
-            sampler=optuna.samplers.TPESampler(seed=self.cfg.seed),
+            sampler=optuna.samplers.TPESampler(
+                seed=self.cfg.seed,
+                n_startup_trials=self.cfg.outer_n_startup_trials,
+            ),
             load_if_exists=True,
         )
+        existing_startup_count = len(
+            outer_study.get_trials(
+                deepcopy=False,
+                states=(
+                    optuna.trial.TrialState.COMPLETE,
+                    optuna.trial.TrialState.PRUNED,
+                ),
+            )
+        )
+        remaining_startup = max(
+            0, self.cfg.outer_n_startup_trials - existing_startup_count
+        )
+        if remaining_startup >= self.cfg.n_outer_trials:
+            logger.warning(
+                f"outer_n_startup_trials "
+                f"({self.cfg.outer_n_startup_trials}) leaves "
+                f"{remaining_startup} startup trials after "
+                f"{existing_startup_count} existing completed/pruned trials: "
+                "the requested outer trials will use startup/random sampling "
+                "only; model-based TPE will not run during this invocation."
+            )
 
         # Every inner evaluation (a real env run) is collected here.
         trials: list[Trial] = []
@@ -228,7 +284,10 @@ class NestedOptunaSolver:
         """
         inner_study = optuna.create_study(
             direction=self.cfg.inner_direction,
-            sampler=optuna.samplers.TPESampler(seed=self.cfg.seed),
+            sampler=optuna.samplers.TPESampler(
+                seed=self.cfg.seed,
+                n_startup_trials=self.cfg.inner_n_startup_trials,
+            ),
         )
 
         def inner_objective(inner_trial: optuna.Trial) -> float:
