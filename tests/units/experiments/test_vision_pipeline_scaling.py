@@ -96,7 +96,7 @@ def test_modes_select_publication_logging_and_viewer_streams(
 
 
 def test_shape_and_rate_reach_camera_estimator_and_publication() -> None:
-    """The selected scale reaches SynthPix, DIS input/output, and rates."""
+    """Payload scaling preserves the fixed flow-preprocessing resolution."""
     vision = build_vision_config(_config(image_shape=1024, topic_hz=100.0))
 
     assert vision["sampling_hz"] == {
@@ -120,11 +120,11 @@ def test_shape_and_rate_reach_camera_estimator_and_publication() -> None:
     ), "Published flow must use the selected shape."
     estimator = vision["ff_estimator_config"]["config"]
     assert (
-        estimator["preprocess"][0]["target_height"] == 1024
-    ), "Flow preprocessing height must use the selected shape."
+        estimator["preprocess"][0]["target_height"] == 256
+    ), "Flow preprocessing height must remain fixed at 256."
     assert (
-        estimator["preprocess"][0]["target_width"] == 1024
-    ), "Flow preprocessing width must use the selected shape."
+        estimator["preprocess"][0]["target_width"] == 256
+    ), "Flow preprocessing width must remain fixed at 256."
     assert (
         estimator["postprocess"][0]["target_height"] == 1024
     ), "Flow output height must use the selected shape."
