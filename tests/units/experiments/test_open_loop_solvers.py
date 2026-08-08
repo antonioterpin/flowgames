@@ -16,8 +16,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import optuna
 import pytest
 
+from experiments.open_loop_optimization.common.solvers import (
+    nested_optuna as nested_optuna_module,
+)
 from experiments.open_loop_optimization.common.solvers.grid import (
     GridSolver,
     GridSolverConfig,
@@ -173,10 +177,10 @@ def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
 
 
 def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
-    """Outer maximises the inner team's best-achievable value over its param.
+    """Outer maximises its own score at the inner team's best response.
 
     Inner score ``-(b-1)^2 + 4 - a^2`` is maximised over ``b`` at ``b=1``,
-    giving an outer objective ``4 - a^2`` maximised over ``a`` at ``a=0`` -> 4.
+    while outer score ``4 - a^2`` is maximised over ``a`` at ``a=0`` -> 4.
 
     Args:
         tmp_path: pytest-provided temporary directory for solver artifacts.
@@ -189,10 +193,13 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
             params: Merged params with outer key ``a`` and inner key ``b``.
 
         Returns:
-            A single ``inner`` score; the outer study optimises its best.
+            Separate inner and outer team scores for the evaluation.
         """
         a, b = params["a"], params["b"]
-        return {"inner": -((b - 1.0) ** 2) + 4.0 - a**2}
+        return {
+            "inner": -((b - 1.0) ** 2) + 4.0 - a**2,
+            "outer": 4.0 - a**2,
+        }
 
     cfg = NestedOptunaSolverConfig(
         outer_search_space={"a": {"type": "float", "low": -5.0, "high": 5.0}},
@@ -216,6 +223,130 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
     assert (
         tmp_path / "trials.jsonl"
     ).exists(), "The per-trial log must be written next to the results."
+
+
+def test_nested_optuna_uses_outer_score_at_inner_best_response(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outer objective comes from the follower-selected evaluation.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+        monkeypatch: pytest fixture used to make parameter suggestions exact.
+    """
+    evaluated_candidates: list[str] = []
+
+    def suggest(
+        trial: optuna.Trial, name: str, spec: dict[str, Any]
+    ) -> int | str:
+        """Return one outer point and both inner candidates deterministically.
+
+        Args:
+            trial: Active Optuna trial whose number selects the candidate.
+            name: Name of the parameter being suggested.
+            spec: Unused distribution specification.
+
+        Returns:
+            The sole outer point or alternating inner candidate name.
+        """
+        del spec
+        if name == "outer_param":
+            return 0
+        return "A" if trial.number == 0 else "B"
+
+    monkeypatch.setattr(nested_optuna_module, "_suggest", suggest)
+
+    def evaluator(params: dict[str, Any]) -> dict[str, float]:
+        """Give the inner and outer teams conflicting candidate preferences.
+
+        Args:
+            params: Merged outer and inner parameters.
+
+        Returns:
+            Scores making A the inner optimum but B the outer preference.
+        """
+        candidate = str(params["candidate"])
+        evaluated_candidates.append(candidate)
+        if candidate == "A":
+            return {"inner": 10.0, "outer": -7.0}
+        return {"inner": 1.0, "outer": 100.0}
+
+    cfg = NestedOptunaSolverConfig(
+        outer_search_space={
+            "outer_param": {"type": "int", "low": 0, "high": 0}
+        },
+        inner_search_space={
+            "candidate": {"type": "categorical", "choices": ["A", "B"]}
+        },
+        outer_team="outer",
+        inner_team="inner",
+        n_outer_trials=1,
+        n_inner_trials=2,
+        outer_direction="maximize",
+        inner_direction="maximize",
+        artifacts_dir=tmp_path,
+        seed=0,
+    )
+
+    result = NestedOptunaSolver(cfg).run(evaluator)
+
+    assert evaluated_candidates == [
+        "A",
+        "B",
+    ], "Both conflicting inner candidates must be evaluated."
+    assert (
+        result.objective_value == -7.0
+    ), "The outer objective must be the outer-team score from inner choice A."
+
+
+def test_nested_optuna_prunes_when_best_response_lacks_outer_score(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing outer score prunes rather than substituting the inner score.
+
+    Args:
+        tmp_path: pytest-provided temporary directory for solver artifacts.
+        monkeypatch: pytest fixture used to make parameter suggestions exact.
+    """
+
+    def suggest(trial: optuna.Trial, name: str, spec: dict[str, Any]) -> int:
+        """Return the only configured outer and inner parameter values.
+
+        Args:
+            trial: Active Optuna trial, unused for single-value suggestions.
+            name: Parameter name, unused for single-value suggestions.
+            spec: Distribution specification, unused by this test double.
+
+        Returns:
+            The sole parameter value.
+        """
+        del trial, name, spec
+        return 0
+
+    monkeypatch.setattr(nested_optuna_module, "_suggest", suggest)
+
+    cfg = NestedOptunaSolverConfig(
+        outer_search_space={
+            "outer_param": {"type": "int", "low": 0, "high": 0}
+        },
+        inner_search_space={
+            "inner_param": {"type": "int", "low": 0, "high": 0}
+        },
+        outer_team="outer",
+        inner_team="inner",
+        n_outer_trials=1,
+        n_inner_trials=1,
+        outer_direction="maximize",
+        inner_direction="maximize",
+        artifacts_dir=tmp_path,
+        seed=0,
+    )
+
+    result = NestedOptunaSolver(cfg).run(lambda params: {"inner": 10.0})
+
+    assert (
+        result.objective_value is None
+    ), "An unavailable outer-team score must prune the owning outer trial."
 
 
 def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
