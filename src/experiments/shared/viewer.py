@@ -22,8 +22,6 @@ from flowgames.environment.state import FlowGamesEnvironmentState
 VIEWER_AGENT_ID: str = "viewer"
 
 _LAUNCH_FN_NAME: str = "launch_viewer_agent"
-# The environment scores every complete observation, the viewer's included;
-# no team total is fed from it.
 _REWARD_KEY: str = f"{VIEWER_AGENT_ID}__zero_reward"
 
 __all__ = ["VIEWER_AGENT_ID", "add_viewer_agent"]
@@ -37,21 +35,8 @@ def add_viewer_agent(
     reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]],
     reward_fn_keys: dict[str, str],
 ) -> list[str]:
-    """Add the viewer to a trial's configs and return its observation spec.
-
-    Args:
-        viewer_config: Viewer config -- a path, or the dict a setup's
-            ``build_viewer_config`` assembled -- naming the panels to serve.
-        process_configs: Trial process configs; the viewer process is added.
-        launcher_fns: Trial launcher registry; the viewer launcher is added.
-        reward_fns: Trial reward registry; the viewer's zero reward is added.
-        reward_fn_keys: Agent id to reward key; the viewer's entry is added.
-
-    Returns:
-        The topics the viewer's config plots, as its observation spec.
-    """
-    # the viewer pulls in flask/cv2; import only when wiring the viewer
-    from flowgames.viewer.app import (  # noqa: PLC0415
+    """Add the viewer to an experiment and return its observation spec."""
+    from flowgames.viewer.app import (  # noqa: PLC0415 - viewer is optional
         build_stream_config,
         launch_viewer_agent,
     )

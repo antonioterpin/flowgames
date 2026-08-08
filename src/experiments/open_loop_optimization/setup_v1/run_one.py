@@ -18,9 +18,6 @@ from experiments.open_loop_optimization.common.run_one import (
     AgentServerConstants,
     run_trial,
 )
-from experiments.open_loop_optimization.common.sim_channel import (
-    maybe_start_channel,
-)
 from experiments.open_loop_optimization.setup_v1.base_configs import (
     build_base_configs,
     build_viewer_config,
@@ -36,6 +33,7 @@ from experiments.open_loop_optimization.setup_v1.configs.agents import (
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     NETWORK_CONFIG,
 )
+from experiments.shared.sim_channel import maybe_start_channel
 
 EXPERIMENT_NAME: str = "open_loop_optimization"
 

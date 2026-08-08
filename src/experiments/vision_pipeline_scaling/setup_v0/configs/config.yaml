@@ -1,0 +1,65 @@
+defaults:
+  - teams: motor_and_prop
+  - _self_
+
+# Square image resolution used throughout the vision pipeline.
+image_shape: 256
+
+# Global publication/control rate for the experiment.
+# This should be propagated to all relevant publishers.
+topic_hz: 30.0
+
+# Select which vision outputs are exposed by the pipeline:
+# - images: publish/log/display the PIV image pair only
+# - flow: compute and publish/log/display optical flow only
+# - images_flow: publish/log/display both
+vision_mode: images_flow
+
+# Episode duration is controlled by the number of environment steps.
+# At topic_hz = 30 Hz, 300 steps correspond to roughly 10 seconds per episode.
+n_episodes: 2
+max_steps_per_episode: 300
+
+# Enable the browser viewer for images, flow, torque, and actuator signals.
+viewer: false
+viewer_port: 9925
+
+# Period in seconds between full image/flow payload logs.
+# Set to null to disable full-payload logging.
+log_full_s: 1.0
+
+# Physical actuator groups used by the simulated water-channel model.
+geometry:
+  cylinders: [cylinder]
+  propellers: [propellers]
+
+# Command-coupled simulated water-channel model.
+# The torque response depends on the commanded cylinder/propeller motion.
+simulation:
+  law: factored_drag
+  sensor_topics: [torque]
+  sim_params:
+    # Time window used to estimate the periodic actuator response.
+    window_s: 2.0
+    # Overall torque-response scale.
+    gain: 1.0
+    # Lower and upper characteristic cylinder frequencies.
+    f_low: 1.0
+    f_high: 3.0
+    # Propeller commands shift the characteristic frequency band.
+    freq_shift_gain: 2.0
+    freq_shift_neutral: 0.23
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+
+  job:
+    name: vision_pipeline_scaling_v0
+
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

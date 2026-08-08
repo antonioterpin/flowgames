@@ -4,7 +4,7 @@ Both open-loop setups ship team presets under ``configs/teams/``. Each is
 composed into a run config and resolved by the setup's
 ``teams_from_config``, which broadcasts the team ``sine`` default onto its
 actuators and runs every resolved sine through
-:func:`experiments.open_loop_optimization.common.sine.parse_sine` -- the
+:func:`experiments.shared.sine.parse_sine` -- the
 single source of truth for the ``|amp| + |bias| <= 1`` actuator
 normalization rule.
 
@@ -26,9 +26,9 @@ from typing import Any
 import pytest
 from omegaconf import OmegaConf
 
-from experiments.open_loop_optimization.common.sine import parse_sine
 from experiments.open_loop_optimization.setup_v0 import build_config as v0
 from experiments.open_loop_optimization.setup_v1 import base_configs as v1
+from experiments.shared.sine import parse_sine
 
 # Each setup ships its team presets next to its config factory module.
 _V0_TEAMS_DIR = pathlib.Path(v0.__file__).parent / "configs" / "teams"

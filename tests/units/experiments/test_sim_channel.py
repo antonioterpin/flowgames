@@ -1,11 +1,9 @@
-"""The open-loop setups' shared sim water-channel coupling.
+"""The open-loop setups' use of shared sim water-channel coupling.
 
-``common.sim_channel`` is the one implementation both setups start their
-per-trial channel server from (``maybe_start_channel``) and take their
-torque-sensor config from (``torque_sensor_config``). These tests pin the
-gating (hardware and channel-less configs get no server), the env-var
-handshake the sim backends connect through, and setup_v1's sim-vs-hardware
-wiring around it: the sim-clean
+Both setups start their per-trial server through ``maybe_start_channel`` and
+take their torque-sensor configuration from ``experiments.shared``. These
+tests pin the gating, env-var handshake, and setup_v1's sim-vs-hardware wiring
+around it: the sim-clean
 torque chain, the 0 torque reference, the ``reset_simulation`` reset step,
 and the composition of the ``simulation`` block across config.yaml and the
 teams presets.
@@ -20,12 +18,12 @@ from typing import Any
 import pytest
 from omegaconf import OmegaConf
 
-from experiments.open_loop_optimization.common.sim_channel import (
+from experiments.open_loop_optimization.setup_v1 import base_configs as v1
+from experiments.shared.sim_channel import (
     maybe_start_channel,
     resolve_sim_params,
     torque_sensor_config,
 )
-from experiments.open_loop_optimization.setup_v1 import base_configs as v1
 from flowgames import settings
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -123,6 +121,27 @@ def test_channel_serves_the_law_and_publishes_the_address(
         ), f"The channel must serve the torque sensor key, got {state}"
     finally:
         server.close()
+
+
+def test_resolved_config_dict_starts_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A resolved dictionary uses the same shared channel startup path."""
+    _channel_free(monkeypatch)
+    server = maybe_start_channel(
+        {
+            "geometry": {"cylinders": [1], "propellers": [19, 20]},
+            "simulation": {
+                "law": "wake_coupled_drag",
+                "sensor_topics": ["torque"],
+                "sim_params": {"actuator_key": "motors"},
+            },
+        }
+    )
+    assert (
+        server is not None
+    ), "A resolved simulation config must start a server."
+    server.close()
 
 
 def test_unknown_law_fails_fast(

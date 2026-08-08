@@ -1,0 +1,9 @@
+# @package _global_
+# Ordinary motor and propeller sine teams. Neither observes vision; vision
+# load is exercised independently through the normal pipeline.
+teams:
+  prop:
+    sine: {amp: 0.025, bias: 0.23, freq_hz: 1.0}
+  motor:
+    sine: {amp: 1.0, bias: 0.0, freq_hz: 3.0}
+    max_actuation_speed: 150.0

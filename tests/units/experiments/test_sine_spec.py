@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
+from experiments.shared.sine import SineSpec, parse_sine
 
 
 def test_parse_sine_resolves_valid_fields() -> None:

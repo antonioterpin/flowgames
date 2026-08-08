@@ -1,0 +1,43 @@
+name: viewer
+host: 0.0.0.0
+port: 9925
+ui_hz: 10
+pull_hz: 90
+window_seconds: 20
+title: FlowGames viewer (vision scaling, setup v0)
+panels_title: vision pipeline scaling
+
+streams:
+  - name: Images
+    topic: vision.images
+    kind: image
+    node: vision
+    transform: image_pair
+  - name: Flow
+    topic: vision.flow
+    kind: flow
+    node: vision
+    transform: flow_viz
+
+panels:
+  - name: Torque
+    unit: "N·m"
+    series:
+      - label: filtered
+        topic: torque.filtered
+        kind: scalar
+        node: torque
+  - name: Maxon cylinder
+    unit: norm
+    series:
+      - label: commanded
+        topic: cylinder.commanded_speed
+        kind: feedback
+        index: 0
+        node: environment
+
+      - label: feedback
+        topic: cylinder.speed
+        kind: feedback
+        index: 0
+        node: cylinder

@@ -22,10 +22,6 @@ import goggles as gg
 from experiments.open_loop_optimization.common.reward_fns import (
     build_open_loop_reward_fns,
 )
-from experiments.open_loop_optimization.common.sim_channel import (
-    torque_sensor_config,
-)
-from experiments.open_loop_optimization.common.sine import SineSpec, parse_sine
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
     team_agent_id,
 )
@@ -35,6 +31,8 @@ from experiments.open_loop_optimization.setup_v0.configs.network import (
 )
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.sim_channel import torque_sensor_config
+from experiments.shared.sine import SineSpec, parse_sine
 from flowgames.actuation import launch_actuator
 from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
