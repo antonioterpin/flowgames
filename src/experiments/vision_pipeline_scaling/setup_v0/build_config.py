@@ -213,7 +213,7 @@ def build_vision_config(config: dict[str, Any]) -> dict[str, Any]:
         "flow_width": image_shape,
         "flow_height": image_shape,
         "ff_estimator_config": estimator,
-        "gpu": 0,
+        "gpu": config["vision_gpu"],
         "preallocate": True,
         "preallocate_fraction": 0.75,
     }

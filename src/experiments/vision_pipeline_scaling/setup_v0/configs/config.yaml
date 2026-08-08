@@ -5,6 +5,9 @@ defaults:
 # Square image resolution used throughout the vision pipeline.
 image_shape: 256
 
+# GPU device used by the vision component.
+vision_gpu: 0
+
 # Global publication/control rate for the experiment.
 # This should be propagated to all relevant publishers.
 topic_hz: 30.0

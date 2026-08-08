@@ -9,6 +9,7 @@ from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
 from experiments.shared.agents import launch_sine_agent
+from experiments.vision_pipeline_scaling.common.run_one import training_run_name
 from experiments.vision_pipeline_scaling.setup_v0 import build_config
 from experiments.vision_pipeline_scaling.setup_v0.build_config import (
     TeamSpec,
@@ -36,6 +37,7 @@ def _simulation(monkeypatch: pytest.MonkeyPatch) -> None:
 def _config(**overrides: Any) -> dict[str, Any]:
     config: dict[str, Any] = {
         "image_shape": 256,
+        "vision_gpu": 0,
         "topic_hz": 30.0,
         "vision_mode": "images_flow",
         "viewer_port": 9925,
@@ -133,6 +135,32 @@ def test_shape_and_rate_reach_camera_estimator_and_publication() -> None:
     ), "Flow output width must use the selected shape."
 
 
+def test_vision_gpu_reaches_vision_component() -> None:
+    """The Hydra vision GPU selection reaches the component configuration."""
+    vision = build_vision_config(_config(vision_gpu=1))
+
+    assert vision["gpu"] == 1, "The vision component must use vision_gpu."
+
+
+@pytest.mark.parametrize(
+    ("topic_hz", "expected_hz"), [(30.0, "30"), (30.5, "30.5")]
+)
+def test_training_run_name_contains_scaling_axes(
+    topic_hz: float, expected_hz: str
+) -> None:
+    """Run names identify shape, cleanly formatted rate, and vision mode."""
+    name = training_run_name(
+        "vision_scaling_v0",
+        "20260808_120000",
+        _config(topic_hz=topic_hz),
+    )
+
+    assert name == (
+        f"vision_scaling_v0_shape256_hz{expected_hz}_images_flow_"
+        "20260808_120000"
+    ), "The run name must contain all scaling axes and retain its timestamp."
+
+
 def test_topic_hz_drives_components_and_preserves_sine_configuration() -> None:
     """One rate drives the stack without changing the sine action law."""
     teams = _teams()
@@ -207,6 +235,7 @@ def test_hydra_config_exposes_teams_and_scaling_axes() -> None:
             config_name="config",
             overrides=[
                 "image_shape=16",
+                "vision_gpu=1",
                 "topic_hz=10",
                 "vision_mode=flow",
                 "n_episodes=1",
@@ -221,6 +250,7 @@ def test_hydra_config_exposes_teams_and_scaling_axes() -> None:
         "prop",
     }, "Hydra must compose both fixed-policy teams."
     assert resolved["image_shape"] == 16, "Hydra must apply image_shape."
+    assert resolved["vision_gpu"] == 1, "Hydra must apply vision_gpu."
     assert resolved["topic_hz"] == 10, "Hydra must apply topic_hz."
     assert "vision_hz" not in resolved, "The legacy vision_hz key must be gone."
     assert (

@@ -31,6 +31,19 @@ class AgentServerConstants:
     sync_obs: bool
 
 
+def training_run_name(
+    run_name_prefix: str,
+    run_timestamp: str,
+    config: dict[str, Any],
+) -> str:
+    """Return a run name containing the vision scaling axes."""
+    topic_hz = format(float(config["topic_hz"]), "g")
+    return (
+        f"{run_name_prefix}_shape{int(config['image_shape'])}_hz{topic_hz}_"
+        f"{config['vision_mode']}_{run_timestamp}"
+    )
+
+
 def run_experiment(
     *,
     config: dict[str, Any],
@@ -124,7 +137,9 @@ def run_experiment(
         datetime.now().strftime("%Y%m%d_%H%M%S"),
     )
     env_config["experiment"] = experiment_name
-    env_config["training_run_name"] = f"{run_name_prefix}_{run_timestamp}"
+    env_config["training_run_name"] = training_run_name(
+        run_name_prefix, run_timestamp, config
+    )
     env_config["max_episodes"] = n_episodes
     env_config["max_steps_per_episode"] = max_steps_per_episode
     env_config["wandb_extras"] = {
