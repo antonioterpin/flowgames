@@ -152,6 +152,16 @@ All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
 the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/common/solvers/base.py).
 
+For `nested_optuna`, `n_outer_trials` is the total number of outer trials and
+`n_inner_trials` is the total number of trials in each inner study. Startup
+trials are included in those totals: model-based TPE begins only after
+`outer_n_startup_trials` or `inner_n_startup_trials` completed or pruned trials
+have accumulated. Failed trials do not count toward Optuna's startup threshold.
+If an outer startup threshold is at least the outer total, the outer search is
+startup/random-only. Likewise, if an inner threshold is at least the inner
+total, every inner search is startup/random-only. Both cases are valid and
+produce an explicit runtime warning.
+
 ## Configuration
 
 Hydra composes the trial config from three groups:

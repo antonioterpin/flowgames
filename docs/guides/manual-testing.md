@@ -440,12 +440,16 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     GOGGLES_SOCKET=/run/user/$UID/gg-olo1n.sock uv run python -m \
     experiments.open_loop_optimization.setup_v1.run \
     teams=cyl3_vs_cyl3 solver=nested_optuna viewer=true \
-    solver.n_outer_trials=4 solver.n_inner_trials=6 \
+    solver.n_outer_trials=6 solver.outer_n_startup_trials=3 \
+    solver.n_inner_trials=20 solver.inner_n_startup_trials=5 \
     n_episodes=1 max_steps_per_episode=600
 ```
 
-**Expected:** 24 trials, roughly 20-35 min (one 20 s real-time episode
-per trial plus per-trial startup). The equilibrium is
+**Expected:** 120 trials, roughly 40-70 min (one 20 s real-time episode
+per trial plus per-trial startup). This is a bounded validation run: it
+exercises both startup and model-based TPE phases, but only three outer trials
+are model-based and therefore it does not demonstrate convergence. The
+equilibrium is
 closed-form: reducers (upstream, ids 1-3) at (150 RPM, ~3 Hz),
 increasers at (150 RPM, ~1 Hz), value ±1.53. Inner (reducer) trials
 converge toward high frequency at max speed with **reducer score ≈
