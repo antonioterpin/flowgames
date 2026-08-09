@@ -173,27 +173,22 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     ground_truth_flow=true
 ```
 
-Every publisher and the viewer pull run at 100 Hz instead of the
-configured 30; `ground_truth_flow=true` publishes the sim camera's known
-flow with zero estimation cost, so this measures the pipeline (bus,
-publishers, viewer) alone.
+`topic_hz=100` sets the publisher rates to 100 Hz and derives a higher viewer
+pull rate with freshness headroom. `ground_truth_flow=true` bypasses the flow
+estimator, limiting this check to publication, transport, and viewer processing.
 
 **Expected:** at <http://localhost:9925> all panels stream smoothly with
 no stutter or growing lag, and the sine command and feedback coincide.
-In W&B: the demo run with `timing/*` at ~100 Hz. Ctrl-C to stop.
-Optional variant: re-run with `ground_truth_flow=false` -- the flow
-panel's rate then shows what the DIS estimator sustains under 100 Hz
-demand (check `nvidia-smi` first; it grabs the GPU).
+Confirm that the W&B run reports the `timing/*` metrics at approximately 100 Hz.
+To measure DIS estimator throughput at a 100 Hz requested rate, rerun with
+`ground_truth_flow=false`. Check GPU availability with `nvidia-smi` first.
 
-The judged-in-W&B rate check also has an automated form: add
-`timing_test=30` (seconds; keep `viewer=false`) and the demo runs bounded,
-reads its local log back, and prints one verdict per publisher — the
-median of every `timing/*/dt_pub_*` series against its configured
-period, plus a sample-count check that catches a mid-run stall — with a
-non-zero exit on any mismatch. Add `log_full_s=2` to also capture the
-PIV pair + flow estimate every 2 s (the same `log_full_s` convention as
-the dashboard): the payloads land under `results/viewer_demo/<run>/` as
-image files and raw `.npy`, and render in the W&B run.
+For an automated 30-second rate check, set `timing_test=30` and leave
+`viewer=false`. After the run, the command validates each publisher's median
+`timing/*/dt_pub_*` period and sample count. It exits with a nonzero status for
+a rate mismatch or stalled publisher. Set `log_full_s=2` to capture the PIV
+image pair and flow estimate every two seconds. Image files and raw `.npy`
+arrays are written under `results/viewer_demo/<run>/` and logged to W&B.
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
