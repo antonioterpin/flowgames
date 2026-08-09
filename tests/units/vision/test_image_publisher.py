@@ -748,6 +748,42 @@ def test_ground_truth_estimator_serves_the_camera_flow(
     )
 
 
+def test_ground_truth_estimator_resizes_to_the_configured_grid(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ground-truth flow uses flow dimensions without a postprocess config."""
+    minimal_config["flow_width"] = 16
+    minimal_config["flow_height"] = 16
+    pub = _ground_truth_publisher(monkeypatch, minimal_config)
+
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    flow = np.asarray(pub.compute_flow(img, img))
+    published: list[np.ndarray] = []
+
+    def capture_publish(*, topic: str, message: np.ndarray) -> None:
+        assert topic == "/flow", f"expected the flow topic, got {topic!r}"
+        published.append(message)
+
+    monkeypatch.setattr(pub, "publish", capture_publish)
+    pub.publish_flow(topic="/flow", flow=flow)
+
+    assert flow.shape == (
+        16,
+        16,
+        2,
+    ), f"expected the configured 16x16 flow grid, got {flow.shape}"
+    assert (
+        len(published) == 1
+    ), "the resized ground-truth flow must be published"
+    assert published[0].shape == (
+        16,
+        16,
+        2,
+    ), f"expected a published 16x16 flow grid, got {published[0].shape}"
+
+
 def test_ground_truth_estimator_caches_the_resized_field(
     patch_image_publisher_deps: None,
     minimal_config: dict[str, object],

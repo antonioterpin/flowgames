@@ -63,7 +63,7 @@ def _measured_rates() -> dict[str, float]:
     [
         pytest.param((), 30.0, id="default-rates"),
         pytest.param(
-            ("--topic-hz", "100", "--ground-truth-flow"),
+            ("topic_hz=100", "ground_truth_flow=true"),
             100.0,
             id="stress-100",
         ),
@@ -87,7 +87,7 @@ def test_demo_delivers_the_demanded_rates(
             sys.executable,
             "-m",
             "experiments.viewer_demo.setup_v0.run",
-            "--viewer",
+            "viewer=true",
             *extra_args,
         ],
         env=env,

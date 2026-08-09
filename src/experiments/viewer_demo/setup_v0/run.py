@@ -1,118 +1,63 @@
-"""Run the setup-v0 viewer demo on sim or hardware.
-
-Every component node runs on the bus under a ``FlowGamesEnvironment`` while a
-sine agent commands the Maxon; ``--viewer`` taps the bus into the browser
-viewer. ``FLOWGAMES_SIM`` selects the backend -- the command is identical:
-
-    # sim (no hardware touched)
-    FLOWGAMES_SIM=true uv run python -m \
-        experiments.viewer_demo.setup_v0.run --viewer
-
-    # hardware
-    uv run python -m experiments.viewer_demo.setup_v0.run --viewer
-"""
+"""Hydra dispatcher for the setup-v0 viewer demo."""
 
 from __future__ import annotations
 
 import os
 
-# JAX (pulled in by the camera + flow estimator) must not pre-allocate the GPU;
-# set before anything imports jax. Each component process also sets this.
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
-import argparse
-import sys
+import hydra
+from hydra.core.hydra_config import HydraConfig
+from hydra.types import RunMode
+from omegaconf import DictConfig, OmegaConf
 
-from experiments.viewer_demo.common import run_demo
-from experiments.viewer_demo.common.timing_check import (
-    check_timing,
-    format_report,
-)
+from experiments.shared.isolated_run import run_resolved_config
 from experiments.viewer_demo.setup_v0.components import (
-    build_agents,
-    build_components,
-    build_viewer_config,
-    expected_timing,
+    AGENT_RPC_PORT_ENV,
+    APISQUEEN_PORT_ENV,
+    ENV_PORT_ENV,
+    MAXON_PORT_ENV,
+    TORQUE_PORT_ENV,
+    VISION_PORT_ENV,
+)
+
+_RUN_ONE_MODULE = "experiments.viewer_demo.setup_v0.run_one"
+_PORT_ENV_VARS = (
+    ENV_PORT_ENV,
+    APISQUEEN_PORT_ENV,
+    MAXON_PORT_ENV,
+    VISION_PORT_ENV,
+    TORQUE_PORT_ENV,
+    AGENT_RPC_PORT_ENV,
 )
 
 
-def parse_args() -> argparse.Namespace:
-    """Parse command-line arguments."""
-    parser = argparse.ArgumentParser(
-        description="FlowGames setup-v0 viewer demo."
+def _is_multirun() -> bool:
+    """Whether Hydra is executing this invocation as a sweep job."""
+    return (
+        HydraConfig.initialized() and HydraConfig.get().mode is RunMode.MULTIRUN
     )
-    parser.add_argument(
-        "--viewer",
-        action="store_true",
-        help="Tap the bus into the browser viewer (auto-wires the node).",
-    )
-    parser.add_argument(
-        "--topic-hz",
-        type=float,
-        default=None,
-        help=(
-            "Override the 100 Hz sim default for every publisher; "
-            "the viewer pull rate is raised to match. The flow rate then "
-            "shows what the configured estimator sustains at that demand."
-        ),
-    )
-    parser.add_argument(
-        "--ground-truth-flow",
-        action="store_true",
-        help=(
-            "Publish the sim camera's known flow instead of estimating it "
-            "(zero latency), so a rate-stress run measures the pipeline "
-            "rather than estimation compute. Sim only."
-        ),
-    )
-    parser.add_argument(
-        "--log-full-s",
-        type=float,
-        default=None,
-        help=(
-            "Capture period (seconds) for the PIV pair and the flow "
-            "estimate: the camera node periodically emits the raw payloads "
-            "through goggles, so they land in the run's local log (and, "
-            "with FLOWGAMES_USE_WANDB, in W&B). 0 disables."
-        ),
-    )
-    parser.add_argument(
-        "--timing-test",
-        type=float,
-        default=None,
-        metavar="SECONDS",
-        help=(
-            "Run for this many seconds, then check every publisher's "
-            "measured cadence (timing/*/dt_pub_* medians) against the "
-            "configured rates and exit non-zero on a mismatch."
-        ),
-    )
-    return parser.parse_args()
 
 
-def main() -> None:
-    """Build the v0 component list and run the demo until interrupted."""
-    args = parse_args()
-    results_dir = run_demo(
-        build_components(
-            topic_hz=args.topic_hz,
-            ground_truth_flow=args.ground_truth_flow,
-            log_full_s=args.log_full_s,
-        ),
-        build_agents(topic_hz=args.topic_hz),
-        viewer_config=(
-            build_viewer_config(topic_hz=args.topic_hz) if args.viewer else None
-        ),
-        run_seconds=args.timing_test,
-    )
-    if args.timing_test is not None:
-        verdicts = check_timing(
-            results_dir,
-            expected_timing(topic_hz=args.topic_hz),
-            run_seconds=args.timing_test,
+@hydra.main(version_base=None, config_path="configs", config_name="config")
+def main(cfg: DictConfig) -> None:
+    """Dispatch one resolved viewer-demo configuration in isolation."""
+    multirun = _is_multirun()
+    if multirun and cfg.get("max_steps_per_episode") is None:
+        raise ValueError(
+            "viewer-demo multiruns require a finite max_steps_per_episode."
         )
-        print(format_report(verdicts))
-        sys.exit(0 if all(v.ok for v in verdicts) else 1)
+    resolved = OmegaConf.to_container(cfg, resolve=True)
+    if not isinstance(resolved, dict):
+        raise TypeError("Resolved viewer-demo config must be a dictionary.")
+    child_cfg = DictConfig(resolved)
+    child_cfg["_hydra_multirun"] = multirun
+    run_resolved_config(
+        child_cfg,
+        run_one_module=_RUN_ONE_MODULE,
+        port_env_vars=_PORT_ENV_VARS,
+        temp_prefix="viewer_demo_v0_",
+    )
 
 
 if __name__ == "__main__":

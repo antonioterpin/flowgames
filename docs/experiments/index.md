@@ -11,7 +11,6 @@ configs/agents
 configs/network
 configs/environment
 setup_v0/viewer_demo
-setup_v0/vision_pipeline_scaling
 setup_v0/drag_control
 setup_v0/open_loop_optimization
 setup_v0/replay
@@ -109,8 +108,7 @@ Setup v0 runs on the serial rig: a single Maxon EPOS2 cylinder motor and an Apis
 
 | Experiment | Description |
 |---|---|
-| [Viewer demo](setup_v0/viewer_demo.md) | Minimal end-to-end demo: all nodes on the bus + a sine agent, streamed to the browser viewer. Runs in sim or on hardware. |
-| [Vision pipeline scaling](setup_v0/vision_pipeline_scaling.md) | Full-pipeline simulation stress test across vision payload size, topic rate, and image/flow observation mode. |
+| [Viewer demo](setup_v0/viewer_demo.md) | End-to-end demo and Hydra vision-pipeline scaling study: all nodes on the bus + sine agents, optionally streamed to the browser viewer. Runs in sim or on hardware. |
 | [Drag control](setup_v0/drag_control.md) | Closed-loop drag control (PPO or Dreamer via `agent=`). Fixed 1 cylinder + 3 propellers. |
 | [Open-loop optimization](setup_v0/open_loop_optimization.md) | Sine sweeps over the motor, the propellers, or both (`teams=motor_only \| prop_only \| motor_and_prop`). Grid solver only. |
 | [Replay](setup_v0/replay.md) | Open-loop trajectory replay on any subset of {propellers, cylinder}. |

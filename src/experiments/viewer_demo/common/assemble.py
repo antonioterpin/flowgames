@@ -93,12 +93,6 @@ def _add_viewer_agent(
         if comp is not None and topic not in comp.observe_topics:
             comp.observe_topics.append(topic)
 
-    image_topics = {s.topic for s in stream_cfg.streams if s.kind == "image"}
-    disp_shape = list(cfg.get("image_obs_shape", (96, 96)))
-    for comp in components:
-        if image_topics & set(comp.data_topics.values()):
-            comp.config["image_display_shape"] = disp_shape
-
     viewer_agent = AgentSpec(
         agent_id="viewer",
         config={"viewer_config": viewer_config},
@@ -116,6 +110,7 @@ def run_demo(
     viewer_config: str | dict[str, Any] | None = None,
     env_name: str = "env",
     env_port: int = 2000,
+    agent_rpc_port: int = 2222,
     experiment: str = "viewer_demo",
     training_run_name: str | None = None,
     max_episodes: int | None = None,
@@ -131,6 +126,7 @@ def run_demo(
         viewer_config: Viewer config path/dict to tap the bus, or ``None``.
         env_name: Environment node name.
         env_port: Environment node TinyROS port.
+        agent_rpc_port: Environment-to-agent RPC port.
         experiment: Experiment name (logging).
         training_run_name: Run name (logging); defaults to a timestamp.
         max_episodes: End the run after this many episodes (None = unbounded).
@@ -194,7 +190,9 @@ def run_demo(
         reset_spec=reset_spec,
     )
     agents_config = build_agents_config(
-        agents, rpc_port=2222, server_name="flowgames_viewer_demo"
+        agents,
+        rpc_port=agent_rpc_port,
+        server_name="flowgames_viewer_demo",
     )
 
     # Every port the demo binds (nodes + agent RPC + viewer HTTP). Used both to

@@ -16,11 +16,13 @@ streams:
     kind: image
     node: vision
     transform: image_pair
+    shape: [96, 192]
   - name: Flow
     topic: /vision/flow
     kind: flow
     node: vision
     transform: flow_viz
+    shape: [96, 96]
 
 panels:
   - name: Torque

@@ -8,6 +8,7 @@ hardware genuinely differ -- the camera backend and the laser. Everything else
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
     pull_hz_for,
 )
+from experiments.viewer_demo.common.vision import VisionMode
 from flowgames.actuation.units import overlay_scales
 from flowgames.settings import RUN_ON_HARDWARE
 
@@ -39,6 +41,13 @@ MAXON = "maxon"
 APISQUEEN = "apisqueen"
 AGENT_ID = "sine"
 PROP_AGENT_ID = "props"
+
+ENV_PORT_ENV = "FLOWGAMES_ENVIRONMENT_PORT"
+AGENT_RPC_PORT_ENV = "FLOWGAMES_AGENT_RPC_PORT"
+VISION_PORT_ENV = "FLOWGAMES_VISION_PORT"
+TORQUE_PORT_ENV = "FLOWGAMES_TORQUE_PORT"
+MAXON_PORT_ENV = "FLOWGAMES_MOTORS_PORT"
+APISQUEEN_PORT_ENV = "FLOWGAMES_PROPULSION_CONTROLLER_PORT"
 
 
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by its
@@ -158,15 +167,20 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
 
 
 def build_components(
+    image_shape: int,
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
+    vision_mode: VisionMode = "images_flow",
+    vision_gpu: int = 0,
 ) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
     Every rate comes from the component's own shared config.
 
     Args:
+        image_shape: Square published image and flow payload size. Raw camera
+            acquisition and estimator preprocessing remain independent.
         topic_hz: Override every component's rate with this
             value (a backend-independent override, e.g. 100 Hz). The flow rate
             then shows what the configured
@@ -177,16 +191,25 @@ def build_components(
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
             ``None``/``0`` disables it (see ``build_vision_config``).
+        vision_mode: Select image publication, flow publication, or both.
+        vision_gpu: GPU device used by the vision component.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
+    if image_shape <= 0:
+        raise ValueError("image_shape must be positive.")
+    output_shape = (image_shape, image_shape)
     rates = _component_rates(topic_hz)
     vision_config = build_vision_config(
         image_hz=rates["image"],
         flow_hz=rates["flow"],
         ground_truth_flow=ground_truth_flow,
         log_full_s=log_full_s,
+        image_output_shape=output_shape,
+        flow_output_shape=output_shape,
+        vision_mode=vision_mode,
+        gpu=vision_gpu,
     )
     torque_config = _torque_config(sampling_hz=rates["torque"])
     maxon_config = _maxon_config(sampling_hz=rates["maxon"])
@@ -196,7 +219,7 @@ def build_components(
             type="vision",
             launch_fn_name="launch_camera",
             config=vision_config,
-            port=2003,
+            port=int(os.environ.get(VISION_PORT_ENV, "2003")),
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
         ),
         ComponentSpec(
@@ -204,7 +227,7 @@ def build_components(
             type="torque",
             launch_fn_name="launch_torque_sensor",
             config=torque_config,
-            port=2004,
+            port=int(os.environ.get(TORQUE_PORT_ENV, "2004")),
             data_topics={"value": TORQUE_TOPIC},
             observe_topics=[TORQUE_TOPIC],
         ),
@@ -213,7 +236,7 @@ def build_components(
             type="actuator",
             launch_fn_name="launch_actuator",
             config=maxon_config,
-            port=2002,
+            port=int(os.environ.get(MAXON_PORT_ENV, "2002")),
             data_topics={"feedback": MAXON_FEEDBACK_TOPIC},
             action_topic=MAXON_ACTION_TOPIC,
         ),
@@ -222,7 +245,7 @@ def build_components(
             type="actuator",
             launch_fn_name="launch_actuator",
             config=_apisqueen_config(),
-            port=2005,
+            port=int(os.environ.get(APISQUEEN_PORT_ENV, "2005")),
             # No feedback published (ESC reports RPM, not the throttle command).
             action_topic=APISQUEEN_ACTION_TOPIC,
         ),
@@ -295,6 +318,9 @@ def viewer_config_path() -> str:
 
 def build_viewer_config(
     topic_hz: float | None = None,
+    *,
+    vision_mode: VisionMode = "images_flow",
+    port: int | None = None,
 ) -> dict[str, Any]:
     """Viewer config for the demo, rate-adjusted for a rate-stress run.
 
@@ -308,12 +334,26 @@ def build_viewer_config(
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
             ``PULL_HEADROOM`` times it. None keeps the shipped pull rate.
+        vision_mode: Select the image stream, flow stream, or both.
+        port: Optional HTTP-port override.
 
     Returns:
         The viewer config dict, ready for the demo runner.
     """
     config = dict(gg.load_configuration(viewer_config_path()))
     config["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
+    selected_topics = {
+        "images": {IMAGES_TOPIC},
+        "flow": {FLOW_TOPIC},
+        "images_flow": {IMAGES_TOPIC, FLOW_TOPIC},
+    }[vision_mode]
+    config["streams"] = [
+        stream
+        for stream in config.get("streams", [])
+        if stream.get("topic") in selected_topics
+    ]
+    if port is not None:
+        config["port"] = port
     _, fb_scale = overlay_scales(_MAXON_MAX_RPM, normalized_axis=True)
     for panel in config.get("panels", []):
         for series in panel.get("series", []):

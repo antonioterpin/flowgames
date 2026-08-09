@@ -1,7 +1,7 @@
 """Tests for the demos' full-payload capture flag and timing self-test.
 
-``--log-full-s`` wires the camera node's periodic full-payload capture
-(the PIV pair + the flow estimate) into both setups; ``--timing-test``
+The full-log period wires the camera node's periodic full-payload capture
+(the PIV pair + the flow estimate) into both setups; the timing test
 runs bounded and judges every publisher's measured cadence against the
 configured rates from the run's local goggles log.
 """
@@ -59,7 +59,10 @@ def test_vision_config_log_full_s_off_by_default(
 
 def test_v0_components_pass_the_capture_period_to_the_camera() -> None:
     """v0's vision node receives the capture period."""
-    configs = {c.name: c.config for c in v0.build_components(log_full_s=3.0)}
+    configs = {
+        c.name: c.config
+        for c in v0.build_components(image_shape=256, log_full_s=3.0)
+    }
     assert configs[v0.VISION]["log_full_s"] == {
         "image": 3.0,
         "flow": 3.0,
@@ -82,7 +85,7 @@ def test_v0_publishers_log_their_cadence() -> None:
     ``timing/maxon/dt_pub_feedback_s`` back from the local log; both are
     emitted only when the node's log flag is on.
     """
-    configs = {c.name: c.config for c in v0.build_components()}
+    configs = {c.name: c.config for c in v0.build_components(image_shape=256)}
     assert (
         configs[v0.TORQUE]["log_torque"] is True
     ), "the torque node must log so its dt_pub series exists"

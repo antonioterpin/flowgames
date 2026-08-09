@@ -169,27 +169,28 @@ a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
     GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
-    experiments.viewer_demo.setup_v0.run --viewer --topic-hz 100 --ground-truth-flow
+    experiments.viewer_demo.setup_v0.run viewer=true topic_hz=100 \
+    ground_truth_flow=true
 ```
 
 Every publisher and the viewer pull run at 100 Hz instead of the
-configured 30; `--ground-truth-flow` publishes the sim camera's known
+configured 30; `ground_truth_flow=true` publishes the sim camera's known
 flow with zero estimation cost, so this measures the pipeline (bus,
 publishers, viewer) alone.
 
 **Expected:** at <http://localhost:9925> all panels stream smoothly with
 no stutter or growing lag, and the sine command and feedback coincide.
 In W&B: the demo run with `timing/*` at ~100 Hz. Ctrl-C to stop.
-Optional variant: re-run without `--ground-truth-flow` -- the flow
+Optional variant: re-run with `ground_truth_flow=false` -- the flow
 panel's rate then shows what the DIS estimator sustains under 100 Hz
 demand (check `nvidia-smi` first; it grabs the GPU).
 
 The judged-in-W&B rate check also has an automated form: add
-`--timing-test 30` (seconds; drop `--viewer`) and the demo runs bounded,
+`timing_test=30` (seconds; keep `viewer=false`) and the demo runs bounded,
 reads its local log back, and prints one verdict per publisher — the
 median of every `timing/*/dt_pub_*` series against its configured
 period, plus a sample-count check that catches a mid-run stall — with a
-non-zero exit on any mismatch. Add `--log-full-s 2` to also capture the
+non-zero exit on any mismatch. Add `log_full_s=2` to also capture the
 PIV pair + flow estimate every 2 s (the same `log_full_s` convention as
 the dashboard): the payloads land under `results/viewer_demo/<run>/` as
 image files and raw `.npy`, and render in the W&B run.
@@ -198,8 +199,8 @@ image files and raw `.npy`, and render in the W&B run.
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
     GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
-    experiments.viewer_demo.setup_v0.run --topic-hz 100 \
-    --ground-truth-flow --timing-test 30 --log-full-s 2
+    experiments.viewer_demo.setup_v0.run topic_hz=100 \
+    ground_truth_flow=true timing_test=30 log_full_s=2
 ```
 
 **Expected:** the report ends with `all series at their configured

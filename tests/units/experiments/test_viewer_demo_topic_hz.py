@@ -1,6 +1,6 @@
-"""Tests for the viewer demo's --topic-hz rate-stress wiring, both setups.
+"""Tests for the viewer demos' topic-rate stress wiring.
 
-``--topic-hz`` runs every publisher at the given rate (the acceptance
+The topic-rate setting runs every publisher at the given rate (the acceptance
 bar is that the viewer keeps rates true up to 100 Hz) and gives
 the viewer pull rate the headroom the freshness protocol needs (at most
 one sample per poll). The flow estimator stays as configured -- a
@@ -41,7 +41,7 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
 ) -> None:
     """The shared config paces every v0 publisher and command agent."""
     rates = v0._component_rates(topic_hz=None)
-    configs = _configs_by_name(v0.build_components())
+    configs = _configs_by_name(v0.build_components(image_shape=256))
     agents = v0.build_agents()
 
     assert set(rates.values()) == {
@@ -68,7 +68,7 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz(
 def test_sim_camera_rate_is_its_own_config_value(sim_mode: None) -> None:
     """The sim camera's acquisition rate comes straight from the config."""
     rates = v0._component_rates(topic_hz=None)
-    configs = _configs_by_name(v0.build_components())
+    configs = _configs_by_name(v0.build_components(image_shape=256))
 
     assert (
         configs["vision"]["camera_config"]["sim_config"]["frame_rate"]
@@ -84,7 +84,9 @@ def test_build_components_topic_hz_sets_every_publisher(
     The flow estimator stays as configured: a rate-stress run must show
     what the real estimator sustains at the requested demand.
     """
-    configs = _configs_by_name(v0.build_components(topic_hz=100.0))
+    configs = _configs_by_name(
+        v0.build_components(image_shape=256, topic_hz=100.0)
+    )
     agents = v0.build_agents(topic_hz=100.0)
 
     assert all(
@@ -116,12 +118,18 @@ def test_build_components_ground_truth_flow_swaps_the_estimator(
 ) -> None:
     """--ground-truth-flow selects the zero-latency sim estimator."""
     configs = _configs_by_name(
-        v0.build_components(topic_hz=100.0, ground_truth_flow=True)
+        v0.build_components(
+            image_shape=16, topic_hz=100.0, ground_truth_flow=True
+        )
     )
 
     assert (
         configs["vision"]["ff_estimator_config"]["estimator"] == "ground_truth"
     ), "the flag must swap vision to the ground-truth estimator"
+    assert (
+        configs["vision"]["flow_height"],
+        configs["vision"]["flow_width"],
+    ) == (16, 16), "ground-truth flow must retain the requested output grid"
 
 
 def test_build_viewer_config_default_follows_the_shared_rate() -> None:

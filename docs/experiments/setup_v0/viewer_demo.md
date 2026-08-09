@@ -9,8 +9,9 @@ displays them. The same command runs against simulation or hardware --
 `FLOWGAMES_SIM` selects each node's backend -- so you can confirm the wiring
 (bus, agent loop, viewer) in sim before touching the real setup.
 
-It is intentionally not a full experiment (no reward, no reset sequence, no
-Hydra): it streams, it does not optimize.
+It streams rather than optimizes. Its Hydra controls also support bounded
+vision-pipeline scaling runs without changing the normal agent observation
+path: the motor and propeller sine agents continue to observe torque.
 
 ## What the viewer shows
 
@@ -38,40 +39,70 @@ From the repository root.
 **Simulation** (no hardware is touched):
 
 ```bash
-FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run --viewer
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
+    viewer=true
 ```
 
 **Hardware** (drives the real Maxon cylinder, torque sensor, and camera):
 
 ```bash
-uv run python -m experiments.viewer_demo.setup_v0.run --viewer
+uv run python -m experiments.viewer_demo.setup_v0.run viewer=true
 ```
 
 Then open <http://localhost:9925/>. The server binds `0.0.0.0`, so from another
 machine — e.g. over **Tailscale** — use the host's IP: `http://<host-ip>:9925`.
 
-Drop `--viewer` to run the nodes + agent without the browser viewer.
+Leave `viewer=false` (the default) to run the nodes and agents without the
+browser viewer.
 
-### Rate stress (`--topic-hz`)
+### Vision-pipeline scaling
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    --viewer --topic-hz 100 --ground-truth-flow
+    viewer=true image_shape=256 topic_hz=100 vision_mode=images_flow
 ```
 
 Every component rate (torque sensor, Maxon feedback, published
 image/flow rates) is an explicit value in that component's own config
 under `src/experiments/shared/configs/`, so the same file paces a
-hardware run. `--topic-hz` overrides **every** one of them with the given
+hardware run. `topic_hz` overrides **every** one of them with the given
 value and raises the viewer's pull rate to match
 (the env delivers at most one fresh sample per poll, so the pull loop must
 out-pace the fastest topic). The flow badge then shows what the configured estimator
 sustains at that demand — use this to verify whether the estimator can run
 at a given frequency.
 
-`--ground-truth-flow` (sim only) publishes the sim camera's known flow
+`ground_truth_flow=true` (sim only) publishes the sim camera's known flow
 directly — a zero-latency estimator — so the run measures the pipeline
 rather than estimation compute.
+
+The scaling axes are:
+
+- `image_shape`: square published image and flow payload resolution;
+- `topic_hz`: camera, publication, torque, feedback, sine-command, and viewer
+  pull demand;
+- `vision_mode`: `images`, `flow`, or `images_flow`;
+- `vision_gpu`: GPU device used by the vision component;
+- `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
+
+Raw simulated acquisition retains the camera's independent resolution and the
+flow estimator preprocesses at a fixed 256x256. Only the published image and
+flow payloads follow `image_shape`. Browser rendering never rewrites that
+benchmark payload shape.
+
+An example of a 27-job sweep is:
+
+```bash
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
+    image_shape=16,256,1024 \
+    topic_hz=10,30,100 \
+    vision_mode=images,flow,images_flow \
+    n_episodes=1 max_steps_per_episode=300
+```
+
+Hydra resolves each job and launches it in a fresh subprocess with isolated
+runtime ports and a derived Goggles socket. The user-provided
+`GOGGLES_SOCKET`, when present, is treated as the base path.
 
 The viewer's rate badges stay truthful at any rate: they measure the env's
 per-topic arrival counts, not rendered frames — the MJPEG streams
@@ -117,13 +148,13 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
 
 ## How it is wired
 
-`run.py` is a thin entry point: it passes the v0 component list and the sine
-agents (from `components.py`) to the shared assembler in
+`run.py` is a thin Hydra dispatcher. Its isolated `run_one.py` child passes the
+v0 component list and sine agents (from `components.py`) to the shared assembler in
 `experiments.viewer_demo.common`, which builds the network, the env config
 (zero reward, no reset), and the launcher registry. `setup_v1` specializes the
 same assembler with a different component list.
 
-`--viewer` does not add a bus node: it appends one more entry to the agents
+`viewer=true` does not add a bus node: it appends one more entry to the agents
 config and registers `launch_viewer_agent` as that agent's launcher.
 
 ### The viewer is an agent

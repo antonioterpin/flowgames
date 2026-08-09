@@ -1,0 +1,27 @@
+# Setup-v0 viewer demo and vision-pipeline scaling controls.
+image_shape: 256
+vision_mode: images_flow
+vision_gpu: 0
+# Null preserves each component's own configured rate. Set a positive value to
+# override the complete pipeline for a scaling run.
+topic_hz: null
+log_full_s: null
+
+viewer: false
+viewer_port: 9925
+
+# Null preserves the traditional unbounded demo. Set both for bounded runs.
+n_episodes: null
+max_steps_per_episode: null
+
+ground_truth_flow: false
+timing_test: null
+
+hydra:
+  job:
+    name: viewer_demo_v0
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

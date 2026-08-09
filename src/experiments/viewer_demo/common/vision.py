@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 from flowgames.settings import RUN_ON_HARDWARE
 
@@ -18,8 +18,10 @@ from flowgames.settings import RUN_ON_HARDWARE
 IMAGES_TOPIC = "/vision/images"
 FLOW_TOPIC = "/vision/flow"
 
-# dis_jax optical-flow estimator (same in sim and hw); the image is resized to
-# 256 then the flow to 64x64 (matching flow_width/flow_height below).
+VisionMode = Literal["images", "flow", "images_flow"]
+
+# dis_jax optical-flow estimator (same in sim and hw); preprocessing is fixed
+# at 256x256 while the published flow shape may be overridden by the caller.
 _FF_ESTIMATOR: dict[str, Any] = {
     "estimator": "dis_jax",
     "estimate_type": "flow",
@@ -53,7 +55,10 @@ def build_vision_config(
     *,
     image_hz: float = 10.0,
     flow_hz: float = 10.0,
-    image_display_shape: tuple[int, int] | None = None,
+    image_output_shape: tuple[int, int] | None = None,
+    flow_output_shape: tuple[int, int] | None = None,
+    vision_mode: VisionMode = "images_flow",
+    gpu: int = 0,
     sim_frame_rate: float | None = None,
     sim_frame_jitter_s: float = 0.0,
     ground_truth_flow: bool = False,
@@ -64,9 +69,13 @@ def build_vision_config(
     Args:
         image_hz: Publish rate for PIV image pairs (Hz).
         flow_hz: Publish rate for the estimated flow field (Hz).
-        image_display_shape: Optional (H, W) to downsize the PUBLISHED image
-            pair for display (the flow estimator still uses full resolution).
-            ``None`` publishes at full resolution.
+        image_output_shape: Explicit published image-pair shape. This is
+            independent of browser rendering. ``None`` publishes at the
+            camera's full resolution.
+        flow_output_shape: Explicit published flow-field shape. ``None`` keeps
+            the established 64x64 output.
+        vision_mode: Select image publication, flow publication, or both.
+        gpu: GPU device used by the vision component.
         sim_frame_rate: Rate (Hz) at which the SIM camera self-paces pair
             generation -- like a real camera, so the pipeline is sensor-paced
             and the sim yields the CPU. Defaults to ``image_hz``. Ignored on hw.
@@ -97,15 +106,25 @@ def build_vision_config(
             "ground_truth_flow is a sim-only option: hardware has no known "
             "flow to serve."
         )
-    # Resolution + GPU preallocation are env-tunable (FLOWGAMES_VISION_*);
+    if vision_mode not in ("images", "flow", "images_flow"):
+        raise ValueError(f"Unsupported vision_mode: {vision_mode!r}")
+    publish_image = vision_mode in ("images", "images_flow")
+    publish_flow = vision_mode in ("flow", "images_flow")
+    output_flow_shape = flow_output_shape or (64, 64)
+
+    # Raw resolution + GPU preallocation are env-tunable (FLOWGAMES_VISION_*);
     # default preallocates a small bounded fraction (see the benchmark).
     sim_image = int(os.environ.get("FLOWGAMES_VISION_RESOLUTION", "256"))
     if ground_truth_flow:
         ff_estimator: dict[str, Any] = {"estimator": "ground_truth"}
     else:
         ff_estimator = deepcopy(_FF_ESTIMATOR)
-        ff_estimator["config"]["preprocess"][0]["target_height"] = sim_image
-        ff_estimator["config"]["preprocess"][0]["target_width"] = sim_image
+        ff_estimator["config"]["postprocess"][0]["target_height"] = (
+            output_flow_shape[0]
+        )
+        ff_estimator["config"]["postprocess"][0]["target_width"] = (
+            output_flow_shape[1]
+        )
     _prealloc = (
         os.environ.get("FLOWGAMES_VISION_PREALLOCATE", "true").lower() == "true"
     )
@@ -114,22 +133,31 @@ def build_vision_config(
     )
     config: dict[str, Any] = {
         "sampling_hz": {"image": image_hz, "flow": flow_hz},
-        "image_display_shape": image_display_shape,
-        "publish": {"image": True, "flow": True, "seeding_density": False},
+        # Legacy camera-launcher key: this controls the published payload,
+        # despite its historical display-oriented name.
+        "image_display_shape": image_output_shape,
+        "publish": {
+            "image": publish_image,
+            "flow": publish_flow,
+            "seeding_density": False,
+        },
         "log": {"image": False, "flow": False, "seeding_density": False},
         "image_topic": IMAGES_TOPIC,
         "flow_topic": FLOW_TOPIC,
-        # The estimator resizes flow to 64x64 (see _FF_ESTIMATOR postprocess).
-        "flow_width": 64,
-        "flow_height": 64,
+        # Matches the estimator's final resize above.
+        "flow_width": output_flow_shape[1],
+        "flow_height": output_flow_shape[0],
         "ff_estimator_config": ff_estimator,
         # Preallocate a bounded GPU fraction to avoid on-demand alloc stalls.
-        "gpu": 0,
+        "gpu": gpu,
         "preallocate": _prealloc,
         "preallocate_fraction": _frac,
     }
     if log_full_s:
-        config["log_full_s"] = {"image": log_full_s, "flow": log_full_s}
+        config["log_full_s"] = {
+            "image": log_full_s if publish_image else None,
+            "flow": log_full_s if publish_flow else None,
+        }
     if RUN_ON_HARDWARE:
         config["image_width"] = 1156
         config["image_height"] = 904
