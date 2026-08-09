@@ -5,6 +5,8 @@ outer_team: team_increaser
 inner_team: team_reducer
 n_outer_trials: 20
 n_inner_trials: 15
+outer_n_startup_trials: 10
+inner_n_startup_trials: 10
 outer_direction: maximize
 inner_direction: maximize
 outer_search_space:
