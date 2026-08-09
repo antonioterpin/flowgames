@@ -17,6 +17,7 @@ streams:
     node: vision
     transform: image_pair
     shape: [96, 192]
+    pixelated: true
   - name: Flow
     topic: /vision/flow
     kind: flow

@@ -90,6 +90,7 @@ def build_stream_config(config: dict[str, Any]) -> StreamConfig:
                 topic=stream["topic"],
                 kind=stream["kind"],
                 shape=tuple(stream["shape"]) if stream.get("shape") else None,
+                pixelated=bool(stream.get("pixelated", False)),
                 transform=(
                     TRANSFORMS[transform_name]
                     if transform_name is not None
@@ -147,6 +148,7 @@ def _build_layout(config: dict[str, Any]) -> dict[str, Any]:
                 "name": s["name"],
                 "topic": s["topic"],
                 "kind": s["kind"],
+                "pixelated": bool(s.get("pixelated", False)),
             }
             for s in config.get("streams", [])
         ],
