@@ -39,11 +39,6 @@ def _is_multirun() -> bool:
     )
 
 
-def _multirun_job_number() -> int:
-    """Return Hydra's zero-based job number as a user-facing index."""
-    return int(HydraConfig.get().job.num) + 1
-
-
 def _has_finite_stop(cfg: DictConfig) -> bool:
     """Whether the resolved demo configuration must terminate on its own."""
     return cfg.get("timing_test") is not None or (
@@ -53,25 +48,13 @@ def _has_finite_stop(cfg: DictConfig) -> bool:
 
 
 def _print_startup(cfg: DictConfig, *, multirun: bool) -> None:
-    """Print concise progress before the isolated child starts."""
-    if not multirun:
-        print("[viewer-demo] starting setup-v0", flush=True)
-        if not _has_finite_stop(cfg):
-            print("[viewer-demo] press Ctrl-C to stop", flush=True)
+    """Print startup guidance for a normal single run."""
+    if multirun:
         return
 
-    axes: list[str] = []
-    configured_shape = cfg.get("image_shape")
-    if configured_shape is not None:
-        axes.append(f"image_shape={int(configured_shape)}")
-    configured_hz = cfg.get("topic_hz")
-    if configured_hz is not None:
-        axes.append(f"topic_hz={format(float(configured_hz), 'g')}")
-    axes.append(f"vision_mode={cfg['vision_mode']}")
-    print(
-        f"[viewer-demo] sweep job {_multirun_job_number()}: {' '.join(axes)}",
-        flush=True,
-    )
+    print("[viewer-demo] starting setup-v0", flush=True)
+    if not _has_finite_stop(cfg):
+        print("[viewer-demo] press Ctrl-C to stop", flush=True)
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
