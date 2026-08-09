@@ -157,7 +157,7 @@ def test_free_ports_waits_and_retries_when_the_band_is_exhausted(
             blocker.close()
         blockers.clear()
 
-    monkeypatch.setattr(evaluator_module.time, "sleep", release_and_record)
+    monkeypatch.setattr(evaluator_module, "_retry_sleep", release_and_record)
 
     ports = evaluator_module._free_ports(1)
 

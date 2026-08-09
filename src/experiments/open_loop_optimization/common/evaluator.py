@@ -77,6 +77,11 @@ _PORT_SCAN_FALLBACK_HIGH = 32768
 _PORT_RETRY_WAIT_S = 5.0
 
 
+def _retry_sleep(seconds: float) -> None:
+    """Wait before rescanning the evaluator's trial-port band."""
+    time.sleep(seconds)
+
+
 def _free_ports(n: int) -> list[int]:
     """Return ``n`` distinct free TCP ports from below the ephemeral range.
 
@@ -105,7 +110,7 @@ def _free_ports(n: int) -> list[int]:
         fallback_high=_PORT_SCAN_FALLBACK_HIGH,
         floor_fn=isolated_run.ephemeral_floor,
         retry_wait_s=_PORT_RETRY_WAIT_S,
-        sleep_fn=time.sleep,
+        sleep_fn=_retry_sleep,
         message_prefix="evaluator",
     )
 
