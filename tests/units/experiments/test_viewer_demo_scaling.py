@@ -14,7 +14,7 @@ import experiments.viewer_demo.common.vision as vision_module
 from experiments.viewer_demo.common.assemble import _add_viewer_agent
 from experiments.viewer_demo.common.vision import VisionMode
 from experiments.viewer_demo.setup_v0 import components
-from flowgames.viewer.app import build_stream_config
+from flowgames.viewer.app import _build_layout, build_stream_config
 
 dispatcher = importlib.import_module("experiments.viewer_demo.setup_v0.run")
 run_one_module = importlib.import_module(
@@ -212,8 +212,8 @@ def test_viewer_wiring_does_not_change_payload_shape() -> None:
     assert after == original, "Viewer wiring must not rewrite payload shape."
 
 
-def test_viewer_resizes_only_rendered_image_and_flow_frames() -> None:
-    """Viewer stream shapes preserve payloads and size only MJPEG frames."""
+def test_viewer_resizes_only_the_rendered_image_pair() -> None:
+    """Only Images has a viewer-local MJPEG resize override."""
     viewer = components.build_viewer_config()
     stream_config = build_stream_config(viewer)
     shapes = {stream.topic: stream.shape for stream in stream_config.streams}
@@ -222,10 +222,39 @@ def test_viewer_resizes_only_rendered_image_and_flow_frames() -> None:
         96,
         192,
     ), "The rendered image pair must contain two 96x96 images side by side."
-    assert shapes[components.FLOW_TOPIC] == (
-        96,
-        96,
-    ), "The rendered flow visualization must remain square."
+    assert (
+        shapes[components.FLOW_TOPIC] is None
+    ), "Flow must preserve the flow_viz rendering resolution."
+
+
+def test_only_setup_v0_images_request_pixelated_browser_rendering() -> None:
+    """Pixelated rendering is opt-in and applies only to raw Images."""
+    viewer = components.build_viewer_config()
+    stream_config = build_stream_config(viewer)
+    specs = {stream.topic: stream for stream in stream_config.streams}
+    layout = {
+        stream["topic"]: stream for stream in _build_layout(viewer)["streams"]
+    }
+
+    assert (
+        specs[components.IMAGES_TOPIC].pixelated is True
+    ), "The setup-v0 Images stream must request pixelated rendering."
+    assert (
+        specs[components.FLOW_TOPIC].pixelated is False
+    ), "The Flow visualization must retain normal browser interpolation."
+    assert (
+        layout[components.IMAGES_TOPIC]["pixelated"] is True
+    ), "The Images presentation preference must reach the HTML layout."
+    assert (
+        layout[components.FLOW_TOPIC]["pixelated"] is False
+    ), "The Flow layout must not request pixelated rendering."
+
+    (default_spec,) = build_stream_config(
+        {"streams": [{"name": "generic", "topic": "/image", "kind": "image"}]}
+    ).streams
+    assert (
+        default_spec.pixelated is False
+    ), "Streams without pixelated=true must preserve smooth rendering."
 
 
 def test_hydra_config_composes_scaling_and_duration_axes() -> None:
@@ -408,12 +437,11 @@ def test_single_bounded_run_omits_ctrl_c_hint(
     ), "A bounded run must not suggest that manual termination is required."
 
 
-def test_multirun_prints_job_and_scaling_axes(
+def test_multirun_relies_on_hydra_progress_output(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Each sweep job announces its index and selected scaling axes."""
+    """Sweep jobs do not duplicate Hydra's existing progress output."""
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: True)
-    monkeypatch.setattr(dispatcher, "_multirun_job_number", lambda: 4)
     monkeypatch.setattr(
         dispatcher, "run_resolved_config", lambda *_a, **_k: None
     )
@@ -429,10 +457,9 @@ def test_multirun_prints_job_and_scaling_axes(
         )
     )
 
-    assert capsys.readouterr().out.strip() == (
-        "[viewer-demo] sweep job 4: "
-        "image_shape=256 topic_hz=30 vision_mode=flow"
-    ), "A sweep job must print its Hydra index and configured scaling axes."
+    assert (
+        capsys.readouterr().out == ""
+    ), "A sweep job must rely on Hydra's progress line without duplicating it."
 
 
 def test_multirun_requires_a_finite_episode_step_limit(
@@ -466,7 +493,6 @@ def test_dispatcher_marks_a_bounded_multirun_job(
         observed.append(cfg)
 
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: True)
-    monkeypatch.setattr(dispatcher, "_multirun_job_number", lambda: 1)
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
 
     dispatcher.main.__wrapped__(
