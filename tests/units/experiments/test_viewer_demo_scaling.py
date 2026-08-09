@@ -301,6 +301,77 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
     assert len(calls[0][2]) == 6, "Every runtime TCP endpoint must be isolated."
 
 
+def test_single_unbounded_run_prints_ctrl_c_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unbounded single run tells the user how to stop it."""
+    monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
+    monkeypatch.setattr(
+        dispatcher, "run_resolved_config", lambda *_a, **_k: None
+    )
+
+    dispatcher.main.__wrapped__(
+        OmegaConf.create({"n_episodes": None, "max_steps_per_episode": None})
+    )
+
+    output = capsys.readouterr().out
+    assert (
+        "[viewer-demo] starting setup-v0" in output
+    ), "A single run must announce startup before launching its child."
+    assert (
+        "[viewer-demo] press Ctrl-C to stop" in output
+    ), "An unbounded run must explain how to stop it."
+
+
+def test_single_bounded_run_omits_ctrl_c_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bounded single run does not suggest manual termination."""
+    monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
+    monkeypatch.setattr(
+        dispatcher, "run_resolved_config", lambda *_a, **_k: None
+    )
+
+    dispatcher.main.__wrapped__(
+        OmegaConf.create({"n_episodes": 2, "max_steps_per_episode": 300})
+    )
+
+    output = capsys.readouterr().out
+    assert (
+        "[viewer-demo] starting setup-v0" in output
+    ), "A bounded single run must still announce startup."
+    assert (
+        "press Ctrl-C" not in output
+    ), "A bounded run must not suggest that manual termination is required."
+
+
+def test_multirun_prints_job_and_scaling_axes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each sweep job announces its index and selected scaling axes."""
+    monkeypatch.setattr(dispatcher, "_is_multirun", lambda: True)
+    monkeypatch.setattr(dispatcher, "_multirun_job_number", lambda: 4)
+    monkeypatch.setattr(
+        dispatcher, "run_resolved_config", lambda *_a, **_k: None
+    )
+
+    dispatcher.main.__wrapped__(
+        OmegaConf.create(
+            {
+                "image_shape": 256,
+                "topic_hz": 30.0,
+                "vision_mode": "flow",
+                "max_steps_per_episode": 300,
+            }
+        )
+    )
+
+    assert capsys.readouterr().out.strip() == (
+        "[viewer-demo] sweep job 4: "
+        "image_shape=256 topic_hz=30 vision_mode=flow"
+    ), "A sweep job must print its Hydra index and configured scaling axes."
+
+
 def test_multirun_requires_a_finite_episode_step_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -332,9 +403,19 @@ def test_dispatcher_marks_a_bounded_multirun_job(
         observed.append(cfg)
 
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: True)
+    monkeypatch.setattr(dispatcher, "_multirun_job_number", lambda: 1)
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
 
-    dispatcher.main.__wrapped__(OmegaConf.create({"max_steps_per_episode": 30}))
+    dispatcher.main.__wrapped__(
+        OmegaConf.create(
+            {
+                "image_shape": 256,
+                "topic_hz": None,
+                "vision_mode": "images_flow",
+                "max_steps_per_episode": 30,
+            }
+        )
+    )
 
     assert len(observed) == 1, "A bounded sweep job must launch once."
     assert (

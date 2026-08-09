@@ -39,6 +39,38 @@ def _is_multirun() -> bool:
     )
 
 
+def _multirun_job_number() -> int:
+    """Return Hydra's zero-based job number as a user-facing index."""
+    return int(HydraConfig.get().job.num) + 1
+
+
+def _has_finite_stop(cfg: DictConfig) -> bool:
+    """Whether the resolved demo configuration must terminate on its own."""
+    return cfg.get("timing_test") is not None or (
+        cfg.get("n_episodes") is not None
+        and cfg.get("max_steps_per_episode") is not None
+    )
+
+
+def _print_startup(cfg: DictConfig, *, multirun: bool) -> None:
+    """Print concise progress before the isolated child starts."""
+    if not multirun:
+        print("[viewer-demo] starting setup-v0", flush=True)
+        if not _has_finite_stop(cfg):
+            print("[viewer-demo] press Ctrl-C to stop", flush=True)
+        return
+
+    axes = f"image_shape={int(cfg['image_shape'])}"
+    configured_hz = cfg.get("topic_hz")
+    if configured_hz is not None:
+        axes += f" topic_hz={format(float(configured_hz), 'g')}"
+    axes += f" vision_mode={cfg['vision_mode']}"
+    print(
+        f"[viewer-demo] sweep job {_multirun_job_number()}: {axes}",
+        flush=True,
+    )
+
+
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg: DictConfig) -> None:
     """Dispatch one resolved viewer-demo configuration in isolation."""
@@ -52,6 +84,7 @@ def main(cfg: DictConfig) -> None:
         raise TypeError("Resolved viewer-demo config must be a dictionary.")
     child_cfg = DictConfig(resolved)
     child_cfg["_hydra_multirun"] = multirun
+    _print_startup(child_cfg, multirun=multirun)
     run_resolved_config(
         child_cfg,
         run_one_module=_RUN_ONE_MODULE,

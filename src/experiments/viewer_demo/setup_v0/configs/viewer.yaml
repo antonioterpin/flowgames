@@ -22,7 +22,6 @@ streams:
     kind: flow
     node: vision
     transform: flow_viz
-    shape: [96, 96]
 
 panels:
   - name: Torque
