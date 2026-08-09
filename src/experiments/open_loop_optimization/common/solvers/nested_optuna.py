@@ -2,8 +2,8 @@
 
 For each outer trial sampling the outer (adversary) team's parameters,
 an inner Optuna study optimises the inner (defender) team against the
-fixed adversary. The inner study's best value is returned as the outer
-trial's score, so the outer study performs an adaptive bilevel search.
+fixed adversary. The outer team's score from the inner best-response
+trial is returned, so the outer study performs an adaptive bilevel search.
 
 The outer study is persisted to ``cfg.artifacts_dir/outer_journal.log``
 (a file-based Optuna ``JournalStorage``, matching the single-level
@@ -48,7 +48,7 @@ class NestedOptunaSolverConfig:
             for the outer (adversary) team.
         inner_search_space: Dotted parameter path -> distribution spec
             for the inner (defender) team.
-        outer_team: Team the outer study optimises (via the inner best).
+        outer_team: Team the outer study optimises at the inner best response.
         inner_team: Team each inner study optimises.
         n_outer_trials: Number of outer (adversary) trials.
         n_inner_trials: Inner trials run per outer trial.
@@ -156,13 +156,13 @@ class NestedOptunaSolver:
         trials: list[Trial] = []
 
         def outer_objective(outer_trial: optuna.Trial) -> float:
-            """Score one outer trial by the best of its inner study.
+            """Score one outer trial at the inner team's best response.
 
             Args:
                 outer_trial: Outer Optuna trial to sample outer params from.
 
             Returns:
-                The best inner-study objective for these outer params.
+                The outer-team score from the best inner-response trial.
             """
             outer_params: dict[str, Any] = {
                 key: _suggest(outer_trial, key, spec)
@@ -217,8 +217,9 @@ class NestedOptunaSolver:
                 :class:`Trial` per inner trial.
 
         Returns:
-            The inner study's best value, or ``None`` if no inner trial
-            produced an inner-team score.
+            The outer-team score from the inner study's best-response trial,
+            or ``None`` if there is no best trial or that trial has no score
+            for the configured outer team.
 
         Raises:
             optuna.TrialPruned: Raised internally by the inner objective
@@ -269,6 +270,10 @@ class NestedOptunaSolver:
             )
 
         try:
-            return float(inner_study.best_value)
+            best_inner_trial = inner_study.best_trial
         except ValueError:
             return None
+        scores: TeamScores = dict(best_inner_trial.user_attrs.get("scores", {}))
+        if self.cfg.outer_team not in scores:
+            return None
+        return float(scores[self.cfg.outer_team])
