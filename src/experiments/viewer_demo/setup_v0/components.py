@@ -167,7 +167,7 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
 
 
 def build_components(
-    image_shape: int,
+    image_shape: int | None,
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
@@ -179,7 +179,8 @@ def build_components(
     Every rate comes from the component's own shared config.
 
     Args:
-        image_shape: Square published image and flow payload size. Raw camera
+        image_shape: Optional square published image and flow payload size.
+            ``None`` preserves their established defaults. Raw camera
             acquisition and estimator preprocessing remain independent.
         topic_hz: Override every component's rate with this
             value (a backend-independent override, e.g. 100 Hz). The flow rate
@@ -197,9 +198,11 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    if image_shape <= 0:
+    if image_shape is not None and image_shape <= 0:
         raise ValueError("image_shape must be positive.")
-    output_shape = (image_shape, image_shape)
+    output_shape = (
+        (image_shape, image_shape) if image_shape is not None else None
+    )
     rates = _component_rates(topic_hz)
     vision_config = build_vision_config(
         image_hz=rates["image"],

@@ -1,5 +1,7 @@
 # Setup-v0 viewer demo and vision-pipeline scaling controls.
-image_shape: 256
+# Null preserves the established publisher output shapes. Set a positive square
+# size to override both published images and flow for a scaling run.
+image_shape: null
 vision_mode: images_flow
 vision_gpu: 0
 # Null preserves each component's own configured rate. Set a positive value to

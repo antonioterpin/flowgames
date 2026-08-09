@@ -42,18 +42,26 @@ def _run_name(config: dict[str, Any]) -> str | None:
         datetime.now().strftime("%Y%m%d-%H%M%S"),
     )
 
+    configured_shape = config.get("image_shape")
+    shape_segment = (
+        f"_shape{int(configured_shape)}" if configured_shape is not None else ""
+    )
+
     return (
-        f"viewer_demo_v0_shape{int(config['image_shape'])}"
-        f"{rate_segment}_{config['vision_mode']}_{timestamp}"
+        f"viewer_demo_v0{shape_segment}{rate_segment}"
+        f"_{config['vision_mode']}_{timestamp}"
     )
 
 
 def run_one(config: dict[str, Any]) -> None:
     """Run one setup-v0 demo using its established assembly path."""
-    image_shape = int(config["image_shape"])
+    image_shape_value = config.get("image_shape")
+    image_shape = (
+        int(image_shape_value) if image_shape_value is not None else None
+    )
     topic_hz_value = config.get("topic_hz")
     topic_hz = float(topic_hz_value) if topic_hz_value is not None else None
-    if image_shape <= 0:
+    if image_shape is not None and image_shape <= 0:
         raise ValueError("image_shape must be positive.")
     if topic_hz is not None and topic_hz <= 0:
         raise ValueError("topic_hz must be positive.")

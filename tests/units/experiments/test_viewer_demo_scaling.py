@@ -115,6 +115,49 @@ def test_scaling_shape_preserves_raw_and_preprocess_resolutions() -> None:
     ), "Flow postprocessing width must follow image_shape."
 
 
+def test_default_shape_preserves_established_publisher_outputs() -> None:
+    """A null image_shape leaves image output unset and flow at 64x64."""
+    vision = next(
+        item.config
+        for item in components.build_components(image_shape=None)
+        if item.name == components.VISION
+    )
+    estimator = vision["ff_estimator_config"]["config"]
+
+    assert (
+        vision["image_display_shape"] is None
+    ), "A null image_shape must not resize the published image payload."
+    assert (vision["flow_height"], vision["flow_width"]) == (
+        64,
+        64,
+    ), "A null image_shape must preserve the established 64x64 flow output."
+    assert (
+        estimator["postprocess"][0]["target_height"],
+        estimator["postprocess"][0]["target_width"],
+    ) == (64, 64), "DIS-JAX postprocessing must retain its 64x64 default."
+
+
+@pytest.mark.parametrize("image_shape", [16, 256])
+def test_explicit_shape_overrides_both_published_payloads(
+    image_shape: int,
+) -> None:
+    """An explicit image_shape sizes both published vision payloads."""
+    vision = next(
+        item.config
+        for item in components.build_components(image_shape=image_shape)
+        if item.name == components.VISION
+    )
+
+    assert vision["image_display_shape"] == (
+        image_shape,
+        image_shape,
+    ), "Explicit image_shape must resize the published image payload."
+    assert (vision["flow_height"], vision["flow_width"]) == (
+        image_shape,
+        image_shape,
+    ), "Explicit image_shape must resize the published flow payload."
+
+
 def test_gpu_rate_and_normal_agent_observations_are_preserved() -> None:
     """Scaling controls reach components without manufacturing vision agents."""
     built = components.build_components(
@@ -228,6 +271,9 @@ def test_hydra_default_preserves_component_owned_rates() -> None:
     assert (
         cfg.topic_hz is None
     ), "The default Hydra config must not override component-owned rates."
+    assert (
+        cfg.image_shape is None
+    ), "The default Hydra config must not override vision output shapes."
 
 
 def test_training_run_name_uses_explicit_rate_only_for_multirun(
@@ -265,6 +311,23 @@ def test_multirun_name_omits_null_topic_rate(
     assert run_one_module._run_name(config) == (
         "viewer_demo_v0_shape256_images_flow_20260809-120000"
     ), "A null topic_hz must be omitted from the multirun name."
+
+
+def test_multirun_name_omits_null_image_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sweep retaining image defaults must not invent a shape segment."""
+    monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
+    config = {
+        "image_shape": None,
+        "topic_hz": 30.0,
+        "vision_mode": "images_flow",
+        "_hydra_multirun": True,
+    }
+
+    assert run_one_module._run_name(config) == (
+        "viewer_demo_v0_hz30_images_flow_20260809-120000"
+    ), "A null image_shape must be omitted from the multirun name."
 
 
 def test_hydra_dispatcher_uses_the_shared_isolated_runner(

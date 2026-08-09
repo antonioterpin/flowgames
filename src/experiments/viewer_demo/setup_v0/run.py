@@ -60,13 +60,16 @@ def _print_startup(cfg: DictConfig, *, multirun: bool) -> None:
             print("[viewer-demo] press Ctrl-C to stop", flush=True)
         return
 
-    axes = f"image_shape={int(cfg['image_shape'])}"
+    axes: list[str] = []
+    configured_shape = cfg.get("image_shape")
+    if configured_shape is not None:
+        axes.append(f"image_shape={int(configured_shape)}")
     configured_hz = cfg.get("topic_hz")
     if configured_hz is not None:
-        axes += f" topic_hz={format(float(configured_hz), 'g')}"
-    axes += f" vision_mode={cfg['vision_mode']}"
+        axes.append(f"topic_hz={format(float(configured_hz), 'g')}")
+    axes.append(f"vision_mode={cfg['vision_mode']}")
     print(
-        f"[viewer-demo] sweep job {_multirun_job_number()}: {axes}",
+        f"[viewer-demo] sweep job {_multirun_job_number()}: {' '.join(axes)}",
         flush=True,
     )
 
