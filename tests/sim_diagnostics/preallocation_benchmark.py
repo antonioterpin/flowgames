@@ -94,7 +94,8 @@ def _run_demo(
             str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")
         ),
     }
-    cmd = [sys.executable, "-m", DEMO, "viewer=true"]
+    # setup_v1 still takes CLI flags; only setup_v0 reads Hydra overrides.
+    cmd = [sys.executable, "-m", DEMO, "--viewer"]
     with log.open("w") as fh:
         proc = subprocess.Popen(
             cmd, env=env, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT

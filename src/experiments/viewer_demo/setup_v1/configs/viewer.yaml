@@ -10,7 +10,6 @@ ui_hz: 10                   # browser plot-refresh rate
 # ~80 Hz; only topics flagged new by the env are counted, so polling faster
 # is harmless.
 pull_hz: 160                # viewer-agent obs-pull rate
-image_obs_shape: [256, 256]   # published image size (flow estimator stays full-res)
 window_seconds: 20 # sliding-window span for the numeric plots
 title: FlowGames viewer (setup v1)
 panels_title: myactuator   # section header over the per-motor grid
