@@ -230,8 +230,7 @@ def run_demo(
         training_run_name=run_name,
         # Off by default (the demo just streams); opt in to W&B so the
         # timing/dt metrics also land in the flowgames W&B project.
-        use_wandb=os.environ.get("FLOWGAMES_USE_WANDB", "").lower()
-        in ("1", "true", "yes"),
+        use_wandb=_use_wandb(),
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
         reset_spec=reset_spec,
@@ -289,6 +288,26 @@ def run_demo(
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         if timer is not None:
             timer.cancel()
+        _tear_down(env, results_dir, run_name)
+    return results_dir
+
+
+def _tear_down(
+    env: FlowGamesEnvironment, results_dir: Path, run_name: str
+) -> None:
+    """Publish the run artifact, stop the env, reap, and finish goggles.
+
+    Args:
+        env: The running environment.
+        results_dir: The run's local log directory.
+        run_name: The run identity the artifact is named after.
+    """
+    try:
+        # Publish before the env teardown so the env-owned W&B handler is
+        # still attached; the upload itself happens when goggles finishes,
+        # with every captured payload on disk by then.
+        _publish_run_artifact(results_dir, run_name)
+    finally:
         try:
             env.request_shutdown(wait=True, timeout=30.0)
         finally:
@@ -299,10 +318,10 @@ def run_demo(
             try:
                 force_kill_spawned(env, tag="viewer_demo")
             finally:
-                # Always finish goggles last, even if reaping raised: this is
-                # what drains the bus and flushes/finalizes the W&B run(s).
+                # Always finish goggles last, even if reaping raised: this
+                # is what drains the bus and flushes/finalizes the W&B
+                # run(s).
                 gg.finish()
-    return results_dir
 
 
 def _viewer_extra_ports(
@@ -322,3 +341,51 @@ def _viewer_extra_ports(
 def _raise_keyboard_interrupt(_signum: int, _frame: Any) -> None:
     """SIGTERM handler: re-raise as KeyboardInterrupt to unwind the run."""
     raise KeyboardInterrupt
+
+
+def _use_wandb() -> bool:
+    """Whether this run opted into W&B (``FLOWGAMES_USE_WANDB``)."""
+    return os.environ.get("FLOWGAMES_USE_WANDB", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _publish_run_artifact(results_dir: Path, run_name: str) -> None:
+    """Register the run's local log as a W&B artifact on shutdown.
+
+    The local storage under ``results/viewer_demo/<run>/`` holds the run's
+    exact data: metrics as JSONL and, with ``log_full_s``, the captured PIV
+    pairs and the flow estimates as raw ``.npy``. With the
+    ``FLOWGAMES_USE_WANDB`` opt-in that directory is uploaded byte-exact as
+    a ``viewer-demo-run`` artifact of the run's family, so the data can be
+    pulled back from W&B for postprocessing -- the same contract the
+    dashboard gives its sessions. Runs before the env teardown so the
+    env-owned W&B handler is still attached.
+
+    Args:
+        results_dir: The run's local log directory.
+        run_name: The run identity the artifact is named after.
+    """
+    if not _use_wandb() or not results_dir.exists():
+        return
+    metrics = gg.get_logger(
+        "flowgames.viewer_demo",
+        scope="flowgames.viewer_demo",
+        with_metrics=True,
+        config_wandb={"node_id": "viewer_demo", "type": "episodes"},
+    )
+    # A path-mapping payload is the W&B artifact contract: the tree at
+    # ``path`` is uploaded recursively. Artifacts are step-less in the
+    # W&B integration; the local log stores the mapping as a manifest.
+    metrics.artifact(
+        {
+            "path": str(results_dir),
+            "name": f"viewer-demo-{run_name}",
+            "type": "viewer-demo-run",
+        },
+        step=0,
+        format="json",
+        async_mode=False,
+    )

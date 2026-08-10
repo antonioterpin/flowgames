@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from unittest.mock import MagicMock
+
 import psutil
 import pytest
 
+from experiments.viewer_demo.common import assemble as demo_assemble
 from flowgames.environment import assemble
 
 
@@ -53,3 +57,59 @@ def test_sigkill_tree_kills_root_when_child_enumeration_fails(
     assemble._sigkill_tree(proc.pid, "vision", tag="viewer_demo")
 
     assert proc.killed, "The root process should still be killed."
+
+
+def test_publish_run_artifact_requires_the_opt_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without FLOWGAMES_USE_WANDB no artifact logger is even built."""
+    monkeypatch.delenv("FLOWGAMES_USE_WANDB", raising=False)
+    spy = MagicMock()
+    monkeypatch.setattr(demo_assemble.gg, "get_logger", spy)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    demo_assemble._publish_run_artifact(run_dir, "run")
+
+    spy.assert_not_called()
+
+
+def test_publish_run_artifact_uploads_the_run_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With the opt-in and a run dir, the artifact carries the path."""
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    run_dir = tmp_path / "results/viewer_demo/20260810-120000"
+    run_dir.mkdir(parents=True)
+    metrics = MagicMock()
+    monkeypatch.setattr(demo_assemble.gg, "get_logger", lambda *a, **k: metrics)
+
+    demo_assemble._publish_run_artifact(run_dir, "20260810-120000")
+
+    metrics.artifact.assert_called_once()
+    payload = metrics.artifact.call_args.args[0]
+    assert payload["path"] == str(
+        run_dir
+    ), "the artifact must upload the run directory byte-exact"
+    assert (
+        payload["name"] == "viewer-demo-20260810-120000"
+    ), "the artifact name carries the run identity"
+    assert (
+        payload["type"] == "viewer-demo-run"
+    ), "the artifact type identifies viewer-demo runs"
+    assert (
+        metrics.artifact.call_args.kwargs["async_mode"] is False
+    ), "shutdown must wait for artifact delivery before closing goggles"
+
+
+def test_publish_run_artifact_skips_a_missing_run_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A run that never wrote its directory publishes nothing."""
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    spy = MagicMock()
+    monkeypatch.setattr(demo_assemble.gg, "get_logger", spy)
+
+    demo_assemble._publish_run_artifact(tmp_path / "absent", "run")
+
+    spy.assert_not_called()
