@@ -17,12 +17,12 @@ from typing import Any
 
 from experiments.replay.common.agents.replay import launch_replay_agent
 from experiments.replay.setup_v0.configs.network import Nodes, Topics
+from experiments.shared.composition import load_shared_config
 from experiments.shared.rewards import reward_zero
 from flowgames.actuation import launch_actuator
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 
-_SHARED_CFG_DIR: str = "src/experiments/shared/configs"
 _N_PROPS: int = 3
 _N_CYLINDER: int = 1
 RESET_SLEEP_S: float = 5.0
@@ -58,12 +58,14 @@ def spec_from_section(
         kind: Human-readable kind name (used for error messages).
 
     Returns:
-        A :class:`ReplaySpec` or ``None`` if the section is missing.
+        A :class:`ReplaySpec`, or ``None`` when the section is missing or
+        its ``trajectory_path`` is unset -- a group without a trajectory
+        is simply not replayed.
 
     Raises:
         ValueError: On missing required fields or count mismatches.
     """
-    if section is None:
+    if section is None or section.get("trajectory_path") is None:
         return None
     try:
         trajectory_path = str(section["trajectory_path"])
@@ -119,17 +121,17 @@ def build_configs(
         Nodes.PROP: {
             "type": "propellers",
             "launch_fn_name": "launch_actuator",
-            "config": f"{_SHARED_CFG_DIR}/apisqueen.yaml",
+            "config": load_shared_config("apisqueen"),
         },
         Nodes.MOTOR: {
             "type": "cylinder_motor",
             "launch_fn_name": "launch_actuator",
-            "config": f"{_SHARED_CFG_DIR}/maxon.yaml",
+            "config": load_shared_config("maxon"),
         },
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": f"{_SHARED_CFG_DIR}/torque_sensor.yaml",
+            "config": load_shared_config("torque_sensor"),
         },
     }
 

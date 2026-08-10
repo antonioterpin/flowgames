@@ -38,6 +38,7 @@
 | File | Covers |
 |------|--------|
 | `test_loader.py` | `load_trajectory`: which source maps onto which motors (fixed-rate `.npz`/`.csv`, per-event CSV), motor selection and ordering, and every input the loader rejects. |
+| `test_config_template.py` | The setup-v0 replay config template: the documented overrides compose without Hydra's `+` prefix, a group with a null `trajectory_path` is not replayed, and a set path enables the group with the declared motor names and positions. |
 | `test_trajectory.py` | `ReplayTrajectory` temporization: fixed-rate indexing and hold-past-end, per-motor event advance, `duration` / `is_exhausted`, direct `from_dense` construction. |
 | `test_launcher.py` | `launch_replay_agent`'s episode loop against a scripted fake RPC client: polling gaps, episode boundaries, and trajectory-clock re-anchoring only after `episode_done`. All three `on_exhausted` modes, including `loop`'s re-anchor at the moment of exhaustion. |
 

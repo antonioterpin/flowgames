@@ -19,16 +19,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import goggles as gg
-
 from experiments.replay.common.agents.replay import launch_replay_agent
 from experiments.replay.setup_v1.configs.network import Nodes, Topics
+from experiments.shared.composition import load_shared_config
 from experiments.shared.rewards import reward_zero
 from flowgames.actuation import launch_actuator
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 
-_SHARED_CFG_DIR: str = "src/experiments/shared/configs"
 RESET_SLEEP_S: float = 5.0
 
 REPLAY_AGENT_ID: str = "replay"
@@ -132,7 +130,7 @@ def build_configs(
     reset_zeros = {str(mid): 0.0 for mid in layout.motor_ids}
 
     motors_config: dict[str, Any] = {
-        **gg.load_configuration(f"{_SHARED_CFG_DIR}/myactuator.yaml"),
+        **load_shared_config("myactuator"),
         "motor_ids": list(layout.motor_ids),
         "max_actuation_speed": list(layout.max_actuation_speed),
     }
@@ -157,7 +155,7 @@ def build_configs(
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": f"{_SHARED_CFG_DIR}/torque_sensor.yaml",
+            "config": load_shared_config("torque_sensor"),
         },
         REPLAY_AGENT_ID: {
             "type": "agent",

@@ -1,24 +1,33 @@
 # Replay experiment for setup_v0.
 #
-# Provide one or both of the ``props`` and ``motor`` sections to replay
-# the corresponding actuators. Omit (or set to null on the command line)
-# to skip that actuator. Trajectory file formats and temporization
-# semantics are documented in docs/guides/launchers/replay-agent.md and
-# implemented in the ``src/experiments/replay/common/agents/replay/``
-# package (``launcher.py``, ``loader.py``, ``trajectory.py``).
+# Each actuator group is enabled by setting its ``trajectory_path``; a null
+# path leaves the group out of the run. Trajectory file formats and
+# temporization semantics are documented in
+# docs/guides/launchers/replay-agent.md and implemented in the
+# ``src/experiments/replay/common/agents/replay/`` package (``launcher.py``,
+# ``loader.py``, ``trajectory.py``).
 #
 # Hydra override examples:
 #   props.trajectory_path=trajectories/props.csv props.rate_hz=30.0
 #   motor.trajectory_path=trajectories/cyl.csv  motor.rate_hz=null
-#   ~props   # drop the props section
 #
-# For setup_v0:
-#   - props expects 3 motors (Apisqueen positions 0, 1, 2)
-#   - motor expects 1 motor (Maxon position 0)
+# The motor names select the trajectory file's columns/arrays and the ids
+# are the actuator positions: 3 Apisqueen propellers (0-2) and the Maxon
+# cylinder (0).
 
-props: null
+props:
+  trajectory_path: null # set to enable the propellers
+  rate_hz: null # fixed-rate formats need it; per-event CSV forbids it
+  on_exhausted: stop # stop | hold | loop
+  motor_names: [prop_0, prop_1, prop_2]
+  motor_ids: [0, 1, 2]
 
-motor: null
+motor:
+  trajectory_path: null # set to enable the cylinder
+  rate_hz: null
+  on_exhausted: stop
+  motor_names: [cyl_0]
+  motor_ids: [0]
 
 n_episodes: 1
 max_steps_per_episode: 1800
