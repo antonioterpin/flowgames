@@ -23,8 +23,9 @@ meaningfully on feedback.
 | Propellers        | Apisqueen ESC (serial, 3 propellers)  | 3   |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
 
-The cylinder motor is on the Maxon EPOS serial protocol
-(`/dev/ttyUSB0`); the propellers are on Apisqueen (`/dev/ttyACM0`).
+The cylinder motor and the propellers use separate serial ports, set
+in the base configs in `src/experiments/shared/configs/`
+(`maxon.yaml` and `apisqueen.yaml`).
 Replay is organized by *actuator group* (`props`, `motor`) rather than
 by individual motor id.
 

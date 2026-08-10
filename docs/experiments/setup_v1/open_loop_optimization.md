@@ -11,7 +11,7 @@ entry point.
 | Component        | Model / Type                     | Qty |
 | ---------------- | -------------------------------- | --- |
 | Cylinders        | MyActuator CAN motors (IDs 1-6)  | 1-6 |
-| Propellers       | MyActuator CAN motors (IDs 19-24)| 1-2 |
+| Propellers       | MyActuator CAN motors            | per preset `geometry` |
 | Torque sensor    | Transmetra TD50 + GSV3 amplifier | 1   |
 
 All motors share a single CAN node (channel 0, 1 Mbit/s).
@@ -329,7 +329,7 @@ with. With two or more
 teams the command is not plotted: they all publish to the shared motors
 action topic, so the value the environment caches belongs to whichever
 team wrote last, in that team's own motor order, and cannot be attributed
-to a motor. Every preset shipped under `configs/teams/` pairs a cylinder
+to a motor. Every preset under `configs/teams/` pairs a cylinder
 team with a propeller team, so the overlay appears only for a single-team
 preset of your own.
 

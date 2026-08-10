@@ -102,7 +102,7 @@ uv run pre-commit run --hook-stage push --all-files
 diagnostics in `tests/hw_diagnostics/`. Those *are* inside pytest's
 `testpaths = ["tests"]`; the only thing keeping them uncollected is that
 none of their files match the `test_*.py` filename pattern. That naming
-convention is load-bearing: renaming a diagnostic to `test_*.py` would
+convention decides what runs: renaming a diagnostic to `test_*.py` would
 make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
@@ -146,7 +146,7 @@ a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
 > **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
 > `camera_config` plus a flow-field source feeding it.** Supply both in the
 > vision config for any custom sim run that uses the camera (the viewer
-> demos ship theirs). The laser, actuators, and torque sensor have sim
+> demos provide theirs). The laser, actuators, and torque sensor have sim
 > counterparts that swap in automatically.
 
 **Checks common to every step:**
@@ -623,7 +623,7 @@ under `port:`.
   wrong.
 - No `SerialException` messages.
 
-Latency benchmarks (run before shipping changes to actuation code):
+Latency benchmarks (run before merging changes to actuation code):
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
@@ -894,7 +894,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 > not `.1`. The torque serial port needs `dialout` access — prefix with
 > `sg dialout -c '…'` if your user isn't in that group yet.
 >
-> **Overriding the grid for a non-`cyl` team preset:** `solver=grid` ships a
+> **Overriding the grid for a non-`cyl` team preset:** `solver=grid` carries a
 > `solver.params` keyed for the `cyl` team, so a plain `solver.params={…}`
 > override fails (`Key 'cyl' is not in struct` / merge). Delete then re-add it,
 > and point `objective_team` at the team you optimize:

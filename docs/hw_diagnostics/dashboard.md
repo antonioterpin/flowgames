@@ -8,7 +8,7 @@ sliding-window torque plots, per-motor sinusoid controls with an overlaid
 commanded-vs-feedback plot, a live camera + flow stream, and a measured
 topic rate and status badge per component.
 
-It is a shipped app: the code lives in `src/flowgames/dashboard/` (a sibling
+It is an application: the code lives in `src/flowgames/dashboard/` (a sibling
 of the `flowgames.viewer` Flask app), its committed configs live with the
 diagnostics family in `tests/hw_diagnostics/configs/`, and it is the
 all-in-one successor to the individual diagnostic scripts -- use it to drive

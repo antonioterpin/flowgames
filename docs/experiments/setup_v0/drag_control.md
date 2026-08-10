@@ -16,8 +16,9 @@ from the command line; the hardware layout is fixed.
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
 | Camera            | Used when `agent.flow=true`           | 1   |
 
-The cylinder motor uses the Maxon EPOS serial protocol on
-`/dev/ttyUSB0` and the propellers use Apisqueen on `/dev/ttyACM0`.
+The cylinder motor uses the Maxon EPOS serial protocol and the
+propellers use the Apisqueen serial protocol; the port for each device
+is set in its hardware config.
 
 ## Control
 

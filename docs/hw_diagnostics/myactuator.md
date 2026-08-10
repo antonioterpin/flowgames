@@ -273,7 +273,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 
 Lower-level CLI for direct motor control, CAN ID configuration, and debugging. Conservative multi-motor strategy: refreshes setpoints periodically, repeats initial commands, inserts delays between writes, and flushes TX after each write.
 
-It is a shipped provisioning tool (its `set-id` permanently rewrites motor
+It is a provisioning tool (its `set-id` permanently rewrites motor
 firmware CAN IDs), living next to the protocol it wraps in
 `src/flowgames/actuation/hw/myactuator/cli/`. Besides `python -m
 flowgames.actuation.hw.myactuator.cli` shown below, an installed

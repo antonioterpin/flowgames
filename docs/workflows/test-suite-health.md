@@ -47,7 +47,7 @@ values differed; pytest already prints the values. `f"expected {y}, got
 {x}"` repeats the failure output, while `"An empty command must give empty
 feedback"` tells the reader what the test covers.
 
-In shipped code the assert is a runtime precondition. Its traceback shows
+In library code the assert is a runtime precondition. Its traceback shows
 only the expression, so `assert state is not None` reports which name was
 empty but not which invariant was supposed to hold. The message carries
 that: `"dashboard state is None in api_state"`.
