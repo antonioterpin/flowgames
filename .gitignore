@@ -232,3 +232,6 @@ results/
 # Hydra default outputs (kept to cover any mis-routed runs)
 outputs/
 multirun/
+
+# Per-task local helper scripts (shared via PR comments, never committed).
+/cmd-*.sh
