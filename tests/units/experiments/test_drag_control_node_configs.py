@@ -24,6 +24,7 @@ from experiments.drag_control.common.node_configs import (
 from experiments.drag_control.setup_v0.build_config import (
     build_env_config as build_env_config_v0,
 )
+from experiments.drag_control.setup_v0.configs import network as network_v0
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs as build_process_configs_v0,
 )
@@ -33,9 +34,12 @@ from experiments.drag_control.setup_v1.build_config import (
 from experiments.drag_control.setup_v1.build_config import (
     build_motor_layout,
 )
+from experiments.drag_control.setup_v1.configs import network as network_v1
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
+from flowgames.environment.types import INJECTED_KEYS_KEY
+from flowgames.vision.utils import input_checks as vision_input_checks
 
 
 def _compose(
@@ -312,3 +316,66 @@ def test_env_configs_take_the_reset_values_from_the_config() -> None:
     assert (
         v1["max_steps_per_episode"] == 9
     ), "The step budget must come from the config."
+
+
+_SETUP_NETWORKS = {"setup_v0": network_v0, "setup_v1": network_v1}
+
+
+def _spawned_vision_config(
+    network: Any, overrides: dict[str, Any]
+) -> dict[str, Any]:
+    """Compose the vision config as the environment spawns it.
+
+    Args:
+        network: The setup's network module (``Nodes``, ``Topics``).
+        overrides: The experiment's ``vision`` section.
+
+    Returns:
+        The composed config plus the keys the environment injects at
+        process spawn (name, command/info topics, run metadata).
+    """
+    config = load_vision_config(
+        estimator="dis_jax",
+        image_topic=network.Topics.VISION_IMAGES,
+        flow_topic=network.Topics.VISION_FLOW,
+        overrides=overrides,
+    )
+    injected = {
+        "env_node_name": network.Nodes.ENV,
+        "command_topic": network.Topics.VISION_CMD,
+        "info_topic": network.Topics.INFO,
+        "first_episode_number": 0,
+        "run_start_time": 0.0,
+        "name": network.Nodes.VISION,
+    }
+    config.update(injected)
+    config[INJECTED_KEYS_KEY] = sorted(injected)
+    return config
+
+
+@pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
+def test_spawned_vision_config_passes_the_launcher_checks(setup: str) -> None:
+    """The vision node's own validation accepts the shipped wiring.
+
+    The launcher checks every *configured* stream topic against the node's
+    declared publishers, independent of the ``publish`` flags, so the
+    network config must declare the image topic even though the experiment
+    publishes only flow -- and flipping ``vision.publish.image`` on must
+    also pass without a network change.
+    """
+    network = _SETUP_NETWORKS[setup]
+    section = _shipped_vision_section(setup)
+
+    pubs = network.NETWORK_CONFIG.get_publishers_for_node(network.Nodes.VISION)
+    assert network.Topics.VISION_IMAGES in pubs, (
+        "The image topic must be a declared vision publisher; the node "
+        "rejects any configured topic missing from its publisher list."
+    )
+
+    for image_on in (False, True):
+        overrides = {
+            **section,
+            "publish": {**section["publish"], "image": image_on},
+        }
+        config = _spawned_vision_config(network, overrides)
+        vision_input_checks(config, network.NETWORK_CONFIG)
