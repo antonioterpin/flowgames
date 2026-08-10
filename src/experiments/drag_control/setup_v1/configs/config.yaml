@@ -1,7 +1,7 @@
 defaults:
   - agent: ppo
   - cylinders: one
-  - propellers: three
+  - propellers: two
   - _self_
 
 # Reward mode: drag_reduction | drag_increase
@@ -27,12 +27,10 @@ geometry:
   propellers: ${propellers.prop_ids}
 
 # Sim-only: host a water channel with the wake-coupled law, so training
-# has a designed optimum at the resonance band's edge. The propellers'
-# level slides the band around freq_shift_neutral; a null neutral is
-# derived at run time from the propeller preset's reset level
-# (mean |rpm| / prop_rpm_ref), so the band sits unshifted at baseline
-# and only a commanded deviation moves it -- the open-loop presets'
-# convention. Ignored on hardware. See flowgames.sim_water_channel.laws.
+# has a designed optimum at the resonance band's edge. A null
+# freq_shift_neutral is derived at run time as the propeller preset's
+# reset level, so the band sits unshifted at baseline. Ignored on
+# hardware. See flowgames.sim_water_channel.laws.
 simulation:
   law: wake_coupled_drag
   sensor_topics: [torque]

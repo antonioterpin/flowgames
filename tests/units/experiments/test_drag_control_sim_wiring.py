@@ -14,9 +14,13 @@ from typing import Any, cast
 
 import pytest
 from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
 
 from experiments.drag_control.setup_v0.build_config import (
     build_env_config as build_env_config_v0,
+)
+from experiments.drag_control.setup_v0.process_configs import (
+    build_process_configs as build_process_configs_v0,
 )
 from experiments.drag_control.setup_v1.build_config import (
     build_env_config as build_env_config_v1,
@@ -24,6 +28,9 @@ from experiments.drag_control.setup_v1.build_config import (
 from experiments.drag_control.setup_v1.build_config import (
     build_motor_layout,
     fill_simulation_defaults,
+)
+from experiments.drag_control.setup_v1.process_configs import (
+    build_process_configs as build_process_configs_v1,
 )
 from flowgames import settings
 
@@ -103,9 +110,9 @@ def test_hardware_reset_has_no_simulation_stage(build: Any) -> None:
     assert (
         "reset_simulation" not in commands
     ), "There is no simulation to reset without a live channel."
-    assert "data_collection" in commands, (
-        "The torque reference is collected on both backends."
-    )
+    assert (
+        "data_collection" in commands
+    ), "The torque reference is collected on both backends."
 
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
@@ -120,11 +127,7 @@ def test_torque_node_gets_the_sim_clean_config(
     """
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
     if setup == "setup_v0":
-        from experiments.drag_control.setup_v0.process_configs import (
-            build_process_configs,
-        )
-
-        configs = build_process_configs(
+        configs = build_process_configs_v0(
             agent_type="dreamer",
             flow_field=False,
             estimator="dis_jax",
@@ -135,11 +138,7 @@ def test_torque_node_gets_the_sim_clean_config(
             logdir="/tmp/logs",
         )
     else:
-        from experiments.drag_control.setup_v1.process_configs import (
-            build_process_configs,
-        )
-
-        configs = build_process_configs(
+        configs = build_process_configs_v1(
             agent_type="dreamer",
             layout=build_motor_layout(
                 prop_ids=[19],
@@ -186,8 +185,6 @@ def _composed(setup: str) -> dict[str, Any]:
         version_base=None,
     ):
         cfg = compose(config_name="config")
-    from omegaconf import OmegaConf
-
     return cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
 
 
@@ -215,7 +212,7 @@ def test_v1_geometry_follows_the_selected_presets() -> None:
     config = _composed("setup_v1")
     assert config["geometry"] == {
         "cylinders": [1],
-        "propellers": [19, 20, 21],
+        "propellers": [19, 20],
     }, "The geometry must follow the selected layout presets."
     assert (
         config["simulation"]["law"] == "wake_coupled_drag"
@@ -228,10 +225,8 @@ def test_v1_geometry_follows_the_selected_presets() -> None:
 def test_fill_simulation_defaults_derives_the_neutral() -> None:
     """A null neutral becomes the props' signed-mean reset level.
 
-    The signed mean is the law's own ``p`` (its docstring: the mean
-    propeller speed over ``prop_rpm_ref``) -- pinned empirically by the
-    first v1 sim run, whose collected torque reference of 0.0020 equals
-    ``prop_drag_gain * (50/800)^2`` for the mixed-sign preset.
+    The signed mean is the law's own ``p`` (the mean propeller speed
+    over ``prop_rpm_ref``), so the band sits unshifted at baseline.
     """
     config: dict[str, Any] = {
         "simulation": {
@@ -256,6 +251,6 @@ def test_fill_simulation_defaults_derives_the_neutral() -> None:
     }
     assert fill_simulation_defaults(pinned, prop_speeds_rpm=[300.0])[
         "simulation"
-    ]["sim_params"]["freq_shift_neutral"] == pytest.approx(0.5), (
-        "An explicit neutral must be left alone."
-    )
+    ]["sim_params"]["freq_shift_neutral"] == pytest.approx(
+        0.5
+    ), "An explicit neutral must be left alone."
