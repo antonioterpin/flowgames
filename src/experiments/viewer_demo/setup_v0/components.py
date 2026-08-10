@@ -22,7 +22,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import VisionMode
+from experiments.viewer_demo.common.vision import Shape, VisionMode
 from flowgames.actuation.units import overlay_scales
 from flowgames.settings import RUN_ON_HARDWARE
 
@@ -172,7 +172,7 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
 
 
 def build_components(
-    image_shape: int | None,
+    image_shape: Shape | None,
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
@@ -184,10 +184,10 @@ def build_components(
     Every rate comes from the component's own shared config.
 
     Args:
-        image_shape: Square resolution the vision pipeline runs at -- camera
-            acquisition, the flow estimator's input, and both published
-            payloads (see :func:`build_vision_config`). ``None`` keeps the
-            shipped shapes.
+        image_shape: ``(height, width)`` the vision pipeline runs at --
+            camera acquisition, the flow estimator's input, and both
+            published payloads (see :func:`build_vision_config`). ``None``
+            takes the shapes from the shared camera config.
         topic_hz: Override every component's rate with this
             value (a backend-independent override, e.g. 100 Hz). The flow rate
             then shows what the configured
@@ -341,13 +341,13 @@ def build_viewer_config(
     The Maxon panel plots on the commanded ``[-1, 1]`` axis: the command
     arrives normalized and the feedback in RPM on both backends, so the
     feedback series gets the normalized-axis scale of
-    :mod:`flowgames.actuation.units` (injected here -- the shipped YAML
+    :mod:`flowgames.actuation.units` (injected here -- the viewer YAML
     does not know the motor's cap).
 
     Args:
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
-            ``PULL_HEADROOM`` times it. None keeps the shipped pull rate.
+            ``PULL_HEADROOM`` times it. None keeps the configured pull rate.
         vision_mode: Select the image stream, flow stream, or both.
         port: Optional HTTP-port override.
 

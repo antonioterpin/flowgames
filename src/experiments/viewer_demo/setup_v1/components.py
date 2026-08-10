@@ -27,6 +27,7 @@ from experiments.viewer_demo.common import (
     build_vision_config,
     pull_hz_for,
 )
+from experiments.viewer_demo.common.vision import Shape
 from experiments.viewer_demo.setup_v0.components import _component_rates
 from flowgames.actuation.units import overlay_scales
 
@@ -106,7 +107,7 @@ def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
-    image_shape: int | None = None,
+    image_shape: Shape | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
@@ -123,8 +124,9 @@ def build_components(
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
             ``None``/``0`` disables it (see ``build_vision_config``).
-        image_shape: Square resolution the vision pipeline runs at (see
-            :func:`build_vision_config`); None keeps the shipped one.
+        image_shape: ``(height, width)`` the vision pipeline runs at (see
+            :func:`build_vision_config`); None takes the shared camera
+            config's shapes.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
@@ -244,7 +246,7 @@ def build_viewer_config(
         cylinders: Active cylinder count; None keeps the configured value.
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
-            ``PULL_HEADROOM`` times it. None keeps the shipped pull rate.
+            ``PULL_HEADROOM`` times it. None keeps the configured pull rate.
 
     Returns:
         The viewer config dict, ready for :func:`run_demo`.

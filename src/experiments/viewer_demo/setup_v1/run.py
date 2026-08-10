@@ -90,13 +90,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--image-shape",
         type=int,
+        nargs=2,
         default=None,
-        metavar="PIXELS",
+        metavar=("HEIGHT", "WIDTH"),
         help=(
-            "Square resolution the vision pipeline runs at: the simulated "
-            "camera acquires at it, the flow estimator preprocesses to it, "
-            "and both published payloads carry it; default: the shipped "
-            "resolution."
+            "Shape the vision pipeline runs at: the simulated camera "
+            "acquires at it, the flow estimator preprocesses to it, and "
+            "both published payloads carry it; default: the shared camera "
+            "config's shapes."
         ),
     )
     parser.add_argument(
@@ -122,7 +123,11 @@ def main() -> None:
             topic_hz=args.topic_hz,
             ground_truth_flow=args.ground_truth_flow,
             log_full_s=args.log_full_s,
-            image_shape=args.image_shape,
+            image_shape=(
+                tuple(args.image_shape)
+                if args.image_shape is not None
+                else None
+            ),
         ),
         build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
         viewer_config=(

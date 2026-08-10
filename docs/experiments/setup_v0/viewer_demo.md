@@ -61,25 +61,24 @@ browser viewer.
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    viewer=true image_shape=512 topic_hz=100 vision_mode=images_flow
+    viewer=true 'image_shape=[512,512]' topic_hz=100 vision_mode=images_flow
 ```
 
 The scaling axes are:
 
-- `image_shape`: square resolution of the vision pipeline;
+- `image_shape`: `[height, width]` the vision pipeline runs at;
 - `topic_hz`: the rate every publisher and command loop runs at;
 - `vision_mode`: `images`, `flow`, or `images_flow`;
 - `vision_gpu`: GPU device used by the vision component;
 - `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
 
-`image_shape` sets one resolution for every stage: the simulated camera
-acquires at it, the flow estimator preprocesses to it, and the node publishes
-image pairs and flow fields at it. In simulation no stage then rescales
-another's output, so a run measures the pipeline at that resolution rather
-than the cost of resizing between two. The value has to suit the simulated
-camera's ROI granularity and the selected flow estimator; the configuration
-rejects one that does not, before the run starts. Leaving `image_shape` unset
-keeps the resolution and the published flow grid the vision config ships.
+`image_shape` sets one shape for every stage: the simulated camera acquires
+at it, the flow estimator preprocesses to it, and the node publishes image
+pairs and flow fields at it. Nothing has to be square. In simulation no stage
+then rescales another's output, so a run measures the pipeline at that shape
+rather than the cost of resizing between two. The camera and the selected flow
+estimator each reject a shape they cannot take. Leaving `image_shape` unset
+keeps the shapes set in the shared camera config.
 
 On hardware the camera acquires on the crop its calibration produced, which is
 a calibration result rather than a benchmark knob, so `image_shape` sizes the
@@ -98,11 +97,11 @@ In simulation, `ground_truth_flow=true` bypasses flow estimation and publishes
 the camera's known flow field.
 
 Hydra's multirun runs one job per combination of the listed values. The
-following sweep therefore runs 3 resolutions x 3 rates x 3 modes = 27 jobs:
+following sweep therefore runs 3 shapes x 3 rates x 3 modes = 27 jobs:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
-    image_shape=256,512,1024 \
+    'image_shape=[256,256],[512,512],[1024,1024]' \
     topic_hz=10,30,100 \
     vision_mode=images,flow,images_flow \
     n_episodes=1 max_steps_per_episode=300

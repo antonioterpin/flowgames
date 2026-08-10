@@ -2,7 +2,7 @@
 #
 # Pinned here (rather than shared with a diagnostics config) so the
 # measured workload stays fixed: a threshold is only meaningful if the
-# work behind it does not change. Mirrors the shipped PIV settings --
+# work behind it does not change. Mirrors the setups' PIV settings --
 # full-frame acquisition with the flow resized to the control grid.
 camera:
   image_shape: [512, 512] # acquired image size (H, W)
@@ -13,10 +13,7 @@ ff_estimator_config:
   estimator: dis_jax
   estimate_type: flow
   config:
-    jit: true
-    preset: 1
     levels: 3
-    output_full_res: true
     postprocess:
       - name: resize_flow
         target_height: 64

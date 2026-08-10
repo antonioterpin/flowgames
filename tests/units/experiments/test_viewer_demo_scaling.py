@@ -12,7 +12,7 @@ from omegaconf import OmegaConf
 
 import experiments.viewer_demo.common.vision as vision_module
 from experiments.viewer_demo.common.assemble import _add_viewer_agent
-from experiments.viewer_demo.common.vision import VisionMode
+from experiments.viewer_demo.common.vision import Shape, VisionMode
 from experiments.viewer_demo.setup_v0 import components
 from flowgames.viewer.app import _build_layout, build_stream_config
 
@@ -50,7 +50,7 @@ def test_modes_select_publication_logging_and_viewer_streams(
 ) -> None:
     """Each mode consistently selects publication, capture, and display."""
     built = components.build_components(
-        image_shape=512,
+        image_shape=(512, 512),
         vision_mode=cast(VisionMode, mode),
         log_full_s=1.0,
     )
@@ -77,11 +77,11 @@ def test_modes_select_publication_logging_and_viewer_streams(
     ), "Viewer streams must follow vision_mode."
 
 
-@pytest.mark.parametrize("image_shape", [256, 1024])
+@pytest.mark.parametrize("image_shape", [(256, 256), (480, 640)])
 def test_scaling_shape_sizes_every_stage_of_the_pipeline(
-    image_shape: int,
+    image_shape: Shape,
 ) -> None:
-    """One resolution drives acquisition, estimation, and publication."""
+    """One shape drives acquisition, estimation, and publication."""
     vision = next(
         item.config
         for item in components.build_components(
@@ -91,45 +91,36 @@ def test_scaling_shape_sizes_every_stage_of_the_pipeline(
     )
     estimator = vision["ff_estimator_config"]["config"]
     sim = vision["camera_config"]["sim_config"]
+    height, width = image_shape
 
     assert sim["image_shape"] == [
-        image_shape,
-        image_shape,
-    ], "SynthPix must acquire at the requested pipeline resolution."
+        height,
+        width,
+    ], "SynthPix must acquire at the requested pipeline shape."
     assert (
-        vision["camera_config"]["image_width"],
         vision["camera_config"]["image_height"],
-    ) == (
-        image_shape,
-        image_shape,
-    ), "The camera must advertise the requested acquisition resolution."
+        vision["camera_config"]["image_width"],
+    ) == image_shape, "The camera must advertise the acquisition shape."
     assert (
         estimator["preprocess"][0]["target_height"],
         estimator["preprocess"][0]["target_width"],
-    ) == (
-        image_shape,
-        image_shape,
-    ), "Estimator preprocessing must follow the pipeline resolution."
-    assert vision["image_display_shape"] == (
-        image_shape,
-        image_shape,
-    ), "Published image payloads must follow the pipeline resolution."
-    assert (vision["flow_height"], vision["flow_width"]) == (
-        image_shape,
-        image_shape,
-    ), "Published flow payloads must follow the pipeline resolution."
+    ) == image_shape, "Estimator preprocessing must follow the shape."
+    assert (
+        vision["image_display_shape"] == image_shape
+    ), "Published image payloads must follow the pipeline shape."
+    assert (
+        vision["flow_height"],
+        vision["flow_width"],
+    ) == image_shape, "Published flow payloads must follow the shape."
     assert (
         estimator["postprocess"][0]["target_height"],
         estimator["postprocess"][0]["target_width"],
-    ) == (
-        image_shape,
-        image_shape,
-    ), "Flow postprocessing must follow the pipeline resolution."
+    ) == image_shape, "Flow postprocessing must follow the pipeline shape."
 
 
-@pytest.mark.parametrize("image_shape", [256, 1024])
+@pytest.mark.parametrize("image_shape", [(256, 256), (480, 640)])
 def test_acquired_frame_fits_the_generated_particle_field(
-    image_shape: int,
+    image_shape: Shape,
 ) -> None:
     """The generator's window scales, so no frame is cropped back down."""
     sim = next(
@@ -154,9 +145,9 @@ def test_acquired_frame_fits_the_generated_particle_field(
 
 
 def test_pregenerated_pool_spends_one_memory_budget() -> None:
-    """Every resolution pre-generates the pair memory of the default one."""
+    """Every shape pre-generates the pair memory of the configured one."""
 
-    def pool(image_shape: int) -> int:
+    def pool(image_shape: Shape) -> int:
         sim = next(
             item.config
             for item in components.build_components(image_shape=image_shape)
@@ -164,20 +155,25 @@ def test_pregenerated_pool_spends_one_memory_budget() -> None:
         )["camera_config"]["sim_config"]
         return int(sim["pregenerate_pairs"])
 
-    assert pool(256) == 64, "The default resolution must keep the 64-pair pool."
+    configured = int(
+        vision_module.camera_config()["simulation"]["sim_config"][
+            "pregenerate_pairs"
+        ]
+    )
+
     assert (
-        pool(512) == 16
-    ), "A 512-pixel pipeline must hold the 256-pixel pool's memory in 16 pairs."
+        pool((256, 256)) == configured
+    ), "The configured shape must keep the configured pool."
     assert (
-        pool(1024) == 4
-    ), "A 1024-pixel pipeline must hold the same memory in 4 pairs."
+        pool((512, 512)) == configured // 4
+    ), "Four times the pixels must hold the same memory in a quarter of them."
     assert (
-        pool(4096) == 1
-    ), "A resolution past the budget must still pre-generate one pair."
+        pool((4096, 4096)) == 1
+    ), "A shape past the budget must still pre-generate one pair."
 
 
 def test_default_shape_preserves_established_publisher_outputs() -> None:
-    """A null image_shape keeps the shipped 256-pixel pipeline."""
+    """A null image_shape keeps the shared camera config's shapes."""
     vision = next(
         item.config
         for item in components.build_components(image_shape=None)
@@ -185,56 +181,39 @@ def test_default_shape_preserves_established_publisher_outputs() -> None:
     )
     estimator = vision["ff_estimator_config"]["config"]
 
-    assert vision["camera_config"]["sim_config"]["image_shape"] == [
-        256,
-        256,
-    ], "A null image_shape must keep the shipped acquisition resolution."
-    assert vision["image_display_shape"] == (
-        256,
-        256,
-    ), "A null image_shape must publish at the shipped resolution."
-    assert (vision["flow_height"], vision["flow_width"]) == (
-        64,
-        64,
-    ), "A null image_shape must preserve the established 64x64 flow output."
+    camera = vision_module.camera_config()
+    configured = tuple(camera["image_shape"])
+    flow = tuple(camera["flow_shape"])
+
+    assert (
+        tuple(vision["camera_config"]["sim_config"]["image_shape"])
+        == configured
+    ), "A null image_shape must acquire at the configured shape."
+    assert (
+        vision["image_display_shape"] == configured
+    ), "A null image_shape must publish at the configured shape."
+    assert (
+        vision["flow_height"],
+        vision["flow_width"],
+    ) == flow, "A null image_shape must publish the configured flow shape."
     assert (
         estimator["postprocess"][0]["target_height"],
         estimator["postprocess"][0]["target_width"],
-    ) == (64, 64), "DIS-JAX postprocessing must retain its 64x64 default."
-
-
-@pytest.mark.parametrize("image_shape", [250, 0, -256])
-def test_resolution_off_the_camera_roi_step_is_rejected(
-    image_shape: int,
-) -> None:
-    """A width the camera cannot take is refused at configuration time."""
-    with pytest.raises(ValueError, match="multiple of 4"):
-        components.build_components(image_shape=image_shape)
-
-
-def test_resolution_below_the_estimator_minimum_is_rejected() -> None:
-    """A pipeline too small to match a patch is refused before it runs."""
-    assert vision_module._MIN_ESTIMATOR_INPUT == 152, (
-        "the shipped dis_jax settings halve the input three times and match "
-        "19-pixel patches, so their minimum input is 152 (documented in "
-        "docs/experiments/setup_v0/viewer_demo.md)"
-    )
-    with pytest.raises(ValueError, match="below the 152 the flow estimator"):
-        components.build_components(image_shape=148)
+    ) == flow, "Flow postprocessing must produce the configured flow shape."
 
 
 @pytest.mark.parametrize(
     ("vision_mode", "ground_truth_flow", "estimator"),
     [("images", False, "dis_jax"), ("images_flow", True, "ground_truth")],
 )
-def test_runs_without_flow_estimation_accept_any_resolution(
+def test_flow_publication_selects_the_estimator(
     vision_mode: str, ground_truth_flow: bool, estimator: str
 ) -> None:
-    """The estimator's minimum binds only when the estimator runs."""
+    """A run that publishes no estimated flow carries no live estimator."""
     vision = next(
         item.config
         for item in components.build_components(
-            image_shape=16,
+            image_shape=(16, 16),
             vision_mode=cast(VisionMode, vision_mode),
             ground_truth_flow=ground_truth_flow,
         )
@@ -250,7 +229,7 @@ def test_runs_without_flow_estimation_accept_any_resolution(
     assert vision["image_display_shape"] == (
         16,
         16,
-    ), "A run that estimates no flow must accept a tiny pipeline."
+    ), "The pipeline shape must reach the published payload either way."
 
 
 def test_hardware_keeps_its_calibrated_crop(
@@ -263,16 +242,21 @@ def test_hardware_keeps_its_calibrated_crop(
     where the calibration put it.
     """
     monkeypatch.setattr(vision_module, "RUN_ON_HARDWARE", True)
-    vision = vision_module.build_vision_config(image_shape=512)
+    vision = vision_module.build_vision_config(image_shape=(512, 512))
     camera = vision["camera_config"]
 
-    assert (camera["image_width"], camera["image_height"]) == (
-        1156,
-        904,
+    configured = vision_module.camera_config()["hardware"]
+
+    assert (
+        camera["image_width"],
+        camera["image_height"],
+    ) == (
+        configured["image_width"],
+        configured["image_height"],
     ), "The calibrated crop must not follow the scaling axis."
     assert (camera["offset_x"], camera["offset_y"]) == (
-        172,
-        168,
+        configured["offset_x"],
+        configured["offset_y"],
     ), "The calibrated offsets must not follow the scaling axis."
     assert "sim_config" not in camera, "Hardware must not carry a sim camera."
     assert (
@@ -290,13 +274,13 @@ def test_hardware_keeps_its_calibrated_crop(
 def test_non_positive_topic_hz_is_rejected() -> None:
     """A rate that cannot pace anything fails before the components exist."""
     with pytest.raises(ValueError, match="topic_hz must be positive"):
-        components.build_components(image_shape=256, topic_hz=0.0)
+        components.build_components(image_shape=(256, 256), topic_hz=0.0)
 
 
 def test_gpu_rate_and_normal_agent_observations_are_preserved() -> None:
     """Scaling controls reach components without manufacturing vision agents."""
     built = components.build_components(
-        topic_hz=100.0, image_shape=256, vision_gpu=1
+        topic_hz=100.0, image_shape=(256, 256), vision_gpu=1
     )
     by_name = {item.name: item.config for item in built}
     agents = components.build_agents(topic_hz=100.0)
@@ -328,7 +312,7 @@ def test_gpu_rate_and_normal_agent_observations_are_preserved() -> None:
 
 def test_viewer_wiring_does_not_change_payload_shape() -> None:
     """Browser display wiring cannot rewrite the benchmark payload shape."""
-    built = components.build_components(image_shape=1024)
+    built = components.build_components(image_shape=(1024, 1024))
     original = next(
         item.config for item in built if item.name == components.VISION
     )["image_display_shape"]
@@ -398,7 +382,7 @@ def test_hydra_config_composes_scaling_and_duration_axes() -> None:
         cfg = compose(
             config_name="config",
             overrides=[
-                "image_shape=512",
+                "image_shape=[512, 512]",
                 "topic_hz=10",
                 "vision_mode=flow",
                 "vision_gpu=1",
@@ -410,7 +394,10 @@ def test_hydra_config_composes_scaling_and_duration_axes() -> None:
     resolved = OmegaConf.to_container(cfg, resolve=True)
 
     assert isinstance(resolved, dict), "Hydra must compose a mapping."
-    assert resolved["image_shape"] == 512, "Hydra must override image_shape."
+    assert resolved["image_shape"] == [
+        512,
+        512,
+    ], "Hydra must override image_shape."
     assert resolved["topic_hz"] == 10, "Hydra must override topic_hz."
     assert resolved["vision_mode"] == "flow", "Hydra must override the mode."
     assert resolved["vision_gpu"] == 1, "Hydra must override vision_gpu."
@@ -443,7 +430,7 @@ def test_training_run_name_uses_explicit_rate_only_for_multirun(
     """Single runs keep default naming while sweeps identify scaling axes."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
     base = {
-        "image_shape": 256,
+        "image_shape": [256, 256],
         "topic_hz": 30.0,
         "vision_mode": "images_flow",
     }
@@ -453,7 +440,7 @@ def test_training_run_name_uses_explicit_rate_only_for_multirun(
     ), "A normal single run must delegate naming to run_demo."
     sweep = {**base, "_hydra_multirun": True}
     assert run_one_module._run_name(sweep) == (
-        "viewer_demo_v0_shape256_hz30_images_flow_20260809-120000"
+        "viewer_demo_v0_shape256x256_hz30_images_flow_20260809-120000"
     ), "A multirun name must contain all scaling axes."
 
 
@@ -463,14 +450,14 @@ def test_multirun_name_omits_null_topic_rate(
     """A sweep retaining component rates must not invent a rate segment."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
     config = {
-        "image_shape": 256,
+        "image_shape": [256, 256],
         "topic_hz": None,
         "vision_mode": "images_flow",
         "_hydra_multirun": True,
     }
 
     assert run_one_module._run_name(config) == (
-        "viewer_demo_v0_shape256_images_flow_20260809-120000"
+        "viewer_demo_v0_shape256x256_images_flow_20260809-120000"
     ), "A null topic_hz must be omitted from the multirun name."
 
 
@@ -508,14 +495,15 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
 
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
-    cfg = OmegaConf.create({"image_shape": 256})
+    cfg = OmegaConf.create({"image_shape": [256, 256]})
 
     dispatcher.main.__wrapped__(cfg)
 
     assert len(calls) == 1, "Each Hydra job must dispatch exactly one child."
-    assert (
-        calls[0][0]["image_shape"] == 256
-    ), "The resolved config must reach the dispatcher."
+    assert calls[0][0]["image_shape"] == [
+        256,
+        256,
+    ], "The resolved config must reach the dispatcher."
     assert (
         calls[0][0]["_hydra_multirun"] is False
     ), "A single run must be identified for the isolated child."
@@ -581,7 +569,7 @@ def test_multirun_relies_on_hydra_progress_output(
     dispatcher.main.__wrapped__(
         OmegaConf.create(
             {
-                "image_shape": 256,
+                "image_shape": [256, 256],
                 "topic_hz": 30.0,
                 "vision_mode": "flow",
                 "max_steps_per_episode": 300,
@@ -630,7 +618,7 @@ def test_dispatcher_marks_a_bounded_multirun_job(
     dispatcher.main.__wrapped__(
         OmegaConf.create(
             {
-                "image_shape": 256,
+                "image_shape": [256, 256],
                 "topic_hz": None,
                 "vision_mode": "images_flow",
                 "max_steps_per_episode": 30,
@@ -649,7 +637,7 @@ def test_run_one_loads_resolved_yaml(
 ) -> None:
     """The isolated child loads the fully resolved Hydra configuration."""
     config = {
-        "image_shape": 256,
+        "image_shape": [256, 256],
         "vision_mode": "images_flow",
         "vision_gpu": 0,
         "topic_hz": 30.0,
