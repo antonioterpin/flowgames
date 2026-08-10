@@ -11,6 +11,7 @@ from stable_baselines3 import PPO
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 from flowgames.types import ActionValue
 
@@ -140,7 +141,13 @@ def launch_ppo_agent(
         os.makedirs(model_dir, exist_ok=True)
 
     try:
-        model.learn(total_timesteps=total_timesteps)
+        try:
+            model.learn(total_timesteps=total_timesteps)
+        except FlowGamesRunDoneError:
+            # SB3 collects full n_steps rollout chunks, so the last chunk
+            # can overrun the environment's episode budget; the run ending
+            # mid-collection still leaves a model worth keeping.
+            pass
         model.save(model_path)
     finally:
         env.close()
