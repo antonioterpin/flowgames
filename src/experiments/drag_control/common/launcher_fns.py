@@ -5,6 +5,7 @@ from typing import Any
 
 from tinyros import TinyNetworkConfig
 
+from experiments.drag_control.common.agents.oracle import launch_oracle_agent
 from experiments.drag_control.common.filters import identity_filter_factory
 from flowgames.actuation import launch_actuator
 from flowgames.agents.types import AgentsConfig
@@ -64,4 +65,5 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_filter_bank": launch_filter_bank,
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
+    "launch_oracle_agent": launch_oracle_agent,
 }

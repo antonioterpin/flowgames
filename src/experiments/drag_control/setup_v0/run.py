@@ -63,6 +63,12 @@ def main(cfg: DictConfig) -> None:
         vision_container, dict
     ), "The vision section must be a mapping."
     vision_overrides = cast(dict[str, Any], vision_container)
+    oracle_sine: dict[str, Any] | None = None
+    if "sine" in cfg.agent:
+        oracle_sine = cast(
+            dict[str, Any],
+            OmegaConf.to_container(cfg.agent.sine, resolve=True),
+        )
 
     timestamp: str = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
     training_run_name: str = f"{agent_type}_drag_v0_{timestamp}"
@@ -99,6 +105,7 @@ def main(cfg: DictConfig) -> None:
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
             logdir=logdir,
+            oracle_sine=oracle_sine,
         )
 
         (

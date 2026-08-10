@@ -1,0 +1,9 @@
+# Scripted-sine oracle: the known-optimal open-loop policy through the
+# unchanged env, reset, and reward plumbing (calibration; no learning).
+type: oracle
+max_episodes: 2
+flow: false
+estimator: dis_jax
+sine:
+  amp: 1.0
+  freq_hz: 3.0

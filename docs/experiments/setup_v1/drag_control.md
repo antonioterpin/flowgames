@@ -36,7 +36,7 @@ All motors communicate over CAN (channel 0, 1 Mbit/s).
 defaults:
   - agent: ppo
   - cylinders: one
-  - propellers: three
+  - propellers: two
   - _self_
 
 mode: drag_reduction  # drag_reduction | drag_increase
@@ -101,7 +101,7 @@ Outputs:
 
 ## Modes of operation
 
-### PPO, default 1 cylinder + 3 propellers
+### PPO, default 1 cylinder + 2 propellers
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
@@ -115,6 +115,19 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v1.run \
     agent=dreamer cylinders=three agent.flow=true
 ```
+
+### Scripted-sine oracle (calibration, no learning)
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v1.run agent=oracle \
+    mode=drag_reduction agent.sine.freq_hz=3.0 agent.sine.amp=1.0
+```
+
+`agent=oracle` drives every commanded cylinder with one fixed sine
+through the unchanged env, reset, and reward plumbing, and logs each
+episode's mean per-step reward at episode end -- the instrument for
+calibrating signs and reward values before any RL run.
 
 ### Multirun over reward modes
 

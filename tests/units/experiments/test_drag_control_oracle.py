@@ -1,0 +1,166 @@
+"""Tests for the drag_control scripted-sine oracle agent.
+
+The oracle drives the known-optimal open-loop sine through the same
+gymnasium wrapper the PPO agent trains against, so the reward path can
+be calibrated with zero learning in the loop: one action per complete
+observation delivery, the phase advancing at the env step rate and
+restarting per episode, and a clean exit when the run's episode budget
+is exhausted.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_module
+
+from experiments.drag_control.common.agents.oracle import launch_oracle_agent
+from experiments.drag_control.setup_v0.configs.agents import (
+    build_agents_config,
+)
+from experiments.drag_control.setup_v0.configs.network import NETWORK_CONFIG
+from experiments.drag_control.setup_v0.configs.oracle_agent import (
+    build_oracle_agent_config,
+)
+from experiments.drag_control.setup_v0.process_configs import (
+    build_process_configs as build_process_configs_v0,
+)
+from tests.support.fake_portal import FakePortalClient
+
+_CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
+
+_FLOW_SHAPE = (16, 16, 2)
+_AMP = 0.5
+_FREQ_HZ = 3.0
+_STEPS = 5
+
+
+def _feedback(**flags: Any) -> dict[str, Any]:
+    """A complete v0 oracle observation delivery.
+
+    Args:
+        flags: Overrides merged over the default delivery fields.
+
+    Returns:
+        A FlowGamesFeedback dict for the scripted client.
+    """
+    feedback: dict[str, Any] = {
+        "ready": True,
+        "complete": True,
+        "observation": {
+            "torque.filtered": 0.0,
+            "cylinder.speed": np.zeros(1, dtype=np.float32),
+            "agent.previous_action": np.zeros(1, dtype=np.float32),
+        },
+        "reward": 0.25,
+        "episode_done": False,
+        "run_done": False,
+    }
+    feedback.update(flags)
+    return feedback
+
+
+def test_oracle_drives_the_sine_and_exits_at_run_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One sine action per step, phase at the env rate, clean run end."""
+    config = build_oracle_agent_config(
+        flow_field=False,
+        flow_shape=_FLOW_SHAPE,
+        sine_amp=_AMP,
+        sine_freq_hz=_FREQ_HZ,
+    )
+    # _STEPS steps, the last ending the episode; the reset after it finds
+    # the run over.
+    feedbacks = [_feedback() for _ in range(_STEPS)]
+    feedbacks.append(_feedback(episode_done=True))
+    run_over = {
+        "ready": False,
+        "observation": None,
+        "reward": None,
+        "episode_done": False,
+        "run_done": True,
+    }
+    client = FakePortalClient(
+        [_feedback(), *feedbacks], exhausted_feedback=run_over
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+
+    launch_oracle_agent(config, build_agents_config(False), NETWORK_CONFIG)
+
+    assert client.closed, "The oracle must close its env on the way out."
+    steps_hz = float(config["steps_hz"])
+    expected = [
+        _AMP * math.sin(2.0 * math.pi * _FREQ_HZ * step / steps_hz)
+        for step in range(_STEPS + 1)
+    ]
+    sent = [
+        float(np.ravel(action["actions"]["cylinder.speed_command"])[0])
+        for action in client.actions
+    ]
+    assert sent == pytest.approx(expected, abs=1e-6), (
+        "The commanded sequence must be the sine sampled once per env "
+        "step at the polling rate."
+    )
+
+
+def test_v0_process_configs_wire_the_oracle() -> None:
+    """agent=oracle selects the oracle launcher and carries the sine."""
+    configs = build_process_configs_v0(
+        agent_type="oracle",
+        flow_field=False,
+        estimator="dis_jax",
+        vision_overrides=None,
+        max_episodes=2,
+        max_steps_per_episode=10,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+        oracle_sine={"amp": 1.0, "freq_hz": 3.0},
+    )
+    agent = configs["agent0"]
+    assert (
+        agent["launch_fn_name"] == "launch_oracle_agent"
+    ), "The oracle type must dispatch to the oracle launcher."
+    assert agent["config"]["sine"] == {
+        "amp": 1.0,
+        "freq_hz": 3.0,
+    }, "The sine parameters must reach the agent config."
+
+    with pytest.raises(ValueError, match="oracle_sine"):
+        build_process_configs_v0(
+            agent_type="oracle",
+            flow_field=False,
+            estimator="dis_jax",
+            vision_overrides=None,
+            max_episodes=2,
+            max_steps_per_episode=10,
+            model_save_path="/tmp/model",
+            logdir="/tmp/logs",
+        )
+
+
+@pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
+def test_oracle_yaml_composes_with_the_documented_overrides(
+    setup: str,
+) -> None:
+    """agent=oracle plus the protocol's sine overrides compose cleanly."""
+    with initialize_config_module(
+        config_module=f"experiments.drag_control.{setup}.configs",
+        version_base=None,
+    ):
+        cfg = compose(
+            config_name="config",
+            overrides=["agent=oracle", "agent.sine.freq_hz=1.0"],
+        )
+    assert (
+        cfg.agent.type == "oracle"
+    ), "The oracle agent group must select the oracle type."
+    assert (
+        float(cfg.agent.sine.freq_hz) == 1.0
+    ), "The documented sine overrides must land without a + prefix."
+    assert not bool(
+        cfg.agent.flow
+    ), "The oracle needs no flow observation by default."

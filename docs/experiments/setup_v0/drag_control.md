@@ -111,6 +111,19 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v0.run agent=dreamer
 ```
 
+### Scripted-sine oracle (calibration, no learning)
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v0.run agent=oracle \
+    mode=drag_reduction agent.sine.freq_hz=3.0 agent.sine.amp=1.0
+```
+
+`agent=oracle` drives every commanded cylinder with one fixed sine
+through the unchanged env, reset, and reward plumbing, and logs each
+episode's mean per-step reward at episode end -- the instrument for
+calibrating signs and reward values before any RL run.
+
 ### Multirun over reward modes
 
 ```bash

@@ -16,6 +16,9 @@ from experiments.drag_control.setup_v0.configs.dreamer_agent import (
     build_dreamer_agent_config,
 )
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
+from experiments.drag_control.setup_v0.configs.oracle_agent import (
+    build_oracle_agent_config,
+)
 from experiments.drag_control.setup_v0.configs.ppo_agent import (
     build_ppo_agent_config,
 )
@@ -33,11 +36,12 @@ def build_process_configs(
     max_steps_per_episode: int,
     model_save_path: str,
     logdir: str,
+    oracle_sine: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a drag_control run.
 
     Args:
-        agent_type: ``"ppo"`` or ``"dreamer"``.
+        agent_type: ``"ppo"``, ``"dreamer"``, or ``"oracle"``.
         flow_field: Whether the agent observes the flow grid.
         estimator: Flow-field estimator name (a variant under
             ``common/configs/flow_estimators`` or the shared default).
@@ -47,6 +51,8 @@ def build_process_configs(
         max_steps_per_episode: Steps per episode.
         model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory (unused for PPO).
+        oracle_sine: The oracle's ``sine`` section (``amp``,
+            ``freq_hz``); required exactly for ``agent_type="oracle"``.
 
     Returns:
         A mapping from node/agent name to its process config dict (type,
@@ -72,6 +78,17 @@ def build_process_configs(
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
+        )
+    elif agent_type == "oracle":
+        if oracle_sine is None:
+            raise ValueError(
+                "agent_type 'oracle' requires the oracle_sine section."
+            )
+        agent_cfg = build_oracle_agent_config(
+            flow_field=flow_field,
+            flow_shape=flow_shape,
+            sine_amp=float(oracle_sine["amp"]),
+            sine_freq_hz=float(oracle_sine["freq_hz"]),
         )
     else:
         agent_cfg = build_dreamer_agent_config(

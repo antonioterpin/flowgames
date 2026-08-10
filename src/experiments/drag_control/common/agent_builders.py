@@ -32,7 +32,15 @@ __all__ = [
 # both PPO and Dreamer poll observations at the same rate. This is a rate, not
 # a period: ``1 / POLLING_TIME_S`` here would mean 100 kHz and spin the RPC
 # loop every 10 us for no fresher observations.
-_OBS_POLLING_HZ: float = 30.0
+#
+# 3x the 30 Hz publishers (the viewer's pull convention): a fresh sample
+# is noticed within a third of its period, so the step cadence tracks
+# the publisher rate instead of beating against a same-rate sleep.
+_OBS_POLLING_HZ: float = 90.0
+
+# The environment step rate: one step per fresh 30 Hz publisher sample,
+# whatever the polling rate above.
+_ENV_STEP_HZ: float = 30.0
 
 
 def _obs_shapes(
@@ -171,6 +179,58 @@ def build_ppo_drag_control_config(
         "total_timesteps": max_episodes * max_steps_per_episode,
         "policy": "MlpPolicy",
         "model_save_path": model_save_path,
+    }
+
+
+def build_oracle_drag_control_config(
+    *,
+    topics: Any,
+    nodes: Any,
+    agents: Any,
+    action_dim: int,
+    motor_speed_dim: int,
+    flow_field: bool,
+    flow_shape: tuple[int, int, int],
+    sine_amp: float,
+    sine_freq_hz: float,
+) -> dict[str, Any]:
+    """Build the scripted-sine oracle agent config for drag_control.
+
+    The oracle drives the known-optimal open-loop sine through the
+    unchanged env, reset, and reward plumbing, so the reward path can be
+    calibrated with zero learning in the loop.
+
+    Args:
+        topics: Setup-specific ``Topics`` class supplying topic-name
+            constants.
+        nodes: Setup-specific ``Nodes`` class supplying the env node
+            name.
+        agents: Setup-specific ``Agents`` class supplying the agent id.
+        action_dim: Agent action dimension (the agent-commanded cylinder
+            count); every cylinder gets the same sine.
+        motor_speed_dim: Width of the published motor-speed array.
+        flow_field: Whether the agent observes the optical flow grid.
+        flow_shape: Shape of the published flow grid.
+        sine_amp: Normalized sine amplitude in [-1, 1].
+        sine_freq_hz: Sine frequency in Hz.
+
+    Returns:
+        The oracle agent config dict consumed by the agent process.
+    """
+    return {
+        "env_wrapper_config": _env_wrapper_config(
+            topics=topics,
+            nodes=nodes,
+            agents=agents,
+            action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
+            flow_field=flow_field,
+            flow_shape=flow_shape,
+        ),
+        "sine": {"amp": float(sine_amp), "freq_hz": float(sine_freq_hz)},
+        # The env-side step rate the sine phase advances at: one complete
+        # observation delivery per fresh publisher sample.
+        "steps_hz": _ENV_STEP_HZ,
     }
 
 

@@ -67,6 +67,12 @@ def main(cfg: DictConfig) -> None:
         vision_container, dict
     ), "The vision section must be a mapping."
     vision_overrides = cast(dict[str, Any], vision_container)
+    oracle_sine: dict[str, Any] | None = None
+    if "sine" in cfg.agent:
+        oracle_sine = cast(
+            dict[str, Any],
+            OmegaConf.to_container(cfg.agent.sine, resolve=True),
+        )
 
     layout: MotorLayout = build_motor_layout(
         prop_ids=list[int](cfg.propellers.prop_ids),
@@ -115,6 +121,7 @@ def main(cfg: DictConfig) -> None:
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
             logdir=logdir,
+            oracle_sine=oracle_sine,
         )
 
         (
