@@ -50,9 +50,7 @@ def test_v0_viewer_overlays_the_cylinder_on_the_maxon_cap() -> None:
     assert (
         commanded["scale"] == max_rpm
     ), "The normalized command must be scaled onto the RPM axis."
-    assert (
-        measured["scale"] == 1.0
-    ), "The measured speed is already in RPM."
+    assert measured["scale"] == 1.0, "The measured speed is already in RPM."
     assert (
         commanded["node"] == "environment"
     ), "The commanded series reads the env's cached action."
@@ -115,24 +113,29 @@ def test_maybe_add_viewer_leaves_the_module_registries_alone() -> None:
     )
 
     assert (
-        launcher_fns == launcher_before and reward_fns == rewards_before
-    ), "A multirun shares the module registries; a run must not grow them."
+        launcher_fns == launcher_before
+    ), "A multirun shares the module launcher registry; runs must not grow it."
+    assert (
+        reward_fns == rewards_before
+    ), "A multirun shares the module reward registry; runs must not grow it."
     assert (
         VIEWER_AGENT_ID in process_configs
     ), "The viewer must be registered as one more process."
     assert (
         process_configs[VIEWER_AGENT_ID]["type"] == "agent"
     ), "The viewer joins as an agent, not a component."
-    assert reward_key is not None and rewards_run[reward_key](None) == 0.0, (
+    assert reward_key is not None, "The viewer must get a reward key."
+    assert rewards_run[reward_key](None) == 0.0, (
         "The viewer must carry the zero reward: it displays and never "
         "optimizes."
     )
-    assert obs_spec is not None and "torque.filtered" in obs_spec, (
-        "The viewer's obs spec must carry the topics its panels stream."
-    )
-    assert set(launcher_run) - set(launcher_before), (
-        "The run's registry copy must gain the viewer launcher."
-    )
+    assert obs_spec is not None, "The viewer must get an obs spec."
+    assert (
+        "torque.filtered" in obs_spec
+    ), "The viewer's obs spec must carry the topics its panels stream."
+    assert set(launcher_run) - set(
+        launcher_before
+    ), "The run's registry copy must gain the viewer launcher."
 
 
 def test_maybe_add_viewer_disabled_is_a_no_op() -> None:
@@ -144,13 +147,15 @@ def test_maybe_add_viewer_disabled_is_a_no_op() -> None:
         launcher_fns=launcher_fns,
         reward_fns=reward_fns,
     )
-    assert (
-        not process_configs and obs_spec is None and reward_key is None
-    ), "Disabled means disabled: no process, no spec, no reward key."
-    assert (
-        launcher_run == dict(launcher_fns)
-        and rewards_run == dict(reward_fns)
-    ), "The run still gets registry copies to pass to the environment."
+    assert not process_configs, "Disabled must register no process."
+    assert obs_spec is None, "Disabled must yield no obs spec."
+    assert reward_key is None, "Disabled must yield no reward key."
+    assert launcher_run == dict(
+        launcher_fns
+    ), "The run still gets a launcher-registry copy for the environment."
+    assert rewards_run == dict(
+        reward_fns
+    ), "The run still gets a reward-registry copy for the environment."
 
 
 def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
@@ -162,8 +167,12 @@ def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
     )
 
     viewer = agents_config.agents[VIEWER_AGENT_ID]
-    assert viewer.async_obs and viewer.async_actions, (
-        "The viewer is a display loop; a barrier it joined would stall "
+    assert viewer.async_obs, (
+        "The viewer is a display loop; an obs barrier it joined would "
+        "stall the training agent."
+    )
+    assert viewer.async_actions, (
+        "The viewer never acts; an action barrier it joined would stall "
         "the training agent."
     )
     assert (
@@ -174,9 +183,9 @@ def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
     ], "The viewer observes exactly what its panels stream."
 
     without = build_agents_config(False)
-    assert VIEWER_AGENT_ID not in without.agents, (
-        "Without a viewer spec the agents config must stay single-agent."
-    )
+    assert (
+        VIEWER_AGENT_ID not in without.agents
+    ), "Without a viewer spec the agents config must stay single-agent."
 
 
 def test_agents_config_rejects_a_spec_without_a_reward_key() -> None:

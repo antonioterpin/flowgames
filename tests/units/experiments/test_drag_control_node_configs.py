@@ -282,6 +282,7 @@ def test_env_configs_take_the_reset_values_from_the_config() -> None:
         prop_baseline=0.31,
         reset_settle_s=1.5,
         experiment_name="test",
+        reset_sim=False,
     )
     stages = v0["reset_spec"]
     assert stages[0][1][1].data["values"] == [
@@ -309,6 +310,7 @@ def test_env_configs_take_the_reset_values_from_the_config() -> None:
         max_steps_per_episode=9,
         reset_settle_s=2.5,
         experiment_name="test",
+        reset_sim=False,
     )
     assert (
         v1["reset_spec"][2][0][1].data["duration"] == 2.5

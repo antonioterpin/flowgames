@@ -25,6 +25,7 @@ from experiments.drag_control.setup_v1.build_config import (
     build_env_config,
     build_motor_layout,
     build_viewer_config,
+    fill_simulation_defaults,
 )
 from experiments.drag_control.setup_v1.configs.agents import (
     Agents,
@@ -37,6 +38,7 @@ from experiments.drag_control.setup_v1.process_configs import (
 )
 from experiments.drag_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 
@@ -86,69 +88,83 @@ def main(cfg: DictConfig) -> None:
         f"n_cylinders={layout.n_cylinders} n_props={layout.n_props}"
     )
 
-    env_config: dict[str, Any] = build_env_config(
-        training_run_name=training_run_name,
-        layout=layout,
-        max_episodes=max_episodes,
-        max_steps_per_episode=max_steps_per_episode,
-        reset_settle_s=float(cfg.reset_settle_s),
-        experiment_name=EXPERIMENT_NAME,
+    channel = maybe_start_channel(
+        fill_simulation_defaults(
+            cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True)),
+            prop_speeds_rpm=list[float](cfg.propellers.prop_speeds_rpm),
+        )
     )
+    try:
+        env_config: dict[str, Any] = build_env_config(
+            training_run_name=training_run_name,
+            layout=layout,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            reset_settle_s=float(cfg.reset_settle_s),
+            experiment_name=EXPERIMENT_NAME,
+            reset_sim=channel is not None,
+        )
 
-    process_configs: dict[str, dict[str, Any]] = build_process_configs(
-        agent_type=agent_type,
-        layout=layout,
-        flow_field=flow_field,
-        estimator=estimator,
-        vision_overrides=vision_overrides,
-        max_episodes=max_episodes,
-        max_steps_per_episode=max_steps_per_episode,
-        model_save_path=model_save_path,
-        logdir=logdir,
-    )
+        process_configs: dict[str, dict[str, Any]] = build_process_configs(
+            agent_type=agent_type,
+            layout=layout,
+            flow_field=flow_field,
+            estimator=estimator,
+            vision_overrides=vision_overrides,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            model_save_path=model_save_path,
+            logdir=logdir,
+        )
 
-    launcher_registry, reward_registry, viewer_obs_spec, viewer_reward_key = (
-        maybe_add_viewer(
+        (
+            launcher_registry,
+            reward_registry,
+            viewer_obs_spec,
+            viewer_reward_key,
+        ) = maybe_add_viewer(
             build_viewer_config(layout) if viewer_enabled else None,
             process_configs=process_configs,
             launcher_fns=launcher_fns,
             reward_fns=reward_fns,
         )
-    )
 
-    base_agents_config: AgentsConfig = build_agents_config(
-        flow_field,
-        viewer_obs_spec=viewer_obs_spec,
-        viewer_reward_key=viewer_reward_key,
-    )
-    agents_config: AgentsConfig = base_agents_config.update(
-        agents={
-            **base_agents_config.agents,
-            Agents.AGENT_0: base_agents_config.agents[Agents.AGENT_0].update(
-                reward_fn=reward_mode
-            ),
-        }
-    )
+        base_agents_config: AgentsConfig = build_agents_config(
+            flow_field,
+            viewer_obs_spec=viewer_obs_spec,
+            viewer_reward_key=viewer_reward_key,
+        )
+        agents_config: AgentsConfig = base_agents_config.update(
+            agents={
+                **base_agents_config.agents,
+                Agents.AGENT_0: base_agents_config.agents[
+                    Agents.AGENT_0
+                ].update(reward_fn=reward_mode),
+            }
+        )
 
-    run_flowgames_experiment(
-        experiment_name=EXPERIMENT_NAME,
-        training_run_name=training_run_name,
-        network_config=NETWORK_CONFIG,
-        process_configs=process_configs,
-        env_config=env_config,
-        launcher_fns=launcher_registry,
-        reward_fns=reward_registry,
-        agents_config=agents_config,
-        wandb_extras={
-            "agent": agent_type,
-            "mode": reward_mode,
-            "flow": flow_field,
-            "estimator": estimator,
-            "n_cylinders": layout.n_cylinders,
-            "n_props": layout.n_props,
-        },
-        log_tag=_LOG_TAG,
-    )
+        run_flowgames_experiment(
+            experiment_name=EXPERIMENT_NAME,
+            training_run_name=training_run_name,
+            network_config=NETWORK_CONFIG,
+            process_configs=process_configs,
+            env_config=env_config,
+            launcher_fns=launcher_registry,
+            reward_fns=reward_registry,
+            agents_config=agents_config,
+            wandb_extras={
+                "agent": agent_type,
+                "mode": reward_mode,
+                "flow": flow_field,
+                "estimator": estimator,
+                "n_cylinders": layout.n_cylinders,
+                "n_props": layout.n_props,
+            },
+            log_tag=_LOG_TAG,
+        )
+    finally:
+        if channel is not None:
+            channel.close()
 
 
 if __name__ == "__main__":

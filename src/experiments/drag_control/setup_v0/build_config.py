@@ -33,6 +33,7 @@ def build_env_config(
     prop_baseline: float,
     reset_settle_s: float,
     experiment_name: str,
+    reset_sim: bool,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
 
@@ -45,12 +46,28 @@ def build_env_config(
         reset_settle_s: Seconds the reset waits for the flow to settle
             before the torque reference is collected.
         experiment_name: Name of the experiment, recorded in the config.
+        reset_sim: Whether a simulated water channel is live for the
+            run; adds the reset stage that clears its state between
+            episodes.
 
     Returns:
         The environment config dict: command topics, the reset spec
         (zero the actuators, settle, then collect a torque reference),
         and run metadata (episode counts, step budget, names).
     """
+    # Unlike the open-loop sweeps, the torque reference is collected on
+    # both backends: the reward is reference-relative, so a sim run
+    # without the reference would raise on its first reward.
+    reset_spec: list[list[tuple[str, FlowGamesCmd]]] = []
+    if reset_sim:
+        reset_spec.append(
+            [
+                (
+                    Nodes.TORQUE,
+                    FlowGamesCmd(command="reset_simulation", data={}),
+                ),
+            ]
+        )
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": {
@@ -61,6 +78,7 @@ def build_env_config(
             Nodes.FILTER: Topics.FILTER_CMD,
         },
         "reset_spec": [
+            *reset_spec,
             [
                 (
                     Nodes.MOTOR,

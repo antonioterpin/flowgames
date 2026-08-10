@@ -17,6 +17,30 @@ reset_settle_s: 60.0
 # Normalized propeller speed held from reset for the whole episode.
 prop_baseline: 0.23
 
+# Actuator-topology node names the sim law reads to attribute the pushed
+# commands. Ignored on hardware.
+geometry:
+  cylinders: [cylinder]
+  propellers: [propellers]
+
+# Sim-only: host a water channel whose torque depends on the motor
+# action, so training has a designed optimum (drag_reduction: 3 Hz at
+# full amplitude; drag_increase: 1 Hz). The propellers slide the
+# resonance band around their 0.23 reset baseline, which equals
+# freq_shift_neutral so the band sits unshifted at baseline. Ignored on
+# hardware. See flowgames.sim_water_channel.laws.
+simulation:
+  law: factored_drag
+  sensor_topics: [torque]
+  sim_params:
+    window_s: 2.0
+    gain: 1.0
+    f_low: 1.0
+    f_high: 3.0
+    # Propeller -> resonance-frequency coupling.
+    freq_shift_gain: 2.0
+    freq_shift_neutral: 0.23
+
 # The vision node: values here edit the shared component config before
 # loading (shared/configs/vision.yaml carries the defaults). Every shape
 # the node runs at is a scalar key, e.g. vision.flow_input_height=256.

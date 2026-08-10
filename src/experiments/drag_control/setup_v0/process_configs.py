@@ -20,6 +20,7 @@ from experiments.drag_control.setup_v0.configs.ppo_agent import (
     build_ppo_agent_config,
 )
 from experiments.shared.composition import load_shared_config
+from experiments.shared.sim_channel import torque_sensor_config
 
 
 def build_process_configs(
@@ -101,7 +102,7 @@ def build_process_configs(
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": load_shared_config("torque_sensor"),
+            "config": torque_sensor_config(""),
         },
         Nodes.FILTER: {
             "type": "filter_bank",

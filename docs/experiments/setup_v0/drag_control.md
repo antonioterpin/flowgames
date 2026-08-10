@@ -50,6 +50,20 @@ cylinder command/feedback overlay. The viewer registers as one more
 async, non-acting agent on the environment, so it adds no node and no
 network connection.
 
+## Simulation
+
+With `FLOWGAMES_SIM=true` the run hosts a simulated water channel (the
+config's `simulation` section, default law `factored_drag`): the sim
+actuators push their commands to it and the sim torque sensor pulls the
+resulting torque, so the reward responds to the agent. The torque node
+gets the short-lag sim filter chain, each reset first clears the
+channel state, and the torque reference is still collected -- the
+reward is reference-relative on both backends. The shipped
+`prop_baseline` equals the law's `freq_shift_neutral`, so the resonance
+band sits unshifted and `drag_reduction`'s designed optimum is a 3 Hz
+full-amplitude cylinder oscillation (`drag_increase`: 1 Hz). Ignored on
+hardware.
+
 Per-agent overrides live under `configs/agent/`:
 
 ```yaml

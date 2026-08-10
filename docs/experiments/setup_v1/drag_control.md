@@ -51,6 +51,21 @@ a propeller drifting off its reset baseline is directly visible. The
 viewer registers as one more async, non-acting agent on the
 environment, so it adds no node and no network connection.
 
+## Simulation
+
+With `FLOWGAMES_SIM=true` the run hosts a simulated water channel (the
+config's `simulation` section, default law `wake_coupled_drag`): the
+sim actuators push their per-motor commands to it and the sim torque
+sensor pulls the resulting torque, so the reward responds to the agent.
+The `geometry` ids follow the selected cylinders/propellers presets,
+the torque node gets the short-lag sim filter chain, each reset first
+clears the channel state, and the torque reference is still collected
+-- the reward is reference-relative on both backends. A null
+`freq_shift_neutral` derives the neutral from the propeller preset's
+reset level at run time, so the resonance band sits unshifted at
+baseline and `drag_reduction`'s designed optimum is a full-amplitude
+cylinder oscillation at the 3 Hz band edge. Ignored on hardware.
+
 Per-agent overrides live under `configs/agent/`:
 
 ```yaml

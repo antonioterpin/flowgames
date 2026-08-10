@@ -169,6 +169,7 @@ def build_env_config(
     max_steps_per_episode: int,
     reset_settle_s: float,
     experiment_name: str,
+    reset_sim: bool,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
 
@@ -180,6 +181,9 @@ def build_env_config(
         reset_settle_s: Seconds the reset waits for the flow to settle
             before the torque reference is collected.
         experiment_name: Name of the experiment.
+        reset_sim: Whether a simulated water channel is live for the
+            run; adds the reset stage that clears its state between
+            episodes.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -188,6 +192,19 @@ def build_env_config(
     reset_zeros: list[float] = [0.0] * layout.n_total
     reset_baseline: list[float] = list[float](layout.reset_baseline)
 
+    # Unlike the open-loop sweeps, the torque reference is collected on
+    # both backends: the reward is reference-relative, so a sim run
+    # without the reference would raise on its first reward.
+    reset_spec: list[list[tuple[str, FlowGamesCmd]]] = []
+    if reset_sim:
+        reset_spec.append(
+            [
+                (
+                    Nodes.TORQUE,
+                    FlowGamesCmd(command="reset_simulation", data={}),
+                ),
+            ]
+        )
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": {
@@ -197,6 +214,7 @@ def build_env_config(
             Nodes.FILTER: Topics.FILTER_CMD,
         },
         "reset_spec": [
+            *reset_spec,
             [
                 (
                     Nodes.MOTORS,
@@ -259,6 +277,40 @@ def build_env_config(
         "max_episodes": max_episodes,
         "max_steps_per_episode": max_steps_per_episode,
     }
+
+
+def fill_simulation_defaults(
+    config: dict[str, Any], *, prop_speeds_rpm: list[float]
+) -> dict[str, Any]:
+    """Derive the wake law's neutral from the propeller reset level.
+
+    Follows the open-loop presets' convention: ``freq_shift_neutral``
+    equals the props' reset level -- the law's ``p``, the *signed* mean
+    propeller speed over ``prop_rpm_ref`` -- so the resonance band sits
+    unshifted at baseline and only a commanded deviation moves it. A
+    ``null`` neutral in the config selects this derivation; a number
+    pins it. With no propellers the neutral is irrelevant to the law
+    and set to ``1.0``.
+
+    Args:
+        config: The resolved run config; its ``simulation.sim_params``
+            section is filled in place.
+        prop_speeds_rpm: Signed reset RPM of each propeller.
+
+    Returns:
+        The same config, with a numeric ``freq_shift_neutral``.
+    """
+    simulation = config.get("simulation")
+    if not isinstance(simulation, dict):
+        return config
+    params: dict[str, Any] = simulation.setdefault("sim_params", {})
+    if params.get("freq_shift_neutral") is None:
+        prop_rpm_ref = float(params.get("prop_rpm_ref", 800.0))
+        speeds = [float(speed) for speed in prop_speeds_rpm]
+        params["freq_shift_neutral"] = (
+            sum(speeds) / len(speeds) / prop_rpm_ref if speeds else 1.0
+        )
+    return config
 
 
 def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
