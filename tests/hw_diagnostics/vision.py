@@ -343,7 +343,9 @@ def main() -> None:
         require.append("camera_config.laser_port")
     if args.flow:
         require.append("camera_config.homography")
-    config = load_local_config("vision", path=args.config, require=require)
+    config = load_local_config(
+        "camera_optolution", path=args.config, require=require
+    )
     if args.detect_port:
         detect_laser_port(config)
 

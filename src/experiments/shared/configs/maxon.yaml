@@ -8,7 +8,7 @@ protocol_stack_name: "MAXON SERIAL V2"
 # enable detect_port for this device: detection picks a tty path whose
 # number need not match the EPOS library's own enumeration.
 port: /dev/ttyUSB0
-epos_library_path: "/opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0"
+epos_library_path: null # machine-local: set in local.yaml
 # Safety limit; an experiment that drives faster overrides it explicitly.
 max_actuation_speed: 150.0
 counts_per_rev: 2560 # 640 * 4

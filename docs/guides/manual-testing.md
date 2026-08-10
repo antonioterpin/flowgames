@@ -6,7 +6,7 @@ End-to-end smoke checklist for verifying that the full FlowGames software stack 
 > For **manual testing of individual components** (actuators, sensors, cameras, etc.), see [Hardware Diagnostics](../hw_diagnostics/index.md). Those scripts let you test each subsystem in isolation without running a full experiment. There are also integrated demos available and remote streaming features.
 
 > [!NOTE]
-> **Fresh install**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `tests/hw_diagnostics/configs/local.yaml`. Set it up once before the first hardware run -- see [local configuration](../hw_diagnostics/local-config.md).
+> **Fresh install**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `local.yaml`. Set it up once before the first hardware run -- see [local configuration](../hw_diagnostics/local-config.md).
 
 ```{toctree}
 :maxdepth: 2

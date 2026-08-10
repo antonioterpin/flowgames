@@ -30,6 +30,7 @@ from experiments.open_loop_optimization.setup_v0.configs.network import (
     Topics,
 )
 from experiments.shared.agents import launch_sine_agent
+from experiments.shared.composition import load_shared_config
 from experiments.shared.data_collection import collect_torque_reference
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import SineSpec, parse_sine
@@ -210,9 +211,7 @@ def _motor_config(motor_team: TeamSpec | None) -> dict[str, Any]:
         The ``maxon.yaml`` config as a dict, with ``max_actuation_speed``
         overridden when the motor team requests it.
     """
-    cfg: dict[str, Any] = dict(
-        gg.load_configuration(f"{_SHARED_CFG_DIR}/maxon.yaml")
-    )
+    cfg: dict[str, Any] = dict(load_shared_config("maxon"))
     if motor_team is not None and motor_team.max_actuation_speed is not None:
         cfg["max_actuation_speed"] = float(motor_team.max_actuation_speed)
     return cfg
@@ -241,7 +240,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         Nodes.PROP: {
             "type": "propellers",
             "launch_fn_name": "launch_actuator",
-            "config": f"{_SHARED_CFG_DIR}/apisqueen.yaml",
+            "config": load_shared_config("apisqueen"),
         },
         Nodes.MOTOR: {
             "type": "cylinder_motor",

@@ -1,11 +1,12 @@
 # Machine-local configuration overlay -- template.
 #
-# Copy this file to local.yaml (same directory, git-ignored) and fill in the
-# values for YOUR tabletop water channel and the machine driving it. Each
-# top-level section is deep-merged over the committed config with the same
-# name (vision -> configs/vision.yaml, dashboard ->
-# configs/dashboard.yaml, ...): nested dicts merge key by key,
-# scalars and lists are replaced whole, and a null value counts as
+# Copy this file to local.yaml (repository root, git-ignored) and fill in
+# the values for YOUR tabletop water channel and the machine driving it.
+# Each top-level section is named after a config file's stem and is
+# deep-merged over that config wherever it is loaded (maxon ->
+# src/experiments/shared/configs/maxon.yaml, dashboard ->
+# tests/hw_diagnostics/configs/dashboard.yaml, ...): nested dicts merge key
+# by key, scalars and lists are replaced whole, and a null value counts as
 # "not set". The overlay also applies when a script is run with an explicit
 # --config.
 #
@@ -27,12 +28,12 @@ dashboard:
         config: src/experiments/shared/configs/torque_sensor.yaml
         serial: "87654321"
 
-vision:
+camera_optolution:
   camera_config:
     # Laser serial port. Discover it with:
     #   uv run python -m tests.hw_diagnostics.detect_port.laser
-    # (Or skip pinning it and pass --detect-port to the vision diagnostic;
-    # the dashboard camera section already sets detect_port: true.)
+    # (Or skip pinning it and leave detect_laser_port doing the resolution
+    # at launch.)
     laser_port: /dev/ttyUSB3
     # Homography from the AprilTag calibration workflow (see
     # docs/guides/manual-testing.md, "Vision -- camera + laser"):
@@ -54,14 +55,14 @@ maxon:
   epos_library_path: /opt/EposCmdLib_6.8.1.0/lib/x86_64/libEposCmd.so.6.8.1.0
 
 torque_sensor:
-  # Fallback data port used only when neither --detect-port nor --port is
-  # given. /dev/ttyUSB* numbering is not stable across replug, so prefer
-  # --detect-port; to fill this in anyway:
+  # Fallback data port used only when detection is off and no --port is
+  # given. /dev/ttyUSB* numbering is not stable across replug; to fill this
+  # in anyway:
   #   uv run python -m tests.hw_diagnostics.detect_port.torque_sensor
   port: /dev/ttyUSB0
 
 apisqueen:
   # Serial port of the Apisqueen ESC (an STM32 virtual COM port, typically
-  # /dev/ttyACM*). Check `ls /dev/ttyACM*`, or skip pinning it and pass
-  # --detect-port to the diagnostic (the dashboard already detects it).
+  # /dev/ttyACM*). Check `ls /dev/ttyACM*`, or leave detection to resolve
+  # it by USB identity.
   port: /dev/ttyACM0

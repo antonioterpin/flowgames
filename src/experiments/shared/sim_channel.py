@@ -7,9 +7,9 @@ import socket
 from pathlib import Path
 from typing import Any
 
-import goggles as gg
 from omegaconf import OmegaConf
 
+from experiments.shared.composition import load_shared_config
 from flowgames import settings
 from flowgames.sim_water_channel.laws import get_law
 from flowgames.sim_water_channel.rpc import ChannelStateServer
@@ -23,13 +23,12 @@ __all__ = [
 ]
 
 
-def torque_sensor_config(shared_cfg_dir: str) -> str | dict[str, Any]:
+def torque_sensor_config(shared_cfg_dir: str) -> dict[str, Any]:
     """Return hardware torque config or its short-lag simulation variant."""
+    del shared_cfg_dir  # the shared loader owns the location
+    config: dict[str, Any] = load_shared_config("torque_sensor")
     if settings.RUN_ON_HARDWARE:
-        return f"{shared_cfg_dir}/torque_sensor.yaml"
-    config: dict[str, Any] = dict(
-        gg.load_configuration(f"{shared_cfg_dir}/torque_sensor.yaml")
-    )
+        return config
     config["filter_configs"] = [
         {"type": "ScaleFilter", "parameters": {"scale": -1.0}},
         {

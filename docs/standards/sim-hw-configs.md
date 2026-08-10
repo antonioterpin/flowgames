@@ -42,3 +42,16 @@ Derived values follow the same ownership rule: what a component can default
 from its own inputs (a published shape from the selected camera, a flow grid
 from the estimator's resize) is the component's to derive, not the caller's
 to precompute.
+
+## Machine identity lives in local.yaml
+
+The values identifying one tabletop water channel and the machine driving it
+-- device serials and ports, calibration results, vendor install paths --
+are not configuration either backend owns: they belong to the install.
+They live in the git-ignored `local.yaml` at the repository root
+(`flowgames.local_config`), with `local.yaml.example` as the template a new
+install copies; committed configs keep `null` sentinels in their place. Each
+overlay section is named after a config file's stem and deep-merges over
+that config wherever it is loaded -- the shared experiment configs, the
+diagnostics, and the dashboard all layer it. See
+`docs/hw_diagnostics/local-config.md` for the fresh-install walkthrough.

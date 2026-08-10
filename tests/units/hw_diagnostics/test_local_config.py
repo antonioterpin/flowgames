@@ -2,7 +2,7 @@
 
 The values identifying the tabletop water channel and the machine driving
 it (device serials, calibration results, vendor install paths) live in a
-git-ignored ``tests/hw_diagnostics/configs/local.yaml``, layered
+git-ignored ``local.yaml``, layered
 over the committed configs by ``load_local_config``: the overlay section named
 after the config deep-merges over the base file, keys still ``null`` after
 the merge are dropped, and a consumer's required keys fail at load time with
@@ -23,7 +23,8 @@ from tests.hw_diagnostics import _harness
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIGS_DIR = REPO_ROOT / "tests" / "hw_diagnostics" / "configs"
-EXAMPLE_PATH = CONFIGS_DIR / "local.yaml.example"
+SHARED_CONFIGS_DIR = REPO_ROOT / "src" / "experiments" / "shared" / "configs"
+EXAMPLE_PATH = REPO_ROOT / "local.yaml.example"
 
 _OverlayWriter = Callable[[str], None]
 
@@ -165,7 +166,7 @@ def test_missing_required_key_raises_with_fix_instructions(
         match=(
             r"Local value 'vision\.camera_config\.laser_port' for this "
             r"tabletop water channel is not set.*"
-            r"tests/hw_diagnostics/configs/local\.yaml\.example.*"
+            r"local\.yaml\.example \(repository root\).*"
             r"docs/hw_diagnostics/local-config\.md"
         ),
     ):
@@ -251,16 +252,16 @@ def _resolve(node: Any, path: tuple[Any, ...]) -> Any:
 
 
 def _committed_configs() -> list[tuple[str, Path]]:
-    """Every committed diagnostics config and its overlay section name."""
+    """Every committed base config and its overlay section name."""
     pairs = [
         (path.stem, path)
-        for path in sorted(CONFIGS_DIR.glob("*.yaml"))
-        if path.stem != "local"  # the git-ignored overlay itself
+        for directory in (CONFIGS_DIR, SHARED_CONFIGS_DIR)
+        for path in sorted(directory.glob("*.yaml"))
     ]
-    # The node-validation camera config shares the "vision" overlay section.
+    # The node-validation camera config shares the camera's overlay section.
     pairs.append(
         (
-            "vision",
+            "camera_optolution",
             REPO_ROOT
             / "tests/node_validation/vision_launcher/configs/vision.yaml",
         )

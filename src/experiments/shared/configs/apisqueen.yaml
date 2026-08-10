@@ -3,7 +3,7 @@ actuation_mode: speed
 # Serial port of the ESC (an STM32 virtual COM port). The number renumbers
 # across replugs; machine-local in local.yaml, or resolved by USB identity
 # when detect_port is set.
-port: /dev/ttyACM1
+port: null # machine-local: set in local.yaml
 baud_rate: 115200
 max_actuation_speed: 1.0
 n_actuators: 3

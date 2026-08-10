@@ -231,12 +231,17 @@ def test_sim_torque_config_is_clean_and_short(
 def test_hardware_torque_config_is_the_shared_yaml(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On hardware the untouched shared YAML (with its noise chain) loads."""
+    """On hardware the shared config loads with its noise chain untouched."""
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     cfg = torque_sensor_config(_SHARED_CFG_DIR)
+    assert isinstance(cfg, dict), "the helper must resolve a layered dict"
+    assert cfg["measure_hz"] == 1000, "the device rate must be the shared one"
     assert (
-        cfg == f"{_SHARED_CFG_DIR}/torque_sensor.yaml"
-    ), f"Hardware must load the shared YAML unchanged, got {cfg}"
+        cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+    ), "hardware must keep the shared noise chain's window"
+    assert (
+        "sim_config" not in cfg or cfg["sim_config"] == {}
+    ), "hardware must not gain the short-lag simulation variant"
 
 
 # --- setup_v1 wiring around the channel ------------------------------------
@@ -316,9 +321,11 @@ def test_v1_hardware_keeps_the_calibrated_reference(
     process_configs, env_config, _, reward_fns = v1.build_base_configs(
         _v1_teams()
     )
-    assert process_configs["torque"]["config"] == (
-        f"{_SHARED_CFG_DIR}/torque_sensor.yaml"
-    ), "Hardware must keep the shared torque YAML."
+    torque_cfg = process_configs["torque"]["config"]
+    assert isinstance(torque_cfg, dict), "the torque config must be resolved"
+    assert (
+        torque_cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+    ), "Hardware must keep the shared torque noise chain."
     reference = reward_fns["drag_reduction"]("team_cyl").keywords[
         "reference_key"
     ]

@@ -67,20 +67,20 @@ def test_v0_hardware_serial_ports_are_not_double_booked() -> None:
 
 
 @pytest.mark.parametrize("component", ["torque", "maxon", "apisqueen"])
-def test_v0_hardware_serial_devices_keep_a_fallback_port(
+def test_v0_serial_devices_resolve_by_detection_or_port(
     component: str,
 ) -> None:
-    """Auto-detection never removes the explicit port fallback.
+    """Every serial device has a way to find itself.
 
-    ``detect_port`` is resolved by the launcher on hardware only; the
-    literal ``port`` stays as the value used where detection is
-    unavailable.
+    A device either detects by USB identity at launch or states a port.
+    The renumbering devices detect, with their machine's fallback port in
+    ``local.yaml``; the Maxon states the tty path the actuator maps to
+    the EPOS enumeration index.
     """
     config = _v0_device_configs()[component]
-    assert config.get("port"), (
-        f"'{component}' must keep an explicit port fallback alongside "
-        "detect_port."
-    )
+    assert config.get("detect_port") or config.get(
+        "port"
+    ), f"'{component}' must detect its device or state a port."
 
 
 def test_v0_maxon_keeps_the_tty_to_epos_mapping() -> None:

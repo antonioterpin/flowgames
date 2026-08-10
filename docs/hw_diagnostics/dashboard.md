@@ -161,7 +161,7 @@ hardware and in simulation; change the YAML value to override it.
 
 Machine-local values (the torque amplifier serials, the calibration
 homography, port pins) are **not** in these committed files: they come from
-the git-ignored overlay `tests/hw_diagnostics/configs/local.yaml`, layered
+the git-ignored overlay `local.yaml`, layered
 over every config the dashboard loads. On a fresh install, set that up first -- see
 [local configuration](local-config.md); a node whose local values are
 still unset reports `missing` with the fix in its not-detected entry and the

@@ -122,7 +122,9 @@ def worker_camera() -> None:
         else ()
     )
     vision_config = load_local_config(
-        "vision", path=str(CONFIG_DIR / "vision.yaml"), require=require
+        "camera_optolution",
+        path=str(CONFIG_DIR / "vision.yaml"),
+        require=require,
     )
     vision_config["name"] = Nodes.VISION
     vision_config["run_start_time"] = time.perf_counter()

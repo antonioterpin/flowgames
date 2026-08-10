@@ -27,6 +27,7 @@ from experiments.open_loop_optimization.setup_v1.configs.network import (
     Topics,
 )
 from experiments.shared.agents import launch_sine_agent
+from experiments.shared.composition import load_shared_config
 from experiments.shared.data_collection import collect_torque_reference
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import (
@@ -238,7 +239,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
             "type": "motors",
             "launch_fn_name": "launch_actuator",
             "config": {
-                **gg.load_configuration(f"{_SHARED}/myactuator.yaml"),
+                **load_shared_config("myactuator"),
                 "motor_ids": motor_ids,
                 "max_actuation_speed": max_actuation_speed,
             },
