@@ -23,9 +23,11 @@ meaningfully on feedback.
 | Propellers        | Apisqueen ESC (serial, 3 propellers)  | 3   |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
 
-The cylinder motor and the propellers use separate serial ports, set
-in the base configs in `src/experiments/shared/configs/`
-(`maxon.yaml` and `apisqueen.yaml`).
+The cylinder motor and the propellers use separate serial ports: the
+base configs in `src/experiments/shared/configs/` (`maxon.yaml` and
+`apisqueen.yaml`) carry the device settings, and the machine-local port
+values come from the git-ignored `local.yaml`
+([local configuration](../../hw_diagnostics/local-config.md)).
 Replay is organized by *actuator group* (`props`, `motor`) rather than
 by individual motor id.
 

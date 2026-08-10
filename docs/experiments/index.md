@@ -44,8 +44,8 @@ src/experiments/
 └── <experiment>/                 # open_loop_optimization · drag_control ·
                                   # replay · viewer_demo
     ├── common/                   # shared across this experiment's setups
-    ├── setup_v0/                 # serial-rig wiring
-    └── setup_v1/                 # CAN-rig wiring
+    ├── setup_v0/                 # serial-setup wiring
+    └── setup_v1/                 # CAN-setup wiring
 ```
 
 A module belongs in `shared/` only when more than one experiment imports it;
@@ -58,8 +58,8 @@ and the replay agent under `replay/common/`.
 
 | Setup | Hardware | Pick when |
 |---|---|---|
-| `setup_v0` | Serial: Maxon EPOS2 cylinder motor + Apisqueen ESC (3 propellers) | Running on the legacy rig. Fixed hardware layout, no per-motor CAN addressing. |
-| `setup_v1` | CAN: MyActuator motors (1-6 cylinders, 1-3 propellers) | Running on the CAN rig. Supports dynamic motor layouts and adversarial / multi-team sweeps. |
+| `setup_v0` | Serial: Maxon EPOS2 cylinder motor + Apisqueen ESC (3 propellers) | Running on the serial setup. Fixed hardware layout, no per-motor CAN addressing. |
+| `setup_v1` | CAN: MyActuator motors (1-6 cylinders, 1-3 propellers) | Running on the CAN setup. Supports dynamic motor layouts and adversarial / multi-team sweeps. |
 
 Both setups share the Hydra-driven compact layout described below.
 
@@ -93,7 +93,7 @@ Agent-driven experiments pick them up through the `pkg://experiments.shared.conf
 Hydra searchpath; grid experiments load them by path.
 
 A hardware config describes a **device**, not a setup. A *setup* is just the
-collection of experiments wired for one research rig, and an experiment is free to
+collection of experiments wired for one setup, and an experiment is free to
 compose whatever devices it needs -- a future experiment could drive the Maxon motor
 and the MyActuators together. Keeping every base device config in one folder lets
 experiments mix and match them freely; splitting them into per-setup or
@@ -104,7 +104,7 @@ overrides -- under its `configs/` directory.
 
 ### Available experiments (setup v0)
 
-Setup v0 runs on the serial rig: a single Maxon EPOS2 cylinder motor and an Apisqueen ESC driving 3 propellers.
+Setup v0 runs on the serial setup: a single Maxon EPOS2 cylinder motor and an Apisqueen ESC driving 3 propellers.
 
 | Experiment | Description |
 |---|---|

@@ -11,7 +11,7 @@ entry point.
 | Component        | Model / Type                     | Qty |
 | ---------------- | -------------------------------- | --- |
 | Cylinders        | MyActuator CAN motors (IDs 1-6)  | 1-6 |
-| Propellers       | MyActuator CAN motors            | per preset `geometry` |
+| Propellers       | MyActuator CAN motors (IDs 19-24)| 1-2 |
 | Torque sensor    | Transmetra TD50 + GSV3 amplifier | 1   |
 
 All motors share a single CAN node (channel 0, 1 Mbit/s).
