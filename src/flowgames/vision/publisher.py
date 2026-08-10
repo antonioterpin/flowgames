@@ -94,13 +94,11 @@ class ImagePublisher(ComponentNode):
         self._camera_worker_error: str | None = None
         self._last_acquisition_error: str | None = None
 
-        # Initialize the TinyNode
-        if self.pub_images:
-            self.image_width = int(self.config["image_width"])
-            self.image_height = int(self.config["image_height"])
-        if self.pub_flow:
-            self.flow_width = int(self.config["flow_width"])
-            self.flow_height = int(self.config["flow_height"])
+        # A file reference for the estimator config resolves once, at load.
+        if isinstance(self.config.get("ff_estimator_config"), str):
+            self.config["ff_estimator_config"] = gg.load_configuration(
+                self.config["ff_estimator_config"]
+            )
 
         # Start receiving images
         camera_config = get_camera_config_from_dict(
@@ -108,6 +106,19 @@ class ImagePublisher(ComponentNode):
         )
         self.camera = get_camera(camera_config=camera_config)
         self.camera.register_callbacks(self)
+
+        # Published shapes: explicit config values win; the defaults come
+        # from what the run delivers -- the selected camera's frame for the
+        # image pair, the estimator's final resize for the flow field.
+        if self.pub_images:
+            self.image_width = int(
+                self.config.get("image_width") or self.camera.width
+            )
+            self.image_height = int(
+                self.config.get("image_height") or self.camera.height
+            )
+        if self.pub_flow:
+            self.flow_height, self.flow_width = self._derive_flow_shape()
 
         # Create an example image for estimator initialization
         H, W = self.camera.height, self.camera.width
@@ -377,6 +388,35 @@ class ImagePublisher(ComponentNode):
             _ = self.compute_flow(warmup_image, warmup_image)
 
         self._summary_logger.info("Flow estimator initialized successfully.")
+
+    def _derive_flow_shape(self) -> tuple[int, int]:
+        """The published flow grid: config values, else the estimator's output.
+
+        Returns:
+            The ``(height, width)`` of the published flow field.
+        """
+        height = self.config.get("flow_height")
+        width = self.config.get("flow_width")
+        if height is not None and width is not None:
+            return int(height), int(width)
+        # The estimator's output: its input frame, resized by its own steps.
+        shape = (
+            int(self.config.get("flow_input_height", self.camera.height)),
+            int(self.config.get("flow_input_width", self.camera.width)),
+        )
+        estimator = self.config.get("ff_estimator_config") or {}
+        steps = (
+            estimator.get("config", {}) if isinstance(estimator, dict) else {}
+        )
+        for step in steps.get("preprocess", []):
+            if step.get("name") == "resize_image":
+                shape = (int(step["target_height"]), int(step["target_width"]))
+                break
+        for step in steps.get("postprocess", []):
+            if step.get("name") == "resize_flow":
+                shape = (int(step["target_height"]), int(step["target_width"]))
+                break
+        return shape
 
     def _init_ground_truth_flow(self) -> None:
         """Wire compute_flow to the sim camera's known flow field."""

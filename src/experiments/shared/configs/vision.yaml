@@ -1,14 +1,21 @@
-# The vision node: what it publishes and how. The camera and the flow
-# estimator are separate files, so swapping either is a one-line change.
+# The vision node. The camera and the flow estimator are separate files, so
+# swapping either is a one-line change; the node's published shapes follow
+# what they deliver -- the image pair at the camera's frame, the flow field at
+# the estimator's final resize.
 camera: camera_optolution.yaml
 flow_estimator: flow_estimator.yaml
 
-image_hz: 30.0 # published image-pair rate
-flow_hz: 30.0 # published flow rate (one field per pair)
+sampling_hz:
+  image: 30.0 # published image-pair rate
+  flow: 30.0 # published flow rate (one field per pair)
 
-# Override for the (height, width) every sized stage of the pipeline runs at:
-# acquisition, the flow estimator's input, and the published image pair. Null
-# leaves each of them at the shape the camera delivers.
-image_shape: null
-# (height, width) of the published flow field, the grid a controller reads.
-flow_shape: [64, 64]
+publish:
+  image: true
+  flow: true
+  seeding_density: false
+log:
+  image: false
+  flow: false
+  seeding_density: false
+
+gpu: 0

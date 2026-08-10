@@ -61,51 +61,47 @@ browser viewer.
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    viewer=true 'image_shape=[512,512]' topic_hz=100 vision_mode=images_flow
+    viewer=true topic_hz=100 vision_mode=images_flow
 ```
 
-The scaling axes are:
+The run-level knobs are:
 
-- `image_shape`: `[height, width]` the vision pipeline runs at;
-- `topic_hz`: the rate every publisher and command loop runs at;
+- `topic_hz`: the rate every publisher, command loop, and the environment
+  clock run at;
 - `vision_mode`: `images`, `flow`, or `images_flow`;
-- `vision_gpu`: GPU device used by the vision component;
-- `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
+- `ground_truth_flow`: serve the simulated camera's known flow instead of
+  estimating (simulation only; the vision node rejects it on hardware);
+- `log_full_s`: full-payload image/flow capture interval, or `null` to
+  disable.
 
-`image_shape` sets one shape for every stage: the simulated camera acquires
-at it, the flow estimator preprocesses to it, and the node publishes image
-pairs and flow fields at it. Nothing has to be square. In simulation no stage
-then rescales another's output, so a run measures the pipeline at that shape
-rather than the cost of resizing between two. The camera and the selected flow
-estimator each reject a shape they cannot take. Leaving `image_shape` unset
-keeps the shapes set in the shared camera config.
-
-On hardware the camera acquires on the crop its calibration produced, which is
-a calibration result rather than a benchmark knob, so `image_shape` sizes the
-estimator input and the published payloads and every stage rescales from that
-crop.
-
-Component rates are defined in the corresponding files under
-`src/experiments/shared/configs/`. The `topic_hz` override sets the camera,
-publication, torque, feedback, and command rates, and the environment clock
-ticks with them. The viewer pull rate is derived from `topic_hz` with
-additional freshness headroom because each poll can return at most one fresh
-sample per topic. The flow badge reports the estimator's sustained publication
-rate.
-
-In simulation, `ground_truth_flow=true` bypasses flow estimation and publishes
-the camera's known flow field.
-
-Hydra's multirun runs one job per combination of the listed values. The
-following sweep therefore runs 3 shapes x 3 rates x 3 modes = 27 jobs:
+Everything else is a config value. The demo's Hydra config composes the
+shared component files under `src/experiments/shared/configs/` and overlays
+its own sections (`vision`, `torque`, `maxon`, `apisqueen`), so any component
+key can be edited from the command line; a key the section does not already
+declare takes Hydra's `+` prefix. The vision node's published shapes follow
+what the run delivers -- the image pair at the selected camera's frame, the
+flow field at the estimator's final resize -- so a scaling sweep moves the
+keys that own those shapes:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
-    'image_shape=[256,256],[512,512],[1024,1024]' \
+    '+vision.camera_config.sim_config.image_shape=[256,256],[512,512]' \
     topic_hz=10,30,100 \
     vision_mode=images,flow,images_flow \
     n_episodes=1 max_steps_per_episode=300
 ```
+
+Hydra's multirun runs one job per combination of the listed values, so the
+sweep above runs 2 x 3 x 3 = 18 jobs. To scale the flow estimator with the
+acquisition, edit its resize targets the same way
+(`+vision.ff_estimator_config.config.preprocess=...`); left alone, it keeps
+preprocessing at the shape its config states.
+
+The `topic_hz` override sets the camera, publication, torque, feedback, and
+command rates, and the environment clock ticks with them. The viewer pull
+rate is derived from `topic_hz` with additional freshness headroom because
+each poll can return at most one fresh sample per topic. The flow badge
+reports the estimator's sustained publication rate.
 
 Rate badges report per-topic arrivals at the environment, while the MJPEG
 streams render at their own rate, so the two differ.

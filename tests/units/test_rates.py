@@ -13,6 +13,7 @@ import inspect
 
 import pytest
 
+from experiments.shared.composition import load_shared_config
 from experiments.viewer_demo.setup_v0 import components
 from flowgames.rates import (
     MAX_STATUS_HZ,
@@ -53,27 +54,30 @@ def test_pull_hz_clears_the_topic_rate() -> None:
     ), f"a headroom of {PULL_HEADROOM} would not clear the topic rate"
 
 
-def test_the_device_rate_is_the_same_on_both_backends(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_device_rate_comes_from_the_component_config() -> None:
     """The config, not the backend, decides the device rate.
 
     Only the publish rate is free. ``measure_hz`` is a property of the
     device -- the GSV-3 amplifier serves a fixed set of datarates -- so
-    it comes from the config rather than being derived.
+    it comes from the component config rather than being derived, and a
+    rate override leaves it alone. Composition never reads the backend,
+    so one build serves both (see the composition-identity test in
+    test_viewer_demo_scaling.py).
     """
-    monkeypatch.setattr(components, "RUN_ON_HARDWARE", True)
-    on_hw = components._torque_config(sampling_hz=30.0)
-    monkeypatch.setattr(components, "RUN_ON_HARDWARE", False)
-    in_sim = components._torque_config(sampling_hz=30.0)
+    built = {
+        spec.name: spec.config
+        for spec in components.build_components({"topic_hz": 100.0})
+    }
+    on_hw = built[components.TORQUE]
+    in_sim = load_shared_config("torque_sensor")
 
     assert on_hw["measure_hz"] == in_sim["measure_hz"], (
-        "the device rate must not depend on the backend, got"
+        "the device rate must come from the component config, got"
         f" {on_hw['measure_hz']} vs {in_sim['measure_hz']}"
     )
     assert (
-        on_hw["sampling_hz"] == in_sim["sampling_hz"] == 30.0
-    ), "the publish rate is the caller's choice on either backend"
+        on_hw["sampling_hz"] == 100.0
+    ), "the publish rate is the override's to move"
 
 
 def test_the_rate_window_is_shared_by_both_pages() -> None:

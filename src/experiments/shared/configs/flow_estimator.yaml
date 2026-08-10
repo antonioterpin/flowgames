@@ -1,5 +1,6 @@
-# Flow estimator for the vision node. The resize steps are not here: they
-# follow the shapes the node runs at.
+# Flow estimator for the vision node. The resize steps are part of the
+# estimator's pipeline: preprocess sets the frame it runs on, postprocess sets
+# the flow grid it delivers -- and the node publishes at that grid.
 estimator: dis_jax
 estimate_type: flow
 config:
@@ -17,8 +18,14 @@ config:
   level_steps: 1
   output_full_res: true
   preprocess:
+    - name: resize_image
+      target_height: 256
+      target_width: 256
     - name: intensity_capping
       n: 1.1
   postprocess:
+    - name: resize_flow
+      target_height: 64
+      target_width: 64
     - name: temporal_smoothing_ema
       alpha: 0.5

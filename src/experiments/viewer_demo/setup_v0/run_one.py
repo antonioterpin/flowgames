@@ -14,7 +14,6 @@ from experiments.viewer_demo.common.timing_check import (
     check_timing,
     format_report,
 )
-from experiments.viewer_demo.common.vision import VisionMode
 from experiments.viewer_demo.setup_v0.components import (
     AGENT_RPC_PORT_ENV,
     ENV_PORT_ENV,
@@ -42,58 +41,26 @@ def _run_name(config: dict[str, Any]) -> str | None:
         datetime.now().strftime("%Y%m%d-%H%M%S"),
     )
 
-    configured_shape = config.get("image_shape")
-    shape_segment = (
-        f"_shape{int(configured_shape[0])}x{int(configured_shape[1])}"
-        if configured_shape is not None
-        else ""
-    )
-
     return (
-        f"viewer_demo_v0{shape_segment}{rate_segment}"
-        f"_{config['vision_mode']}_{timestamp}"
+        f"viewer_demo_v0{rate_segment}" f"_{config['vision_mode']}_{timestamp}"
     )
 
 
 def run_one(config: dict[str, Any]) -> None:
     """Run one setup-v0 demo using its established assembly path."""
-    image_shape_value = config.get("image_shape")
-    image_shape = (
-        (int(image_shape_value[0]), int(image_shape_value[1]))
-        if image_shape_value is not None
-        else None
-    )
-    topic_hz_value = config.get("topic_hz")
-    topic_hz = float(topic_hz_value) if topic_hz_value is not None else None
-    vision_mode = cast(VisionMode, str(config["vision_mode"]))
-    viewer = bool(config.get("viewer", False))
-    viewer_port = int(config.get("viewer_port", 9925))
     timing_test_value = config.get("timing_test")
     timing_test = (
         float(timing_test_value) if timing_test_value is not None else None
     )
+    topic_hz_value = config.get("topic_hz")
+    topic_hz = float(topic_hz_value) if topic_hz_value is not None else None
 
     results_dir = run_demo(
-        build_components(
-            topic_hz=topic_hz,
-            ground_truth_flow=bool(config.get("ground_truth_flow", False)),
-            log_full_s=(
-                float(config["log_full_s"])
-                if config.get("log_full_s") is not None
-                else None
-            ),
-            image_shape=image_shape,
-            vision_mode=vision_mode,
-            vision_gpu=int(config["vision_gpu"]),
-        ),
-        build_agents(topic_hz=topic_hz),
+        build_components(config),
+        build_agents(config),
         viewer_config=(
-            build_viewer_config(
-                topic_hz=topic_hz,
-                vision_mode=vision_mode,
-                port=viewer_port,
-            )
-            if viewer
+            build_viewer_config(config)
+            if bool(config.get("viewer", False))
             else None
         ),
         env_port=int(os.environ.get(ENV_PORT_ENV, "2000")),

@@ -280,6 +280,43 @@ def _log_full_payloads_if_due(
 
 # The real-time loop owns coupled deadlines and per-frame buffers in one scope;
 # keeping that state local makes missed-slot and fresh-frame behavior explicit.
+def _default_sim_pacing(config: dict) -> None:
+    """Pace an unconfigured simulated camera at the image publish rate.
+
+    A simulated camera self-paces pair generation; without a configured
+    rate it follows the image publish rate, so the pipeline stays
+    sensor-paced. A hardware camera carries no ``sim_config`` and is
+    unaffected. An explicit ``frame_rate`` wins.
+
+    Args:
+        config: The launcher config, edited in place.
+    """
+    sim_config = config.get("camera_config", {}).get("sim_config")
+    if isinstance(sim_config, dict) and "sampling_hz" in config:
+        sim_config.setdefault(
+            "frame_rate", float(dict(config["sampling_hz"]).get("image", 0.0))
+        )
+
+
+def _estimator_input_shape(
+    config: dict, camera: object, prefix: str
+) -> tuple[int, int]:
+    """One estimator's input frame: explicit config values, else the camera.
+
+    Args:
+        config: The launcher config.
+        camera: The selected camera backend, which knows its frame.
+        prefix: The estimator's config-key prefix (``flow`` or ``seeding``).
+
+    Returns:
+        The ``(height, width)`` the estimator preprocesses frames to.
+    """
+    return (
+        int(config.get(f"{prefix}_input_height") or camera.height),  # type: ignore[attr-defined]
+        int(config.get(f"{prefix}_input_width") or camera.width),  # type: ignore[attr-defined]
+    )
+
+
 def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     config: dict[str, Any],
     _: AgentsConfig,
@@ -355,38 +392,13 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     pub_images = stream_active["image"]
     pub_flow = stream_active["flow"]
     pub_seeding_density = stream_active["seeding_density"]
-    flow_input_width_cfg = config.get("flow_input_width")
-    flow_input_height_cfg = config.get("flow_input_height")
-    seeding_input_width_cfg = config.get("seeding_input_width")
-    seeding_input_height_cfg = config.get("seeding_input_height")
-    camera_config = config.get("camera_config", {})
-    camera_width_cfg = camera_config.get("image_width")
-    camera_height_cfg = camera_config.get("image_height")
-    flow_input_width = int(
-        flow_input_width_cfg
-        if flow_input_width_cfg is not None
-        else camera_width_cfg
-    )
-    flow_input_height = int(
-        flow_input_height_cfg
-        if flow_input_height_cfg is not None
-        else camera_height_cfg
-    )
-    seeding_input_width = int(
-        seeding_input_width_cfg
-        if seeding_input_width_cfg is not None
-        else camera_width_cfg
-    )
-    seeding_input_height = int(
-        seeding_input_height_cfg
-        if seeding_input_height_cfg is not None
-        else camera_height_cfg
-    )
     summary_logger.info(
         f"Camera launcher for node '{name}' configuration: "
         f"publish={publish_enabled}, log={log_enabled}, "
         f"log_full_s={log_full_s}, image/flow stats logging=min/mean/max."
     )
+
+    _default_sim_pacing(config)
 
     # Create and start the image publisher
     image_publisher = ImagePublisher(
@@ -398,6 +410,15 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         pub_seeding_density=pub_seeding_density,
         autostart=True,
         key=key,
+    )
+
+    # Estimator input shapes: explicit config values win; the default is the
+    # frame the selected camera delivers.
+    flow_input_height, flow_input_width = _estimator_input_shape(
+        config, image_publisher.camera, "flow"
+    )
+    seeding_input_height, seeding_input_width = _estimator_input_shape(
+        config, image_publisher.camera, "seeding"
     )
 
     # Log and start the publishing loop

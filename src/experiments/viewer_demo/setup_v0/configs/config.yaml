@@ -1,13 +1,56 @@
-# Setup-v0 viewer demo and vision-pipeline scaling controls.
-# [height, width] the whole vision pipeline runs at: camera acquisition, the
-# flow estimator's input, and both published payloads. Null takes the shapes
-# from the shared camera config.
-image_shape: null
-vision_mode: images_flow
-vision_gpu: 0
-# Null preserves each component's own configured rate. Set a positive value to
-# override the complete pipeline for a scaling run.
+# Setup-v0 viewer demo. The component sections below overlay the shared
+# configs under src/experiments/shared/configs/: every leaf is a real config
+# key of the component that reads it, and any of them can be overridden from
+# the command line (new subkeys need Hydra's + prefix).
+vision: {}
+
+torque:
+  # The amp's /dev/ttyUSB* index renumbers across replugs, so it is pinned
+  # by USB identity at launch; the shared config's port applies when
+  # detection is unavailable.
+  detect_port: true
+  publish_torque: true
+  # Log so timing/torque/dt_pub_torque_s reaches goggles + W&B (and the
+  # timing self-test can judge the publish cadence).
+  log_torque: true
+  filter_configs:
+    - type: ScaleFilter
+      parameters:
+        scale: -1.0
+    - type: AverageFilter
+      parameters:
+        window_size: 100
+  # The simulated sensor's signal.
+  sim_config:
+    sin_freq_hz: 0.25
+    sin_amplitude: 0.05
+
+maxon:
+  # EPOS D2XX port name, not a device path; detection resolves it through
+  # the EPOS library at launch.
+  detect_port: true
+  port: USB0
+  max_actuation_speed: 500.0
+  # Stream feedback so the viewer can overlay it on the command, and log it
+  # so timing/maxon/dt_pub_feedback_s reaches goggles + W&B (the timing
+  # self-test judges that cadence).
+  publish_feedback: true
+  log_feedback: true
+
+apisqueen:
+  actuation_mode: speed
+  # The port renumbers, so detect it (matches by USB VID/PID; the simulated
+  # backend ignores it).
+  detect_port: true
+
+# Null preserves each component's own configured rate. Set a positive value
+# to run every publisher, command loop, and the environment clock at it.
 topic_hz: null
+# Which vision products the run publishes: images, flow, or images_flow.
+vision_mode: images_flow
+# Serve the simulated camera's known flow instead of estimating (sim only).
+ground_truth_flow: false
+# Full-payload image/flow capture interval in seconds; null disables.
 log_full_s: null
 
 viewer: false
@@ -17,7 +60,6 @@ viewer_port: 9925
 n_episodes: null
 max_steps_per_episode: null
 
-ground_truth_flow: false
 timing_test: null
 
 hydra:

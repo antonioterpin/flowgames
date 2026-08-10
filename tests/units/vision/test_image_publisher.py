@@ -833,3 +833,125 @@ def test_ground_truth_estimator_reset_state_is_a_noop(
         32,
         2,
     ), "the ground-truth flow path must survive a reset_state command"
+
+
+# ---- published flow-shape derivation ----------------------------------------
+
+
+def _publisher_with(
+    minimal_config: dict[str, object], **edits: object
+) -> ImagePublisher:
+    """An ImagePublisher over the minimal config with the given edits."""
+    config = dict(minimal_config)
+    config.update(edits)
+    return ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore[arg-type]
+        config=config,
+        autostart=False,
+    )
+
+
+def test_flow_shape_prefers_the_configured_grid(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Explicit flow_width/flow_height win over every derivation."""
+    pub = _publisher_with(
+        minimal_config,
+        ff_estimator_config={
+            "estimator": "dis_jax",
+            "config": {
+                "postprocess": [
+                    {
+                        "name": "resize_flow",
+                        "target_height": 8,
+                        "target_width": 8,
+                    }
+                ]
+            },
+        },
+    )
+
+    assert (pub.flow_height, pub.flow_width) == (
+        32,
+        32,
+    ), "configured flow_width/flow_height must win over the estimator"
+
+
+def test_flow_shape_follows_the_estimator_resize(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Without config values the published grid is the final resize."""
+    del minimal_config["flow_width"], minimal_config["flow_height"]
+    pub = _publisher_with(
+        minimal_config,
+        ff_estimator_config={
+            "estimator": "dis_jax",
+            "config": {
+                "preprocess": [
+                    {
+                        "name": "resize_image",
+                        "target_height": 128,
+                        "target_width": 96,
+                    }
+                ],
+                "postprocess": [
+                    {
+                        "name": "resize_flow",
+                        "target_height": 16,
+                        "target_width": 24,
+                    }
+                ],
+            },
+        },
+    )
+
+    assert (pub.flow_height, pub.flow_width) == (
+        16,
+        24,
+    ), "the published flow grid must follow the estimator's final resize"
+
+
+def test_flow_shape_without_resizes_is_the_estimator_input(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """An estimator with a preprocess resize only delivers at that frame."""
+    del minimal_config["flow_width"], minimal_config["flow_height"]
+    pub = _publisher_with(
+        minimal_config,
+        ff_estimator_config={
+            "estimator": "dis_jax",
+            "config": {
+                "preprocess": [
+                    {
+                        "name": "resize_image",
+                        "target_height": 128,
+                        "target_width": 96,
+                    }
+                ]
+            },
+        },
+    )
+
+    assert (pub.flow_height, pub.flow_width) == (
+        128,
+        96,
+    ), "without a flow resize the grid is the estimator's input frame"
+
+
+def test_flow_shape_defaults_to_the_camera_frame(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stepless estimator delivers flow at the camera's frame."""
+    del minimal_config["flow_width"], minimal_config["flow_height"]
+    pub = _ground_truth_publisher(monkeypatch, minimal_config)
+
+    assert (pub.flow_height, pub.flow_width) == (
+        pub.camera.height,
+        pub.camera.width,
+    ), "a stepless estimator must deliver flow at the camera frame"

@@ -58,3 +58,76 @@ def test_full_payload_logging_drops_deadline_debt(
     assert next_full_log[stream] == pytest.approx(
         0.65
     ), "Full logging should resume one complete interval after recovery."
+
+
+class _FrameSource:
+    """A camera standing in for the selected backend's frame."""
+
+    width = 640
+    height = 480
+
+
+def test_default_sim_pacing_follows_the_image_publish_rate() -> None:
+    """An unconfigured simulated camera paces at the image rate."""
+    config: dict[str, Any] = {
+        "sampling_hz": {"image": 25.0, "flow": 10.0},
+        "camera_config": {"sim_config": {"image_shape": [64, 64]}},
+    }
+
+    camera_launcher._default_sim_pacing(config)
+
+    assert (
+        config["camera_config"]["sim_config"]["frame_rate"] == 25.0
+    ), "the simulated camera must default to the image publish rate"
+
+
+def test_default_sim_pacing_keeps_an_explicit_rate() -> None:
+    """A configured frame rate wins over the derived default."""
+    config: dict[str, Any] = {
+        "sampling_hz": {"image": 25.0},
+        "camera_config": {"sim_config": {"frame_rate": 5.0}},
+    }
+
+    camera_launcher._default_sim_pacing(config)
+
+    assert (
+        config["camera_config"]["sim_config"]["frame_rate"] == 5.0
+    ), "an explicit frame rate must not be overwritten"
+
+
+def test_default_sim_pacing_ignores_a_hardware_camera() -> None:
+    """A camera config without a sim adjunct is left untouched."""
+    config: dict[str, Any] = {
+        "sampling_hz": {"image": 25.0},
+        "camera_config": {"camera_model": "optolution"},
+    }
+
+    camera_launcher._default_sim_pacing(config)
+
+    assert config["camera_config"] == {
+        "camera_model": "optolution"
+    }, "a hardware camera config must gain no sim keys"
+
+
+def test_estimator_input_defaults_to_the_camera_frame() -> None:
+    """Without explicit values the estimator runs on the delivered frame."""
+    shape = camera_launcher._estimator_input_shape({}, _FrameSource(), "flow")
+
+    assert shape == (
+        480,
+        640,
+    ), "the estimator input must default to the camera's frame"
+
+
+def test_estimator_input_prefers_the_configured_shape() -> None:
+    """Explicit input keys win over the camera's frame."""
+    config = {"seeding_input_height": 32, "seeding_input_width": 48}
+
+    shape = camera_launcher._estimator_input_shape(
+        config, _FrameSource(), "seeding"
+    )
+
+    assert shape == (
+        32,
+        48,
+    ), "explicit estimator input keys must win over the camera frame"

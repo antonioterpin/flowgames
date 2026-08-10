@@ -5,11 +5,10 @@ zero bias) and propellers (constant bias, zero amplitude) -- plus the PIV
 camera and laser. The motor layout (ids, per-cylinder frequencies, RPM
 values, active cylinder count) lives in ``configs/motors.yaml``; one sine
 agent drives every motor with per-motor parameters normalized by the
-actuator's ``max_actuation_speed``. The single pipeline rate lives in
-``configs/rates.yaml`` (``--topic-hz`` overrides it for either backend).
-The same list runs in sim or on hardware --
-``FLOWGAMES_SIM`` selects each node's backend; only the camera backend and
-the laser differ.
+actuator's ``max_actuation_speed``. Every node config is composed from the
+shared component files; ``--topic-hz`` writes every rate. No backend
+selection happens here: each component picks its hardware or simulated
+backend when it loads.
 """
 
 from __future__ import annotations
@@ -24,10 +23,13 @@ from experiments.viewer_demo.common import (
     IMAGES_TOPIC,
     AgentSpec,
     ComponentSpec,
-    build_vision_config,
+    load_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import Shape
+from experiments.viewer_demo.common.vision import (
+    apply_ground_truth_flow,
+    apply_log_full_s,
+)
 from experiments.viewer_demo.setup_v0.components import _component_rates
 from flowgames.actuation.units import overlay_scales
 
@@ -107,47 +109,45 @@ def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
-    image_shape: Shape | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
     Args:
         cylinders: Active cylinder count (see ``configs/motors.yaml``);
             None keeps the configured value.
-        topic_hz: Override the pipeline rate in ``configs/rates.yaml``
-            with this value (a backend-independent override, e.g. 100 Hz). The
-            flow rate then shows what the configured estimator sustains
-            at that demand.
+        topic_hz: Override every rate with this value (a
+            backend-independent override, e.g. 100 Hz). The flow rate then
+            shows what the configured estimator sustains at that demand.
         ground_truth_flow: Publish the sim camera's known flow instead of
             estimating it (zero latency), so a rate-stress run measures the
             pipeline rather than estimation compute. Sim only.
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
-            ``None``/``0`` disables it (see ``build_vision_config``).
-        image_shape: ``(height, width)`` the vision pipeline runs at (see
-            :func:`build_vision_config`); None takes the shared camera
-            config's shapes.
+            ``None``/``0`` disables it.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
     rates = _component_rates(topic_hz)
+    vision_config = load_vision_config(
+        {
+            "sampling_hz": {"image": rates["image"], "flow": rates["flow"]},
+            # Small acquisition jitter, like a real camera, so the pipeline
+            # is sensor-paced rather than metronomic.
+            "camera_config": {"sim_config": {"frame_jitter_s": 0.002}},
+        }
+    )
+    if ground_truth_flow:
+        apply_ground_truth_flow(vision_config)
+    if log_full_s:
+        apply_log_full_s(vision_config, float(log_full_s))
     return [
         ComponentSpec(
             name=VISION,
             type="vision",
             launch_fn_name="launch_camera",
-            # Sim camera self-paces pair generation at the pipeline rate (small
-            # jitter) like a real camera, so the pipeline is sensor-paced.
-            config=build_vision_config(
-                image_hz=rates["image"],
-                flow_hz=rates["flow"],
-                sim_frame_jitter_s=0.002,
-                ground_truth_flow=ground_truth_flow,
-                log_full_s=log_full_s,
-                image_shape=image_shape,
-            ),
+            config=vision_config,
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
         ),

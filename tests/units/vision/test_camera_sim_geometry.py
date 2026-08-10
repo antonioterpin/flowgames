@@ -65,3 +65,41 @@ def test_window_outside_the_particle_field_is_rejected(
     """A window the generator would clamp fails at construction."""
     with pytest.raises(ValueError, match=f"Simulated camera {axis}"):
         _sim_camera(position_bounds=position_bounds, img_offset=img_offset)
+
+
+@pytest.mark.parametrize(
+    ("image_shape", "scene_scale"),
+    [([64, 64], None), ([48, 96], None), ([64, 64], 3)],
+    ids=["square", "non-square", "explicit-scale"],
+)
+def test_camera_derives_a_centred_particle_field(
+    image_shape: list[int], scene_scale: int | None
+) -> None:
+    """Without explicit geometry the camera scales and centres the field."""
+    sim_config: dict = {
+        "image_shape": image_shape,
+        "initial_flow": {"kind": "uniform", "shift": 2.0},
+    }
+    if scene_scale is not None:
+        sim_config["scene_scale"] = scene_scale
+    camera = CameraSim(
+        CameraConfig(
+            image_width=image_shape[1],
+            image_height=image_shape[0],
+            triggered_mode=False,
+            sim_config=sim_config,
+        )
+    )
+    scale = scene_scale if scene_scale is not None else 2
+
+    assert camera._cfg["position_bounds"] == [
+        scale * image_shape[0],
+        scale * image_shape[1],
+    ], "the particle field must scale with the frame"
+    assert camera._cfg["img_offset"] == [
+        (scale - 1) * image_shape[0] // 2,
+        (scale - 1) * image_shape[1] // 2,
+    ], "the frame must sit at the centre of the particle field"
+    assert camera.grab_image().shape == tuple(
+        image_shape
+    ), "the derived geometry must deliver the configured frame"

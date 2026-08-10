@@ -1,4 +1,4 @@
-"""Hydra and vision-scaling configuration tests for viewer-demo setup-v0."""
+"""Hydra and vision-composition tests for viewer-demo setup-v0."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-import experiments.viewer_demo.common.vision as vision_module
 from experiments.viewer_demo.common.assemble import _add_viewer_agent
-from experiments.viewer_demo.common.vision import Shape, VisionMode
+from experiments.viewer_demo.common.vision import load_vision_config
 from experiments.viewer_demo.setup_v0 import components
+from flowgames import settings
 from flowgames.viewer.app import _build_layout, build_stream_config
 
 dispatcher = importlib.import_module("experiments.viewer_demo.setup_v0.run")
@@ -22,11 +22,161 @@ run_one_module = importlib.import_module(
 )
 
 
-@pytest.fixture(autouse=True)
-def _simulation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Build the camera configuration through the simulation branch."""
-    monkeypatch.setattr(vision_module, "RUN_ON_HARDWARE", False)
-    monkeypatch.setattr(components, "RUN_ON_HARDWARE", False)
+def _demo_config(*overrides: str) -> dict[str, Any]:
+    """The demo's shipped Hydra config, resolved with the given overrides."""
+    with initialize_config_module(
+        config_module="experiments.viewer_demo.setup_v0.configs",
+        version_base=None,
+    ):
+        cfg = compose(config_name="config", overrides=list(overrides))
+    resolved = OmegaConf.to_container(cfg, resolve=True)
+    assert isinstance(resolved, dict), "the demo config must be a mapping"
+    return cast(dict[str, Any], resolved)
+
+
+def _vision(config: dict[str, Any]) -> dict[str, Any]:
+    """The vision node's config out of the built component specs."""
+    return next(
+        item.config
+        for item in components.build_components(config)
+        if item.name == components.VISION
+    )
+
+
+# ---- backend-agnostic composition ------------------------------------------
+
+
+def test_composition_is_identical_on_both_backends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The experiment composes one config; the backend never shapes it.
+
+    Backend selection belongs to the components at load time, so building
+    the demo's specs under either setting must produce byte-identical
+    configs.
+    """
+    config = _demo_config("topic_hz=100")
+
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
+    on_hw = [
+        (spec.name, spec.config) for spec in components.build_components(config)
+    ]
+    monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
+    in_sim = [
+        (spec.name, spec.config) for spec in components.build_components(config)
+    ]
+
+    assert (
+        on_hw == in_sim
+    ), "experiment-level composition must not depend on the backend"
+
+
+def test_node_configs_carry_both_backends_side_by_side() -> None:
+    """Each node config holds the hardware fields and the sim adjunct.
+
+    The component's factory picks which side it consumes; the experiment
+    ships both.
+    """
+    built = {
+        spec.name: spec.config
+        for spec in components.build_components(_demo_config())
+    }
+    camera = built[components.VISION]["camera_config"]
+    torque = built[components.TORQUE]
+
+    assert (
+        camera["triggered_mode"] is True
+    ), "the camera config must carry the hardware trigger"
+    assert (
+        "sim_config" in camera
+    ), "the camera config must carry the sim adjunct"
+    assert (
+        torque["detect_port"] is True
+    ), "the torque config must carry the serial device detection"
+    assert "sim_config" in torque, "the torque config must carry the sim signal"
+
+
+# ---- overrides are config edits --------------------------------------------
+
+
+def test_topic_hz_writes_every_rate() -> None:
+    """One rate override paces every publisher and command loop."""
+    config = _demo_config("topic_hz=100")
+    built = {
+        spec.name: spec.config for spec in components.build_components(config)
+    }
+    agents = components.build_agents(config)
+
+    assert built[components.VISION]["sampling_hz"] == {
+        "image": 100.0,
+        "flow": 100.0,
+    }, "topic_hz must pace both vision publishers"
+    assert (
+        built[components.TORQUE]["sampling_hz"] == 100.0
+    ), "topic_hz must pace torque publication"
+    assert (
+        built[components.MAXON]["sampling_hz"] == 100.0
+    ), "topic_hz must pace actuator feedback"
+    assert all(
+        agent.config["command_hz"] == 100.0 for agent in agents
+    ), "topic_hz must pace both sine agents"
+
+
+def test_real_key_override_reaches_the_camera() -> None:
+    """A nested config edit lands on the component unchanged."""
+    config = _demo_config(
+        "+vision.camera_config.sim_config.image_shape=[480,640]"
+    )
+
+    sim = _vision(config)["camera_config"]["sim_config"]
+
+    assert sim["image_shape"] == [
+        480,
+        640,
+    ], "the override must reach the simulated camera's own key"
+
+
+def test_vision_gpu_is_a_real_key_override() -> None:
+    """The GPU device is the vision node's own config key."""
+    assert (
+        _vision(_demo_config("+vision.gpu=1"))["gpu"] == 1
+    ), "vision.gpu must reach the vision component"
+    assert (
+        _vision(_demo_config())["gpu"] == 0
+    ), "the shared vision config's device must be the default"
+
+
+def test_ground_truth_flow_swaps_the_estimator() -> None:
+    """The bypass writes the estimator key; nothing else changes."""
+    vision = _vision(_demo_config("ground_truth_flow=true"))
+
+    assert vision["ff_estimator_config"] == {
+        "estimator": "ground_truth"
+    }, "the flag must swap vision to the ground-truth estimator"
+
+
+def test_non_positive_topic_hz_is_rejected() -> None:
+    """A rate that cannot pace anything fails before the components exist."""
+    with pytest.raises(ValueError, match="topic_hz must be positive"):
+        components.build_components(_demo_config("topic_hz=0"))
+
+
+def test_sine_amplitude_normalizes_by_the_configured_cap() -> None:
+    """The agent's amplitude follows the Maxon cap in the config."""
+    demo = components.build_agents(_demo_config())
+    doubled = components.build_agents(
+        _demo_config("maxon.max_actuation_speed=1000.0")
+    )
+
+    assert demo[0].config["amp"] == pytest.approx(
+        150.0 / 500.0
+    ), "the demo config's 500 RPM cap must normalize the 150 RPM sine"
+    assert doubled[0].config["amp"] == pytest.approx(
+        150.0 / 1000.0
+    ), "an overridden cap must renormalize the sine amplitude"
+
+
+# ---- vision modes -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -49,15 +199,9 @@ def test_modes_select_publication_logging_and_viewer_streams(
     expected_topics: list[str],
 ) -> None:
     """Each mode consistently selects publication, capture, and display."""
-    built = components.build_components(
-        image_shape=(512, 512),
-        vision_mode=cast(VisionMode, mode),
-        log_full_s=1.0,
-    )
-    vision = next(
-        item.config for item in built if item.name == components.VISION
-    )
-    viewer = components.build_viewer_config(vision_mode=cast(VisionMode, mode))
+    config = _demo_config(f"vision_mode={mode}", "log_full_s=1.0")
+    vision = _vision(config)
+    viewer = components.build_viewer_config(config)
 
     assert (
         vision["publish"]["image"] is image_enabled
@@ -77,257 +221,69 @@ def test_modes_select_publication_logging_and_viewer_streams(
     ), "Viewer streams must follow vision_mode."
 
 
-@pytest.mark.parametrize("image_shape", [(256, 256), (480, 640)])
-def test_scaling_shape_sizes_every_stage_of_the_pipeline(
-    image_shape: Shape,
-) -> None:
-    """One shape drives acquisition, estimation, and publication."""
-    vision = next(
-        item.config
-        for item in components.build_components(
-            topic_hz=100.0, image_shape=image_shape
+def test_unknown_vision_mode_is_rejected() -> None:
+    """A mode outside the three published ones fails at composition."""
+    with pytest.raises(ValueError, match="Unsupported vision_mode"):
+        components.build_components(_demo_config("vision_mode=movies"))
+
+
+# ---- composed defaults ------------------------------------------------------
+
+
+def test_composed_vision_config_inlines_the_shared_files() -> None:
+    """The node config carries the camera and estimator, no file refs."""
+    vision = load_vision_config()
+
+    assert (
+        vision["camera_config"]["camera_model"] == "optolution"
+    ), "the camera file vision.yaml names must be inlined"
+    assert (
+        vision["ff_estimator_config"]["estimator"] == "dis_jax"
+    ), "the estimator file vision.yaml names must be inlined"
+    assert "camera" not in vision, "the file reference must not leak"
+    assert "flow_estimator" not in vision, "the file reference must not leak"
+    for key in ("image_width", "image_height", "flow_width", "flow_height"):
+        assert key not in vision, (
+            f"{key} must stay unset: published shapes follow what the "
+            "selected camera and the configured estimator deliver"
         )
-        if item.name == components.VISION
-    )
-    estimator = vision["ff_estimator_config"]["config"]
-    sim = vision["camera_config"]["sim_config"]
-    height, width = image_shape
-
-    assert sim["image_shape"] == [
-        height,
-        width,
-    ], "SynthPix must acquire at the requested pipeline shape."
-    assert (
-        vision["camera_config"]["image_height"],
-        vision["camera_config"]["image_width"],
-    ) == image_shape, "The camera must advertise the acquisition shape."
-    assert (
-        estimator["preprocess"][0]["target_height"],
-        estimator["preprocess"][0]["target_width"],
-    ) == image_shape, "Estimator preprocessing must follow the shape."
-    assert (
-        vision["image_display_shape"] == image_shape
-    ), "Published image payloads must follow the pipeline shape."
-    assert (
-        vision["flow_height"],
-        vision["flow_width"],
-    ) == image_shape, "Published flow payloads must follow the shape."
-    assert (
-        estimator["postprocess"][0]["target_height"],
-        estimator["postprocess"][0]["target_width"],
-    ) == image_shape, "Flow postprocessing must follow the pipeline shape."
 
 
-@pytest.mark.parametrize("image_shape", [(256, 256), (480, 640)])
-def test_acquired_frame_fits_the_generated_particle_field(
-    image_shape: Shape,
-) -> None:
-    """The generator's window scales, so no frame is cropped back down."""
-    sim = next(
-        item.config
-        for item in components.build_components(image_shape=image_shape)
-        if item.name == components.VISION
-    )["camera_config"]["sim_config"]
-    height, width = sim["image_shape"]
-    offset_y, offset_x = sim["img_offset"]
-    bounds_y, bounds_x = sim["position_bounds"]
+def test_agents_declare_no_measurement() -> None:
+    """Open-loop agents read nothing; the clock paces them."""
+    agents = components.build_agents(_demo_config())
 
-    assert (
-        height + offset_y <= bounds_y
-    ), "The acquired window's height must fit the rendered particle field."
-    assert (
-        width + offset_x <= bounds_x
-    ), "The acquired window's width must fit the rendered particle field."
-    assert (offset_y, offset_x) == (
-        (bounds_y - height) // 2,
-        (bounds_x - width) // 2,
-    ), "The acquired window must sit at the center of the particle field."
-
-
-def test_pregenerated_pool_spends_one_memory_budget() -> None:
-    """Every shape pre-generates the pair memory of the configured one."""
-
-    def pool(image_shape: Shape) -> int:
-        sim = next(
-            item.config
-            for item in components.build_components(image_shape=image_shape)
-            if item.name == components.VISION
-        )["camera_config"]["sim_config"]
-        return int(sim["pregenerate_pairs"])
-
-    configured = int(
-        vision_module.camera_config()["sim_config"]["pregenerate_pairs"]
+    assert all(agent.obs_spec == [] for agent in agents), (
+        "open-loop viewer-demo agents must declare no measurement of "
+        "their own"
     )
 
-    assert (
-        pool((256, 256)) == configured
-    ), "The configured shape must keep the configured pool."
-    assert (
-        pool((512, 512)) == configured // 4
-    ), "Four times the pixels must hold the same memory in a quarter of them."
-    assert (
-        pool((4096, 4096)) == 1
-    ), "A shape past the budget must still pre-generate one pair."
+
+# ---- viewer wiring ----------------------------------------------------------
 
 
-def test_default_shape_preserves_established_publisher_outputs() -> None:
-    """A null image_shape leaves every stage at the delivered shape."""
-    vision = next(
-        item.config
-        for item in components.build_components(image_shape=None)
-        if item.name == components.VISION
-    )
-    estimator = vision["ff_estimator_config"]["config"]
-
-    camera = vision_module.camera_config()
-    delivered = tuple(camera["sim_config"]["image_shape"])
-    flow = tuple(vision_module.vision_config()["flow_shape"])
-
-    assert (
-        tuple(vision["camera_config"]["sim_config"]["image_shape"]) == delivered
-    ), "A null image_shape must acquire at the delivered shape."
-    assert (
-        vision["image_display_shape"] == delivered
-    ), "A null image_shape must publish at the delivered shape."
-    assert (
-        vision["flow_height"],
-        vision["flow_width"],
-    ) == flow, "A null image_shape must publish the configured flow shape."
-    assert (
-        estimator["postprocess"][0]["target_height"],
-        estimator["postprocess"][0]["target_width"],
-    ) == flow, "Flow postprocessing must produce the configured flow shape."
-
-
-@pytest.mark.parametrize(
-    ("vision_mode", "ground_truth_flow", "estimator"),
-    [("images", False, "dis_jax"), ("images_flow", True, "ground_truth")],
-)
-def test_flow_publication_selects_the_estimator(
-    vision_mode: str, ground_truth_flow: bool, estimator: str
-) -> None:
-    """A run that publishes no estimated flow carries no live estimator."""
-    vision = next(
-        item.config
-        for item in components.build_components(
-            image_shape=(16, 16),
-            vision_mode=cast(VisionMode, vision_mode),
-            ground_truth_flow=ground_truth_flow,
-        )
-        if item.name == components.VISION
-    )
-
-    assert vision["publish"]["flow"] == (
-        vision_mode != "images"
-    ), "The mode must decide whether a flow field is published at all."
-    assert (
-        vision["ff_estimator_config"]["estimator"] == estimator
-    ), "A waived minimum must come with no live flow estimation."
-    assert vision["image_display_shape"] == (
-        16,
-        16,
-    ), "The pipeline shape must reach the published payload either way."
-
-
-def test_hardware_keeps_its_calibrated_crop(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """On hardware the resolution starts after the sensor.
-
-    The crop, its offsets and the homography are one calibration result, so
-    the scaling axis sizes what follows the camera and leaves the camera
-    where the calibration put it.
-    """
-    monkeypatch.setattr(vision_module, "RUN_ON_HARDWARE", True)
-    vision = vision_module.build_vision_config(image_shape=(512, 512))
-    camera = vision["camera_config"]
-
-    configured = vision_module.camera_config()["camera_config"]
-
-    assert (
-        camera["image_width"],
-        camera["image_height"],
-    ) == (
-        configured["image_width"],
-        configured["image_height"],
-    ), "The calibrated crop must not follow the scaling axis."
-    assert (camera["offset_x"], camera["offset_y"]) == (
-        configured["offset_x"],
-        configured["offset_y"],
-    ), "The calibrated offsets must not follow the scaling axis."
-    assert "sim_config" not in camera, "Hardware must not carry a sim camera."
-    assert (
-        vision["ff_estimator_config"]["config"]["preprocess"][0][
-            "target_height"
-        ]
-        == 512
-    ), "The estimator input must follow the scaling axis on hardware too."
-    assert vision["image_display_shape"] == (
-        512,
-        512,
-    ), "The published payload must follow the scaling axis on hardware too."
-
-
-def test_non_positive_topic_hz_is_rejected() -> None:
-    """A rate that cannot pace anything fails before the components exist."""
-    with pytest.raises(ValueError, match="topic_hz must be positive"):
-        components.build_components(image_shape=(256, 256), topic_hz=0.0)
-
-
-def test_gpu_rate_and_normal_agent_observations_are_preserved() -> None:
-    """Scaling controls reach components without manufacturing vision agents."""
-    built = components.build_components(
-        topic_hz=100.0, image_shape=(256, 256), vision_gpu=1
-    )
-    by_name = {item.name: item.config for item in built}
-    agents = components.build_agents(topic_hz=100.0)
-
-    assert (
-        by_name[components.VISION]["gpu"] == 1
-    ), "vision_gpu must reach the vision component."
-    assert by_name[components.VISION]["sampling_hz"] == {
-        "image": 100.0,
-        "flow": 100.0,
-    }, "topic_hz must pace both vision publishers."
-    assert (
-        by_name[components.VISION]["camera_config"]["sim_config"]["frame_rate"]
-        == 100.0
-    ), "topic_hz must pace simulated acquisition."
-    assert (
-        by_name[components.TORQUE]["sampling_hz"] == 100.0
-    ), "topic_hz must pace torque publication."
-    assert (
-        by_name[components.MAXON]["sampling_hz"] == 100.0
-    ), "topic_hz must pace actuator feedback."
-    assert all(
-        agent.config["command_hz"] == 100.0 for agent in agents
-    ), "topic_hz must pace both sine agents."
-    assert all(
-        agent.obs_spec == [] for agent in agents
-    ), "Open-loop viewer-demo agents must declare no measurement of their own."
-
-
-def test_viewer_wiring_does_not_change_payload_shape() -> None:
-    """Browser display wiring cannot rewrite the benchmark payload shape."""
-    built = components.build_components(image_shape=(1024, 1024))
+def test_viewer_wiring_does_not_change_the_node_config() -> None:
+    """Browser display wiring cannot rewrite the vision node's config."""
+    built = components.build_components(_demo_config())
     original = next(
         item.config for item in built if item.name == components.VISION
-    )["image_display_shape"]
+    )
 
     wired, _ = _add_viewer_agent(
-        built, components.build_agents(), components.build_viewer_config()
+        built,
+        components.build_agents(_demo_config()),
+        components.build_viewer_config(_demo_config()),
     )
     after = next(
         item.config for item in wired if item.name == components.VISION
-    )["image_display_shape"]
+    )
 
-    assert original == (1024, 1024), "The configured payload shape must be set."
-    assert after == original, "Viewer wiring must not rewrite payload shape."
+    assert after == original, "Viewer wiring must not edit the node config."
 
 
 def test_viewer_resizes_only_the_rendered_image_pair() -> None:
     """Only Images has a viewer-local MJPEG resize override."""
-    viewer = components.build_viewer_config()
+    viewer = components.build_viewer_config(_demo_config())
     stream_config = build_stream_config(viewer)
     shapes = {stream.topic: stream.shape for stream in stream_config.streams}
 
@@ -342,7 +298,7 @@ def test_viewer_resizes_only_the_rendered_image_pair() -> None:
 
 def test_only_setup_v0_images_request_pixelated_browser_rendering() -> None:
     """Pixelated rendering is opt-in and applies only to raw Images."""
-    viewer = components.build_viewer_config()
+    viewer = components.build_viewer_config(_demo_config())
     stream_config = build_stream_config(viewer)
     specs = {stream.topic: stream for stream in stream_config.streams}
     layout = {
@@ -370,34 +326,23 @@ def test_only_setup_v0_images_request_pixelated_browser_rendering() -> None:
     ), "Streams without pixelated=true must preserve smooth rendering."
 
 
+# ---- Hydra composition and dispatch ----------------------------------------
+
+
 def test_hydra_config_composes_scaling_and_duration_axes() -> None:
     """The public viewer-demo Hydra config supports bounded scaling jobs."""
-    with initialize_config_module(
-        config_module="experiments.viewer_demo.setup_v0.configs",
-        version_base=None,
-    ):
-        cfg = compose(
-            config_name="config",
-            overrides=[
-                "image_shape=[512, 512]",
-                "topic_hz=10",
-                "vision_mode=flow",
-                "vision_gpu=1",
-                "viewer=true",
-                "n_episodes=2",
-                "max_steps_per_episode=30",
-            ],
-        )
-    resolved = OmegaConf.to_container(cfg, resolve=True)
+    resolved = _demo_config(
+        "topic_hz=10",
+        "vision_mode=flow",
+        "+vision.gpu=1",
+        "viewer=true",
+        "n_episodes=2",
+        "max_steps_per_episode=30",
+    )
 
-    assert isinstance(resolved, dict), "Hydra must compose a mapping."
-    assert resolved["image_shape"] == [
-        512,
-        512,
-    ], "Hydra must override image_shape."
     assert resolved["topic_hz"] == 10, "Hydra must override topic_hz."
     assert resolved["vision_mode"] == "flow", "Hydra must override the mode."
-    assert resolved["vision_gpu"] == 1, "Hydra must override vision_gpu."
+    assert resolved["vision"]["gpu"] == 1, "Hydra must override vision.gpu."
     assert resolved["viewer"] is True, "Hydra must enable the viewer."
     assert resolved["n_episodes"] == 2, "Hydra must set the episode count."
     assert (
@@ -407,38 +352,30 @@ def test_hydra_config_composes_scaling_and_duration_axes() -> None:
 
 def test_hydra_default_preserves_component_owned_rates() -> None:
     """An omitted topic_hz must retain the original no-override behavior."""
-    with initialize_config_module(
-        config_module="experiments.viewer_demo.setup_v0.configs",
-        version_base=None,
-    ):
-        cfg = compose(config_name="config")
+    resolved = _demo_config()
 
     assert (
-        cfg.topic_hz is None
+        resolved["topic_hz"] is None
     ), "The default Hydra config must not override component-owned rates."
     assert (
-        cfg.image_shape is None
-    ), "The default Hydra config must not override vision output shapes."
+        resolved["vision"] == {}
+    ), "The default Hydra config must not edit the vision node."
 
 
 def test_training_run_name_uses_explicit_rate_only_for_multirun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Single runs keep default naming while sweeps identify scaling axes."""
+    """Single runs keep default naming while sweeps identify the axes."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
-    base = {
-        "image_shape": [256, 256],
-        "topic_hz": 30.0,
-        "vision_mode": "images_flow",
-    }
+    base = {"topic_hz": 30.0, "vision_mode": "images_flow"}
 
     assert (
         run_one_module._run_name(base) is None
     ), "A normal single run must delegate naming to run_demo."
     sweep = {**base, "_hydra_multirun": True}
     assert run_one_module._run_name(sweep) == (
-        "viewer_demo_v0_shape256x256_hz30_images_flow_20260809-120000"
-    ), "A multirun name must contain all scaling axes."
+        "viewer_demo_v0_hz30_images_flow_20260809-120000"
+    ), "A multirun name must contain the rate and mode axes."
 
 
 def test_multirun_name_omits_null_topic_rate(
@@ -447,32 +384,14 @@ def test_multirun_name_omits_null_topic_rate(
     """A sweep retaining component rates must not invent a rate segment."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
     config = {
-        "image_shape": [256, 256],
         "topic_hz": None,
         "vision_mode": "images_flow",
         "_hydra_multirun": True,
     }
 
     assert run_one_module._run_name(config) == (
-        "viewer_demo_v0_shape256x256_images_flow_20260809-120000"
+        "viewer_demo_v0_images_flow_20260809-120000"
     ), "A null topic_hz must be omitted from the multirun name."
-
-
-def test_multirun_name_omits_null_image_shape(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A sweep retaining image defaults must not invent a shape segment."""
-    monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
-    config = {
-        "image_shape": None,
-        "topic_hz": 30.0,
-        "vision_mode": "images_flow",
-        "_hydra_multirun": True,
-    }
-
-    assert run_one_module._run_name(config) == (
-        "viewer_demo_v0_hz30_images_flow_20260809-120000"
-    ), "A null image_shape must be omitted from the multirun name."
 
 
 def test_hydra_dispatcher_uses_the_shared_isolated_runner(
@@ -492,15 +411,14 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
 
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
-    cfg = OmegaConf.create({"image_shape": [256, 256]})
+    cfg = OmegaConf.create({"topic_hz": 30.0})
 
     dispatcher.main.__wrapped__(cfg)
 
     assert len(calls) == 1, "Each Hydra job must dispatch exactly one child."
-    assert calls[0][0]["image_shape"] == [
-        256,
-        256,
-    ], "The resolved config must reach the dispatcher."
+    assert (
+        calls[0][0]["topic_hz"] == 30.0
+    ), "The resolved config must reach the dispatcher."
     assert (
         calls[0][0]["_hydra_multirun"] is False
     ), "A single run must be identified for the isolated child."
@@ -566,7 +484,6 @@ def test_multirun_relies_on_hydra_progress_output(
     dispatcher.main.__wrapped__(
         OmegaConf.create(
             {
-                "image_shape": [256, 256],
                 "topic_hz": 30.0,
                 "vision_mode": "flow",
                 "max_steps_per_episode": 300,
@@ -615,7 +532,6 @@ def test_dispatcher_marks_a_bounded_multirun_job(
     dispatcher.main.__wrapped__(
         OmegaConf.create(
             {
-                "image_shape": [256, 256],
                 "topic_hz": None,
                 "vision_mode": "images_flow",
                 "max_steps_per_episode": 30,
@@ -634,9 +550,7 @@ def test_run_one_loads_resolved_yaml(
 ) -> None:
     """The isolated child loads the fully resolved Hydra configuration."""
     config = {
-        "image_shape": [256, 256],
         "vision_mode": "images_flow",
-        "vision_gpu": 0,
         "topic_hz": 30.0,
     }
     path = tmp_path / "resolved.yaml"

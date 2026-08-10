@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import goggles as gg
 import pytest
 
+import flowgames.vision.camera as camera_module
 from flowgames.vision.camera import (
     CameraConfig,
     TriggeredCameraConfig,
@@ -36,8 +37,11 @@ def test_base_config_is_laser_free() -> None:
     } <= triggered, f"The triggered config is missing laser fields: {triggered}"
 
 
-def test_dispatch_optolution_yields_triggered_config() -> None:
-    """The optolution model parses as a TriggeredCameraConfig with its laser."""
+def test_dispatch_optolution_yields_triggered_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On hardware the optolution model parses with its laser fields."""
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
     cfg = get_camera_config_from_dict(
         {
             "camera_model": "optolution",
@@ -70,6 +74,7 @@ def test_unknown_camera_config_key_warns(
     ``PrettyConfig.from_config`` drops unknown keys, so e.g. ``image_widht``
     would leave the default width in force on the bench.
     """
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
     log = MagicMock()
     monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
     cfg = get_camera_config_from_dict(
@@ -108,3 +113,38 @@ def test_known_camera_config_keys_are_silent(
     assert (
         not log.warning.called
     ), f"Declared fields are expected here, got {log.warning.call_args_list}"
+
+
+def test_dispatch_in_simulation_skips_hardware_only_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In simulation the same dict parses as the base config.
+
+    The simulated camera drives no laser or trigger, so the model's
+    hardware-only fields ride along unparsed and unvalidated -- a null
+    ``laser_port`` must not fail a simulated run -- and they must not be
+    warned about as unknown keys either.
+    """
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", False)
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+
+    cfg = get_camera_config_from_dict(
+        {
+            "camera_model": "optolution",
+            "triggered_mode": True,
+            "laser_port": None,
+            "laser_name": "LDPS_ETH1",
+            "sim_config": {"image_shape": [16, 16]},
+        }
+    )
+
+    assert type(cfg) is CameraConfig, (
+        "simulation must parse the base config, got" f" {type(cfg).__name__}"
+    )
+    assert cfg.sim_config == {
+        "image_shape": [16, 16]
+    }, "the simulated backend's own section must be preserved"
+    assert (
+        not log.warning.called
+    ), "hardware-only fields must not warn as unknown keys in simulation"
