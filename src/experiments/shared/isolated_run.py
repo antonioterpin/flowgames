@@ -62,11 +62,17 @@ def kill_process_group(proc: subprocess.Popen[str]) -> None:
         os.killpg(pgid, signal.SIGKILL)
 
 
-def _drain_pipe(stream: IO[str], chunks: list[str]) -> None:
-    """Accumulate a subprocess stream until EOF."""
+def _drain_pipe(stream: IO[str], chunks: list[str], sink: IO[str]) -> None:
+    """Relay a subprocess stream to ``sink`` line by line until EOF.
+
+    Every line is also accumulated in ``chunks`` so a failing child's
+    output can be attached to its error.
+    """
     with contextlib.suppress(OSError, ValueError):
         for line in stream:
             chunks.append(line)
+            sink.write(line)
+            sink.flush()
 
 
 def start_pipe_readers(
@@ -74,16 +80,16 @@ def start_pipe_readers(
     out_chunks: list[str],
     err_chunks: list[str],
 ) -> list[threading.Thread]:
-    """Start daemon threads that continuously drain child output pipes."""
-    streams: list[tuple[IO[str] | None, list[str]]] = [
-        (proc.stdout, out_chunks),
-        (proc.stderr, err_chunks),
+    """Start daemon threads that relay the child's output pipes live."""
+    streams: list[tuple[IO[str] | None, list[str], IO[str]]] = [
+        (proc.stdout, out_chunks, sys.stdout),
+        (proc.stderr, err_chunks, sys.stderr),
     ]
     readers: list[threading.Thread] = []
-    for stream, chunks in streams:
+    for stream, chunks, sink in streams:
         assert stream is not None, "The child must pipe stdout and stderr."
         reader = threading.Thread(
-            target=_drain_pipe, args=(stream, chunks), daemon=True
+            target=_drain_pipe, args=(stream, chunks, sink), daemon=True
         )
         reader.start()
         readers.append(reader)
@@ -248,22 +254,24 @@ def run_resolved_config(
                 kill_process_group(proc)
                 proc.wait()
             await_pipe_quiescence(readers, out_chunks, err_chunks)
-            sys.stdout.write("".join(out_chunks))
-            sys.stderr.write("".join(err_chunks))
+            if isinstance(error, KeyboardInterrupt):
+                # Ctrl-C is the demo's documented stop; the child's group
+                # has been shut down, so end without a traceback.
+                print("[isolated run] stopped", flush=True)
+                raise SystemExit(128 + signal.SIGINT) from None
             if isinstance(error, _Signaled):
                 raise SystemExit(128 + error.signum) from None
             raise
 
         assert proc is not None, "A completed wait implies a launched child."
         await_pipe_quiescence(readers, out_chunks, err_chunks)
-        stdout = "".join(out_chunks)
-        stderr = "".join(err_chunks)
-        sys.stdout.write(stdout)
-        sys.stderr.write(stderr)
         if returncode != 0:
             kill_process_group(proc)
             raise subprocess.CalledProcessError(
-                returncode, cmd, output=stdout, stderr=stderr
+                returncode,
+                cmd,
+                output="".join(out_chunks),
+                stderr="".join(err_chunks),
             )
     finally:
         if config_path is not None:
