@@ -9,6 +9,12 @@ import os
 # grabbing ~75% of VRAM on first use.
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
+# Point the machine-local overlay at a path that never exists, before any
+# module captures it: the suite asserts the committed configs, and a
+# developer machine's local.yaml must not leak into them. Tests of the
+# overlay itself point this at their own fixtures.
+os.environ.setdefault("FLOWGAMES_LOCAL_CONFIG", "/nonexistent/local.yaml")
+
 import socket
 import time
 from collections.abc import Callable, Iterable

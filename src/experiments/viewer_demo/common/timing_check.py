@@ -1,7 +1,7 @@
 """Post-run timing check for the viewer demos.
 
 A demo run leaves its goggles events as ``log.jsonl`` under
-``results/viewer_demo/<run>/``. The timing self-test (``--timing-test``)
+``results/viewer_demo/<run>/``. The timing self-test (``timing_test``)
 runs the demo for a bounded time, then reads that log back and judges,
 per publisher, whether the measured cadence matches the configured one:
 the median of each expected ``timing/.../dt_pub_*`` series must sit at

@@ -547,26 +547,6 @@ def _check_sampling_rates(config: dict, stream_active: dict[str, bool]) -> None:
             )
 
 
-def _camera_image_size(config: dict) -> tuple[Any, Any]:
-    """Return the camera's configured (width, height), or (None, None).
-
-    Args:
-        config: User config dict (camera, laser, topics, etc).
-
-    Returns:
-        The camera image size, with None for either value the camera config
-        does not set. ``camera_config`` is validated later, so a non-dict
-        here simply supplies no size.
-    """
-    camera_config = config["camera_config"]
-    if not isinstance(camera_config, dict):
-        return None, None
-    return (
-        camera_config.get("image_width", None),
-        camera_config.get("image_height", None),
-    )
-
-
 def _check_flow_settings(config: dict, stream_active: dict[str, bool]) -> None:
     """Check the flow estimator settings when the flow stream is active.
 
@@ -592,14 +572,18 @@ def _check_flow_settings(config: dict, stream_active: dict[str, bool]) -> None:
 
     flow_width = config.get("flow_width", None)
     flow_height = config.get("flow_height", None)
-    if flow_width is None or flow_height is None:
+    if (flow_width is None) != (flow_height is None):
         raise ValueError(
-            "'flow_width' and 'flow_height' must be specified when"
-            " 'flow_topic' is provided."
+            "'flow_width' and 'flow_height' must be both specified or both"
+            " omitted."
         )
-    if not isinstance(flow_width, int) or flow_width <= 0:
+    if flow_width is not None and (
+        not isinstance(flow_width, int) or flow_width <= 0
+    ):
         raise ValueError("'flow_width' must be a positive integer.")
-    if not isinstance(flow_height, int) or flow_height <= 0:
+    if flow_height is not None and (
+        not isinstance(flow_height, int) or flow_height <= 0
+    ):
         raise ValueError("'flow_height' must be a positive integer.")
 
     flow_input_width = config.get("flow_input_width", None)
@@ -617,16 +601,6 @@ def _check_flow_settings(config: dict, stream_active: dict[str, bool]) -> None:
         not isinstance(flow_input_height, int) or flow_input_height <= 0
     ):
         raise ValueError("'flow_input_height' must be a positive integer.")
-
-    camera_width, camera_height = _camera_image_size(config)
-    if (flow_input_width is None or flow_input_height is None) and (
-        camera_width is None or camera_height is None
-    ):
-        raise ValueError(
-            "Flow input shape missing. Set"
-            " 'flow_input_width'/'flow_input_height' or camera_config"
-            " image size."
-        )
 
 
 def _check_seeding_settings(
@@ -670,16 +644,6 @@ def _check_seeding_settings(
     ):
         raise ValueError("'seeding_input_height' must be a positive integer.")
 
-    camera_width, camera_height = _camera_image_size(config)
-    if (seeding_input_width is None or seeding_input_height is None) and (
-        camera_width is None or camera_height is None
-    ):
-        raise ValueError(
-            "Seeding input shape missing. Set"
-            " 'seeding_input_width'/'seeding_input_height' or"
-            " camera_config image size."
-        )
-
 
 def _check_image_settings(config: dict, stream_active: dict[str, bool]) -> None:
     """Check the published image size when the image stream is active.
@@ -696,14 +660,13 @@ def _check_image_settings(config: dict, stream_active: dict[str, bool]) -> None:
 
     image_width = config.get("image_width", None)
     image_height = config.get("image_height", None)
-    if image_width is None or image_height is None:
-        raise ValueError(
-            "'image_width' and 'image_height' must be specified when"
-            " 'image_topic' is provided."
-        )
-    if not isinstance(image_width, int) or image_width <= 0:
+    if image_width is not None and (
+        not isinstance(image_width, int) or image_width <= 0
+    ):
         raise ValueError("'image_width' must be a positive integer.")
-    if not isinstance(image_height, int) or image_height <= 0:
+    if image_height is not None and (
+        not isinstance(image_height, int) or image_height <= 0
+    ):
         raise ValueError("'image_height' must be a positive integer.")
 
 

@@ -21,8 +21,10 @@ import pytest
 from tests.hw_diagnostics.detect_port.utils import patch_config_port
 
 REAL_TORQUE_CONFIG = (
-    Path(__file__).resolve().parents[2]
-    / "hw_diagnostics"
+    Path(__file__).resolve().parents[3]
+    / "src"
+    / "experiments"
+    / "shared"
     / "configs"
     / "torque_sensor.yaml"
 )
@@ -63,10 +65,10 @@ def test_preserves_header_comments_in_yaml(tmp_path: Path) -> None:
     cfg = tmp_path / "torque_sensor.yaml"
     shutil.copy(REAL_TORQUE_CONFIG, cfg)
     original_text = cfg.read_text(encoding="utf-8")
-    header = "# Fallback port only."
+    header = "# Data interface of the GSV-3USB amplifier"
     assert (
         header in original_text
-    ), "Precondition failed: repo config lost its header comment"
+    ), "Precondition failed: the shared config lost its header comment"
 
     patch_config_port(cfg, NEW_PORT, key="port")
 

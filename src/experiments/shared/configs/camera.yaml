@@ -1,4 +1,0 @@
-# Publish rates for the PIV camera node. Acquisition is paced by the
-# camera_config trigger settings, so the pipeline is sensor-paced.
-image_hz: 30.0 # published image-pair rate
-flow_hz: 30.0 # published flow rate (one field per pair)

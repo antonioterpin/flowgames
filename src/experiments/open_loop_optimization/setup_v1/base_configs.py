@@ -22,20 +22,19 @@ import goggles as gg
 from experiments.open_loop_optimization.common.reward_fns import (
     build_open_loop_reward_fns,
 )
-from experiments.open_loop_optimization.common.sim_channel import (
-    torque_sensor_config,
-)
-from experiments.open_loop_optimization.common.sine import (
-    SINE_KEYS,
-    SineSpec,
-    parse_sine,
-)
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Nodes,
     Topics,
 )
 from experiments.shared.agents import launch_sine_agent
+from experiments.shared.composition import load_shared_config
 from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.sim_channel import torque_sensor_config
+from experiments.shared.sine import (
+    SINE_KEYS,
+    SineSpec,
+    parse_sine,
+)
 from flowgames.actuation import launch_actuator
 from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
@@ -240,7 +239,7 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
             "type": "motors",
             "launch_fn_name": "launch_actuator",
             "config": {
-                **gg.load_configuration(f"{_SHARED}/myactuator.yaml"),
+                **load_shared_config("myactuator"),
                 "motor_ids": motor_ids,
                 "max_actuation_speed": max_actuation_speed,
             },

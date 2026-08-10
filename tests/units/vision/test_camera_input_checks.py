@@ -247,7 +247,10 @@ def test_rejects_invalid_sampling_rate(
     ("overrides", "expected"),
     [
         ({"ff_estimator_config": None}, "'ff_estimator_config' must be"),
-        ({"flow_width": None}, "must be specified when"),
+        (
+            {"flow_width": None},
+            "'flow_width' and 'flow_height' must be both",
+        ),
         ({"flow_width": 0}, "'flow_width' must be a positive integer"),
         ({"flow_height": -1}, "'flow_height' must be a positive integer"),
         ({"flow_input_width": 8}, "must be both specified or both omitted"),
@@ -259,7 +262,6 @@ def test_rejects_invalid_sampling_rate(
             {"flow_input_width": 8, "flow_input_height": 0},
             "'flow_input_height' must be a positive integer",
         ),
-        ({"camera_config": {}}, "Flow input shape missing"),
     ],
 )
 def test_rejects_invalid_flow_settings(overrides: dict, expected: str) -> None:
@@ -290,7 +292,6 @@ def test_rejects_invalid_flow_settings(overrides: dict, expected: str) -> None:
             {"seeding_input_width": 8, "seeding_input_height": 0},
             "'seeding_input_height' must be a positive integer",
         ),
-        ({"camera_config": {}}, "Seeding input shape missing"),
     ],
 )
 def test_rejects_invalid_seeding_settings(
@@ -307,8 +308,6 @@ def test_rejects_invalid_seeding_settings(
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
-        ({"image_width": None}, "must be specified when"),
-        ({"image_height": None}, "must be specified when"),
         ({"image_width": 0}, "'image_width' must be a positive integer"),
         ({"image_height": -3}, "'image_height' must be a positive integer"),
     ],

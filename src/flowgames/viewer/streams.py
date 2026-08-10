@@ -49,6 +49,7 @@ class StreamSpec:
     kind: str
     shape: tuple[int, int] | None = None
     transform: Callable[[Any], np.ndarray] | None = None
+    pixelated: bool = False
 
 
 @dataclass(frozen=True)

@@ -45,8 +45,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 ```
 
 The fallback `port` used when neither `--detect-port` nor `--port` is given
-is machine-local: it is `null` in `configs/torque_sensor.yaml` and comes from
-the git-ignored `local.yaml` ([local configuration](local-config.md)).
+comes from the shared `src/experiments/shared/configs/torque_sensor.yaml`;
+the git-ignored `local.yaml` overrides it per machine
+([local configuration](local-config.md)).
 
 ## Basic usage
 

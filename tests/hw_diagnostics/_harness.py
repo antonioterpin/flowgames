@@ -28,6 +28,11 @@ from typing import Any
 import goggles as gg
 import numpy as np
 
+from flowgames.local_config import (
+    deep_merge,
+    local_config_path,
+    prune_nulls,
+)
 from flowgames.settings import WANDB_PROJECT
 
 logger = gg.get_logger(
@@ -104,7 +109,7 @@ class LocalConfigError(RuntimeError):
 _CONFIGS_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "configs"
 )
-LOCAL_CONFIG_PATH = os.path.join(_CONFIGS_DIR, "local.yaml")
+LOCAL_CONFIG_PATH = local_config_path()
 
 
 def local_values_error(dotted_keys: Sequence[str]) -> LocalConfigError:
@@ -123,46 +128,9 @@ def local_values_error(dotted_keys: Sequence[str]) -> LocalConfigError:
     return LocalConfigError(
         f"Local value{'s' if plural else ''} {quoted} for this tabletop "
         f"water channel {'are' if plural else 'is'} not set. Copy "
-        "tests/hw_diagnostics/configs/local.yaml.example to "
-        "tests/hw_diagnostics/configs/local.yaml and fill it in -- see "
-        "docs/hw_diagnostics/local-config.md."
+        "local.yaml.example (repository root) to local.yaml and fill it "
+        "in -- see docs/hw_diagnostics/local-config.md."
     )
-
-
-def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
-    """Merge ``overlay`` over ``base`` without mutating either.
-
-    Nested dicts merge key by key; any other value -- scalars and lists
-    alike -- is replaced by the overlay's.
-
-    Args:
-        base: Mapping providing the defaults.
-        overlay: Mapping whose values win on conflict.
-
-    Returns:
-        The merged mapping.
-    """
-    merged = dict(base)
-    for key, value in overlay.items():
-        current = merged.get(key)
-        if isinstance(value, dict) and isinstance(current, dict):
-            merged[key] = deep_merge(current, value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def _prune_nulls(value: Any) -> Any:
-    """Drop dict keys whose value is None, recursively (lists included)."""
-    if isinstance(value, dict):
-        return {
-            key: _prune_nulls(item)
-            for key, item in value.items()
-            if item is not None
-        }
-    if isinstance(value, list):
-        return [_prune_nulls(item) for item in value]
-    return value
 
 
 def require_local_values(
@@ -202,8 +170,8 @@ def load_local_config(
 
     The values identifying the tabletop water channel and the machine
     driving it -- device serials, calibration results, vendor install
-    paths -- live in the git-ignored per-install overlay
-    ``tests/hw_diagnostics/configs/local.yaml``. The overlay's top-level
+    paths -- live in the git-ignored per-install overlay ``local.yaml`` at
+    the repository root. The overlay's top-level
     ``name`` section is deep-merged over the base file: nested dicts merge
     key by key, scalars and lists are replaced whole. After the merge, keys
     whose value is still ``null`` are dropped, so consumers see an unset key
@@ -242,7 +210,7 @@ def load_local_config(
                     f"{type(overlay).__name__}."
                 )
             config = deep_merge(config, overlay)
-    config = _prune_nulls(config)
+    config = prune_nulls(config)
     require_local_values(config, name, require)
     return gg.PrettyConfig(config)
 

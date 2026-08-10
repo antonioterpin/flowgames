@@ -161,7 +161,7 @@ hardware and in simulation; change the YAML value to override it.
 
 Machine-local values (the torque amplifier serials, the calibration
 homography, port pins) are **not** in these committed files: they come from
-the git-ignored overlay `tests/hw_diagnostics/configs/local.yaml`, layered
+the git-ignored overlay `local.yaml`, layered
 over every config the dashboard loads. On a fresh install, set that up first -- see
 [local configuration](local-config.md); a node whose local values are
 still unset reports `missing` with the fix in its not-detected entry and the
@@ -188,10 +188,10 @@ torque:
   sampling_hz: 30             # hardware and simulation publish rate
   sensors:                # one card + plot per entry; add as many as you have
     - name: torque_1
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: "25456341"  # pin by USB serial (stable across replug)
     - name: torque_2
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: "24364234"
 ```
 
@@ -269,7 +269,7 @@ actuators:
 ```yaml
 camera:
   enabled: true
-  config: tests/hw_diagnostics/configs/vision.yaml
+  config: src/experiments/shared/configs/camera_optolution.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
   sampling_hz: 30             # hardware and simulation publish rate

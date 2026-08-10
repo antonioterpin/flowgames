@@ -43,6 +43,7 @@ from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 from flowgames.vision.camera_launcher import launch_camera
 
 __all__ = [
+    "CLOCK_TOPIC",
     "INFO_TOPIC",
     "PULL_HEADROOM",
     "AgentSpec",
@@ -50,6 +51,12 @@ __all__ = [
     "pull_hz_for",
     "run_demo",
 ]
+
+# Simulated-time topic the environment publishes for itself. The demo's
+# agents are open loop, so they are gated on it rather than left to step as
+# fast as the RPC round-trip returns (issue #146).
+CLOCK_TOPIC = "environment.clock"
+
 
 # Launcher registry: every launch_fn_name a component/agent spec may reference.
 LAUNCHER_FNS: dict[str, Any] = {
@@ -60,6 +67,42 @@ LAUNCHER_FNS: dict[str, Any] = {
 }
 
 REWARD_FNS: dict[str, Any] = {"zero_reward": zero_reward}
+
+
+def _pace_on_clock(agents: list[AgentSpec]) -> dict[str, Any]:
+    """Gate every commanding agent on the environment clock, in place.
+
+    A gated agent steps on a fresh tick and samples its waveform at the
+    published simulated time, so the run's commands advance with simulated
+    time instead of with however fast the RPC round-trip returns. The viewer
+    is asynchronous and keeps pulling between ticks.
+
+    Args:
+        agents: The demo's agents; the asynchronous ones do not command.
+
+    Returns:
+        The environment's ``clock`` config block, ticking fast enough for
+        every commanding agent to keep its declared command rate.
+
+    Raises:
+        ValueError: If no commanding agent declares a positive
+            ``command_hz``, leaving no rate to tick at.
+    """
+    commanding = [spec for spec in agents if not spec.is_async]
+    rates = [
+        float(spec.config["command_hz"])
+        for spec in commanding
+        if float(spec.config.get("command_hz", 0.0)) > 0
+    ]
+    if not rates:
+        raise ValueError(
+            "The demo clock ticks at the agents' command rate, so at least "
+            "one commanding agent must declare a positive command_hz."
+        )
+    for spec in commanding:
+        spec.config["clock_topic"] = CLOCK_TOPIC
+        spec.obs_spec = [*spec.obs_spec, CLOCK_TOPIC]
+    return {"topic": CLOCK_TOPIC, "tick_hz": max(rates)}
 
 
 def _add_viewer_agent(
@@ -93,12 +136,6 @@ def _add_viewer_agent(
         if comp is not None and topic not in comp.observe_topics:
             comp.observe_topics.append(topic)
 
-    image_topics = {s.topic for s in stream_cfg.streams if s.kind == "image"}
-    disp_shape = list(cfg.get("image_obs_shape", (96, 96)))
-    for comp in components:
-        if image_topics & set(comp.data_topics.values()):
-            comp.config["image_display_shape"] = disp_shape
-
     viewer_agent = AgentSpec(
         agent_id="viewer",
         config={"viewer_config": viewer_config},
@@ -116,6 +153,7 @@ def run_demo(
     viewer_config: str | dict[str, Any] | None = None,
     env_name: str = "env",
     env_port: int = 2000,
+    agent_rpc_port: int = 2222,
     experiment: str = "viewer_demo",
     training_run_name: str | None = None,
     max_episodes: int | None = None,
@@ -131,6 +169,7 @@ def run_demo(
         viewer_config: Viewer config path/dict to tap the bus, or ``None``.
         env_name: Environment node name.
         env_port: Environment node TinyROS port.
+        agent_rpc_port: Environment-to-agent RPC port.
         experiment: Experiment name (logging).
         training_run_name: Run name (logging); defaults to a timestamp.
         max_episodes: End the run after this many episodes (None = unbounded).
@@ -148,6 +187,10 @@ def run_demo(
     # specs.  Isolate those mutations from caller-owned templates while the
     # input graph still contains only dataclasses and configuration containers.
     components, agents = deepcopy((components, agents))
+
+    # Gate the commanding agents before their specs are read into the process
+    # and agents configs below.
+    clock_config = _pace_on_clock(agents)
 
     # Resolve the run identity once so the on-disk log dir and the logged
     # training-run name match. Every run leaves an inspectable JSONL log under
@@ -193,8 +236,11 @@ def run_demo(
         max_steps_per_episode=max_steps_per_episode,
         reset_spec=reset_spec,
     )
+    env_config["clock"] = clock_config
     agents_config = build_agents_config(
-        agents, rpc_port=2222, server_name="flowgames_viewer_demo"
+        agents,
+        rpc_port=agent_rpc_port,
+        server_name="flowgames_viewer_demo",
     )
 
     # Every port the demo binds (nodes + agent RPC + viewer HTTP). Used both to

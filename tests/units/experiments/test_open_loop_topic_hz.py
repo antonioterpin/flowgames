@@ -36,7 +36,11 @@ def test_topic_hz_moves_every_rate_in_the_run() -> None:
     configs, env = _process_configs(), _env_config()
     viewer: dict[str, Any] = {"pull_hz": 90, "ui_hz": 10}
 
-    viewer = apply_topic_hz(configs, env, viewer, 100.0)
+    updated_viewer = apply_topic_hz(configs, env, viewer, 100.0)
+    assert isinstance(
+        updated_viewer, dict
+    ), "a dictionary viewer config must remain a dictionary"
+    viewer = updated_viewer
 
     assert (
         configs["motors"]["config"]["sampling_hz"] == 100.0
@@ -117,7 +121,11 @@ def test_none_keeps_every_configured_rate() -> None:
     configs, env = _process_configs(), _env_config()
     viewer: dict[str, Any] = {"pull_hz": 90}
 
-    viewer = apply_topic_hz(configs, env, viewer, None)
+    updated_viewer = apply_topic_hz(configs, env, viewer, None)
+    assert isinstance(
+        updated_viewer, dict
+    ), "a dictionary viewer config must remain a dictionary"
+    viewer = updated_viewer
 
     assert (
         configs["motors"]["config"]["sampling_hz"] == 30

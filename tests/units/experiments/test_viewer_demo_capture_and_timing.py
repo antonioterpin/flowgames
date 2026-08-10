@@ -1,7 +1,7 @@
 """Tests for the demos' full-payload capture flag and timing self-test.
 
-``--log-full-s`` wires the camera node's periodic full-payload capture
-(the PIV pair + the flow estimate) into both setups; ``--timing-test``
+The full-log period wires the camera node's periodic full-payload capture
+(the PIV pair + the flow estimate) into both setups; the timing test
 runs bounded and judges every publisher's measured cadence against the
 configured rates from the run's local goggles log.
 """
@@ -10,17 +10,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.common import build_vision_config
+from experiments.viewer_demo.common import load_vision_config
 from experiments.viewer_demo.common.timing_check import (
     check_timing,
     format_report,
     read_timing_series,
 )
+from experiments.viewer_demo.common.vision import apply_log_full_s
 
 
 def _write_log(path: Path, events: list[dict]) -> None:
@@ -34,36 +38,49 @@ def _metric(series: str, value: float) -> dict:
     return {"kind": "metric", "payload": {series: value}}
 
 
+def _demo_config(*overrides: str) -> dict[str, Any]:
+    """The demo's shipped Hydra config, resolved with the given overrides."""
+    with initialize_config_module(
+        config_module="experiments.viewer_demo.setup_v0.configs",
+        version_base=None,
+    ):
+        cfg = compose(config_name="config", overrides=list(overrides))
+    resolved = OmegaConf.to_container(cfg, resolve=True)
+    assert isinstance(resolved, dict), "the demo config must be a mapping"
+    return cast(dict[str, Any], resolved)
+
+
 # ---- capture wiring ---------------------------------------------------------
 
 
 def test_vision_config_log_full_s_sets_both_streams() -> None:
     """The capture period applies to the image pair AND the flow stream."""
-    config = build_vision_config(log_full_s=2.0)
+    config = load_vision_config()
+    apply_log_full_s(config, 2.0)
     assert config["log_full_s"] == {
         "image": 2.0,
         "flow": 2.0,
-    }, "one CLI period must arm both capture streams"
+    }, "one period must arm both capture streams"
 
 
-@pytest.mark.parametrize("period", [None, 0.0])
-def test_vision_config_log_full_s_off_by_default(
-    period: float | None,
-) -> None:
-    """No period (or 0) leaves the capture disabled entirely."""
-    config = build_vision_config(log_full_s=period)
+def test_vision_config_log_full_s_off_by_default() -> None:
+    """Without the edit the capture stays disabled entirely."""
+    config = load_vision_config()
     assert (
         "log_full_s" not in config
-    ), "an absent/zero period must not enable the capture"
+    ), "an absent period must not enable the capture"
 
 
 def test_v0_components_pass_the_capture_period_to_the_camera() -> None:
     """v0's vision node receives the capture period."""
-    configs = {c.name: c.config for c in v0.build_components(log_full_s=3.0)}
+    configs = {
+        c.name: c.config
+        for c in v0.build_components(_demo_config("log_full_s=3.0"))
+    }
     assert configs[v0.VISION]["log_full_s"] == {
         "image": 3.0,
         "flow": 3.0,
-    }, "one CLI period must arm both v0 capture streams"
+    }, "one period must arm both v0 capture streams"
 
 
 def test_v1_components_pass_the_capture_period_to_the_camera() -> None:
@@ -82,7 +99,7 @@ def test_v0_publishers_log_their_cadence() -> None:
     ``timing/maxon/dt_pub_feedback_s`` back from the local log; both are
     emitted only when the node's log flag is on.
     """
-    configs = {c.name: c.config for c in v0.build_components()}
+    configs = {c.name: c.config for c in v0.build_components(_demo_config())}
     assert (
         configs[v0.TORQUE]["log_torque"] is True
     ), "the torque node must log so its dt_pub series exists"

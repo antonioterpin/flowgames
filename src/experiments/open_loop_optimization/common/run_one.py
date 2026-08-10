@@ -23,7 +23,7 @@ from tinyros import TinyNetworkConfig
 from experiments.open_loop_optimization.common.evaluator import (
     TEAM_SCORES_MARKER,
 )
-from experiments.open_loop_optimization.common.viewer import (
+from experiments.shared.viewer import (
     VIEWER_AGENT_ID,
     add_viewer_agent,
 )

@@ -20,9 +20,10 @@ The controller enumerates as an STM32 ST-Link virtual COM port (vid:pid
 USB identity rather than a fixed `/dev/ttyACM*`. The port number is not stable
 and other devices may share the bus (e.g. an ESP32 debug unit also appears as
 `/dev/ttyACMx` and streams unrelated CSV telemetry — pointing the driver at it
-yields "Unexpected response from the serial port"). The fallback `port` is
-machine-local: `null` in `configs/apisqueen.yaml`, set in the git-ignored
-`local.yaml` ([local configuration](local-config.md)).
+yields "Unexpected response from the serial port"). The fallback `port`
+comes from the shared `src/experiments/shared/configs/apisqueen.yaml`; the
+git-ignored `local.yaml` overrides it per machine
+([local configuration](local-config.md)).
 
 ---
 

@@ -8,7 +8,7 @@ The Maxon EPOS2 is driven through Maxon's proprietary **EPOS Command Library**, 
 runtime via `ctypes`. It is **not** on PyPI and must be installed on the host — the actuator
 raises `FileNotFoundError` at construction if the shared library is missing. The library
 path is machine-local: set `maxon.epos_library_path` in the git-ignored
-`tests/hw_diagnostics/configs/local.yaml` (see
+`local.yaml` (see
 [local configuration](local-config.md)). The installer's target is:
 
 ```

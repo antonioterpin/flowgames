@@ -12,6 +12,7 @@ typing-docstrings
 testing
 ml-numerical
 api-design
+sim-hw-configs
 change-scope
 version-control
 linting-formatting

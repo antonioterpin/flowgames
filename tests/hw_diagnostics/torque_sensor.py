@@ -49,7 +49,16 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-DEFAULT_CONFIG = default_config_path(__file__, "configs", "torque_sensor.yaml")
+DEFAULT_CONFIG = default_config_path(
+    __file__,
+    "..",
+    "..",
+    "src",
+    "experiments",
+    "shared",
+    "configs",
+    "torque_sensor.yaml",
+)
 
 # Global variable: delay ranges in seconds (must be sorted)
 # Example: [0.0003, 0.01] creates ranges: <0.0003, [0.0003-0.01), >=0.01

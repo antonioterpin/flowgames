@@ -1,7 +1,7 @@
 # Data interface of the GSV-3USB amplifier is FTDI channel 0 (the .0
 # interface); the .1 interface (e.g. /dev/ttyUSB1) carries no measurements.
 # Use `tests.hw_diagnostics.torque_sensor raw --detect-port` to confirm.
-port: /dev/ttyUSB0
+port: null # machine-local: set in local.yaml
 measure_hz: 1000
 baud_rate: 38400
 timeout: 1

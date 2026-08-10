@@ -1,11 +1,9 @@
-"""The open-loop setups' shared sim water-channel coupling.
+"""The open-loop setups' use of shared sim water-channel coupling.
 
-``common.sim_channel`` is the one implementation both setups start their
-per-trial channel server from (``maybe_start_channel``) and take their
-torque-sensor config from (``torque_sensor_config``). These tests pin the
-gating (hardware and channel-less configs get no server), the env-var
-handshake the sim backends connect through, and setup_v1's sim-vs-hardware
-wiring around it: the sim-clean
+Both setups start their per-trial server through ``maybe_start_channel`` and
+take their torque-sensor configuration from ``experiments.shared``. These
+tests pin the gating, env-var handshake, and setup_v1's sim-vs-hardware wiring
+around it: the sim-clean
 torque chain, the 0 torque reference, the ``reset_simulation`` reset step,
 and the composition of the ``simulation`` block across config.yaml and the
 teams presets.
@@ -20,12 +18,12 @@ from typing import Any
 import pytest
 from omegaconf import OmegaConf
 
-from experiments.open_loop_optimization.common.sim_channel import (
+from experiments.open_loop_optimization.setup_v1 import base_configs as v1
+from experiments.shared.sim_channel import (
     maybe_start_channel,
     resolve_sim_params,
     torque_sensor_config,
 )
-from experiments.open_loop_optimization.setup_v1 import base_configs as v1
 from flowgames import settings
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -125,6 +123,27 @@ def test_channel_serves_the_law_and_publishes_the_address(
         server.close()
 
 
+def test_resolved_config_dict_starts_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A resolved dictionary uses the same shared channel startup path."""
+    _channel_free(monkeypatch)
+    server = maybe_start_channel(
+        {
+            "geometry": {"cylinders": [1], "propellers": [19, 20]},
+            "simulation": {
+                "law": "wake_coupled_drag",
+                "sensor_topics": ["torque"],
+                "sim_params": {"actuator_key": "motors"},
+            },
+        }
+    )
+    assert (
+        server is not None
+    ), "A resolved simulation config must start a server."
+    server.close()
+
+
 def test_unknown_law_fails_fast(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -212,12 +231,17 @@ def test_sim_torque_config_is_clean_and_short(
 def test_hardware_torque_config_is_the_shared_yaml(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On hardware the untouched shared YAML (with its noise chain) loads."""
+    """On hardware the shared config loads with its noise chain untouched."""
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     cfg = torque_sensor_config(_SHARED_CFG_DIR)
+    assert isinstance(cfg, dict), "the helper must resolve a layered dict"
+    assert cfg["measure_hz"] == 1000, "the device rate must be the shared one"
     assert (
-        cfg == f"{_SHARED_CFG_DIR}/torque_sensor.yaml"
-    ), f"Hardware must load the shared YAML unchanged, got {cfg}"
+        cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+    ), "hardware must keep the shared noise chain's window"
+    assert (
+        "sim_config" not in cfg or cfg["sim_config"] == {}
+    ), "hardware must not gain the short-lag simulation variant"
 
 
 # --- setup_v1 wiring around the channel ------------------------------------
@@ -297,9 +321,11 @@ def test_v1_hardware_keeps_the_calibrated_reference(
     process_configs, env_config, _, reward_fns = v1.build_base_configs(
         _v1_teams()
     )
-    assert process_configs["torque"]["config"] == (
-        f"{_SHARED_CFG_DIR}/torque_sensor.yaml"
-    ), "Hardware must keep the shared torque YAML."
+    torque_cfg = process_configs["torque"]["config"]
+    assert isinstance(torque_cfg, dict), "the torque config must be resolved"
+    assert (
+        torque_cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+    ), "Hardware must keep the shared torque noise chain."
     reference = reward_fns["drag_reduction"]("team_cyl").keywords[
         "reference_key"
     ]

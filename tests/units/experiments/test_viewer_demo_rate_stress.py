@@ -9,6 +9,7 @@ was missing when the default path sagged to ~17.8 Hz images) and the
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -63,7 +64,7 @@ def _measured_rates() -> dict[str, float]:
     [
         pytest.param((), 30.0, id="default-rates"),
         pytest.param(
-            ("--topic-hz", "100", "--ground-truth-flow"),
+            ("topic_hz=100", "ground_truth_flow=true"),
             100.0,
             id="stress-100",
         ),
@@ -87,7 +88,7 @@ def test_demo_delivers_the_demanded_rates(
             sys.executable,
             "-m",
             "experiments.viewer_demo.setup_v0.run",
-            "--viewer",
+            "viewer=true",
             *extra_args,
         ],
         env=env,
@@ -124,7 +125,10 @@ def test_demo_delivers_the_demanded_rates(
             )
             time.sleep(2.0)
     finally:
-        os.killpg(process.pid, signal.SIGTERM)
+        # A demo that already died leaves an empty group; suppressing that
+        # keeps the assertion that caught it as the reported failure.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
         try:
             process.wait(timeout=40)
         except subprocess.TimeoutExpired:

@@ -24,6 +24,7 @@ from experiments.open_loop_optimization.common.evaluator import (
     TEAM_SCORES_MARKER,
     make_evaluator,
 )
+from experiments.shared import isolated_run
 
 #: Seconds the fake trial's lingering child keeps the pipes open. Must be
 #: comfortably larger than _RETURN_BOUND_S so a regression to EOF-waiting
@@ -116,7 +117,7 @@ def test_trial_ports_are_distinct_and_below_the_ephemeral_range() -> None:
     ports = evaluator_module._free_ports(16)
 
     assert len(set(ports)) == 16, f"Ports must be distinct, got {ports}"
-    floor = evaluator_module._ephemeral_floor()
+    floor = isolated_run.ephemeral_floor()
     outside = [p for p in ports if not (20000 <= p < floor)]
     assert outside == [], (
         f"All ports must sit in [20000, ephemeral floor {floor}), these "
@@ -146,7 +147,7 @@ def test_free_ports_waits_and_retries_when_the_band_is_exhausted(
             first.close()
     blockers = [first, second]
     monkeypatch.setattr(evaluator_module, "_PORT_SCAN_LOW", low)
-    monkeypatch.setattr(evaluator_module, "_ephemeral_floor", lambda: low + 2)
+    monkeypatch.setattr(isolated_run, "ephemeral_floor", lambda: low + 2)
 
     waits: list[float] = []
 
@@ -156,7 +157,7 @@ def test_free_ports_waits_and_retries_when_the_band_is_exhausted(
             blocker.close()
         blockers.clear()
 
-    monkeypatch.setattr(evaluator_module.time, "sleep", release_and_record)
+    monkeypatch.setattr(evaluator_module, "_retry_sleep", release_and_record)
 
     ports = evaluator_module._free_ports(1)
 

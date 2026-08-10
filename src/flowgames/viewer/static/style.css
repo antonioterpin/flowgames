@@ -1,6 +1,11 @@
 /* Viewer-specific styles. The shared activefluidcontrol base (topbar, panel,
  * status, plot, camera, footer, ...) lives in theme.css, loaded first. */
 
+.camera--pixelated {
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+}
+
 /* ---- numeric panels (torque, commanded/feedback) ---- */
 .num-plot {
     height: 200px;

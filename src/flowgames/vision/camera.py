@@ -110,23 +110,27 @@ _CAMERA_CONFIG_CLASSES: dict[str, type[CameraConfig]] = {
 
 
 def get_camera_config_from_dict(config_dict: dict) -> CameraConfig:
-    """Parse a camera config dict as the model's specific config class.
+    """Parse a camera config dict as the class the selected backend consumes.
 
     The base config is read first for ``camera_model``, then the dict is
-    re-parsed as that model's config class (e.g. a TriggeredCameraConfig for
-    the laser-triggered Optolution); other models keep the base CameraConfig.
+    re-parsed as the class the backend will consume. On hardware that is the
+    model's config class (e.g. a TriggeredCameraConfig for the laser-triggered
+    Optolution). In simulation it is the base CameraConfig: the simulated
+    camera drives no laser or trigger, so the model's hardware-only fields are
+    carried by the same dict but neither parsed nor validated.
 
     This parses the nested ``camera_config`` block of the vision launcher
-    config, which contains only fields of the resolved config class; any
-    other key is warned about (``PrettyConfig.from_config`` would drop it
-    silently, leaving the default in force).
+    config. Unknown keys are warned about against the model's class on either
+    backend (``PrettyConfig.from_config`` would drop them silently, leaving
+    the default in force), so a hardware-only key never warns in simulation.
     """
     base = CameraConfig.from_config(config_dict)
-    config_cls = _CAMERA_CONFIG_CLASSES.get(base.camera_model, CameraConfig)
+    model_cls = _CAMERA_CONFIG_CLASSES.get(base.camera_model, CameraConfig)
+    config_cls = model_cls if RUN_ON_HARDWARE else CameraConfig
     camera_config = config_cls.from_config(config_dict)
     warn_unknown_config_keys(
         config_dict,
-        config_cls,
+        model_cls,
         scope="flowgames.vision.camera",
         subject=f"{base.camera_model} camera",
     )

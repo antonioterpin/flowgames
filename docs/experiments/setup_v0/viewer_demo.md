@@ -1,22 +1,25 @@
 # Viewer demo (setup v0)
 
-A minimal end-to-end demo: every component node (vision, the Maxon-driven
-cylinder, the torque sensor) runs on the bus under a `FlowGamesEnvironment`
-while a sinusoidal agent commands the cylinder, and the browser
-[viewer](../../guides/architecture/subsystems.md) -- registered as one more,
-non-acting agent -- pulls those signals back out of the environment and
-displays them. The same command runs against simulation or hardware --
-`FLOWGAMES_SIM` selects each node's backend -- so you can confirm the wiring
-(bus, agent loop, viewer) in sim before touching the real setup.
+The viewer demo runs the vision, Maxon cylinder, and torque-sensor nodes in a
+`FlowGamesEnvironment`. A sinusoidal agent commands the cylinder, and the
+browser [viewer](../../guides/architecture/subsystems.md) displays the resulting
+signals.
 
-It is intentionally not a full experiment (no reward, no reset sequence, no
-Hydra): it streams, it does not optimize.
+Set `FLOWGAMES_SIM=true` to use simulated component backends; otherwise, the
+demo uses the hardware backends.
+
+The motor and propeller agents are open loop, so the
+[environment clock](../../guides/architecture/environment.md#environment-clock)
+paces them exactly as it does in
+[open-loop optimization](open_loop_optimization.md): each agent steps on a
+fresh tick and samples its sine at the published simulated time. Hydra
+parameters control vision-pipeline scaling sweeps.
 
 ## What the viewer shows
 
-The `Source topic` column names the bus topic each value originates from, not a
-subscription the viewer holds: the environment subscribes and caches, and the
-viewer reads through the agent interface (see
+The `Source topic` column lists the bus topic cached by the environment for
+each displayed value. The viewer reads these values through the agent interface
+(see
 [How it is wired](#how-it-is-wired)).
 
 | Panel | Source topic | Content |
@@ -26,89 +29,124 @@ viewer reads through the agent interface (see
 | `Torque` | `/torque/value` | Torque reading (sliding-window plot) |
 | `Maxon cylinder` | `/maxon/action`, `/maxon/feedback` | Agent's commanded speed vs. the actuator's feedback |
 
-In sim the torque sensor emits a sine, the simulated camera turns a static
-vortex flow into images + an estimated field, and the actuator tracks the
-agent's command (so commanded and feedback overlap). On hardware the same
-panels show the real signals.
+In simulation, the torque sensor publishes a sinusoidal signal, the camera
+generates image pairs and an estimated field from a static vortex flow, and the
+actuator feedback tracks the commanded speed. On hardware, the panels display
+measurements from the configured devices.
 
 ## Running
 
-From the repository root.
+Run the following commands from the repository root.
 
 **Simulation** (no hardware is touched):
 
 ```bash
-FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run --viewer
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
+    viewer=true
 ```
 
 **Hardware** (drives the real Maxon cylinder, torque sensor, and camera):
 
 ```bash
-uv run python -m experiments.viewer_demo.setup_v0.run --viewer
+uv run python -m experiments.viewer_demo.setup_v0.run viewer=true
 ```
 
 Then open <http://localhost:9925/>. The server binds `0.0.0.0`, so from another
-machine — e.g. over **Tailscale** — use the host's IP: `http://<host-ip>:9925`.
+machine -- e.g. over **Tailscale** -- use the host's IP: `http://<host-ip>:9925`.
 
-Drop `--viewer` to run the nodes + agent without the browser viewer.
+Leave `viewer=false` (the default) to run the nodes and agents without the
+browser viewer.
 
-### Rate stress (`--topic-hz`)
+### Vision-pipeline scaling
+
+Every shape the vision node runs at is one of its own config keys, so a
+resolution is set by overriding those keys -- no dedicated knob. The keys
+are declared in the demo's `vision` section (null keeps the shared config's
+value):
+
+- `vision.camera_config.sim_config.image_shape`: `[height, width]` the
+  simulated camera acquires; the published image pair follows it;
+- `vision.flow_input_height` / `vision.flow_input_width`: the frame the flow
+  estimator runs on;
+- `vision.flow_height` / `vision.flow_width`: the published flow grid;
+- `vision.publish.image` / `vision.publish.flow`: which products the run
+  publishes (the viewer shows the streams that are published);
+- `vision.gpu`: GPU device used by the vision component.
+
+A single run at 512x512 through the whole pipeline -- acquisition,
+estimation, and both published payloads:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    --viewer --topic-hz 100 --ground-truth-flow
+    viewer=true topic_hz=100 \
+    'vision.camera_config.sim_config.image_shape=[512,512]' \
+    vision.flow_input_height=512 vision.flow_input_width=512 \
+    vision.flow_height=512 vision.flow_width=512
 ```
 
-Every component rate (torque sensor, Maxon feedback, published
-image/flow rates) is an explicit value in that component's own config
-under `src/experiments/shared/configs/`, so the same file paces a
-hardware run. `--topic-hz` overrides **every** one of them with the given
-value and raises the viewer's pull rate to match
-(the env delivers at most one fresh sample per poll, so the pull loop must
-out-pace the fastest topic). The flow badge then shows what the configured estimator
-sustains at that demand — use this to verify whether the estimator can run
-at a given frequency.
+Leaving a key at null keeps the shared value, so overriding only the
+acquisition shape measures a larger camera against the estimator's
+configured input. Hydra's multirun runs one job per combination of the
+listed values; three acquisition shapes against three rates is nine jobs:
 
-`--ground-truth-flow` (sim only) publishes the sim camera's known flow
-directly — a zero-latency estimator — so the run measures the pipeline
-rather than estimation compute.
+```bash
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
+    'vision.camera_config.sim_config.image_shape=[256,256],[512,512],[1024,1024]' \
+    topic_hz=10,30,100 \
+    n_episodes=1 max_steps_per_episode=300
+```
 
-The viewer's rate badges stay truthful at any rate: they measure the env's
-per-topic arrival counts, not rendered frames — the MJPEG streams
-deliberately render at a smooth ~30 fps while a 100 Hz badge reads 100 Hz.
+The remaining run-level knobs each mean one thing:
+
+- `topic_hz`: the rate every publisher, command loop, and the environment
+  clock run at;
+- `ground_truth_flow`: serve the simulated camera's known flow instead of
+  estimating (simulation only; the vision node rejects it on hardware);
+- `log_full_s`: full-payload capture interval for the published streams, or
+  `null` to disable.
+
+On hardware the camera acquires on the crop its calibration produced, which
+is a calibration result rather than a benchmark knob; the shape keys after
+the camera apply unchanged.
+
+The `topic_hz` override sets the camera, publication, torque, feedback, and
+command rates, and the environment clock ticks with them. The viewer pull
+rate is derived from `topic_hz` with additional freshness headroom because
+each poll can return at most one fresh sample per topic. The flow badge
+reports the estimator's sustained publication rate.
+
+Rate badges report per-topic arrivals at the environment, while the MJPEG
+streams render at their own rate, so the two differ.
 
 ### Verifying W&B logging
 
-The viewer only reads its own in-process buffer; goggles logging happens at
-the source nodes and the env. To prove nothing is missing after a change,
-run the demo with `FLOWGAMES_USE_WANDB=true` and audit that every metric in
-the run's local JSONL reached the matching W&B run:
+The viewer reads from its in-process buffer, while Goggles records metrics at
+the source nodes and environment. To compare the local JSONL metrics with the
+corresponding W&B run, enable W&B and run:
 
 ```bash
 uv run python scripts/audit_wandb_parity.py
 ```
 
-It exits non-zero (listing the gaps) if any scope's keys are absent.
+The script lists missing metric keys and exits with a nonzero status if
+expected keys are absent.
 
 ```{note}
-Stop with `Ctrl-C` (or `kill`, i.e. `SIGTERM`); either triggers a graceful
-shutdown that stops every component and viewer process. Avoid `kill -9`
-(`SIGKILL`): it orphans the child processes, which then hold their ports.
+Use `Ctrl-C` or send `SIGTERM` to stop all component and viewer processes
+cleanly. Do not send `SIGKILL`; child processes may remain running and retain
+their ports.
 ```
 
 ## Setup v1: motor layouts
 
-The v1 demo (`experiments.viewer_demo.setup_v1.run`) drives MyActuator CAN
-motors instead of the Maxon/torque pair. Its motor layout — the installed
-cylinder table (CAN ids and per-cylinder sinusoid frequencies), the
-propellers, and the RPM values — lives in `setup_v1/configs/motors.yaml`;
-the node config, the sine agent's per-motor parameters, and the viewer's
-per-motor panels are all generated from it. `--cylinders N` runs the first
-N cylinders of the table (1–6) alongside the configured propellers. Rates come from
-each component's own config under `src/experiments/shared/configs/`; like
-v0, `--topic-hz N` overrides them everywhere — both vision streams, motor
-feedback, and the agent's command loop — and raises the viewer pull rate
-to match:
+The setup-v1 demo drives MyActuator CAN motors.
+`setup_v1/configs/motors.yaml` defines the installed cylinders, CAN IDs,
+sinusoidal frequencies, propellers, and RPM values. The node configuration,
+sine-agent parameters, and viewer panels are generated from this file.
+`--cylinders N` runs the first N cylinders in the table (1-6) alongside the
+configured propellers. The `--topic-hz N` option sets the vision, motor
+feedback, and agent command rates and derives a viewer pull rate with additional
+freshness headroom:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
@@ -117,14 +155,13 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
 
 ## How it is wired
 
-`run.py` is a thin entry point: it passes the v0 component list and the sine
-agents (from `components.py`) to the shared assembler in
-`experiments.viewer_demo.common`, which builds the network, the env config
-(zero reward, no reset), and the launcher registry. `setup_v1` specializes the
-same assembler with a different component list.
+`run.py` dispatches each Hydra job to `run_one.py`. The job passes the setup-v0
+components and sine-agent configurations to `experiments.viewer_demo.common`,
+which builds the network, environment configuration, and launcher registry.
+`setup_v1` uses the same assembler with a different component list.
 
-`--viewer` does not add a bus node: it appends one more entry to the agents
-config and registers `launch_viewer_agent` as that agent's launcher.
+`viewer=true` adds a viewer entry to the agent configuration and registers
+`launch_viewer_agent` as its launcher.
 
 ### The viewer is an agent
 
@@ -132,41 +169,29 @@ The viewer is registered as a regular agent, with the agent id `viewer` and its
 own demo-level `AgentSpec`. Its `obs_spec` is the sorted union of every topic
 named in the viewer YAML (image streams and panel series alike), and it is
 declared `is_async=True`, which the assembler expands into `async_obs` and
-`async_actions` on the environment's agent config. Three properties follow, and
-together they are why the viewer never blocks or perturbs the agents it
-displays.
+`async_actions` on the environment's agent config.
 
-**It does not subscribe to the component bus.** `launch_viewer_agent` receives
-the network config and discards it -- the viewer process is not a TinyROS node
-at all. Instead, the assembler appends each viewer topic to the publishing
-component's `observe_topics`, which subscribes the *environment* to it; the
-environment caches the latest value per topic and serves it through `get_obs`.
-Topics the environment publishes itself (the action topics) need no
-subscription -- it caches them as it dispatches them, so an agent's command is
-observable the same way a measurement is. Holding no subscription is what keeps
-the viewer from ever back-pressuring a publisher: a slow viewer just pulls less
-often and skips frames.
+### Environment-managed subscriptions
 
-**It pulls its observations over the environment RPC.** Its loop calls
-`get_obs(agent_id)` on a steady tick at `pull_hz` (30 Hz by default) and feeds
-each delivery into the stream buffer, ingesting only the topics the environment
-marked `fresh` so that re-polled values do not inflate the displayed per-stream
-rates. The Flask layer re-serves that buffer to the browser, which refreshes on
-its own schedule at `ui_hz`.
+The assembler adds each viewer topic to the publishing component's
+`observe_topics`. The environment subscribes to these topics, caches their
+latest values, and returns them through `get_obs`. Action topics are cached when
+the environment dispatches them. Because the viewer reads from the environment
+cache, its polling rate cannot back-pressure publishers.
 
-**It never acts.** The launcher never calls `perform_action` -- not even with
-an empty `actions={}` dictionary. Async actions are not what make it
-non-acting: that flag only keeps it out of the sync-action barrier. The viewer
-is non-acting because its loop has no action step at all, and so it never
-advances a step counter. Async observations keep it out of the observation
-phase cycle as well, so it may request consecutive observations without
-submitting anything in between -- which is exactly what a display loop does.
+### Observation polling
 
-Those two flags exclude the viewer from the per-step barriers. No agent has a
-command topic, so the viewer also never receives `reset`, `start_episode` /
-`stop_episode`, or `stop`. It still takes part in the episode-transition and
-shutdown acknowledgment barriers exactly like any other agent: a
-`run_done=True` reply to one of its own `get_obs` calls is what ends the viewer
-process. For the general semantics, see
+The viewer calls `get_obs(agent_id)` at `pull_hz` and adds topics marked `fresh`
+to its stream buffer. This prevents repeated cached values from affecting the
+displayed rates. Flask serves the buffer to the browser, which refreshes at
+`ui_hz`.
+
+### Asynchronous agent behavior
+
+The viewer does not call `perform_action` or advance an agent step counter.
+`async_actions` excludes it from the synchronized action barrier, and
+`async_obs` allows consecutive observation requests. It participates in
+episode-transition and shutdown acknowledgment barriers. A `run_done=True`
+response to `get_obs` terminates the viewer process.
 [communication](../../guides/architecture/communication.md) and
 [environment lifecycle](../../guides/architecture/environment.md).

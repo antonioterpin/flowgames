@@ -66,6 +66,10 @@ class CameraSim(Camera):
 
         Args:
             config: The configuration for the camera.
+
+        Raises:
+            ValueError: If ``sim_config`` is missing, or if its frame window
+                does not fit inside the particle field the generator renders.
         """
         super().__init__(config)
         if (
@@ -79,10 +83,49 @@ class CameraSim(Camera):
             self._cfg = config.sim_config
 
         self._key = jax.random.PRNGKey(self._cfg.get("seed", 0))
+
+        # The generator renders a particle field of position_bounds and reads
+        # an image_shape window out of it at img_offset. The camera owns the
+        # defaults: a field scene_scale times the frame, with the window
+        # centred, so the frame carries the same particle statistics at every
+        # shape. Explicit values win.
+        self._cfg = dict(self._cfg)
+        _frame = self._cfg.get("image_shape", (256, 256))
+        _scene = int(self._cfg.get("scene_scale", 2))
+        _bounds = self._cfg.setdefault(
+            "position_bounds",
+            [_scene * int(_frame[0]), _scene * int(_frame[1])],
+        )
+        self._cfg.setdefault(
+            "img_offset",
+            [
+                (int(_bounds[0]) - int(_frame[0])) // 2,
+                (int(_bounds[1]) - int(_frame[1])) // 2,
+            ],
+        )
+
         _spec, _mask, _histogram = self._build_generation_spec()
         image_shape = _spec.image_shape
         self._image_h = image_shape[0]
         self._image_w = image_shape[1]
+        self._position_bounds: tuple[int, int] = (
+            int(_bounds[0]),
+            int(_bounds[1]),
+        )
+        # The generator renders the particle field at position_bounds and cuts
+        # image_shape out of it at img_offset. An out-of-bounds cut is clamped
+        # by the slice, so the frame would silently come back smaller than the
+        # camera advertises and be resized back up downstream.
+        for axis, name in enumerate(("height", "width")):
+            if image_shape[axis] + _spec.img_offset[axis] > (
+                self._position_bounds[axis]
+            ):
+                raise ValueError(
+                    f"Simulated camera {name} {image_shape[axis]} at offset "
+                    f"{_spec.img_offset[axis]} does not fit in the "
+                    f"{self._position_bounds[axis]} particle field: raise "
+                    "position_bounds or lower img_offset."
+                )
         self._lock = threading.Lock()
         self._flow_field: jnp.ndarray | None = None
         # Unbatched numpy copy of the current flow, kept as one stable object
@@ -113,9 +156,7 @@ class CameraSim(Camera):
                 key=key,
                 flow_field=ff,
                 parameters=_spec,
-                position_bounds=tuple(
-                    self._cfg.get("position_bounds", (512, 512))
-                ),
+                position_bounds=self._position_bounds,
                 flow_field_res_x=float(self._cfg.get("flow_field_res_x", 1)),
                 flow_field_res_y=float(self._cfg.get("flow_field_res_y", 1)),
                 mask=_mask,

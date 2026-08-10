@@ -1,0 +1,31 @@
+# The vision node. The camera and the flow estimator are separate files, so
+# swapping either is a one-line change. Every shape the node runs at is a
+# scalar key here: the published image pair follows the camera's frame, the
+# estimator runs on flow_input_height/width, and the flow field publishes on
+# flow_height/width.
+camera: camera_optolution.yaml
+flow_estimator: flow_estimator.yaml
+
+sampling_hz:
+  image: 30.0 # published image-pair rate
+  flow: 30.0 # published flow rate (one field per pair)
+
+# (height, width) the flow estimator runs on. The launcher resizes each
+# frame to it before estimation, so hardware's large crop and a scaled
+# simulated frame both meet the estimator at this shape.
+flow_input_height: 256
+flow_input_width: 256
+# (height, width) of the published flow field, the grid a controller reads.
+flow_height: 64
+flow_width: 64
+
+publish:
+  image: true
+  flow: true
+  seeding_density: false
+log:
+  image: false
+  flow: false
+  seeding_density: false
+
+gpu: 0

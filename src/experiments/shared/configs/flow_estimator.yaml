@@ -1,0 +1,26 @@
+# Flow estimator for the vision node. The estimator is the algorithm; the
+# shapes it runs at are the node's own keys in vision.yaml
+# (flow_input_height/width for its input frame, flow_height/width for the
+# published grid).
+estimator: dis_jax
+estimate_type: flow
+config:
+  jit: true
+  preset: 1
+  patch_size: 19
+  patch_stride: 3
+  grad_desc_iters: 16
+  var_refine_iters: 0
+  use_mean_normalization: false
+  use_spatial_propagation: false
+  use_temporal_propagation: false
+  start_level: 1
+  levels: 3
+  level_steps: 1
+  output_full_res: true
+  preprocess:
+    - name: intensity_capping
+      n: 1.1
+  postprocess:
+    - name: temporal_smoothing_ema
+      alpha: 0.5

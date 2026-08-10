@@ -8,17 +8,22 @@ RESOURCE_EXHAUSTED. Sweep the grid with Hydra multirun.
 With preallocation off, JAX allocates GPU memory on demand and the 30 Hz flow
 loop stalls (multi-hundred-ms); that propagates to the motor because the flow
 is its feedback. A bounded preallocation removes the stalls; this finds how
-small the fraction can be. Each cell sets the env vars ``build_vision_config``
-reads (FLOWGAMES_VISION_RESOLUTION / _PREALLOCATE / _PREALLOCATE_FRACTION).
+small the fraction can be. Each cell passes the resolution to the demo and sets
+the GPU-preallocation env vars ``build_vision_config`` reads
+(FLOWGAMES_VISION_PREALLOCATE / _PREALLOCATE_FRACTION). The resolution sizes
+acquisition, the flow estimator's input, and the published payloads together.
 
-Measured (RTX 5090, setup_v1): the GPU footprint is the preallocated fraction
-alone, not the resolution -- 0.05 -> ~2.2GB, 0.3 -> ~10.2GB at every
-resolution, and even 512x512 DIS flow fits in <1.6GB with no OOM. So 0.1
-(~3.2GB) is the sensible default. The residual >1s freezes are JAX recompiles,
-not allocation, and are fraction-independent; a short run's p99 is noise.
+Measured (RTX 5090, setup_v1) with the flow estimator pinned at 256x256 and
+the resolution reaching acquisition alone: the GPU footprint is the
+preallocated fraction alone, not the resolution -- 0.05 -> ~2.2GB, 0.3 ->
+~10.2GB at every resolution, with no OOM. So 0.1 (~3.2GB) is the sensible
+default. The residual >1s freezes are JAX recompiles, not allocation, and are
+fraction-independent; a short run's p99 is noise. Those cells hold for that
+configuration alone: the resolution sizes the estimator's input as well, so
+re-measure before reading one as a GPU budget.
 
 Sweep with Hydra multirun (FLOWGAMES_SIM=true); override any field, e.g.
-``resolution=128,256,512 preallocate_fraction=0.05,0.1,0.3``:
+``resolution=256,512,1024 preallocate_fraction=0.05,0.1,0.3``:
     uv run python -m tests.sim_diagnostics.preallocation_benchmark -m
 """
 
@@ -82,7 +87,6 @@ def _run_demo(
         **os.environ,
         "FLOWGAMES_SIM": "true",
         "FLOWGAMES_USE_WANDB": "false",
-        "FLOWGAMES_VISION_RESOLUTION": str(res),
         "FLOWGAMES_VISION_PREALLOCATE": str(preallocate).lower(),
         "FLOWGAMES_VISION_PREALLOCATE_FRACTION": str(frac),
         "GOGGLES_SOCKET": f"/tmp/gg-prealloc-bench-{res}-{frac}.sock",
@@ -90,7 +94,8 @@ def _run_demo(
             str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")
         ),
     }
-    cmd = [sys.executable, "-m", DEMO, "--viewer"]
+    # setup_v1 still takes CLI flags; only setup_v0 reads Hydra overrides.
+    cmd = [sys.executable, "-m", DEMO, "--viewer", "--image-shape", str(res)]
     with log.open("w") as fh:
         proc = subprocess.Popen(
             cmd, env=env, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT
