@@ -1,8 +1,0 @@
-actuator_model: Apisqueen
-name: flowgames.actuator
-port: null  # machine-local: set in local.yaml (or pass --detect-port)
-baud_rate: 115200
-# Maximum actuation value (+/-)
-max_actuation_speed: 1
-n_actuators: 3
-max_attempts: 10

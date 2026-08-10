@@ -26,10 +26,8 @@ torque:
     sin_amplitude: 0.05
 
 maxon:
-  # EPOS D2XX port name, not a device path; detection resolves it through
-  # the EPOS library at launch.
-  detect_port: true
-  port: USB0
+  # The demo's sine drives the cylinder above the shared config's safety
+  # limit; the amplitude normalizes by this cap.
   max_actuation_speed: 500.0
   # Stream feedback so the viewer can overlay it on the command, and log it
   # so timing/maxon/dt_pub_feedback_s reaches goggles + W&B (the timing
@@ -38,7 +36,6 @@ maxon:
   log_feedback: true
 
 apisqueen:
-  actuation_mode: speed
   # The port renumbers, so detect it (matches by USB VID/PID; the simulated
   # backend ignores it).
   detect_port: true

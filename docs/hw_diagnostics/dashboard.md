@@ -188,10 +188,10 @@ torque:
   sampling_hz: 30             # hardware and simulation publish rate
   sensors:                # one card + plot per entry; add as many as you have
     - name: torque_1
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: "25456341"  # pin by USB serial (stable across replug)
     - name: torque_2
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: "24364234"
 ```
 

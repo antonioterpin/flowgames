@@ -25,7 +25,16 @@ from tests.hw_diagnostics._harness import (
 # Safety limit: maximum allowed motor speed
 MAX_SPEED = 0.25
 
-DEFAULT_CONFIG = default_config_path(__file__, "configs", "apisqueen.yaml")
+DEFAULT_CONFIG = default_config_path(
+    __file__,
+    "..",
+    "..",
+    "src",
+    "experiments",
+    "shared",
+    "configs",
+    "apisqueen.yaml",
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_apisqueen",

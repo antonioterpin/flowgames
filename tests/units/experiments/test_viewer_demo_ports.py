@@ -83,15 +83,20 @@ def test_v0_hardware_serial_devices_keep_a_fallback_port(
     )
 
 
-def test_v0_maxon_addresses_the_epos_by_its_own_port_name() -> None:
-    """The Maxon port is an EPOS port name, not a device path.
+def test_v0_maxon_keeps_the_tty_to_epos_mapping() -> None:
+    """The Maxon relies on the tty-to-EPOS-index mapping, undetected.
 
-    The EPOS2 is addressed over D2XX and has no ``/dev/tty*`` node, so a
-    device path here resolves to an invalid EPOS port whenever the library's
-    enumeration index and the kernel's differ.
+    The EPOS library addresses FTDI adapters by its own enumeration index
+    (``USB0``), which the actuator derives from the configured tty path.
+    Port detection picks a tty path whose number need not match that
+    index, so it must stay off for this device (see
+    docs/hw_diagnostics/maxon-actuation.md).
     """
     config = _v0_device_configs()["maxon"]
 
-    assert not str(config["port"]).startswith(
-        "/dev/"
-    ), f"the Maxon port must be an EPOS port name; got {config['port']!r}."
+    assert not config.get(
+        "detect_port"
+    ), "the Maxon must not detect its port; detection breaks the mapping"
+    assert str(config["port"]).startswith(
+        "/dev/tty"
+    ), f"the Maxon port is a tty path the actuator maps; got {config['port']!r}"

@@ -30,10 +30,10 @@ torque:
     # Serials are machine-local: set them in local.yaml (see
     # docs/hw_diagnostics/local-config.md for how to list them).
     - name: torque_1
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: null           # machine-local: set in local.yaml
     - name: torque_2
-      config: tests/hw_diagnostics/configs/torque_sensor.yaml
+      config: src/experiments/shared/configs/torque_sensor.yaml
       serial: null           # machine-local: set in local.yaml
 
 actuators:
@@ -67,7 +67,7 @@ actuators:
 
   - name: maxon
     enabled: true
-    config: tests/hw_diagnostics/configs/maxon.yaml
+    config: src/experiments/shared/configs/maxon.yaml
     detect_port: true
     sampling_hz: 30    # hardware and simulation loop rate
     motors:
@@ -75,7 +75,7 @@ actuators:
 
   - name: apisqueen
     enabled: true
-    config: tests/hw_diagnostics/configs/apisqueen.yaml
+    config: src/experiments/shared/configs/apisqueen.yaml
     detect_port: true
     sampling_hz: 30    # hardware and simulation loop rate
     max_command: 0.25       # safety cap on the (normalized) propeller command

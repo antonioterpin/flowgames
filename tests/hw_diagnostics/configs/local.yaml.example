@@ -21,10 +21,10 @@ dashboard:
     #       print(p.serial_number, p.device)"
     sensors:
       - name: torque_1
-        config: tests/hw_diagnostics/configs/torque_sensor.yaml
+        config: src/experiments/shared/configs/torque_sensor.yaml
         serial: "12345678"
       - name: torque_2
-        config: tests/hw_diagnostics/configs/torque_sensor.yaml
+        config: src/experiments/shared/configs/torque_sensor.yaml
         serial: "87654321"
 
 vision:
