@@ -30,11 +30,11 @@ Each GSV-3USB amplifier is an FTDI FT2232 that exposes **two** serial
 interfaces; the measurement stream is on interface 0. The diagnostic resolves
 this for you:
 
-- `--detect-port` — auto-detect by USB identity (vid:pid `0403:6010`),
+- `--detect-port` -- auto-detect by USB identity (vid:pid `0403:6010`),
   returning one data port per physical amplifier. Use this instead of relying
   on a fixed `/dev/ttyUSB*`, which is not stable across replug.
-- `--port /dev/ttyUSBx` — target one specific port explicitly.
-- `--all` — open **every** detected amplifier and stream raw readings from all
+- `--port /dev/ttyUSBx` -- target one specific port explicitly.
+- `--all` -- open **every** detected amplifier and stream raw readings from all
   of them at once, tagged by port (supported with the `raw` mode). A silent
   amplifier shows `None` while a live one shows values, so this is the quickest
   way to confirm which physical sensors are actually streaming:
@@ -45,8 +45,8 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 ```
 
 The fallback `port` used when neither `--detect-port` nor `--port` is given
-comes from the shared `src/experiments/shared/configs/torque_sensor.yaml`;
-the git-ignored `local.yaml` overrides it per machine
+is machine-local: `null` in `src/experiments/shared/configs/torque_sensor.yaml`,
+set in the git-ignored `local.yaml`
 ([local configuration](local-config.md)).
 
 ## Basic usage

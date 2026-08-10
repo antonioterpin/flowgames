@@ -28,6 +28,6 @@ Located under `tests/units/vision/`.
   exits non-zero when a monitored stream stays silent.
 - A sim PIV reconstruction (simulated camera → flowgym estimator) is
   exercised by `tests/sim_diagnostics/vision_flow.py`.
-- The estimator's **real-time budget** (3 ms/frame on GPU) is a timing
+- The estimator's **real-time budget** is a timing
   assertion, not a unit test, and lives in
   [`tests/benchmarks/`](../benchmarks.md).

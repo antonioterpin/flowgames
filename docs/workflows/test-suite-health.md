@@ -1,5 +1,5 @@
 ---
-description: Keeping the test suite honest — automatic gates, mutation testing, periodic review
+description: Keeping the test suite honest -- automatic gates, mutation testing, periodic review
 ---
 
 # Test-suite health workflow
@@ -94,7 +94,7 @@ Mutation testing detects an assertion that cannot fail: it edits the source
 under test and reports which edits the suite failed to notice. A surviving
 mutant marks a behavior that no test pins.
 
-It is too slow to gate a push, so run it on one subsystem at a time — after
+It is too slow to gate a push, so run it on one subsystem at a time -- after
 rewriting a module's tests, or as an occasional audit. mutmut is not a dev
 dependency; pull it in for the run:
 
@@ -120,13 +120,13 @@ guard mutated from `start_time >= now` to `start_time > now` survives and
 always will: at `start_time == now` the arithmetic branch computes
 `start_time + period * ceil(0 / period)`, which is `start_time`, so the
 mutant is equivalent. The surviving `flag_to_bool` mutants are the other
-case — no test calls that function at all.
+case -- no test calls that function at all.
 
 ## Periodic review
 
 The gates above check whether the suite runs. They cannot check how it is
 written: a test asserting what a mock was told to return, a fixture copied
-into four files, a folder that no longer mirrors the package it covers.
+into four files, a folder that does not mirror the package it covers.
 Those pass every gate, and only a reader finds them.
 
 `.github/workflows/test-suite-review.yaml` opens an issue on the first day

@@ -19,7 +19,7 @@
 
 ## Comment width and wrapping
 
-A comment must not push its line past the 80-column limit that
+A comment must not push its line past the limit that
 `[tool.ruff] line-length` sets in `pyproject.toml`, and a comment that wraps
 continues at the column of the `#` it continues:
 
@@ -35,7 +35,7 @@ right of its anchor because each new one matched its neighbours.
 
 Two things are exempt, because wrapping them would break working code:
 
-- **Tool directives** — `# type: ignore[...]`, `# noqa: ...`,
+- **Tool directives** -- `# type: ignore[...]`, `# noqa: ...`,
   `# pyright: ignore[...]`, `# pragma: no cover`. These bind to the line they
   sit on and silence nothing once moved off it.
 - **Comments holding an unbreakable token** longer than the space available,
@@ -70,7 +70,7 @@ uv run python scripts/check_comment_hygiene.py
   - ✅ `assert state is not None, "dashboard state is None in api_state"`
   - ❌ `assert state is not None`
 - In tests the message says which contract broke, not which values
-  differed — pytest already prints the values. See
+  differed -- pytest already prints the values. See
   [the testing standard](testing.md).
 
 ---

@@ -26,9 +26,9 @@ The clock starts on the **first** `ready` tick (not at launch), so a warm-up pau
 
 The trajectory clock re-anchors at every episode start (not-ready → ready transition), so each episode replays from `t=0`. Within an episode, when the trajectory is exhausted the behavior depends on `on_exhausted`:
 
-- `"stop"` (default) — go silent for the rest of the episode (emit nothing; the actuator holds its last received command). The agent stays alive across episodes and exits only when the run ends (`run_done`).
-- `"hold"` — keep emitting the last command of the trajectory until the episode ends.
-- `"loop"` — restart the trajectory clock from the beginning and continue emitting. Equivalent to an infinite repeat of the file within the episode.
+- `"stop"` (default) -- go silent for the rest of the episode (emit nothing; the actuator holds its last received command). The agent stays alive across episodes and exits only when the run ends (`run_done`).
+- `"hold"` -- keep emitting the last command of the trajectory until the episode ends.
+- `"loop"` -- restart the trajectory clock from the beginning and continue emitting. Equivalent to an infinite repeat of the file within the episode.
 
 ### Supported file formats
 

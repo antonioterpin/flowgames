@@ -104,7 +104,7 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 ## 🛠️ Utility nodes
 
-These aren't tied to physical hardware—they transform data, manage filtering, or enable remote monitoring.
+These aren't tied to physical hardware--they transform data, manage filtering, or enable remote monitoring.
 
 ### 📊 Filter bank
 

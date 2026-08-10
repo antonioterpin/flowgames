@@ -30,8 +30,8 @@ uv run python scripts/check_lint_conventions.py
   `self._summary_logger` and `self._episodic_logger`; module-level
   `summary_logger` / `episodic_logger` are rebound from every instance and
   outlive all of them. Ruff's `PLW0603` reports `global x` followed by
-  `x = ...`, but not `global a, b` followed by `a, b = f()` — the form every
-  component logger used before moving to per-instance attributes — so it
+  `x = ...`, but not `global a, b` followed by `a, b = f()` -- the form every
+  component logger used before moving to per-instance attributes -- so it
   reported none of them. The hook reports every `global` statement instead.
 - **Statically-known symbols are imported, not resolved through `importlib`**
   (see [Import organization](#import-organization)).
@@ -39,8 +39,8 @@ uv run python scripts/check_lint_conventions.py
   comment directly above it. The directive records that a rule does not fit;
   without the reason the next reader cannot tell an accepted constraint from
   an unfixed problem. Prefer removing the suppression by fixing the code; when
-  a whole file cannot satisfy a rule — a fake mirroring a vendor SDK's
-  camelCase, say — put it in `[tool.ruff.lint.per-file-ignores]` with its
+  a whole file cannot satisfy a rule -- a fake mirroring a vendor SDK's
+  camelCase, say -- put it in `[tool.ruff.lint.per-file-ignores]` with its
   reason instead of repeating the directive.
 
 ---
@@ -59,8 +59,8 @@ uv run python scripts/check_lint_conventions.py
   - If a local import is used, it **must** be documented with a comment above it explaining why it's not at the top-level.
 - **A deferred import is still written as an import**, carrying
   `# noqa: PLC0415` and the comment above it that states the constraint.
-  Naming one symbol of one module through `importlib` instead — `getattr(
-  importlib.import_module("a.b"), "C")` or `importlib.import_module("a.b").C` —
+  Naming one symbol of one module through `importlib` instead -- `getattr(
+  importlib.import_module("a.b"), "C")` or `importlib.import_module("a.b").C` --
   resolves what `from a.b import C` resolves while typing it as `Any` and
   hiding the deferral from the linter.
   - `importlib` stays for a lookup that is genuinely dynamic, where the module

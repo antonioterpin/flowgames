@@ -108,7 +108,7 @@ overridden.
 
 ### Rates
 
-`topic_hz` runs everything at one rate for a session — every component's
+`topic_hz` runs everything at one rate for a session -- every component's
 `sampling_hz`, the clock tick (so every team steps at it), and the
 viewer's pull rate with the observer headroom. It leaves the checked-in
 configs alone; `null` (the default) keeps each configured rate.
@@ -121,12 +121,12 @@ FLOWGAMES_SIM=true uv run python -m \
 ```
 
 Raising it shortens the episode, which is
-`max_steps_per_episode / clock.tick_hz` seconds — raise the step budget
+`max_steps_per_episode / clock.tick_hz` seconds -- raise the step budget
 with it to hold a duration.
 
 Two rates it does not touch. A device's own rate is not a publish rate:
 the torque amplifier's `measure_hz` stays whatever its config declares.
-And an agent's `command_hz` is a control-rate choice — with none set an
+And an agent's `command_hz` is a control-rate choice -- with none set an
 agent acts on every tick, which is already `topic_hz`.
 
 ### Solvers

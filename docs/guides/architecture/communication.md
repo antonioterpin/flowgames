@@ -96,7 +96,7 @@ Actions are configured **per agent** (`async_actions`); there is no global actio
 > **`async_actions = true` does not mean actionless.** An agent becomes non-acting only by never calling `perform_action`, which is a launcher behavior independent of both flags. The flag changes *when* an action is applied and nothing else: an async-action agent still submits actions, still has them published to the components, still advances `n_steps`, and is still rejected if it submits again before its previous action has been applied.
 
 > [!NOTE]
-> **Why no global action flag?** Observations have a third mode — wait for your own full spec but not for the other agents — which is exactly what `obs_barrier = false` selects. Actions have no such middle ground: an action is either applied immediately or held for the sync group, both per-agent. Nothing is left for a global flag to decide.
+> **Why no global action flag?** Observations have a third mode -- wait for your own full spec but not for the other agents -- which is exactly what `obs_barrier = false` selects. Actions have no such middle ground: an action is either applied immediately or held for the sync group, both per-agent. Nothing is left for a global flag to decide.
 
 ### Observation synchronization
 
@@ -104,12 +104,12 @@ Two knobs: the per-agent `async_obs`, and the global `obs_barrier` (whether the 
 
 - **Sync observation (`async_obs = false`, the default)**: the agent waits for its full observation spec. If `obs_barrier = true` it also waits until every other sync-obs agent has reached an equivalent update point before any is released; async-obs agents are excluded and never gate the barrier.
 - **Async observation (`async_obs = true`)**: the agent never waits for the other agents or for the rest of its spec. Every poll returns what has arrived so far (a partial observation; previously seen values are not reset):
-  - When the **full spec is present** the delivery is *complete* — a step: the agent gets its reward and the freshness baseline resets, exactly like a sync agent.
+  - When the **full spec is present** the delivery is *complete* -- a step: the agent gets its reward and the freshness baseline resets, exactly like a sync agent.
   - When it is **incomplete**, the agent gets the partial observation with no reward, and the env logs an *obs-not-ready* event.
 
-  An async-obs agent is a full agent that simply never blocks — a passive monitor like the viewer is just one use case, not what async means.
+  An async-obs agent is a full agent that simply never blocks -- a passive monitor like the viewer is just one use case, not what async means.
 
-Each delivered topic carries a **freshness** state (`obs_freshness`) relative to the agent's last complete delivery: `fresh` (has a value not yet shown — a fresh arrival un-marks "shown", so a re-arriving topic is fresh again), `pending` (shown in a prior incomplete poll and unchanged since, not yet completed), or `stale` (a carry-over from the last complete package). A monitor counts only `fresh` to measure each topic's true update rate.
+Each delivered topic carries a **freshness** state (`obs_freshness`) relative to the agent's last complete delivery: `fresh` (has a value not yet shown -- a fresh arrival un-marks "shown", so a re-arriving topic is fresh again), `pending` (shown in a prior incomplete poll and unchanged since, not yet completed), or `stale` (a carry-over from the last complete package). A monitor counts only `fresh` to measure each topic's true update rate.
 
 Observations have a global cross-agent barrier (`obs_barrier`) plus a per-agent `async_obs`; actions are per-agent only (`async_actions`, set via `async_action_agents`). Obs and actions are independent: an agent can be async on one and sync on the other.
 

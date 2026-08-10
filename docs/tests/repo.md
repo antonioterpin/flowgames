@@ -1,7 +1,7 @@
 # Repository guards
 
-`tests/repo/` holds tests that check the repository itself — packaging
-metadata, docs, and scripts staying consistent with each other — rather
+`tests/repo/` holds tests that check the repository itself -- packaging
+metadata, docs, and scripts staying consistent with each other -- rather
 than any `flowgames` module. They mirror no source package, which is why
 they sit outside [`tests/units/`](units/index.md).
 
@@ -22,7 +22,7 @@ they belong here rather than under `tests/units/`. Keeping them out of
 `tests/units/` also keeps them out of the mutation run, which works on a
 copy of the tree where a repository check can only be wrong.
 
-A page may name a test file that a pull request is still adding — the
+A page may name a test file that a pull request is still adding -- the
 docs-first workflow puts the row in before the file. List such paths in
 `_FORWARD_REFERENCES` in `test_docs_test_tree.py` and drop the entry when
 the file lands.

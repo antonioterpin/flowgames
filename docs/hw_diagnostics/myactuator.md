@@ -4,13 +4,13 @@ Direct hardware test for MyActuator motors on the shared CAN bus (1 Mbit/s). Com
 
 ## Driver setup
 
-The Python `canlib` package is already declared in `pyproject.toml`, but it requires Kvaser's native drivers to be installed on the host. The shell-quoting examples below show how to set the `GOGGLES_SOCKET` env var on each platform — everything after `uv run` is identical across OSes.
+The Python `canlib` package is already declared in `pyproject.toml`, but it requires Kvaser's native drivers to be installed on the host. The shell-quoting examples below show how to set the `GOGGLES_SOCKET` env var on each platform -- everything after `uv run` is identical across OSes.
 
 ### Windows
 
 1. **Install the Kvaser drivers and SDK** from <https://kvaser.com/download/>:
-    - *Kvaser Drivers for Windows* (required — provides `canlib32.dll`).
-    - *Kvaser CANlib SDK* (recommended — ships diagnostic tools like `canMonitor`).
+    - *Kvaser Drivers for Windows* (required -- provides `canlib32.dll`).
+    - *Kvaser CANlib SDK* (recommended -- ships diagnostic tools like `canMonitor`).
 2. **Plug in the Kvaser interface** (e.g. Leaf Light, USBcan) and verify it appears in *Kvaser Hardware* (Start menu) with a non-negative channel index.
 3. **Sync the Python environment** from the repo root:
 
@@ -18,7 +18,7 @@ The Python `canlib` package is already declared in `pyproject.toml`, but it requ
     uv sync
     ```
 
-4. **Sanity-check the bus** with the auto-detect flag — it enumerates channels and tries each until a motor replies:
+4. **Sanity-check the bus** with the auto-detect flag -- it enumerates channels and tries each until a motor replies:
 
     ```powershell
     $env:GOGGLES_SOCKET = "$env:TEMP\gg-9374.sock"
@@ -26,7 +26,7 @@ The Python `canlib` package is already declared in `pyproject.toml`, but it requ
         --motor 1=60 --detect-channel --seconds 5
     ```
 
-    If you hit `ImportError: canlib` or `canERR_NOTFOUND`, the Kvaser drivers are missing or the device isn't enumerated — reinstall and re-plug before re-running.
+    If you hit `ImportError: canlib` or `canERR_NOTFOUND`, the Kvaser drivers are missing or the device isn't enumerated -- reinstall and re-plug before re-running.
 
 In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run ...` prefix with `$env:GOGGLES_SOCKET="$env:TEMP\gg-9374.sock"; uv run ...` (PowerShell) or `set GOGGLES_SOCKET=%TEMP%\gg-9374.sock && uv run ...` (cmd).
 
@@ -35,7 +35,7 @@ In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.
 Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `canlib` shared library that the Python `canlib` package binds to.
 
 1. **Install build prerequisites** (Debian/Ubuntu). Include `dkms` so the
-    driver auto-rebuilds on kernel upgrades (strongly recommended — see the
+    driver auto-rebuilds on kernel upgrades (strongly recommended -- see the
     warning below):
 
     ```bash
@@ -45,7 +45,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 
 2. **Install Kvaser's Linux driver + CANlib SDK** from <https://kvaser.com/linux-drivers-and-sdk/>.
 
-    **Recommended — DKMS install** (rebuilds automatically after every
+    **Recommended -- DKMS install** (rebuilds automatically after every
     kernel upgrade):
 
     ```bash
@@ -58,7 +58,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     cd canlib && make && sudo make install && sudo ldconfig
     ```
 
-    **Alternative — plain build** (simpler, but you must redo it by hand
+    **Alternative -- plain build** (simpler, but you must redo it by hand
     after *every* kernel upgrade):
 
     ```bash
@@ -73,7 +73,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     `virtualcan`) **and** `libcanlib.so` under `/usr/lib`.
 
     > [!IMPORTANT]
-    > `canlib` binds to these linuxcan modules — **not** to the mainline
+    > `canlib` binds to these linuxcan modules -- **not** to the mainline
     > SocketCAN `kvaser_usb` driver. Installing only `libcanlib.so`
     > (e.g. as a transitive dependency) is **not enough**: with no
     > linuxcan kernel module loaded, `canlib.getNumberOfChannels()`
@@ -91,10 +91,10 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     > `ls /lib/modules/$(uname -r)/ -R | grep mhydra` (missing). Fixes:
     > re-run the plain build against the new kernel, **or** use the DKMS
     > install above so it rebuilds automatically. DKMS is why, e.g., your
-    > NVIDIA module survives kernel bumps — do the same for linuxcan.
+    > NVIDIA module survives kernel bumps -- do the same for linuxcan.
 
 3. **Plug in the Kvaser interface** and verify it enumerates. All three
-    must agree — the USB device, a loaded linuxcan module, and a non-zero
+    must agree -- the USB device, a loaded linuxcan module, and a non-zero
     `canlib` channel count:
 
     ```bash
@@ -110,14 +110,14 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     `getNumberOfChannels()` prints `0`, the linuxcan driver is not loaded
     (`libcanlib.so` alone does not provide channels). Try
     `sudo modprobe mhydra`; if that fails with *"Module mhydra not
-    found"*, the module was never built for the running kernel — almost
+    found"*, the module was never built for the running kernel -- almost
     always because the kernel was upgraded after a plain (non-DKMS)
     install (see the kernel-upgrade warning in step 2). Rebuild it for the
     current kernel, or reinstall via DKMS.
 
     If `lsusb` shows the Leaf **and** `mhydra` is loaded but the channel
     count is still `0`, the adapter is almost certainly claimed by the
-    in-kernel SocketCAN driver instead of linuxcan — see
+    in-kernel SocketCAN driver instead of linuxcan -- see
     [Troubleshooting](#adapter-present-but-canlib-sees-0-channels).
 
 4. **Sync the Python environment and sanity-check the bus**:
@@ -129,11 +129,11 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
         --motor 1=60 --detect-channel --seconds 5
     ```
 
-    If `listChannels` shows the device but the Python script raises a permissions error, your user isn't in the group that owns `/dev/kvaser_usb*` — add yourself (typically `dialout` or `plugdev`) and log out/in.
+    If `listChannels` shows the device but the Python script raises a permissions error, your user isn't in the group that owns `/dev/kvaser_usb*` -- add yourself (typically `dialout` or `plugdev`) and log out/in.
 
 ### macOS
 
-> **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that fake the bus (every `tests/units/actuation/hw/test_myactuator_*.py` except `test_myactuator_hardware.py`) still run on macOS — `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
+> **Warning:** Kvaser does **not** ship a macOS driver. The `canlib` Python package will install but cannot open a channel, so any hardware test that touches the bus will fail at runtime. Use Windows or Linux for hardware-in-the-loop testing. Pure-software tests that fake the bus (every `tests/units/actuation/hw/test_myactuator_*.py` except `test_myactuator_hardware.py`) still run on macOS -- `test_myactuator_hardware.py` is auto-skipped when no Kvaser device is detected.
 
 ## Troubleshooting (Linux)
 
@@ -146,7 +146,7 @@ the long-form version.
 Two driver stacks exist for Kvaser USB adapters and they **conflict**: the
 mainline SocketCAN `kvaser_usb` module (ships with the kernel) and Kvaser's
 linuxcan `mhydra` module (the one `canlib` binds to). Whichever loads first
-claims the device — after a reboot or a replug the in-kernel one usually
+claims the device -- after a reboot or a replug the in-kernel one usually
 wins, and `canlib.getNumberOfChannels()` returns `0` even though `lsusb`
 shows the adapter and `lsmod` shows `mhydra` loaded.
 
@@ -170,11 +170,11 @@ run tells you what to do instead of silently showing no motors.
 
 ### Scan finds no motors
 
-`ActuatorMyActuator.scan_bus` — used by the dashboard's `detect_motors` and
-by `--detect-channel` — classifies a silent scan from bus evidence and logs
+`ActuatorMyActuator.scan_bus` -- used by the dashboard's `detect_motors` and
+by `--detect-channel` -- classifies a silent scan from bus evidence and logs
 the verdict:
 
-- **"CAN bus fault … no probe was ever acknowledged"** (ERROR) — the bus is
+- **"CAN bus fault … no probe was ever acknowledged"** (ERROR) -- the bus is
   electrically dead. On CAN, *any* powered, correctly wired node
   acknowledges every valid frame regardless of protocol, so this cannot be
   explained by wrong ids or idle motors. Check, in order: CAN_H/CAN_L
@@ -182,9 +182,9 @@ the verdict:
   120 Ω termination at **both** bus ends, the common ground, and that every
   node runs at the same bitrate (default 1M). Kvaser DB9 pinout: pin 7 =
   CAN_H, pin 2 = CAN_L, pin 3 = GND.
-- **"bus is alive … but no MyActuator replied"** (WARNING) — frames are
+- **"bus is alive … but no MyActuator replied"** (WARNING) -- frames are
   acknowledged, so the wiring is fine; the powered nodes just are not
-  (reachable) MyActuator motors — ids outside the scanned range, or a
+  (reachable) MyActuator motors -- ids outside the scanned range, or a
   different CAN device on the bus.
 
 ## What this tests

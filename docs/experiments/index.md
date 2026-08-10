@@ -59,7 +59,7 @@ and the replay agent under `replay/common/`.
 | Setup | Hardware | Pick when |
 |---|---|---|
 | `setup_v0` | Serial: Maxon EPOS2 cylinder motor + Apisqueen ESC (3 propellers) | Running on the legacy rig. Fixed hardware layout, no per-motor CAN addressing. |
-| `setup_v1` | CAN: MyActuator motors (1–6 cylinders, 1–3 propellers) | Running on the CAN rig. Supports dynamic motor layouts and adversarial / multi-team sweeps. |
+| `setup_v1` | CAN: MyActuator motors (1-6 cylinders, 1-3 propellers) | Running on the CAN rig. Supports dynamic motor layouts and adversarial / multi-team sweeps. |
 
 Both setups share the Hydra-driven compact layout described below.
 
@@ -77,8 +77,8 @@ Agent-driven (closed-loop) experiments follow the same file structure
 | `reward_fns.py` | `functools.partial` bindings of `shared/rewards.py` onto topics |
 | `configs/config.yaml` | Hydra root; declares default config groups |
 | `configs/<group>/*.yaml` | Selectable options (e.g. `agent/ppo.yaml`, `teams/motor_only.yaml`) |
-| `configs/network.py` | Network topology (nodes, topics, connections) — Python module |
-| `configs/agents.py` | Agent configurations — Python module |
+| `configs/network.py` | Network topology (nodes, topics, connections) -- Python module |
+| `configs/agents.py` | Agent configurations -- Python module |
 
 > [!NOTE]
 > **Grid-based experiments**: Open-loop optimization experiments use a different layout with `base_configs.py`, `evaluator.py`, and solver-specific runners instead of the agent-driven layout.
@@ -94,13 +94,13 @@ Hydra searchpath; grid experiments load them by path.
 
 A hardware config describes a **device**, not a setup. A *setup* is just the
 collection of experiments wired for one research rig, and an experiment is free to
-compose whatever devices it needs — a future experiment could drive the Maxon motor
+compose whatever devices it needs -- a future experiment could drive the Maxon motor
 and the MyActuators together. Keeping every base device config in one folder lets
 experiments mix and match them freely; splitting them into per-setup or
 per-experiment config folders would scatter a single device's config across the
 tree and only grows more confusing as devices and setups multiply. Each experiment
-still keeps its *own* configs — network, agents, config groups, per-trial
-overrides — under its `configs/` directory.
+still keeps its *own* configs -- network, agents, config groups, per-trial
+overrides -- under its `configs/` directory.
 
 ### Available experiments (setup v0)
 
@@ -115,11 +115,11 @@ Setup v0 runs on the serial rig: a single Maxon EPOS2 cylinder motor and an Apis
 
 ### Available experiments (setup v1)
 
-Setup v1 uses MyActuator CAN-bus motors (1–6 cylinders, 1–3 propellers).
+Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
 
 | Experiment | Description |
 |---|---|
-| [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO or Dreamer), 1–6 cylinders, 1–3 propellers |
+| [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
@@ -157,7 +157,7 @@ Build experiment configurations using these tutorials:
 
 When adding new reward functions, agents, or other utilities:
 
-- **Don't bury them in a single setup** — if more than one experiment will use a utility, put it in `src/experiments/shared/`; if it is shared only across one experiment's setups, put it in that experiment's `common/`.
+- **Don't bury them in a single setup** -- if more than one experiment will use a utility, put it in `src/experiments/shared/`; if it is shared only across one experiment's setups, put it in that experiment's `common/`.
 - Use `functools.partial` to bind experiment-specific parameters (e.g., topic names, thresholds) at runtime.
 - Place implementations in the appropriate module:
   - Rewards → `shared/rewards.py`

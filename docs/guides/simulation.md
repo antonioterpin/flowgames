@@ -54,13 +54,13 @@ def my_water_sim(sim_params, actuators, sensors, state):
 Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAWS`
 (selectable by name from a YAML/Hydra config):
 
-- **`resonant_drag`** — deterministic matched filter; the known optimum is a
+- **`resonant_drag`** -- deterministic matched filter; the known optimum is a
   sinusoid at `resonant_freq_hz` at maximum amplitude.
-- **`factored_drag`** — deterministic torque factoring into an amplitude gain
+- **`factored_drag`** -- deterministic torque factoring into an amplitude gain
   and a frequency sign; the published torque is maximal at (full amplitude,
   `f_low`) and minimal at (full amplitude, `f_high`), with an optional
   propeller actuator sliding the whole band.
-- **`wake_coupled_drag`** — deterministic multi-motor generalization of
+- **`wake_coupled_drag`** -- deterministic multi-motor generalization of
   `factored_drag` for one actuator node driving several CAN motors
   (setup_v1). Each cylinder contributes its factored response, an
   oscillating cylinder shields everything downstream of it in the declared
@@ -68,7 +68,7 @@ Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAW
   quadratic inflow drag. Every cylinder has a dominant strategy, so
   team-vs-team games have a closed-form equilibrium value (see
   `flowgames.sim_water_channel.wake_coupled`).
-- **`wake_mode`** — stochastic minimal wake model (complex shedding-mode
+- **`wake_mode`** -- stochastic minimal wake model (complex shedding-mode
   amplitude, drag `|a|^2`, noisy `drag`/`flow` channels) from A. Terpin and
   R. D'Andrea, *The value of feedback for learning*, preprint, July 24, 2026
   (Example 2.1). The input is bounded by `u_max` on the normalized command

@@ -2,8 +2,8 @@
 
 A config-driven web dashboard over the **FlowGamesEnvironment**: it detects
 what is connected, instantiates the same environment the demos and
-experiments run — every detected node (torque sensors, actuators, camera) in
-its own process with its production launcher — and serves a single-page UI:
+experiments run -- every detected node (torque sensors, actuators, camera) in
+its own process with its production launcher -- and serves a single-page UI:
 sliding-window torque plots, per-motor sinusoid controls with an overlaid
 commanded-vs-feedback plot, a live camera + flow stream, and a measured
 topic rate and status badge per component.
@@ -11,7 +11,7 @@ topic rate and status badge per component.
 It is a shipped app: the code lives in `src/flowgames/dashboard/` (a sibling
 of the `flowgames.viewer` Flask app), its committed configs live with the
 diagnostics family in `tests/hw_diagnostics/configs/`, and it is the
-all-in-one successor to the individual diagnostic scripts — use it to drive
+all-in-one successor to the individual diagnostic scripts -- use it to drive
 and watch the whole setup at once.
 
 Architecturally the dashboard adds nothing to the data plane: the web app
@@ -19,26 +19,26 @@ polls the env as an async, non-acting observer agent at the configured UI
 rate, while component publishers and W&B logging keep their independent full
 rates. The expensive camera composite is also rendered only at the UI rate.
 Each actuator is driven by its own agent process on the env's action RPC
-plane — a sine agent whose bias /
+plane -- a sine agent whose bias /
 amplitude / frequency are set live over the agent's command RPC by the
 page's sliders instead of fixed in config. Timing series, logging, and the
 W&B run all come from the environment and its component nodes, so a
 dashboard session has the same properties (and the same metric names) as a
-demo run — in sim, the behavior is identical.
+demo run -- in sim, the behavior is identical.
 
 The dashboard is **dynamic**: every node is enabled in the default config,
 and whatever is not detected at startup simply does not show up. Detection
 runs *before* the environment is wired: an absent node (Maxon unreachable, a
 torque amplifier unplugged) is left out of the env, the frontend hides its
-panel — per-sensor card for torque — and lists it in a compact "not
+panel -- per-sensor card for torque -- and lists it in a compact "not
 detected" strip at the top, with the reason on hover. A node that passes
 detection but breaks afterwards is a real fault: the environment fails fast
-and every node badge reports the error. Detection happens at startup — after
+and every node badge reports the error. Detection happens at startup -- after
 replugging something, restart the dashboard.
 
 ## What this tests
 
-- The full environment stack running concurrently — each node in its own
+- The full environment stack running concurrently -- each node in its own
   process, orchestrated exactly as in the demos and experiments.
 - Live torque readings (one sliding-window plot per sensor).
 - Per-motor sinusoid tracking on the CAN/EPOS motors (commanded vs feedback).
@@ -56,7 +56,7 @@ From the repository root:
 
 This is a shim over
 [`scripts/afc-dashboard/run-dashboard.sh`](../../scripts/afc-dashboard/run-dashboard.sh)
-— one launcher for both layouts: it resolves the repo (checkout or guest
+-- one launcher for both layouts: it resolves the repo (checkout or guest
 install), arbitrates the port (stops your own stale run; refuses to touch
 someone else's), sets `GOGGLES_SOCKET`, and uses the repo `.venv` (falling
 back to `uv run`). To give a guest user a read-only, run-only install with
@@ -73,11 +73,11 @@ GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock TMPDIR=$HOME/uvtmp \
 ```
 
 Then open <http://localhost:4321> on the host machine. The server binds
-`0.0.0.0`, so from another machine — e.g. over **Tailscale** — use the host's
+`0.0.0.0`, so from another machine -- e.g. over **Tailscale** -- use the host's
 IP instead of `localhost`: `http://<host-ip>:4321`. Tailscale addresses are in
 the `100.x.y.z` range; find the host's with `tailscale ip -4`.
 
-To run **without hardware**, set the simulation flag — every node uses its sim
+To run **without hardware**, set the simulation flag -- every node uses its sim
 backend (simulated torque/actuators, a synthetic camera, no laser):
 
 ```bash
@@ -92,14 +92,14 @@ Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
 
 W&B is opt-in (same flag as the viewer demos): set
 `FLOWGAMES_USE_WANDB=true` and the **environment** attaches its W&B
-handler, exactly as in a demo run — the dashboard adds no handler of its
+handler, exactly as in a demo run -- the dashboard adds no handler of its
 own. The series are the component nodes' own: each actuator's
 `command_speed` / `measured_speed` (native units) and
 `timing/<node>/dt_pub_feedback_s`, each torque sensor's `torque_filtered`
 and `timing/<node>/dt_pub_torque_s`, the camera's
 `timing/camera/dt_pub_img_s` / `dt_pub_flow_s` / `flow_compute_time_s`,
 the env's `timing/dt_on_<topic>_s` arrival intervals, the
-hardware-failure logs, and — when `log_full_s` is configured — the
+hardware-failure logs, and -- when `log_full_s` is configured -- the
 periodic PIV pairs and flow estimates. The environment does not recompute
 `measurements/camera_images_*` or `measurements/camera_flow_*`: those global
 array reductions duplicate camera-owned diagnostics and add work directly to
@@ -111,7 +111,7 @@ directory is additionally uploaded byte-exact as a `dashboard-session`
 W&B artifact, so the session's data can be pulled back from W&B for
 postprocessing. The run identity is the session itself: the experiment is
 `dashboard`, the training run is the session's start date and time, and
-`backend` records hardware vs sim — enough to find and compare manual
+`backend` records hardware vs sim -- enough to find and compare manual
 sessions when analyzing the data later. Without the flag the dashboard
 is a live diagnostics page only, judged in the browser and the
 terminal.
@@ -143,7 +143,7 @@ exits non-zero when it finds one.
 
 ```{note}
 Stop the server with `Ctrl-C` (or `kill`, i.e. `SIGTERM`). Either triggers
-the environment's graceful shutdown — every node process is stopped and
+the environment's graceful shutdown -- every node process is stopped and
 joined so its teardown runs (motors zeroed, laser disabled), then a
 force-kill sweep guarantees nothing orphans. A hard `kill -9` (`SIGKILL`)
 skips that, leaving motors spinning / the laser lit, so avoid it.
@@ -195,14 +195,14 @@ torque:
       serial: "24364234"
 ```
 
-- `sampling_hz` — the publish rate of each torque node on either backend.
+- `sampling_hz` -- the publish rate of each torque node on either backend.
   The sensor itself samples at the node config's `measure_hz` (1000 Hz on
-  hardware) with the configured filter chain — the same production torque
+  hardware) with the configured filter chain -- the same production torque
   node the experiments run.
-- `sensors` — one entry per amplifier, each its own env component. Resolve
+- `sensors` -- one entry per amplifier, each its own env component. Resolve
   each amplifier one of three ways (checked in order): `port: /dev/ttyUSBx`
   pins an exact tty (not stable across replug), `serial: "…"` pins by USB
-  serial number (stable — preferred), `detect_port: true` assigns amplifiers
+  serial number (stable -- preferred), `detect_port: true` assigns amplifiers
   by slot order (fragile if the order swaps). A sensor that cannot be
   resolved reports `missing`, its card is hidden, and the env runs without
   it. Readings are shown raw (N·m).
@@ -225,41 +225,41 @@ actuators:
       - {id: 1, label: "cylinder 1"}  # id is the CAN/EPOS node id
 ```
 
-- `detect_channel` / `detect_port` — auto-resolve the CAN channel (myactuator)
+- `detect_channel` / `detect_port` -- auto-resolve the CAN channel (myactuator)
   or serial port (maxon, apisqueen). For maxon the picked tty is only a hint;
   the real EPOS port is resolved from the library.
-- `groups` *(optional)* — split the panel into sub-sections by motor id range;
+- `groups` *(optional)* -- split the panel into sub-sections by motor id range;
   each entry `{label, motor_label, min, max}` renders one titled section and
   motors whose id falls outside every range land in a trailing "other" section
   (empty sections are hidden, ids sort within their section). This composes
   with `detect_motors`: whatever the scan finds is bucketed by id, so the
-  myactuator convention — ids 1–18 cylinders, 19–24 propellers, 25–30 seeding
-  device, above 30 other — holds no matter which motors are powered.
+  myactuator convention -- ids 1-18 cylinders, 19-24 propellers, 25-30 seeding
+  device, above 30 other -- holds no matter which motors are powered.
   Actuators without `groups` keep the single flat grid.
-- `detect_motors` *(optional, myactuator only)* — scan the CAN bus at startup
+- `detect_motors` *(optional, myactuator only)* -- scan the CAN bus at startup
   and let it decide the motor set: the `motors` entries label the ids that
   reply, ids that reply without an entry get a card labeled from their group's
   `motor_label` (`motor <id>` when no group matches), and
   configured ids that do not reply are hidden (the panel notes them) so the
   dashboard runs with the motors that are actually present. Two probe passes
   guard against a transient miss. A failed or empty scan hides the whole
-  actuator — nothing detected, nothing shown — with the reason in the
+  actuator -- nothing detected, nothing shown -- with the reason in the
   not-detected strip and, for bus faults, a checklist in the server log (see
   [MyActuator troubleshooting](myactuator.md#troubleshooting-linux)). Skipped
   in simulation.
-- `sampling_hz` — the actuator's command and feedback rate: its dashboard agent
+- `sampling_hz` -- the actuator's command and feedback rate: its dashboard agent
   publishes one action per period on the env's action plane, and the node
   publishes feedback at the same rate.
-- `motors` — one card each. For the CAN/EPOS motors `id` is the device node id;
+- `motors` -- one card each. For the CAN/EPOS motors `id` is the device node id;
   for a positional ESC (apisqueen) it is the 0-based index. Each card exposes
   independent `bias` / `amplitude` / `freq` inputs; the slider values are
   pushed over the agent's command RPC and the motor tracks
   `clip(bias + amplitude·sin(2π·freq·t))` clamped to its max.
-- `max_command` *(optional)* — a safety ceiling on the commanded value (in the
+- `max_command` *(optional)* -- a safety ceiling on the commanded value (in the
   actuator's native units). It bounds both the clamp and the UI scale, e.g.
   `0.25` limits the apisqueen propellers to a quarter throttle. The command is
   normalized by the actuator's own max, not this cap.
-- `feedback` *(optional, default `true`)* — set `false` for actuators whose
+- `feedback` *(optional, default `true`)* -- set `false` for actuators whose
   feedback unit differs from their command (the apisqueen ESC reports RPM but
   is commanded a throttle fraction), so the plot shows the command only instead
   of a meaningless overlay.
@@ -280,23 +280,23 @@ camera:
     intensity_ranges: [[120, 255]]
 ```
 
-- `config` / `flow_estimator` — the camera and flow-estimator configs (shared
+- `config` / `flow_estimator` -- the camera and flow-estimator configs (shared
   with the vision diagnostic).
-- `detect_port` — auto-detect the laser serial port (hardware only).
-- `sampling_hz` — the camera node's publish rate for both streams (the image
+- `detect_port` -- auto-detect the laser serial port (hardware only).
+- `sampling_hz` -- the camera node's publish rate for both streams (the image
   pair and the flow estimate); the composite re-renders on each fresh flow.
   Acquisition stays decoupled inside the node (its grab worker drains the
   camera at the sensor's own pace); the camera badge shows the published
   image rate.
-- `sim_config` — synthetic-camera parameters used only under `FLOWGAMES_SIM`.
-- `log_full_s` *(optional)* — periodic full-payload capture of the PIV
+- `sim_config` -- synthetic-camera parameters used only under `FLOWGAMES_SIM`.
+- `log_full_s` *(optional)* -- periodic full-payload capture of the PIV
   pair and the flow estimate, seconds per stream (e.g.
   `{image: 10.0, flow: 10.0}`), handled by the environment's camera node
   itself. Due captures are emitted through goggles:
   the pair as image events (`camera/image1`, `camera/image2`), the flow
   as a vector field (`camera/flow`). The session's local storage
-  persists them under `results/dashboard/<session>/` — images as files,
-  the flow as raw `.npy` — for postprocessing, and with the W&B opt-in
+  persists them under `results/dashboard/<session>/` -- images as files,
+  the flow as raw `.npy` -- for postprocessing, and with the W&B opt-in
   the run shows the renderings and receives the session directory as an
   artifact on shutdown. The `<session>` stamp equals the run's
   `training_run`, so files and run correlate. Off by default;
@@ -307,9 +307,9 @@ camera:
 
 - **Status vocabulary** per node: `online` (green) once the env reports the
   component ready, `starting` while it comes up, `error: …` (a detected node
-  failed — the env fails fast and the badge carries the reason), `off`
+  failed -- the env fails fast and the badge carries the reason), `off`
   (disabled in config or terminated), and `missing` (not detected at startup
-  — the panel is hidden and the node appears in the "not detected" strip,
+  -- the panel is hidden and the node appears in the "not detected" strip,
   reason on hover). Node lifecycle also prints to the server terminal
   (the env's `ready` / `fatal` component reports).
 - **Stop all** zeroes every motor command immediately.
