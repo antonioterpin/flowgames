@@ -37,14 +37,16 @@ def launch_filter_bank(
 
 def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the PPO launcher lazily (imports stable_baselines3)."""
-    from experiments.drag_control.common.agents.ppo import launch_ppo_agent
+    from experiments.drag_control.common.agents.ppo import (  # noqa: PLC0415 - optional extra imported at launch
+        launch_ppo_agent,
+    )
 
     launch_ppo_agent(*args, **kwargs)
 
 
 def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the Dreamer launcher lazily (imports gym/dreamer)."""
-    from experiments.drag_control.common.agents.dreamer import (
+    from experiments.drag_control.common.agents.dreamer import (  # noqa: PLC0415 - heavy vendored tree imported at launch
         launch_dreamer_agent,
     )
 

@@ -65,7 +65,7 @@ class ResonantBenchmarkEnv(gym.Env):
 
     # Mirrors ``gymnasium.Env.metadata``, which upstream declares as a plain
     # (non-ClassVar) annotation; a ClassVar override is an incompatible one.
-    metadata: dict[str, Any] = {"render_modes": []}
+    metadata: dict[str, Any] = {"render_modes": []}  # noqa: RUF012
 
     def __init__(self) -> None:
         """Initialize the observation/action spaces and the step counter."""
@@ -220,14 +220,27 @@ def test_ppo_learns_to_drive_at_the_resonant_frequency() -> None:
     off_resonant_torque = _law_torque(learned, resonant_freq_hz=2.0)
     # Learning happened: the trained policy far outscores random actions
     # (a random command is uncorrelated with the phase clock -> mean reward ~0).
-    assert learned_reward > random_reward + 0.5
-    assert random_reward < 0.3
+    assert (
+        learned_reward > random_reward + 0.5
+    ), "The trained policy must far outscore random actions."
+    assert (
+        random_reward < 0.3
+    ), "A random command must stay uncorrelated with the phase clock."
     # The learned command oscillates at the resonant frequency (exact bin)...
-    assert _dominant_freq_hz(learned) == pytest.approx(_F0, abs=0.06)
+    assert _dominant_freq_hz(learned) == pytest.approx(
+        _F0, abs=0.06
+    ), "The learned command must oscillate at the resonant frequency."
     # ...at near-maximum amplitude (the 1 Hz bang-bang ceiling is ~1.276, just
     # above 4/pi); the upper bound guards against a reward-scale bug.
-    assert 0.8 < learned_torque < 1.30
-    assert np.sqrt(np.mean(learned**2)) > 0.5
+    assert 0.8 < learned_torque < 1.30, (
+        "The learned torque must be near the bang-bang ceiling but below "
+        "the reward-scale-bug bound."
+    )
+    assert (
+        np.sqrt(np.mean(learned**2)) > 0.5
+    ), "The learned command must drive at substantial amplitude."
     # ...and is *specifically* 1 Hz: the same learned command scores ~0 through
     # the real law matched to a different (2 Hz) resonance.
-    assert off_resonant_torque < 0.2
+    assert (
+        off_resonant_torque < 0.2
+    ), "The learned command must score ~0 against a 2 Hz resonance."

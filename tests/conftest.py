@@ -47,7 +47,7 @@ def pytest_collection_modifyitems(
 ) -> None:
     """Skip opt-in tests unless explicitly selected.
 
-    Four opt-in gates:
+    Five opt-in gates:
 
     - ``run_explicitly``: skipped unless the ``-m`` expression mentions the
       marker.
@@ -64,6 +64,10 @@ def pytest_collection_modifyitems(
       (``_BENCHMARK_PATHS``); skipped unless the ``-m`` expression mentions
       the marker, since a threshold measured on a loaded machine reports
       noise rather than a regression.
+    - ``rl``: tests that train an RL agent (needing the optional
+      ``stable-baselines3`` extra); skipped unless the ``-m`` expression
+      mentions the marker, so a blanket run on a machine with the extra
+      installed does not spend minutes on a training loop.
     """
     selected = config.getoption("-m")
     # The substring checks below are deliberate, not exact matches: any -m
@@ -79,6 +83,7 @@ def pytest_collection_modifyitems(
     live_hw_selected = bool(selected) and "live_hw" in selected
     live_hw_env = os.environ.get("FLOWGAMES_RUN_HW_TESTS") == "1"
     benchmark_selected = bool(selected) and "benchmark" in selected
+    rl_selected = bool(selected) and "rl" in selected
 
     skip_run_explicitly = pytest.mark.skip(
         reason="Skipped unless explicitly selected with -m run_explicitly"
@@ -98,6 +103,9 @@ def pytest_collection_modifyitems(
     skip_benchmark = pytest.mark.skip(
         reason="Asserts a timing budget; skipped unless selected with "
         "-m benchmark"
+    )
+    skip_rl = pytest.mark.skip(
+        reason="Trains an RL agent; skipped unless selected with -m rl"
     )
     rootpath = config.rootpath
     for item in items:
@@ -122,6 +130,8 @@ def pytest_collection_modifyitems(
             item.add_marker(skip_live_hw)
         if "benchmark" in item.keywords and not benchmark_selected:
             item.add_marker(skip_benchmark)
+        if "rl" in item.keywords and not rl_selected:
+            item.add_marker(skip_rl)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
