@@ -174,9 +174,10 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
     ground_truth_flow=true
 ```
 
-`topic_hz=100` sets the publisher rates to 100 Hz and derives a higher viewer
-pull rate with freshness headroom. `ground_truth_flow=true` bypasses the flow
-estimator, limiting this check to publication, transport, and viewer processing.
+`topic_hz=100` runs everything at 100 Hz: every publisher, the environment
+clock that gates the sine agents, and the viewer pull rate (raised with the
+freshness headroom). `ground_truth_flow=true` bypasses the flow estimator,
+limiting this check to publication, transport, and viewer processing.
 
 **Expected:** at <http://localhost:9925> all panels stream smoothly with
 no stutter or growing lag, and the sine command and feedback coincide.
@@ -203,6 +204,27 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
 rates` (exit 0): `timing/vision/dt_pub_img_s`, `.../dt_pub_flow_s`,
 `timing/torque/dt_pub_torque_s`, and `timing/maxon/dt_pub_feedback_s`
 all with medians ≈ 10 ms; ~15 captured PIV pairs + flow fields on disk.
+
+To stress payload size as well as rate, scale the vision pipeline: every
+shape it runs at is one of the vision node's own config keys (see the
+[viewer demo doc](../experiments/setup_v0/viewer_demo.md)). One bounded run
+with acquisition, estimation, and both published payloads at 512x512:
+
+```bash
+FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
+    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
+    GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
+    experiments.viewer_demo.setup_v0.run topic_hz=30 log_full_s=2 \
+    'vision.camera_config.sim_config.image_shape=[512,512]' \
+    vision.flow_input_height=512 vision.flow_input_width=512 \
+    vision.flow_height=512 vision.flow_width=512 \
+    timing_test=30
+```
+
+**Expected:** exit 0 at the configured rates, and the captured payloads
+under `results/viewer_demo/<run>/` are 512x512 PIV pairs and
+`(512, 512, 2)` flow fields -- the shapes prove every stage ran at the
+override, since no stage rescales another's output in simulation.
 
 #### Step 2 -- viewer demo v1: 6 cylinders + propellers at 100 Hz
 
