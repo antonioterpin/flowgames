@@ -148,6 +148,9 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
 
     Returns:
         Mapping of component key to its publish rate in Hz.
+
+    Raises:
+        ValueError: If ``topic_hz`` is not positive.
     """
 
     def _rate(name: str, key: str = "sampling_hz") -> float:
@@ -162,6 +165,8 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
         "flow": _rate("camera", "flow_hz"),
     }
     if topic_hz is not None:
+        if topic_hz <= 0:
+            raise ValueError(f"topic_hz must be positive, got {topic_hz}.")
         return {key: float(topic_hz) for key in rates}
     return rates
 
@@ -179,9 +184,10 @@ def build_components(
     Every rate comes from the component's own shared config.
 
     Args:
-        image_shape: Optional square published image and flow payload size.
-            ``None`` preserves their established defaults. Raw camera
-            acquisition and estimator preprocessing remain independent.
+        image_shape: Square resolution the vision pipeline runs at -- camera
+            acquisition, the flow estimator's input, and both published
+            payloads (see :func:`build_vision_config`). ``None`` keeps the
+            shipped shapes.
         topic_hz: Override every component's rate with this
             value (a backend-independent override, e.g. 100 Hz). The flow rate
             then shows what the configured
@@ -198,19 +204,13 @@ def build_components(
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    if image_shape is not None and image_shape <= 0:
-        raise ValueError("image_shape must be positive.")
-    output_shape = (
-        (image_shape, image_shape) if image_shape is not None else None
-    )
     rates = _component_rates(topic_hz)
     vision_config = build_vision_config(
         image_hz=rates["image"],
         flow_hz=rates["flow"],
         ground_truth_flow=ground_truth_flow,
         log_full_s=log_full_s,
-        image_output_shape=output_shape,
-        flow_output_shape=output_shape,
+        image_shape=image_shape,
         vision_mode=vision_mode,
         gpu=vision_gpu,
     )

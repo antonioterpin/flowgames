@@ -1,6 +1,7 @@
 # Setup-v0 viewer demo and vision-pipeline scaling controls.
-# Null preserves the established publisher output shapes. Set a positive square
-# size to override both published images and flow for a scaling run.
+# Square resolution the whole vision pipeline runs at: camera acquisition, the
+# flow estimator's input, and both published payloads. Null keeps the shipped
+# shapes.
 image_shape: null
 vision_mode: images_flow
 vision_gpu: 0

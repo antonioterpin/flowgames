@@ -9,6 +9,7 @@ was missing when the default path sagged to ~17.8 Hz images) and the
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -124,7 +125,10 @@ def test_demo_delivers_the_demanded_rates(
             )
             time.sleep(2.0)
     finally:
-        os.killpg(process.pid, signal.SIGTERM)
+        # A demo that already died leaves an empty group; suppressing that
+        # keeps the assertion that caught it as the reported failure.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
         try:
             process.wait(timeout=40)
         except subprocess.TimeoutExpired:

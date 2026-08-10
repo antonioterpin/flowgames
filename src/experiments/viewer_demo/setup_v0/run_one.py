@@ -61,10 +61,6 @@ def run_one(config: dict[str, Any]) -> None:
     )
     topic_hz_value = config.get("topic_hz")
     topic_hz = float(topic_hz_value) if topic_hz_value is not None else None
-    if image_shape is not None and image_shape <= 0:
-        raise ValueError("image_shape must be positive.")
-    if topic_hz is not None and topic_hz <= 0:
-        raise ValueError("topic_hz must be positive.")
     vision_mode = cast(VisionMode, str(config["vision_mode"]))
     viewer = bool(config.get("viewer", False))
     viewer_port = int(config.get("viewer_port", 9925))

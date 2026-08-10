@@ -9,16 +9,20 @@ With preallocation off, JAX allocates GPU memory on demand and the 30 Hz flow
 loop stalls (multi-hundred-ms); that propagates to the motor because the flow
 is its feedback. A bounded preallocation removes the stalls; this finds how
 small the fraction can be. Each cell sets the env vars ``build_vision_config``
-reads (FLOWGAMES_VISION_RESOLUTION / _PREALLOCATE / _PREALLOCATE_FRACTION).
+reads (FLOWGAMES_VISION_RESOLUTION / _PREALLOCATE / _PREALLOCATE_FRACTION); the
+resolution sizes acquisition, the flow estimator's input, and the published
+payloads together.
 
-Measured (RTX 5090, setup_v1): the GPU footprint is the preallocated fraction
-alone, not the resolution -- 0.05 -> ~2.2GB, 0.3 -> ~10.2GB at every
-resolution, and even 512x512 DIS flow fits in <1.6GB with no OOM. So 0.1
-(~3.2GB) is the sensible default. The residual >1s freezes are JAX recompiles,
-not allocation, and are fraction-independent; a short run's p99 is noise.
+Measured (RTX 5090, setup_v1) while the resolution reached acquisition alone
+and the estimator always ran at 256x256: the GPU footprint is the preallocated
+fraction alone, not the resolution -- 0.05 -> ~2.2GB, 0.3 -> ~10.2GB at every
+resolution, with no OOM. So 0.1 (~3.2GB) is the sensible default. The residual
+>1s freezes are JAX recompiles, not allocation, and are fraction-independent;
+a short run's p99 is noise. The resolution now reaches the estimator too, so
+those cells are worth re-measuring before they are used as a GPU budget.
 
 Sweep with Hydra multirun (FLOWGAMES_SIM=true); override any field, e.g.
-``resolution=128,256,512 preallocate_fraction=0.05,0.1,0.3``:
+``resolution=256,512,1024 preallocate_fraction=0.05,0.1,0.3``:
     uv run python -m tests.sim_diagnostics.preallocation_benchmark -m
 """
 

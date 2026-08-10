@@ -57,8 +57,37 @@ browser viewer.
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    viewer=true image_shape=256 topic_hz=100 vision_mode=images_flow
+    viewer=true image_shape=512 topic_hz=100 vision_mode=images_flow
 ```
+
+The scaling axes are:
+
+- `image_shape`: square resolution of the vision pipeline;
+- `topic_hz`: camera, publication, torque, feedback, and sine-command rate;
+  the viewer pull rate is derived from this value;
+- `vision_mode`: `images`, `flow`, or `images_flow`;
+- `vision_gpu`: GPU device used by the vision component;
+- `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
+
+`image_shape` sets one resolution for every stage: the simulated camera
+acquires at it, the flow estimator preprocesses to it, and the node publishes
+image pairs and flow fields at it. In simulation no stage then rescales
+another's output, so a run measures the pipeline at that resolution rather
+than the cost of resizing between two. The value must be a multiple of 4,
+which is the simulated camera's ROI step, and, when flow is estimated, at
+least 152: the estimator's coarsest pyramid level is 1/8 of the input and must
+still hold one 19-pixel matching patch.
+
+Leaving `image_shape` unset runs the pipeline at `FLOWGAMES_VISION_RESOLUTION`
+(256 unless it is exported) and keeps the shipped 64x64 published flow grid,
+which the estimator's postprocessing resizes down to.
+
+On hardware the camera acquires on its calibrated crop (1156x904 at the
+calibrated offsets), which is a calibration result rather than a benchmark
+knob; `image_shape` there sizes the estimator input and the published
+payloads, and every stage rescales from the crop. The published image pair is
+now bounded by that resolution on both backends: an unset `image_shape` on
+hardware publishes 256x256 rather than the full 1156x904 crop.
 
 Component rates are defined in the corresponding files under
 `src/experiments/shared/configs/`. The `topic_hz` override sets the camera,
@@ -70,25 +99,12 @@ estimator's sustained publication rate.
 In simulation, `ground_truth_flow=true` bypasses flow estimation and publishes
 the camera's known flow field.
 
-The scaling axes are:
-
-- `image_shape`: square published image and flow payload resolution;
-- `topic_hz`: camera, publication, torque, feedback, and sine-command rate;
-  the viewer pull rate is derived from this value;
-- `vision_mode`: `images`, `flow`, or `images_flow`;
-- `vision_gpu`: GPU device used by the vision component;
-- `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
-
-During scaling runs, `image_shape` controls the size of the published image and
-flow payloads. Camera acquisition keeps its original resolution, and flow
-estimation still preprocesses images at 256x256.
-
-The following sweep runs all combinations of 3 image sizes, 3 rates, and
-3 vision modes, for 27 runs in total:
+Hydra's multirun runs one job per combination of the listed values. The
+following sweep therefore runs 3 resolutions x 3 rates x 3 modes = 27 jobs:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
-    image_shape=16,256,1024 \
+    image_shape=256,512,1024 \
     topic_hz=10,30,100 \
     vision_mode=images,flow,images_flow \
     n_episodes=1 max_steps_per_episode=300
@@ -96,7 +112,8 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
 
 Each Hydra job runs in a separate subprocess with isolated runtime ports and a
 derived Goggles socket. If `GOGGLES_SOCKET` is set, its value is used as the
-base socket path.
+base socket path, unless it sits too deep for the kernel's Unix-socket path
+limit, in which case the job takes a socket in the runtime directory instead.
 
 Rate badges report per-topic arrivals at the environment. MJPEG rendering
 remains approximately 30 fps, so its frame rate may differ from the displayed

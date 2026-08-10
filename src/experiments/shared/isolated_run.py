@@ -24,6 +24,23 @@ _PORT_SCAN_FALLBACK_HIGH = 32768
 _PORT_RETRY_WAIT_S = 5.0
 _PIPE_QUIESCENT_S = 0.3
 _PIPE_DRAIN_MAX_S = 2.0
+# A Unix socket path lives in a 108-byte sun_path, terminator included, so a
+# per-job suffix on a caller's socket can push it past what bind() accepts.
+_SOCKET_PATH_MAX = 107
+_JOB_TOKEN_CHARS = 8
+
+
+class _Signaled(BaseException):
+    """A termination signal arrived while the isolated child was running."""
+
+    def __init__(self, signum: int) -> None:
+        """Record which signal arrived.
+
+        Args:
+            signum: The signal delivered to this process.
+        """
+        super().__init__(signum)
+        self.signum = signum
 
 
 def kill_process_group(proc: subprocess.Popen[str]) -> None:
@@ -157,11 +174,16 @@ def isolated_runtime_env(
     for name, port in zip(port_env_vars, free_ports(len(port_env_vars))):
         env[name] = str(port)
 
-    token = job_token or uuid.uuid4().hex
+    token = job_token or uuid.uuid4().hex[:_JOB_TOKEN_CHARS]
     runtime_dir = env.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     default_socket = os.path.join(runtime_dir, f"goggles-{os.getuid()}.sock")
     base_socket = env.get("GOGGLES_SOCKET", default_socket)
-    env["GOGGLES_SOCKET"] = f"{base_socket}.{token}"
+    socket_path = f"{base_socket}.{token}"
+    if len(os.fsencode(socket_path)) > _SOCKET_PATH_MAX:
+        # The caller's directory is too deep to carry a per-job socket, so the
+        # job takes one in the runtime directory instead of failing to bind.
+        socket_path = os.path.join(runtime_dir, f"goggles-{token}.sock")
+    env["GOGGLES_SOCKET"] = socket_path
     return env
 
 
@@ -182,27 +204,57 @@ def run_resolved_config(
             OmegaConf.save(resolved, config_file)
             config_path = config_file.name
         cmd = [sys.executable, "-m", run_one_module, config_path]
-        proc = subprocess.Popen(
-            cmd,
-            env=isolated_runtime_env(port_env_vars=port_env_vars),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
+        proc: subprocess.Popen[str] | None = None
         out_chunks: list[str] = []
         err_chunks: list[str] = []
-        readers = start_pipe_readers(proc, out_chunks, err_chunks)
+        readers: list[threading.Thread] = []
+
+        def _on_signal(signum: int, _frame: object) -> None:
+            """Break the wait so the child's group is torn down.
+
+            Args:
+                signum: The signal delivered to this process.
+                _frame: The interrupted stack frame.
+
+            Raises:
+                _Signaled: Always, carrying ``signum``.
+            """
+            raise _Signaled(signum)
+
+        # The child runs in its own session, so a signal sent to this process
+        # never reaches it. Ctrl-C already arrives as KeyboardInterrupt;
+        # SIGTERM has to be turned into one too, or terminating the dispatcher
+        # would leave the whole component tree running. The handler covers the
+        # spawn as well, so a signal cannot slip in between it and the wait,
+        # and it is taken down before the teardown it triggers: a second
+        # signal must not cut short the child's SIGTERM-then-SIGKILL exit.
+        previous = signal.signal(signal.SIGTERM, _on_signal)
         try:
-            returncode = proc.wait()
-        except BaseException:
-            kill_process_group(proc)
-            proc.wait()
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    env=isolated_runtime_env(port_env_vars=port_env_vars),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                readers = start_pipe_readers(proc, out_chunks, err_chunks)
+                returncode = proc.wait()
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+        except BaseException as error:
+            if proc is not None:
+                kill_process_group(proc)
+                proc.wait()
             await_pipe_quiescence(readers, out_chunks, err_chunks)
             sys.stdout.write("".join(out_chunks))
             sys.stderr.write("".join(err_chunks))
+            if isinstance(error, _Signaled):
+                raise SystemExit(128 + error.signum) from None
             raise
 
+        assert proc is not None, "A completed wait implies a launched child."
         await_pipe_quiescence(readers, out_chunks, err_chunks)
         stdout = "".join(out_chunks)
         stderr = "".join(err_chunks)
