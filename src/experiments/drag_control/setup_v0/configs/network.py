@@ -43,6 +43,7 @@ class Topics:
     MOTOR_SPEED = "cylinder.speed"
     TORQUE_FILTERED = "torque.filtered"
     VISION_FLOW = "vision.flow"
+    VISION_IMAGES = "vision.images"
 
     INFO = "system.info"
 
@@ -50,29 +51,31 @@ class Topics:
 _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     "nodes": {
         Nodes.ENV: {
-            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", 6000)),
+            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", "6000")),
             "host": "localhost",
         },
         Nodes.PROP: {
             "port": int(
-                os.getenv("FLOWGAMES_PROPULSION_CONTROLLER_PORT", 6001)
+                os.getenv("FLOWGAMES_PROPULSION_CONTROLLER_PORT", "6001")
             ),
             "host": "localhost",
         },
         Nodes.MOTOR: {
-            "port": int(os.getenv("FLOWGAMES_CYLINDER_CONTROLLER_PORT", 6002)),
+            "port": int(
+                os.getenv("FLOWGAMES_CYLINDER_CONTROLLER_PORT", "6002")
+            ),
             "host": "localhost",
         },
         Nodes.VISION: {
-            "port": int(os.getenv("FLOWGAMES_VISION_PORT", 6003)),
+            "port": int(os.getenv("FLOWGAMES_VISION_PORT", "6003")),
             "host": "localhost",
         },
         Nodes.TORQUE: {
-            "port": int(os.getenv("FLOWGAMES_TORQUE_PORT", 6004)),
+            "port": int(os.getenv("FLOWGAMES_TORQUE_PORT", "6004")),
             "host": "localhost",
         },
         Nodes.FILTER: {
-            "port": int(os.getenv("FLOWGAMES_FILTER_BANK_PORT", 6005)),
+            "port": int(os.getenv("FLOWGAMES_FILTER_BANK_PORT", "6005")),
             "host": "localhost",
         },
     },

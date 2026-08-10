@@ -1,3 +1,6 @@
+# Consensus estimator: ADMM over a bank of DIS members with a Huber
+# objective. The member bank is dis_list.yaml in this directory; the
+# composer resolves the path at load.
 estimator: consensus
 estimate_type: flow
 config:
@@ -16,32 +19,24 @@ config:
     max_admm_iterations: 30
     transformation:
 
-    # regularizers
     regularizer_list: ["smoothness", "divergence", "laplacian"]
     regularizer_weights:
       smoothness: 0
       divergence: 10
       laplacian: 1
 
-    # stopping criteria
     eps_abs_stopping: 1e-6
     eps_rel_stopping: 1e-6
 
-    # learning rate
     learning_rate_consensus: 0.01
-    # learning_rate_flows:
-
 
   use_temporal_propagation: false
-  estimators_list_path: src/experiments/drag_control/setup_v1/configs/flow_estimators/dis_list.yaml
+  estimators_list_path: dis_list.yaml
 
   postprocess:
     - name: temporal_smoothing_ema
       alpha: 0.5
 
   preprocess:
-    - name: resize_image
-      target_height: 512
-      target_width: 512
     - name: intensity_capping
       n: 1.1

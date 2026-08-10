@@ -4,15 +4,19 @@ Both setup_v0 and setup_v1 build the same agent config shape for
 drag_control; they differ only in:
 
 - the concrete ``Topics`` / ``Nodes`` / ``Agents`` symbols (setup-
-  specific Hydra configs / hardware topology), and
+  specific Hydra configs / hardware topology),
 - the agent action dimension, which is the number of agent-commanded
   cylinders (v0 always has 1 cylinder, v1 has 1-N cylinders). Only
   cylinders are commanded by the agent; propellers hold their reset
-  baseline.
+  baseline, and
+- the motor-speed observation width, which follows the motor node:
+  v0's Maxon node publishes its one motor, v1's unified MyActuator node
+  publishes one entry per motor on the bus.
 
-Call sites pass their setup-specific enums and the resolved
-``action_dim``; the builders return the dict the downstream agent
-process consumes.
+Call sites pass their setup-specific enums and the resolved dimensions;
+the builders return the dict the downstream agent process consumes. The
+flow observation shape follows the composed vision config
+(``flow_height`` x ``flow_width`` x 2).
 """
 
 from __future__ import annotations
@@ -35,7 +39,9 @@ def _obs_shapes(
     *,
     topics: Any,
     action_dim: int,
+    motor_speed_dim: int,
     flow_field: bool,
+    flow_shape: tuple[int, int, int],
 ) -> dict[str, tuple[int, ...]]:
     """Build the observation-shape map for the drag_control agent.
 
@@ -45,18 +51,22 @@ def _obs_shapes(
             and ``VISION_FLOW`` topic-name constants.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count), i.e. the previous-action dimension.
+        motor_speed_dim: Width of the published motor-speed array (the
+            motor node's motor count).
         flow_field: If True, add the optical flow grid shape.
+        flow_shape: Shape of the published flow grid, from the composed
+            vision config.
 
     Returns:
         Mapping from observation topic name to its array shape.
     """
     shapes: dict[str, tuple[int, ...]] = {
         topics.TORQUE_FILTERED: (1,),
-        topics.MOTOR_SPEED: (1,),
+        topics.MOTOR_SPEED: (motor_speed_dim,),
         topics.PREVIOUS_ACTION: (action_dim,),
     }
     if flow_field:
-        shapes[topics.VISION_FLOW] = (16, 16, 2)
+        shapes[topics.VISION_FLOW] = flow_shape
     return shapes
 
 
@@ -66,7 +76,9 @@ def _env_wrapper_config(
     nodes: Any,
     agents: Any,
     action_dim: int,
+    motor_speed_dim: int,
     flow_field: bool,
+    flow_shape: tuple[int, int, int],
 ) -> dict[str, Any]:
     """Build the env-wrapper config block shared by both agent builders.
 
@@ -78,7 +90,9 @@ def _env_wrapper_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count).
+        motor_speed_dim: Width of the published motor-speed array.
         flow_field: Whether the agent observes the optical flow grid.
+        flow_shape: Shape of the published flow grid.
 
     Returns:
         The env-wrapper config dict nested under ``env_wrapper_config``.
@@ -94,7 +108,11 @@ def _env_wrapper_config(
             }
         },
         "obs_shapes": _obs_shapes(
-            topics=topics, action_dim=action_dim, flow_field=flow_field
+            topics=topics,
+            action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
+            flow_field=flow_field,
+            flow_shape=flow_shape,
         ),
     }
 
@@ -105,7 +123,9 @@ def build_ppo_drag_control_config(
     nodes: Any,
     agents: Any,
     action_dim: int,
+    motor_speed_dim: int,
     flow_field: bool,
+    flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
@@ -125,7 +145,11 @@ def build_ppo_drag_control_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); the propellers are never commanded by the agent.
+        motor_speed_dim: Width of the published motor-speed array (the
+            motor node's motor count).
         flow_field: Whether the agent observes the optical flow grid.
+        flow_shape: Shape of the published flow grid, from the composed
+            vision config.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
@@ -140,7 +164,9 @@ def build_ppo_drag_control_config(
             nodes=nodes,
             agents=agents,
             action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
             flow_field=flow_field,
+            flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
         "policy": "MlpPolicy",
@@ -154,7 +180,9 @@ def build_dreamer_drag_control_config(
     nodes: Any,
     agents: Any,
     action_dim: int,
+    motor_speed_dim: int,
     flow_field: bool,
+    flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
@@ -176,7 +204,11 @@ def build_dreamer_drag_control_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); the propellers are never commanded by the agent.
+        motor_speed_dim: Width of the published motor-speed array (the
+            motor node's motor count).
         flow_field: Whether the agent observes the optical flow grid.
+        flow_shape: Shape of the published flow grid, from the composed
+            vision config.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
@@ -193,7 +225,9 @@ def build_dreamer_drag_control_config(
             nodes=nodes,
             agents=agents,
             action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
             flow_field=flow_field,
+            flow_shape=flow_shape,
         ),
         "total_timesteps": total_timesteps,
         "verbose": 1,

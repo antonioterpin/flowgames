@@ -16,15 +16,15 @@ from experiments.shared.data_collection import collect_torque_reference
 from flowgames.environment.types import FlowGamesCmd
 
 TORQUE_REFERENCE_KEY: str = "torque_reference"
-PROP_BASELINE: float = 0.23
-RESET_ENV_SLEEP_S: float = 60.0
-MAX_STEPS_PER_EPISODE: int = 1800  # 60s * 30Hz
 
 
 def build_env_config(
     *,
     training_run_name: str,
     max_episodes: int,
+    max_steps_per_episode: int,
+    prop_baseline: float,
+    reset_settle_s: float,
     experiment_name: str,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
@@ -32,6 +32,11 @@ def build_env_config(
     Args:
         training_run_name: Name identifying this training run.
         max_episodes: Maximum number of episodes for the run.
+        max_steps_per_episode: Maximum number of steps per episode.
+        prop_baseline: Normalized propeller speed applied at reset and
+            held for the whole episode.
+        reset_settle_s: Seconds the reset waits for the flow to settle
+            before the torque reference is collected.
         experiment_name: Name of the experiment, recorded in the config.
 
     Returns:
@@ -68,9 +73,9 @@ def build_env_config(
                         data={
                             "actuation_mode": "speed",
                             "values": [
-                                PROP_BASELINE,
-                                PROP_BASELINE,
-                                PROP_BASELINE,
+                                prop_baseline,
+                                prop_baseline,
+                                prop_baseline,
                             ],
                             "wait": False,
                         },
@@ -93,7 +98,7 @@ def build_env_config(
                     Nodes.ENV,
                     FlowGamesCmd(
                         command="sleep",
-                        data={"duration": RESET_ENV_SLEEP_S},
+                        data={"duration": reset_settle_s},
                     ),
                 ),
             ],
@@ -122,5 +127,5 @@ def build_env_config(
         "experiment": experiment_name,
         "training_run_name": training_run_name,
         "max_episodes": max_episodes,
-        "max_steps_per_episode": MAX_STEPS_PER_EPISODE,
+        "max_steps_per_episode": max_steps_per_episode,
     }

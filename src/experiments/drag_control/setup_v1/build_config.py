@@ -47,10 +47,6 @@ from experiments.shared.data_collection import collect_torque_reference
 from flowgames.environment.types import FlowGamesCmd
 
 TORQUE_REFERENCE_KEY: str = "torque_reference"
-RESET_ENV_SLEEP_S: float = 60.0
-MAX_STEPS_PER_EPISODE: int = 1800  # 60s * 30Hz
-
-CYLINDER_MAX_RPM: float = 150.0
 
 _EPS_RPM: float = 1.0
 
@@ -112,6 +108,7 @@ def build_motor_layout(
     prop_ids: list[int],
     prop_speeds_rpm: list[float],
     cylinder_ids: list[int],
+    cylinder_max_rpm: float,
 ) -> MotorLayout:
     """Resolve the propeller + cylinder layout.
 
@@ -119,6 +116,8 @@ def build_motor_layout(
         prop_ids: CAN ids of the propellers.
         prop_speeds_rpm: Signed RPM speeds, one per propeller.
         cylinder_ids: CAN ids of the cylinders.
+        cylinder_max_rpm: Max cylinder RPM; the agent's [-1, 1] action
+            scales to it.
 
     Returns:
         The resolved :class:`MotorLayout` with motors ordered
@@ -149,7 +148,7 @@ def build_motor_layout(
     # are only ever set from their reset baseline (never by the agent).
     return MotorLayout(
         motor_ids=list[int](cylinder_ids) + list[int](prop_ids),
-        max_actuation_speed=[CYLINDER_MAX_RPM] * n_cylinders + prop_max,
+        max_actuation_speed=[cylinder_max_rpm] * n_cylinders + prop_max,
         reset_baseline=[0.0] * n_cylinders + prop_bias,
         n_props=n_props,
         n_cylinders=n_cylinders,
@@ -161,6 +160,8 @@ def build_env_config(
     training_run_name: str,
     layout: MotorLayout,
     max_episodes: int,
+    max_steps_per_episode: int,
+    reset_settle_s: float,
     experiment_name: str,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
@@ -169,6 +170,9 @@ def build_env_config(
         training_run_name: Name identifying this training run.
         layout: Resolved motor layout (sets the reset action dim).
         max_episodes: Number of episodes for the run.
+        max_steps_per_episode: Maximum number of steps per episode.
+        reset_settle_s: Seconds the reset waits for the flow to settle
+            before the torque reference is collected.
         experiment_name: Name of the experiment.
 
     Returns:
@@ -218,7 +222,7 @@ def build_env_config(
                     Nodes.ENV,
                     FlowGamesCmd(
                         command="sleep",
-                        data={"duration": RESET_ENV_SLEEP_S},
+                        data={"duration": reset_settle_s},
                     ),
                 ),
             ],
@@ -247,5 +251,5 @@ def build_env_config(
         "experiment": experiment_name,
         "training_run_name": training_run_name,
         "max_episodes": max_episodes,
-        "max_steps_per_episode": MAX_STEPS_PER_EPISODE,
+        "max_steps_per_episode": max_steps_per_episode,
     }

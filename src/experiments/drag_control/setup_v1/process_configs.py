@@ -4,29 +4,27 @@ from __future__ import annotations
 
 from typing import Any
 
-import goggles as gg
-from goggles.config import PrettyConfig
-
 from experiments.drag_control.common.agent_spec import (
     resolve_agent_launcher,
 )
-from experiments.drag_control.common.vision import load_vision_config
+from experiments.drag_control.common.node_configs import (
+    load_filter_bank_config,
+    load_vision_config,
+)
 from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
     build_dreamer_agent_config,
 )
-from experiments.drag_control.setup_v1.configs.network import Nodes
+from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 from experiments.drag_control.setup_v1.configs.ppo_agent import (
     build_ppo_agent_config,
 )
-
-_CFG_DIR = "src/experiments/drag_control/setup_v1/configs"
-_SHARED_CFG_DIR = "src/experiments/shared/configs"
+from experiments.shared.composition import load_shared_config
 
 
 def _motors_config(layout: MotorLayout) -> dict[str, Any]:
-    """Load the MyActuator yaml and inject the resolved motor layout.
+    """Load the MyActuator config and inject the resolved motor layout.
 
     Args:
         layout: Resolved motor layout supplying the CAN ids and per-motor
@@ -36,9 +34,7 @@ def _motors_config(layout: MotorLayout) -> dict[str, Any]:
         The MyActuator config dict with ``motor_ids`` and
         ``max_actuation_speed`` set from the layout.
     """
-    cfg: PrettyConfig = gg.load_configuration(
-        file_path=f"{_SHARED_CFG_DIR}/myactuator.yaml"
-    )
+    cfg = load_shared_config("myactuator")
     cfg["motor_ids"] = list[int](layout.motor_ids)
     cfg["max_actuation_speed"] = list[float](layout.max_actuation_speed)
     return cfg
@@ -50,6 +46,7 @@ def build_process_configs(
     layout: MotorLayout,
     flow_field: bool,
     estimator: str,
+    vision_overrides: dict[str, Any] | None,
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
@@ -59,10 +56,13 @@ def build_process_configs(
 
     Args:
         agent_type: ``"ppo"`` or ``"dreamer"``.
-        layout: Resolved motor layout (sets the agent action dim).
+        layout: Resolved motor layout (sets the agent action dim and the
+            width of the published motor-speed observation).
         flow_field: Whether the agent observes the flow grid.
-        estimator: Flow-field estimator name (matches a yaml in
-            ``configs/flow_estimators/``).
+        estimator: Flow-field estimator name (a variant under
+            ``common/configs/flow_estimators`` or the shared default).
+        vision_overrides: Edits applied to the composed vision config
+            (the experiment's ``vision`` section).
         max_episodes: Episodes per run.
         max_steps_per_episode: Steps per episode.
         model_save_path: Path to persist the trained model.
@@ -72,11 +72,25 @@ def build_process_configs(
         Mapping from node name to its process config (motors, vision,
         torque, filter bank, and the selected agent).
     """
+    vision_config = load_vision_config(
+        estimator=estimator,
+        image_topic=Topics.VISION_IMAGES,
+        flow_topic=Topics.VISION_FLOW,
+        overrides=vision_overrides,
+    )
+    flow_shape = (
+        int(vision_config["flow_height"]),
+        int(vision_config["flow_width"]),
+        2,
+    )
+
     agent_launch = resolve_agent_launcher(agent_type)
     if agent_type == "ppo":
         agent_cfg: dict[Any, Any] = build_ppo_agent_config(
             action_dim=layout.n_cylinders,
+            motor_speed_dim=layout.n_total,
             flow_field=flow_field,
+            flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
@@ -84,7 +98,9 @@ def build_process_configs(
     else:
         agent_cfg = build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
+            motor_speed_dim=layout.n_total,
             flow_field=flow_field,
+            flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
@@ -100,17 +116,17 @@ def build_process_configs(
         Nodes.VISION: {
             "type": "vision",
             "launch_fn_name": "launch_camera",
-            "config": load_vision_config(cfg_dir=_CFG_DIR, estimator=estimator),
+            "config": vision_config,
         },
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
-            "config": f"{_SHARED_CFG_DIR}/torque_sensor.yaml",
+            "config": load_shared_config("torque_sensor"),
         },
         Nodes.FILTER: {
             "type": "filter_bank",
             "launch_fn_name": "launch_filter_bank",
-            "config": f"{_CFG_DIR}/filter_bank.yaml",
+            "config": load_filter_bank_config(),
         },
         Agents.AGENT_0: {
             "type": "agent",

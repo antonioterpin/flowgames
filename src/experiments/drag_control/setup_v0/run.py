@@ -10,19 +10,16 @@ so no ``cylinders=`` / ``propellers=`` groups are exposed.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, cast
 
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
 import hydra
 from hydra.core.hydra_config import HydraConfig
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
-from experiments.drag_control.setup_v0.build_config import (
-    MAX_STEPS_PER_EPISODE,
-    build_env_config,
-)
+from experiments.drag_control.setup_v0.build_config import build_env_config
 from experiments.drag_control.setup_v0.configs.agents import (
     Agents,
     build_agents_config,
@@ -54,6 +51,12 @@ def main(cfg: DictConfig) -> None:
     flow_field: bool = bool(cfg.agent.flow)
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
+    max_steps_per_episode: int = int(cfg.max_steps_per_episode)
+    vision_container = OmegaConf.to_container(cfg.vision, resolve=True)
+    assert isinstance(
+        vision_container, dict
+    ), "The vision section must be a mapping."
+    vision_overrides = cast(dict[str, Any], vision_container)
 
     timestamp: str = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
     training_run_name: str = f"{agent_type}_drag_v0_{timestamp}"
@@ -80,6 +83,9 @@ def main(cfg: DictConfig) -> None:
     env_config: dict[str, Any] = build_env_config(
         training_run_name=training_run_name,
         max_episodes=max_episodes,
+        max_steps_per_episode=max_steps_per_episode,
+        prop_baseline=float(cfg.prop_baseline),
+        reset_settle_s=float(cfg.reset_settle_s),
         experiment_name=EXPERIMENT_NAME,
     )
 
@@ -87,8 +93,9 @@ def main(cfg: DictConfig) -> None:
         agent_type=agent_type,
         flow_field=flow_field,
         estimator=estimator,
+        vision_overrides=vision_overrides,
         max_episodes=max_episodes,
-        max_steps_per_episode=MAX_STEPS_PER_EPISODE,
+        max_steps_per_episode=max_steps_per_episode,
         model_save_path=model_save_path,
         logdir=logdir,
     )

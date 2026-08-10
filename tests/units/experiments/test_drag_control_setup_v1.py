@@ -7,8 +7,9 @@ propellers hold their reset baseline:
   agent's width-``n_cylinders`` action (applied positionally by the unified
   MyActuator node) addresses exactly the cylinders.
 - The PPO / Dreamer agent configs advertise an action of size
-  ``n_cylinders`` (not ``n_props + n_cylinders``) and a matching
-  previous-action observation.
+  ``n_cylinders`` (not ``n_props + n_cylinders``), a matching
+  previous-action observation, and a motor-speed observation as wide as
+  the unified node's published array (one entry per motor).
 - End-to-end through the real sim MyActuator: after the reset baseline is
   applied and the agent then sends a width-``n_cylinders`` command, the
   propeller channels remain at their baseline RPM (only the cylinders move).
@@ -24,7 +25,7 @@ import numpy as np
 import pytest
 
 from experiments.drag_control.setup_v1.build_config import (
-    CYLINDER_MAX_RPM,
+    MotorLayout,
     build_motor_layout,
 )
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
@@ -38,16 +39,21 @@ from flowgames.actuation.controller import ActuationController
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
 
-# One cylinder + three propellers: the canonical setup_v1 rig. Propeller
-# speeds are chosen with mixed signs so their reset biases are unambiguous
-# (+1 / -1) and distinct from the cylinder's 0.0 baseline.
-_PROP_IDS = [30, 31, 32]
+# One cylinder + three propellers: the canonical setup_v1 layout, with
+# CAN ids following the dashboard convention (cylinders 1-18, propellers
+# 19-24). Propeller speeds are chosen with mixed signs so their reset
+# biases are unambiguous (+1 / -1) and distinct from the cylinder's 0.0
+# baseline.
+_PROP_IDS = [19, 20, 21]
 _PROP_SPEEDS = [300.0, -300.0, 300.0]
 _PROP_BIASES = [1.0, -1.0, 1.0]
 _CYLINDER_IDS = [1]
+_CYLINDER_MAX_RPM = 150.0
+# An arbitrary flow grid shape for the agent-config assertions.
+_FLOW_SHAPE = (16, 16, 2)
 
 
-def _layout(cylinder_ids: list[int] = _CYLINDER_IDS):  # noqa: ANN202
+def _layout(cylinder_ids: list[int] = _CYLINDER_IDS) -> MotorLayout:
     """Build the canonical setup_v1 layout for the tests.
 
     Args:
@@ -60,6 +66,7 @@ def _layout(cylinder_ids: list[int] = _CYLINDER_IDS):  # noqa: ANN202
         prop_ids=_PROP_IDS,
         prop_speeds_rpm=_PROP_SPEEDS,
         cylinder_ids=cylinder_ids,
+        cylinder_max_rpm=_CYLINDER_MAX_RPM,
     )
 
 
@@ -67,19 +74,24 @@ def test_layout_orders_cylinders_before_propellers() -> None:
     """motor_ids / speeds / baselines are ordered cylinders-then-propellers."""
     layout = _layout()
 
-    assert layout.motor_ids == _CYLINDER_IDS + _PROP_IDS
+    assert (
+        layout.motor_ids == _CYLINDER_IDS + _PROP_IDS
+    ), "Motor ids must list the cylinders before the propellers."
     # Cylinders carry the cylinder max speed and a 0.0 baseline; propellers
     # follow with their |speed| max and signed bias baseline.
     assert layout.max_actuation_speed == [
-        CYLINDER_MAX_RPM,
+        _CYLINDER_MAX_RPM,
         300.0,
         300.0,
         300.0,
-    ]
-    assert layout.reset_baseline == [0.0, *_PROP_BIASES]
-    assert layout.n_cylinders == 1
-    assert layout.n_props == 3
-    assert layout.n_total == 4
+    ], "Max speeds must follow the cylinders-then-propellers order."
+    assert layout.reset_baseline == [
+        0.0,
+        *_PROP_BIASES,
+    ], "Baselines must be 0.0 for cylinders, signed biases for propellers."
+    assert layout.n_cylinders == 1, "One cylinder was requested."
+    assert layout.n_props == 3, "Three propellers were requested."
+    assert layout.n_total == 4, "The total must count every motor."
 
 
 @pytest.mark.parametrize("cylinder_ids", [[1], [1, 2], [1, 2, 3]])
@@ -93,14 +105,18 @@ def test_agent_action_size_is_cylinder_count(
     for cfg in (
         build_ppo_agent_config(
             action_dim=layout.n_cylinders,
-            flow_field=False,
+            motor_speed_dim=layout.n_total,
+            flow_field=True,
+            flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
             model_save_path="/tmp/model",
         ),
         build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
-            flow_field=False,
+            motor_speed_dim=layout.n_total,
+            flow_field=True,
+            flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
             model_save_path="/tmp/model",
@@ -109,14 +125,24 @@ def test_agent_action_size_is_cylinder_count(
     ):
         env_wrapper = cfg["env_wrapper_config"]
         action_desc = env_wrapper["action_descriptions"][Topics.MOTOR_ACTION]
-        assert action_desc["size"] == n_cylinders
+        assert (
+            action_desc["size"] == n_cylinders
+        ), "The agent action must span exactly the cylinders."
         # Previous-action observation matches the action width, not n_total.
         assert env_wrapper["obs_shapes"][Topics.PREVIOUS_ACTION] == (
             n_cylinders,
-        )
+        ), "The previous-action observation must match the action width."
+        # The unified node publishes one speed entry per motor, so the
+        # declared observation must be n_total wide, not one.
+        assert env_wrapper["obs_shapes"][Topics.MOTOR_SPEED] == (
+            layout.n_total,
+        ), "The motor-speed observation must span every motor on the bus."
+        assert (
+            env_wrapper["obs_shapes"][Topics.VISION_FLOW] == _FLOW_SHAPE
+        ), "The flow observation must follow the composed vision config."
 
 
-def _sim_actuator(layout) -> ActuatorSimMyActuator:  # noqa: ANN001
+def _sim_actuator(layout: MotorLayout) -> ActuatorSimMyActuator:
     """Build a sim MyActuator wired with the layout's ids and speeds.
 
     Args:
@@ -163,5 +189,7 @@ def test_agent_step_leaves_propellers_at_baseline() -> None:
 
     feedback = actuator.get_feedback()
     # The cylinder moved to 0.5 * 150 = 75 RPM; the propellers are untouched.
-    assert feedback[0] == pytest.approx(0.5 * CYLINDER_MAX_RPM)
+    assert feedback[0] == pytest.approx(
+        0.5 * _CYLINDER_MAX_RPM
+    ), "The cylinder must follow the agent command."
     np.testing.assert_allclose(feedback[1:], [300.0, -300.0, 300.0])

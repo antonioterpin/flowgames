@@ -10,17 +10,16 @@ experiments).
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, cast
 
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
 import hydra
 from hydra.core.hydra_config import HydraConfig
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from experiments.drag_control.setup_v1.build_config import (
-    MAX_STEPS_PER_EPISODE,
     MotorLayout,
     build_env_config,
     build_motor_layout,
@@ -57,10 +56,18 @@ def main(cfg: DictConfig) -> None:
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
 
+    max_steps_per_episode: int = int(cfg.max_steps_per_episode)
+    vision_container = OmegaConf.to_container(cfg.vision, resolve=True)
+    assert isinstance(
+        vision_container, dict
+    ), "The vision section must be a mapping."
+    vision_overrides = cast(dict[str, Any], vision_container)
+
     layout: MotorLayout = build_motor_layout(
         prop_ids=list[int](cfg.propellers.prop_ids),
         prop_speeds_rpm=list[float](cfg.propellers.prop_speeds_rpm),
         cylinder_ids=list[int](cfg.cylinders.cylinder_ids),
+        cylinder_max_rpm=float(cfg.cylinder_max_rpm),
     )
 
     timestamp: str = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -90,6 +97,8 @@ def main(cfg: DictConfig) -> None:
         training_run_name=training_run_name,
         layout=layout,
         max_episodes=max_episodes,
+        max_steps_per_episode=max_steps_per_episode,
+        reset_settle_s=float(cfg.reset_settle_s),
         experiment_name=EXPERIMENT_NAME,
     )
 
@@ -98,8 +107,9 @@ def main(cfg: DictConfig) -> None:
         layout=layout,
         flow_field=flow_field,
         estimator=estimator,
+        vision_overrides=vision_overrides,
         max_episodes=max_episodes,
-        max_steps_per_episode=MAX_STEPS_PER_EPISODE,
+        max_steps_per_episode=max_steps_per_episode,
         model_save_path=model_save_path,
         logdir=logdir,
     )

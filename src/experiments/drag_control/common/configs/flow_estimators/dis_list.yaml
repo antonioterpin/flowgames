@@ -1,3 +1,4 @@
+# Member bank for the consensus estimator (admm_huber_dis.yaml).
 estimators:
   - name: DIS0
     estimator: dis_jax

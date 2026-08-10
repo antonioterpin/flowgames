@@ -14,7 +14,9 @@ from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 def build_ppo_agent_config(
     *,
     action_dim: int,
+    motor_speed_dim: int,
     flow_field: bool,
+    flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
@@ -24,7 +26,11 @@ def build_ppo_agent_config(
     Args:
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); propellers are not commanded by the agent.
+        motor_speed_dim: Width of the published motor-speed array (the
+            motor node's motor count).
         flow_field: Whether the agent observes the flow grid.
+        flow_shape: Shape of the published flow grid, from the composed
+            vision config.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.
         model_save_path: Path to persist the trained model.
@@ -37,7 +43,9 @@ def build_ppo_agent_config(
         nodes=Nodes,
         agents=Agents,
         action_dim=action_dim,
+        motor_speed_dim=motor_speed_dim,
         flow_field=flow_field,
+        flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
         model_save_path=model_save_path,

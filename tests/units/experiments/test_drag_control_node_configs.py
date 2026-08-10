@@ -1,0 +1,314 @@
+"""Tests for the drag_control node-config composition.
+
+The experiment composes every node config from the shared component
+files: device configs resolve through the shared loader (so the
+machine-local overlay applies), the vision node starts from the shared
+component defaults with the experiment's ``vision`` section merged on
+top, and the flow-estimator files carry only the algorithm. The agent's
+declared observation shapes follow the composed configs rather than
+repeating them.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from hydra import compose, initialize_config_module
+
+from experiments.drag_control.common.node_configs import (
+    load_filter_bank_config,
+    load_vision_config,
+)
+from experiments.drag_control.setup_v0.build_config import (
+    build_env_config as build_env_config_v0,
+)
+from experiments.drag_control.setup_v0.process_configs import (
+    build_process_configs as build_process_configs_v0,
+)
+from experiments.drag_control.setup_v1.build_config import (
+    build_env_config as build_env_config_v1,
+)
+from experiments.drag_control.setup_v1.build_config import (
+    build_motor_layout,
+)
+from experiments.drag_control.setup_v1.process_configs import (
+    build_process_configs as build_process_configs_v1,
+)
+
+
+def _compose(
+    estimator: str, overrides: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Compose a vision config with the test's bus topics.
+
+    Args:
+        estimator: Flow-estimator name to resolve.
+        overrides: Optional config edits.
+
+    Returns:
+        The composed vision-node config dict.
+    """
+    return load_vision_config(
+        estimator=estimator,
+        image_topic="vision.images",
+        flow_topic="vision.flow",
+        overrides=overrides,
+    )
+
+
+def test_vision_config_composes_from_the_shared_files() -> None:
+    """The camera comes from the shared component file, topics are set."""
+    config = _compose("dis_jax")
+
+    camera = config["camera_config"]
+    assert (
+        camera["camera_model"] == "optolution"
+    ), "The camera must come from the shared component file."
+    assert (
+        "sim_config" in camera
+    ), "The sim adjunct must ride along so the node runs in simulation."
+    assert "homography" not in camera, (
+        "Machine-local calibration must come from local.yaml, not the "
+        "committed config."
+    )
+    assert (
+        config["flow_topic"] == "vision.flow"
+    ), "The experiment's bus topics must be written into the node config."
+
+
+def test_estimator_names_resolve_to_variant_or_shared_default() -> None:
+    """Names map to drag_control variants, else the shared default."""
+    default = _compose("dis_jax")
+    assert (
+        default["ff_estimator_config"]["estimator"] == "dis_jax"
+    ), "The default name must resolve to the shared component default."
+
+    star = _compose("dis_jax_star")
+    assert (
+        star["ff_estimator_config"]["config"]["patch_size"] == 11
+    ), "A variant name must load the drag_control variant file."
+
+    consensus = _compose("admm_huber_dis")
+    members = consensus["ff_estimator_config"]["config"]["estimators_list_path"]
+    assert Path(members).is_file(), (
+        "The consensus member bank must resolve to an existing file "
+        "independent of the working directory."
+    )
+
+    with pytest.raises(ValueError, match="Unknown flow estimator"):
+        _compose("no_such_estimator")
+
+
+def test_estimator_files_carry_no_shapes() -> None:
+    """Every shape the node runs at is a node key, never a resize step."""
+    for name in ("dis_jax", "dis_jax_star", "admm_huber_dis"):
+        config = _compose(name)
+        estimator = config["ff_estimator_config"]["config"]
+        steps = [
+            step["name"]
+            for key in ("preprocess", "postprocess")
+            for step in estimator.get(key, [])
+        ]
+        assert "resize_image" not in steps, (
+            f"Estimator '{name}' must not resize its input; the input "
+            "shape is a vision-node key."
+        )
+        assert "resize_flow" not in steps, (
+            f"Estimator '{name}' must not resize its output; the flow "
+            "grid is a vision-node key."
+        )
+
+
+def test_overrides_edit_the_composed_config() -> None:
+    """The experiment's section edits values; nulled keys fall back."""
+    config = _compose(
+        "dis_jax", overrides={"flow_height": 32, "publish": {"image": None}}
+    )
+
+    assert (
+        config["flow_height"] == 32
+    ), "A section value must override the shared default."
+    assert (
+        config["publish"]["image"] is True
+    ), "A nulled key must fall back to the shared default."
+
+
+def _shipped_vision_section(setup: str) -> dict[str, Any]:
+    """The vision section of a setup's shipped Hydra config.
+
+    Args:
+        setup: ``"setup_v0"`` or ``"setup_v1"``.
+
+    Returns:
+        The resolved ``vision`` section as a plain dict.
+    """
+    with initialize_config_module(
+        config_module=f"experiments.drag_control.{setup}.configs",
+        version_base=None,
+    ):
+        cfg = compose(
+            config_name="config", overrides=["vision.flow_input_height=256"]
+        )
+    section = cast(dict[str, Any], cfg.vision)
+    assert (
+        section["flow_input_height"] == 256
+    ), "The documented shape overrides must land without a + prefix."
+    return {
+        key: (dict(value) if hasattr(value, "keys") else value)
+        for key, value in section.items()
+    }
+
+
+@pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
+def test_shipped_vision_section_overrides_the_shared_defaults(
+    setup: str,
+) -> None:
+    """The shipped section composes and lands on the node config."""
+    overrides = _shipped_vision_section(setup)
+    config = _compose("dis_jax", overrides=overrides)
+
+    assert (
+        config["flow_input_height"] == 256
+    ), "The Hydra override must reach the composed node config."
+    assert (config["flow_height"], config["flow_width"]) == (
+        16,
+        16,
+    ), "The experiment's flow grid must override the shared default."
+    assert config["publish"] == {
+        "image": False,
+        "flow": True,
+        "seeding_density": False,
+    }, "The experiment publishes only the flow stream."
+
+
+def test_v0_process_configs_resolve_devices_through_the_loader() -> None:
+    """Device configs are loaded dicts and the obs follow the vision keys."""
+    configs = build_process_configs_v0(
+        agent_type="ppo",
+        flow_field=True,
+        estimator="dis_jax",
+        vision_overrides={"flow_height": 8, "flow_width": 12},
+        max_episodes=1,
+        max_steps_per_episode=1,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+    )
+
+    for node, model in (
+        ("propellers", "Apisqueen"),
+        ("cylinder", "Maxon"),
+    ):
+        config = configs[node]["config"]
+        assert isinstance(config, dict), (
+            f"The {node} config must be a loaded dict so the machine "
+            "overlay applies."
+        )
+        assert (
+            config["actuator_model"] == model
+        ), f"The {node} node must load the shared {model} config."
+    assert isinstance(configs["torque"]["config"], dict), (
+        "The torque config must be a loaded dict so the machine overlay "
+        "applies."
+    )
+
+    obs_shapes = configs["agent0"]["config"]["env_wrapper_config"]["obs_shapes"]
+    assert obs_shapes["vision.flow"] == (
+        8,
+        12,
+        2,
+    ), "The flow observation must follow the composed vision config."
+    assert obs_shapes["cylinder.speed"] == (
+        1,
+    ), "The v0 Maxon node publishes a single motor speed."
+
+
+def test_v1_process_configs_inject_the_layout() -> None:
+    """The motors config carries the layout; obs spans every motor."""
+    layout = build_motor_layout(
+        prop_ids=[19, 20],
+        prop_speeds_rpm=[300.0, -300.0],
+        cylinder_ids=[1, 2],
+        cylinder_max_rpm=150.0,
+    )
+    configs = build_process_configs_v1(
+        agent_type="dreamer",
+        layout=layout,
+        flow_field=False,
+        estimator="dis_jax",
+        vision_overrides=None,
+        max_episodes=1,
+        max_steps_per_episode=1,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+    )
+
+    motors = configs["motors"]["config"]
+    assert motors["motor_ids"] == [
+        1,
+        2,
+        19,
+        20,
+    ], "The motors config must carry the layout's cylinders-first ids."
+    assert (
+        motors["actuator_model"] == "MyActuator"
+    ), "The motors node must load the shared MyActuator config."
+
+    obs_shapes = configs["agent0"]["config"]["env_wrapper_config"]["obs_shapes"]
+    assert obs_shapes["motors.speed"] == (
+        layout.n_total,
+    ), "The motor-speed observation must span every motor on the bus."
+
+    filter_bank = configs["filter_bank"]["config"]
+    assert (
+        filter_bank["output_topic"] == "agent.previous_action"
+    ), "The filter bank must load the shared drag_control config."
+    assert (
+        filter_bank == load_filter_bank_config()
+    ), "Both setups must share one filter-bank config."
+
+
+def test_env_configs_take_the_reset_values_from_the_config() -> None:
+    """reset_settle_s, prop_baseline, and the step budget are arguments."""
+    v0 = build_env_config_v0(
+        training_run_name="run",
+        max_episodes=2,
+        max_steps_per_episode=7,
+        prop_baseline=0.31,
+        reset_settle_s=1.5,
+        experiment_name="test",
+    )
+    stages = v0["reset_spec"]
+    assert stages[0][1][1].data["values"] == [
+        0.31,
+        0.31,
+        0.31,
+    ], "The propeller baseline must come from the config."
+    assert (
+        stages[1][0][1].data["duration"] == 1.5
+    ), "The settle duration must come from the config."
+    assert (
+        v0["max_steps_per_episode"] == 7
+    ), "The step budget must come from the config."
+
+    layout = build_motor_layout(
+        prop_ids=[19],
+        prop_speeds_rpm=[300.0],
+        cylinder_ids=[1],
+        cylinder_max_rpm=150.0,
+    )
+    v1 = build_env_config_v1(
+        training_run_name="run",
+        layout=layout,
+        max_episodes=2,
+        max_steps_per_episode=9,
+        reset_settle_s=2.5,
+        experiment_name="test",
+    )
+    assert (
+        v1["reset_spec"][2][0][1].data["duration"] == 2.5
+    ), "The settle duration must come from the config."
+    assert (
+        v1["max_steps_per_episode"] == 9
+    ), "The step budget must come from the config."

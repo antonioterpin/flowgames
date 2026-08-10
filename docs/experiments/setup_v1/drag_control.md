@@ -60,10 +60,16 @@ flow: false
 estimator: dis_jax
 ```
 
-Flow estimator configs are in `configs/flow_estimators/` (e.g.
-`dis_jax.yaml`, `dis_jax_star.yaml`, `admm_huber_dis.yaml`). Camera and
-filter-bank configs are `configs/vision.yaml` and
-`configs/filter_bank.yaml`.
+Flow estimator variants live in `common/configs/flow_estimators/`
+(e.g. `dis_jax_star.yaml`, `admm_huber_dis.yaml`); the default
+`dis_jax` is the shared component file
+`shared/configs/flow_estimator.yaml`. Estimator files carry only the
+algorithm -- every shape the vision node runs at is a key of the
+config's `vision` section (e.g. `vision.flow_input_height=256`). The
+camera comes from `shared/configs/camera_optolution.yaml` (machine
+values from `local.yaml`), the MyActuator and torque configs resolve
+through the shared loader, and the filter bank is
+`common/configs/filter_bank.yaml`.
 
 Outputs:
 - Single runs -> `results/experiments/drag_control/<timestamp>`

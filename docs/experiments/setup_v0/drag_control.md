@@ -61,9 +61,14 @@ flow: false
 estimator: dis_jax
 ```
 
-Flow estimator configs are in `configs/flow_estimators/`. Hardware
-configs (`apisqueen.yaml`, `maxon.yaml`, `torque_sensor.yaml`) live in
-`src/experiments/shared/configs/` and are shared across experiments.
+Flow estimator variants live in `common/configs/flow_estimators/`
+(shared by both setups); the default `dis_jax` is the shared component
+file `shared/configs/flow_estimator.yaml`. Estimator files carry only
+the algorithm -- every shape the vision node runs at is a key of the
+config's `vision` section (e.g. `vision.flow_input_height=256`). Device
+configs (`apisqueen.yaml`, `maxon.yaml`, `torque_sensor.yaml`) resolve
+through the shared loader, so machine-local values come from
+`local.yaml` at the repository root.
 
 Outputs:
 - Single runs -> `results/experiments/drag_control_v0/<timestamp>`
