@@ -161,8 +161,8 @@ def _component_rates(topic_hz: float | None) -> dict[str, float]:
         "torque": _rate("torque_sensor"),
         "maxon": _rate("maxon"),
         "myactuator": _rate("myactuator"),
-        "image": _rate("camera", "image_hz"),
-        "flow": _rate("camera", "flow_hz"),
+        "image": _rate("vision", "image_hz"),
+        "flow": _rate("vision", "flow_hz"),
     }
     if topic_hz is not None:
         if topic_hz <= 0:

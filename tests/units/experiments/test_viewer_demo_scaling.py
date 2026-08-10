@@ -156,9 +156,7 @@ def test_pregenerated_pool_spends_one_memory_budget() -> None:
         return int(sim["pregenerate_pairs"])
 
     configured = int(
-        vision_module.camera_config()["simulation"]["sim_config"][
-            "pregenerate_pairs"
-        ]
+        vision_module.camera_config()["sim_config"]["pregenerate_pairs"]
     )
 
     assert (
@@ -173,7 +171,7 @@ def test_pregenerated_pool_spends_one_memory_budget() -> None:
 
 
 def test_default_shape_preserves_established_publisher_outputs() -> None:
-    """A null image_shape keeps the shared camera config's shapes."""
+    """A null image_shape leaves every stage at the delivered shape."""
     vision = next(
         item.config
         for item in components.build_components(image_shape=None)
@@ -182,16 +180,15 @@ def test_default_shape_preserves_established_publisher_outputs() -> None:
     estimator = vision["ff_estimator_config"]["config"]
 
     camera = vision_module.camera_config()
-    configured = tuple(camera["image_shape"])
-    flow = tuple(camera["flow_shape"])
+    delivered = tuple(camera["sim_config"]["image_shape"])
+    flow = tuple(vision_module.vision_config()["flow_shape"])
 
     assert (
-        tuple(vision["camera_config"]["sim_config"]["image_shape"])
-        == configured
-    ), "A null image_shape must acquire at the configured shape."
+        tuple(vision["camera_config"]["sim_config"]["image_shape"]) == delivered
+    ), "A null image_shape must acquire at the delivered shape."
     assert (
-        vision["image_display_shape"] == configured
-    ), "A null image_shape must publish at the configured shape."
+        vision["image_display_shape"] == delivered
+    ), "A null image_shape must publish at the delivered shape."
     assert (
         vision["flow_height"],
         vision["flow_width"],
@@ -245,7 +242,7 @@ def test_hardware_keeps_its_calibrated_crop(
     vision = vision_module.build_vision_config(image_shape=(512, 512))
     camera = vision["camera_config"]
 
-    configured = vision_module.camera_config()["hardware"]
+    configured = vision_module.camera_config()["camera_config"]
 
     assert (
         camera["image_width"],

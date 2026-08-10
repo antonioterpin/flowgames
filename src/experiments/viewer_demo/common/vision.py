@@ -1,27 +1,28 @@
 """Shared camera + laser vision config for the viewer demos.
 
 The PIV camera, flow estimator, and laser are setup-independent, so both
-``setup_v0`` and ``setup_v1`` build their vision node from this one place. What
-each backend is comes from ``shared/configs/camera.yaml`` and
-``shared/configs/flow_estimator.yaml``; this module composes them and branches
-on ``FLOWGAMES_SIM`` (via ``RUN_ON_HARDWARE``) to pick the camera.
+``setup_v0`` and ``setup_v1`` build their vision node from this one place.
+``shared/configs/vision.yaml`` names the camera and the estimator files; this
+module composes them and branches on ``FLOWGAMES_SIM`` (via
+``RUN_ON_HARDWARE``) to pick the camera backend.
 
-One ``(height, width)`` shape sizes the whole pipeline: the simulated camera
-acquires at it, the flow estimator preprocesses to it, and the node publishes
-image pairs at it. Hardware acquires on the crop its calibration produced, so
-there the shape starts at the estimator.
+One ``(height, width)`` shape sizes the whole pipeline: the camera acquires at
+it, the flow estimator preprocesses to it, and the node publishes image pairs
+at it. Without an override each stage runs at the shape the camera delivers.
 """
 
 from __future__ import annotations
 
 import os
 from copy import deepcopy
+from dataclasses import fields
 from pathlib import Path
 from typing import Any, Literal
 
 import goggles as gg
 
 from flowgames.settings import RUN_ON_HARDWARE
+from flowgames.vision.camera import CameraConfig, TriggeredCameraConfig
 
 # Topics the vision node publishes (tapped by the viewer).
 IMAGES_TOPIC = "/vision/images"
@@ -34,13 +35,24 @@ Shape = tuple[int, int]
 _CFG_DIR = Path(__file__).resolve().parents[2] / "shared" / "configs"
 
 
-def camera_config() -> dict[str, Any]:
-    """The camera settings both setups share.
+def vision_config() -> dict[str, Any]:
+    """The vision-node settings both setups share.
 
     Returns:
-        The parsed ``shared/configs/camera.yaml``.
+        The parsed ``shared/configs/vision.yaml``.
     """
-    return dict(gg.load_configuration(str(_CFG_DIR / "camera.yaml")))
+    return dict(gg.load_configuration(str(_CFG_DIR / "vision.yaml")))
+
+
+def camera_config() -> dict[str, Any]:
+    """The camera model the vision node runs.
+
+    Returns:
+        The parsed camera file ``vision.yaml`` names.
+    """
+    return dict(
+        gg.load_configuration(str(_CFG_DIR / vision_config()["camera"]))
+    )
 
 
 def _shape(value: Any) -> Shape:
@@ -61,13 +73,13 @@ def _pregenerated_pairs(shape: Shape, camera: dict[str, Any]) -> int:
 
     Args:
         shape: The shape the camera acquires at.
-        camera: The shared camera config.
+        camera: The camera config, which sizes the pool it configures.
 
     Returns:
         The number of pairs to pre-generate, never below one.
     """
-    configured = int(camera["simulation"]["sim_config"]["pregenerate_pairs"])
-    base_h, base_w = _shape(camera["image_shape"])
+    configured = int(camera["sim_config"]["pregenerate_pairs"])
+    base_h, base_w = _shape(camera["sim_config"]["image_shape"])
     budget = configured * base_h * base_w
     return max(1, min(configured, budget // (shape[0] * shape[1])))
 
@@ -86,7 +98,7 @@ def _flow_estimator(image_shape: Shape, flow_shape: Shape) -> dict[str, Any]:
         The ``ff_estimator_config`` section of the vision-node config.
     """
     estimator = dict(
-        gg.load_configuration(str(_CFG_DIR / "flow_estimator.yaml"))
+        gg.load_configuration(str(_CFG_DIR / vision_config()["flow_estimator"]))
     )
     config = deepcopy(dict(estimator["config"]))
     config["preprocess"] = [
@@ -123,15 +135,14 @@ def _sim_camera_config(
 
     Args:
         shape: Acquisition shape.
-        camera: The shared camera config.
+        camera: The camera config the simulator renders for.
         frame_rate: Rate (Hz) the camera self-paces pair generation at.
         frame_jitter_s: Uniform +/- jitter (seconds) on the frame interval.
 
     Returns:
         The ``camera_config`` section for the simulated backend.
     """
-    simulation = deepcopy(dict(camera["simulation"]))
-    sim_config = dict(simulation.pop("sim_config"))
+    sim_config = deepcopy(dict(camera["sim_config"]))
     scene = int(sim_config.pop("scene_scale"))
     bounds = (scene * shape[0], scene * shape[1])
     sim_config.update(
@@ -147,8 +158,19 @@ def _sim_camera_config(
         frame_rate=frame_rate,
         frame_jitter_s=frame_jitter_s,
     )
+    # A synthetic sensor fires no laser, so it takes the camera's settings
+    # without the ones the trigger owns. The triggered config declares which
+    # those are.
+    laser_keys = {field.name for field in fields(TriggeredCameraConfig)} - {
+        field.name for field in fields(CameraConfig)
+    }
     return {
-        **simulation,
+        **{
+            key: value
+            for key, value in deepcopy(dict(camera["camera_config"])).items()
+            if key not in laser_keys
+        },
+        "triggered_mode": False,
         "image_height": shape[0],
         "image_width": shape[1],
         "sim_config": sim_config,
@@ -175,7 +197,7 @@ def build_vision_config(
         image_shape: ``(height, width)`` the vision pipeline runs at: the
             simulated camera acquires at it, the flow estimator preprocesses
             to it, and both published payloads carry it, so no stage rescales
-            another's output. ``None`` takes the shapes from the shared camera
+            another's output. ``None`` takes the shapes from the shared vision
             config. Hardware acquires on its calibrated crop either way.
         vision_mode: Select image publication, flow publication, or both.
         gpu: GPU device used by the vision component.
@@ -209,14 +231,30 @@ def build_vision_config(
         )
     if vision_mode not in ("images", "flow", "images_flow"):
         raise ValueError(f"Unsupported vision_mode: {vision_mode!r}")
+    node = vision_config()
     camera = camera_config()
-    shape = (
+    override = (
         image_shape
         if image_shape is not None
-        else _shape(camera["image_shape"])
+        else (
+            _shape(node["image_shape"])
+            if node["image_shape"] is not None
+            else None
+        )
     )
+    # No override leaves every stage at the shape the camera delivers: the
+    # calibrated crop on hardware, the simulator's own frame in simulation.
+    delivered = _shape(
+        camera["sim_config"]["image_shape"]
+        if not RUN_ON_HARDWARE
+        else (
+            camera["camera_config"]["image_height"],
+            camera["camera_config"]["image_width"],
+        )
+    )
+    shape = override if override is not None else delivered
     flow_shape = (
-        shape if image_shape is not None else _shape(camera["flow_shape"])
+        override if override is not None else _shape(node["flow_shape"])
     )
     publish_image = vision_mode in ("images", "images_flow")
     publish_flow = vision_mode in ("flow", "images_flow")
@@ -260,7 +298,7 @@ def build_vision_config(
             "flow": log_full_s if publish_flow else None,
         }
     if RUN_ON_HARDWARE:
-        hardware = dict(camera["hardware"])
+        hardware = dict(camera["camera_config"])
         config["image_height"] = int(hardware["image_height"])
         config["image_width"] = int(hardware["image_width"])
         config["camera_config"] = hardware

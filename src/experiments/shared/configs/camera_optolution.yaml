@@ -1,0 +1,52 @@
+# The Optolution camera. One camera model per file, so a second model is a
+# second file rather than a branch in this one. The vision node's own settings
+# are in vision.yaml.
+warmup_iters: 5
+
+# The camera, on the crop its calibration produced: the size, the offsets and
+# the homography come out of one calibration, so they move together or not at
+# all. The machine-local values are layered from
+# tests/hw_diagnostics/configs/local.yaml.
+camera_config:
+  camera_model: optolution
+  buffer_size: 100
+  frame_rate: 60
+  image_height: 904
+  image_width: 1156
+  offset_x: 172
+  offset_y: 168
+  pixel_format: Mono8
+  triggered_mode: true
+  homography: null
+  # Laser illumination belongs to this triggered camera. The port renumbers
+  # across replugs, so detect it at launch rather than trust the fallback.
+  detect_laser_port: true
+  laser_port: null
+  laser_name: LDPS_ETH1
+  laser_baud_rate: 9600
+  laser_freq: 60
+  laser_ener_percent: 100
+  laser_interf: 2500
+
+# What the simulator adds to the camera above: it renders the frames the
+# camera would deliver, so it takes the camera's settings and states only what
+# a synthetic sensor needs on top.
+sim_config:
+  # The simulator's own frame, in place of the calibrated crop.
+  image_shape: [256, 256]
+  seeding_density_range: [0.005, 0.005]
+  diameter_ranges: [[2, 4]]
+  intensity_ranges: [[120, 255]]
+  # A static vortex flow, so the node runs standalone: with a flow set,
+  # grab_image never blocks.
+  initial_flow:
+    kind: vortex
+    shift: 4.0
+  # Serve pairs from a pre-generated pool (no per-frame GPU work); flow
+  # estimation stays live. The pool holds this many pairs at image_shape and
+  # the same bytes at any larger shape.
+  pregenerate_pairs: 64
+  # The generator renders a particle field this many times the frame and reads
+  # the centred window out of it, so the frame carries the same particle
+  # statistics at every shape.
+  scene_scale: 2

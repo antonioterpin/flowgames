@@ -269,7 +269,7 @@ actuators:
 ```yaml
 camera:
   enabled: true
-  config: tests/hw_diagnostics/configs/vision.yaml
+  config: src/experiments/shared/configs/camera_optolution.yaml
   flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
   detect_port: true       # laser (hardware only)
   sampling_hz: 30             # hardware and simulation publish rate

@@ -66,7 +66,16 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-DEFAULT_CONFIG = default_config_path(__file__, "configs", "vision.yaml")
+DEFAULT_CONFIG = default_config_path(
+    __file__,
+    "..",
+    "..",
+    "src",
+    "experiments",
+    "shared",
+    "configs",
+    "camera_optolution.yaml",
+)
 STORE_DIR = Path("results/viz/hw_vision_flow_debug")
 GRAB_STORE_DIR = "results/viz/debug_vision"
 MAX_RADIUS = 2.5
