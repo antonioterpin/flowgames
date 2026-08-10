@@ -18,7 +18,7 @@ guides/development
 
 **FlowGames** is the software stack that powers multi-agent flow control experiments on the water channel.
 
-Built with modularity at its core, FlowGames decouples control agents, actuators, sensors, and flow-field estimation—making it easy to develop new control strategies, integrate hardware components, and iterate on designs. Everything is designed to be reproducible and extensible.
+FlowGames decouples control agents, actuators, sensors, and flow-field estimation into separate processes, so a new control strategy or hardware component plugs into the existing stack.
 
 ---
 

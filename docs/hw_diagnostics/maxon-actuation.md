@@ -5,7 +5,7 @@ Direct hardware test for the Maxon EPOS2 cylinder motor control. This tool tests
 ## Driver setup
 
 The Maxon EPOS2 is driven through Maxon's proprietary **EPOS Command Library**, loaded at
-runtime via `ctypes`. It is **not** on PyPI and must be installed on the host — the actuator
+runtime via `ctypes`. It is **not** on PyPI and must be installed on the host -- the actuator
 raises `FileNotFoundError` at construction if the shared library is missing. The library
 path is machine-local: set `maxon.epos_library_path` in the git-ignored
 `local.yaml` (see
@@ -56,7 +56,7 @@ path is machine-local: set `maxon.epos_library_path` in the git-ignored
 > **Port naming and `--detect-port`.** The EPOS library addresses FTDI adapters by its own
 > enumeration index (`USB0`, `USB1`, …), which is **not** the `/dev/ttyUSBn` number. The
 > actuator derives the EPOS port name from the configured tty path, so the default
-> `port: /dev/ttyUSB0` maps to `USB0` — and the EPOS library reports a single connected
+> `port: /dev/ttyUSB0` maps to `USB0` -- and the EPOS library reports a single connected
 > EPOS2 as `USB0` even when the cylinder enumerates as a higher `/dev/ttyUSBn` (the
 > GSV-3USB torque sensors are also FTDI devices and shift the tty numbering).
 > `--detect-port` picks the *tty path* of the FTDI device, so it can hand the EPOS library
@@ -102,7 +102,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
 - `--freq`: Frequency of sinusoid in Hz (0.0 or negative for constant speed)
 - `--ampl`: Amplitude of sinusoid in RPM; when freq ≤ 0, this is the constant speed in RPM
 - `--detect-port`: Auto-detect the serial port instead of using the default. See the
-  warning under [Driver setup](#driver-setup) — for a single EPOS2 this is usually **not**
+  warning under [Driver setup](#driver-setup) -- for a single EPOS2 this is usually **not**
   what you want; prefer the default `USB0` mapping.
 
 ---

@@ -3,7 +3,7 @@
 #
 # Provision an unprivileged user (default: afc) with a SELF-CONTAINED, READ-ONLY
 # copy of THIS FlowGames checkout plus a launcher that runs the hardware
-# dashboard on port 4321 -- so a guest can RUN the rig while only the repo owner
+# dashboard on port 4321 -- so a guest can RUN the setup while only the repo owner
 # can MODIFY anything.
 #
 # WHAT IT SETS UP

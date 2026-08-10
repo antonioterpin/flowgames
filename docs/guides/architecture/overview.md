@@ -18,11 +18,11 @@ FlowGames is built around a **central Environment node** that orchestrates all e
 
 **Important keywords/tools**:
 
-- **Environment**: The orchestrator—central node that manages everything
+- **Environment**: The orchestrator--central node that manages everything
 - **Settings**: Two env vars (`FLOWGAMES_SIM`, `FLOWGAMES_DEBUG`) control sim/hardware mode and verbosity
 - **Components**: Base classes for all hardware and simulation nodes; handle lifecycle and communication
 - **TinyROS**: RPC messaging library for inter-process communication ([GitHub](https://github.com/antonioterpin/tinyros))
-- **Goggles**: Observability tool—handles experiment logging (console, files) and stores metrics on WandB ([GitHub](https://github.com/antonioterpin/goggles))
+- **Goggles**: Observability tool--handles experiment logging (console, files) and stores metrics on WandB ([GitHub](https://github.com/antonioterpin/goggles))
 
 ---
 

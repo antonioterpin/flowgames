@@ -102,7 +102,7 @@ uv run pre-commit run --hook-stage push --all-files
 diagnostics in `tests/hw_diagnostics/`. Those *are* inside pytest's
 `testpaths = ["tests"]`; the only thing keeping them uncollected is that
 none of their files match the `test_*.py` filename pattern. That naming
-convention is load-bearing: renaming a diagnostic to `test_*.py` would
+convention decides what runs: renaming a diagnostic to `test_*.py` would
 make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
@@ -132,7 +132,7 @@ demos additionally always write a local JSONL under
 
 **Finding the W&B artifact.** For the dashboard session identified by
 `training_run=<session>`, open its scope run named exactly
-`run-flowgames.dashboard`—not `run-flowgames.episode0.dashboard` and not the
+`run-flowgames.dashboard`--not `run-flowgames.episode0.dashboard` and not the
 camera run. After graceful Ctrl-C, its **Artifacts / Logged artifacts** page
 contains `dashboard-<session>:v0` (type `dashboard-session`). The camera
 renderings live separately in `run-flowgames.episode0.camera`. The session
@@ -140,13 +140,13 @@ stamp matches `results/dashboard/<session>/`.
 Viewer-demo runs are instead found with
 `experiment=viewer_demo` (v0) or `viewer_demo_v1` (v1) and their timestamp
 `training_run`; they show the same media keys, but currently do **not** upload
-a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
+a W&B artifact--their raw files remain under `results/viewer_demo/<run>/`.
 
 > [!NOTE]
 > **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
 > `camera_config` plus a flow-field source feeding it.** Supply both in the
 > vision config for any custom sim run that uses the camera (the viewer
-> demos ship theirs). The laser, actuators, and torque sensor have sim
+> demos provide theirs). The laser, actuators, and torque sensor have sim
 > counterparts that swap in automatically.
 
 **Checks common to every step:**
@@ -163,7 +163,7 @@ a W&B artifact—their raw files remain under `results/viewer_demo/<run>/`.
   rewards stream per episode, and the `timing/*` metrics sit at the
   configured rates (e.g. `dt_pub` ≈ 1/rate with no drift).
 
-#### Step 1 — viewer demo v0: pipeline rate stress at 100 Hz
+#### Step 1 -- viewer demo v0: pipeline rate stress at 100 Hz
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -203,7 +203,7 @@ rates` (exit 0): `timing/vision/dt_pub_img_s`, `.../dt_pub_flow_s`,
 `timing/torque/dt_pub_torque_s`, and `timing/maxon/dt_pub_feedback_s`
 all with medians ≈ 10 ms; ~15 captured PIV pairs + flow fields on disk.
 
-#### Step 2 — viewer demo v1: 6 cylinders + propellers at 100 Hz
+#### Step 2 -- viewer demo v1: 6 cylinders + propellers at 100 Hz
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -233,7 +233,7 @@ FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
 `.../dt_pub_flow_s`, and `timing/myactuator/dt_pub_feedback_s` medians
 ≈ 10 ms; the captured payloads under `results/viewer_demo/<run>/`.
 
-#### Step 3 — dashboard in sim
+#### Step 3 -- dashboard in sim
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -309,7 +309,7 @@ uv run python scripts/inspect_dashboard_session.py            # newest
 uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<session>
 ```
 
-**Expected — capture cost.** Logging the payloads must not perturb the
+**Expected -- capture cost.** Logging the payloads must not perturb the
 session: the two runs' `timing/camera/dt_pub_img_s` and
 `timing/camera/dt_pub_flow_s` medians must agree and the camera badge
 must hold its rate. A capture costs one image encode and one array write
@@ -317,7 +317,7 @@ per stream per period, so at a period of seconds it is expected to sit in
 the noise; a visible shift means the payload path is doing work in the
 loop that it should not.
 
-**Expected — nothing dropped.** The script's step report must say `ok`
+**Expected -- nothing dropped.** The script's step report must say `ok`
 for every scope. Every emitter stamps its scope with a step per emission
 and the goggles handlers drop any step that arrives below the highest one
 they have seen, so a step number missing from inside a scope's range is a
@@ -326,7 +326,7 @@ must match the configured period: about one PIV pair and one flow field
 per period of session (the first capture arms one period in), with the
 image and flow counts in step with each other.
 
-**Expected — timings match the configured rates.** These are the same
+**Expected -- timings match the configured rates.** These are the same
 series the demos log, at the dashboard's configured rates: each torque
 node's `timing/torque_N/dt_pub_torque_s` at 20 ms (50 Hz), each
 actuator's `timing/<name>/dt_pub_feedback_s` at 33 ms (30 Hz), the
@@ -339,7 +339,7 @@ compare `flow_compute_time_s` against the flow period -- without a
 CUDA-enabled `jaxlib` the estimator runs on the CPU at ~145 ms, which
 leaves the 5 Hz period barely met).
 
-#### Step 4 — open-loop v0: baseline sweep with designed optimum
+#### Step 4 -- open-loop v0: baseline sweep with designed optimum
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -357,7 +357,7 @@ cylinder sine at the trial frequency, the torque flat at the designed
 value after the 2 s warm-up. W&B: one run per trial, tagged with the
 solver and trial id.
 
-#### Step 5 — open-loop v0: propellers move the optimum
+#### Step 5 -- open-loop v0: propellers move the optimum
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -373,7 +373,7 @@ resonance band by +1 Hz to (2, 4), so the **winner must be 4 Hz** (score
 ≈ +1); 2 Hz ≈ -1, 3 Hz ≈ 0. With the default bias the winner would be
 3 Hz -- the argmax moving is the coupling evidence.
 
-#### Step 6 — open-loop v1: baseline sweep
+#### Step 6 -- open-loop v1: baseline sweep
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -390,7 +390,7 @@ wins ≈ +1**, 1 Hz ≈ -1. Ticks are real time, so the viewer plays the
 sines at their commanded frequency and a simulated second costs a wall
 second.
 
-#### Step 7 — open-loop v1: 100 Hz environment clock stress
+#### Step 7 -- open-loop v1: 100 Hz environment clock stress
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -409,7 +409,7 @@ the optimum is rate-invariant. Judge the stress in W&B `timing/*`: agent
 step interval ≈10 ms without drift, torque publish cadence steady,
 episodes ending by step budget (20 s), no backpressure warnings.
 
-#### Step 8 — open-loop v1: adversarial propellers shift the band
+#### Step 8 -- open-loop v1: adversarial propellers shift the band
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -428,7 +428,7 @@ minus the 0.125 inflow drag the props buy); 1 Hz ≈ -0.26 and 3 Hz ≈ 0.
 The uniform downward offset across all three trials is the props'
 quadratic drag term.
 
-#### Step 9 — open-loop v1: bilevel game, wake-shielding equilibrium
+#### Step 9 -- open-loop v1: bilevel game, wake-shielding equilibrium
 
 ```bash
 FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
@@ -583,7 +583,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-b.sock uv run python -m \
 
 ### 1.2 Cylinder actuator--Maxon EPOS2 **[v0]**
 
-There are **two** Maxon diagnostics, testing different things — run both:
+There are **two** Maxon diagnostics, testing different things -- run both:
 
 - **`actuation_maxon`** (*functional*): drives the motor at a constant/sinusoid
   speed and prints `target` vs `feedback` RPM each loop. Verifies the motor
@@ -593,7 +593,7 @@ There are **two** Maxon diagnostics, testing different things — run both:
   logs per-measurement **delay spikes to W&B**. Verifies timing stays under the
   ~33 ms control period.
 
-**a. Functional — sinusoid tracking**
+**a. Functional -- sinusoid tracking**
 
 ```bash
 # Zero command (safe start--should spin up then hold)
@@ -623,7 +623,7 @@ under `port:`.
   wrong.
 - No `SerialException` messages.
 
-Latency benchmarks (run before shipping changes to actuation code):
+Latency benchmarks (run before merging changes to actuation code):
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
@@ -731,12 +731,12 @@ under `channel:`.
 - No motor on the bus that was *not* listed in `--motor` should move
   (catches CAN-ID collisions early).
 
-Latency benchmark (all motors on the bus) — like the Maxon benchmark (§1.2),
+Latency benchmark (all motors on the bus) -- like the Maxon benchmark (§1.2),
 but measures per-motor latencies across every motor sharing the CAN channel
 and logs per-measurement delay spikes to W&B:
 
-- `command_delay` — time for `apply()` to write all motors' command frames.
-- `feedback_delay` — per-motor command→reply round-trip (one W&B series per
+- `command_delay` -- time for `apply()` to write all motors' command frames.
+- `feedback_delay` -- per-motor command→reply round-trip (one W&B series per
   motor; motors silent past `--feedback-timeout-ms` are counted as misses).
 
 ```bash
@@ -891,10 +891,10 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 > [!NOTE]
 > **Torque port:** use the FT2232 `.0` data interface (e.g. `/dev/ttyUSB0`),
-> not `.1`. The torque serial port needs `dialout` access — prefix with
+> not `.1`. The torque serial port needs `dialout` access -- prefix with
 > `sg dialout -c '…'` if your user isn't in that group yet.
 >
-> **Overriding the grid for a non-`cyl` team preset:** `solver=grid` ships a
+> **Overriding the grid for a non-`cyl` team preset:** `solver=grid` carries a
 > `solver.params` keyed for the `cyl` team, so a plain `solver.params={…}`
 > override fails (`Key 'cyl' is not in struct` / merge). Delete then re-add it,
 > and point `objective_team` at the team you optimize:

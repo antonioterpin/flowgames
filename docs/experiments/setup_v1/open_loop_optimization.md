@@ -108,7 +108,7 @@ overridden.
 
 ### Rates
 
-`topic_hz` runs everything at one rate for a session — every component's
+`topic_hz` runs everything at one rate for a session -- every component's
 `sampling_hz`, the clock tick (so every team steps at it), and the
 viewer's pull rate with the observer headroom. It leaves the checked-in
 configs alone; `null` (the default) keeps each configured rate.
@@ -121,12 +121,12 @@ FLOWGAMES_SIM=true uv run python -m \
 ```
 
 Raising it shortens the episode, which is
-`max_steps_per_episode / clock.tick_hz` seconds — raise the step budget
+`max_steps_per_episode / clock.tick_hz` seconds -- raise the step budget
 with it to hold a duration.
 
 Two rates it does not touch. A device's own rate is not a publish rate:
 the torque amplifier's `measure_hz` stays whatever its config declares.
-And an agent's `command_hz` is a control-rate choice — with none set an
+And an agent's `command_hz` is a control-rate choice -- with none set an
 agent acts on every tick, which is already `topic_hz`.
 
 ### Solvers
@@ -329,7 +329,7 @@ with. With two or more
 teams the command is not plotted: they all publish to the shared motors
 action topic, so the value the environment caches belongs to whichever
 team wrote last, in that team's own motor order, and cannot be attributed
-to a motor. Every preset shipped under `configs/teams/` pairs a cylinder
+to a motor. Every preset under `configs/teams/` pairs a cylinder
 team with a propeller team, so the overlay appears only for a single-team
 preset of your own.
 

@@ -4,8 +4,8 @@
 hardware-diagnostics *tooling* shared by the manual scripts in
 `tests/hw_diagnostics/` (see
 [diagnostics and manual tests](../diagnostics.md)). These run on every
-`pytest` invocation and need no hardware. The dashboard's tests moved with
-the app to [`tests/units/dashboard/`](dashboard.md), mirroring
+`pytest` invocation and need no hardware. The dashboard's tests live in
+[`tests/units/dashboard/`](dashboard.md), mirroring
 `src/flowgames/dashboard/`.
 
 | File | What it tests |

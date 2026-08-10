@@ -2,7 +2,7 @@
 # camera_config (below) is the INPUT; offset_x/offset_y/image_width/
 # image_height/homography at the TOP LEVEL are the calibration OUTPUT (the
 # crop the PIV pipeline consumes). Re-run the calibration to regenerate the
-# output for a different rig/setup.
+# output for a different setup.
 camera_config:
   camera_model: optolution
   # Lowest allowed frame rate -> longest exposure (~1 s). The board is shot
@@ -17,7 +17,7 @@ camera_config:
   pixel_format: Mono8
   triggered_mode: false
 
-# Calibration output (this rig).
+# Calibration output (this setup).
 offset_x: 232
 offset_y: 232
 image_width: 1000

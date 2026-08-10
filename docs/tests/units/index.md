@@ -20,7 +20,7 @@ hw-diagnostics
 ```
 
 Every folder here mirrors the package it covers, so a test's location is
-derivable from the module path it exercises — see
+derivable from the module path it exercises -- see
 [the testing standard](../../standards/testing.md).
 
 | Subsystem | Document |
@@ -28,7 +28,7 @@ derivable from the module path it exercises — see
 | [Core](core.md) | Shared library modules: utils, settings, logging, USB discovery, Component base |
 | [Agents](agents.md) | Agent configuration types and the `AgentsConfig.make` builder |
 | [Environment](environment.md) | Config validation, state/types, thread safety, sim-channel autowiring, Gym wrapper |
-| [FSM — Finite State Machine](environment-fsm.md) | Detailed FSM behavior, per-agent async modes, full cycles, thread safety |
+| [FSM -- Finite State Machine](environment-fsm.md) | Detailed FSM behavior, per-agent async modes, full cycles, thread safety |
 | [Actuation](actuation.md) | Cross-backend contracts, CAN protocol, device drivers, bus and channel discovery, hardware smoke tests |
 | [Torque Sensor](torque-sensor.md) | Sensor config, publisher and launcher, GSV3 hardware sensor, simulated sensor |
 | [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver |
@@ -40,4 +40,4 @@ derivable from the module path it exercises — see
 | [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics harness, machine-local config overlay, detect-port helpers, vision diagnostic imports |
 
 Repository-hygiene guards mirror no package and therefore live outside
-`tests/units/` — see [repository guards](../repo.md).
+`tests/units/` -- see [repository guards](../repo.md).

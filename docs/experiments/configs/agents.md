@@ -8,10 +8,10 @@ Agent configuration specifies how agents interact with the environment: their ob
 
 Agent configuration is built using `AgentsConfig.make()` (defined in `src/flowgames/agents/types.py`), which takes four main inputs:
 
-1. **Game config** — Maps agent IDs to reward function identifiers
-2. **Observation specs** — Maps agent IDs to lists of topic names they observe
-3. **Filters config** (optional) — Per-agent observation and action filters applied at runtime
-4. **Video logs** (optional) — Topics to record as videos for visualization
+1. **Game config** -- Maps agent IDs to reward function identifiers
+2. **Observation specs** -- Maps agent IDs to lists of topic names they observe
+3. **Filters config** (optional) -- Per-agent observation and action filters applied at runtime
+4. **Video logs** (optional) -- Topics to record as videos for visualization
 
 All agent-level functions and configurations live in the experiment's `agents.py` file.
 
@@ -303,6 +303,6 @@ agents_config = AgentsConfig.make(
 
 ## See also
 
-- [Process and environment config](environment.md) — How to configure nodes and reset procedures
-- [Network config](network.md) — How to define inter-process communication topology
-- [Experiment Launchers Guide](../../guides/launchers/index.md) — How launcher functions work
+- [Process and environment config](environment.md) -- How to configure nodes and reset procedures
+- [Network config](network.md) -- How to define inter-process communication topology
+- [Experiment Launchers Guide](../../guides/launchers/index.md) -- How launcher functions work

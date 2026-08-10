@@ -2,8 +2,8 @@
 
 This section covers two complementary aspects of experiment configuration:
 
-1. **Process configuration** — How to configure and launch individual nodes
-2. **Environment configuration** — How to orchestrate the experiment lifecycle and reset sequence
+1. **Process configuration** -- How to configure and launch individual nodes
+2. **Environment configuration** -- How to orchestrate the experiment lifecycle and reset sequence
 
 ## Process configuration
 
@@ -91,7 +91,7 @@ Each node in the returned dict has:
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `type` | `str` | Node type (e.g., "actuator", "sensor", "agent") — for identification |
+| `type` | `str` | Node type (e.g., "actuator", "sensor", "agent") -- for identification |
 | `launch_fn_name` | `str` | Name of the launcher function to instantiate this node |
 | `config` | `str` or `dict` | Path to YAML file or dict of parameters |
 
@@ -166,8 +166,8 @@ def build_process_configs(...):
 
 The environment configuration specifies how the environment initializes, resets, and executes. It defines:
 - **Node identifiers** and communication topics
-- **Reset sequence** — commands executed during each reset
-- **Metadata** — experiment metadata (name, episode count, max steps, etc.)
+- **Reset sequence** -- commands executed during each reset
+- **Metadata** -- experiment metadata (name, episode count, max steps, etc.)
 
 ### Location
 
@@ -398,6 +398,6 @@ def build_env_config(...):
 
 ## See also
 
-- [Network config](network.md) — How to define process topology and communication
-- [Agent config](agents.md) — How to configure learning algorithms
-- [Experiment Launchers Guide](../../guides/launchers/index.md) — How launcher functions work
+- [Network config](network.md) -- How to define process topology and communication
+- [Agent config](agents.md) -- How to configure learning algorithms
+- [Experiment Launchers Guide](../../guides/launchers/index.md) -- How launcher functions work

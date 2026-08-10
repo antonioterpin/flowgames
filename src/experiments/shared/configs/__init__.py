@@ -7,7 +7,7 @@ the ``cylinders`` / ``propellers`` Hydra groups.
 
 A hardware config describes a device, not a setup, so every device base
 config lives here together: a setup is just a collection of experiments for
-one rig, and an experiment composes whatever devices it needs (a future
+one setup, and an experiment composes whatever devices it needs (a future
 experiment could drive the Maxon motor and the MyActuators at once). One
 folder lets experiments mix and match freely instead of hunting through
 per-setup folders. Agent-driven experiments pick these up via the

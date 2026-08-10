@@ -227,5 +227,5 @@ NETWORK_CONFIG = TinyNetworkConfig.load_from_config(config=_NETWORK_CONFIG)
 
 ## See also
 
-- [Process and environment config](environment.md) — How to configure nodes and orchestrate the experiment lifecycle
-- [Agent config](agents.md) — How to configure learning algorithms
+- [Process and environment config](environment.md) -- How to configure nodes and orchestrate the experiment lifecycle
+- [Agent config](agents.md) -- How to configure learning algorithms

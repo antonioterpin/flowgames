@@ -13,17 +13,17 @@ keeps the diagnostics uncollected is purely the filename convention:
 pytest only collects files matching `test_*.py`, and no diagnostic
 script uses that prefix.
 
-**This convention is load-bearing.** Renaming any script under
+Renaming any script under
 `tests/hw_diagnostics/`, `tests/sim_diagnostics/`, or
 `tests/node_validation/` to `test_*.py` would make every plain `pytest`
-run import it — and, for the hardware diagnostics, open serial ports.
+run import it -- and, for the hardware diagnostics, open serial ports.
 Keep diagnostic entry points *without* the `test_` prefix; conversely,
 anything named `test_*.py` must be safe to collect everywhere. Long,
 disruptive, or timing-sensitive tests opt out via a marker instead:
 `run_explicitly` for `tests/soak/`, `benchmark` for
 [`tests/benchmarks/`](benchmarks.md).
 
-## `tests/hw_diagnostics/` — manual hardware diagnostics
+## `tests/hw_diagnostics/` -- manual hardware diagnostics
 
 Interactive scripts to exercise one physical subsystem at a time.
 Documented in detail under [hardware diagnostics](../hw_diagnostics/index.md)
@@ -43,16 +43,16 @@ Machine-local values (serials, calibration, ports) come from a git-ignored
 | `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
 | `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
 
-Two former residents of this tree are shipped applications, not
-diagnostics, and live in the `flowgames` package (with ordinary unit tests
-that *do* run on every `pytest` invocation):
+The following entry points are shipped applications rather than
+diagnostics, so they live in the `flowgames` package and carry ordinary
+unit tests that run on every `pytest` invocation:
 
 | Entry point | What it is |
 |---|---|
 | `python -m flowgames.dashboard.app` (or `./dashboard.sh`) | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md), [tests](units/dashboard.md)); its committed configs stay in `tests/hw_diagnostics/configs/` |
 | `python -m flowgames.actuation.hw.myactuator.cli` | Low-level CAN provisioning CLI: read/set motor IDs, emergency stop ([docs](../hw_diagnostics/myactuator.md)) |
 
-## `tests/sim_diagnostics/` — simulation-mode diagnostics
+## `tests/sim_diagnostics/` -- simulation-mode diagnostics
 
 Headless, file-based diagnostics that need no hardware (run with
 `FLOWGAMES_SIM=true` where applicable).
@@ -61,9 +61,9 @@ Headless, file-based diagnostics that need no hardware (run with
 |---|---|
 | `python -m tests.sim_diagnostics.vision_flow` | Sim-mode PIV verification: synthetic particle-image pair from a known flow field, reconstruction with the flowgym estimator, artifacts + metrics under `results/` |
 | `python -m tests.sim_diagnostics.preallocation_benchmark` | Finds the smallest GPU preallocation that keeps the vision flow loop stable (Hydra multirun over resolution x fraction) |
-| `python -m tests.sim_diagnostics.wakeup_latency_probe` | Measures OS sleep-wakeup overshoot — the hard floor on every pacing loop's jitter (see [realtime guide](../guides/realtime.md)) |
+| `python -m tests.sim_diagnostics.wakeup_latency_probe` | Measures OS sleep-wakeup overshoot -- the hard floor on every pacing loop's jitter (see [realtime guide](../guides/realtime.md)) |
 
-## `tests/node_validation/` — node-level validation
+## `tests/node_validation/` -- node-level validation
 
 Multi-process validation of production launchers over TinyROS, run
 manually (not collected, same naming contract). Unlike the diagnostics
@@ -76,7 +76,7 @@ run can be wired into a release check instead of only printing counts.
 
 `vision_launcher.run` exits `1` when the camera node never reports ready,
 when any monitored stream delivers fewer than `--min-messages` messages
-(default 1), or when the worker process outlives its 30 s join timeout;
+or when the worker process outlives its join timeout;
 `0` otherwise. Raise the bar for a longer run:
 
 ```bash
@@ -84,11 +84,11 @@ python -m tests.node_validation.vision_launcher.run \
     --duration 60 --min-messages 100
 ```
 
-## `tests/soak/` — soak tests
+## `tests/soak/` -- soak tests
 
 Long-running stability tests for the sim pipeline. These *are* named
 `test_*.py` and are collected, but carry the `run_explicitly` marker so
-they are skipped unless selected (~20 minutes total):
+they are skipped unless selected:
 
 ```bash
 uv run pytest tests/soak -m run_explicitly --no-cov
@@ -96,5 +96,5 @@ uv run pytest tests/soak -m run_explicitly --no-cov
 
 | File | What it is |
 |---|---|
-| `test_pipeline_soak.py` | Episodic (five ~60s episodes with gaps) and continuing (one ~10min episode) runs of the full setup-v1 demo in a subprocess: clean completion, no errors, flat memory, no pipeline death |
+| `test_pipeline_soak.py` | Episodic (repeated bounded episodes with gaps) and continuing (one long episode) runs of the full setup-v1 demo in a subprocess: clean completion, no errors, flat memory, no pipeline death |
 | `_soak_demo.py` | Subprocess entry for the soak tests: the setup-v1 demo with episode knobs (underscore-prefixed, so not collected) |

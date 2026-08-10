@@ -2,7 +2,7 @@
 
 ## Goal
 
-Sweep sinusoidal actuation parameters on the v0 rig (Maxon cylinder
+Sweep sinusoidal actuation parameters on the v0 setup (Maxon cylinder
 motor + Apisqueen propellers, both on serial buses) and evaluate the
 resulting drag response. Merges the legacy ``open_loop_grid`` and
 ``open_loop_grid_two_agents`` experiments into one Hydra-driven entry
@@ -106,7 +106,7 @@ the team panels are generated from the resolved teams, so `teams=` decides
 which ones appear.
 
 ```bash
-# In simulation, so a sweep can be eyeballed without touching the rig
+# In simulation, so a sweep can be eyeballed without touching the setup
 FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     experiments.open_loop_optimization.setup_v0.run teams=motor_and_prop \
     solver=grid_debug viewer=true

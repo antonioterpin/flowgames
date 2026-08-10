@@ -42,6 +42,6 @@ def test_empty_detection_raises_and_names_the_device() -> None:
 
 
 def test_index_beyond_the_detected_devices_raises() -> None:
-    """Asking for a slot the rig does not have is an error, not a wrap."""
+    """Asking for a slot the setup does not have is an error, not a wrap."""
     with pytest.raises(RuntimeError, match="only 1"):
         pick_detected_device(["/dev/ttyUSB0"], device="GSV", index=1)

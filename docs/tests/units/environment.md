@@ -19,7 +19,7 @@
 | `test_done_flag_wait.py` | `_wait_for_done_flag_delivery` waits on its condition instead of polling: the timeout handed to `Condition.wait` is asserted, never overshoots the deadline, and an agent-less environment returns at once |
 | [Finite State Machine](environment-fsm.md) | Initialization, actions, observations, per-agent async modes, full cycles, thread safety |
 | `wrappers/test_gym_wrappers.py` | `FlowGamesGymEnv` and `FlowGamesGymnasiumEnv` API contracts with monkeypatched RPC, parametrized over both: action/observation spaces and encoders, `make_env` endpoint resolution, reset/step shapes, action encoding and rejection, done propagation, close forwarding, plus the Gym 4-tuple and Gymnasium `terminated`/`truncated` 5-tuple returns |
-| `wrappers/test_wrappers_input_checks.py` | `input_checks_env` rejects every malformed wrapper input — agent/RPC identity, action descriptions (including the moe and discrete field requirements), observation shapes, the four timeouts — and accepts well-formed ones for every action type |
+| `wrappers/test_wrappers_input_checks.py` | `input_checks_env` rejects every malformed wrapper input -- agent/RPC identity, action descriptions (including the moe and discrete field requirements), observation shapes, the four timeouts -- and accepts well-formed ones for every action type |
 
 ## Coverage notes
 

@@ -11,7 +11,7 @@ dashboard, and calibrate the crop/homography.
 The PIV system has two devices to provision: the Basler camera (USB3) and the
 laser controller (USB-serial).
 
-### Basler camera — USB permissions
+### Basler camera -- USB permissions
 
 `pypylon` bundles the pylon runtime but does **not** install udev rules, so by
 default the camera's USB node is owned `root:root` and `pypylon` enumerates
@@ -32,7 +32,7 @@ uv run python -c "from pypylon import pylon; \
     print(len(pylon.TlFactory.GetInstance().EnumerateDevices()), 'camera(s)')"
 ```
 
-### Laser — serial permissions and port
+### Laser -- serial permissions and port
 
 The laser controller is a USB-serial device (Silicon Labs CP2104, vid:pid
 `10c4:ea60`) owned by the `dialout` group. Add your user to it once
@@ -51,7 +51,7 @@ is not stable across replug anyway.
 
 One tool drives the camera + laser. Every mode accepts `--detect-port`.
 
-### Grab mode (default) — capture pairs / focus
+### Grab mode (default) -- capture pairs / focus
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
@@ -59,9 +59,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics
 ```
 
 Drives the laser and stores `N` image pairs to `results/viz/debug_vision/`.
-Lightweight (cv2 only, no jax/matplotlib) — good for checking focus.
+Lightweight (cv2 only, no jax/matplotlib) -- good for checking focus.
 
-### Flow mode — live flow + seeding dashboard
+### Flow mode -- live flow + seeding dashboard
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
@@ -98,7 +98,7 @@ bandwidth, loop rate) rather than ignore it.
 ## Calibration
 
 `flowgames.vision.hw.calibration.calibration` finds the crop and rectifying
-homography from a printed AprilTag board — one tag per corner, family
+homography from a printed AprilTag board -- one tag per corner, family
 `tag36h11` (print `apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
 (prebuilt wheels).
 

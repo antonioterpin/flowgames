@@ -50,7 +50,7 @@ behavior.
 
 The diagnostics folders (`hw_diagnostics/`, `sim_diagnostics/`,
 `node_validation/`) sit inside pytest's `testpaths` but are never
-collected because their files do not match `test_*.py` — see
+collected because their files do not match `test_*.py` -- see
 [diagnostics and manual tests](diagnostics.md) for that naming contract
 and each script's entry point.
 
@@ -78,6 +78,6 @@ uv run pytest
 
 **Multi-process tests** (e.g. `tests/units/sim_water_channel/`, `tests/units/environment/`) test realistic interactions between multiple processes.
 
-**Benchmarks** (`tests/benchmarks/`) assert a timing budget and are skipped unless selected with `-m benchmark` — see [benchmarks.md](benchmarks.md).
+**Benchmarks** (`tests/benchmarks/`) assert a timing budget and are skipped unless selected with `-m benchmark` -- see [benchmarks.md](benchmarks.md).
 
-**Diagnostics and manual tests** (`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, `tests/node_validation/`, `tests/soak/`) are run explicitly — see [diagnostics.md](diagnostics.md).
+**Diagnostics and manual tests** (`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, `tests/node_validation/`, `tests/soak/`) are run explicitly -- see [diagnostics.md](diagnostics.md).
