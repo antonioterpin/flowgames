@@ -722,7 +722,7 @@ class ActuatorMaxon(Actuator):
 
         The controller is addressed over D2XX and has no ``/dev/tty*`` node,
         so it is enumerated through the EPOS library, which reports its own
-        port names and lists only EPOS devices. The library is a rig-level
+        port names and lists only EPOS devices. The library is a machine-level
         install, so its path and the device/protocol names come from the
         config defaults rather than a caller. Has no side effects -- it
         never opens a device.

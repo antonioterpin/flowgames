@@ -308,8 +308,8 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
         prop_team.sine.bias if prop_team is not None else PROP_BASELINE
     )
 
-    # Reset zeros the motor, holds the propellers at their baseline, then lets
-    # the rig settle. On hardware we additionally calibrate the torque baseline
+    # Reset zeros the motor, holds the propellers at their baseline, then
+    # lets the setup settle. On hardware we also calibrate the torque baseline
     # by waiting for the reading to stabilise. In sim that step is both
     # unnecessary (the baseline is 0) and unworkable: nothing drives the channel
     # during reset, so the matched-filter law's sliding window freezes on the
