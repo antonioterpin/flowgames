@@ -138,9 +138,10 @@ contains `dashboard-<session>:v0` (type `dashboard-session`). The camera
 renderings live separately in `run-flowgames.episode0.camera`. The session
 stamp matches `results/dashboard/<session>/`.
 Viewer-demo runs are instead found with
-`experiment=viewer_demo` (v0) or `viewer_demo_v1` (v1) and their timestamp
-`training_run`; they show the same media keys, but currently do **not** upload
-a W&B artifact--their raw files remain under `results/viewer_demo/<run>/`.
+`experiment=viewer_demo_v0` (v0) or `viewer_demo_v1` (v1) and their timestamp
+`training_run`; after a graceful stop their run directory is uploaded the
+same way, as a `viewer-demo-<run>` artifact (type `viewer-demo-run`), and
+the raw files also remain under `results/viewer_demo/<run>/`.
 
 > [!NOTE]
 > **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
