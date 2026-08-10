@@ -8,8 +8,12 @@ signals.
 Set `FLOWGAMES_SIM=true` to use simulated component backends; otherwise, the
 demo uses the hardware backends.
 
-Hydra parameters control vision-pipeline scaling sweeps. During these sweeps,
-the motor and propeller sine agents continue to observe only torque.
+The motor and propeller agents are open loop, so the
+[environment clock](../../guides/architecture/environment.md#environment-clock)
+paces them exactly as it does in
+[open-loop optimization](open_loop_optimization.md): each agent steps on a
+fresh tick and samples its sine at the published simulated time. Hydra
+parameters control vision-pipeline scaling sweeps.
 
 ## What the viewer shows
 
@@ -48,7 +52,7 @@ uv run python -m experiments.viewer_demo.setup_v0.run viewer=true
 ```
 
 Then open <http://localhost:9925/>. The server binds `0.0.0.0`, so from another
-machine — e.g. over **Tailscale** — use the host's IP: `http://<host-ip>:9925`.
+machine -- e.g. over **Tailscale** -- use the host's IP: `http://<host-ip>:9925`.
 
 Leave `viewer=false` (the default) to run the nodes and agents without the
 browser viewer.
@@ -63,8 +67,7 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
 The scaling axes are:
 
 - `image_shape`: square resolution of the vision pipeline;
-- `topic_hz`: camera, publication, torque, feedback, and sine-command rate;
-  the viewer pull rate is derived from this value;
+- `topic_hz`: the rate every publisher and command loop runs at;
 - `vision_mode`: `images`, `flow`, or `images_flow`;
 - `vision_gpu`: GPU device used by the vision component;
 - `log_full_s`: full-payload image/flow capture interval, or `null` to disable.
@@ -73,28 +76,23 @@ The scaling axes are:
 acquires at it, the flow estimator preprocesses to it, and the node publishes
 image pairs and flow fields at it. In simulation no stage then rescales
 another's output, so a run measures the pipeline at that resolution rather
-than the cost of resizing between two. The value must be a multiple of 4,
-which is the simulated camera's ROI step, and, when flow is estimated, at
-least 152: the estimator's coarsest pyramid level is 1/8 of the input and must
-still hold one 19-pixel matching patch.
+than the cost of resizing between two. The value has to suit the simulated
+camera's ROI granularity and the selected flow estimator; the configuration
+rejects one that does not, before the run starts. Leaving `image_shape` unset
+keeps the resolution and the published flow grid the vision config ships.
 
-Leaving `image_shape` unset runs the pipeline at `FLOWGAMES_VISION_RESOLUTION`
-(256 unless it is exported) and keeps the shipped 64x64 published flow grid,
-which the estimator's postprocessing resizes down to.
-
-On hardware the camera acquires on its calibrated crop (1156x904 at the
-calibrated offsets), which is a calibration result rather than a benchmark
-knob; `image_shape` there sizes the estimator input and the published
-payloads, and every stage rescales from the crop. The published image pair is
-now bounded by that resolution on both backends: an unset `image_shape` on
-hardware publishes 256x256 rather than the full 1156x904 crop.
+On hardware the camera acquires on the crop its calibration produced, which is
+a calibration result rather than a benchmark knob, so `image_shape` sizes the
+estimator input and the published payloads and every stage rescales from that
+crop.
 
 Component rates are defined in the corresponding files under
 `src/experiments/shared/configs/`. The `topic_hz` override sets the camera,
-publication, torque, feedback, and command rates. The viewer pull rate is
-derived from `topic_hz` with additional freshness headroom because each poll
-can return at most one fresh sample per topic. The flow badge reports the
-estimator's sustained publication rate.
+publication, torque, feedback, and command rates, and the environment clock
+ticks with them. The viewer pull rate is derived from `topic_hz` with
+additional freshness headroom because each poll can return at most one fresh
+sample per topic. The flow badge reports the estimator's sustained publication
+rate.
 
 In simulation, `ground_truth_flow=true` bypasses flow estimation and publishes
 the camera's known flow field.
@@ -110,14 +108,8 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
     n_episodes=1 max_steps_per_episode=300
 ```
 
-Each Hydra job runs in a separate subprocess with isolated runtime ports and a
-derived Goggles socket. If `GOGGLES_SOCKET` is set, its value is used as the
-base socket path, unless it sits too deep for the kernel's Unix-socket path
-limit, in which case the job takes a socket in the runtime directory instead.
-
-Rate badges report per-topic arrivals at the environment. MJPEG rendering
-remains approximately 30 fps, so its frame rate may differ from the displayed
-topic rate.
+Rate badges report per-topic arrivals at the environment, while the MJPEG
+streams render at their own rate, so the two differ.
 
 ### Verifying W&B logging
 
@@ -144,7 +136,7 @@ The setup-v1 demo drives MyActuator CAN motors.
 `setup_v1/configs/motors.yaml` defines the installed cylinders, CAN IDs,
 sinusoidal frequencies, propellers, and RPM values. The node configuration,
 sine-agent parameters, and viewer panels are generated from this file.
-`--cylinders N` runs the first N cylinders in the table (1–6) alongside the
+`--cylinders N` runs the first N cylinders in the table (1-6) alongside the
 configured propellers. The `--topic-hz N` option sets the vision, motor
 feedback, and agent command rates and derives a viewer pull rate with additional
 freshness headroom:

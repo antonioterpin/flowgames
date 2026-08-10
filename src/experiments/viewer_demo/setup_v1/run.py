@@ -88,6 +88,18 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--image-shape",
+        type=int,
+        default=None,
+        metavar="PIXELS",
+        help=(
+            "Square resolution the vision pipeline runs at: the simulated "
+            "camera acquires at it, the flow estimator preprocesses to it, "
+            "and both published payloads carry it; default: the shipped "
+            "resolution."
+        ),
+    )
+    parser.add_argument(
         "--timing-test",
         type=float,
         default=None,
@@ -110,6 +122,7 @@ def main() -> None:
             topic_hz=args.topic_hz,
             ground_truth_flow=args.ground_truth_flow,
             log_full_s=args.log_full_s,
+            image_shape=args.image_shape,
         ),
         build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
         viewer_config=(

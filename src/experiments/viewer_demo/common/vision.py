@@ -24,8 +24,7 @@ FLOW_TOPIC = "/vision/flow"
 
 VisionMode = Literal["images", "flow", "images_flow"]
 
-# Pipeline resolution when the caller requests none. FLOWGAMES_VISION_RESOLUTION
-# overrides it.
+# Pipeline resolution when the caller requests none.
 _DEFAULT_RESOLUTION = 256
 # Published flow grid when the caller does not size the pipeline.
 _DEFAULT_FLOW_SHAPE = (64, 64)
@@ -76,8 +75,7 @@ def _resolve_resolution(
     """The square resolution every sized stage of the pipeline runs at.
 
     Args:
-        image_shape: Requested resolution, or ``None`` to read
-            ``FLOWGAMES_VISION_RESOLUTION``.
+        image_shape: Requested resolution, or ``None`` for the shipped one.
         estimates_flow: Whether the run estimates flow, which bounds how small
             the resolution may be.
 
@@ -88,13 +86,7 @@ def _resolve_resolution(
         ValueError: If the resolution is not a positive multiple of the
             camera's ROI step, or is too small for the flow estimator.
     """
-    resolution = (
-        image_shape
-        if image_shape is not None
-        else int(
-            os.environ.get("FLOWGAMES_VISION_RESOLUTION", _DEFAULT_RESOLUTION)
-        )
-    )
+    resolution = image_shape if image_shape is not None else _DEFAULT_RESOLUTION
     if resolution <= 0 or resolution % _RESOLUTION_STEP:
         raise ValueError(
             f"Vision resolution must be a positive multiple of "
@@ -256,10 +248,9 @@ def build_vision_config(
         image_shape: Square resolution the vision pipeline runs at: the
             simulated camera acquires at it, the flow estimator preprocesses
             to it, and both published payloads carry it, so no stage rescales
-            another's output. ``None`` takes the resolution from
-            ``FLOWGAMES_VISION_RESOLUTION`` and keeps the shipped 64x64
-            published flow grid. Hardware acquires on its calibrated sensor
-            crop either way.
+            another's output. ``None`` keeps the shipped resolution and the
+            shipped published flow grid. Hardware acquires on its calibrated
+            sensor crop either way.
         vision_mode: Select image publication, flow publication, or both.
         gpu: GPU device used by the vision component.
         sim_frame_rate: Rate (Hz) at which the SIM camera self-paces pair

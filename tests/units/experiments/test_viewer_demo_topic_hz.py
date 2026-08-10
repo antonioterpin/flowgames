@@ -17,6 +17,11 @@ import experiments.viewer_demo.common.vision as vision_cfg
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
 from experiments.viewer_demo.common import PULL_HEADROOM
+from experiments.viewer_demo.common.assemble import (
+    CLOCK_TOPIC,
+    AgentSpec,
+    _pace_on_clock,
+)
 
 
 @pytest.fixture
@@ -302,3 +307,49 @@ def test_v1_build_viewer_config_topic_hz_raises_pull_rate() -> None:
     assert len(config["panels"]) == len(
         shipped["panels"]
     ), "the generated panels must be unaffected by the rate override"
+
+
+def test_clock_paces_the_open_loop_agents_at_their_command_rate(
+    sim_mode: None,
+) -> None:
+    """Both v0 sine agents step on ticks instead of free-running."""
+    agents = v0.build_agents(topic_hz=100.0)
+
+    clock = _pace_on_clock(agents)
+
+    assert clock == {
+        "topic": CLOCK_TOPIC,
+        "tick_hz": 100.0,
+    }, f"the clock must tick at the agents' command rate, got {clock}"
+    for agent in agents:
+        assert (
+            agent.config["clock_topic"] == CLOCK_TOPIC
+        ), f"agent {agent.agent_id} must be gated on the clock"
+        assert agent.obs_spec == [
+            CLOCK_TOPIC
+        ], f"agent {agent.agent_id} must wait for a fresh tick to step"
+
+
+def test_clock_leaves_the_asynchronous_viewer_free_running() -> None:
+    """The viewer keeps pulling between ticks."""
+    viewer = AgentSpec(
+        agent_id="viewer", config={}, obs_spec=["/vision/images"], is_async=True
+    )
+    commanding = AgentSpec(
+        agent_id="sine", config={"command_hz": 30.0}, obs_spec=[]
+    )
+
+    _pace_on_clock([commanding, viewer])
+
+    assert (
+        "clock_topic" not in viewer.config
+    ), "an asynchronous agent must not be gated on the clock"
+    assert viewer.obs_spec == [
+        "/vision/images"
+    ], "an asynchronous agent's obs spec must be left alone"
+
+
+def test_clock_rejects_a_demo_with_no_command_rate_to_tick_at() -> None:
+    """A tick rate has to come from an agent that declares one."""
+    with pytest.raises(ValueError, match="positive command_hz"):
+        _pace_on_clock([AgentSpec(agent_id="sine", config={}, obs_spec=[])])

@@ -106,6 +106,7 @@ def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
+    image_shape: int | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
@@ -122,6 +123,8 @@ def build_components(
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
             ``None``/``0`` disables it (see ``build_vision_config``).
+        image_shape: Square resolution the vision pipeline runs at (see
+            :func:`build_vision_config`); None keeps the shipped one.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
@@ -141,6 +144,7 @@ def build_components(
                 sim_frame_jitter_s=0.002,
                 ground_truth_flow=ground_truth_flow,
                 log_full_s=log_full_s,
+                image_shape=image_shape,
             ),
             port=2003,
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},

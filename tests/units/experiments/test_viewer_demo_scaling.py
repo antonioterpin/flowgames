@@ -27,7 +27,6 @@ def _simulation(monkeypatch: pytest.MonkeyPatch) -> None:
     """Build the camera configuration through the simulation branch."""
     monkeypatch.setattr(vision_module, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(components, "RUN_ON_HARDWARE", False)
-    monkeypatch.delenv("FLOWGAMES_VISION_RESOLUTION", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -204,29 +203,6 @@ def test_default_shape_preserves_established_publisher_outputs() -> None:
     ) == (64, 64), "DIS-JAX postprocessing must retain its 64x64 default."
 
 
-def test_environment_resolution_supplies_the_default_pipeline_shape(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """FLOWGAMES_VISION_RESOLUTION supplies the pipeline's default shape."""
-    monkeypatch.setenv("FLOWGAMES_VISION_RESOLUTION", "512")
-    vision = next(
-        item.config
-        for item in components.build_components(image_shape=None)
-        if item.name == components.VISION
-    )
-
-    assert vision["camera_config"]["sim_config"]["image_shape"] == [
-        512,
-        512,
-    ], "The environment resolution must size acquisition."
-    assert (
-        vision["ff_estimator_config"]["config"]["preprocess"][0][
-            "target_height"
-        ]
-        == 512
-    ), "The environment resolution must size the estimator input too."
-
-
 @pytest.mark.parametrize("image_shape", [250, 0, -256])
 def test_resolution_off_the_camera_roi_step_is_rejected(
     image_shape: int,
@@ -345,12 +321,9 @@ def test_gpu_rate_and_normal_agent_observations_are_preserved() -> None:
     assert all(
         agent.config["command_hz"] == 100.0 for agent in agents
     ), "topic_hz must pace both sine agents."
-    torque_only = all(
-        agent.obs_spec == [components.TORQUE_TOPIC] for agent in agents
-    )
-    assert (
-        torque_only
-    ), "Normal viewer-demo agents must continue to observe torque only."
+    assert all(
+        agent.obs_spec == [] for agent in agents
+    ), "Open-loop viewer-demo agents must declare no measurement of their own."
 
 
 def test_viewer_wiring_does_not_change_payload_shape() -> None:

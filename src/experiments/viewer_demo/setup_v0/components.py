@@ -256,7 +256,18 @@ def build_components(
 
 
 def build_agents(topic_hz: float | None = None) -> list[AgentSpec]:
-    """Sine agents paced with the publishers they command."""
+    """Open-loop sine agents, commanding at the publishers' rate.
+
+    They read nothing, so they declare no measurement: the assembler gates
+    them on the environment clock instead (see :func:`run_demo`).
+
+    Args:
+        topic_hz: Override every component's rate with this value (see
+            :func:`build_components`); None keeps the configured rates.
+
+    Returns:
+        The agent specs, ready for :func:`run_demo`.
+    """
     rate_hz = _component_rates(topic_hz)["maxon"]
     return [
         AgentSpec(
@@ -271,7 +282,7 @@ def build_agents(topic_hz: float | None = None) -> list[AgentSpec]:
                 "bias": 0.0,
                 "command_hz": rate_hz,
             },
-            obs_spec=[TORQUE_TOPIC],
+            obs_spec=[],
         ),
         AgentSpec(
             agent_id=PROP_AGENT_ID,
@@ -285,7 +296,7 @@ def build_agents(topic_hz: float | None = None) -> list[AgentSpec]:
                 "bias": _PROP_THROTTLE,
                 "command_hz": rate_hz,
             },
-            obs_spec=[TORQUE_TOPIC],
+            obs_spec=[],
         ),
     ]
 
