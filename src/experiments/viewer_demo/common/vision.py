@@ -11,7 +11,7 @@ deliver.
 from __future__ import annotations
 
 import os
-from typing import Any, Literal
+from typing import Any
 
 from experiments.shared.composition import deep_merge, load_shared_config
 
@@ -19,8 +19,6 @@ from experiments.shared.composition import deep_merge, load_shared_config
 # demo's, so it is written here rather than in the component files.
 IMAGES_TOPIC = "/vision/images"
 FLOW_TOPIC = "/vision/flow"
-
-VisionMode = Literal["images", "flow", "images_flow"]
 
 
 def load_vision_config(
@@ -58,25 +56,6 @@ def load_vision_config(
     if overrides:
         node = deep_merge(node, overrides)
     return node
-
-
-def apply_vision_mode(config: dict[str, Any], mode: VisionMode) -> None:
-    """Write the publish flags one mode name stands for.
-
-    Args:
-        config: The composed vision-node config, edited in place.
-        mode: Which vision products the run publishes.
-
-    Raises:
-        ValueError: If ``mode`` is not one of the three published modes.
-    """
-    if mode not in ("images", "flow", "images_flow"):
-        raise ValueError(f"Unsupported vision_mode: {mode!r}")
-    config["publish"] = {
-        **dict(config.get("publish", {})),
-        "image": mode in ("images", "images_flow"),
-        "flow": mode in ("flow", "images_flow"),
-    }
 
 
 def apply_ground_truth_flow(config: dict[str, Any]) -> None:

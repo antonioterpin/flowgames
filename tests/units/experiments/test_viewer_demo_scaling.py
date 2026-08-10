@@ -180,51 +180,43 @@ def test_sine_amplitude_normalizes_by_the_configured_cap() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "image_enabled", "flow_enabled", "expected_topics"),
+    ("image_enabled", "flow_enabled", "expected_topics"),
     [
-        ("images", True, False, [components.IMAGES_TOPIC]),
-        ("flow", False, True, [components.FLOW_TOPIC]),
-        (
-            "images_flow",
-            True,
-            True,
-            [components.IMAGES_TOPIC, components.FLOW_TOPIC],
-        ),
+        (True, False, [components.IMAGES_TOPIC]),
+        (False, True, [components.FLOW_TOPIC]),
+        (True, True, [components.IMAGES_TOPIC, components.FLOW_TOPIC]),
     ],
 )
-def test_modes_select_publication_logging_and_viewer_streams(
-    mode: str,
+def test_publish_flags_select_publication_capture_and_viewer_streams(
     image_enabled: bool,
     flow_enabled: bool,
     expected_topics: list[str],
 ) -> None:
-    """Each mode consistently selects publication, capture, and display."""
-    config = _demo_config(f"vision_mode={mode}", "log_full_s=1.0")
+    """The publish flags select publication, capture, and display together."""
+    config = _demo_config(
+        f"vision.publish.image={str(image_enabled).lower()}",
+        f"vision.publish.flow={str(flow_enabled).lower()}",
+        "log_full_s=1.0",
+    )
     vision = _vision(config)
     viewer = components.build_viewer_config(config)
 
     assert (
         vision["publish"]["image"] is image_enabled
-    ), "Image publication must follow vision_mode."
+    ), "Image publication must follow the publish flag."
     assert (
         vision["publish"]["flow"] is flow_enabled
-    ), "Flow publication must follow vision_mode."
+    ), "Flow publication must follow the publish flag."
     assert vision["log_full_s"]["image"] == (
         1.0 if image_enabled else None
-    ), "Full image capture must follow vision_mode."
+    ), "Full image capture must follow the publish flag."
     assert vision["log_full_s"]["flow"] == (
         1.0 if flow_enabled else None
-    ), "Full flow capture must follow vision_mode."
+    ), "Full flow capture must follow the publish flag."
     actual_topics = [stream["topic"] for stream in viewer["streams"]]
     assert (
         actual_topics == expected_topics
-    ), "Viewer streams must follow vision_mode."
-
-
-def test_unknown_vision_mode_is_rejected() -> None:
-    """A mode outside the three published ones fails at composition."""
-    with pytest.raises(ValueError, match="Unsupported vision_mode"):
-        components.build_components(_demo_config("vision_mode=movies"))
+    ), "Viewer streams must follow the publish flags."
 
 
 # ---- composed defaults ------------------------------------------------------
@@ -242,11 +234,19 @@ def test_composed_vision_config_inlines_the_shared_files() -> None:
     ), "the estimator file vision.yaml names must be inlined"
     assert "camera" not in vision, "the file reference must not leak"
     assert "flow_estimator" not in vision, "the file reference must not leak"
-    for key in ("image_width", "image_height", "flow_width", "flow_height"):
+    for key in ("image_width", "image_height"):
         assert key not in vision, (
-            f"{key} must stay unset: published shapes follow what the "
-            "selected camera and the configured estimator deliver"
+            f"{key} must stay unset: the published image pair follows the "
+            "camera's frame"
         )
+    assert (
+        vision["flow_input_height"],
+        vision["flow_input_width"],
+    ) == (256, 256), "the estimator input is the node's own scalar key"
+    assert (
+        vision["flow_height"],
+        vision["flow_width"],
+    ) == (64, 64), "the published flow grid is the node's own scalar key"
 
 
 def test_agents_declare_no_measurement() -> None:
@@ -333,15 +333,17 @@ def test_hydra_config_composes_scaling_and_duration_axes() -> None:
     """The public viewer-demo Hydra config supports bounded scaling jobs."""
     resolved = _demo_config(
         "topic_hz=10",
-        "vision_mode=flow",
-        "+vision.gpu=1",
+        "vision.publish.image=false",
+        "vision.gpu=1",
         "viewer=true",
         "n_episodes=2",
         "max_steps_per_episode=30",
     )
 
     assert resolved["topic_hz"] == 10, "Hydra must override topic_hz."
-    assert resolved["vision_mode"] == "flow", "Hydra must override the mode."
+    assert (
+        resolved["vision"]["publish"]["image"] is False
+    ), "Hydra must override the publish flags."
     assert resolved["vision"]["gpu"] == 1, "Hydra must override vision.gpu."
     assert resolved["viewer"] is True, "Hydra must enable the viewer."
     assert resolved["n_episodes"] == 2, "Hydra must set the episode count."
@@ -358,8 +360,8 @@ def test_hydra_default_preserves_component_owned_rates() -> None:
         resolved["topic_hz"] is None
     ), "The default Hydra config must not override component-owned rates."
     assert (
-        resolved["vision"] == {}
-    ), "The default Hydra config must not edit the vision node."
+        _vision(resolved)["gpu"] == 0
+    ), "A null vision.gpu must keep the shared config's device."
 
 
 def test_training_run_name_uses_explicit_rate_only_for_multirun(
@@ -367,15 +369,15 @@ def test_training_run_name_uses_explicit_rate_only_for_multirun(
 ) -> None:
     """Single runs keep default naming while sweeps identify the axes."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
-    base = {"topic_hz": 30.0, "vision_mode": "images_flow"}
+    base = {"topic_hz": 30.0}
 
     assert (
         run_one_module._run_name(base) is None
     ), "A normal single run must delegate naming to run_demo."
     sweep = {**base, "_hydra_multirun": True}
     assert run_one_module._run_name(sweep) == (
-        "viewer_demo_v0_hz30_images_flow_20260809-120000"
-    ), "A multirun name must contain the rate and mode axes."
+        "viewer_demo_v0_hz30_imgflow_20260809-120000"
+    ), "A multirun name must contain the rate and stream axes."
 
 
 def test_multirun_name_omits_null_topic_rate(
@@ -383,14 +385,10 @@ def test_multirun_name_omits_null_topic_rate(
 ) -> None:
     """A sweep retaining component rates must not invent a rate segment."""
     monkeypatch.setenv("FLOWGAMES_EXPERIMENT_TIMESTAMP", "20260809-120000")
-    config = {
-        "topic_hz": None,
-        "vision_mode": "images_flow",
-        "_hydra_multirun": True,
-    }
+    config = {"topic_hz": None, "_hydra_multirun": True}
 
     assert run_one_module._run_name(config) == (
-        "viewer_demo_v0_images_flow_20260809-120000"
+        "viewer_demo_v0_imgflow_20260809-120000"
     ), "A null topic_hz must be omitted from the multirun name."
 
 
@@ -482,13 +480,7 @@ def test_multirun_relies_on_hydra_progress_output(
     )
 
     dispatcher.main.__wrapped__(
-        OmegaConf.create(
-            {
-                "topic_hz": 30.0,
-                "vision_mode": "flow",
-                "max_steps_per_episode": 300,
-            }
-        )
+        OmegaConf.create({"topic_hz": 30.0, "max_steps_per_episode": 300})
     )
 
     assert (
@@ -530,13 +522,7 @@ def test_dispatcher_marks_a_bounded_multirun_job(
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
 
     dispatcher.main.__wrapped__(
-        OmegaConf.create(
-            {
-                "topic_hz": None,
-                "vision_mode": "images_flow",
-                "max_steps_per_episode": 30,
-            }
-        )
+        OmegaConf.create({"topic_hz": None, "max_steps_per_episode": 30})
     )
 
     assert len(observed) == 1, "A bounded sweep job must launch once."
@@ -549,10 +535,7 @@ def test_run_one_loads_resolved_yaml(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The isolated child loads the fully resolved Hydra configuration."""
-    config = {
-        "vision_mode": "images_flow",
-        "topic_hz": 30.0,
-    }
+    config = {"topic_hz": 30.0}
     path = tmp_path / "resolved.yaml"
     OmegaConf.save(OmegaConf.create(config), path)
     observed: list[dict[str, Any]] = []

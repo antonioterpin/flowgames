@@ -41,9 +41,16 @@ def _run_name(config: dict[str, Any]) -> str | None:
         datetime.now().strftime("%Y%m%d-%H%M%S"),
     )
 
-    return (
-        f"viewer_demo_v0{rate_segment}" f"_{config['vision_mode']}_{timestamp}"
+    vision = config.get("vision")
+    publish = (
+        dict(vision.get("publish", {})) if isinstance(vision, dict) else {}
     )
+    streams = "".join(
+        tag
+        for tag, key in (("img", "image"), ("flow", "flow"))
+        if publish.get(key, True)
+    )
+    return f"viewer_demo_v0{rate_segment}_{streams}_{timestamp}"
 
 
 def run_one(config: dict[str, Any]) -> None:

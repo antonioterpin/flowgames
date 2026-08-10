@@ -59,43 +59,55 @@ browser viewer.
 
 ### Vision-pipeline scaling
 
+Every shape the vision node runs at is one of its own config keys, so a
+resolution is set by overriding those keys -- no dedicated knob. The keys
+are declared in the demo's `vision` section (null keeps the shared config's
+value):
+
+- `vision.camera_config.sim_config.image_shape`: `[height, width]` the
+  simulated camera acquires; the published image pair follows it;
+- `vision.flow_input_height` / `vision.flow_input_width`: the frame the flow
+  estimator runs on;
+- `vision.flow_height` / `vision.flow_width`: the published flow grid;
+- `vision.publish.image` / `vision.publish.flow`: which products the run
+  publishes (the viewer shows the streams that are published);
+- `vision.gpu`: GPU device used by the vision component.
+
+A single run at 512x512 through the whole pipeline -- acquisition,
+estimation, and both published payloads:
+
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run \
-    viewer=true topic_hz=100 vision_mode=images_flow
+    viewer=true topic_hz=100 \
+    'vision.camera_config.sim_config.image_shape=[512,512]' \
+    vision.flow_input_height=512 vision.flow_input_width=512 \
+    vision.flow_height=512 vision.flow_width=512
 ```
 
-The run-level knobs are:
-
-- `topic_hz`: the rate every publisher, command loop, and the environment
-  clock run at;
-- `vision_mode`: `images`, `flow`, or `images_flow`;
-- `ground_truth_flow`: serve the simulated camera's known flow instead of
-  estimating (simulation only; the vision node rejects it on hardware);
-- `log_full_s`: full-payload image/flow capture interval, or `null` to
-  disable.
-
-Everything else is a config value. The demo's Hydra config composes the
-shared component files under `src/experiments/shared/configs/` and overlays
-its own sections (`vision`, `torque`, `maxon`, `apisqueen`), so any component
-key can be edited from the command line; a key the section does not already
-declare takes Hydra's `+` prefix. The vision node's published shapes follow
-what the run delivers -- the image pair at the selected camera's frame, the
-flow field at the estimator's final resize -- so a scaling sweep moves the
-keys that own those shapes:
+Leaving a key at null keeps the shared value, so overriding only the
+acquisition shape measures a larger camera against the estimator's
+configured input. Hydra's multirun runs one job per combination of the
+listed values; three acquisition shapes against three rates is nine jobs:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v0.run -m \
-    '+vision.camera_config.sim_config.image_shape=[256,256],[512,512]' \
+    'vision.camera_config.sim_config.image_shape=[256,256],[512,512],[1024,1024]' \
     topic_hz=10,30,100 \
-    vision_mode=images,flow,images_flow \
     n_episodes=1 max_steps_per_episode=300
 ```
 
-Hydra's multirun runs one job per combination of the listed values, so the
-sweep above runs 2 x 3 x 3 = 18 jobs. To scale the flow estimator with the
-acquisition, edit its resize targets the same way
-(`+vision.ff_estimator_config.config.preprocess=...`); left alone, it keeps
-preprocessing at the shape its config states.
+The remaining run-level knobs each mean one thing:
+
+- `topic_hz`: the rate every publisher, command loop, and the environment
+  clock run at;
+- `ground_truth_flow`: serve the simulated camera's known flow instead of
+  estimating (simulation only; the vision node rejects it on hardware);
+- `log_full_s`: full-payload capture interval for the published streams, or
+  `null` to disable.
+
+On hardware the camera acquires on the crop its calibration produced, which
+is a calibration result rather than a benchmark knob; the shape keys after
+the camera apply unchanged.
 
 The `topic_hz` override sets the camera, publication, torque, feedback, and
 command rates, and the environment clock ticks with them. The viewer pull

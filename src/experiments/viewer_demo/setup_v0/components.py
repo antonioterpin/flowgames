@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import goggles as gg
 
@@ -26,12 +26,11 @@ from experiments.viewer_demo.common import (
     pull_hz_for,
 )
 from experiments.viewer_demo.common.vision import (
-    VisionMode,
     apply_ground_truth_flow,
     apply_log_full_s,
-    apply_vision_mode,
 )
 from flowgames.actuation.units import overlay_scales
+from flowgames.local_config import prune_nulls
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
 
@@ -66,6 +65,10 @@ _PROP_THROTTLE = -0.25
 def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
     """One component's override section of the demo config.
 
+    Null-valued keys are dropped before the merge, so the demo config can
+    declare a component key as overridable while a run that leaves it null
+    keeps the shared config's value.
+
     Args:
         config: The resolved demo config.
         name: The component's section key.
@@ -74,7 +77,11 @@ def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
         The section as a dict; absent or null sections are empty.
     """
     section = config.get(name)
-    return dict(section) if isinstance(section, dict) else {}
+    if not isinstance(section, dict):
+        return {}
+    pruned = prune_nulls(dict(section))
+    assert isinstance(pruned, dict), "Pruning a mapping yields a mapping."
+    return pruned
 
 
 def _component_config(
@@ -131,8 +138,8 @@ def build_components(config: dict[str, Any]) -> list[ComponentSpec]:
 
     Every node config is the shared component file, overlaid with the demo
     config's matching section, with the run's overrides applied as edits:
-    ``topic_hz`` writes every rate, ``vision_mode`` the publish flags,
-    ``ground_truth_flow`` the estimator, ``log_full_s`` the capture period.
+    ``topic_hz`` writes every rate, ``ground_truth_flow`` the estimator,
+    ``log_full_s`` the capture period.
 
     Args:
         config: The resolved demo config (see ``configs/config.yaml``).
@@ -152,10 +159,6 @@ def build_components(config: dict[str, Any]) -> list[ComponentSpec]:
         "image": rates["image"],
         "flow": rates["flow"],
     }
-    apply_vision_mode(
-        vision_config,
-        cast(VisionMode, str(config.get("vision_mode", "images_flow"))),
-    )
     if config.get("ground_truth_flow"):
         apply_ground_truth_flow(vision_config)
     if config.get("log_full_s"):
@@ -310,8 +313,8 @@ def build_viewer_config(config: dict[str, Any]) -> dict[str, Any]:
 
     Args:
         config: The resolved demo config; ``topic_hz`` raises the pull rate
-            with the freshness headroom, ``vision_mode`` selects streams,
-            ``viewer_port`` overrides the HTTP port.
+            with the freshness headroom, the vision publish flags select
+            streams, ``viewer_port`` overrides the HTTP port.
 
     Returns:
         The viewer config dict, ready for the demo runner.
@@ -323,12 +326,17 @@ def build_viewer_config(config: dict[str, Any]) -> dict[str, Any]:
     )
     viewer = dict(gg.load_configuration(viewer_config_path()))
     viewer["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
-    mode = cast(VisionMode, str(config.get("vision_mode", "images_flow")))
+    publish = dict(
+        load_vision_config(_section(config, "vision")).get("publish", {})
+    )
     selected_topics = {
-        "images": {IMAGES_TOPIC},
-        "flow": {FLOW_TOPIC},
-        "images_flow": {IMAGES_TOPIC, FLOW_TOPIC},
-    }[mode]
+        topic
+        for topic, enabled in (
+            (IMAGES_TOPIC, publish.get("image")),
+            (FLOW_TOPIC, publish.get("flow")),
+        )
+        if enabled
+    }
     viewer["streams"] = [
         stream
         for stream in viewer.get("streams", [])
