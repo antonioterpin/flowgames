@@ -5,6 +5,10 @@ defaults:
 # Reward mode: drag_reduction | drag_increase
 mode: drag_reduction
 
+# Serve the browser viewer for this run (see configs/viewer.yaml for the
+# port and the panels).
+viewer: false
+
 # One episode is 60 s at the 30 Hz env rate.
 max_steps_per_episode: 1800
 # Seconds the reset waits for the flow to settle before the torque

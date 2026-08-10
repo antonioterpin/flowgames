@@ -10,8 +10,9 @@ passes its own ``Topics`` into :func:`build_drag_control_agents_config`.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
+from experiments.shared.viewer import VIEWER_AGENT_ID
 from flowgames.agents.types import AgentsConfig
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "SYNC_OBS",
     "VIDEO_LOGS",
     "Agents",
+    "AgentsConfigBuilder",
     "build_drag_control_agents_config",
     "build_drag_control_obs_specs",
     "make_setup_agents_config_builder",
@@ -73,6 +75,8 @@ def build_drag_control_agents_config(
     *,
     topics: Any,
     flow_field: bool,
+    viewer_obs_spec: list[str] | None = None,
+    viewer_reward_key: str | None = None,
 ) -> AgentsConfig:
     """Build :class:`AgentsConfig` toggling flow-field observations.
 
@@ -80,20 +84,43 @@ def build_drag_control_agents_config(
         topics: Setup-specific ``Topics`` class with drag_control topic
             names (see :func:`build_drag_control_obs_specs`).
         flow_field: Whether the agent observes the optical flow grid.
+        viewer_obs_spec: Observation spec of the viewer agent, or
+            ``None`` when the run has no viewer. The viewer is async on
+            obs and actions whatever the sync constants say: it is a
+            display loop, so a barrier it joined would stall the agent.
+        viewer_reward_key: The viewer's key into the run's reward
+            registry; required exactly when ``viewer_obs_spec`` is set.
 
     Returns:
-        The :class:`AgentsConfig` for the single drag_control agent.
+        The :class:`AgentsConfig` for the single drag_control agent,
+        plus the viewer agent when a viewer spec is given.
+
+    Raises:
+        ValueError: If only one of ``viewer_obs_spec`` and
+            ``viewer_reward_key`` is provided.
     """
+    if (viewer_obs_spec is None) != (viewer_reward_key is None):
+        raise ValueError(
+            "viewer_obs_spec and viewer_reward_key must be provided "
+            "together."
+        )
+    game: dict[str, str] = dict(GAME)
+    obs_specs = build_drag_control_obs_specs(
+        topics=topics, flow_field=flow_field
+    )
+    viewer_ids: set[str] = set()
+    if viewer_obs_spec is not None and viewer_reward_key is not None:
+        game[VIEWER_AGENT_ID] = viewer_reward_key
+        obs_specs[VIEWER_AGENT_ID] = list(viewer_obs_spec)
+        viewer_ids = {VIEWER_AGENT_ID}
     return AgentsConfig.make(
         env_agent_rpc_port=ENV_AGENT_RPC_PORT,
         env_agent_server_name=ENV_AGENT_SERVER_NAME,
         obs_barrier=SYNC_OBS,
-        async_obs_agents=None if SYNC_OBS else set(GAME),
-        async_action_agents=None if SYNC_ACTIONS else set(GAME),
-        game=GAME,
-        obs_specs=build_drag_control_obs_specs(
-            topics=topics, flow_field=flow_field
-        ),
+        async_obs_agents=viewer_ids if SYNC_OBS else set(game),
+        async_action_agents=viewer_ids if SYNC_ACTIONS else set(game),
+        game=game,
+        obs_specs=obs_specs,
         video_logs=VIDEO_LOGS,
     )
 
@@ -127,9 +154,32 @@ def make_setup_obs_specs_builder(
     return build_obs_specs
 
 
+class AgentsConfigBuilder(Protocol):
+    """A setup's ``build_agents_config`` callable, ``topics`` pre-bound."""
+
+    def __call__(
+        self,
+        flow_field: bool,
+        *,
+        viewer_obs_spec: list[str] | None = None,
+        viewer_reward_key: str | None = None,
+    ) -> AgentsConfig:
+        """Build the setup's :class:`AgentsConfig`.
+
+        Args:
+            flow_field: Whether the agent observes the optical flow grid.
+            viewer_obs_spec: Observation spec of the viewer agent, if any.
+            viewer_reward_key: The viewer's reward key, if any.
+
+        Returns:
+            The assembled :class:`AgentsConfig`.
+        """
+        ...
+
+
 def make_setup_agents_config_builder(
     topics: Any,
-) -> Callable[[bool], AgentsConfig]:
+) -> AgentsConfigBuilder:
     """Bind ``topics`` into a ``build_agents_config(flow_field)`` builder.
 
     Args:
@@ -141,17 +191,31 @@ def make_setup_agents_config_builder(
         ``topics``.
     """
 
-    def build_agents_config(flow_field: bool) -> AgentsConfig:
+    def build_agents_config(
+        flow_field: bool,
+        *,
+        viewer_obs_spec: list[str] | None = None,
+        viewer_reward_key: str | None = None,
+    ) -> AgentsConfig:
         """Build :class:`AgentsConfig` toggling flow-field observations.
 
         Args:
             flow_field: Whether the agent observes the optical flow grid.
+            viewer_obs_spec: Observation spec of the viewer agent, or
+                ``None`` when the run has no viewer.
+            viewer_reward_key: The viewer's key into the run's reward
+                registry; required exactly when ``viewer_obs_spec`` is
+                set.
 
         Returns:
-            The :class:`AgentsConfig` for the single drag_control agent.
+            The :class:`AgentsConfig` for the single drag_control agent,
+            plus the viewer agent when a viewer spec is given.
         """
         return build_drag_control_agents_config(
-            topics=topics, flow_field=flow_field
+            topics=topics,
+            flow_field=flow_field,
+            viewer_obs_spec=viewer_obs_spec,
+            viewer_reward_key=viewer_reward_key,
         )
 
     return build_agents_config

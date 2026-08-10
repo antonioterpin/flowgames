@@ -41,7 +41,14 @@ defaults:
   - _self_
 
 mode: drag_reduction  # drag_reduction | drag_increase
+viewer: false         # serve the browser viewer (configs/viewer.yaml)
 ```
+
+`viewer=true` serves the browser viewer at <http://localhost:9925>
+(static parts in `configs/viewer.yaml`): the torque panel plus the
+cylinder command/feedback overlay. The viewer registers as one more
+async, non-acting agent on the environment, so it adds no node and no
+network connection.
 
 Per-agent overrides live under `configs/agent/`:
 

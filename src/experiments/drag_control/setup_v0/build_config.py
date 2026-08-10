@@ -9,13 +9,20 @@ dynamic ``MotorLayout`` to resolve--just a single
 from __future__ import annotations
 
 import functools
+from pathlib import Path
 from typing import Any
 
+import goggles as gg
+
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
+from experiments.shared.composition import load_shared_config
 from experiments.shared.data_collection import collect_torque_reference
+from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
 
 TORQUE_REFERENCE_KEY: str = "torque_reference"
+
+_VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 
 def build_env_config(
@@ -129,3 +136,49 @@ def build_env_config(
         "max_episodes": max_episodes,
         "max_steps_per_episode": max_steps_per_episode,
     }
+
+
+def build_viewer_config() -> dict[str, Any]:
+    """Viewer config for a v0 run: torque plus the cylinder overlay.
+
+    The static parts (ports, rates, the torque panel) come from
+    ``configs/viewer.yaml``; the cylinder panel is generated here so its
+    command/feedback overlay follows ``max_actuation_speed`` (RPM) from
+    the shared Maxon config (see :func:`overlay_scales`). The propellers
+    get no panel: the agent never commands them (the reset holds them at
+    the baseline through the command topic, so no action topic carries a
+    value) and the Apisqueen node publishes no feedback.
+
+    Returns:
+        The viewer config dict, ready to serve.
+    """
+    config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    panels: list[dict[str, Any]] = list(config.get("panels", []))
+    max_rpm = float(load_shared_config("maxon")["max_actuation_speed"])
+    cmd_scale, fb_scale = overlay_scales(max_rpm)
+    panels.append(
+        {
+            "name": "Cylinder",
+            "unit": "rpm",
+            "series": [
+                {
+                    "label": "commanded",
+                    "topic": Topics.MOTOR_ACTION,
+                    "kind": "feedback",
+                    "index": 0,
+                    "scale": cmd_scale,
+                    "node": Nodes.ENV,
+                },
+                {
+                    "label": "measured",
+                    "topic": Topics.MOTOR_SPEED,
+                    "kind": "feedback",
+                    "index": 0,
+                    "scale": fb_scale,
+                    "node": Nodes.MOTOR,
+                },
+            ],
+        }
+    )
+    config["panels"] = panels
+    return config

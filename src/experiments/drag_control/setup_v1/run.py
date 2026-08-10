@@ -19,10 +19,12 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from experiments.drag_control.common.viewer import maybe_add_viewer
 from experiments.drag_control.setup_v1.build_config import (
     MotorLayout,
     build_env_config,
     build_motor_layout,
+    build_viewer_config,
 )
 from experiments.drag_control.setup_v1.configs.agents import (
     Agents,
@@ -55,6 +57,7 @@ def main(cfg: DictConfig) -> None:
     flow_field: bool = bool(cfg.agent.flow)
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
+    viewer_enabled: bool = bool(cfg.viewer)
 
     max_steps_per_episode: int = int(cfg.max_steps_per_episode)
     vision_container = OmegaConf.to_container(cfg.vision, resolve=True)
@@ -83,16 +86,6 @@ def main(cfg: DictConfig) -> None:
         f"n_cylinders={layout.n_cylinders} n_props={layout.n_props}"
     )
 
-    base_agents_config: AgentsConfig = build_agents_config(flow_field)
-    agents_config: AgentsConfig = base_agents_config.update(
-        agents={
-            **base_agents_config.agents,
-            Agents.AGENT_0: base_agents_config.agents[Agents.AGENT_0].update(
-                reward_fn=reward_mode
-            ),
-        }
-    )
-
     env_config: dict[str, Any] = build_env_config(
         training_run_name=training_run_name,
         layout=layout,
@@ -114,14 +107,37 @@ def main(cfg: DictConfig) -> None:
         logdir=logdir,
     )
 
+    launcher_registry, reward_registry, viewer_obs_spec, viewer_reward_key = (
+        maybe_add_viewer(
+            build_viewer_config(layout) if viewer_enabled else None,
+            process_configs=process_configs,
+            launcher_fns=launcher_fns,
+            reward_fns=reward_fns,
+        )
+    )
+
+    base_agents_config: AgentsConfig = build_agents_config(
+        flow_field,
+        viewer_obs_spec=viewer_obs_spec,
+        viewer_reward_key=viewer_reward_key,
+    )
+    agents_config: AgentsConfig = base_agents_config.update(
+        agents={
+            **base_agents_config.agents,
+            Agents.AGENT_0: base_agents_config.agents[Agents.AGENT_0].update(
+                reward_fn=reward_mode
+            ),
+        }
+    )
+
     run_flowgames_experiment(
         experiment_name=EXPERIMENT_NAME,
         training_run_name=training_run_name,
         network_config=NETWORK_CONFIG,
         process_configs=process_configs,
         env_config=env_config,
-        launcher_fns=launcher_fns,
-        reward_fns=reward_fns,
+        launcher_fns=launcher_registry,
+        reward_fns=reward_registry,
         agents_config=agents_config,
         wandb_extras={
             "agent": agent_type,
