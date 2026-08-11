@@ -84,9 +84,9 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
         configs["agent0"]["config"]["model_load_path"]
         == "/runs/prev/checkpoint.ckpt"
     ), "The resume checkpoint must reach the dreamer config."
-    assert configs["agent0"]["config"]["save_every"] > 0, (
-        "Dreamer checkpoints must be on: the rolling checkpoint is the "
-        "run's latest model."
+    assert configs["agent0"]["config"]["save_every"] == 0, (
+        "The wall-clock checkpoint timer must stay off: dreamer saves "
+        "on episode resets (latest and best), not every N seconds."
     )
 
     with pytest.raises(ValueError, match="not implemented for the dreamer"):
