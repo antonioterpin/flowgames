@@ -146,11 +146,15 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     agent.load_model=/abs/path/to/model.zip
 ```
 
-Dreamer resumes from a previous run's checkpoint via
+Every PPO run keeps two rolling artifacts in its output directory:
+`model_latest.zip` (updated at every episode boundary and on exit,
+including Ctrl-C) and `model_best.zip` (the episode with the highest
+mean per-step reward). Dreamer keeps its rolling checkpoint under the
+run's `logs/` directory (`save_every` seconds) and resumes from it via
 `agent.load_model=/abs/path/to/checkpoint.ckpt`; evaluation is not
 implemented for Dreamer yet. On Ctrl-C the agent keeps running until
-the environment delivers the run-over signal, so the model is saved
-before exit.
+the environment delivers the run-over signal, so the latest model is
+saved before exit.
 
 ### Multirun over reward modes
 

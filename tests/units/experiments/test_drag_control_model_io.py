@@ -53,8 +53,11 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
     )
     agent = fresh["agent0"]["config"]
     assert (
-        agent["model_load_path"] is None and agent["eval_only"] is False
-    ), "Without the flags a run trains a fresh model, as before."
+        agent["model_load_path"] is None
+    ), "Without the flag a run must not load a model."
+    assert (
+        agent["eval_only"] is False
+    ), "Without the flag a run trains, as before."
 
 
 def test_v1_dreamer_resumes_but_rejects_eval() -> None:
@@ -81,6 +84,10 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
         configs["agent0"]["config"]["model_load_path"]
         == "/runs/prev/checkpoint.ckpt"
     ), "The resume checkpoint must reach the dreamer config."
+    assert configs["agent0"]["config"]["save_every"] > 0, (
+        "Dreamer checkpoints must be on: the rolling checkpoint is the "
+        "run's latest model."
+    )
 
     with pytest.raises(ValueError, match="not implemented for the dreamer"):
         build_process_configs_v1(

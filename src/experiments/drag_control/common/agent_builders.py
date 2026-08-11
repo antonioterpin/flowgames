@@ -305,6 +305,8 @@ def build_dreamer_drag_control_config(
         "dreamer_configs": ["flowgames", "size25m"],
         "logdir": logdir,
         "steps": total_timesteps,
-        "save_every": 0,
+        # Seconds between checkpoints (zero disables saving entirely);
+        # the rolling checkpoint under logdir is the run's "latest".
+        "save_every": 60,
         "model_load_path": model_load_path,
     }

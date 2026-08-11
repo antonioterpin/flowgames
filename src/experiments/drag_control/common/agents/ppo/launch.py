@@ -9,6 +9,7 @@ from typing import Any, Protocol, cast
 import gymnasium
 from gymnasium.wrappers import FlattenObservation
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
@@ -32,6 +33,55 @@ VALID_PPO_KWARGS = {
     "verbose",
     "device",
 }
+
+
+class _SaveLatestAndBest(BaseCallback):
+    """Save the latest model every episode and the best-scoring one.
+
+    ``latest`` tracks the most recent episode boundary, so an
+    interrupted run always leaves a current model on disk; ``best``
+    tracks the highest episode mean per-step reward seen so far.
+    """
+
+    def __init__(self, latest_path: str, best_path: str) -> None:
+        """Remember the two save targets.
+
+        Args:
+            latest_path: Path the newest model is saved to each episode.
+            best_path: Path the highest-scoring model is saved to.
+        """
+        super().__init__()
+        self.latest_path = latest_path
+        self.best_path = best_path
+        self.best_score = float("-inf")
+        self._episode = 0
+        self._reward_sum = 0.0
+        self._steps = 0
+
+    def _on_step(self) -> bool:
+        """Accumulate the episode; save on its boundary.
+
+        Returns:
+            True, so training always continues.
+        """
+        self._reward_sum += float(self.locals["rewards"][0])
+        self._steps += 1
+        if not bool(self.locals["dones"][0]):
+            return True
+        score = self._reward_sum / self._steps if self._steps else 0.0
+        self.model.save(self.latest_path)
+        if score > self.best_score:
+            self.best_score = score
+            self.model.save(self.best_path)
+            if self.verbose:
+                print(
+                    f"[ppo] new best model at episode {self._episode}: "
+                    f"mean per-step reward {score:+.4f}"
+                )
+        self._episode += 1
+        self._reward_sum = 0.0
+        self._steps = 0
+        return True
 
 
 class _ActionSpaceWithTopics(Protocol):
@@ -161,15 +211,21 @@ def launch_ppo_agent(
     if model_dir:
         os.makedirs(model_dir, exist_ok=True)
 
+    # Two rolling artifacts: the newest model at every episode boundary
+    # (what an interrupted run leaves behind) and the highest-scoring one.
+    latest_path = f"{model_path}_latest"
+    best_path = f"{model_path}_best"
+    saver = _SaveLatestAndBest(latest_path=latest_path, best_path=best_path)
+
     try:
         try:
-            model.learn(total_timesteps=total_timesteps)
+            model.learn(total_timesteps=total_timesteps, callback=saver)
         except FlowGamesRunDoneError:
             # SB3 collects full n_steps rollout chunks, so the last chunk
             # can overrun the environment's episode budget; the run ending
             # mid-collection still leaves a model worth keeping.
             pass
-        model.save(model_path)
+        model.save(latest_path)
     finally:
         env.close()
 
