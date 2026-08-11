@@ -1,12 +1,18 @@
-# 🔧 Manual testing procedure
+# 🔧 Manual testing and installation
 
-End-to-end smoke checklist for verifying that the full FlowGames software stack is healthy against the physical tabletop water channel. Run these from the repo root, in the listed order--early steps have smaller blast radius, later steps assume the earlier ones passed.
+Install the machine, verify each hardware component in isolation, and know
+where to look when something misbehaves. Run these from the repo root, in
+the listed order--early steps have smaller blast radius, later steps assume
+the earlier ones passed. For the **end-to-end regression protocol** -- the
+viewer demos, the dashboard, and the open-loop optimization, one command
+set for simulation and hardware -- go to the
+[testing protocol](testing-protocol.md); this page is its prerequisite.
 
 > [!NOTE]
 > For **manual testing of individual components** (actuators, sensors, cameras, etc.), see [Hardware Diagnostics](../hw_diagnostics/index.md). Those scripts let you test each subsystem in isolation without running a full experiment. There are also integrated demos available and remote streaming features.
 
 > [!NOTE]
-> **Fresh install**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `local.yaml`. Set it up once before the first hardware run -- see [local configuration](../hw_diagnostics/local-config.md).
+> **Hardware installation**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `local.yaml`. Set it up once before the first hardware run -- [local configuration](../hw_diagnostics/local-config.md) is the installation entry point, organized component by component. Simulation needs none of this: any command runs in sim by prepending `FLOWGAMES_SIM=true`.
 
 ```{toctree}
 :maxdepth: 2
@@ -107,390 +113,15 @@ make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
 
-### 0.1 Simulation regression protocol **[v0][v1]**
+### 0.1 End-to-end regression protocol **[v0][v1]**
 
-> [!NOTE]
-> This section validates the stack in **simulation**. Its hardware
-> counterpart -- the same entry points with the hardware backend, judged
-> by hardware-appropriate criteria -- is the
-> [hardware testing protocol](hardware-testing.md), which assumes this
-> section is green on the same checkout.
-
-Before plugging in anything, run the stack end-to-end in simulation with
-the same entry points you will use on hardware. The nine steps below
-cover the viewer demos, the dashboard, and the open-loop optimization of
-both setups, on three axes: frequencies (including 100 Hz stress),
-messages and logs, and optimization results against the sim laws'
-designed optima (the simulated water channel gives every sweep and game
-a closed-form solution to check the solver output against -- see the
-[setup-v1 experiment doc](../experiments/setup_v1/open_loop_optimization.md)).
-
-Run the steps sequentially (the browser viewer always uses port 9925).
-Every command carries its own goggles socket and logs to the dedicated
-`flowgames-simtest` W&B project, so the whole protocol is one clean run
-group to inspect. Every command carries `FLOWGAMES_USE_WANDB=true`: it
-activates W&B where it is opt-in (the viewer demos and the dashboard),
-and it is redundant but harmless for the open-loop trials, whose
-environment attaches its W&B run unconditionally;
-`FLOWGAMES_WANDB_PROJECT` routes every run to the protocol project. The
-demos additionally always write a local JSONL under
-`results/viewer_demo/<run>/`.
-
-
-**Finding the W&B artifact.** For the dashboard session identified by
-`training_run=<session>`, open its scope run named exactly
-`run-flowgames.dashboard`--not `run-flowgames.episode0.dashboard` and not the
-camera run. After graceful Ctrl-C, its **Artifacts / Logged artifacts** page
-contains `dashboard-<session>:v0` (type `dashboard-session`). The camera
-renderings live separately in `run-flowgames.episode0.camera`. The session
-stamp matches `results/dashboard/<session>/`.
-Viewer-demo runs are instead found with
-`experiment=viewer_demo_v0` (v0) or `viewer_demo_v1` (v1) and their timestamp
-`training_run`; after a graceful stop their run directory is uploaded the
-same way, as a `viewer-demo-<run>` artifact (type `viewer-demo-run`), and
-the raw files also remain under `results/viewer_demo/<run>/`.
-
-> [!NOTE]
-> **The simulated camera (`CameraSim`, synthpix) needs a `sim_config` under
-> `camera_config` plus a flow-field source feeding it.** Supply both in the
-> vision config for any custom sim run that uses the camera (the viewer
-> demos provide theirs). The laser, actuators, and torque sensor have sim
-> counterparts that swap in automatically.
-
-**Checks common to every step:**
-
-- All nodes print `ready`; no `ERROR` / `subprocess_failed` lines.
-- Each episode starts with `reset_simulation` and ~2 s of ≈0 torque (the
-  matched-filter window filling) before the torque locks to the designed
-  value.
-- Per-trial scores appear in the terminal
-  (`__FLOWGAMES_TEAM_SCORES__`), in
-  `results/experiments/<job>/<timestamp>/trials.jsonl`, and as one W&B
-  run per trial (solver + trial id tags).
-- In W&B (`flowgames-simtest`): the runs appear per step, per-team
-  rewards stream per episode, and the `timing/*` metrics sit at the
-  configured rates (e.g. `dt_pub` ≈ 1/rate with no drift).
-
-#### Step 1 -- viewer demo v0: pipeline rate stress at 100 Hz
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
-    experiments.viewer_demo.setup_v0.run viewer=true topic_hz=100 \
-    ground_truth_flow=true
-```
-
-`topic_hz=100` runs everything at 100 Hz: every publisher, the environment
-clock that gates the sine agents, and the viewer pull rate (raised with the
-freshness headroom). `ground_truth_flow=true` bypasses the flow estimator,
-limiting this check to publication, transport, and viewer processing.
-
-**Expected:** at <http://localhost:9925> all panels stream smoothly with
-no stutter or growing lag, and the sine command and feedback coincide.
-Confirm that the W&B run reports the `timing/*` metrics at approximately 100 Hz.
-To measure DIS estimator throughput at a 100 Hz requested rate, rerun with
-`ground_truth_flow=false`. Check GPU availability with `nvidia-smi` first.
-
-For an automated 30-second rate check, set `timing_test=30` and leave
-`viewer=false`. After the run, the command validates each publisher's median
-`timing/*/dt_pub_*` period and sample count. It exits with a nonzero status for
-a rate mismatch or stalled publisher. Set `log_full_s=2` to capture the PIV
-image pair and flow estimate every two seconds. Image files and raw `.npy`
-arrays are written under `results/viewer_demo/<run>/` and logged to W&B.
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
-    experiments.viewer_demo.setup_v0.run topic_hz=100 \
-    ground_truth_flow=true timing_test=30 log_full_s=2
-```
-
-**Expected:** the report ends with `all series at their configured
-rates` (exit 0): `timing/vision/dt_pub_img_s`, `.../dt_pub_flow_s`,
-`timing/torque/dt_pub_torque_s`, and `timing/maxon/dt_pub_feedback_s`
-all with medians ≈ 10 ms; ~15 captured PIV pairs + flow fields on disk.
-
-To stress payload size as well as rate, scale the vision pipeline: every
-shape it runs at is one of the vision node's own config keys (see the
-[viewer demo doc](../experiments/setup_v0/viewer_demo.md)). One bounded run
-with acquisition, estimation, and both published payloads at 512x512:
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-demo0.sock uv run python -m \
-    experiments.viewer_demo.setup_v0.run topic_hz=30 log_full_s=2 \
-    'vision.camera_config.sim_config.image_shape=[512,512]' \
-    vision.flow_input_height=512 vision.flow_input_width=512 \
-    vision.flow_height=512 vision.flow_width=512 \
-    timing_test=30
-```
-
-**Expected:** exit 0 at the configured rates, and the captured payloads
-under `results/viewer_demo/<run>/` are 512x512 PIV pairs and
-`(512, 512, 2)` flow fields -- the shapes prove every stage ran at the
-override, since no stage rescales another's output in simulation.
-
-#### Step 2 -- viewer demo v1: 6 cylinders + propellers at 100 Hz
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-demo1.sock uv run python -m \
-    experiments.viewer_demo.setup_v1.run --viewer --topic-hz 100 --cylinders 6
-```
-
-**Expected:** the same stress on the v1 layout -- one CAN node driving
-all motors. Six cylinder panels plus the propellers all live at 100 Hz,
-ids labeled correctly, commanded/measured overlapping. In W&B:
-`timing/myactuator/dt_pub_feedback_s` ≈ 10 ms.
-
-The automated form (same flags as step 1; `--ground-truth-flow` keeps
-the 100 Hz flow demand off the estimator so the check judges the
-pipeline):
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-demo1.sock uv run python -m \
-    experiments.viewer_demo.setup_v1.run --topic-hz 100 --cylinders 6 \
-    --ground-truth-flow --timing-test 30 --log-full-s 2
-```
-
-**Expected:** exit 0 with `timing/vision/dt_pub_img_s`,
-`.../dt_pub_flow_s`, and `timing/myactuator/dt_pub_feedback_s` medians
-≈ 10 ms; the captured payloads under `results/viewer_demo/<run>/`.
-
-#### Step 3 -- dashboard in sim
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
-    uv run --extra dev python -m flowgames.dashboard.app \
-    --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
-    --topic-hz 100
-```
-
-The dashboard is the environment: it detects what is connected (in sim,
-everything), instantiates the same `FlowGamesEnvironment` the demos run
--- every node in its own process with the production launcher -- and
-drives the motors through per-actuator agents on the env's action RPC
-plane, their sine parameters set live by the page's sliders. Every publisher and
-command agent uses the same checked-in 30 Hz configuration on hardware and
-in simulation; this test uses the backend-independent `--topic-hz 100`
-session override. The dashboard observer and its expensive camera JPEG
-composition remain at the configured 10 Hz UI rate; this does not throttle
-publishers, command loops, arrival counters, or W&B logging. Command agents
-poll lifecycle at 10 Hz instead of requesting unused observations before
-every action. The terminal therefore shows the env's component lifecycle
-(every node `ready`), exactly as in steps 1-2.
-
-**Expected:** at <http://localhost:4321> every node runs on its sim
-backend and is detected (nothing spuriously `missing`), the sim motor
-set shows all groups -- cylinders, propellers 19-20, and the seeding
-device's two motors (25, 26) -- torque, motor, image, and flow nodes publish at the overridden 100 Hz while the page refreshes at 10 Hz
-(20 s window), the sliders command the sim motors and the feedback
-traces overlay the commanded value (a value beyond a motor's cap clamps:
-e.g. the apisqueen propellers pin at 0.25), no steady-state transport
-backpressure warnings appear, and Ctrl-C shuts down
-gracefully through the env teardown (processes joined + reaped, no
-orphans). In W&B: the session run comes from the environment
-(`FLOWGAMES_USE_WANDB=true`, same opt-in as the demos) with the
-component nodes' metrics. PIV/flow capture is off in
-this variant: no `camera/image*` or `camera/flow` entries appear.
-
-The environment deliberately does not emit duplicate
-`measurements/camera_images_*` or `measurements/camera_flow_*` reductions:
-the camera component owns its statistics and timing, while `--log-full-s`
-owns inspectable payloads. Scalar torque, feedback, actions, timing, and
-transport health remain logged sample-for-sample.
-
-To also capture the PIV pairs and the flow estimates, add
-`--log-full-s <seconds>` (sets `camera.log_full_s` for both streams;
-`0` turns a config-enabled capture off):
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
-    uv run --extra dev python -m flowgames.dashboard.app \
-    --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321 \
-    --topic-hz 100 --log-full-s 2
-```
-
-**Expected:** everything above, plus every 2 s the PIV pair and the
-flow estimate land in the session's local log under
-`results/dashboard/<session>/` (images as files, flow as raw `.npy`),
-the W&B run shows the renderings (`camera/image1`, `camera/image2`,
-`camera/flow`), and on Ctrl-C the session directory is uploaded as a
-`dashboard-session` W&B artifact. Open the session's `run-flowgames.dashboard`, then **Artifacts / Logged
-artifacts**, and select `dashboard-<session>:v0`. Camera renderings are in
-`run-flowgames.episode0.camera`.
-
-The two runs above are an A/B: the same session with the capture off and
-on. Inspect what each one left on disk, from the directory the session
-wrote to:
-
-```bash
-uv run python scripts/inspect_dashboard_session.py            # newest
-uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<session>
-```
-
-**Expected -- capture cost.** Logging the payloads must not perturb the
-session: the two runs' `timing/camera/dt_pub_img_s` and
-`timing/camera/dt_pub_flow_s` medians must agree and the camera badge
-must hold its rate. A capture costs one image encode and one array write
-per stream per period, so at a period of seconds it is expected to sit in
-the noise; a visible shift means the payload path is doing work in the
-loop that it should not.
-
-**Expected -- nothing dropped.** The script's step report must say `ok`
-for every scope. Every emitter stamps its scope with a step per emission
-and the goggles handlers drop any step that arrives below the highest one
-they have seen, so a step number missing from inside a scope's range is a
-sample that reached neither the session log nor W&B. The captured counts
-must match the configured period: about one PIV pair and one flow field
-per period of session (the first capture arms one period in), with the
-image and flow counts in step with each other.
-
-**Expected -- timings match the configured rates.** These are the same
-series the demos log, at the dashboard's configured rates: each torque
-node's `timing/torque_N/dt_pub_torque_s` at 20 ms (50 Hz), each
-actuator's `timing/<name>/dt_pub_feedback_s` at 33 ms (30 Hz), the
-camera's `timing/camera/dt_pub_img_s` and `dt_pub_flow_s` at 200 ms
-(5 Hz) with `flow_compute_time_s` well below that period, and the env's
-arrival intervals (`timing/dt_on_<topic>_s`) matching the publish rates.
-A missing series means a component is not timed; a median above the
-configured period means that node cannot keep up (for the camera,
-compare `flow_compute_time_s` against the flow period -- without a
-CUDA-enabled `jaxlib` the estimator runs on the CPU at ~145 ms, which
-leaves the 5 Hz period barely met).
-
-#### Step 4 -- open-loop v0: baseline sweep with designed optimum
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo0.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v0.run \
-    teams=motor_only solver=grid_debug viewer=true
-```
-
-**Expected:** two trials (1 Hz vs 3 Hz, full amplitude), ~1 min. The
-factored law puts published torque at +1 for 1 Hz and -1 for 3 Hz;
-`drag_reduction` is maximized, so **3 Hz must win with score ≈ +1**
-(warm-up dilutes toward ~+0.8) and 1 Hz scores ≈ -1. Viewer: the
-cylinder sine at the trial frequency, the torque flat at the designed
-value after the 2 s warm-up. W&B: one run per trial, tagged with the
-solver and trial id.
-
-#### Step 5 -- open-loop v0: propellers move the optimum
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo0p.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v0.run \
-    teams=motor_and_prop teams.prop.sine.bias=0.73 viewer=true \
-    'solver.params={teams.motor.sine.amp:[1.0],teams.motor.sine.freq_hz:[2.0,3.0,4.0]}'
-```
-
-**Expected:** props raised from their 0.23 neutral to 0.73 shift the
-resonance band by +1 Hz to (2, 4), so the **winner must be 4 Hz** (score
-≈ +1); 2 Hz ≈ -1, 3 Hz ≈ 0. With the default bias the winner would be
-3 Hz -- the argmax moving is the coupling evidence.
-
-#### Step 6 -- open-loop v1: baseline sweep
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo1.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v1.run \
-    teams=cyl1_solo solver=grid_debug viewer=true \
-    n_episodes=2 max_steps_per_episode=600
-```
-
-**Expected:** two episodes of 20 s each (600 ticks at 30 Hz), so ~40 s of
-episode time plus startup, and the same designed optimum as v0: **3 Hz
-wins ≈ +1**, 1 Hz ≈ -1. Ticks are real time, so the viewer plays the
-sines at their commanded frequency and a simulated second costs a wall
-second.
-
-#### Step 7 -- open-loop v1: 100 Hz environment clock stress
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo1f.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v1.run \
-    teams=cyl1_solo solver=grid_debug viewer=true \
-    n_episodes=2 max_steps_per_episode=2000 clock.tick_hz=100 \
-    '+simulation.sim_params.update_hz=100'
-```
-
-**Expected:** real-time 100 Hz -- both team agents step and push at
-100 Hz, the channel recomputes ~200x/s (`update_hz=100` sizes the law's
-sample buffer for the push rate). **Scores match step 6** (3 Hz ≈ +1):
-the optimum is rate-invariant. Judge the stress in W&B `timing/*`: agent
-step interval ≈10 ms without drift, torque publish cadence steady,
-episodes ending by step budget (20 s), no backpressure warnings.
-
-#### Step 8 -- open-loop v1: adversarial propellers shift the band
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo1p.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v1.run \
-    teams=cyl3_vs_prop3 teams.props.sine.bias=0.5 viewer=true \
-    n_episodes=2 max_steps_per_episode=600 \
-    'solver.params={teams.cyl.sine.freq_hz:[1.0,2.0,3.0],teams.cyl.sine.max_rpm:[150.0]}'
-```
-
-**Expected:** props slowed to half speed shift the band down by 0.95 Hz,
-so the reducer's trough moves from 3 Hz to ≈2.05 Hz. **Winner must be
-2 Hz with score ≈ +1.6** (three cylinders give the geometric sum 1.75,
-minus the 0.125 inflow drag the props buy); 1 Hz ≈ -0.26 and 3 Hz ≈ 0.
-The uniform downward offset across all three trials is the props'
-quadratic drag term.
-
-#### Step 9 -- open-loop v1: bilevel game, wake-shielding equilibrium
-
-```bash
-FLOWGAMES_SIM=true FLOWGAMES_USE_WANDB=true \
-    FLOWGAMES_WANDB_PROJECT=flowgames-simtest \
-    GOGGLES_SOCKET=/run/user/$UID/gg-olo1n.sock uv run python -m \
-    experiments.open_loop_optimization.setup_v1.run \
-    teams=cyl3_vs_cyl3 solver=nested_optuna viewer=true \
-    solver.n_outer_trials=6 solver.outer_n_startup_trials=3 \
-    solver.n_inner_trials=20 solver.inner_n_startup_trials=5 \
-    n_episodes=1 max_steps_per_episode=600
-```
-
-**Expected:** 120 trials, roughly 40-70 min (one 20 s real-time episode
-per trial plus per-trial startup). This is a bounded validation run: it
-exercises both startup and model-based TPE phases, but only three outer trials
-are model-based and therefore it does not demonstrate convergence. The
-equilibrium is
-closed-form: reducers (upstream, ids 1-3) at (150 RPM, ~3 Hz),
-increasers at (150 RPM, ~1 Hz), value ±1.53. Inner (reducer) trials
-converge toward high frequency at max speed with **reducer score ≈
-+1.2 to +1.6 and the increaser the mirror negative**; the outer leader's
-best point sits near (150 RPM, 1 Hz) yet cannot push its score above
-≈ -1.5. The magnitude matters: with no wake shielding the two symmetric
-teams would cancel to ≈0, so a clearly nonzero saddle ≈1.5 shows the
-shielding working end-to-end through the solver stack. In W&B, filter by
-the `solver` tag to separate outer and inner trials.
-
-**Known limits:** v0's agents push at a code-pinned 30 Hz
-(`_AGENT_RATE_HZ`), so the 100 Hz stress levers are v1's environment
-clock and the demos' `--topic-hz`. Optuna with 24 trials is a rough
-search -- expect step 9 within ~0.2-0.3 of the closed-form values, not
-exact.
+Moved to its own page: the [testing protocol](testing-protocol.md) runs
+the viewer demos, the dashboard, and the open-loop optimization of both
+setups with one command set for both backends -- prepend
+`FLOWGAMES_SIM=true` for simulation, with callouts for the sim-only
+stress levers and designed optima. Run the sim pass on every checkout
+before plugging in anything; the hardware pass additionally assumes §1
+below is clean.
 
 ---
 
@@ -864,15 +495,14 @@ an experiment.
 
 Finally, run the actual experiment entry points against hardware. If you
 are unsure, run each of them first in simulation--just prepend
-`FLOWGAMES_SIM=true` (see §0.1). The commands below assume real
-hardware.
+`FLOWGAMES_SIM=true`. The commands below assume real hardware.
 
 > [!NOTE]
 > For a sequenced, step-by-step pass over the viewer demos, the
-> dashboard, and the open-loop optimization on hardware -- with per-step
-> expectations, budgets, and safety checks -- follow the
-> [hardware testing protocol](hardware-testing.md). The commands below
-> are the reference list; the protocol is the procedure.
+> dashboard, and the open-loop optimization -- with per-step
+> expectations, budgets, and safety checks on both backends -- follow the
+> [testing protocol](testing-protocol.md). The commands below are the
+> reference list; the protocol is the procedure.
 
 ### 3.1 Replay (open-loop, safest)--run first
 
@@ -985,8 +615,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
   component rate (~30 Hz) while a trial runs; the page empties at each
   trial boundary and refills when the next trial's viewer starts.
 - In simulation, the same sweeps have designed optima with closed-form
-  values -- run them as §0.1 steps 4-9 and compare the scores there
-  before trusting a hardware sweep's plumbing.
+  values -- run them as the sim callouts of
+  [testing protocol](testing-protocol.md) steps 7-10 and compare the
+  scores there before trusting a hardware sweep's plumbing.
 
 ### 3.3 Closed-loop drag control (run last--uses RL)
 
