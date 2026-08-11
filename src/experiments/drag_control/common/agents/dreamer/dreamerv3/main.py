@@ -79,6 +79,13 @@ def main(config_dict, env_wrapper_config, agents_config, network_config):
             run=dict(config.run, save_every=config_dict["save_every"])
         )
 
+    # Override from_checkpoint when a resume is requested (same pattern as
+    # save_every above).
+    if "from_checkpoint" in config_dict:
+        config = config.update(
+            run=dict(config.run, from_checkpoint=config_dict["from_checkpoint"])
+        )
+
     if "JOB_COMPLETION_INDEX" in os.environ:
         config = config.update(replica=int(os.environ["JOB_COMPLETION_INDEX"]))
     print("Replica:", config.replica, "/", config.replicas)

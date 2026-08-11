@@ -37,6 +37,8 @@ def build_process_configs(
     model_save_path: str,
     logdir: str,
     oracle_sine: dict[str, Any] | None = None,
+    agent_load_model: str | None = None,
+    agent_eval: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a drag_control run.
 
@@ -53,6 +55,10 @@ def build_process_configs(
         logdir: Dreamer log directory (unused for PPO).
         oracle_sine: The oracle's ``sine`` section (``amp``,
             ``freq_hz``); required exactly for ``agent_type="oracle"``.
+        agent_load_model: Optional saved model/checkpoint the agent
+            evaluates or resumes from.
+        agent_eval: Run the loaded model deterministically instead of
+            training (PPO only).
 
     Returns:
         A mapping from node/agent name to its process config dict (type,
@@ -78,6 +84,8 @@ def build_process_configs(
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
+            model_load_path=agent_load_model,
+            eval_only=agent_eval,
         )
     elif agent_type == "oracle":
         if oracle_sine is None:
@@ -98,7 +106,12 @@ def build_process_configs(
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=model_save_path,
             logdir=logdir,
+            model_load_path=agent_load_model,
         )
+        if agent_eval:
+            raise ValueError(
+                "eval is not implemented for the dreamer agent yet."
+            )
 
     return {
         Nodes.PROP: {

@@ -95,6 +95,23 @@ def run_flowgames_experiment(
             print(f"[{log_tag}] Env shutdown did not complete successfully.")
     finally:
         print(f"[{log_tag}] Shutting down...")
-        env.request_shutdown(wait=True)
-        gg.finish()
+        try:
+            env.request_shutdown(wait=True)
+        except KeyboardInterrupt:
+            print(
+                f"[{log_tag}] Interrupted during teardown; components may "
+                "be left running (free ports with fuser -k if needed)."
+            )
+        print(
+            f"[{log_tag}] Finalizing logs (includes the W&B sync -- this "
+            "can take a minute; Ctrl-C abandons it)..."
+        )
+        try:
+            gg.finish()
+        except KeyboardInterrupt:
+            print(
+                f"[{log_tag}] Log sync abandoned; a goggles host may keep "
+                "syncing in the background (kill goggles._core.host to "
+                "stop it)."
+            )
         print(f"[{log_tag}] Shutdown complete.")

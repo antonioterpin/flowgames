@@ -129,6 +129,29 @@ through the unchanged env, reset, and reward plumbing, and logs each
 episode's mean per-step reward at episode end -- the instrument for
 calibrating signs and reward values before any RL run.
 
+### Evaluate or resume a saved model
+
+```bash
+# Deterministic evaluation of a saved model (per-episode means logged
+# in the oracle's format):
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v1.run agent=ppo \
+    agent.load_model=/abs/path/to/model.zip agent.eval=true \
+    agent.max_episodes=5
+
+# Resume training from a saved model (trains this run's own episode
+# budget on top of the loaded weights):
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v1.run agent=ppo \
+    agent.load_model=/abs/path/to/model.zip
+```
+
+Dreamer resumes from a previous run's checkpoint via
+`agent.load_model=/abs/path/to/checkpoint.ckpt`; evaluation is not
+implemented for Dreamer yet. On Ctrl-C the agent keeps running until
+the environment delivers the run-over signal, so the model is saved
+before exit.
+
 ### Multirun over reward modes
 
 ```bash

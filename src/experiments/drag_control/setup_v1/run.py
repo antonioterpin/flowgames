@@ -67,6 +67,12 @@ def main(cfg: DictConfig) -> None:
         vision_container, dict
     ), "The vision section must be a mapping."
     vision_overrides = cast(dict[str, Any], vision_container)
+    agent_load_model = (
+        str(cfg.agent.load_model)
+        if cfg.agent.get("load_model") is not None
+        else None
+    )
+    agent_eval = bool(cfg.agent.get("eval", False))
     oracle_sine: dict[str, Any] | None = None
     if "sine" in cfg.agent:
         oracle_sine = cast(
@@ -122,6 +128,8 @@ def main(cfg: DictConfig) -> None:
             model_save_path=model_save_path,
             logdir=logdir,
             oracle_sine=oracle_sine,
+            agent_load_model=agent_load_model,
+            agent_eval=agent_eval,
         )
 
         (

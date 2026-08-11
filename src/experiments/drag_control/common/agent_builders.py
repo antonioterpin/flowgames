@@ -137,6 +137,8 @@ def build_ppo_drag_control_config(
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
+    model_load_path: str | None = None,
+    eval_only: bool = False,
 ) -> dict[str, Any]:
     """Build the PPO agent config dict for drag_control.
 
@@ -162,6 +164,9 @@ def build_ppo_drag_control_config(
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
         model_save_path: Path where the trained model is saved.
+        model_load_path: Optional saved model to evaluate or resume from.
+        eval_only: Run deterministic episodes from ``model_load_path``
+            instead of training.
 
     Returns:
         The PPO agent config dict consumed by the agent process.
@@ -179,6 +184,8 @@ def build_ppo_drag_control_config(
         "total_timesteps": max_episodes * max_steps_per_episode,
         "policy": "MlpPolicy",
         "model_save_path": model_save_path,
+        "model_load_path": model_load_path,
+        "eval_only": eval_only,
     }
 
 
@@ -247,6 +254,7 @@ def build_dreamer_drag_control_config(
     max_steps_per_episode: int,
     model_save_path: str,
     logdir: str,
+    model_load_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the Dreamer agent config dict for drag_control.
 
@@ -274,6 +282,8 @@ def build_dreamer_drag_control_config(
         max_steps_per_episode: Number of steps per episode.
         model_save_path: Path where the trained model is saved.
         logdir: Directory for Dreamer training logs.
+        model_load_path: Optional checkpoint of a previous run to resume
+            from.
 
     Returns:
         The Dreamer agent config dict consumed by the agent process.
@@ -296,4 +306,5 @@ def build_dreamer_drag_control_config(
         "logdir": logdir,
         "steps": total_timesteps,
         "save_every": 0,
+        "model_load_path": model_load_path,
     }

@@ -11,6 +11,7 @@ calibration steps read.
 from __future__ import annotations
 
 import math
+import signal
 from typing import Any
 
 import goggles as gg
@@ -48,6 +49,10 @@ def launch_oracle_agent(
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
+    # A terminal Ctrl-C hits the whole process group; the environment
+    # drives this agent's exit through the run-done signal instead.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     amp = float(config["sine"]["amp"])
     freq_hz = float(config["sine"]["freq_hz"])

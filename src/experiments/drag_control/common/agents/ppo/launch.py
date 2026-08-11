@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 from typing import Any, Protocol, cast
 
 import gymnasium
@@ -92,6 +93,12 @@ def launch_ppo_agent(
         TypeError: If required config keys have wrong types.
         RuntimeError: If PPO model creation fails.
     """
+    # A terminal Ctrl-C delivers SIGINT to the whole foreground process
+    # group; the environment orchestrates this agent's shutdown through
+    # the run-done signal instead, so the model is saved rather than the
+    # process dying mid-rollout.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
     # Validate configuration
     input_checks(config)
 
@@ -103,6 +110,8 @@ def launch_ppo_agent(
     total_timesteps: int = int(config.pop("total_timesteps"))
     model_path: str = str(config.pop("model_save_path"))
     policy: str = str(config.pop("policy"))
+    load_path = config.pop("model_load_path", None)
+    eval_only = bool(config.pop("eval_only", False))
 
     action_descriptions: dict[str, Any] = env_wrapper_config[
         "action_descriptions"
@@ -125,12 +134,24 @@ def launch_ppo_agent(
     if hasattr(env.action_space, "spaces"):
         env = _SingleTopicActionEnv(env, action_topic)
 
+    if eval_only:
+        if not load_path:
+            raise ValueError(
+                "eval requires a saved model: set agent.load_model."
+            )
+        _evaluate(str(load_path), env)
+        return
+
     # Filter config to only include valid PPO kwargs
     ppo_kwargs = {k: v for k, v in config.items() if k in VALID_PPO_KWARGS}
 
-    # Create model with filtered PPO kwargs
     try:
-        model = PPO(policy=policy, env=env, **ppo_kwargs)
+        if load_path:
+            # Resume: restore weights and optimizer, then train this
+            # run's own step budget on top.
+            model = PPO.load(str(load_path), env=env, device="cpu")
+        else:
+            model = PPO(policy=policy, env=env, **ppo_kwargs)
     except Exception as e:
         raise RuntimeError(
             f"Failed to create PPO model: {e}\n" f"PPO kwargs:\n{ppo_kwargs}"
@@ -149,5 +170,45 @@ def launch_ppo_agent(
             # mid-collection still leaves a model worth keeping.
             pass
         model.save(model_path)
+    finally:
+        env.close()
+
+
+def _evaluate(load_path: str, env: Any) -> None:
+    """Run deterministic episodes from a saved model until the run ends.
+
+    Logs each episode's mean per-step reward in the oracle's format, so
+    an evaluated policy reads directly against the calibration tables.
+
+    Args:
+        load_path: Path of the saved SB3 model to load.
+        env: The wrapped FlowGames environment to roll out in.
+    """
+    import goggles as gg  # noqa: PLC0415 - logger only used on this path
+
+    logger = gg.get_logger(
+        "flowgames.experiments.drag_control.ppo_eval",
+        scope="flowgames.experiments.drag_control.ppo_eval",
+    )
+    model = PPO.load(load_path, env=env, device="cpu")
+    episode = 0
+    try:
+        obs, _ = env.reset()
+        rewards: list[float] = []
+        while True:
+            action, _ = model.predict(obs, deterministic=True)
+            obs, reward, terminated, truncated, _ = env.step(action)
+            rewards.append(float(reward))
+            if terminated or truncated:
+                mean = sum(rewards) / len(rewards) if rewards else 0.0
+                logger.info(
+                    f"eval episode {episode}: mean per-step reward "
+                    f"{mean:+.4f} over {len(rewards)} steps"
+                )
+                episode += 1
+                obs, _ = env.reset()
+                rewards = []
+    except FlowGamesRunDoneError:
+        logger.info(f"eval run over after {episode} episode(s).")
     finally:
         env.close()

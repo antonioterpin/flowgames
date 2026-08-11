@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 from typing import Any
 
 import goggles as gg
@@ -40,6 +41,10 @@ def launch_dreamer_agent(
         agents_config: FlowGames agents configuration
         network_config: FlowGames network configuration
     """
+    # A terminal Ctrl-C hits the whole process group; the environment
+    # drives this agent's exit through the run-done signal instead.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
     input_checks(config)
 
     attach_console()
@@ -76,6 +81,11 @@ def launch_dreamer_agent(
         if "save_every" in config:
             dreamer_config_dict["save_every"] = config["save_every"]
             logger.info(f"Checkpoint save_every set to {config['save_every']}")
+
+        # Resume from a previous run's checkpoint when requested.
+        if config.get("model_load_path"):
+            dreamer_config_dict["from_checkpoint"] = config["model_load_path"]
+            logger.info(f"Resuming from checkpoint {config['model_load_path']}")
 
         # Call main() with config selections and environment configuration
         # The main function will:

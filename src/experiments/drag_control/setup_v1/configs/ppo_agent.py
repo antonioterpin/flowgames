@@ -20,6 +20,8 @@ def build_ppo_agent_config(
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
+    model_load_path: str | None = None,
+    eval_only: bool = False,
 ) -> dict[str, Any]:
     """Build PPO agent config for ``action_dim`` cylinders.
 
@@ -34,6 +36,8 @@ def build_ppo_agent_config(
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.
         model_save_path: Path to persist the trained model.
+        model_load_path: Optional saved model to evaluate or resume from.
+        eval_only: Run deterministic episodes instead of training.
 
     Returns:
         The PPO agent config dict for the drag_control run.
@@ -49,4 +53,6 @@ def build_ppo_agent_config(
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
         model_save_path=model_save_path,
+        model_load_path=model_load_path,
+        eval_only=eval_only,
     )

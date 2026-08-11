@@ -26,6 +26,7 @@ def build_dreamer_agent_config(
     max_steps_per_episode: int,
     model_save_path: str,
     logdir: str,
+    model_load_path: str | None = None,
 ) -> dict[str, Any]:
     """Build Dreamer agent config for the single-cylinder v0 setup.
 
@@ -37,6 +38,7 @@ def build_dreamer_agent_config(
         max_steps_per_episode: Maximum number of steps per episode.
         model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory.
+        model_load_path: Optional checkpoint to resume from.
 
     Returns:
         The Dreamer agent config dict for the v0 drag_control setup.
@@ -53,4 +55,5 @@ def build_dreamer_agent_config(
         max_steps_per_episode=max_steps_per_episode,
         model_save_path=model_save_path,
         logdir=logdir,
+        model_load_path=model_load_path,
     )

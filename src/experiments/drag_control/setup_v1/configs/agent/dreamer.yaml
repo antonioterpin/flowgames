@@ -3,3 +3,7 @@ type: dreamer
 max_episodes: 10
 flow: false
 estimator: dis_jax
+# Optional checkpoint of a previous run to resume from (absolute path).
+load_model: null
+# Evaluation is not implemented for dreamer yet.
+eval: false
