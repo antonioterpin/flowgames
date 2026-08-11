@@ -66,9 +66,7 @@ def launch_oracle_agent(
         step = 0
         rewards: list[float] = []
         while True:
-            command = amp * math.sin(
-                2.0 * math.pi * freq_hz * step / steps_hz
-            )
+            command = amp * math.sin(2.0 * math.pi * freq_hz * step / steps_hz)
             action = np.full(action_dim, command, dtype=np.float32)
             _, reward, terminated, truncated, _ = env.step(
                 {action_topic: action}

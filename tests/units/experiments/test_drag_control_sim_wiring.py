@@ -205,6 +205,10 @@ def test_v0_simulation_block_matches_the_open_loop_law() -> None:
         "The shipped prop baseline sits at the law's neutral, so the "
         "band is unshifted and the closed-form optimum is 3 Hz."
     )
+    assert config["simulation"]["sim_params"]["actuator_key"] == "cylinder", (
+        "Every law must read the cylinder: without the key a law falls "
+        "back to whichever actuator pushed first, a per-reset race."
+    )
 
 
 def test_v1_geometry_follows_the_selected_presets() -> None:

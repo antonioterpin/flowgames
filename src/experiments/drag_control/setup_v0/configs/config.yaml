@@ -33,6 +33,11 @@ simulation:
   law: factored_drag
   sensor_topics: [torque]
   sim_params:
+    # The cylinder is the law's actuator on every law: without the key,
+    # a law falls back to whichever actuator pushed first -- a per-reset
+    # race, and reading the propellers' constant feeds the reference
+    # collection a value its stability band rejects.
+    actuator_key: cylinder
     window_s: 2.0
     gain: 1.0
     f_low: 1.0
