@@ -109,6 +109,13 @@ fails before you touch the hardware, fix that first.
 
 ### 0.1 Simulation regression protocol **[v0][v1]**
 
+> [!NOTE]
+> This section validates the stack in **simulation**. Its hardware
+> counterpart -- the same entry points with the hardware backend, judged
+> by hardware-appropriate criteria -- is the
+> [hardware testing protocol](hardware-testing.md), which assumes this
+> section is green on the same checkout.
+
 Before plugging in anything, run the stack end-to-end in simulation with
 the same entry points you will use on hardware. The nine steps below
 cover the viewer demos, the dashboard, and the open-loop optimization of
@@ -862,6 +869,13 @@ Finally, run the actual experiment entry points against hardware. If you
 are unsure, run each of them first in simulation--just prepend
 `FLOWGAMES_SIM=true` (see §0.1). The commands below assume real
 hardware.
+
+> [!NOTE]
+> For a sequenced, step-by-step pass over the viewer demos, the
+> dashboard, and the open-loop optimization on hardware -- with per-step
+> expectations, budgets, and safety checks -- follow the
+> [hardware testing protocol](hardware-testing.md). The commands below
+> are the reference list; the protocol is the procedure.
 
 ### 3.1 Replay (open-loop, safest)--run first
 

@@ -12,6 +12,7 @@ guides/architecture/subsystems
 experiments/index
 guides/observability
 guides/manual-testing
+guides/hardware-testing
 guides/realtime
 guides/development
 ```
@@ -35,6 +36,7 @@ FlowGames decouples control agents, actuators, sensors, and flow-field estimatio
 | 🧪 run or create an experiment | [Experiments](experiments/index.md) |
 | 📊 understand logging, metrics & W&B grouping | [Observability](guides/observability.md) |
 | 🔧 manually check the hardware setup | [Manual testing](guides/manual-testing.md) |
+| 🔬 run the end-to-end hardware protocol | [Hardware testing protocol](guides/hardware-testing.md) |
 | ⏱️ diagnose loop stalls / tune the machine | [Real-time tuning](guides/realtime.md) |
 | 👨‍💻 contribute to the repository | [Development Guide](guides/development.md) |
 
