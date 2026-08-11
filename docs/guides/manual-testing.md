@@ -585,11 +585,8 @@ to two ports. Each runs independently on its own serial connection.
 # a. Identify which port belongs to which sensor (read-only; no port is
 #    opened). Note the serial-number -> data-port mapping; /dev/ttyUSBN
 #    numbering is NOT stable across replug, so map by serial number.
-GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock uv run python -c \
-    "from flowgames.usb import list_usb_serial_ports, group_by_device; \
-     [print(sn, '->', [p.device for p in g]) for sn, g in \
-      group_by_device(list_usb_serial_ports( \
-        vid=0x0403, pid=0x6010, description_contains='GSV')).items()]"
+GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock uv run python -m \
+    tests.hw_diagnostics.detect_port.gsv_amplifiers
 
 # b. Both sensors live in one process (liveness): load one and confirm
 #    only its column moves.

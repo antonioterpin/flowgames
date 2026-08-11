@@ -16,10 +16,9 @@
 dashboard:
   torque:
     # Lists are replaced whole: repeat the full entry for every sensor.
-    # List the USB serial number of each connected GSV-3USB amplifier with:
-    #   uv run python -c "from flowgames.usb import find_devices
-    #   for p in find_devices(vid=0x0403, pid=0x6010, description_contains='GSV'):
-    #       print(p.serial_number, p.device)"
+    # List the USB serial number of each connected GSV-3USB amplifier
+    # (one `serial data-port` line each; enumeration only, no port opened):
+    #   uv run python -m tests.hw_diagnostics.detect_port.gsv_amplifiers
     sensors:
       - name: torque_1
         config: src/experiments/shared/configs/torque_sensor.yaml

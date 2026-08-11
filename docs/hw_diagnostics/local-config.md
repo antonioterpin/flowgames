@@ -35,9 +35,12 @@ down.)
    cp local.yaml.example local.yaml
    ```
 
-2. **Discover each value** with the command listed in the table below (all
-   are read-only except the calibration, which drives the camera + laser)
-   and fill it into `local.yaml`. Values for hardware your setup does not
+2. **Discover each value** with the command listed in the table below and
+   fill it into `local.yaml`. Every discovery command is a checked-in
+   diagnostic entry point; the amplifier listing and the torque-sensor
+   detection only enumerate USB identities (no port is opened), the laser
+   detection probes candidate ports with a command, and the calibration
+   drives the camera + laser. Values for hardware your setup does not
    have can stay at the placeholder -- they are only validated when
    something actually consumes them.
 
@@ -49,22 +52,12 @@ down.)
 
 | Key | What it is | How to discover it |
 | --- | --- | --- |
-| `dashboard.torque.sensors[*].serial` | USB serial number pinning each GSV-3USB torque amplifier (stable across replug, unlike `/dev/ttyUSB*`) | List the connected amplifiers -- see the snippet below the table |
+| `dashboard.torque.sensors[*].serial` | USB serial number pinning each GSV-3USB torque amplifier (stable across replug, unlike `/dev/ttyUSB*`) | `uv run python -m tests.hw_diagnostics.detect_port.gsv_amplifiers` (one `serial data-port` line per connected amplifier; enumeration only, it never opens a port) |
 | `camera_optolution.camera_config.laser_port` | Serial port of the PIV laser | `uv run python -m tests.hw_diagnostics.detect_port.laser`; or skip it and pass `--detect-port` to the vision diagnostic (the dashboard already sets `detect_port: true`) |
 | `camera_optolution.camera_config.homography` | Image-rectification matrix from the AprilTag camera calibration | `uv run --extra dev python -m flowgames.vision.hw.calibration.calibration` (see the [manual testing procedure](../guides/manual-testing.md), "Vision -- camera + laser"); copy the `homography` it writes into `src/flowgames/vision/hw/calibration/vision.yaml`, along with `offset_x/y` + `image_width/height` if your crop differs from the committed defaults |
 | `maxon.epos_library_path` | Absolute path to Maxon's proprietary EPOS Command Library | Install it per [Maxon cylinder actuation](maxon-actuation.md), then `ls /opt/EposCmdLib_*/lib/x86_64/libEposCmd.so.*` |
 | `torque_sensor.port` | Fallback data port for the standalone torque diagnostic, used only without `--detect-port`/`--port` | `uv run python -m tests.hw_diagnostics.detect_port.torque_sensor` (prefer `--detect-port` at run time; tty numbering is not stable across replug) |
 | `apisqueen.port` | Serial port of the Apisqueen ESC | `ls /dev/ttyACM*` (an STM32 virtual COM port); or pass `--detect-port` to the diagnostic |
-
-List the GSV amplifier serials (one `serial data-port` line per connected
-amplifier; enumeration only, it never opens a port):
-
-```bash
-uv run python -c "
-from flowgames.usb import find_devices
-for p in find_devices(vid=0x0403, pid=0x6010, description_contains='GSV'):
-    print(p.serial_number, p.device)"
-```
 
 The example file carries the same guidance as per-key comments, so the
 template is self-describing.
