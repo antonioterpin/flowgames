@@ -19,6 +19,7 @@ invoking it.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -29,7 +30,28 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
 
-__all__ = ["run_flowgames_experiment"]
+__all__ = ["run_flowgames_experiment", "wandb_enabled_from_env"]
+
+
+def wandb_enabled_from_env() -> bool:
+    """Whether this run attaches the environment's W&B handler.
+
+    An unset ``FLOWGAMES_USE_WANDB`` keeps the environment's default
+    (attach), so protocol runs need no flag; an explicit false value
+    disables W&B for the run -- a killed diagnostic run then leaves no
+    orphaned "crashed" W&B run behind.
+
+    Returns:
+        False only when ``FLOWGAMES_USE_WANDB`` is explicitly falsy.
+    """
+    return os.environ.get(
+        "FLOWGAMES_USE_WANDB", "true"
+    ).strip().lower() not in (
+        "false",
+        "0",
+        "no",
+    )
+
 
 _RewardFn = Callable[[FlowGamesEnvironmentState], float]
 
@@ -74,6 +96,7 @@ def run_flowgames_experiment(
     env_config["experiment"] = experiment_name
     env_config["training_run_name"] = training_run_name
     env_config["wandb_extras"] = dict(wandb_extras or {})
+    env_config.setdefault("use_wandb", wandb_enabled_from_env())
 
     env: FlowGamesEnvironment = FlowGamesEnvironment(
         config=env_config,

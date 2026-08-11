@@ -19,6 +19,7 @@ from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
+from experiments.shared.experiment_lifecycle import wandb_enabled_from_env
 
 
 def test_v0_ppo_config_carries_load_and_eval() -> None:
@@ -138,3 +139,23 @@ def test_load_and_eval_compose_from_the_cli(setup: str) -> None:
     assert (
         str(cfg.agent.load_model) == "/runs/prev/checkpoint.ckpt"
     ), "Dreamer must accept a resume checkpoint from the CLI."
+
+
+def test_wandb_flag_false_means_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FLOWGAMES_USE_WANDB=false disables the env's W&B attach.
+
+    Without this, every killed diagnostic run orphans a W&B run that
+    the dashboard reports as crashed.
+    """
+    monkeypatch.delenv("FLOWGAMES_USE_WANDB", raising=False)
+    assert (
+        wandb_enabled_from_env() is True
+    ), "Unset keeps the environment's attach-by-default behavior."
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "false")
+    assert (
+        wandb_enabled_from_env() is False
+    ), "An explicit false must disable W&B for the run."
+    monkeypatch.setenv("FLOWGAMES_USE_WANDB", "true")
+    assert wandb_enabled_from_env() is True, "An explicit true keeps W&B on."
