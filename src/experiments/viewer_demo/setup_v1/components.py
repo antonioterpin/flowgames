@@ -45,29 +45,62 @@ MYACTUATOR = "myactuator"
 AGENT_ID = "sine"
 
 
-def _load_motors(cylinders: int | None) -> dict[str, Any]:
+def _load_motors(
+    cylinders: int | None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
+) -> dict[str, Any]:
     """Motor layout from ``configs/motors.yaml``.
 
     Args:
         cylinders: Override the configured active cylinder count, or None
-            to keep the file's value.
+            to keep the file's value (all the given ids when
+            ``cylinder_ids`` is set).
+        cylinder_ids: Replace the file's cylinder CAN ids; the sinusoid
+            frequencies are assigned to them by position from the file's
+            table. None keeps the file's ids.
+        propeller_ids: Replace the file's propeller CAN ids. None keeps
+            the file's ids.
 
     Returns:
         The layout with the cylinder tables sliced to the active count.
 
     Raises:
-        ValueError: If the active count is outside the installed table.
+        ValueError: If the active count is outside the cylinder table,
+            more cylinder ids are given than the table has frequencies,
+            or the driven CAN ids are not unique.
     """
     layout = dict(gg.load_configuration(str(_CFG_DIR / "motors.yaml")))
-    ids = [int(i) for i in layout["cylinder_ids"]]
     freqs = [float(f) for f in layout["cylinder_freqs_hz"]]
-    count = int(cylinders if cylinders is not None else layout["cylinders"])
+    if cylinder_ids is None:
+        ids = [int(i) for i in layout["cylinder_ids"]]
+        default_count = layout["cylinders"]
+    else:
+        ids = [int(i) for i in cylinder_ids]
+        default_count = len(ids)
+    if len(ids) > len(freqs):
+        raise ValueError(
+            f"got {len(ids)} cylinder ids but configs/motors.yaml has "
+            f"only {len(freqs)} frequencies to assign them"
+        )
+    count = int(cylinders if cylinders is not None else default_count)
     if not 1 <= count <= len(ids):
         raise ValueError(f"cylinders must be within 1..{len(ids)}, got {count}")
+    props = [
+        int(i)
+        for i in (
+            propeller_ids
+            if propeller_ids is not None
+            else layout["propeller_ids"]
+        )
+    ]
+    driven = ids[:count] + props
+    if len(set(driven)) != len(driven):
+        raise ValueError(f"motor CAN ids must be unique, got {driven}")
     return {
         "cylinder_ids": ids[:count],
         "cylinder_freqs_hz": freqs[:count],
-        "propeller_ids": [int(i) for i in layout["propeller_ids"]],
+        "propeller_ids": props,
         "max_rpm": float(layout["max_rpm"]),
         "cylinder_sine_rpm": float(layout["cylinder_sine_rpm"]),
         "propeller_bias_rpm": float(layout["propeller_bias_rpm"]),
@@ -109,6 +142,8 @@ def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
@@ -124,11 +159,17 @@ def build_components(
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
             ``None``/``0`` disables it.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders, cylinder_ids=cylinder_ids, propeller_ids=propeller_ids
+    )
     rates = _component_rates(topic_hz)
     vision_config = load_vision_config(
         {
@@ -166,6 +207,8 @@ def build_components(
 def build_agents(
     cylinders: int | None = None,
     topic_hz: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
 ) -> list[AgentSpec]:
     """One sine agent driving every motor with per-motor parameters.
 
@@ -174,11 +217,17 @@ def build_agents(
             None keeps the configured value.
         topic_hz: Override the pipeline rate for the agent's command loop
             (see :func:`build_components`); None keeps the config value.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
 
     Returns:
         The agent specs, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders, cylinder_ids=cylinder_ids, propeller_ids=propeller_ids
+    )
     rate_hz = _component_rates(topic_hz)["myactuator"]
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
@@ -232,6 +281,8 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
 def build_viewer_config(
     cylinders: int | None = None,
     topic_hz: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """v1 viewer config with one panel per active motor.
 
@@ -247,11 +298,17 @@ def build_viewer_config(
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
             ``PULL_HEADROOM`` times it. None keeps the configured pull rate.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
 
     Returns:
         The viewer config dict, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders, cylinder_ids=cylinder_ids, propeller_ids=propeller_ids
+    )
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
     config["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [

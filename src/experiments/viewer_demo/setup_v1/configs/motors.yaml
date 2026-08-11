@@ -1,7 +1,8 @@
 # Motor layout for the setup-v1 demo: spinning cylinders (sinusoid) and
 # propellers (constant bias), all on one MyActuator CAN channel.
 # `--cylinders N` overrides `cylinders` below (the demo drives the first N
-# rows of the cylinder table).
+# rows of the cylinder table); `--cylinder-ids` / `--propeller-ids` replace
+# the id tables themselves for a bus whose ids differ from this file.
 max_rpm: 350.0 # normalizer: commands are rpm / max_rpm, in [-1, 1]
 cylinder_sine_rpm: 150.0 # cylinder sinusoid amplitude
 propeller_bias_rpm: 200.0 # constant propeller bias

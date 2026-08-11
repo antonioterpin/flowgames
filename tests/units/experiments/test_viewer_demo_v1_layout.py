@@ -3,8 +3,9 @@
 The motor layout (cylinder table, propellers, RPM values) lives in
 ``configs/motors.yaml``; the components, the sine agent, and the viewer
 panels all derive from it, so the same demo runs with any active cylinder
-count (``--cylinders N``) and the configured propellers without code
-changes.
+count (``--cylinders N``) -- or any explicit CAN ids
+(``--cylinder-ids``/``--propeller-ids``) when the bus does not match the
+table -- without code changes.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 import experiments.viewer_demo.setup_v1.components as v1
+from experiments.viewer_demo.setup_v1 import run as v1_run
 
 
 @pytest.mark.parametrize("cylinders", [1, 2, 3, 4, 6])
@@ -85,3 +87,125 @@ def test_out_of_range_cylinder_counts_are_rejected(cylinders: int) -> None:
     """The active count must stay within the installed cylinder table."""
     with pytest.raises(ValueError, match="cylinders"):
         v1._load_motors(cylinders)
+
+
+def test_cylinder_id_override_replaces_the_table() -> None:
+    """Explicit ids drive exactly those CAN ids, all of them active.
+
+    The sinusoid frequencies are assigned to the given ids by position
+    from the configured table, so an id override never changes the motion.
+    """
+    table = v1._load_motors(6)
+    motors = v1._load_motors(None, cylinder_ids=[4, 6])
+
+    assert motors["cylinder_ids"] == [4, 6], "the given ids replace the table"
+    assert (
+        motors["cylinder_freqs_hz"] == table["cylinder_freqs_hz"][:2]
+    ), "frequencies are assigned by position, not by table row"
+
+    components = {
+        comp.name: comp for comp in v1.build_components(cylinder_ids=[4, 6])
+    }
+    node = components[v1.MYACTUATOR].config
+    assert node["motor_ids"] == [
+        4,
+        6,
+        *motors["propeller_ids"],
+    ], "the node must drive the overridden ids plus the propellers"
+
+    (agent,) = v1.build_agents(cylinder_ids=[4, 6])
+    assert (
+        agent.config["motor_ids"] == node["motor_ids"]
+    ), "the agent must command exactly the node's motors"
+
+    viewer = v1.build_viewer_config(cylinder_ids=[4, 6])
+    names = [panel["name"] for panel in viewer["panels"]]
+    assert names[:2] == [
+        "Cylinder 4",
+        "Cylinder 6",
+    ], "panels are labeled with the overridden CAN ids"
+
+
+def test_propeller_id_override_replaces_the_configured_pair() -> None:
+    """Explicit propeller ids reach the node, the agent, and the viewer."""
+    motors = v1._load_motors(None, propeller_ids=[21, 22, 23])
+    assert motors["propeller_ids"] == [
+        21,
+        22,
+        23,
+    ], "the given ids replace the configured propellers"
+
+    (agent,) = v1.build_agents(propeller_ids=[21, 22, 23])
+    n_cyl = len(motors["cylinder_ids"])
+    assert agent.config["motor_ids"][n_cyl:] == [
+        21,
+        22,
+        23,
+    ], "the agent must command the overridden propellers"
+    assert all(
+        b > 0 for b in agent.config["bias"][n_cyl:]
+    ), "every overridden propeller holds the configured bias"
+
+    viewer = v1.build_viewer_config(propeller_ids=[21, 22, 23])
+    names = [panel["name"] for panel in viewer["panels"]]
+    assert names[n_cyl:] == [
+        "Propeller 21",
+        "Propeller 22",
+        "Propeller 23",
+    ], "panels are labeled with the overridden CAN ids"
+
+
+def test_cylinder_count_slices_the_overridden_ids() -> None:
+    """--cylinders still selects the first N of an explicit id list."""
+    motors = v1._load_motors(1, cylinder_ids=[4, 6])
+    assert motors["cylinder_ids"] == [
+        4
+    ], "the count slices the overridden ids, first N"
+
+
+def test_more_ids_than_configured_frequencies_are_rejected() -> None:
+    """Each overridden cylinder needs a frequency from the table."""
+    with pytest.raises(ValueError, match="frequencies"):
+        v1._load_motors(None, cylinder_ids=[1, 2, 3, 4, 5, 6, 7])
+
+
+@pytest.mark.parametrize(
+    ("cylinder_ids", "propeller_ids"),
+    [([4, 4], None), ([4, 19], None), (None, [19, 19]), ([5], [5, 20])],
+)
+def test_duplicate_driven_ids_are_rejected(
+    cylinder_ids: list[int] | None, propeller_ids: list[int] | None
+) -> None:
+    """One node drives every motor, so the driven CAN ids must be unique."""
+    with pytest.raises(ValueError, match="unique"):
+        v1._load_motors(
+            None, cylinder_ids=cylinder_ids, propeller_ids=propeller_ids
+        )
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--cylinder-ids", "2,5,7"], [2, 5, 7]),
+        (["--propeller-ids", "21,22"], [21, 22]),
+    ],
+)
+def test_run_parses_comma_separated_id_lists(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], expected: list[int]
+) -> None:
+    """The CLI takes the id overrides as comma-separated lists."""
+    monkeypatch.setattr("sys.argv", ["run", *argv])
+    args = v1_run.parse_args()
+    key = argv[0].removeprefix("--").replace("-", "_")
+    assert (
+        getattr(args, key) == expected
+    ), "comma-separated ids must parse to an int list"
+
+
+def test_run_rejects_a_malformed_id_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-integer id list fails argument parsing, not the demo."""
+    monkeypatch.setattr("sys.argv", ["run", "--cylinder-ids", "2,x"])
+    with pytest.raises(SystemExit):
+        v1_run.parse_args()

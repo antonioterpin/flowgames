@@ -2,8 +2,10 @@
 
 Every component node runs on the bus under a ``FlowGamesEnvironment`` while one
 sine agent commands the MyActuator motors laid out by ``configs/motors.yaml``
-(active cylinders + propellers; ``--cylinders N`` selects the count);
-``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM`` selects
+(active cylinders + propellers; ``--cylinders N`` selects the count, and
+``--cylinder-ids``/``--propeller-ids`` drive explicit CAN ids when the bus
+does not match the checked-in table); ``--viewer`` taps the bus into the
+browser viewer. ``FLOWGAMES_SIM`` selects
 the backend -- the command is identical:
 
     # sim (no hardware touched)
@@ -38,6 +40,16 @@ from experiments.viewer_demo.setup_v1.components import (
 )
 
 
+def _ids(text: str) -> list[int]:
+    """Parse a comma-separated CAN id list (e.g. ``2,5,7``)."""
+    try:
+        return [int(part) for part in text.split(",")]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"expected comma-separated integer ids, got {text!r}"
+        ) from exc
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
@@ -53,8 +65,30 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         help=(
-            "Active cylinder count (first N of the table in "
-            "configs/motors.yaml); default: the configured value."
+            "Active cylinder count (first N of the cylinder table -- "
+            "configs/motors.yaml, or --cylinder-ids when given); "
+            "default: the configured value."
+        ),
+    )
+    parser.add_argument(
+        "--cylinder-ids",
+        type=_ids,
+        default=None,
+        metavar="ID[,ID...]",
+        help=(
+            "Drive these cylinder CAN ids (e.g. 2,5,7) instead of the "
+            "table in configs/motors.yaml; the sinusoid frequencies are "
+            "assigned to them by position from the configured table."
+        ),
+    )
+    parser.add_argument(
+        "--propeller-ids",
+        type=_ids,
+        default=None,
+        metavar="ID[,ID...]",
+        help=(
+            "Drive these propeller CAN ids instead of the configured "
+            "ones (see configs/motors.yaml)."
         ),
     )
     parser.add_argument(
@@ -104,18 +138,21 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     """Build the v1 component list and run the demo until interrupted."""
     args = parse_args()
+    layout = {
+        "cylinders": args.cylinders,
+        "cylinder_ids": args.cylinder_ids,
+        "propeller_ids": args.propeller_ids,
+    }
     results_dir = run_demo(
         build_components(
-            cylinders=args.cylinders,
             topic_hz=args.topic_hz,
             ground_truth_flow=args.ground_truth_flow,
             log_full_s=args.log_full_s,
+            **layout,
         ),
-        build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
+        build_agents(topic_hz=args.topic_hz, **layout),
         viewer_config=(
-            build_viewer_config(
-                cylinders=args.cylinders, topic_hz=args.topic_hz
-            )
+            build_viewer_config(topic_hz=args.topic_hz, **layout)
             if args.viewer
             else None
         ),
