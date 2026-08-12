@@ -12,7 +12,10 @@
 # commands a motor.
 set -euo pipefail
 
-LINUXCAN_URL="https://resources.kvaser.com/PreProductionAssets/Product_Resources/linuxcan.tar.gz"
+# Kvaser's stable download endpoint: the EAN identifies the "Kvaser
+# LINUX Driver and SDK" product and utm_status=latest always serves the
+# current linuxcan.tar.gz (the same link pycanlib's docs install from).
+LINUXCAN_URL="https://www.kvaser.com/download/?utm_source=software&utm_ean=7330130980754&utm_status=latest"
 
 [ "$(id -u)" -eq 0 ] || {
     echo "error: run as root:  sudo $0 [linuxcan.tar.gz]" >&2
