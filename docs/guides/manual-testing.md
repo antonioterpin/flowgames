@@ -188,12 +188,13 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 
 # e. Absolute-threshold outlier scan (channel at rest)
 GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor outliers-threshold --threshold 0.15
+    tests.hw_diagnostics.torque_sensor outliers-threshold --threshold 0.15 \
+    --detect-port
 
 # f. Rolling-sigma outlier scan
 GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor outliers-statistics \
-    --buffer-size 1000 --total-measurements 15000
+    --buffer-size 1000 --total-measurements 15000 --detect-port
 ```
 
 **Update config:** copy the detected port into
@@ -222,7 +223,8 @@ Optional long soak (run overnight before important experiments):
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
     tests.hw_diagnostics.torque_sensor reset-cycle \
-    --hours 12 --period 3600 --sample-seconds 60 --datarate 1000
+    --hours 12 --period 3600 --sample-seconds 60 --datarate 1000 \
+    --detect-port
 ```
 
 **Expected:** every cycle reports `stop_ok=True close_ok=True err=None`,
