@@ -31,6 +31,12 @@ _PORT_ENV_VARS = (
     AGENT_RPC_PORT_ENV,
 )
 
+# The demo child's ordered teardown (request_shutdown with its 30 s
+# budget, the force-kill sweep, the goggles/W&B flush) must finish
+# before the dispatcher escalates to SIGKILL, or a healthy Ctrl-C exit
+# gets truncated mid-flush.
+_TEARDOWN_GRACE_S = 60.0
+
 
 def _is_multirun() -> bool:
     """Whether Hydra is executing this invocation as a sweep job."""
@@ -76,6 +82,7 @@ def main(cfg: DictConfig) -> None:
         run_one_module=_RUN_ONE_MODULE,
         port_env_vars=_PORT_ENV_VARS,
         temp_prefix="viewer_demo_v0_",
+        grace_s=_TEARDOWN_GRACE_S,
     )
 
 

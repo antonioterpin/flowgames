@@ -14,8 +14,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, NoReturn
 
 from omegaconf import DictConfig, OmegaConf
 
@@ -80,8 +81,22 @@ def sigterm_raises() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-def kill_process_group(proc: subprocess.Popen[str]) -> None:
-    """Best-effort SIGTERM then SIGKILL of an isolated child group."""
+def kill_process_group(
+    proc: subprocess.Popen[str], *, grace_s: float = 10.0
+) -> None:
+    """Best-effort SIGTERM then SIGKILL of an isolated child group.
+
+    Args:
+        proc: The child group's leader (spawned with
+            ``start_new_session``).
+        grace_s: Seconds the group gets to finish its own ordered
+            teardown after the SIGTERM before the SIGKILL escalation.
+            Size it to the child's legitimate shutdown time: a hardware
+            experiment flushes logs and joins processes for minutes, a
+            demo for seconds -- a grace shorter than the teardown
+            SIGKILLs a healthy exit and recreates the abrupt-exit
+            problem this module exists to prevent.
+    """
     try:
         pgid = os.getpgid(proc.pid)
     except (ProcessLookupError, OSError):
@@ -91,7 +106,7 @@ def kill_process_group(proc: subprocess.Popen[str]) -> None:
     with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(pgid, signal.SIGTERM)
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=grace_s)
         return
     except subprocess.TimeoutExpired:
         pass
@@ -230,14 +245,123 @@ def isolated_runtime_env(
     return env
 
 
+def _reap_interrupted_child(
+    proc: subprocess.Popen[str] | None,
+    readers: list[threading.Thread],
+    out_chunks: list[str],
+    err_chunks: list[str],
+    *,
+    label: str,
+    grace_s: float,
+    error: BaseException,
+) -> NoReturn:
+    """Kill an in-flight child's group, then exit as the signal asked.
+
+    Args:
+        proc: The child subprocess, or ``None`` if the spawn itself was
+            interrupted.
+        readers: The pipe-relay threads draining the child's output.
+        out_chunks: Accumulated stdout lines.
+        err_chunks: Accumulated stderr lines.
+        label: Console prefix for the stop announcement.
+        grace_s: SIGTERM-to-SIGKILL grace for the group kill.
+        error: The interruption that unwound the wait.
+
+    Raises:
+        SystemExit: For Ctrl-C / SIGTERM, with the conventional
+            ``128 + signum`` code.
+        BaseException: ``error`` itself, for any other interruption.
+    """
+    if proc is not None:
+        kill_process_group(proc, grace_s=grace_s)
+        proc.wait()
+        pids.unregister(proc.pid)
+    await_pipe_quiescence(readers, out_chunks, err_chunks)
+    if isinstance(error, KeyboardInterrupt):
+        # Ctrl-C is the documented stop; the child's group has been
+        # shut down, so end without a traceback.
+        print(f"[{label}] stopped", flush=True)
+        raise SystemExit(128 + signal.SIGINT) from None
+    if isinstance(error, Signaled):
+        raise SystemExit(128 + error.signum) from None
+    raise error
+
+
+@dataclass(frozen=True)
+class IsolatedRunResult:
+    """Outcome of one isolated child run.
+
+    Attributes:
+        returncode: The child's exit status (negative for a signal
+            death, as ``Popen`` reports it).
+        stdout: The child's full standard output. It was also relayed
+            to this console live, line by line, while the child ran.
+        stderr: The child's full standard error (also relayed live).
+        timed_out: Whether the child exceeded ``timeout_s`` and had its
+            process group killed.
+    """
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+
+
 def run_resolved_config(
     cfg: DictConfig,
     *,
     run_one_module: str,
-    port_env_vars: Sequence[str],
     temp_prefix: str,
-) -> None:
-    """Serialize a Hydra config and execute it in an isolated child."""
+    port_env_vars: Sequence[str] = (),
+    env: Mapping[str, str] | None = None,
+    timeout_s: float | None = None,
+    check: bool = True,
+    grace_s: float = 10.0,
+    label: str = "isolated run",
+) -> IsolatedRunResult:
+    """Serialize a Hydra config and execute it in an isolated child.
+
+    The child runs ``python -m <run_one_module> <cfg.yaml>`` in its own
+    session, so a signal sent to this dispatcher never reaches it:
+    Ctrl-C and SIGTERM are caught here and answered by reaping the
+    child's whole process group -- SIGTERM first (``grace_s`` seconds
+    for the child's own ordered teardown), then SIGKILL. The SIGTERM
+    handler goes in *before* the spawn, so a signal cannot slip in
+    between the ``Popen`` and the wait, and it is taken down before the
+    teardown it triggers, so a second signal cannot re-enter it.
+
+    Args:
+        cfg: Hydra config, resolved here and serialized for the child.
+        run_one_module: Fully-qualified *installed* module path executed
+            via ``python -m`` (works regardless of the launch CWD).
+        temp_prefix: Prefix for the per-run scratch YAML file.
+        port_env_vars: Env vars to fill with fresh free ports; consumed
+            only when ``env`` is None.
+        env: Complete child environment, used verbatim. ``None`` builds
+            one via :func:`isolated_runtime_env` (fresh ports for
+            ``port_env_vars``, a unique goggles socket).
+        timeout_s: Wall-clock bound on the child; on expiry the group
+            is killed and the result reports ``timed_out``. ``None``
+            waits indefinitely.
+        check: Raise on a failed or timed-out child (the strict, single
+            run behavior). ``False`` returns the result instead, for
+            batch dispatchers that must keep going (the open-loop
+            sweep).
+        grace_s: SIGTERM-to-SIGKILL grace for every group kill; see
+            :func:`kill_process_group` for how to size it.
+        label: Console prefix for the stop / timeout announcements.
+
+    Returns:
+        The child's outcome: exit status, captured output, timeout flag.
+
+    Raises:
+        subprocess.CalledProcessError: With ``check``, when the child
+            exits non-zero.
+        subprocess.TimeoutExpired: With ``check``, when the child hits
+            ``timeout_s``.
+        SystemExit: On Ctrl-C / SIGTERM, after the child's group has
+            been reaped, with the conventional ``128 + signum`` code.
+    """
     resolved = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
     config_path: str | None = None
     try:
@@ -247,36 +371,22 @@ def run_resolved_config(
             OmegaConf.save(resolved, config_file)
             config_path = config_file.name
         cmd = [sys.executable, "-m", run_one_module, config_path]
+        child_env = (
+            dict(env)
+            if env is not None
+            else isolated_runtime_env(port_env_vars=port_env_vars)
+        )
         proc: subprocess.Popen[str] | None = None
         out_chunks: list[str] = []
         err_chunks: list[str] = []
         readers: list[threading.Thread] = []
+        timed_out = False
 
-        def _on_signal(signum: int, _frame: object) -> None:
-            """Break the wait so the child's group is torn down.
-
-            Args:
-                signum: The signal delivered to this process.
-                _frame: The interrupted stack frame.
-
-            Raises:
-                _Signaled: Always, carrying ``signum``.
-            """
-            raise _Signaled(signum)
-
-        # The child runs in its own session, so a signal sent to this process
-        # never reaches it. Ctrl-C already arrives as KeyboardInterrupt;
-        # SIGTERM has to be turned into one too, or terminating the dispatcher
-        # would leave the whole component tree running. The handler covers the
-        # spawn as well, so a signal cannot slip in between it and the wait,
-        # and it is taken down before the teardown it triggers: a second
-        # signal must not cut short the child's SIGTERM-then-SIGKILL exit.
-        previous = signal.signal(signal.SIGTERM, _on_signal)
         try:
-            try:
+            with sigterm_raises():
                 proc = subprocess.Popen(
                     cmd,
-                    env=isolated_runtime_env(port_env_vars=port_env_vars),
+                    env=child_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -292,35 +402,57 @@ def run_resolved_config(
                     kill_group=True,
                 )
                 readers = start_pipe_readers(proc, out_chunks, err_chunks)
-                returncode = proc.wait()
-            finally:
-                signal.signal(signal.SIGTERM, previous)
+                try:
+                    returncode = proc.wait(timeout=timeout_s)
+                except subprocess.TimeoutExpired:
+                    kill_process_group(proc, grace_s=grace_s)
+                    returncode = proc.wait()
+                    timed_out = True
         except BaseException as error:
-            if proc is not None:
-                kill_process_group(proc)
-                proc.wait()
-                pids.unregister(proc.pid)
-            await_pipe_quiescence(readers, out_chunks, err_chunks)
-            if isinstance(error, KeyboardInterrupt):
-                # Ctrl-C is the demo's documented stop; the child's group
-                # has been shut down, so end without a traceback.
-                print("[isolated run] stopped", flush=True)
-                raise SystemExit(128 + signal.SIGINT) from None
-            if isinstance(error, _Signaled):
-                raise SystemExit(128 + error.signum) from None
-            raise
+            _reap_interrupted_child(
+                proc,
+                readers,
+                out_chunks,
+                err_chunks,
+                label=label,
+                grace_s=grace_s,
+                error=error,
+            )
 
         assert proc is not None, "A completed wait implies a launched child."
         await_pipe_quiescence(readers, out_chunks, err_chunks)
+        if timed_out:
+            print(
+                f"[{label}] child timed out after "
+                f"{(timeout_s or 0.0):.0f}s; process group killed.",
+                flush=True,
+            )
+        elif returncode != 0:
+            # The leader is gone, but nodes it spawned before dying can
+            # survive in its group (e.g. after an OOM kill); sweep them.
+            kill_process_group(proc, grace_s=grace_s)
         pids.unregister(proc.pid)
-        if returncode != 0:
-            kill_process_group(proc)
+        result = IsolatedRunResult(
+            returncode=returncode,
+            stdout="".join(out_chunks),
+            stderr="".join(err_chunks),
+            timed_out=timed_out,
+        )
+        if check and timed_out:
+            raise subprocess.TimeoutExpired(
+                cmd,
+                timeout_s or 0.0,
+                output=result.stdout,
+                stderr=result.stderr,
+            )
+        if check and returncode != 0:
             raise subprocess.CalledProcessError(
                 returncode,
                 cmd,
-                output="".join(out_chunks),
-                stderr="".join(err_chunks),
+                output=result.stdout,
+                stderr=result.stderr,
             )
+        return result
     finally:
         if config_path is not None:
             Path(config_path).unlink(missing_ok=True)

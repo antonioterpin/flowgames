@@ -1,12 +1,12 @@
 """A dispatcher signal must not orphan the detached trial group.
 
-The evaluator spawns each trial with ``start_new_session``, which hides
-the trial from the terminal's SIGINT: on Ctrl-C only the dispatcher is
-signalled, so unless the dispatcher kills the trial's process group on
-its way out, the trial's whole environment (motors running) outlives
-the sweep. These tests interrupt the wait with SIGTERM, Ctrl-C, and a
-trial crash, and assert the group is reaped and its PID-registry record
-removed on every path.
+The evaluator runs each trial through the shared isolated dispatcher
+(``start_new_session``), which hides the trial from the terminal's
+SIGINT: on Ctrl-C only the dispatcher is signalled, so unless it kills
+the trial's process group on its way out, the trial's whole environment
+(motors running) outlives the sweep. These tests interrupt the wait
+with SIGTERM, Ctrl-C, and a trial crash, and assert the group is reaped
+and its PID-registry record removed on every path.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from pathlib import Path
 import pytest
 from omegaconf import OmegaConf
 
-import experiments.open_loop_optimization.common.evaluator as evaluator_module
 from experiments.open_loop_optimization.common.evaluator import make_evaluator
 from experiments.open_loop_optimization.common.solver_types import Evaluator
 from experiments.shared import isolated_run
@@ -106,9 +105,13 @@ def _evaluator_with(
     """
     killed: list[object] = []
     monkeypatch.setattr(
-        evaluator_module.subprocess, "Popen", lambda *_a, **_k: trial
+        isolated_run.subprocess, "Popen", lambda *_a, **_k: trial
     )
-    monkeypatch.setattr(isolated_run, "kill_process_group", killed.append)
+    monkeypatch.setattr(
+        isolated_run,
+        "kill_process_group",
+        lambda proc, **_kw: killed.append(proc),
+    )
     evaluate = make_evaluator(
         base_cfg=OmegaConf.create(
             {"n_episodes": 1, "max_steps_per_episode": 10}

@@ -47,11 +47,17 @@ unhandled exception all leave through the same teardown:
   This matters more than it looks: the component processes are killed
   by Python cleanup (`atexit`), which a default `SIGTERM` death skips
   entirely--without the mapping, a plain `kill` orphans the whole tree.
-- The open-loop sweep's trial subprocesses run detached
-  (`start_new_session`), so the terminal's Ctrl-C never reaches them;
-  the dispatcher catches its own interruption and reaps the trial's
-  whole process group before exiting
-  ([`evaluator.py`](../../src/experiments/open_loop_optimization/common/evaluator.py)).
+- The replay experiments, the setup-v0 viewer demo, and every open-loop
+  trial run through one shared isolated dispatcher
+  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)):
+  the actual run executes detached (`start_new_session`), so the
+  terminal's Ctrl-C never reaches it, and the dispatcher answers its own
+  interruption by reaping the child's whole process group--SIGTERM
+  first, with a grace sized to the child's legitimate teardown (180 s
+  for replay's per-process joins and W&B sync, 60 s for the demo), then
+  SIGKILL. One implementation, one set of guarantees, for single runs
+  (strict, raising) and sweeps (per-trial timeout, failures returned as
+  data so the sweep continues) alike.
 - [`FlowGamesEnvironment.close()`](../../src/flowgames/environment/env.py)
   drains in-flight RPCs, publishes `stop` to every component, joins the
   processes, and force-kills whatever is left--no node survives its

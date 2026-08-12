@@ -224,11 +224,19 @@ def track_current_process(name: str) -> None:
     process is precisely the trace of an abrupt one (``kill -9``, OOM,
     segfault, power loss).
 
+    A process that leads its own group (an isolated dispatcher child,
+    a terminal foreground job) is recorded with ``kill_group``: its
+    descendants share the pgid, so reaping the group catches whatever
+    it spawned. This also keeps a child's self-registration from
+    downgrading the group record its dispatcher already wrote for the
+    same pid.
+
     Args:
         name: Human-readable label for this entry point.
     """
     pid = os.getpid()
-    register(name, pid=pid, pgid=os.getpgid(pid))
+    pgid = os.getpgid(pid)
+    register(name, pid=pid, pgid=pgid, kill_group=pgid == pid)
     atexit.register(unregister, pid)
 
 

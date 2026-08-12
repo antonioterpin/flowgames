@@ -396,7 +396,7 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The Hydra task delegates each job instead of building an environment."""
-    calls: list[tuple[Any, str, tuple[str, ...], str]] = []
+    calls: list[tuple[Any, str, tuple[str, ...], str, float]] = []
 
     def record(
         cfg: Any,
@@ -404,8 +404,9 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
         run_one_module: str,
         port_env_vars: tuple[str, ...],
         temp_prefix: str,
+        grace_s: float,
     ) -> None:
-        calls.append((cfg, run_one_module, port_env_vars, temp_prefix))
+        calls.append((cfg, run_one_module, port_env_vars, temp_prefix, grace_s))
 
     monkeypatch.setattr(dispatcher, "run_resolved_config", record)
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
@@ -424,6 +425,10 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
         ".setup_v0.run_one"
     ), "The isolated child must use the setup-v0 run_one module."
     assert len(calls[0][2]) == 6, "Every runtime TCP endpoint must be isolated."
+    assert calls[0][4] >= 60.0, (
+        "The SIGTERM-to-SIGKILL grace must cover the demo's teardown "
+        "(30s request_shutdown budget + sweep + goggles/W&B flush)."
+    )
 
 
 def test_single_unbounded_run_prints_ctrl_c_hint(
