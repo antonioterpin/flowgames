@@ -7,9 +7,10 @@
 #   sudo scripts/install-kvaser-driver.sh                 # download + install
 #   sudo scripts/install-kvaser-driver.sh linuxcan.tar.gz # use a local tarball
 #
-# Safety class: system-software install only (apt packages, DKMS kernel
-# module, /usr/lib libraries). It never opens a CAN channel and never
-# commands a motor.
+# Safety class: system-software install (apt packages, DKMS kernel
+# module, /usr/lib libraries) plus a USB driver rebind of any present
+# Kvaser adapter (via fix-kvaser-driver.sh --persist). It never opens a
+# CAN channel and never commands a motor.
 set -euo pipefail
 
 # Kvaser's stable download endpoint: the EAN identifies the "Kvaser
@@ -67,8 +68,15 @@ make -C "$srcdir/canlib"
 make -C "$srcdir/canlib" install
 ldconfig
 
+# 5. Hand any present adapter to linuxcan and blacklist the in-kernel
+#    kvaser_usb driver. Both stacks claim Kvaser USB adapters and
+#    whichever loads first wins, but canlib only talks to linuxcan --
+#    without this, the first scan after a reboot or replug predictably
+#    reports zero channels. With no adapter plugged in yet, the
+#    blacklist still lands and covers the first plug-in.
+"$(dirname "$0")/fix-kvaser-driver.sh" --persist
+
 echo
 echo "linuxcan installed (dkms status: $(dkms status | grep -c linuxcan) entry/entries)."
-echo "If canlib still reports 0 channels with the adapter plugged in, the"
-echo "in-kernel kvaser_usb driver claimed it -- hand it to linuxcan with:"
-echo "  sudo scripts/fix-kvaser-driver.sh --persist"
+echo "canlib should now see the channel(s) -- verify with the CAN checks"
+echo "in section 1.4 of docs/guides/manual-testing.md."

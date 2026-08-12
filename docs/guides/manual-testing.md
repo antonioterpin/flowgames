@@ -93,15 +93,17 @@ or `FileNotFoundError` for the EPOS library):
 **[v1] Kvaser CAN driver + SDK** (MyActuator motors). The Python
 `canlib` package binds to Kvaser's linuxcan kernel module and
 `libcanlib.so`; one command downloads and installs both (DKMS, so the
-module survives kernel upgrades):
+module survives kernel upgrades) and hands the adapter to linuxcan,
+blacklisting the conflicting in-kernel `kvaser_usb` driver:
 
 ```bash
 sudo scripts/install-kvaser-driver.sh
 ```
 
-Manual steps, Windows, and the `kvaser_usb`-conflict troubleshooting
-(`sudo scripts/fix-kvaser-driver.sh --persist`) are in
-[MyActuator driver setup](../hw_diagnostics/myactuator.md#driver-setup).
+Manual steps and Windows are in
+[MyActuator driver setup](../hw_diagnostics/myactuator.md#driver-setup);
+`sudo scripts/fix-kvaser-driver.sh --persist` remains the standalone
+remedy if an adapter ever lands on the wrong driver again.
 
 **[v0] Maxon EPOS Command Library** (EPOS2 cylinder). Download
 `EPOS-Linux-Library-En.zip` from

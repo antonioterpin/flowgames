@@ -36,8 +36,10 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
 
 **One command** (wraps steps 1-2 below: downloads the current linuxcan,
 installs the build prerequisites, registers the kernel module with DKMS,
-and installs the CANlib SDK; pass a downloaded tarball as the argument
-to skip the download):
+installs the CANlib SDK, and finishes with
+`fix-kvaser-driver.sh --persist` so linuxcan -- not the in-kernel
+`kvaser_usb` driver -- owns the adapter from now on; pass a downloaded
+tarball as the argument to skip the download):
 
 ```bash
 sudo scripts/install-kvaser-driver.sh
