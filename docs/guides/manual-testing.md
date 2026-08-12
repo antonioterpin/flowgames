@@ -3,16 +3,26 @@
 Install the machine, verify each hardware component in isolation, and know
 where to look when something misbehaves. Run these from the repo root, in
 the listed order--early steps have smaller blast radius, later steps assume
-the earlier ones passed. For the **end-to-end regression protocol** -- the
-viewer demos, the dashboard, and the open-loop optimization, one command
-set for simulation and hardware -- go to the
-[testing protocol](testing-protocol.md); this page is its prerequisite.
+the earlier ones passed:
+
+- **[§0 Installation](#0-installation-v0v1)**--software environment, then
+  the machine's `local.yaml` identity.
+- **[§1 Per-component checks](#1-per-component-hardware-checks)**--each
+  subsystem alone, smallest blast radius.
+- **[§2 Integrated check](#2-integrated-hardware-check-v0)** and
+  **[§3 end-to-end experiments](#3-end-to-end-experiments)**--everything
+  together.
+- **[§4 When something fails](#4-when-something-fails)** and
+  **[resource management and cleanup](#resource-management-and-cleanup)**
+  --diagnosis and recovery, including after a crash or `kill -9`.
+
+For the **end-to-end regression protocol** -- the viewer demos, the
+dashboard, and the open-loop optimization, one command set for simulation
+and hardware -- go to the [testing protocol](testing-protocol.md); this
+page is its prerequisite.
 
 > [!NOTE]
 > For **manual testing of individual components** (actuators, sensors, cameras, etc.), see [Hardware Diagnostics](../hw_diagnostics/index.md). Those scripts let you test each subsystem in isolation without running a full experiment. There are also integrated demos available and remote streaming features.
-
-> [!NOTE]
-> **Hardware installation**: the diagnostics read the values identifying your tabletop water channel and the machine driving it (device serials, calibration homography, port pins) from a git-ignored `local.yaml`. Set it up once before the first hardware run -- [local configuration](../hw_diagnostics/local-config.md) is the installation entry point, organized component by component. Simulation needs none of this: any command runs in sim by prepending `FLOWGAMES_SIM=true`.
 
 ```{toctree}
 :maxdepth: 2
@@ -34,157 +44,14 @@ Sections that carry both tags apply identically to either setup.
 
 ---
 
-## Resource management and cleanup
+## 0. Installation **[v0][v1]**
 
-A run that is allowed to unwind cleans up after itself--there is nothing
-to do by hand between two normal tests. Ctrl-C, `kill` (`SIGTERM`) and an
-unhandled exception all leave through the same teardown:
+Two halves, in order: provision the software environment (0.1), then
+teach the checkout which physical machine it is driving (0.2).
+Simulation needs only 0.1: any command on this page runs in sim by
+prepending `FLOWGAMES_SIM=true`.
 
-- Every long-running entry point (viewer demos, dashboard, viewer, the
-  replay/experiment lifecycle, the open-loop sweep dispatcher) maps
-  `SIGTERM` onto Ctrl-C and then *ignores* further signals while tearing
-  down, so an impatient second Ctrl-C cannot cut the teardown short.
-  This matters more than it looks: the component processes are killed
-  by Python cleanup (`atexit`), which a default `SIGTERM` death skips
-  entirely--without the mapping, a plain `kill` orphans the whole tree.
-- The replay experiments, the setup-v0 viewer demo, and every open-loop
-  trial run through one shared isolated dispatcher
-  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)):
-  the actual run executes detached (`start_new_session`), so the
-  terminal's Ctrl-C never reaches it, and the dispatcher answers its own
-  interruption by reaping the child's whole process group--SIGTERM
-  first, with a grace sized to the child's legitimate teardown (180 s
-  for replay's per-process joins and W&B sync, 60 s for the demo), then
-  SIGKILL. One implementation, one set of guarantees, for single runs
-  (strict, raising) and sweeps (per-trial timeout, failures returned as
-  data so the sweep continues) alike.
-- [`FlowGamesEnvironment.close()`](../../src/flowgames/environment/env.py)
-  drains in-flight RPCs, publishes `stop` to every component, joins the
-  processes, and force-kills whatever is left--no node survives its
-  environment ([shutdown sequence](architecture/environment.md#7--shutdown)).
-- The drivers put the hardware in a safe state as they close:
-  `ActuatorMyActuator.close()` emergency-stops every motor, bus-offs and
-  releases the Kvaser channel; `ActuatorMaxon.close()` commands zero
-  velocity and disables the power stage (under a *bounded* lock wait, so a
-  hung control call cannot leave the motor spinning); `Laser.close()`
-  disables the laser before releasing its serial port.
-- Each open-loop optimization trial runs in its own process group, reaped
-  with `SIGTERM` then `SIGKILL`
-  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)), so a
-  crashed or hanging trial cannot outlive the sweep.
-- Every per-component diagnostic in §1 stops and closes its device in a
-  `finally`, including on the error path.
-
-> [!WARNING]
-> **After an abrupt exit, verify by hand.** None of the above runs when a
-> process dies without unwinding: `kill -9` (`SIGKILL`), the OOM killer, a
-> segfault inside a vendor driver (pylon / Kvaser / EPOS), a dropped
-> terminal or SSH session (`SIGHUP`), or power loss. Then the hardware
-> stays in its last commanded state--motors at their last setpoint, laser
-> armed--and the process's resources stay claimed until the kernel reaps
-> them. Orphaned processes can:
-> - Exhaust GPU memory and block subsequent runs
-> - Hold serial ports / CAN channels and cause device-in-use errors
-> - Occupy ports and create `Address already in use` failures
-> - Leave hardware in an unsafe state (e.g., motors spinning, laser armed)
->
-> So: stop runs with Ctrl-C or `kill` and let them finish unwinding. Reach
-> for `kill -9` only when a process ignores `SIGTERM`, and then walk the
-> recovery below before the next test.
-
-### The PID registry
-
-Every process FlowGames launches leaves a trace for exactly this case
-([`flowgames/pids.py`](../../src/flowgames/pids.py)): entry points
-register themselves at startup, the environment registers every
-component/agent process it spawns, and the sweep dispatchers register
-each trial's process group. The record (pid, name, command line, and
-the kernel *starttime* that guards against PID reuse) lives in
-`~/.cache/flowgames/pids/` (`FLOWGAMES_PID_DIR` overrides) and is
-removed only when the exit is confirmed--so whatever survives an abrupt
-teardown is, by construction, listed there:
-
-```bash
-# What did the last crash leave behind? (default action: list)
-scripts/reap_orphans.sh
-
-# Reap the survivors: SIGTERM (their own teardown runs), then SIGKILL
-scripts/reap_orphans.sh kill --yes
-
-# Drop records of processes that are already dead
-scripts/reap_orphans.sh clean
-```
-
-`scripts/reap_orphans.sh` is a thin wrapper over
-`uv run python -m flowgames.pids`; both accept the same subcommands.
-Safety class: **software-only**--it signals only registry-recorded
-processes and never commands hardware, so after a kill the devices may
-still be in their last commanded state. Finish with the hardware
-recovery commands below.
-
-### Check resource status
-
-After any abrupt exit (and before walking away from the machine), run:
-
-```bash
-# GPU memory and process list
-nvidia-smi
-
-# All python processes running
-ps aux | grep python
-
-# All processes using /dev/ttyUSB* (serial ports)
-lsof /dev/ttyUSB* 2>/dev/null || echo "No serial ports in use"
-
-# Network sockets in TIME_WAIT or LISTEN state (occupied ports)
-ss -tuln | grep -E ':(89|90|91|92|93|94)[0-9]{2}|:(8274|8344|8374|4724|9374|9564|9566|9565|4321|9925|2222)'
-```
-
-### Manual cleanup
-
-Clear the orphans first: the recovery commands further down need the CAN
-channel and the serial ports those processes are still holding.
-
-```bash
-# 1. Reap what the registry knows about (SIGTERM first, so their own
-#    teardown -- motors zeroed, laser disabled -- still runs)
-scripts/reap_orphans.sh kill --yes
-
-# 2. Fallback for anything the registry missed (e.g. a process from a
-#    checkout that predates it): ask every leftover to unwind
-pkill -u $USER python
-
-# 3. Only for what survives that: kill by PID (from ps aux output)
-kill -9 <PID>
-```
-
-Then put the hardware back in a safe state--`kill -9` freed the handles
-but left the devices commanded:
-
-```bash
-# a. Emergency-stop the CAN motors (list the ids that were running; add
-#    --channel N if your Kvaser is not channel 0) [v1]
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
-    stop --motor-id 1 --motor-id 19 --motor-id 20
-
-# b. Disarm the laser [v0][v1]
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
-    tests.hw_diagnostics.vision --stop --detect-port
-```
-
-A [v0] Maxon cylinder has no equivalent one-shot stop: re-run the §1.2
-functional diagnostic with `--freq 0.0 --ampl 0.0` and Ctrl-C it, which
-takes the same `close()` path (zero velocity, then disable).
-
-**Best practice:** stop experiments with Ctrl-C (or `kill`) and let the
-teardown finish. After a hang or a crash, check `nvidia-smi` and `ps aux`
-immediately, clean up as above, then re-run the check commands to confirm
-the machine is idle before the next test.
-
----
-
-## 0. Prerequisites **[v0][v1]**
+### 0.1 Software environment
 
 Before touching any hardware, make sure the purely-software checks pass.
 If these fail, do not move on--hardware checks will be noisy and
@@ -213,15 +80,30 @@ make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
 
-### 0.1 End-to-end regression protocol **[v0][v1]**
+### 0.2 Hardware identity (`local.yaml`)
 
-Moved to its own page: the [testing protocol](testing-protocol.md) runs
-the viewer demos, the dashboard, and the open-loop optimization of both
-setups with one command set for both backends -- prepend
-`FLOWGAMES_SIM=true` for simulation, with callouts for the sim-only
-stress levers and designed optima. Run the sim pass on every checkout
-before plugging in anything; the hardware pass additionally assumes §1
-below is clean.
+The diagnostics and experiments read the values identifying *your*
+tabletop water channel and the machine driving it (device serials, the
+calibration homography, port pins) from a git-ignored `local.yaml`
+overlay at the repo root. Set it up once before the first hardware run:
+
+```bash
+cp local.yaml.example local.yaml
+```
+
+then follow the [local configuration](../hw_diagnostics/local-config.md)
+walkthrough--it is the hardware installation entry point, organized
+component by component in the same order as §1 below, with a checked-in
+discovery command for every value. Simulation needs none of this.
+
+### 0.3 End-to-end regression protocol
+
+The [testing protocol](testing-protocol.md) runs the viewer demos, the
+dashboard, and the open-loop optimization of both setups with one
+command set for both backends -- prepend `FLOWGAMES_SIM=true` for
+simulation, with callouts for the sim-only stress levers and designed
+optima. Run the sim pass on every checkout before plugging in anything;
+the hardware pass additionally assumes §1 below is clean.
 
 ---
 
@@ -755,3 +637,157 @@ Until then, two reminders for that session:
   [`setup_v1/open_loop_optimization.md`](../experiments/setup_v1/open_loop_optimization.md),
   [`setup_v0/replay.md`](../experiments/setup_v0/replay.md),
   [`setup_v1/replay.md`](../experiments/setup_v1/replay.md).
+5. If anything crashed or you had to kill a process, walk
+   [resource management and cleanup](#resource-management-and-cleanup)
+   below before re-running--orphaned processes and hardware left in its
+   last commanded state make every subsequent diagnosis noisy.
+
+---
+
+## Resource management and cleanup
+
+A run that is allowed to unwind cleans up after itself--there is nothing
+to do by hand between two normal tests. Ctrl-C, `kill` (`SIGTERM`) and an
+unhandled exception all leave through the same teardown:
+
+- Every long-running entry point (viewer demos, dashboard, viewer, the
+  replay/experiment lifecycle, the open-loop sweep dispatcher) maps
+  `SIGTERM` onto Ctrl-C and then *ignores* further signals while tearing
+  down, so an impatient second Ctrl-C cannot cut the teardown short.
+  This matters more than it looks: the component processes are killed
+  by Python cleanup (`atexit`), which a default `SIGTERM` death skips
+  entirely--without the mapping, a plain `kill` orphans the whole tree.
+- The replay experiments, the setup-v0 viewer demo, and every open-loop
+  trial run through one shared isolated dispatcher
+  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)):
+  the actual run executes detached (`start_new_session`), so the
+  terminal's Ctrl-C never reaches it, and the dispatcher answers its own
+  interruption by reaping the child's whole process group--SIGTERM
+  first, with a grace sized to the child's legitimate teardown (180 s
+  for replay's per-process joins and W&B sync, 60 s for the demo), then
+  SIGKILL. One implementation, one set of guarantees, for single runs
+  (strict, raising) and sweeps (per-trial timeout, failures returned as
+  data so the sweep continues) alike.
+- [`FlowGamesEnvironment.close()`](../../src/flowgames/environment/env.py)
+  drains in-flight RPCs, publishes `stop` to every component, joins the
+  processes, and force-kills whatever is left--no node survives its
+  environment ([shutdown sequence](architecture/environment.md#7--shutdown)).
+- The drivers put the hardware in a safe state as they close:
+  `ActuatorMyActuator.close()` emergency-stops every motor, bus-offs and
+  releases the Kvaser channel; `ActuatorMaxon.close()` commands zero
+  velocity and disables the power stage (under a *bounded* lock wait, so a
+  hung control call cannot leave the motor spinning); `Laser.close()`
+  disables the laser before releasing its serial port.
+- Each open-loop optimization trial runs in its own process group, reaped
+  with `SIGTERM` then `SIGKILL`
+  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)), so a
+  crashed or hanging trial cannot outlive the sweep.
+- Every per-component diagnostic in §1 stops and closes its device in a
+  `finally`, including on the error path.
+
+> [!WARNING]
+> **After an abrupt exit, verify by hand.** None of the above runs when a
+> process dies without unwinding: `kill -9` (`SIGKILL`), the OOM killer, a
+> segfault inside a vendor driver (pylon / Kvaser / EPOS), a dropped
+> terminal or SSH session (`SIGHUP`), or power loss. Then the hardware
+> stays in its last commanded state--motors at their last setpoint, laser
+> armed--and the process's resources stay claimed until the kernel reaps
+> them. Orphaned processes can:
+> - Exhaust GPU memory and block subsequent runs
+> - Hold serial ports / CAN channels and cause device-in-use errors
+> - Occupy ports and create `Address already in use` failures
+> - Leave hardware in an unsafe state (e.g., motors spinning, laser armed)
+>
+> So: stop runs with Ctrl-C or `kill` and let them finish unwinding. Reach
+> for `kill -9` only when a process ignores `SIGTERM`, and then walk the
+> recovery below before the next test.
+
+### The PID registry
+
+Every process FlowGames launches leaves a trace for exactly this case
+([`flowgames/pids.py`](../../src/flowgames/pids.py)): entry points
+register themselves at startup, the environment registers every
+component/agent process it spawns, and the sweep dispatchers register
+each trial's process group. The record (pid, name, command line, and
+the kernel *starttime* that guards against PID reuse) lives in
+`~/.cache/flowgames/pids/` (`FLOWGAMES_PID_DIR` overrides) and is
+removed only when the exit is confirmed--so whatever survives an abrupt
+teardown is, by construction, listed there:
+
+```bash
+# What did the last crash leave behind? (default action: list)
+scripts/reap_orphans.sh
+
+# Reap the survivors: SIGTERM (their own teardown runs), then SIGKILL
+scripts/reap_orphans.sh kill --yes
+
+# Drop records of processes that are already dead
+scripts/reap_orphans.sh clean
+```
+
+`scripts/reap_orphans.sh` is a thin wrapper over
+`uv run python -m flowgames.pids`; both accept the same subcommands.
+Safety class: **software-only**--it signals only registry-recorded
+processes and never commands hardware, so after a kill the devices may
+still be in their last commanded state. Finish with the hardware
+recovery commands below.
+
+### Check resource status
+
+After any abrupt exit (and before walking away from the machine), run:
+
+```bash
+# GPU memory and process list
+nvidia-smi
+
+# All python processes running
+ps aux | grep python
+
+# All processes using /dev/ttyUSB* (serial ports)
+lsof /dev/ttyUSB* 2>/dev/null || echo "No serial ports in use"
+
+# Network sockets in TIME_WAIT or LISTEN state (occupied ports)
+ss -tuln | grep -E ':(89|90|91|92|93|94)[0-9]{2}|:(8274|8344|8374|4724|9374|9564|9566|9565|4321|9925|2222)'
+```
+
+### Manual cleanup
+
+Clear the orphans first: the recovery commands further down need the CAN
+channel and the serial ports those processes are still holding.
+
+```bash
+# 1. Reap what the registry knows about (SIGTERM first, so their own
+#    teardown -- motors zeroed, laser disabled -- still runs)
+scripts/reap_orphans.sh kill --yes
+
+# 2. Fallback for anything the registry missed (e.g. a process from a
+#    checkout that predates it): ask every leftover to unwind
+pkill -u $USER python
+
+# 3. Only for what survives that: kill by PID (from ps aux output)
+kill -9 <PID>
+```
+
+Then put the hardware back in a safe state--`kill -9` freed the handles
+but left the devices commanded:
+
+```bash
+# a. Emergency-stop the CAN motors (list the ids that were running; add
+#    --channel N if your Kvaser is not channel 0) [v1]
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
+    flowgames.actuation.hw.myactuator.cli \
+    stop --motor-id 1 --motor-id 19 --motor-id 20
+
+# b. Disarm the laser [v0][v1]
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
+    tests.hw_diagnostics.vision --stop --detect-port
+```
+
+A [v0] Maxon cylinder has no equivalent one-shot stop: re-run the §1.2
+functional diagnostic with `--freq 0.0 --ampl 0.0` and Ctrl-C it, which
+takes the same `close()` path (zero velocity, then disable).
+
+**Best practice:** stop experiments with Ctrl-C (or `kill`) and let the
+teardown finish. After a hang or a crash, check `nvidia-smi` and `ps aux`
+immediately, clean up as above, then re-run the check commands to confirm
+the machine is idle before the next test.
