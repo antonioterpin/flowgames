@@ -17,6 +17,16 @@ path is machine-local: set `maxon.epos_library_path` in the git-ignored
 
 ### Linux
 
+**One command**, after the download in step 1 (the EULA makes the
+download itself manual): it wraps steps 2-3 below and prints the
+`maxon.epos_library_path` value to copy into `local.yaml`:
+
+```bash
+sudo scripts/install-epos-library.sh EPOS-Linux-Library-En.zip
+```
+
+The by-hand equivalent:
+
 1. **Download the EPOS Linux Library** (version 6.8.1.0, ARM/Intel 32/64-bit) from
    <https://www.maxongroup.com> → *Downloads* → search "EPOS Command Library". You get
    `EPOS-Linux-Library-En.zip` (~8 MB). Accept Maxon's EULA.

@@ -86,7 +86,10 @@ Component doc: [Maxon cylinder actuation](maxon-actuation.md).
 | --- | --- |
 | `maxon.epos_library_path` | Absolute path to Maxon's proprietary EPOS Command Library |
 
-Install the vendor library per the component doc, then:
+Install the vendor library with
+`sudo scripts/install-epos-library.sh EPOS-Linux-Library-En.zip` (it
+prints this key's value; details in the component doc), or find an
+existing install with:
 
 ```bash
 ls /opt/EposCmdLib_*/lib/x86_64/libEposCmd.so.*
@@ -118,7 +121,9 @@ Component doc: [MyActuator CAN motors](myactuator.md).
 (physical-first) at launch, and the motor CAN ids belong to the experiment
 configs -- the dashboard's startup scan decides the live motor set. Listed
 here so a fresh install knows nothing is missing for this component; the
-per-motor id checks are §1.4 of the manual.
+per-motor id checks are §1.4 of the manual. The channel only appears once
+Kvaser's system drivers are installed --
+`sudo scripts/install-kvaser-driver.sh` (details in the component doc).
 
 ## Camera + laser -- PIV vision
 

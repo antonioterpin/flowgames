@@ -34,6 +34,17 @@ In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.
 
 Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `canlib` shared library that the Python `canlib` package binds to.
 
+**One command** (wraps steps 1-2 below: downloads the current linuxcan,
+installs the build prerequisites, registers the kernel module with DKMS,
+and installs the CANlib SDK; pass a downloaded tarball as the argument
+to skip the download):
+
+```bash
+sudo scripts/install-kvaser-driver.sh
+```
+
+The by-hand equivalent:
+
 1. **Install build prerequisites** (Debian/Ubuntu). Include `dkms` so the
     driver auto-rebuilds on kernel upgrades (strongly recommended -- see the
     warning below):

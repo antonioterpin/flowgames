@@ -5,8 +5,9 @@ where to look when something misbehaves. Run these from the repo root, in
 the listed order--early steps have smaller blast radius, later steps assume
 the earlier ones passed:
 
-- **[§0 Installation](#0-installation-v0v1)**--software environment, then
-  the machine's `local.yaml` identity.
+- **[§0 Installation](#0-installation-v0v1)**--software environment,
+  vendor drivers (Kvaser CAN, Maxon EPOS), then the machine's
+  `local.yaml` identity.
 - **[§1 Per-component checks](#1-per-component-hardware-checks)**--each
   subsystem alone, smallest blast radius.
 - **[§2 Integrated check](#2-integrated-hardware-check-v0)** and
@@ -46,8 +47,9 @@ Sections that carry both tags apply identically to either setup.
 
 ## 0. Installation **[v0][v1]**
 
-Two halves, in order: provision the software environment (0.1), then
-teach the checkout which physical machine it is driving (0.2).
+Three steps, in order: provision the software environment (0.1),
+install the vendor drivers your setup's actuators need (0.2), then
+teach the checkout which physical machine it is driving (0.3).
 Simulation needs only 0.1: any command on this page runs in sim by
 prepending `FLOWGAMES_SIM=true`.
 
@@ -80,7 +82,44 @@ make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
 
-### 0.2 Hardware identity (`local.yaml`)
+### 0.2 Vendor drivers
+
+`uv sync` installs every Python dependency, but two actuator stacks
+also need **system-level vendor software** that is not on PyPI. Install
+the ones your setup uses before the first hardware run--without them
+the drivers fail at construction (`ImportError: canlib`, `canERR_NOTFOUND`,
+or `FileNotFoundError` for the EPOS library):
+
+**[v1] Kvaser CAN driver + SDK** (MyActuator motors). The Python
+`canlib` package binds to Kvaser's linuxcan kernel module and
+`libcanlib.so`; one command downloads and installs both (DKMS, so the
+module survives kernel upgrades):
+
+```bash
+sudo scripts/install-kvaser-driver.sh
+```
+
+Manual steps, Windows, and the `kvaser_usb`-conflict troubleshooting
+(`sudo scripts/fix-kvaser-driver.sh --persist`) are in
+[MyActuator driver setup](../hw_diagnostics/myactuator.md#driver-setup).
+
+**[v0] Maxon EPOS Command Library** (EPOS2 cylinder). Download
+`EPOS-Linux-Library-En.zip` from
+[maxongroup.com](https://www.maxongroup.com) (*Downloads* → search
+"EPOS Command Library"; the EULA step is manual by design), then:
+
+```bash
+sudo scripts/install-epos-library.sh EPOS-Linux-Library-En.zip
+```
+
+The script prints the `maxon.epos_library_path` value to copy into
+`local.yaml` (0.3 below). Manual steps are in
+[Maxon driver setup](../hw_diagnostics/maxon-actuation.md#driver-setup).
+
+Both scripts are software-only: they install packages, kernel modules,
+libraries, and udev rules, and never command a motor.
+
+### 0.3 Hardware identity (`local.yaml`)
 
 The diagnostics and experiments read the values identifying *your*
 tabletop water channel and the machine driving it (device serials, the
@@ -96,7 +135,7 @@ walkthrough--it is the hardware installation entry point, organized
 component by component in the same order as §1 below, with a checked-in
 discovery command for every value. Simulation needs none of this.
 
-### 0.3 End-to-end regression protocol
+### 0.4 End-to-end regression protocol
 
 The [testing protocol](testing-protocol.md) runs the viewer demos, the
 dashboard, and the open-loop optimization of both setups with one

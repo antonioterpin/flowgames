@@ -43,8 +43,10 @@ Browse the available experiments and their `<version>`/`<name>` in the
 
 **Installing the physical machine?** Follow
 [manual testing and installation](guides/manual-testing.md): §0 provisions
-the environment and sets up `local.yaml` (the git-ignored file identifying
-*your* water channel--serials, calibration, ports; walkthrough in
+the environment, installs the vendor drivers (Kvaser CAN, Maxon EPOS --
+each a single checked-in script), and sets up `local.yaml` (the
+git-ignored file identifying *your* water channel--serials, calibration,
+ports; walkthrough in
 [local configuration](hw_diagnostics/local-config.md)), then §1 verifies
 the hardware component by component.
 
