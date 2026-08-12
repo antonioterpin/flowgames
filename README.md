@@ -50,6 +50,13 @@ uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU
                              # support
 ```
 
+This is everything simulation needs. **Installing the physical machine?**
+Follow [manual testing and installation](docs/guides/manual-testing.md):
+its §0 adds the vendor drivers (Kvaser CAN, Maxon EPOS -- one checked-in
+script each) and `local.yaml`, the git-ignored overlay identifying *your*
+water channel (walkthrough in
+[local configuration](docs/hw_diagnostics/local-config.md)).
+
 Developing FlowGames itself? See the
 [Contributing Guide](docs/guides/contributing.md) for the full setup.
 
