@@ -36,16 +36,50 @@ Sections that carry both tags apply identically to either setup.
 
 ## Resource management and cleanup
 
+A run that is allowed to unwind cleans up after itself--there is nothing
+to do by hand between two normal tests. Ctrl-C, `kill` (`SIGTERM`) and an
+unhandled exception all leave through the same teardown:
+
+- The long-running entry points (viewer demos, dashboard, viewer) map
+  `SIGTERM` onto Ctrl-C and then *ignore* further signals while tearing
+  down, so an impatient second Ctrl-C cannot cut the teardown short.
+- [`FlowGamesEnvironment.close()`](../../src/flowgames/environment/env.py)
+  drains in-flight RPCs, publishes `stop` to every component, joins the
+  processes, and force-kills whatever is left--no node survives its
+  environment ([shutdown sequence](architecture/environment.md#7--shutdown)).
+- The drivers put the hardware in a safe state as they close:
+  `ActuatorMyActuator.close()` emergency-stops every motor, bus-offs and
+  releases the Kvaser channel; `ActuatorMaxon.close()` commands zero
+  velocity and disables the power stage (under a *bounded* lock wait, so a
+  hung control call cannot leave the motor spinning); `Laser.close()`
+  disables the laser before releasing its serial port.
+- Each open-loop optimization trial runs in its own process group, reaped
+  with `SIGTERM` then `SIGKILL`
+  ([`isolated_run.py`](../../src/experiments/shared/isolated_run.py)), so a
+  crashed or hanging trial cannot outlive the sweep.
+- Every per-component diagnostic in §1 stops and closes its device in a
+  `finally`, including on the error path.
+
 > [!WARNING]
-> **Critical cleanup required**: After running any multiprocess code, you must verify that all resources have been released before starting the next test. Orphaned processes can:
+> **After an abrupt exit, verify by hand.** None of the above runs when a
+> process dies without unwinding: `kill -9` (`SIGKILL`), the OOM killer, a
+> segfault inside a vendor driver (pylon / Kvaser / EPOS), a dropped
+> terminal or SSH session (`SIGHUP`), or power loss. Then the hardware
+> stays in its last commanded state--motors at their last setpoint, laser
+> armed--and the process's resources stay claimed until the kernel reaps
+> them. Orphaned processes can:
 > - Exhaust GPU memory and block subsequent runs
 > - Hold serial ports / CAN channels and cause device-in-use errors
 > - Occupy ports and create `Address already in use` failures
 > - Leave hardware in an unsafe state (e.g., motors spinning, laser armed)
+>
+> So: stop runs with Ctrl-C or `kill` and let them finish unwinding. Reach
+> for `kill -9` only when a process ignores `SIGTERM`, and then walk the
+> recovery below before the next test.
 
 ### Check resource status
 
-To check the status of these resources, run:
+After any abrupt exit (and before walking away from the machine), run:
 
 ```bash
 # GPU memory and process list
@@ -63,24 +97,40 @@ ss -tuln | grep -E ':(89|90|91|92|93|94)[0-9]{2}|:(8274|8344|8374|4724|9374|9564
 
 ### Manual cleanup
 
-If processes or resources linger:
+Clear the orphans first: the recovery commands further down need the CAN
+channel and the serial ports those processes are still holding.
 
 ```bash
-# Kill all python processes in the current user's session
+# 1. Ask the leftovers to unwind (this still runs their teardown)
 pkill -u $USER python
 
-# Kill specific process by PID (from ps aux output)
+# 2. Only for what survives that: kill by PID (from ps aux output)
 kill -9 <PID>
-
-# Force-close a serial port connection (if it shows in lsof)
-# Note: only do this if no process is actively using it
-# First identify the PID holding it, then kill that process
 ```
 
-**Best practice:** Always Ctrl-C cleanly to stop experiments. If a process hangs
-or crashes, check `nvidia-smi` and `ps aux` immediately, then clean up with `pkill`
-or `kill -9` before moving to the next test. Run the check commands again to confirm
-the machine is idle before proceeding.
+Then put the hardware back in a safe state--`kill -9` freed the handles
+but left the devices commanded:
+
+```bash
+# a. Emergency-stop the CAN motors (list the ids that were running; add
+#    --channel N if your Kvaser is not channel 0) [v1]
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
+    flowgames.actuation.hw.myactuator.cli \
+    stop --motor-id 1 --motor-id 19 --motor-id 20
+
+# b. Disarm the laser [v0][v1]
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
+    tests.hw_diagnostics.vision --stop --detect-port
+```
+
+A [v0] Maxon cylinder has no equivalent one-shot stop: re-run the §1.2
+functional diagnostic with `--freq 0.0 --ampl 0.0` and Ctrl-C it, which
+takes the same `close()` path (zero velocity, then disable).
+
+**Best practice:** stop experiments with Ctrl-C (or `kill`) and let the
+teardown finish. After a hang or a crash, check `nvidia-smi` and `ps aux`
+immediately, clean up as above, then re-run the check commands to confirm
+the machine is idle before the next test.
 
 ---
 
@@ -450,7 +500,7 @@ uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
   vision diagnostics and the dashboard use it.
 
 > [!WARNING]
-> **Laser safety requirement**: Always re-run (c) (or let the script exit cleanly) before walking away. Laser must not remain armed when nobody is watching.
+> **Laser safety requirement**: the laser must not remain armed when nobody is watching. Modes (a) and (b) disarm it on every exit path they can intercept--clean exit, Ctrl-C, and the error path alike--so (c) is the recovery after an *abrupt* exit (`kill -9`, a driver segfault, a dropped session): see [resource management and cleanup](#resource-management-and-cleanup). Run it, and confirm the laser is off, before walking away.
 
 ---
 
