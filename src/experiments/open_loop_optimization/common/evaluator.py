@@ -29,11 +29,14 @@ from __future__ import annotations
 import copy
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
+from typing import NoReturn
 
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -44,6 +47,7 @@ from experiments.open_loop_optimization.common.solver_types import (
     TeamScores,
 )
 from experiments.shared import isolated_run
+from flowgames import pids
 
 TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
@@ -181,6 +185,106 @@ def _trial_env(
     return env
 
 
+def _kill_timed_out_trial(
+    proc: subprocess.Popen[str],
+    readers: list[threading.Thread],
+    out_chunks: list[str],
+    err_chunks: list[str],
+    *,
+    trial_id: int,
+    timeout_s: float,
+) -> dict[str, object]:
+    """Kill a hung trial's group, relay its output, and report the status.
+
+    Args:
+        proc: The hung trial subprocess (its own session leader).
+        readers: The pipe-relay threads draining the trial's output.
+        out_chunks: Accumulated stdout lines.
+        err_chunks: Accumulated stderr lines.
+        trial_id: Trial identifier for the console message.
+        timeout_s: The exceeded wall-clock bound, for the status record.
+
+    Returns:
+        The ``last_status`` payload describing the timeout.
+    """
+    isolated_run.kill_process_group(proc)
+    proc.wait()
+    pids.unregister(proc.pid)
+    isolated_run.await_pipe_quiescence(readers, out_chunks, err_chunks)
+    sys.stdout.write("".join(out_chunks))
+    sys.stderr.write("".join(err_chunks))
+    print(
+        f"[evaluator] Trial {trial_id} timed out after "
+        f"{timeout_s:.0f}s; killed. Continuing sweep."
+    )
+    return {"status": "timeout", "timeout_s": timeout_s}
+
+
+def _relay_trial_output(
+    readers: list[threading.Thread],
+    out_chunks: list[str],
+    err_chunks: list[str],
+) -> str:
+    """Flush a finished trial's relayed output to this console.
+
+    Args:
+        readers: The pipe-relay threads draining the trial's output.
+        out_chunks: Accumulated stdout lines.
+        err_chunks: Accumulated stderr lines.
+
+    Returns:
+        The trial's full stdout (the scores marker is parsed from it).
+    """
+    isolated_run.await_pipe_quiescence(readers, out_chunks, err_chunks)
+    out = "".join(out_chunks)
+    sys.stdout.write(out)
+    sys.stderr.write("".join(err_chunks))
+    return out
+
+
+def _reap_interrupted_trial(
+    proc: subprocess.Popen[str] | None,
+    *,
+    trial_id: int,
+    error: BaseException,
+) -> NoReturn:
+    """Kill an in-flight trial's group, then exit as the signal asked.
+
+    The trial runs detached (``start_new_session``), so the terminal's
+    Ctrl-C never reaches it: the dispatcher is the only thing standing
+    between the trial's whole environment -- motors running -- and an
+    orphaned life of its own. Mirrors
+    :func:`experiments.shared.isolated_run.run_resolved_config`.
+
+    Args:
+        proc: The trial subprocess, or ``None`` if the spawn itself was
+            interrupted.
+        trial_id: Trial identifier for the console message.
+        error: The interruption that unwound the trial wait.
+
+    Raises:
+        SystemExit: For Ctrl-C / SIGTERM, with the conventional
+            ``128 + signum`` code.
+        BaseException: ``error`` itself, for any other interruption.
+    """
+    if proc is not None:
+        isolated_run.kill_process_group(proc)
+        pids.unregister(proc.pid)
+    if isinstance(error, KeyboardInterrupt):
+        print(
+            f"[evaluator] interrupted; trial {trial_id}'s "
+            "process group killed."
+        )
+        raise SystemExit(128 + signal.SIGINT) from None
+    if isinstance(error, isolated_run.Signaled):
+        print(
+            f"[evaluator] terminated; trial {trial_id}'s "
+            "process group killed."
+        )
+        raise SystemExit(128 + error.signum) from None
+    raise error
+
+
 def make_evaluator(
     *,
     base_cfg: DictConfig,
@@ -277,53 +381,76 @@ def make_evaluator(
         )
 
         cmd = [sys.executable, "-m", run_one_module, cfg_path]
+        proc: subprocess.Popen[str] | None = None
 
         try:
-            # start_new_session so a hung trial (and any env-node
-            # subprocesses it spawned) can be killed as a whole group.
-            proc = subprocess.Popen(
-                cmd,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-            # Wait on process exit, not Popen.communicate(): communicate
-            # returns only at pipe EOF, and the trial's detached goggles
-            # host (plus the wandb service it spawns) inherits the pipes
-            # and holds them long after the trial exits while it finishes
-            # syncing W&B runs. Waiting for EOF serialized that sync into
-            # the sweep as tens of idle seconds between trials.
-            out_chunks, err_chunks = [], []
-            readers = isolated_run.start_pipe_readers(
-                proc, out_chunks, err_chunks
-            )
-            try:
-                proc.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                isolated_run.kill_process_group(proc)
-                proc.wait()
-                isolated_run.await_pipe_quiescence(
-                    readers, out_chunks, err_chunks
+            # The SIGTERM handler goes in before the spawn so a signal
+            # cannot slip between the Popen and the wait. It matters
+            # because start_new_session hides the trial from the
+            # terminal's SIGINT: on Ctrl-C (or a `kill` of the
+            # dispatcher) only this process is signalled, and the
+            # except below is the only thing standing between the
+            # trial's whole environment -- motors running -- and an
+            # orphaned life of its own.
+            with isolated_run.sigterm_raises():
+                # start_new_session so a hung trial (and any env-node
+                # subprocesses it spawned) can be killed as a whole group.
+                proc = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
                 )
-                sys.stdout.write("".join(out_chunks))
-                sys.stderr.write("".join(err_chunks))
-                print(
-                    f"[evaluator] Trial {trial_id} timed out after "
-                    f"{timeout_s:.0f}s; killed. Continuing sweep."
+                # The group leader's pgid is its pid; record it so an
+                # abrupt dispatcher death still leaves a reapable trace.
+                pids.register(
+                    f"olo_trial_{trial_id}:{run_one_module}",
+                    pid=proc.pid,
+                    pgid=proc.pid,
+                    kill_group=True,
                 )
-                evaluate.last_status = {  # type: ignore[attr-defined]
-                    "status": "timeout",
-                    "timeout_s": timeout_s,
-                }
-                return {}
-
-            isolated_run.await_pipe_quiescence(readers, out_chunks, err_chunks)
-            out = "".join(out_chunks)
-            sys.stdout.write(out)
-            sys.stderr.write("".join(err_chunks))
+                # Wait on process exit, not Popen.communicate(): communicate
+                # returns only at pipe EOF, and the trial's detached goggles
+                # host (plus the wandb service it spawns) inherits the pipes
+                # and holds them long after the trial exits while it finishes
+                # syncing W&B runs. Waiting for EOF serialized that sync into
+                # the sweep as tens of idle seconds between trials.
+                out_chunks, err_chunks = [], []
+                readers = isolated_run.start_pipe_readers(
+                    proc, out_chunks, err_chunks
+                )
+                try:
+                    proc.wait(timeout=timeout_s)
+                except subprocess.TimeoutExpired:
+                    evaluate.last_status = (  # type: ignore[attr-defined]
+                        _kill_timed_out_trial(
+                            proc,
+                            readers,
+                            out_chunks,
+                            err_chunks,
+                            trial_id=trial_id,
+                            timeout_s=timeout_s,
+                        )
+                    )
+                    return {}
+        except BaseException as error:
+            # Ctrl-C or a termination signal while the trial runs: reap
+            # the detached group before leaving, then exit the way the
+            # signal asked (mirrors isolated_run.run_resolved_config).
+            _reap_interrupted_trial(proc, trial_id=trial_id, error=error)
+        else:
+            assert (
+                proc is not None
+            ), "A completed wait implies a launched trial subprocess."
+            out = _relay_trial_output(readers, out_chunks, err_chunks)
             if proc.returncode != 0:
+                # The leader is gone, but nodes it spawned before dying
+                # can survive in its group (e.g. after an OOM kill);
+                # sweep the group like isolated_run does.
+                isolated_run.kill_process_group(proc)
+                pids.unregister(proc.pid)
                 print(
                     f"[evaluator] Trial {trial_id} subprocess failed "
                     f"(returncode={proc.returncode})"
@@ -334,6 +461,10 @@ def make_evaluator(
                 }
                 return {}
 
+            # The trial exited cleanly: its record leaves the registry.
+            # (Its detached goggles host may briefly outlive it to sync
+            # W&B; that host self-reaps once idle and needs no tracking.)
+            pids.unregister(proc.pid)
             scores = _parse_team_scores_marker(out or "", trial_id=trial_id)
             evaluate.last_status = {  # type: ignore[attr-defined]
                 "status": "ok" if scores else "no_scores"

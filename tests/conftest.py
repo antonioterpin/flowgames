@@ -15,6 +15,17 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 # overlay itself point this at their own fixtures.
 os.environ.setdefault("FLOWGAMES_LOCAL_CONFIG", "/nonexistent/local.yaml")
 
+# Keep the PID registry (flowgames.pids) out of the developer's real
+# ~/.cache for the whole suite, subprocess-spawning tests included: test
+# runs register plenty of short-lived processes, and their records must
+# not mix with the machine's real recovery state. Tests of the registry
+# itself override this per test.
+import tempfile
+
+os.environ.setdefault(
+    "FLOWGAMES_PID_DIR", tempfile.mkdtemp(prefix="flowgames-test-pids-")
+)
+
 import socket
 import time
 from collections.abc import Callable, Iterable

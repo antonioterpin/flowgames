@@ -19,6 +19,7 @@ from experiments.open_loop_optimization.common.solvers.base import (
     Solver,
     SolverResult,
 )
+from flowgames.pids import track_current_process
 
 
 class ArtifactsDirFactory(Protocol):
@@ -74,6 +75,10 @@ def run_solver(
             f"Solver '{solver_name}' is registered but not yet implemented "
             f"(scaffold). Implemented solvers: {sorted(IMPLEMENTED_SOLVERS)}."
         )
+
+    # Register the dispatcher for post-crash recovery; each trial's
+    # process group gets its own record from the evaluator.
+    track_current_process(f"olo_dispatcher:{solver_name}")
 
     artifacts_dir: Path = artifacts_dir_for(base_cfg=cfg)
 

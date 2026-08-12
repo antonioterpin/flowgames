@@ -16,6 +16,7 @@ from typing import Any
 
 import psutil
 
+from flowgames import pids
 from flowgames.agents.types import AgentConfig, AgentsConfig
 
 # Shared info/lifecycle topic. The env forces every component onto its own
@@ -304,6 +305,8 @@ def force_kill_spawned(env: Any, *, tag: str) -> None:
             print(f"[{tag}] portal kill of '{name}' failed: {exc}")
         if pid:
             _sigkill_tree(pid, name, tag=tag)
+            # SIGKILLed: confirmed gone, so its recovery record goes too.
+            pids.unregister(pid)
 
 
 def _sigkill_tree(pid: int, name: str, *, tag: str) -> None:

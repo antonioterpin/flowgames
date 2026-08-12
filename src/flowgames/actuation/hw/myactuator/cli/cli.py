@@ -11,6 +11,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     to_canlib_bitrate,
 )
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 
 from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop
 from .helpers import parse_bitrate, parse_motor_speed
@@ -169,6 +170,9 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`); the
+    # atexit hook removes the record on every clean exit.
+    track_current_process("myactuator_cli")
     try:
         return args.func(args)
     finally:

@@ -13,11 +13,13 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import IO
 
 from omegaconf import DictConfig, OmegaConf
+
+from flowgames import pids
 
 _PORT_SCAN_LOW = 20000
 _PORT_SCAN_FALLBACK_HIGH = 32768
@@ -30,8 +32,8 @@ _SOCKET_PATH_MAX = 107
 _JOB_TOKEN_CHARS = 8
 
 
-class _Signaled(BaseException):
-    """A termination signal arrived while the isolated child was running."""
+class Signaled(BaseException):
+    """A termination signal arrived while a dispatched child was running."""
 
     def __init__(self, signum: int) -> None:
         """Record which signal arrived.
@@ -41,6 +43,41 @@ class _Signaled(BaseException):
         """
         super().__init__(signum)
         self.signum = signum
+
+
+# Backwards-compatible private alias (the class predates its export).
+_Signaled = Signaled
+
+
+def _raise_signaled(signum: int, _frame: object) -> None:
+    """Signal handler: surface a termination signal as :class:`Signaled`.
+
+    Args:
+        signum: The signal delivered to this process.
+        _frame: The interrupted stack frame.
+
+    Raises:
+        Signaled: Always, carrying ``signum``.
+    """
+    raise Signaled(signum)
+
+
+@contextlib.contextmanager
+def sigterm_raises() -> Iterator[None]:
+    """Turn SIGTERM into a :class:`Signaled` exception inside the context.
+
+    A child spawned with ``start_new_session`` never receives the
+    signals sent to its dispatcher, so the dispatcher must catch its own
+    termination and reap the child's group. Enter this context *before*
+    the spawn: the handler then covers the window between ``Popen`` and
+    the wait, and it is uninstalled on exit -- before the teardown the
+    exception triggers -- so a second signal cannot re-enter it.
+    """
+    previous = signal.signal(signal.SIGTERM, _raise_signaled)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def kill_process_group(proc: subprocess.Popen[str]) -> None:
@@ -245,6 +282,15 @@ def run_resolved_config(
                     text=True,
                     start_new_session=True,
                 )
+                # start_new_session makes the child its own group leader
+                # (pgid == pid); record the group so an abrupt dispatcher
+                # death still leaves a reapable trace.
+                pids.register(
+                    f"isolated:{run_one_module}",
+                    pid=proc.pid,
+                    pgid=proc.pid,
+                    kill_group=True,
+                )
                 readers = start_pipe_readers(proc, out_chunks, err_chunks)
                 returncode = proc.wait()
             finally:
@@ -253,6 +299,7 @@ def run_resolved_config(
             if proc is not None:
                 kill_process_group(proc)
                 proc.wait()
+                pids.unregister(proc.pid)
             await_pipe_quiescence(readers, out_chunks, err_chunks)
             if isinstance(error, KeyboardInterrupt):
                 # Ctrl-C is the demo's documented stop; the child's group
@@ -265,6 +312,7 @@ def run_resolved_config(
 
         assert proc is not None, "A completed wait implies a launched child."
         await_pipe_quiescence(readers, out_chunks, err_chunks)
+        pids.unregister(proc.pid)
         if returncode != 0:
             kill_process_group(proc)
             raise subprocess.CalledProcessError(

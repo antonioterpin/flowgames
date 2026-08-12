@@ -19,6 +19,7 @@ invoking it.
 
 from __future__ import annotations
 
+import signal
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -26,12 +27,24 @@ import goggles as gg
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.assemble import force_kill_spawned
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.pids import track_current_process
 
 __all__ = ["run_flowgames_experiment"]
 
 _RewardFn = Callable[[FlowGamesEnvironmentState], float]
+
+
+def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
+    """SIGTERM handler: re-raise as KeyboardInterrupt to unwind the run.
+
+    ``portal`` kills a parent's children only through Python cleanup
+    (per-process ``atexit`` hooks); the default SIGTERM death skips all
+    of it and orphans the whole component tree with the hardware live.
+    """
+    raise KeyboardInterrupt
 
 
 def run_flowgames_experiment(
@@ -75,6 +88,10 @@ def run_flowgames_experiment(
     env_config["training_run_name"] = training_run_name
     env_config["wandb_extras"] = dict(wandb_extras or {})
 
+    # Register for post-crash recovery: the record outlives this process
+    # only on an abrupt exit, where `python -m flowgames.pids` finds it.
+    track_current_process(f"experiment:{log_tag}")
+
     env: FlowGamesEnvironment = FlowGamesEnvironment(
         config=env_config,
         agents_config=agents_config,
@@ -84,6 +101,10 @@ def run_flowgames_experiment(
         reward_fns=reward_fns,
     )
 
+    # SIGTERM behaves like Ctrl-C so a `kill` unwinds through the same
+    # ordered teardown instead of orphaning the component processes.
+    previous_sigint = signal.getsignal(signal.SIGINT)
+    previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     try:
         print(f"[{log_tag}] Setting up environment...")
         env.setup()
@@ -93,8 +114,23 @@ def run_flowgames_experiment(
             print(f"[{log_tag}] Env shutdown completed successfully.")
         else:
             print(f"[{log_tag}] Env shutdown did not complete successfully.")
+    except KeyboardInterrupt:
+        print(f"[{log_tag}] Interrupted; tearing down.")
     finally:
-        print(f"[{log_tag}] Shutting down...")
-        env.request_shutdown(wait=True)
-        gg.finish()
-        print(f"[{log_tag}] Shutdown complete.")
+        # Ignore further signals so an impatient second Ctrl-C cannot cut
+        # the teardown short and orphan the tree it is reaping.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            print(f"[{log_tag}] Shutting down...")
+            env.request_shutdown(wait=True)
+        finally:
+            try:
+                # The cooperative stop can miss a node still starting up;
+                # the sweep guarantees nothing the env spawned survives.
+                force_kill_spawned(env, tag=log_tag)
+            finally:
+                gg.finish()
+                signal.signal(signal.SIGINT, previous_sigint)
+                signal.signal(signal.SIGTERM, previous_sigterm)
+                print(f"[{log_tag}] Shutdown complete.")

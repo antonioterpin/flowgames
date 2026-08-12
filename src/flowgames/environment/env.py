@@ -23,6 +23,7 @@ from tinyros import (
     TinySubscription,
 )
 
+from flowgames import pids
 from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.clock import ClockConfig, run_clock
 from flowgames.environment.finite_state_machine import (
@@ -635,6 +636,11 @@ class FlowGamesEnvironment(FlowGamesNode):
                         process_name, ComponentStatus(state="starting")
                     )
             process.start()
+            # Post-crash recovery trace: the record is removed only once
+            # this env confirms the process dead (close()/kill_process);
+            # whatever survives an abrupt env death stays findable via
+            # `python -m flowgames.pids`.
+            pids.register(f"{self.name}:{process_name}", pid=process.pid)
 
             logger.info(
                 f"Started process '{process_name}' "
@@ -664,6 +670,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     process_name, process, process_type="agent"
                 )
             process.start()
+            pids.register(f"{self.name}:{process_name}", pid=process.pid)
 
             logger.info(
                 f"Started process '{process_name}' "
@@ -1704,6 +1711,14 @@ class FlowGamesEnvironment(FlowGamesNode):
                     f"it."
                 )
                 self.kill_process(process_name)
+
+        # Every process confirmed dead leaves the PID registry; a record
+        # that survives this sweep marks a process close() failed to
+        # reap, left for `python -m flowgames.pids` to recover.
+        for process in self.state.processes.values():
+            pid = getattr(process, "pid", None)
+            if pid is not None and not process.running:
+                pids.unregister(pid)
         components_shutdown_time = (
             time.perf_counter() - start_time_components_shutdown
         )
@@ -1736,9 +1751,15 @@ class FlowGamesEnvironment(FlowGamesNode):
             process_name: The name of the process to kill.
         """
         loggers[self.name].summary.info(f"Killing process {process_name}.")
+        process = self.state.processes.get(process_name)
+        pid = getattr(process, "pid", None)
         try:
             with self.state_lock:
                 self.state = self.state.kill_process(process_name)
+            # Only after a successful kill: a failed kill leaves the
+            # process alive, and its registry record must survive it.
+            if pid is not None:
+                pids.unregister(pid)
         except AssertionError:
             # portal.Process.kill asserts started; ignore non-started
             # processes

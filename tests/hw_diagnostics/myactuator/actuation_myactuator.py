@@ -16,6 +16,7 @@ import numpy as np
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
 from flowgames.actuation.hw import ActuatorMyActuator
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from tests.hw_diagnostics._harness import (
     MotorSpec,
     PacedLoop,
@@ -264,6 +265,9 @@ def main() -> None:
     specs: list[MotorSpec] = args.motor
 
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`);
+    # the atexit hook removes the record on every clean exit.
+    track_current_process("diag:myactuator")
     config = load_local_config("myactuator", path=args.config)
 
     if args.detect_channel:

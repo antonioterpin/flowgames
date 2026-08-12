@@ -316,5 +316,7 @@ Shutdown is performed via `close()` and follows a fixed sequence:
 
 Graceful shutdown of hardware resources is delegated to the corresponding external nodes.
 
+**PID registry**: the environment registers every process it spawns in the central PID registry (`flowgames/pids.py`) right after `start()`, and removes the record only once the process is confirmed dead (the `close()` sweep, `kill_process`, or the entry points' `force_kill_spawned`). A record that outlives the environment is therefore exactly the trace of a process shutdown failed to reap; `python -m flowgames.pids` (or `scripts/reap_orphans.sh`) lists and reaps them, guarded against PID reuse by the recorded kernel starttime.
+
 > [!WARNING]
-> **No guarantees under `SIGKILL`**: If the process is killed with `SIGKILL`, no cleanup code runs. External processes may remain alive, and hardware may stay in its last commanded state. Use `SIGKILL` only as a last resort.
+> **No guarantees under `SIGKILL`**: If the process is killed with `SIGKILL`, no cleanup code runs. External processes may remain alive, and hardware may stay in its last commanded state. Use `SIGKILL` only as a last resort, and recover with the PID registry above (see the [manual testing guide](../manual-testing.md#resource-management-and-cleanup) for the full procedure, including putting the hardware back in a safe state).

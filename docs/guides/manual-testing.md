@@ -40,9 +40,18 @@ A run that is allowed to unwind cleans up after itself--there is nothing
 to do by hand between two normal tests. Ctrl-C, `kill` (`SIGTERM`) and an
 unhandled exception all leave through the same teardown:
 
-- The long-running entry points (viewer demos, dashboard, viewer) map
-  `SIGTERM` onto Ctrl-C and then *ignore* further signals while tearing
+- Every long-running entry point (viewer demos, dashboard, viewer, the
+  replay/experiment lifecycle, the open-loop sweep dispatcher) maps
+  `SIGTERM` onto Ctrl-C and then *ignores* further signals while tearing
   down, so an impatient second Ctrl-C cannot cut the teardown short.
+  This matters more than it looks: the component processes are killed
+  by Python cleanup (`atexit`), which a default `SIGTERM` death skips
+  entirely--without the mapping, a plain `kill` orphans the whole tree.
+- The open-loop sweep's trial subprocesses run detached
+  (`start_new_session`), so the terminal's Ctrl-C never reaches them;
+  the dispatcher catches its own interruption and reaps the trial's
+  whole process group before exiting
+  ([`evaluator.py`](../../src/experiments/open_loop_optimization/common/evaluator.py)).
 - [`FlowGamesEnvironment.close()`](../../src/flowgames/environment/env.py)
   drains in-flight RPCs, publishes `stop` to every component, joins the
   processes, and force-kills whatever is left--no node survives its
@@ -77,6 +86,36 @@ unhandled exception all leave through the same teardown:
 > for `kill -9` only when a process ignores `SIGTERM`, and then walk the
 > recovery below before the next test.
 
+### The PID registry
+
+Every process FlowGames launches leaves a trace for exactly this case
+([`flowgames/pids.py`](../../src/flowgames/pids.py)): entry points
+register themselves at startup, the environment registers every
+component/agent process it spawns, and the sweep dispatchers register
+each trial's process group. The record (pid, name, command line, and
+the kernel *starttime* that guards against PID reuse) lives in
+`~/.cache/flowgames/pids/` (`FLOWGAMES_PID_DIR` overrides) and is
+removed only when the exit is confirmed--so whatever survives an abrupt
+teardown is, by construction, listed there:
+
+```bash
+# What did the last crash leave behind? (default action: list)
+scripts/reap_orphans.sh
+
+# Reap the survivors: SIGTERM (their own teardown runs), then SIGKILL
+scripts/reap_orphans.sh kill --yes
+
+# Drop records of processes that are already dead
+scripts/reap_orphans.sh clean
+```
+
+`scripts/reap_orphans.sh` is a thin wrapper over
+`uv run python -m flowgames.pids`; both accept the same subcommands.
+Safety class: **software-only**--it signals only registry-recorded
+processes and never commands hardware, so after a kill the devices may
+still be in their last commanded state. Finish with the hardware
+recovery commands below.
+
 ### Check resource status
 
 After any abrupt exit (and before walking away from the machine), run:
@@ -101,10 +140,15 @@ Clear the orphans first: the recovery commands further down need the CAN
 channel and the serial ports those processes are still holding.
 
 ```bash
-# 1. Ask the leftovers to unwind (this still runs their teardown)
+# 1. Reap what the registry knows about (SIGTERM first, so their own
+#    teardown -- motors zeroed, laser disabled -- still runs)
+scripts/reap_orphans.sh kill --yes
+
+# 2. Fallback for anything the registry missed (e.g. a process from a
+#    checkout that predates it): ask every leftover to unwind
 pkill -u $USER python
 
-# 2. Only for what survives that: kill by PID (from ps aux output)
+# 3. Only for what survives that: kill by PID (from ps aux output)
 kill -9 <PID>
 ```
 
