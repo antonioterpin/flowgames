@@ -136,6 +136,8 @@ def build_ppo_drag_control_config(
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
+    train_epochs_per_episode: int,
+    train_batch_size: int,
     model_save_path: str,
     model_load_path: str | None = None,
     eval_only: bool = False,
@@ -163,6 +165,8 @@ def build_ppo_drag_control_config(
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
+        train_epochs_per_episode: PPO optimization passes over each episode.
+        train_batch_size: PPO minibatch size used during episode training.
         model_save_path: Path where the trained model is saved.
         model_load_path: Optional saved model to evaluate or resume from.
         eval_only: Run deterministic episodes from ``model_load_path``
@@ -182,6 +186,8 @@ def build_ppo_drag_control_config(
             flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
+        "train_epochs_per_episode": train_epochs_per_episode,
+        "train_batch_size": train_batch_size,
         "policy": "MlpPolicy",
         "model_save_path": model_save_path,
         "model_load_path": model_load_path,

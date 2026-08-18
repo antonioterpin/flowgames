@@ -110,6 +110,8 @@ def test_agent_action_size_is_cylinder_count(
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
+            train_epochs_per_episode=7,
+            train_batch_size=32,
             model_save_path="/tmp/model",
         ),
         build_dreamer_agent_config(
@@ -124,6 +126,22 @@ def test_agent_action_size_is_cylinder_count(
         ),
     ):
         env_wrapper = cfg["env_wrapper_config"]
+        if "train_epochs_per_episode" in cfg:
+            assert (
+                cfg["train_epochs_per_episode"] == 7
+            ), "The train_epochs_per_episode must reach the agent."
+            assert (
+                cfg["train_batch_size"] == 32
+            ), "The train_batch_size must reach the agent."
+            assert (
+                "n_steps" not in cfg
+            ), "The agent config must not have the old n_steps key."
+            assert (
+                "n_epochs" not in cfg
+            ), "The agent config must not have the old n_epochs key."
+            assert (
+                "batch_size" not in cfg
+            ), "The agent config must not have the old batch_size key."
         action_desc = env_wrapper["action_descriptions"][Topics.MOTOR_ACTION]
         assert (
             action_desc["size"] == n_cylinders

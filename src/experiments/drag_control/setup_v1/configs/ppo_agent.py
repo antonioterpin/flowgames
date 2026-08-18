@@ -19,6 +19,8 @@ def build_ppo_agent_config(
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
+    train_epochs_per_episode: int = 10,
+    train_batch_size: int = 64,
     model_save_path: str,
     model_load_path: str | None = None,
     eval_only: bool = False,
@@ -35,6 +37,8 @@ def build_ppo_agent_config(
             vision config.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.
+        train_epochs_per_episode: PPO optimization passes over each episode.
+        train_batch_size: PPO minibatch size used during episode training.
         model_save_path: Path to persist the trained model.
         model_load_path: Optional saved model to evaluate or resume from.
         eval_only: Run deterministic episodes instead of training.
@@ -52,6 +56,8 @@ def build_ppo_agent_config(
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
+        train_epochs_per_episode=train_epochs_per_episode,
+        train_batch_size=train_batch_size,
         model_save_path=model_save_path,
         model_load_path=model_load_path,
         eval_only=eval_only,

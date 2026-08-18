@@ -1,6 +1,8 @@
 # PPO agent
 type: ppo
 max_episodes: 60
+train_epochs_per_episode: 10
+train_batch_size: 64
 flow: true
 estimator: dis_jax
 # Optional saved model to evaluate or resume from (absolute path).

@@ -15,6 +15,9 @@ import pytest
 
 from experiments.drag_control.common.viewer import maybe_add_viewer
 from experiments.drag_control.setup_v0.build_config import (
+    build_env_config as build_env_config_v0,
+)
+from experiments.drag_control.setup_v0.build_config import (
     build_viewer_config as build_viewer_config_v0,
 )
 from experiments.drag_control.setup_v0.configs.agents import (
@@ -22,6 +25,9 @@ from experiments.drag_control.setup_v0.configs.agents import (
 )
 from experiments.drag_control.setup_v0.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v0.reward_fns import reward_fns
+from experiments.drag_control.setup_v1.build_config import (
+    build_env_config as build_env_config_v1,
+)
 from experiments.drag_control.setup_v1.build_config import (
     build_motor_layout,
 )
@@ -182,10 +188,47 @@ def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
         "torque.filtered"
     ], "The viewer observes exactly what its panels stream."
 
+
+def test_v0_environment_config_does_not_register_a_viewer() -> None:
+    """Building the environment config does not mutate agent wiring."""
+    build_env_config_v0(
+        training_run_name="ppo-test",
+        max_episodes=2,
+        max_steps_per_episode=10,
+        prop_baseline=0.23,
+        reset_settle_s=0.0,
+        experiment_name="drag_control_v0",
+        reset_sim=False,
+        vision_required=False,
+    )
     without = build_agents_config(False)
     assert (
         VIEWER_AGENT_ID not in without.agents
     ), "Without a viewer spec the agents config must stay single-agent."
+
+
+def test_v1_environment_config_builds_for_the_motor_layout() -> None:
+    """The environment reset config accepts the resolved motor layout."""
+    layout = build_motor_layout(
+        prop_ids=[19],
+        prop_speeds_rpm=[300.0],
+        cylinder_ids=[1],
+        cylinder_max_rpm=150.0,
+    )
+
+    config = build_env_config_v1(
+        training_run_name="layout-test",
+        layout=layout,
+        max_episodes=2,
+        max_steps_per_episode=10,
+        reset_settle_s=0.0,
+        experiment_name="drag_control_v1",
+        reset_sim=False,
+        vision_required=False,
+    )
+    assert (
+        config["max_steps_per_episode"] == 10
+    ), "The configured episode step limit must be preserved."
 
 
 def test_agents_config_rejects_a_spec_without_a_reward_key() -> None:

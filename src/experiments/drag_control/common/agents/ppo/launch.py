@@ -17,13 +17,12 @@ from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 from flowgames.types import ActionValue
 
+from .episode_training import DeferredResetDummyVecEnv, learn_during_resets
 from .utils import input_checks
 
 # Valid PPO hyperparameter keys that can be passed to PPO constructor
 VALID_PPO_KWARGS = {
     "learning_rate",
-    "n_steps",
-    "batch_size",
     "gamma",
     "gae_lambda",
     "clip_range",
@@ -32,6 +31,11 @@ VALID_PPO_KWARGS = {
     "max_grad_norm",
     "verbose",
     "device",
+}
+
+PPO_TRAINING_KWARG_MAP = {
+    "train_epochs_per_episode": "n_epochs",
+    "train_batch_size": "batch_size",
 }
 
 
@@ -192,16 +196,25 @@ def launch_ppo_agent(
         _evaluate(str(load_path), env)
         return
 
+    training_env = DeferredResetDummyVecEnv(env)
+
     # Filter config to only include valid PPO kwargs
     ppo_kwargs = {k: v for k, v in config.items() if k in VALID_PPO_KWARGS}
+    ppo_kwargs.update(
+        {
+            sb3_name: config[experiment_name]
+            for experiment_name, sb3_name in PPO_TRAINING_KWARG_MAP.items()
+            if experiment_name in config
+        }
+    )
 
     try:
         if load_path:
             # Resume: restore weights and optimizer, then train this
             # run's own step budget on top.
-            model = PPO.load(str(load_path), env=env, device="cpu")
+            model = PPO.load(str(load_path), env=training_env, device="cpu")
         else:
-            model = PPO(policy=policy, env=env, **ppo_kwargs)
+            model = PPO(policy=policy, env=training_env, **ppo_kwargs)
     except Exception as e:
         raise RuntimeError(
             f"Failed to create PPO model: {e}\n" f"PPO kwargs:\n{ppo_kwargs}"
@@ -218,16 +231,15 @@ def launch_ppo_agent(
     saver = _SaveLatestAndBest(latest_path=latest_path, best_path=best_path)
 
     try:
-        try:
-            model.learn(total_timesteps=total_timesteps, callback=saver)
-        except FlowGamesRunDoneError:
-            # SB3 collects full n_steps rollout chunks, so the last chunk
-            # can overrun the environment's episode budget; the run ending
-            # mid-collection still leaves a model worth keeping.
-            pass
+        learn_during_resets(
+            model,
+            training_env,
+            total_timesteps=total_timesteps,
+            callback=saver,
+        )
         model.save(latest_path)
     finally:
-        env.close()
+        training_env.close()
 
 
 def _evaluate(load_path: str, env: Any) -> None:
