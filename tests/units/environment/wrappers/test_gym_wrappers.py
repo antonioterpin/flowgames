@@ -23,6 +23,8 @@ import gymnasium.spaces
 import numpy as np
 import pytest
 
+from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.phase_clock import PHASE_CLOCK_OBS_KEY
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -472,8 +474,12 @@ def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
     )
     network_config = MagicMock()
     network_config.get_node_by_name.return_value.host = "10.0.0.7"
-    agents_config = MagicMock()
-    agents_config.env_agent_rpc_port = 5555
+    agents_config = AgentsConfig(
+        obs_barrier=False,
+        env_agent_rpc_port=5555,
+        env_agent_server_name="test",
+        agents={"agent_0": AgentConfig()},
+    )
 
     env = spec.make_env(
         {
@@ -497,6 +503,48 @@ def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
     assert (
         env.rpc_port == 5555
     ), f"The port must be resolved from the network config, got {env.rpc_port}"
+
+
+def test_make_env_advertises_enabled_phase_clock_without_mutating_config(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """The shared factory adds the optional clock shape for both APIs."""
+    monkeypatch.setattr(
+        _CLIENT,
+        lambda *args, **kwargs: FakePortalClient([make_ready_feedback()]),
+    )
+    network_config = MagicMock()
+    network_config.get_node_by_name.return_value.host = "localhost"
+    agents_config = AgentsConfig(
+        obs_barrier=False,
+        env_agent_rpc_port=5555,
+        env_agent_server_name="test",
+        agents={"agent_0": AgentConfig(phase_clock_hz=1.0)},
+    )
+    original_shapes = dict(obs_shapes)
+
+    env = spec.make_env(
+        {
+            "env_node_name": "env",
+            "agent_id": "agent_0",
+            "action_descriptions": action_descriptions,
+            "obs_shapes": obs_shapes,
+            "obs_polling_freq": 100.0,
+        },
+        agents_config,
+        network_config,
+    )
+
+    assert env.observation_space[PHASE_CLOCK_OBS_KEY].shape == (
+        2,
+    ), "Enabled phase-clock must yield a Box of shape (2,)"
+    assert (
+        obs_shapes == original_shapes
+    ), f"make_env must not mutate the caller's obs_shapes, got {obs_shapes}"
 
 
 def test_gym_step_returns_the_four_tuple(
