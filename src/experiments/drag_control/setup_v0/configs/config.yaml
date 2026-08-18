@@ -56,9 +56,9 @@ vision:
   flow_width: 16
   publish:
     image: false
-    flow: true
+    flow: ${agent.flow}
   log:
-    flow: true
+    flow: ${agent.flow}
 
 hydra:
   searchpath:

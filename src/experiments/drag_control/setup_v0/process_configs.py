@@ -10,6 +10,7 @@ from experiments.drag_control.common.agent_spec import (
 from experiments.drag_control.common.node_configs import (
     load_filter_bank_config,
     load_vision_config,
+    resolve_vision_config_demand,
 )
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.dreamer_agent import (
@@ -70,6 +71,9 @@ def build_process_configs(
         flow_topic=Topics.VISION_FLOW,
         overrides=vision_overrides,
     )
+    vision_config, vision_required = resolve_vision_config_demand(
+        vision_config, flow_required=flow_field
+    )
     flow_shape = (
         int(vision_config["flow_height"]),
         int(vision_config["flow_width"]),
@@ -113,7 +117,7 @@ def build_process_configs(
                 "eval is not implemented for the dreamer agent yet."
             )
 
-    return {
+    configs = {
         Nodes.PROP: {
             "type": "propellers",
             "launch_fn_name": "launch_actuator",
@@ -124,11 +128,17 @@ def build_process_configs(
             "launch_fn_name": "launch_actuator",
             "config": load_shared_config("maxon"),
         },
-        Nodes.VISION: {
-            "type": "vision",
-            "launch_fn_name": "launch_camera",
-            "config": vision_config,
-        },
+        **(
+            {
+                Nodes.VISION: {
+                    "type": "vision",
+                    "launch_fn_name": "launch_camera",
+                    "config": vision_config,
+                }
+            }
+            if vision_required
+            else {}
+        ),
         Nodes.TORQUE: {
             "type": "torque",
             "launch_fn_name": "launch_torque_sensor",
@@ -145,3 +155,4 @@ def build_process_configs(
             "config": agent_cfg,
         },
     }
+    return configs

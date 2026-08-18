@@ -28,7 +28,10 @@ from experiments.drag_control.setup_v0.configs.agents import (
     Agents,
     build_agents_config,
 )
-from experiments.drag_control.setup_v0.configs.network import NETWORK_CONFIG
+from experiments.drag_control.setup_v0.configs.network import (
+    NETWORK_CONFIG,
+    Nodes,
+)
 from experiments.drag_control.setup_v0.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs,
@@ -97,16 +100,6 @@ def main(cfg: DictConfig) -> None:
         cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
     )
     try:
-        env_config: dict[str, Any] = build_env_config(
-            training_run_name=training_run_name,
-            max_episodes=max_episodes,
-            max_steps_per_episode=max_steps_per_episode,
-            prop_baseline=float(cfg.prop_baseline),
-            reset_settle_s=float(cfg.reset_settle_s),
-            experiment_name=EXPERIMENT_NAME,
-            reset_sim=channel is not None,
-        )
-
         process_configs: dict[str, dict[str, Any]] = build_process_configs(
             agent_type=agent_type,
             flow_field=flow_field,
@@ -119,6 +112,16 @@ def main(cfg: DictConfig) -> None:
             oracle_sine=oracle_sine,
             agent_load_model=agent_load_model,
             agent_eval=agent_eval,
+        )
+        env_config: dict[str, Any] = build_env_config(
+            training_run_name=training_run_name,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            prop_baseline=float(cfg.prop_baseline),
+            reset_settle_s=float(cfg.reset_settle_s),
+            experiment_name=EXPERIMENT_NAME,
+            reset_sim=channel is not None,
+            vision_required=Nodes.VISION in process_configs,
         )
 
         (
