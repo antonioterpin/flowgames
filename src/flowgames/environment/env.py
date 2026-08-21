@@ -31,7 +31,6 @@ from flowgames.environment.finite_state_machine import (
     ObsFreshness,
 )
 from flowgames.environment.phase_clock import (
-    PHASE_CLOCK_OBS_KEY,
     phase_clock_observation,
 )
 from flowgames.environment.state import (
@@ -54,7 +53,7 @@ from flowgames.environment.utils import (
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.transport import FlowGamesNode, wait_for_delivery
-from flowgames.types import ObservationValue
+from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
 

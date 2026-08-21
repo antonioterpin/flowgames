@@ -6,6 +6,8 @@ import jax
 import numpy as np
 from numpy.typing import NDArray
 
+PHASE_CLOCK_OBS_KEY = "phase_clock"
+
 # We use a sentinel (https://en.wikipedia.org/wiki/Sentinel_value) to mark
 # "error_message was not provided"
 # so that update() can distinguish from "error_message=None".

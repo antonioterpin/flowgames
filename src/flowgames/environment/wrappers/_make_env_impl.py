@@ -8,9 +8,9 @@ from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.phase_clock import (
-    PHASE_CLOCK_OBS_KEY,
     PHASE_CLOCK_OBS_SHAPE,
 )
+from flowgames.types import PHASE_CLOCK_OBS_KEY
 
 if TYPE_CHECKING:
     from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv

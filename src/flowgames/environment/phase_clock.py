@@ -6,7 +6,6 @@ import math
 
 import numpy as np
 
-PHASE_CLOCK_OBS_KEY = "phase_clock"
 PHASE_CLOCK_OBS_SHAPE = (2,)
 
 

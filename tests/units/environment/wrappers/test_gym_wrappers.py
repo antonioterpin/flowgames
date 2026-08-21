@@ -24,7 +24,6 @@ import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
-from flowgames.environment.phase_clock import PHASE_CLOCK_OBS_KEY
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -34,6 +33,7 @@ from flowgames.environment.wrappers.gymnasium_env import FlowGamesGymnasiumEnv
 from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
     make_env as make_gymnasium_env,
 )
+from flowgames.types import PHASE_CLOCK_OBS_KEY
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
