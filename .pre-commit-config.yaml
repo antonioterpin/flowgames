@@ -3,22 +3,22 @@ repos:
     rev: 25.9.0
     hooks:
       - id: black
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^third_party/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.1
     hooks:
       - id: ruff
         stages: [pre-commit, pre-push]
-        # Vendored Dreamer code is outside the project's lint contract.
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        # The DreamerV3 submodule is outside the project's lint contract.
+        exclude: ^third_party/
         args: ["--fix"]
 
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.19.0
     hooks:
       - id: pyupgrade
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^third_party/
         args: [--py310-plus]  # Enforce Python 3.10+ syntax
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -26,9 +26,9 @@ repos:
     hooks:
       - id: check-yaml
       - id: end-of-file-fixer
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^third_party/
       - id: trailing-whitespace
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^third_party/
 
   - repo: local
     hooks:
@@ -53,7 +53,7 @@ repos:
         entry: scripts/check_comment_hygiene.py
         language: script
         types_or: [python, markdown]
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/(dreamerv3|embodied)/
+        exclude: ^third_party/
       - id: lint-conventions
         name: lint-conventions
         # language: script for the same reason as the hooks above -- it runs
@@ -62,7 +62,7 @@ repos:
         language: script
         files: ^(src|tests|scripts)/
         types: [python]
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/
+        exclude: ^third_party/
       - id: assert-messages
         name: assert-messages
         # language: script for the same reason as the hooks above -- it runs
@@ -71,7 +71,7 @@ repos:
         language: script
         files: ^(src|tests)/
         types: [python]
-        exclude: ^src/experiments/drag_control/common/agents/dreamer/
+        exclude: ^third_party/
       - id: pytest
         name: pytest
         # -p randomly re-enables pytest-randomly, which pyproject.toml turns

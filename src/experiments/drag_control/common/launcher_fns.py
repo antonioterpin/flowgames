@@ -47,7 +47,7 @@ def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
 
 def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the Dreamer launcher lazily (imports gym/dreamer)."""
-    from experiments.drag_control.common.agents.dreamer import (  # noqa: PLC0415 - heavy vendored tree imported at launch
+    from experiments.drag_control.common.agents.dreamer import (  # noqa: PLC0415 - the DreamerV3 submodule (JAX) is imported at launch
         launch_dreamer_agent,
     )
 

@@ -11,8 +11,12 @@ If you do not have it yet, install it with:
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-To provision the local environment with development tools only:
+To provision the local environment with development tools only (the
+DreamerV3 fork is a git submodule under `third_party/`; an existing clone
+fetches it with the first line, a fresh one with `git clone
+--recurse-submodules`):
 ```sh
+git submodule update --init
 uv sync --extra dev
 ```
 

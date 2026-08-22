@@ -20,6 +20,8 @@ REQUIRED_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
 OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "steps": (int, float),
     "save_every": (int, float),
+    "dreamer_overrides": dict,
+    "model_load_path": (str, type(None)),
 }
 
 REQUIRED_ENV_WRAPPER_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {

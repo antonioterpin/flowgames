@@ -8,7 +8,7 @@ from typing import Any
 import goggles as gg
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.common.agents.dreamer.dreamerv3.main import main
+from experiments.drag_control.common.agents.dreamer import runner
 from experiments.drag_control.common.agents.dreamer.utils import input_checks
 from flowgames.agents.types import AgentsConfig
 from flowgames.logging import attach_console
@@ -21,23 +21,24 @@ def launch_dreamer_agent(
 ) -> None:
     """Launch Dreamer training.
 
-    This launcher is a wrapper around the Dreamer main training loop that:
-    - Validates the configuration
-    - Loads and merges selected Dreamer configs (e.g., size25m, flowgames)
-    - Creates the appropriate gym environment
-    - Runs Dreamer training
+    This launcher validates the configuration, resolves the Dreamer config
+    from the selected blocks (see ``runner.build_config``), and runs the
+    fork's parallel training on the FlowGames environment.
 
     Args:
         config: Configuration dictionary containing:
             - env_wrapper_config: FlowGames environment wrapper configuration
             - dreamer_configs: List of Dreamer config names to merge
             (e.g.,["flowgames", "size25m"])
+            - dreamer_overrides: Dotted Dreamer config keys applied last
+            (optional)
             - logdir: Logdir template
             - total_timesteps: Total training timesteps
             - verbose: Verbosity level
             - model_save_path: Path to save trained model
             - steps: Training duration in steps (optional)
             - save_every: Checkpoint save frequency (optional)
+            - model_load_path: Checkpoint to resume from (optional)
         agents_config: FlowGames agents configuration
         network_config: FlowGames network configuration
     """
@@ -68,8 +69,13 @@ def launch_dreamer_agent(
         # Extract Dreamer config selections and environment configs
         dreamer_config_dict = {
             "dreamer_configs": config["dreamer_configs"],
+            "dreamer_overrides": config.get("dreamer_overrides") or {},
             "logdir": config["logdir"],
         }
+        if dreamer_config_dict["dreamer_overrides"]:
+            logger.info(
+                f"Dreamer overrides: {dreamer_config_dict['dreamer_overrides']}"
+            )
 
         # Pass steps limit if provided (for limited episode runs on real
         # hardware)
@@ -87,15 +93,10 @@ def launch_dreamer_agent(
             dreamer_config_dict["from_checkpoint"] = config["model_load_path"]
             logger.info(f"Resuming from checkpoint {config['model_load_path']}")
 
-        # Call main() with config selections and environment configuration
-        # The main function will:
-        # 1. Load and merge selected Dreamer configs (e.g., flowgames, size25m)
-        # 2. Set up the logdir and training checkpoint directory
-        # 3. Create the world model, actor, and critic
-        # 4. Use make_env with our FlowGames environment
-        # 5. Run the training loop
-        main(
-            dreamer_config_dict,
+        dreamer_config = runner.build_config(dreamer_config_dict)
+        logger.info(f"Dreamer logdir: {dreamer_config.logdir}")
+        runner.run(
+            dreamer_config,
             env_wrapper_config,
             agents_config,
             network_config,

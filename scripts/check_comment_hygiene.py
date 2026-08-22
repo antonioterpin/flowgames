@@ -37,7 +37,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src", "tests", "scripts", "docs", ".claude")
-EXCLUDED = ("src/experiments/drag_control/common/agents/dreamer/",)
 DEFAULT_LIMIT = 80
 FENCE = "```"
 
@@ -225,10 +224,6 @@ def default_paths() -> list[Path]:
         for root in SCAN_ROOTS
         for suffix in ("*.py", "*.md")
         for path in (REPO_ROOT / root).rglob(suffix)
-        if not any(
-            str(path.relative_to(REPO_ROOT)).startswith(excluded)
-            for excluded in EXCLUDED
-        )
     )
 
 

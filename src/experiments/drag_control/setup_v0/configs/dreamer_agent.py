@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from experiments.drag_control.common.agent_builders import (
@@ -27,6 +28,8 @@ def build_dreamer_agent_config(
     model_save_path: str,
     logdir: str,
     model_load_path: str | None = None,
+    dreamer_configs: Sequence[str] | None = None,
+    dreamer_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build Dreamer agent config for the single-cylinder v0 setup.
 
@@ -39,6 +42,9 @@ def build_dreamer_agent_config(
         model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory.
         model_load_path: Optional checkpoint to resume from.
+        dreamer_configs: Dreamer config blocks merged in order; the shared
+            default selection when omitted.
+        dreamer_overrides: Dotted Dreamer config keys applied last.
 
     Returns:
         The Dreamer agent config dict for the v0 drag_control setup.
@@ -56,4 +62,6 @@ def build_dreamer_agent_config(
         model_save_path=model_save_path,
         logdir=logdir,
         model_load_path=model_load_path,
+        dreamer_configs=dreamer_configs,
+        dreamer_overrides=dreamer_overrides,
     )

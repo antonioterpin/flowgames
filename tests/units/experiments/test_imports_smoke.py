@@ -6,19 +6,15 @@ definition time would break a launcher only when it is run. Importing every
 module surfaces that immediately. (Runtime wiring -- e.g. AgentsConfig.make
 signatures called inside functions -- is covered by the per-experiment tests.)
 
-Two subtrees get special handling so this stays green under CI, which installs
-``uv sync --extra dev`` only (no ``stable-baselines3`` extra):
+One subtree gets special handling so this stays green under CI, which
+installs ``uv sync --extra dev`` only (no ``stable-baselines3`` extra):
+modules importing a distribution that ships only in an **optional extra**
+(``stable-baselines3``) are turned into a ``skip`` naming the extra, rather
+than a hard failure, when that extra is absent.
 
-- The **vendored DreamerV3 / embodied** tree is pruned from the walk. Its
-  package ``__init__`` eagerly imports ``dreamerv3.main``, whose import side
-  effects (``sys.path.insert``, a global log-handler attach, and jax init)
-  must not run at collection -- and under ``filterwarnings = ["error"]`` a
-  leaked ``ResourceWarning`` could fail an unrelated test. Pruning happens
-  *before* descent: ``pkgutil`` imports a package to recurse into it, so
-  merely filtering the results is not enough.
-- Modules importing a distribution that ships only in an **optional extra**
-  (``stable-baselines3``) are turned into a ``skip`` naming the extra, rather
-  than a hard failure, when that extra is absent.
+The Dreamer launcher package imports the DreamerV3 submodule (JAX, ninjax)
+at import time; ``conftest.py`` makes the submodule importable, so it walks
+like any other package.
 """
 
 from __future__ import annotations
@@ -31,12 +27,6 @@ import pytest
 
 import experiments
 
-# Vendored DreamerV3 / embodied subtree. Its ``__init__`` eagerly imports the
-# vendored ``dreamerv3.main`` (sys.path.insert, global log-handler attach, jax
-# init), so the package cannot be imported without those side effects -- we
-# prune the whole subtree from the walk before ever importing it.
-_VENDORED_ROOT: str = "experiments.drag_control.common.agents.dreamer"
-
 # Distribution -> optional extra that ships it. When the extra is absent,
 # importing a module that needs it raises ``ModuleNotFoundError`` and we skip.
 # ``elements`` / ``portal`` / ``gym`` / ``gymnasium`` are *core* dependencies
@@ -47,28 +37,15 @@ _OPTIONAL_EXTRA_BY_DISTRIBUTION: dict[str, str] = {
 }
 
 
-def _is_vendored(name: str) -> bool:
-    """Return whether a dotted module name is in the vendored dreamer subtree.
-
-    Args:
-        name: Dotted module name to test.
-
-    Returns:
-        True if ``name`` is the vendored root or one of its descendants.
-    """
-    return name == _VENDORED_ROOT or name.startswith(_VENDORED_ROOT + ".")
-
-
 def _collect_modules(
     path: Iterable[str], prefix: str, names: list[str]
 ) -> None:
-    """Recursively record importable module names, pruning the vendored tree.
+    """Recursively record importable module names.
 
-    Packages are imported to enumerate their submodules; the vendored subtree
-    is skipped *before* that import so its side effects never run at
-    collection. A package that cannot be imported (e.g. it needs an optional
-    extra) is still recorded -- the parametrized test imports it and skips or
-    fails as appropriate -- but its submodules are not enumerated.
+    Packages are imported to enumerate their submodules. A package that
+    cannot be imported (e.g. it needs an optional extra) is still recorded
+    -- the parametrized test imports it and skips or fails as appropriate --
+    but its submodules are not enumerated.
 
     Args:
         path: Package search path to iterate (a package ``__path__``).
@@ -77,8 +54,6 @@ def _collect_modules(
     """
     for info in pkgutil.iter_modules(path, prefix):
         name = info.name
-        if _is_vendored(name):
-            continue
         names.append(name)
         if info.ispkg:
             try:
@@ -92,8 +67,7 @@ def _all_modules() -> list[str]:
     """Discover every importable module under the experiments package.
 
     Returns:
-        Sorted, de-duplicated dotted names of all submodules, excluding the
-        vendored DreamerV3 / embodied subtree.
+        Sorted, de-duplicated dotted names of all submodules.
     """
     names: list[str] = []
     _collect_modules(experiments.__path__, experiments.__name__ + ".", names)

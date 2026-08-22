@@ -18,6 +18,9 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          # Collection imports every test module, Dreamer's included.
+          submodules: true
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7

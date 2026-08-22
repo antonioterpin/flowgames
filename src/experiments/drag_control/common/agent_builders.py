@@ -21,12 +21,19 @@ flow observation shape follows the composed vision config
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 __all__ = [
+    "DEFAULT_DREAMER_CONFIGS",
     "build_dreamer_drag_control_config",
     "build_ppo_drag_control_config",
 ]
+
+# Dreamer config blocks a run merges unless the agent config selects others:
+# the FlowGames task block (``common/agents/dreamer/dreamer.yaml``) and the
+# 25M-parameter model size from the fork's ``configs.yaml``.
+DEFAULT_DREAMER_CONFIGS: tuple[str, ...] = ("flowgames", "size25m")
 
 # Observation polling rate (Hz) for both agents. The env runs at 30 Hz, so
 # both PPO and Dreamer poll observations at the same rate. This is a rate, not
@@ -261,6 +268,8 @@ def build_dreamer_drag_control_config(
     model_save_path: str,
     logdir: str,
     model_load_path: str | None = None,
+    dreamer_configs: Sequence[str] | None = None,
+    dreamer_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the Dreamer agent config dict for drag_control.
 
@@ -290,11 +299,20 @@ def build_dreamer_drag_control_config(
         logdir: Directory for Dreamer training logs.
         model_load_path: Optional checkpoint of a previous run to resume
             from.
+        dreamer_configs: Dreamer config blocks merged in order, from the
+            fork's ``configs.yaml`` (model sizes, ``debug``) and the
+            FlowGames overlay (``flowgames``, ``policy_sync_episode``);
+            :data:`DEFAULT_DREAMER_CONFIGS` when omitted.
+        dreamer_overrides: Dotted Dreamer config keys applied after the
+            blocks, e.g. ``{"jax.policy_sync_mode": "steps",
+            "jax.policy_sync_steps": 50}``.
 
     Returns:
         The Dreamer agent config dict consumed by the agent process.
     """
     total_timesteps = max_episodes * max_steps_per_episode
+    if dreamer_configs is None:
+        dreamer_configs = DEFAULT_DREAMER_CONFIGS
     return {
         "env_wrapper_config": _env_wrapper_config(
             topics=topics,
@@ -308,7 +326,8 @@ def build_dreamer_drag_control_config(
         "total_timesteps": total_timesteps,
         "verbose": 1,
         "model_save_path": model_save_path,
-        "dreamer_configs": ["flowgames", "size25m"],
+        "dreamer_configs": list(dreamer_configs),
+        "dreamer_overrides": dict(dreamer_overrides or {}),
         "logdir": logdir,
         "steps": total_timesteps,
         # The wall-clock checkpoint timer stays off: checkpoints are an

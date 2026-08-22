@@ -4,8 +4,9 @@ A bare ``assert`` says nothing about what it was protecting, and no ruff
 rule enforces the house rule that every assertion explains itself. The
 ``assert-messages`` hook is the only thing that does, so these tests pin
 that it still finds a message-free assert, still leaves a described one
-alone, still covers shipped code as well as the suite, still exempts
-vendored third-party code, and still reports the repository as clean.
+alone, still covers shipped code as well as the suite, still ignores paths
+outside those roots (where the ``third_party/`` submodule lives), and still
+reports the repository as clean.
 """
 
 from __future__ import annotations
@@ -96,21 +97,6 @@ def test_described_assert_is_left_alone(
     assert not checker.find_violations([described]), (
         "An assert that explains itself satisfies the rule, got "
         f"{checker.find_violations([described])}"
-    )
-
-
-def test_vendored_code_is_exempt(checker: ModuleType, sandbox: Path) -> None:
-    """Third-party code shipped in-tree is not ours to rewrite."""
-    vendored = sandbox / checker.EXCLUDED[0] / "agent.py"
-    vendored.parent.mkdir(parents=True)
-    vendored.write_text(
-        "def f(x: int) -> int:\n    assert x > 0\n    return x\n",
-        encoding="utf-8",
-    )
-
-    assert not checker.find_violations([vendored]), (
-        "Vendored asserts must be exempt, or the hook would demand edits to "
-        f"code we only carry; got {checker.find_violations([vendored])}"
     )
 
 
