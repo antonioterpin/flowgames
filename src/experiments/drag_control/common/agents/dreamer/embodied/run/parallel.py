@@ -159,7 +159,20 @@ def parallel_actor(
   initial = agent.init_policy(args.actor_batch)
   initial = elements.tree.map(lambda x: x[0], initial, isleaf=islist)
   carries = collections.defaultdict(lambda: initial)
-  barrier.wait()  # Do not collect data before learner restored checkpoint.
+  # The first rendezvous guarantees checkpoint restoration completed before
+  # warmup reads policy parameters or the restored action counter.
+  barrier.wait()
+  try:
+    precompile = getattr(agent, 'precompile_policy', None)
+    if precompile is not None:
+      precompile(args.actor_batch)
+  except Exception:
+    barrier.abort()
+    raise
+  # Keep learner training and policy synchronization stopped until warmup is
+  # fully complete. The actor server starts only after this rendezvous, making
+  # actor.connect() a readiness boundary for an immediately executable policy.
+  barrier.wait()
   fps = elements.FPS()
 
   should_log = embodied.LocalClock(args.log_every)
@@ -274,6 +287,11 @@ def parallel_learner(
   logger = portal.Client(args.logger_addr, 'LearnerLogger', maxinflight=1)
   updater = portal.Client(
       args.replay_addr, 'LearnerReplayUpdater', maxinflight=8)
+  # Release the actor only after checkpoint restoration has installed the
+  # parameters and counters that its policy warmup must exercise.
+  barrier.wait()
+  # Do not sample replay or train while actor policy warmup could consume or
+  # synchronize policy state. Both workers enter normal operation from here.
   barrier.wait()
 
   replays = {}
