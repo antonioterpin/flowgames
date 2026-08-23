@@ -1,3 +1,2 @@
 # 1 cylinder at CAN ID 1
-n_cylinders: 1
 cylinder_ids: [1]

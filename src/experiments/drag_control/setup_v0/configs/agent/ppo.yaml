@@ -1,0 +1,9 @@
+# PPO agent
+type: ppo
+max_episodes: 60
+flow: true
+estimator: dis_jax
+# Optional saved model to evaluate or resume from (absolute path).
+load_model: null
+# Run the loaded model deterministically instead of training.
+eval: false

@@ -1,0 +1,42 @@
+# Consensus estimator: ADMM over a bank of DIS members with a Huber
+# objective. The member bank is dis_list.yaml in this directory; the
+# composer resolves the path at load.
+estimator: consensus
+estimate_type: flow
+config:
+  jit: true
+  consensus_algorithm: admm
+  consensus_config:
+    patch_size: 7
+    solver_flows: "closed_form_huber"
+    flows_objective_type: "huber"
+    weights_type: "photograd"
+    weights: [1.0, 1.0, 1.0]
+    normalization: "none"
+    num_iterations_consensus: 30
+    solver_consensus: "adam"
+    rho: 2.0
+    max_admm_iterations: 30
+    transformation:
+
+    regularizer_list: ["smoothness", "divergence", "laplacian"]
+    regularizer_weights:
+      smoothness: 0
+      divergence: 10
+      laplacian: 1
+
+    eps_abs_stopping: 1e-6
+    eps_rel_stopping: 1e-6
+
+    learning_rate_consensus: 0.01
+
+  use_temporal_propagation: false
+  estimators_list_path: dis_list.yaml
+
+  postprocess:
+    - name: temporal_smoothing_ema
+      alpha: 0.5
+
+  preprocess:
+    - name: intensity_capping
+      n: 1.1

@@ -84,7 +84,10 @@ include = ["src", "tests"]
 exclude = [
     "**/__pycache__",
     ".venv",
-    "src/experiments/drag_control/common/agents/dreamer",
+    # Only the vendored DreamerV3/embodied trees; the first-party glue
+    # (launch.py, utils.py) stays type-checked.
+    "src/experiments/drag_control/common/agents/dreamer/dreamerv3",
+    "src/experiments/drag_control/common/agents/dreamer/embodied",
 ]
 # Downgraded to warning: high false-positive rate on this codebase's patterns --
 # possibly-unbound names in try/except blocks, and optional native dependencies
@@ -194,6 +197,7 @@ markers = [
         "live_hw: tests that command physical devices when hardware is attached (auto-applied by path; opt in with FLOWGAMES_RUN_HW_TESTS=1 or select with -m live_hw)",
         "run_explicitly: long/disruptive tests (e.g. soak); skipped unless selected with -m run_explicitly",
         "benchmark: asserts a timing budget rather than a behavior (auto-applied by path; skipped unless selected with -m benchmark)",
+        "rl: reinforcement-learning tests requiring the optional stable-baselines3 extra (install with `uv sync --extra dev --extra stable-baselines3`; select with -m rl)",
 ]
 filterwarnings = [
         "error",
@@ -264,6 +268,9 @@ extend-ignore-names = ["H", "W", "B", "N", "T"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Allow magic values in tests
 "examples/*" = ["D"]          # Ignore docstring rules in examples
+# The PPO benchmark imports its optional extras only after the
+# importorskip calls, so a machine without them skips at collection.
+"tests/units/experiments/test_ppo_resonant_benchmark.py" = ["E402"]
 # MyActuator tests import the driver only after the fake canlib fixture has
 # replaced the optional hardware bindings.
 "tests/units/actuation/hw/conftest.py" = ["PLC0415"]

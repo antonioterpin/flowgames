@@ -2443,6 +2443,16 @@ class FlowGamesEnvironment(FlowGamesNode):
                 f"Applied filters on topic '{topic}': {original_data} -> {data}"
             )
 
+        # Stamp the arrival before any early return: the data-collection
+        # timeout reports the age of the last message, so a message
+        # consumed by a collection (or dropped in a transition) must
+        # still count as received.
+        now = time.perf_counter()
+        topic_lock = self._last_on_topic_time_locks[topic]
+        with topic_lock:
+            last_on_topic_time = self._last_on_topic_time[topic]
+            self._last_on_topic_time[topic] = now
+
         # Check if there's a data collection callback for this topic (during
         # reset)
         if (
@@ -2461,12 +2471,6 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         metric_name = topic.strip("/").replace("/", "_")
         start_on_topic = time.perf_counter()
-
-        now = time.perf_counter()
-        topic_lock = self._last_on_topic_time_locks[topic]
-        with topic_lock:
-            last_on_topic_time = self._last_on_topic_time[topic]
-            self._last_on_topic_time[topic] = now
 
         timing_log_dict: dict[str, float] = {}
         if last_on_topic_time is not None:

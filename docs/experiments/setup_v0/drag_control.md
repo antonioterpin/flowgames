@@ -41,7 +41,28 @@ defaults:
   - _self_
 
 mode: drag_reduction  # drag_reduction | drag_increase
+viewer: false         # serve the browser viewer (configs/viewer.yaml)
 ```
+
+`viewer=true` serves the browser viewer at <http://localhost:9925>
+(static parts in `configs/viewer.yaml`): the torque panel plus the
+cylinder command/feedback overlay. The viewer registers as one more
+async, non-acting agent on the environment, so it adds no node and no
+network connection.
+
+## Simulation
+
+With `FLOWGAMES_SIM=true` the run hosts a simulated water channel (the
+config's `simulation` section, default law `factored_drag`): the sim
+actuators push their commands to it and the sim torque sensor pulls the
+resulting torque, so the reward responds to the agent. The torque node
+gets the short-lag sim filter chain, each reset first clears the
+channel state, and the torque reference is still collected -- the
+reward is reference-relative on both backends. The shipped
+`prop_baseline` equals the law's `freq_shift_neutral`, so the resonance
+band sits unshifted and `drag_reduction`'s designed optimum is a 3 Hz
+full-amplitude cylinder oscillation (`drag_increase`: 1 Hz). Ignored on
+hardware.
 
 Per-agent overrides live under `configs/agent/`:
 
@@ -61,9 +82,14 @@ flow: false
 estimator: dis_jax
 ```
 
-Flow estimator configs are in `configs/flow_estimators/`. Hardware
-configs (`apisqueen.yaml`, `maxon.yaml`, `torque_sensor.yaml`) live in
-`src/experiments/shared/configs/` and are shared across experiments.
+Flow estimator variants live in `common/configs/flow_estimators/`
+(shared by both setups); the default `dis_jax` is the shared component
+file `shared/configs/flow_estimator.yaml`. Estimator files carry only
+the algorithm -- every shape the vision node runs at is a key of the
+config's `vision` section (e.g. `vision.flow_input_height=256`). Device
+configs (`apisqueen.yaml`, `maxon.yaml`, `torque_sensor.yaml`) resolve
+through the shared loader, so machine-local values come from
+`local.yaml` at the repository root.
 
 Outputs:
 - Single runs -> `results/experiments/drag_control_v0/<timestamp>`
@@ -84,6 +110,48 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v0.run agent=dreamer
 ```
+
+### Scripted-sine oracle (calibration, no learning)
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v0.run agent=oracle \
+    mode=drag_reduction agent.sine.freq_hz=3.0 agent.sine.amp=1.0
+```
+
+`agent=oracle` drives every commanded cylinder with one fixed sine
+through the unchanged env, reset, and reward plumbing, and logs each
+episode's mean per-step reward at episode end -- the instrument for
+calibrating signs and reward values before any RL run.
+
+### Evaluate or resume a saved model
+
+```bash
+# Deterministic evaluation of a saved model (per-episode means logged
+# in the oracle's format):
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v0.run agent=ppo \
+    agent.load_model=/abs/path/to/model.zip agent.eval=true \
+    agent.max_episodes=5
+
+# Resume training from a saved model (trains this run's own episode
+# budget on top of the loaded weights):
+GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
+    experiments.drag_control.setup_v0.run agent=ppo \
+    agent.load_model=/abs/path/to/model.zip
+```
+
+Saving is an on-reset activity for both agents. Every PPO run keeps
+two artifacts in its output directory, refreshed at each episode
+boundary: `model_latest.zip` (also written on exit, including Ctrl-C)
+and `model_best.zip` (the episode with the highest mean per-step
+reward). Dreamer mirrors the scheme under the run's `logs/ckpt/`
+directory: `agent` (latest, saved when the actor sees an episode end)
+and `agent_best` (best episode mean); resume via
+`agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluation is not
+implemented for Dreamer yet. On Ctrl-C the agent keeps running until
+the environment delivers the run-over signal, so the latest model is
+saved before exit.
 
 ### Multirun over reward modes
 
