@@ -122,6 +122,60 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
         )
 
 
+def test_v0_sac_config_carries_episode_training_options() -> None:
+    """SAC config fixes episode frequency and rejects evaluation."""
+    configs = build_process_configs_v0(
+        agent_type="sac",
+        flow_field=False,
+        estimator="dis_jax",
+        vision_overrides=None,
+        max_episodes=3,
+        max_steps_per_episode=10,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+        train_batch_size=32,
+        sac_learning_starts=7,
+        sac_gradient_steps=-1,
+        agent_load_model="/runs/prev/model.zip",
+    )
+    agent = configs["agent0"]["config"]
+    assert (
+        agent["total_timesteps"] == 30
+    ), "SAC's timestep budget must cover every configured episode step."
+    assert (
+        agent["batch_size"] == 32
+    ), "The configured SAC minibatch size must reach the agent."
+    assert (
+        agent["learning_starts"] == 7
+    ), "The configured SAC warm-up threshold must reach the agent."
+    assert (
+        agent["gradient_steps"] == -1
+    ), "SAC must preserve the per-rollout gradient-step sentinel."
+    assert agent["train_freq"] == (
+        1,
+        "episode",
+    ), "Episode-aligned SAC must collect exactly one episode per rollout."
+    assert (
+        agent["model_load_path"] == "/runs/prev/model.zip"
+    ), "The SAC resume model path must reach the agent config."
+    assert (
+        configs["agent0"]["launch_fn_name"] == "launch_sac_agent"
+    ), "Selecting SAC must dispatch to the SAC launcher."
+
+    with pytest.raises(ValueError, match="not implemented for the SAC"):
+        build_process_configs_v0(
+            agent_type="sac",
+            flow_field=False,
+            estimator="dis_jax",
+            vision_overrides=None,
+            max_episodes=3,
+            max_steps_per_episode=10,
+            model_save_path="/tmp/model",
+            logdir="/tmp/logs",
+            agent_eval=True,
+        )
+
+
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_load_and_eval_compose_from_the_cli(setup: str) -> None:
     """The documented overrides land without a + prefix on both agents."""

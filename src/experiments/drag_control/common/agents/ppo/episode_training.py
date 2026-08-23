@@ -141,6 +141,8 @@ class PPOEpisodeTrainingStrategy:
     def record_transition(
         self,
         observation: VecEnvObs,
+        *,
+        next_observation: VecEnvObs,
         rewards: np.ndarray,
         dones: np.ndarray,
         infos: list[dict[str, Any]],
@@ -150,11 +152,13 @@ class PPOEpisodeTrainingStrategy:
 
         Args:
             observation: Observation used to select the pending PPO action.
+            next_observation: Environment result, unused by on-policy PPO.
             rewards: Vectorized rewards returned by the environment.
             dones: Vectorized terminal flags.
             infos: Per-environment transition metadata.
             episode_starts: SB3 markers for the current observation.
         """
+        del next_observation
         assert (
             self._pending_action is not None
         ), "PPO must select an action before recording its transition."

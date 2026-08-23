@@ -1,0 +1,11 @@
+# SAC agent
+type: sac
+max_episodes: 60
+learning_starts: 100
+train_batch_size: 256
+gradient_steps: -1
+flow: true
+estimator: dis_jax
+load_model: null
+eval: false
+phase_clock_hz: null

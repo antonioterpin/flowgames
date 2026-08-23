@@ -4,22 +4,21 @@ from __future__ import annotations
 
 import os
 import signal
-from typing import Any, Protocol, cast
+from typing import Any
 
-import gymnasium
 from gymnasium.wrappers import FlattenObservation
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import BaseCallback
 from tinyros import TinyNetworkConfig
 
 from experiments.drag_control.common.agents.sb3 import (
     DeferredResetDummyVecEnv,
+    SaveLatestAndBest,
+    SingleTopicActionEnv,
     learn_during_resets,
 )
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
-from flowgames.types import ActionValue
 
 from .episode_training import PPOEpisodeTrainingStrategy
 from .utils import input_checks
@@ -41,94 +40,6 @@ PPO_TRAINING_KWARG_MAP = {
     "train_epochs_per_episode": "n_epochs",
     "train_batch_size": "batch_size",
 }
-
-
-class _SaveLatestAndBest(BaseCallback):
-    """Save the latest model every episode and the best-scoring one.
-
-    ``latest`` tracks the most recent episode boundary, so an
-    interrupted run always leaves a current model on disk; ``best``
-    tracks the highest episode mean per-step reward seen so far.
-    """
-
-    def __init__(self, latest_path: str, best_path: str) -> None:
-        """Remember the two save targets.
-
-        Args:
-            latest_path: Path the newest model is saved to each episode.
-            best_path: Path the highest-scoring model is saved to.
-        """
-        super().__init__()
-        self.latest_path = latest_path
-        self.best_path = best_path
-        self.best_score = float("-inf")
-        self._episode = 0
-        self._reward_sum = 0.0
-        self._steps = 0
-
-    def _on_step(self) -> bool:
-        """Accumulate the episode; save on its boundary.
-
-        Returns:
-            True, so training always continues.
-        """
-        self._reward_sum += float(self.locals["rewards"][0])
-        self._steps += 1
-        if not bool(self.locals["dones"][0]):
-            return True
-        score = self._reward_sum / self._steps if self._steps else 0.0
-        self.model.save(self.latest_path)
-        if score > self.best_score:
-            self.best_score = score
-            self.model.save(self.best_path)
-            if self.verbose:
-                print(
-                    f"[ppo] new best model at episode {self._episode}: "
-                    f"mean per-step reward {score:+.4f}"
-                )
-        self._episode += 1
-        self._reward_sum = 0.0
-        self._steps = 0
-        return True
-
-
-class _ActionSpaceWithTopics(Protocol):
-    """Protocol for action spaces exposing per-topic subspaces."""
-
-    spaces: dict[str, gymnasium.Space]
-
-
-class _SingleTopicActionEnv(gymnasium.Wrapper):
-    """Expose a single-topic Box action space for SB3.
-
-    FlowGames wrappers expose a Dict action space keyed by topic names.
-    For PPO experiments controlling one action topic, this adapter presents
-    a plain Box action to PPO and remaps it back to Dict format.
-    """
-
-    def __init__(self, env: Any, action_topic: str) -> None:
-        """Wrap a FlowGames env and expose only one action topic as Box.
-
-        Args:
-            env: FlowGames environment exposing a Dict action space.
-            action_topic: The single action topic to expose as a Box space.
-        """
-        super().__init__(env)
-        self._action_topic = action_topic
-        action_space = cast(_ActionSpaceWithTopics, env.action_space)
-        self.action_space = action_space.spaces[action_topic]
-
-    def step(self, action: ActionValue) -> tuple:
-        """Map a single action value to topic-keyed dict and step the env.
-
-        Args:
-            action: Box action value for the wrapped action topic.
-
-        Returns:
-            The ``(obs, reward, terminated, truncated, info)`` tuple from
-            the underlying env's ``step``.
-        """
-        return self.env.step({self._action_topic: action})
 
 
 def launch_ppo_agent(
@@ -190,7 +101,7 @@ def launch_ppo_agent(
     # SB3 PPO does not accept Dict action spaces; adapt single-topic Dict ->
     # Box.
     if hasattr(env.action_space, "spaces"):
-        env = _SingleTopicActionEnv(env, action_topic)
+        env = SingleTopicActionEnv(env, action_topic)
 
     if eval_only:
         if not load_path:
@@ -221,7 +132,7 @@ def launch_ppo_agent(
             model = PPO(policy=policy, env=training_env, **ppo_kwargs)
     except Exception as e:
         raise RuntimeError(
-            f"Failed to create PPO model: {e}\n" f"PPO kwargs:\n{ppo_kwargs}"
+            f"Failed to create PPO model: {e}\nPPO kwargs:\n{ppo_kwargs}"
         ) from e
 
     model_dir: str = os.path.dirname(model_path)
@@ -232,7 +143,11 @@ def launch_ppo_agent(
     # (what an interrupted run leaves behind) and the highest-scoring one.
     latest_path = f"{model_path}_latest"
     best_path = f"{model_path}_best"
-    saver = _SaveLatestAndBest(latest_path=latest_path, best_path=best_path)
+    saver = SaveLatestAndBest(
+        latest_path=latest_path,
+        best_path=best_path,
+        algorithm_name="ppo",
+    )
 
     try:
         learn_during_resets(

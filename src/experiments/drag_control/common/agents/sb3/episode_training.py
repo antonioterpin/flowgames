@@ -113,6 +113,8 @@ class EpisodeTrainingStrategy(Protocol):
     def record_transition(
         self,
         observation: VecEnvObs,
+        *,
+        next_observation: VecEnvObs,
         rewards: np.ndarray,
         dones: np.ndarray,
         infos: list[dict[str, Any]],
@@ -122,6 +124,7 @@ class EpisodeTrainingStrategy(Protocol):
 
         Args:
             observation: Observation used to select the action.
+            next_observation: Observation returned by the environment.
             rewards: Vectorized rewards returned by the environment.
             dones: Vectorized terminal flags.
             infos: Per-environment transition metadata.
@@ -223,10 +226,11 @@ def learn_during_resets(
                 n_steps += 1
                 strategy.record_transition(
                     old_obs,
-                    rewards,
-                    dones,
-                    infos,
-                    episode_starts,
+                    next_observation=new_obs,
+                    rewards=rewards,
+                    dones=dones,
+                    infos=infos,
+                    episode_starts=episode_starts,
                 )
                 model._last_obs = new_obs  # type: ignore[assignment]
                 model._last_episode_starts = dones

@@ -122,6 +122,8 @@ def main(cfg: DictConfig) -> None:
                 cfg.agent.get("train_epochs_per_episode", 10)
             ),
             train_batch_size=int(cfg.agent.get("train_batch_size", 64)),
+            sac_learning_starts=int(cfg.agent.get("learning_starts", 100)),
+            sac_gradient_steps=int(cfg.agent.get("gradient_steps", -1)),
             model_save_path=model_save_path,
             logdir=logdir,
             oracle_sine=oracle_sine,

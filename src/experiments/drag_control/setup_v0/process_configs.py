@@ -24,6 +24,9 @@ from experiments.drag_control.setup_v0.configs.oracle_agent import (
 from experiments.drag_control.setup_v0.configs.ppo_agent import (
     build_ppo_agent_config,
 )
+from experiments.drag_control.setup_v0.configs.sac_agent import (
+    build_sac_agent_config,
+)
 from experiments.shared.composition import load_shared_config
 from experiments.shared.sim_channel import torque_sensor_config
 
@@ -40,6 +43,8 @@ def build_process_configs(
     logdir: str,
     train_epochs_per_episode: int = 10,
     train_batch_size: int = 64,
+    sac_learning_starts: int = 100,
+    sac_gradient_steps: int = -1,
     oracle_sine: dict[str, Any] | None = None,
     agent_load_model: str | None = None,
     agent_eval: bool = False,
@@ -49,7 +54,7 @@ def build_process_configs(
     """Assemble the process configs for a drag_control run.
 
     Args:
-        agent_type: ``"ppo"``, ``"dreamer"``, or ``"oracle"``.
+        agent_type: ``"ppo"``, ``"sac"``, ``"dreamer"``, or ``"oracle"``.
         flow_field: Whether the agent observes the flow grid.
         estimator: Flow-field estimator name (a variant under
             ``common/configs/flow_estimators`` or the shared default).
@@ -60,13 +65,16 @@ def build_process_configs(
         model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory (unused for PPO).
         train_epochs_per_episode: PPO optimization passes over each episode.
-        train_batch_size: PPO minibatch size used during episode training.
+        train_batch_size: PPO or SAC minibatch size used during training.
+        sac_learning_starts: Transitions collected before SAC optimization.
+        sac_gradient_steps: SAC updates per physical episode; -1 uses its
+            transition count.
         oracle_sine: The oracle's ``sine`` section (``amp``,
             ``freq_hz``); required exactly for ``agent_type="oracle"``.
         agent_load_model: Optional saved model/checkpoint the agent
             evaluates or resumes from.
         agent_eval: Run the loaded model deterministically instead of
-            training (PPO only).
+            training (PPO only; SAC evaluation is currently unsupported).
         dreamer_configs: Dreamer config blocks merged in order (Dreamer
             only); the shared default selection when omitted.
         dreamer_overrides: Dotted Dreamer config keys applied last
@@ -103,6 +111,20 @@ def build_process_configs(
             model_save_path=model_save_path,
             model_load_path=agent_load_model,
             eval_only=agent_eval,
+        )
+    elif agent_type == "sac":
+        if agent_eval:
+            raise ValueError("eval is not implemented for the SAC agent yet.")
+        agent_cfg = build_sac_agent_config(
+            flow_field=flow_field,
+            flow_shape=flow_shape,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            model_save_path=model_save_path,
+            learning_starts=sac_learning_starts,
+            train_batch_size=train_batch_size,
+            gradient_steps=sac_gradient_steps,
+            model_load_path=agent_load_model,
         )
     elif agent_type == "oracle":
         if oracle_sine is None:

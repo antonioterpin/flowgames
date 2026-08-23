@@ -1,4 +1,4 @@
-"""Shared PPO / Dreamer agent config builders for drag_control.
+"""Shared PPO, SAC, and Dreamer config builders for drag_control.
 
 Both setup_v0 and setup_v1 build the same agent config shape for
 drag_control; they differ only in:
@@ -28,6 +28,7 @@ __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
     "build_dreamer_drag_control_config",
     "build_ppo_drag_control_config",
+    "build_sac_drag_control_config",
 ]
 
 # Dreamer config blocks a run merges unless the agent config selects others:
@@ -199,6 +200,52 @@ def build_ppo_drag_control_config(
         "model_save_path": model_save_path,
         "model_load_path": model_load_path,
         "eval_only": eval_only,
+    }
+
+
+def build_sac_drag_control_config(
+    *,
+    topics: Any,
+    nodes: Any,
+    agents: Any,
+    action_dim: int,
+    motor_speed_dim: int,
+    flow_field: bool,
+    flow_shape: tuple[int, int, int],
+    max_episodes: int,
+    max_steps_per_episode: int,
+    model_save_path: str,
+    learning_starts: int = 100,
+    train_batch_size: int = 256,
+    gradient_steps: int = -1,
+    model_load_path: str | None = None,
+) -> dict[str, Any]:
+    """Build the shared episode-aligned SAC agent configuration.
+
+    SAC collects exactly one complete physical episode per SB3 rollout so
+    optimization can run while FlowGames is waiting for an explicit reset.
+    Consequently, ``train_freq`` is intentionally fixed to one episode.
+    Replay remains in memory across those episodes, but is not part of SB3's
+    saved model archive and is not restored in a later process.
+    """
+    return {
+        "env_wrapper_config": _env_wrapper_config(
+            topics=topics,
+            nodes=nodes,
+            agents=agents,
+            action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
+            flow_field=flow_field,
+            flow_shape=flow_shape,
+        ),
+        "total_timesteps": max_episodes * max_steps_per_episode,
+        "policy": "MlpPolicy",
+        "model_save_path": model_save_path,
+        "model_load_path": model_load_path,
+        "learning_starts": learning_starts,
+        "batch_size": train_batch_size,
+        "gradient_steps": gradient_steps,
+        "train_freq": (1, "episode"),
     }
 
 

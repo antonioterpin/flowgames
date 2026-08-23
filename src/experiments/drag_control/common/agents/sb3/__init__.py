@@ -5,9 +5,12 @@ from .episode_training import (
     EpisodeTrainingStrategy,
     learn_during_resets,
 )
+from .launch import SaveLatestAndBest, SingleTopicActionEnv
 
 __all__ = [
     "DeferredResetDummyVecEnv",
     "EpisodeTrainingStrategy",
+    "SaveLatestAndBest",
+    "SingleTopicActionEnv",
     "learn_during_resets",
 ]

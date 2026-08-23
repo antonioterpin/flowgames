@@ -31,7 +31,9 @@ _FORK_TESTS: tuple[str, ...] = (
 
 def test_pinned_fork_suite_passes() -> None:
     """The fork's tests pass from its root with FlowGames' environment."""
-    missing = [rel for rel in _FORK_TESTS if not (DREAMERV3_ROOT / rel).is_file()]
+    missing = [
+        rel for rel in _FORK_TESTS if not (DREAMERV3_ROOT / rel).is_file()
+    ]
     assert not missing, f"The pinned fork must ship its tests: {missing}"
     result = subprocess.run(
         [
