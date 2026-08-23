@@ -184,7 +184,7 @@ def learn_during_resets(
     )
     callback.on_training_start(locals(), globals())
     try:
-        while True:
+        while model.num_timesteps < total_timesteps:
             assert (
                 model._last_obs is not None
             ), "SB3 learning setup must initialize the last observation."
