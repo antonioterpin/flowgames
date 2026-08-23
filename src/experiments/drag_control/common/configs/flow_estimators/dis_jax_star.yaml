@@ -1,0 +1,25 @@
+# A faster DIS variant: smaller patches, fewer descent iterations, no
+# coarse start level. Tuned for a 256x256 input frame; select it together
+# with vision.flow_input_height=256 vision.flow_input_width=256.
+estimator: dis_jax
+estimate_type: flow
+config:
+  jit: true
+  preset: 1
+  patch_size: 11
+  patch_stride: 2
+  grad_desc_iters: 4
+  var_refine_iters: 0
+  use_mean_normalization: false
+  use_spatial_propagation: false
+  use_temporal_propagation: false
+  start_level: 0
+  levels: 3
+  level_steps: 1
+  output_full_res: true
+  postprocess:
+    - name: temporal_smoothing_ema
+      alpha: 0.5
+  preprocess:
+    - name: intensity_capping
+      n: 1.1

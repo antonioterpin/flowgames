@@ -1,0 +1,13 @@
+# PPO agent
+type: ppo
+max_episodes: 60
+train_epochs_per_episode: 10
+train_batch_size: 64
+flow: true
+estimator: dis_jax
+# Optional saved model to evaluate or resume from (absolute path).
+load_model: null
+# Run the loaded model deterministically instead of training.
+eval: false
+# Optional episode-relative phase-clock observation frequency in physical Hz.
+phase_clock_hz: null

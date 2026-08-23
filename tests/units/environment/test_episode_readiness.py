@@ -1,0 +1,304 @@
+"""Tests for startup and post-episode agent-readiness barriers."""
+
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+import flowgames.environment.env as env_module
+from flowgames.environment.env import FlowGamesEnvironment, Loggers
+from tests.support.null_logger import NullLogger
+
+_ENV_NAME = "episode-readiness-env"
+
+
+def _stub_env(*agents: str) -> Any:
+    env = cast(Any, FlowGamesEnvironment.__new__(FlowGamesEnvironment))
+    env.name = _ENV_NAME
+    env.agents_config = SimpleNamespace(
+        agents={agent: None for agent in agents}
+    )
+    env.state = SimpleNamespace(
+        processes={agent: SimpleNamespace(running=True) for agent in agents}
+    )
+    env._episode_transition = threading.Event()
+    env._episode_transition.set()
+    env._startup_transition = False
+    env._episode_done_seen_agents = set()
+    env._shutdown_done_seen_agents = set()
+    env._done_flags_condition = threading.Condition()
+    env._episode_ready_agents = set()
+    env._episode_ready_condition = threading.Condition()
+    env._shutdown_requested = threading.Event()
+    env._closing = threading.Event()
+    env._rpc_calls_drained = threading.Condition()
+    env._rpc_calls_active = 0
+    env._last_on_topic_time_locks = {}
+    env._log = lambda **_kwargs: None
+    return env
+
+
+@pytest.fixture(autouse=True)
+def _null_loggers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        env_module,
+        "loggers",
+        {_ENV_NAME: Loggers(summary=NullLogger(), episode=NullLogger())},
+    )
+
+
+def _poll(env: Any, agent: str) -> dict:
+    return FlowGamesEnvironment.get_obs(env, agent)
+
+
+def _start_readiness_wait(
+    env: Any,
+) -> tuple[threading.Thread, threading.Event]:
+    complete = threading.Event()
+    thread = threading.Thread(
+        target=lambda: (
+            FlowGamesEnvironment._wait_for_episode_readiness(env),
+            complete.set(),
+        )
+    )
+    thread.start()
+    return thread, complete
+
+
+def _prepare_startup(env: Any) -> None:
+    """Prepare a stub environment for episode-0 observation readiness.
+
+    Args:
+        env: Stub FlowGames environment to place in its startup transition.
+
+    Returns:
+        None.
+    """
+    FlowGamesEnvironment._prepare_episode_transition(
+        env, wait_for_done_delivery=False, startup_transition=True
+    )
+
+
+def _configure_setup(
+    env: Any,
+) -> tuple[threading.Event, threading.Event]:
+    """Add the minimal collaborators needed to exercise setup ordering.
+
+    Args:
+        env: Stub FlowGames environment to configure for ``setup()``.
+
+    Returns:
+        Events indicating reset completion and start-episode dispatch.
+    """
+    reset_complete = threading.Event()
+    start_dispatched = threading.Event()
+    env.current_episode_number = 0
+    env.process_configs = {}
+    env._t0_episode = None
+    env._log_lifecycle_banner = lambda *_args, **_kwargs: None
+    env._wait_for_initial_components = lambda: 0.0
+    env.reset = reset_complete.set
+    env._dispatch_component_command = (
+        lambda *, cmd, wait_for_ready: start_dispatched.set()
+    )
+    return reset_complete, start_dispatched
+
+
+def test_first_poll_delivers_done_and_second_marks_ready() -> None:
+    """Done delivery and readiness require two distinct transition polls."""
+    env = _stub_env("A")
+    feedback = _poll(env, "A")
+    assert feedback["episode_done"] is True, "The first poll must deliver done."
+    assert env._episode_done_seen_agents == {
+        "A"
+    }, "The first poll must record done delivery."
+    assert (
+        env._episode_ready_agents == set()
+    ), "The first poll must not mark the agent ready."
+    _poll(env, "A")
+    assert env._episode_ready_agents == {
+        "A"
+    }, "The second poll must mark the agent ready."
+
+
+def test_all_agents_must_poll_again_before_barrier_releases() -> None:
+    """Done delivery and readiness are separate all-agent barriers."""
+    env = _stub_env("A", "B")
+    _poll(env, "A")
+    _poll(env, "B")
+    thread, complete = _start_readiness_wait(env)
+    _poll(env, "A")
+    _poll(env, "A")
+    assert not complete.wait(
+        0.05
+    ), "The barrier must wait for every configured agent."
+    _poll(env, "B")
+    assert complete.wait(1.0), "The barrier must release after all agents poll."
+    thread.join(1.0)
+
+
+def test_startup_preparation_clears_stale_readiness() -> None:
+    """Startup preparation opens a fresh observation-readiness window."""
+    env = _stub_env("A")
+    env._episode_ready_agents.add("A")
+    _prepare_startup(env)
+    assert (
+        env._episode_ready_agents == set()
+    ), "Startup preparation must clear stale readiness."
+    assert env._startup_transition, "Startup preparation must set startup mode."
+
+
+def test_one_startup_poll_marks_ready_without_delivering_done() -> None:
+    """One startup poll records readiness without inventing episode done."""
+    env = _stub_env("A")
+    _prepare_startup(env)
+
+    feedback = _poll(env, "A")
+
+    assert feedback["ready"] is False, "Startup feedback must remain blocked."
+    assert feedback["observation"] is None, "Startup must not return an obs."
+    assert feedback["reward"] is None, "Startup must not return a reward."
+    assert (
+        feedback["episode_done"] is False
+    ), "Startup must not fabricate a previous episode-done signal."
+    assert feedback["run_done"] is False, "Startup must not end the run."
+    assert env._episode_ready_agents == {
+        "A"
+    }, "The first startup poll must mark the agent ready."
+    assert (
+        env._episode_done_seen_agents == set()
+    ), "Startup polling must not modify done-delivery tracking."
+
+
+def test_startup_waits_for_every_agent_and_keeps_early_polls() -> None:
+    """Polls before the wait count, but every configured agent is required."""
+    env = _stub_env("A", "B")
+    _prepare_startup(env)
+    _poll(env, "A")
+
+    thread, complete = _start_readiness_wait(env)
+    assert not complete.wait(
+        0.05
+    ), "Startup readiness must wait for every configured agent."
+
+    _poll(env, "B")
+    assert complete.wait(
+        1.0
+    ), "The early A poll and later B poll must satisfy startup readiness."
+    thread.join(1.0)
+
+
+def test_setup_does_not_start_episode_zero_before_agent_readiness() -> None:
+    """Setup keeps the episode clock and start command behind readiness."""
+    env = _stub_env("A", "B")
+    reset_complete, start_dispatched = _configure_setup(env)
+    setup_complete = threading.Event()
+    thread = threading.Thread(
+        target=lambda: (
+            FlowGamesEnvironment.setup(env),
+            setup_complete.set(),
+        )
+    )
+    thread.start()
+    assert reset_complete.wait(1.0), "Setup must complete reset before waiting."
+
+    _poll(env, "A")
+    assert not setup_complete.wait(
+        0.05
+    ), "Setup must remain blocked until every agent polls."
+    assert (
+        env._t0_episode is None
+    ), "The episode clock must remain unset during agent initialization."
+    assert (
+        not start_dispatched.is_set()
+    ), "start_episode must not be dispatched before startup readiness."
+
+    _poll(env, "B")
+    assert setup_complete.wait(1.0), "All agent polls must release setup."
+    thread.join(1.0)
+    assert (
+        env._t0_episode is not None
+    ), "The episode clock must be created after readiness completes."
+    assert (
+        start_dispatched.is_set()
+    ), "start_episode must be dispatched after readiness completes."
+
+
+def test_repeated_startup_polls_are_idempotent() -> None:
+    """Repeated startup polls leave one readiness record and no done record."""
+    env = _stub_env("A")
+    _prepare_startup(env)
+
+    first = _poll(env, "A")
+    second = _poll(env, "A")
+
+    assert first == second, "Repeated startup polls must return equal feedback."
+    assert env._episode_ready_agents == {
+        "A"
+    }, "Repeated polls must retain one readiness-set entry."
+    assert (
+        env._episode_done_seen_agents == set()
+    ), "Repeated startup polls must not record done delivery."
+
+
+def test_empty_startup_readiness_returns_immediately() -> None:
+    """An environment without configured agents has no startup wait."""
+    env = _stub_env()
+    _prepare_startup(env)
+
+    FlowGamesEnvironment._wait_for_episode_readiness(env)
+
+    assert (
+        env._episode_ready_agents == set()
+    ), "Empty startup readiness must not synthesize agent records."
+
+
+def test_setup_with_no_agents_starts_episode_zero_immediately() -> None:
+    """Empty agent configuration does not stall setup's readiness barrier."""
+    env = _stub_env()
+    reset_complete, start_dispatched = _configure_setup(env)
+
+    FlowGamesEnvironment.setup(env)
+
+    assert reset_complete.is_set(), "Setup must still reset its components."
+    assert (
+        env._t0_episode is not None
+    ), "Empty-agent setup must create the episode clock."
+    assert (
+        start_dispatched.is_set()
+    ), "Empty-agent setup must dispatch start_episode immediately."
+
+
+def test_resume_clears_startup_and_transition_together() -> None:
+    """Resuming episode 0 clears both pieces of transition state."""
+    env = _stub_env("A")
+    _prepare_startup(env)
+
+    FlowGamesEnvironment._resume_episode_transition(env)
+
+    assert not env._startup_transition, "Resume must clear startup mode."
+    assert (
+        not env._episode_transition.is_set()
+    ), "Resume must clear the episode-transition event."
+
+
+def test_dead_required_agent_fails_closed() -> None:
+    """A dead configured agent prevents the next episode from starting."""
+    env = _stub_env("A")
+    env.state.processes["A"].running = False
+    with pytest.raises(RuntimeError, match="A"):
+        FlowGamesEnvironment._wait_for_episode_readiness(env)
+
+
+def test_shutdown_releases_readiness_wait() -> None:
+    """Shutdown wakes and exits a currently blocked readiness wait."""
+    env = _stub_env("A")
+    thread, complete = _start_readiness_wait(env)
+    env._shutdown_requested.set()
+    with env._episode_ready_condition:
+        env._episode_ready_condition.notify_all()
+    assert complete.wait(1.0), "Shutdown must release the readiness wait."
+    thread.join(1.0)

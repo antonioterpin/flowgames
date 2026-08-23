@@ -51,6 +51,7 @@ class FakePortalClient:
         self._clock = clock
         self._exhausted_feedback = exhausted_feedback
         self.actions: list[dict[str, Any]] = []
+        self.calls: list[str] = []
         self.closed = False
 
     def connect(self, timeout: float | None = None) -> bool:
@@ -59,6 +60,7 @@ class FakePortalClient:
 
     def get_obs(self, _agent_id: str) -> FakeFuture:
         """Serve the next scripted feedback (advancing the clock if asked)."""
+        self.calls.append("get_obs")
         if self._feedbacks:
             feedback = self._feedbacks.pop(0)
         elif self._exhausted_feedback is not None:

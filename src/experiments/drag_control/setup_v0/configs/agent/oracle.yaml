@@ -1,0 +1,11 @@
+# Scripted-sine oracle: the known-optimal open-loop policy through the
+# unchanged env, reset, and reward plumbing (calibration; no learning).
+type: oracle
+max_episodes: 2
+flow: false
+estimator: dis_jax
+# Optional episode-relative phase-clock observation frequency in physical Hz.
+phase_clock_hz: null
+sine:
+  amp: 1.0
+  freq_hz: 3.0

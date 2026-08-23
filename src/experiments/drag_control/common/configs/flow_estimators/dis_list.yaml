@@ -1,0 +1,11 @@
+# Member bank for the consensus estimator (admm_huber_dis.yaml).
+estimators:
+  - name: DIS0
+    estimator: dis_jax
+    config: {patch_size: 21, patch_stride: 3, grad_desc_iters: 3, start_level: 1, levels: 3, use_temporal_propagation: false}
+  - name: DIS1
+    estimator: dis_jax
+    config: {patch_size: 19, patch_stride: 3, grad_desc_iters: 4, start_level: 1, levels: 3, use_temporal_propagation: false}
+  - name: DIS2
+    estimator: dis_jax
+    config: {patch_size: 17, patch_stride: 3, grad_desc_iters: 5, start_level: 1, levels: 3, use_temporal_propagation: false}

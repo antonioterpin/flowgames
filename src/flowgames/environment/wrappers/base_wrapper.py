@@ -15,6 +15,17 @@ from flowgames.environment.wrappers.utils import input_checks_env, require_array
 from flowgames.types import ActionValue, ObservationValue
 
 
+class FlowGamesRunDoneError(Exception):
+    """The environment reported the run over while an obs was awaited.
+
+    Raised from a reset-time poll when the run's episode budget is
+    exhausted: there is no next episode, so no complete observation will
+    ever arrive. An RL driver that overruns the budget (e.g. a rollout
+    buffer larger than the remaining steps) catches this to stop
+    collecting and keep what it has learned.
+    """
+
+
 class FlowGamesWrapperBase(ABC):
     """Base FlowGames wrapper with core RPC and logic.
 
@@ -335,31 +346,70 @@ class FlowGamesWrapperBase(ABC):
     ) -> FlowGamesFeedback:
         """Poll observations at the specified frequency.
 
+        The wrapper requires the full obs spec, but an async-obs agent can
+        be handed a partial delivery (``ready`` with ``complete`` False) --
+        routinely in the first polls after an episode transition, before
+        every publisher has produced a sample. Only a complete delivery
+        exits the loop; for sync agents ``complete`` equals ``ready``.
+
+        A blocked poll (``ready`` False -- the environment is resetting,
+        settling, or in an episode transition) waits indefinitely: the
+        settle alone can legitimately last minutes. Once the environment
+        starts delivering, consecutive *partial* deliveries are bounded
+        by the observation timeout -- the publishers are live at that
+        point, so a spec that stays incomplete means a topic is missing,
+        not late.
+
         Args:
-            only_wait_for_ready: If True, only exit when ready=True (for
-            reset).
-                                If False, exit when ready=True OR
-                                episode_done/run_done=True (for step).
+            only_wait_for_ready: If True, exit only on a complete
+                delivery (for reset). If False, also exit on
+                episode_done/run_done (for step).
 
         Returns:
             A FlowGamesFeedback object.
+
+        Raises:
+            FlowGamesRunDoneError: If the run ends while a reset-time poll is
+                waiting: no further episode will ever deliver.
+            RuntimeError: If the environment keeps delivering partial
+                observations for longer than the observation timeout.
         """
+        partial_deadline: float | None = None
+        delivered_topics: list[str] = []
         while True:
             obs = self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
             observation = FlowGamesFeedback.from_dict(obs)
 
+            complete = bool(observation.ready) and bool(observation.complete)
             if only_wait_for_ready:
-                # During reset, only care about ready flag
-                if bool(observation.ready):
+                if complete:
                     return observation
-            # During step, exit on ready OR on done flags
+                if bool(observation.run_done):
+                    raise FlowGamesRunDoneError(
+                        f"Run over while awaiting a reset observation "
+                        f"(agent_id={self.agent_id})."
+                    )
             elif (
-                bool(observation.ready)
+                complete
                 or bool(observation.episode_done)
                 or bool(observation.run_done)
             ):
                 return observation
 
+            if bool(observation.ready):
+                delivered_topics = sorted(observation.observation or {})
+                if partial_deadline is None:
+                    partial_deadline = time.monotonic() + self.obs_timeout
+                elif time.monotonic() > partial_deadline:
+                    raise RuntimeError(
+                        f"Only partial observations for "
+                        f"{self.obs_timeout}s "
+                        f"(agent_id={self.agent_id}, "
+                        f"need={sorted(self._obs_shapes)}, "
+                        f"last delivery={delivered_topics})."
+                    )
+            else:
+                partial_deadline = None
             time.sleep(1.0 / self.obs_polling_freq)
 
     def _rpc_result(self, future: Future, *, timeout: float) -> dict[str, Any]:

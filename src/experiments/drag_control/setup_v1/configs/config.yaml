@@ -1,0 +1,74 @@
+defaults:
+  - agent: ppo
+  - cylinders: one
+  - propellers: two
+  - _self_
+
+# Reward mode: drag_reduction | drag_increase
+mode: drag_reduction
+
+# Serve the browser viewer for this run (see configs/viewer.yaml for the
+# port and the panels).
+viewer: false
+
+# One episode is 60 s at the 30 Hz env rate.
+max_steps_per_episode: 1800
+# Seconds the reset waits for the flow to settle before the torque
+# reference is collected.
+reset_settle_s: 60.0
+# Max cylinder RPM; the agent's [-1, 1] action scales to it.
+cylinder_max_rpm: 150.0
+
+# Motor CAN ids the sim law reads to attribute the pushed commands:
+# cylinders in flow order (upstream first), then the propellers. Follows
+# the selected cylinders/propellers presets. Ignored on hardware.
+geometry:
+  cylinders: ${cylinders.cylinder_ids}
+  propellers: ${propellers.prop_ids}
+
+# Sim-only: host a water channel with the wake-coupled law, so training
+# has a designed optimum at the resonance band's edge. A null
+# freq_shift_neutral is derived at run time as the propeller preset's
+# reset level, so the band sits unshifted at baseline. Ignored on
+# hardware. See flowgames.sim_water_channel.laws.
+simulation:
+  law: wake_coupled_drag
+  sensor_topics: [torque]
+  sim_params:
+    actuator_key: motors
+    window_s: 2.0
+    gain: 1.0
+    f_low: 1.0
+    f_high: 3.0
+    freq_scan_max: 11.0
+    rpm_ref: 150.0
+    wake_shielding: 0.5
+    prop_rpm_ref: 800.0
+    freq_shift_gain: 2.0
+    prop_drag_gain: 0.5
+    freq_shift_neutral: null
+
+# The vision node: values here edit the shared component config before
+# loading (shared/configs/vision.yaml carries the defaults). Every shape
+# the node runs at is a scalar key, e.g. vision.flow_input_height=256.
+vision:
+  flow_input_height: 512
+  flow_input_width: 512
+  flow_height: 16
+  flow_width: 16
+  publish:
+    image: false
+    flow: ${agent.flow}
+  log:
+    flow: ${agent.flow}
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: drag_control
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

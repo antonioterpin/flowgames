@@ -5,7 +5,50 @@ from typing import Any
 import pytest
 
 from flowgames.agents import types as agent_types
-from flowgames.agents.types import AgentsConfig, VideoLogSpec
+from flowgames.agents.types import AgentConfig, AgentsConfig, VideoLogSpec
+
+
+@pytest.mark.parametrize(
+    "frequency",
+    [0.0, -1.0, float("nan"), float("inf"), float("-inf"), True, False],
+)
+def test_agent_config_rejects_invalid_phase_clock_frequency(
+    frequency: float,
+) -> None:
+    """Phase-clock frequency must be finite, numeric, and strictly positive."""
+    with pytest.raises(ValueError, match="phase_clock_hz"):
+        AgentConfig(phase_clock_hz=frequency)
+
+
+@pytest.mark.parametrize("frequency", [None, 0.5, 1, 3.25])
+def test_agent_config_accepts_valid_phase_clock_frequency(
+    frequency: float | None,
+) -> None:
+    """A clock is optional; positive finite frequencies enable it."""
+    config = AgentConfig(phase_clock_hz=frequency)
+    assert (
+        config.phase_clock_hz == frequency
+    ), "AgentConfig must preserve a valid phase-clock frequency."
+
+
+def test_agent_config_update_preserves_or_sets_phase_clock_frequency() -> None:
+    """Clock updates distinguish omission, replacement, and explicit None."""
+    enabled = AgentConfig(phase_clock_hz=1.0)
+    assert (
+        enabled.update().phase_clock_hz == 1.0
+    ), "Omitting phase_clock_hz must preserve the existing frequency."
+    assert (
+        enabled.update(phase_clock_hz=2.0).phase_clock_hz == 2.0
+    ), "Supplying a frequency must replace the existing frequency."
+    assert (
+        enabled.update(phase_clock_hz=None).phase_clock_hz is None
+    ), "Explicit None must disable the phase clock."
+
+
+def test_agent_config_rejects_reserved_phase_clock_topic() -> None:
+    """The derived clock cannot also be configured as a sensor topic."""
+    with pytest.raises(ValueError, match="reserved"):
+        AgentConfig(obs_spec=["phase_clock"], phase_clock_hz=1.0)
 
 
 def _make(

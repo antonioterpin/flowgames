@@ -19,6 +19,7 @@ invoking it.
 
 from __future__ import annotations
 
+import os
 import signal
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -32,7 +33,28 @@ from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.pids import track_current_process
 
-__all__ = ["run_flowgames_experiment"]
+__all__ = ["run_flowgames_experiment", "wandb_enabled_from_env"]
+
+
+def wandb_enabled_from_env() -> bool:
+    """Whether this run attaches the environment's W&B handler.
+
+    An unset ``FLOWGAMES_USE_WANDB`` keeps the environment's default
+    (attach), so protocol runs need no flag; an explicit false value
+    disables W&B for the run -- a killed diagnostic run then leaves no
+    orphaned "crashed" W&B run behind.
+
+    Returns:
+        False only when ``FLOWGAMES_USE_WANDB`` is explicitly falsy.
+    """
+    return os.environ.get(
+        "FLOWGAMES_USE_WANDB", "true"
+    ).strip().lower() not in (
+        "false",
+        "0",
+        "no",
+    )
+
 
 _RewardFn = Callable[[FlowGamesEnvironmentState], float]
 
@@ -87,6 +109,7 @@ def run_flowgames_experiment(
     env_config["experiment"] = experiment_name
     env_config["training_run_name"] = training_run_name
     env_config["wandb_extras"] = dict(wandb_extras or {})
+    env_config.setdefault("use_wandb", wandb_enabled_from_env())
 
     # Register for post-crash recovery: the record outlives this process
     # only on an abrupt exit, where `python -m flowgames.pids` finds it.
@@ -130,7 +153,20 @@ def run_flowgames_experiment(
                 # the sweep guarantees nothing the env spawned survives.
                 force_kill_spawned(env, tag=log_tag)
             finally:
-                gg.finish()
+                # Nothing is left to orphan past this point, so Ctrl-C may
+                # abandon the log sync again.
                 signal.signal(signal.SIGINT, previous_sigint)
                 signal.signal(signal.SIGTERM, previous_sigterm)
+                print(
+                    f"[{log_tag}] Finalizing logs (includes the W&B sync "
+                    "-- this can take a minute; Ctrl-C abandons it)..."
+                )
+                try:
+                    gg.finish()
+                except KeyboardInterrupt:
+                    print(
+                        f"[{log_tag}] Log sync abandoned; a goggles host "
+                        "may keep syncing in the background (kill "
+                        "goggles._core.host to stop it)."
+                    )
                 print(f"[{log_tag}] Shutdown complete.")

@@ -6,11 +6,14 @@ configurations from declarative configuration files (YAML or dict).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import goggles as gg
+
+from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
 
 load_configuration = gg.load_configuration
 
@@ -114,6 +117,9 @@ class AgentConfig:
             If True, the agent is excluded from the sync action barrier (it
             never blocks the other agents' actions; its own actions apply
             immediately).
+        phase_clock_hz:
+            Optional physical frequency for an episode-relative sine/cosine
+            observation derived from the environment's episode clock.
     """
 
     obs_spec: list[str] = field(default_factory=list)
@@ -125,6 +131,29 @@ class AgentConfig:
     video_log: dict[str, VideoLogSpec] = field(default_factory=dict)
     async_obs: bool = False
     async_actions: bool = False
+    phase_clock_hz: float | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the optional phase-clock frequency."""
+        frequency = self.phase_clock_hz
+        if frequency is None:
+            return
+        if (
+            isinstance(frequency, bool)
+            or not isinstance(frequency, (int, float))
+            or not math.isfinite(frequency)
+            or frequency <= 0.0
+        ):
+            raise ValueError(
+                "phase_clock_hz must be a positive finite number or None, "
+                f"got {frequency!r}"
+            )
+        if PHASE_CLOCK_OBS_KEY in self.obs_spec:
+            raise ValueError(
+                f"'{PHASE_CLOCK_OBS_KEY}' is reserved "
+                "for the derived phase-clock "
+                "observation and cannot appear in obs_spec."
+            )
 
     def update(
         self,
@@ -136,6 +165,7 @@ class AgentConfig:
         video_log: dict[str, VideoLogSpec] | None = None,
         async_obs: bool | None = None,
         async_actions: bool | None = None,
+        phase_clock_hz: float | None | Any = UNSPECIFIED,
     ) -> AgentConfig:
         """Update the AgentConfig with new values.
 
@@ -147,6 +177,7 @@ class AgentConfig:
             video_log: New video logging specifications.
             async_obs: New async-observations flag.
             async_actions: New async-actions flag.
+            phase_clock_hz: New optional phase-clock frequency.
 
         Returns:
             AgentConfig: A new instance of AgentConfig with updated values.
@@ -168,6 +199,11 @@ class AgentConfig:
                 async_actions
                 if async_actions is not None
                 else self.async_actions
+            ),
+            phase_clock_hz=(
+                phase_clock_hz
+                if phase_clock_hz is not UNSPECIFIED
+                else self.phase_clock_hz
             ),
         )
 

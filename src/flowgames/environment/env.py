@@ -31,6 +31,9 @@ from flowgames.environment.finite_state_machine import (
     FSMOutcomeType,
     ObsFreshness,
 )
+from flowgames.environment.phase_clock import (
+    phase_clock_observation,
+)
 from flowgames.environment.state import (
     ComponentStatus,
     FlowGamesEnvironmentState,
@@ -51,7 +54,7 @@ from flowgames.environment.utils import (
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.transport import FlowGamesNode, wait_for_delivery
-from flowgames.types import ObservationValue
+from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
 
@@ -341,6 +344,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             threading.Event()
         )  # set during episode transitions
 
+        # Startup has no prior episode whose done flag agents must observe.
+        # This only selects get_obs semantics while the transition is active.
+        self._startup_transition = False
+
         # shutdown request / completion signaling
         self._shutdown_requested = threading.Event()
         self._shutdown_completed = threading.Event()
@@ -350,6 +357,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._episode_done_seen_agents: set[str] = set()
         self._shutdown_done_seen_agents: set[str] = set()
         self._done_flags_condition = threading.Condition()
+
+        # Episode readiness coordination prevents new_episode() from starting
+        # until all agents poll after observing the episode_done flag.
+        self._episode_ready_agents: set[str] = set()
+        self._episode_ready_condition = threading.Condition()
 
         # new episode worker (prevents deadlock when calling new_episode from
         # RPC handler)
@@ -608,7 +620,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         # During setup, agents may not be started yet, so skip done-flag
         # delivery
         # verification here to avoid first-episode timeout.
-        self._prepare_episode_transition(wait_for_done_delivery=False)
+        self._prepare_episode_transition(
+            wait_for_done_delivery=False, startup_transition=True
+        )
 
         # Start component processes
         logger.info("Starting component processes.")
@@ -680,6 +694,12 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Reset all components to ensure they are in the right initial state
         self.reset()
+
+        # Polls made during reset count because readiness means reaching the
+        # observation boundary, not receiving post-reset episode data. Wait
+        # before creating the episode clock so agent initialization time is
+        # not included in episode 0.
+        self._wait_for_episode_readiness()
 
         logger.info(
             "Sending start_episode command to all components to begin episode."
@@ -1267,7 +1287,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _prepare_episode_transition(
-        self, *, wait_for_done_delivery: bool = True
+        self,
+        *,
+        wait_for_done_delivery: bool = True,
+        startup_transition: bool = False,
     ) -> None:
         """Prepare for episode transition by draining RPC calls.
 
@@ -1285,6 +1308,8 @@ class FlowGamesEnvironment(FlowGamesNode):
             the
                 episode done flag at least once (bounded by timeout). Set to
                 False for setup-time transitions before agents are started.
+            startup_transition: Whether this transition precedes episode 0 and
+                therefore has no prior episode-done flag to deliver.
         """
         logger = loggers[self.name].summary
         start_prepare = time.perf_counter()
@@ -1293,10 +1318,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Start a fresh delivery window for episode_done notifications.
         with self._done_flags_condition:
             self._episode_done_seen_agents.clear()
+        with self._episode_ready_condition:
+            self._episode_ready_agents.clear()
 
-        # Set episode transition flag to block RPC calls
-        # and on_topic callbacks
-        self._episode_transition.set()
+        # Block new RPC calls and topic processing immediately. Publish the
+        # startup semantics together with the transition flag so get_obs()
+        # cannot observe an active transition with the wrong transition kind.
+        with self._rpc_calls_drained:
+            self._startup_transition = startup_transition
+            self._episode_transition.set()
 
         # Reset per-topic timing trackers
         for topic, topic_lock in self._last_on_topic_time_locks.items():
@@ -1340,7 +1370,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         agents to resume sending actions and requesting observations.
         """
         logger = loggers[self.name].summary
-        self._episode_transition.clear()
+        with self._rpc_calls_drained:
+            # Clear both pieces of transition state atomically so get_obs()
+            # cannot apply startup semantics after RPC traffic is resumed.
+            self._startup_transition = False
+            self._episode_transition.clear()
         logger.info("Episode transition complete, RPC calls resumed.")
 
     def _wait_for_done_flag_delivery(
@@ -1408,6 +1442,32 @@ class FlowGamesEnvironment(FlowGamesNode):
             f"All agents observed {done_flag}_done "
             f"(waited {time.perf_counter() - wait_start:.2f}s)."
         )
+
+    def _wait_for_episode_readiness(self) -> None:
+        """Wait until every configured agent polls after done delivery."""
+        required = set(self.agents_config.agents)
+        logger = loggers[self.name].summary
+        last_log_time = float("-inf")
+        with self._episode_ready_condition:
+            while required - self._episode_ready_agents:
+                if self._shutdown_requested.is_set() or self._closing.is_set():
+                    return
+                missing = required - self._episode_ready_agents
+                for agent_id in sorted(missing):
+                    process = self.state.processes.get(agent_id)
+                    if process is None or not process.running:
+                        raise RuntimeError(
+                            "Episode transition requires running agent "
+                            f"'{agent_id}'."
+                        )
+                now = time.perf_counter()
+                if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                    logger.info(
+                        "Waiting for agents to become episode-ready: "
+                        + ", ".join(sorted(missing))
+                    )
+                    last_log_time = now
+                self._episode_ready_condition.wait(timeout=0.1)
 
     def new_episode(self) -> None:
         """Advance the environment and all components to a new episode.
@@ -1480,12 +1540,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         # 5. Reset components
         self.reset()
 
-        # 6. Reset FSM to initial state for new episode
+        # 6. Wait for agents to finish between-episode work.
+        self._wait_for_episode_readiness()
+
+        # 7. Reset FSM to initial state for new episode
         start_fsm = time.perf_counter()
         self.fsm.reset()
         timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
-        # 7. Start episodic logging for components.
+        # 8. Start episodic logging for components.
         start_episode_time = time.perf_counter()
         # Episode custom-step origin is the exact start signal timestamp.
         self._t0_episode = start_episode_time
@@ -2189,10 +2252,36 @@ class FlowGamesEnvironment(FlowGamesNode):
                 )
         return obs
 
+    def _append_phase_clock(
+        self, obs: dict[str, Any], agent_cfg: AgentConfig
+    ) -> None:
+        """Append the configured clock using the existing episode epoch.
+
+        Args:
+            obs: The observation dictionary to append the phase clock to.
+            agent_cfg: The configuration for the agent, which may specify a
+                phase clock frequency.
+
+        Raises:
+            RuntimeError: If the phase clock observation is requested before
+                the episode start time is initialized.
+        """
+        if agent_cfg.phase_clock_hz is None:
+            return
+        if self._t0_episode is None:
+            raise RuntimeError(
+                "Phase-clock observation requested before episode start time "
+                "was initialized."
+            )
+        obs[PHASE_CLOCK_OBS_KEY] = phase_clock_observation(
+            agent_cfg.phase_clock_hz,
+            time.perf_counter() - self._t0_episode,
+        )
+
     # One scope per agent: the freshness bookkeeping and the reward it
     # gates read the same locals, and splitting them would publish that
     # state.
-    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
+    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0912, PLR0915
         """Method called by agents to get their observations & rewards.
 
         Args:
@@ -2225,10 +2314,34 @@ class FlowGamesEnvironment(FlowGamesNode):
                     f"Returning not ready for {agent_id} during episode "
                     f"transition."
                 )
+                if self._startup_transition:
+                    # Episode 0 has no preceding done signal to acknowledge,
+                    # so one poll is sufficient to prove that the agent has
+                    # reached the observation boundary. Keep the request
+                    # blocked until setup starts and resumes the episode.
+                    with self._episode_ready_condition:
+                        self._episode_ready_agents.add(agent_id)
+                        self._episode_ready_condition.notify_all()
+                    return FlowGamesFeedback(
+                        ready=False,
+                        observation=None,
+                        reward=None,
+                        episode_done=False,
+                        run_done=False,
+                    ).to_dict()
                 with self._done_flags_condition:
-                    if agent_id not in self._episode_done_seen_agents:
+                    first_done_delivery = (
+                        agent_id not in self._episode_done_seen_agents
+                    )
+
+                    if first_done_delivery:
                         self._episode_done_seen_agents.add(agent_id)
                         self._done_flags_condition.notify_all()
+
+                if not first_done_delivery:
+                    with self._episode_ready_condition:
+                        self._episode_ready_agents.add(agent_id)
+                        self._episode_ready_condition.notify_all()
                 return FlowGamesFeedback(
                     ready=False,
                     observation=None,
@@ -2337,6 +2450,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 ).to_dict()
 
             # --- Complete delivery: a step (reward, logging, state update). ---
+            self._append_phase_clock(obs, agent_cfg)
+
             # Log video frames if configured
             total_time_video_log = 0.0
             if agent_cfg.video_log:
@@ -2464,6 +2579,16 @@ class FlowGamesEnvironment(FlowGamesNode):
                 f"Applied filters on topic '{topic}': {original_data} -> {data}"
             )
 
+        # Stamp the arrival before any early return: the data-collection
+        # timeout reports the age of the last message, so a message
+        # consumed by a collection (or dropped in a transition) must
+        # still count as received.
+        now = time.perf_counter()
+        topic_lock = self._last_on_topic_time_locks[topic]
+        with topic_lock:
+            last_on_topic_time = self._last_on_topic_time[topic]
+            self._last_on_topic_time[topic] = now
+
         # Check if there's a data collection callback for this topic (during
         # reset)
         if (
@@ -2482,12 +2607,6 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         metric_name = topic.strip("/").replace("/", "_")
         start_on_topic = time.perf_counter()
-
-        now = time.perf_counter()
-        topic_lock = self._last_on_topic_time_locks[topic]
-        with topic_lock:
-            last_on_topic_time = self._last_on_topic_time[topic]
-            self._last_on_topic_time[topic] = now
 
         timing_log_dict: dict[str, float] = {}
         if last_on_topic_time is not None:

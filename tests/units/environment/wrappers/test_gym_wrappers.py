@@ -23,6 +23,8 @@ import gymnasium.spaces
 import numpy as np
 import pytest
 
+from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
     make_env as make_gym_env,
@@ -31,6 +33,7 @@ from flowgames.environment.wrappers.gymnasium_env import FlowGamesGymnasiumEnv
 from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
     make_env as make_gymnasium_env,
 )
+from flowgames.types import PHASE_CLOCK_OBS_KEY
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
@@ -113,6 +116,7 @@ def make_ready_feedback() -> Callable[[], dict[str, Any]]:
     def _make() -> dict[str, Any]:
         return {
             "ready": True,
+            "complete": True,
             "observation": {
                 "velocity": np.array([1.0, 2.0], dtype=np.float32),
                 "pressure": 0.5,
@@ -130,6 +134,7 @@ def done_feedback() -> dict[str, Any]:
     """A terminal FlowGamesFeedback dictionary."""
     return {
         "ready": True,
+        "complete": True,
         "observation": {
             "velocity": np.array([0.0, 0.0], dtype=np.float32),
             "pressure": 0.0,
@@ -469,8 +474,12 @@ def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
     )
     network_config = MagicMock()
     network_config.get_node_by_name.return_value.host = "10.0.0.7"
-    agents_config = MagicMock()
-    agents_config.env_agent_rpc_port = 5555
+    agents_config = AgentsConfig(
+        obs_barrier=False,
+        env_agent_rpc_port=5555,
+        env_agent_server_name="test",
+        agents={"agent_0": AgentConfig()},
+    )
 
     env = spec.make_env(
         {
@@ -494,6 +503,48 @@ def test_make_env_resolves_the_rpc_endpoint_from_the_network_config(
     assert (
         env.rpc_port == 5555
     ), f"The port must be resolved from the network config, got {env.rpc_port}"
+
+
+def test_make_env_advertises_enabled_phase_clock_without_mutating_config(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """The shared factory adds the optional clock shape for both APIs."""
+    monkeypatch.setattr(
+        _CLIENT,
+        lambda *args, **kwargs: FakePortalClient([make_ready_feedback()]),
+    )
+    network_config = MagicMock()
+    network_config.get_node_by_name.return_value.host = "localhost"
+    agents_config = AgentsConfig(
+        obs_barrier=False,
+        env_agent_rpc_port=5555,
+        env_agent_server_name="test",
+        agents={"agent_0": AgentConfig(phase_clock_hz=1.0)},
+    )
+    original_shapes = dict(obs_shapes)
+
+    env = spec.make_env(
+        {
+            "env_node_name": "env",
+            "agent_id": "agent_0",
+            "action_descriptions": action_descriptions,
+            "obs_shapes": obs_shapes,
+            "obs_polling_freq": 100.0,
+        },
+        agents_config,
+        network_config,
+    )
+
+    assert env.observation_space[PHASE_CLOCK_OBS_KEY].shape == (
+        2,
+    ), "Enabled phase-clock must yield a Box of shape (2,)"
+    assert (
+        obs_shapes == original_shapes
+    ), f"make_env must not mutate the caller's obs_shapes, got {obs_shapes}"
 
 
 def test_gym_step_returns_the_four_tuple(
@@ -566,3 +617,137 @@ def test_gymnasium_step_returns_five_tuple_and_never_truncates(
         truncated is False
     ), "The wrapper imposes no time limit, so it must never truncate"
     assert info == {}, f"step() carries no info in these wrappers, got {info}"
+
+
+@pytest.fixture
+def partial_feedback() -> dict[str, Any]:
+    """An async partial delivery: ready, but missing a spec topic.
+
+    The environment hands these to async-obs agents routinely in the
+    first polls after an episode transition, before every publisher has
+    produced a sample.
+    """
+    return {
+        "ready": True,
+        "complete": False,
+        "observation": {
+            "velocity": np.array([1.0, 2.0], dtype=np.float32),
+        },
+        "reward": None,
+        "episode_done": False,
+        "run_done": False,
+    }
+
+
+def test_reset_waits_through_partial_deliveries(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    partial_feedback: dict[str, Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """reset() polls past partial deliveries instead of crashing on them."""
+    env = build_env([dict(partial_feedback), make_ready_feedback()])
+    result = env.reset()
+    obs = result[0] if isinstance(result, tuple) else result
+    assert set(obs) == {"velocity", "pressure"}, (
+        "reset() must return the first complete delivery, not raise on "
+        "the partial one that precedes it."
+    )
+
+
+def test_step_waits_through_partial_deliveries(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    partial_feedback: dict[str, Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """step() also skips partial deliveries until a complete one."""
+    env = build_env(
+        [make_ready_feedback(), dict(partial_feedback), make_ready_feedback()]
+    )
+    env.reset()
+    result = env.step(env.action_space.sample())
+    reward = result[1]
+    assert reward == pytest.approx(1.0), (
+        "step() must return the complete delivery's reward, not the "
+        "partial delivery's None."
+    )
+
+
+def test_polling_raises_after_the_completeness_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    partial_feedback: dict[str, Any],
+) -> None:
+    """Partial-only deliveries end in a diagnosable error, not a hang."""
+    client = FakePortalClient([], exhausted_feedback=partial_feedback)
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    env = spec.env_cls(
+        agent_id="agent_0",
+        rpc_host="localhost",
+        rpc_port=5000,
+        action_descriptions=action_descriptions,
+        obs_shapes=obs_shapes,
+        obs_polling_freq=1000.0,
+        obs_timeout=0.05,
+    )
+    with pytest.raises(RuntimeError, match="Only partial observations"):
+        env.reset()
+
+
+def test_blocked_polls_never_trip_the_partial_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    action_descriptions: dict[str, dict[str, Any]],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """A blocked environment (reset, settle) is waited out indefinitely."""
+    blocked = {
+        "ready": False,
+        "observation": None,
+        "reward": None,
+        "episode_done": False,
+        "run_done": False,
+    }
+    feedbacks = [dict(blocked) for _ in range(20)] + [make_ready_feedback()]
+    client = FakePortalClient(feedbacks)
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    env = spec.env_cls(
+        agent_id="agent_0",
+        rpc_host="localhost",
+        rpc_port=5000,
+        action_descriptions=action_descriptions,
+        obs_shapes=obs_shapes,
+        obs_polling_freq=1000.0,
+        obs_timeout=0.005,
+    )
+    result = env.reset()
+    obs = result[0] if isinstance(result, tuple) else result
+    assert set(obs) == {"velocity", "pressure"}, (
+        "Blocked polls must wait out the environment's reset, however "
+        "long it takes relative to the observation timeout."
+    )
+
+
+def test_reset_raises_run_done_when_the_run_is_over(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """A reset poll against a finished run raises instead of spinning.
+
+    An RL driver that overruns the episode budget (its rollout buffer is
+    collected in full chunks) resets into a run that will never deliver
+    again; the typed exception is what lets it stop and save.
+    """
+    run_over = {
+        "ready": False,
+        "observation": None,
+        "reward": None,
+        "episode_done": False,
+        "run_done": True,
+    }
+    env = build_env([make_ready_feedback(), run_over])
+    env.reset()
+    with pytest.raises(FlowGamesRunDoneError):
+        env.reset()
