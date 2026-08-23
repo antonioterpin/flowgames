@@ -15,6 +15,11 @@ import portal
 import ruamel.yaml as yaml
 import gym
 
+from experiments.drag_control.common.agents.dreamer.key_adapter import (
+    DreamerKeyAdapter,
+)
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+
 
 def main(config_dict, env_wrapper_config, agents_config, network_config):
     """Launch Dreamer training with FlowGames environment.
@@ -132,6 +137,9 @@ def main(config_dict, env_wrapper_config, agents_config, network_config):
             bind(make_stream, config),
             bind(make_logger, config),
             args,
+            # FlowGames uses this typed exception as its authoritative finite
+            # physical-run signal; generic Dreamer environments remain infinite.
+            run_done_error=FlowGamesRunDoneError,
         )
 
     elif config.script == "parallel_env":
@@ -295,7 +303,9 @@ def make_env(
     raw = make_flowgames_env(env_wrapper_config, agents_config, network_config)
     raw = StripResetAction(raw)
 
-    # Wrap in FromGym and then policy wrappers
+    # Keep dotted FlowGames topic names below the Dreamer/Ninjax boundary.
+    raw = DreamerKeyAdapter(raw)
+    # Wrap in FromGym and then policy wrappers.
     env = from_gym.FromGym(raw)
 
     return wrap_env(env, config)

@@ -7,9 +7,9 @@ import flowgames.environment.env as env_module
 from flowgames.agents.types import AgentConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.phase_clock import (
-    PHASE_CLOCK_OBS_KEY,
     phase_clock_observation,
 )
+from flowgames.types import PHASE_CLOCK_OBS_KEY
 
 
 @pytest.mark.parametrize(

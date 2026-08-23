@@ -31,7 +31,6 @@ from flowgames.environment.finite_state_machine import (
     ObsFreshness,
 )
 from flowgames.environment.phase_clock import (
-    PHASE_CLOCK_OBS_KEY,
     phase_clock_observation,
 )
 from flowgames.environment.state import (
@@ -54,7 +53,7 @@ from flowgames.environment.utils import (
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.transport import FlowGamesNode, wait_for_delivery
-from flowgames.types import ObservationValue
+from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
 
@@ -344,6 +343,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             threading.Event()
         )  # set during episode transitions
 
+        # Startup has no prior episode whose done flag agents must observe.
+        # This only selects get_obs semantics while the transition is active.
+        self._startup_transition = False
+
         # shutdown request / completion signaling
         self._shutdown_requested = threading.Event()
         self._shutdown_completed = threading.Event()
@@ -616,7 +619,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         # During setup, agents may not be started yet, so skip done-flag
         # delivery
         # verification here to avoid first-episode timeout.
-        self._prepare_episode_transition(wait_for_done_delivery=False)
+        self._prepare_episode_transition(
+            wait_for_done_delivery=False, startup_transition=True
+        )
 
         # Start component processes
         logger.info("Starting component processes.")
@@ -682,6 +687,12 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Reset all components to ensure they are in the right initial state
         self.reset()
+
+        # Polls made during reset count because readiness means reaching the
+        # observation boundary, not receiving post-reset episode data. Wait
+        # before creating the episode clock so agent initialization time is
+        # not included in episode 0.
+        self._wait_for_episode_readiness()
 
         logger.info(
             "Sending start_episode command to all components to begin episode."
@@ -1269,7 +1280,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _prepare_episode_transition(
-        self, *, wait_for_done_delivery: bool = True
+        self,
+        *,
+        wait_for_done_delivery: bool = True,
+        startup_transition: bool = False,
     ) -> None:
         """Prepare for episode transition by draining RPC calls.
 
@@ -1287,6 +1301,8 @@ class FlowGamesEnvironment(FlowGamesNode):
             the
                 episode done flag at least once (bounded by timeout). Set to
                 False for setup-time transitions before agents are started.
+            startup_transition: Whether this transition precedes episode 0 and
+                therefore has no prior episode-done flag to deliver.
         """
         logger = loggers[self.name].summary
         start_prepare = time.perf_counter()
@@ -1298,9 +1314,12 @@ class FlowGamesEnvironment(FlowGamesNode):
         with self._episode_ready_condition:
             self._episode_ready_agents.clear()
 
-        # Set episode transition flag to block RPC calls
-        # and on_topic callbacks
-        self._episode_transition.set()
+        # Block new RPC calls and topic processing immediately. Publish the
+        # startup semantics together with the transition flag so get_obs()
+        # cannot observe an active transition with the wrong transition kind.
+        with self._rpc_calls_drained:
+            self._startup_transition = startup_transition
+            self._episode_transition.set()
 
         # Reset per-topic timing trackers
         for topic, topic_lock in self._last_on_topic_time_locks.items():
@@ -1344,7 +1363,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         agents to resume sending actions and requesting observations.
         """
         logger = loggers[self.name].summary
-        self._episode_transition.clear()
+        with self._rpc_calls_drained:
+            # Clear both pieces of transition state atomically so get_obs()
+            # cannot apply startup semantics after RPC traffic is resumed.
+            self._startup_transition = False
+            self._episode_transition.clear()
         logger.info("Episode transition complete, RPC calls resumed.")
 
     def _wait_for_done_flag_delivery(
@@ -2270,6 +2293,21 @@ class FlowGamesEnvironment(FlowGamesNode):
                     f"Returning not ready for {agent_id} during episode "
                     f"transition."
                 )
+                if self._startup_transition:
+                    # Episode 0 has no preceding done signal to acknowledge,
+                    # so one poll is sufficient to prove that the agent has
+                    # reached the observation boundary. Keep the request
+                    # blocked until setup starts and resumes the episode.
+                    with self._episode_ready_condition:
+                        self._episode_ready_agents.add(agent_id)
+                        self._episode_ready_condition.notify_all()
+                    return FlowGamesFeedback(
+                        ready=False,
+                        observation=None,
+                        reward=None,
+                        episode_done=False,
+                        run_done=False,
+                    ).to_dict()
                 with self._done_flags_condition:
                     first_done_delivery = (
                         agent_id not in self._episode_done_seen_agents

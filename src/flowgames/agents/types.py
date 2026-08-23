@@ -13,10 +13,7 @@ from typing import Any, Literal
 
 import goggles as gg
 
-from flowgames.environment.phase_clock import (
-    PHASE_CLOCK_OBS_KEY,
-)
-from flowgames.types import UNSPECIFIED
+from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
 
 load_configuration = gg.load_configuration
 
