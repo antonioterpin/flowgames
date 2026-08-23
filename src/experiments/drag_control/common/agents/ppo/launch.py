@@ -14,10 +14,10 @@ from experiments.drag_control.common.agents.sb3 import (
     DeferredResetDummyVecEnv,
     SaveLatestAndBest,
     SingleTopicActionEnv,
+    evaluate_saved_model,
     learn_during_resets,
 )
 from flowgames.agents.types import AgentsConfig
-from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
 from .episode_training import PPOEpisodeTrainingStrategy
@@ -108,7 +108,9 @@ def launch_ppo_agent(
             raise ValueError(
                 "eval requires a saved model: set agent.load_model."
             )
-        _evaluate(str(load_path), env)
+        evaluate_saved_model(
+            str(load_path), env, algorithm=PPO, log_name="ppo_eval"
+        )
         return
 
     training_env = DeferredResetDummyVecEnv(env)
@@ -159,43 +161,3 @@ def launch_ppo_agent(
         model.save(latest_path)
     finally:
         training_env.close()
-
-
-def _evaluate(load_path: str, env: Any) -> None:
-    """Run deterministic episodes from a saved model until the run ends.
-
-    Logs each episode's mean per-step reward in the oracle's format, so
-    an evaluated policy reads directly against the calibration tables.
-
-    Args:
-        load_path: Path of the saved SB3 model to load.
-        env: The wrapped FlowGames environment to roll out in.
-    """
-    import goggles as gg  # noqa: PLC0415 - logger only used on this path
-
-    logger = gg.get_logger(
-        "flowgames.experiments.drag_control.ppo_eval",
-        scope="flowgames.experiments.drag_control.ppo_eval",
-    )
-    model = PPO.load(load_path, env=env, device="cpu")
-    episode = 0
-    try:
-        obs, _ = env.reset()
-        rewards: list[float] = []
-        while True:
-            action, _ = model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, _ = env.step(action)
-            rewards.append(float(reward))
-            if terminated or truncated:
-                mean = sum(rewards) / len(rewards) if rewards else 0.0
-                logger.info(
-                    f"eval episode {episode}: mean per-step reward "
-                    f"{mean:+.4f} over {len(rewards)} steps"
-                )
-                episode += 1
-                obs, _ = env.reset()
-                rewards = []
-    except FlowGamesRunDoneError:
-        logger.info(f"eval run over after {episode} episode(s).")
-    finally:
-        env.close()

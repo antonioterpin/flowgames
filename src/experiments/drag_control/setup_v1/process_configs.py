@@ -64,6 +64,7 @@ def build_process_configs(
     train_batch_size: int = 64,
     sac_learning_starts: int = 100,
     sac_gradient_steps: int = -1,
+    sac_buffer_size: int = 1_000_000,
     oracle_sine: dict[str, Any] | None = None,
     agent_load_model: str | None = None,
     agent_eval: bool = False,
@@ -88,14 +89,16 @@ def build_process_configs(
         train_epochs_per_episode: PPO optimization passes over each episode.
         train_batch_size: PPO or SAC minibatch size used during training.
         sac_learning_starts: Transitions collected before SAC optimization.
-        sac_gradient_steps: SAC updates per physical episode; -1 uses its
-            transition count.
+        sac_gradient_steps: SAC updates per training round; -1 uses the
+            collected transition count.
+        sac_buffer_size: SAC replay-buffer capacity (also the size of the
+            replay file a run persists for resuming).
         oracle_sine: The oracle's ``sine`` section (``amp``,
             ``freq_hz``); required exactly for ``agent_type="oracle"``.
         agent_load_model: Optional saved model/checkpoint the agent
             evaluates or resumes from.
         agent_eval: Run the loaded model deterministically instead of
-            training (PPO only; SAC evaluation is currently unsupported).
+            training (PPO and SAC).
         dreamer_configs: Dreamer config blocks merged in order (Dreamer
             only); the shared default selection when omitted.
         dreamer_overrides: Dotted Dreamer config keys applied last
@@ -136,8 +139,6 @@ def build_process_configs(
             eval_only=agent_eval,
         )
     elif agent_type == "sac":
-        if agent_eval:
-            raise ValueError("eval is not implemented for the SAC agent yet.")
         agent_cfg = build_sac_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
@@ -149,7 +150,9 @@ def build_process_configs(
             learning_starts=sac_learning_starts,
             train_batch_size=train_batch_size,
             gradient_steps=sac_gradient_steps,
+            buffer_size=sac_buffer_size,
             model_load_path=agent_load_model,
+            eval_only=agent_eval,
         )
     elif agent_type == "oracle":
         if oracle_sine is None:

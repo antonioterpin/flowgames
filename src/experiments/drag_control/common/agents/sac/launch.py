@@ -14,6 +14,7 @@ from experiments.drag_control.common.agents.sb3 import (
     DeferredResetDummyVecEnv,
     SaveLatestAndBest,
     SingleTopicActionEnv,
+    evaluate_saved_model,
     learn_during_resets,
 )
 from flowgames.agents.types import AgentsConfig
@@ -45,12 +46,89 @@ _VALID_SAC_KWARGS = {
 }
 
 
+def replay_buffer_path(model_path: str) -> str:
+    """Return the run-level replay-buffer file for a SAC model path.
+
+    A run keeps one buffer, ``<model>_replay_buffer.pkl``: the buffer is
+    data rather than a snapshot, so it serves a resume from
+    ``<model>_latest`` and ``<model>_best`` alike. Those suffixes and SB3's
+    ``.zip`` are stripped before the name is derived.
+
+    Args:
+        model_path: The save path or an archive path of the run's model.
+
+    Returns:
+        The path of the run's replay-buffer pickle.
+    """
+    stem = (
+        model_path[: -len(".zip")]
+        if model_path.endswith(".zip")
+        else model_path
+    )
+    for suffix in ("_latest", "_best"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return f"{stem}_replay_buffer.pkl"
+
+
+def _create_or_resume_model(
+    policy: str,
+    training_env: DeferredResetDummyVecEnv,
+    sac_kwargs: dict[str, Any],
+    load_path: Any,
+) -> tuple[SAC, bool]:
+    """Create a fresh SAC model or resume one, with its replay when present.
+
+    Args:
+        policy: SB3 policy architecture for a fresh model.
+        training_env: Deferred-reset environment the model trains on.
+        sac_kwargs: SAC constructor keyword arguments for a fresh model.
+        load_path: Saved archive to resume from, or a falsy value.
+
+    Returns:
+        The model and whether a persisted replay buffer was restored.
+
+    Raises:
+        RuntimeError: If SAC model creation or loading fails.
+    """
+    try:
+        if not load_path:
+            return SAC(policy=policy, env=training_env, **sac_kwargs), False
+        # SB3's archive restores model, optimizer, and counter state but no
+        # replay data; the run-level buffer saved next to it does.
+        model = SAC.load(str(load_path), env=training_env, device="cpu")
+        buffer_path = replay_buffer_path(str(load_path))
+        if not os.path.exists(buffer_path):
+            return model, False
+        model.load_replay_buffer(buffer_path)
+        return model, True
+    except Exception as error:
+        raise RuntimeError(
+            f"Failed to create SAC model: {error}\nSAC kwargs:\n{sac_kwargs}"
+        ) from error
+
+
 def launch_sac_agent(
     config: dict[str, Any],
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
 ) -> None:
-    """Launch episode-aligned SAC training against FlowGames."""
+    """Launch episode-aligned SAC training (or evaluation) on FlowGames.
+
+    Args:
+        config: Agent config from :func:`build_sac_drag_control_config`:
+            ``env_wrapper_config``, ``total_timesteps``, ``model_save_path``,
+            optional ``policy``, ``model_load_path``, ``eval_only``, and SAC
+            constructor keyword arguments.
+        agents_config: FlowGames agents configuration.
+        network_config: FlowGames network configuration.
+
+    Raises:
+        ValueError: If a required key is missing, the environment exposes
+            more than one action topic, or ``eval_only`` lacks a model.
+        RuntimeError: If SAC model creation or loading fails.
+    """
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     config = dict(config)
     for key in ("env_wrapper_config", "total_timesteps", "model_save_path"):
@@ -62,6 +140,7 @@ def launch_sac_agent(
     model_path = str(config.pop("model_save_path"))
     policy = str(config.pop("policy", "MlpPolicy"))
     load_path = config.pop("model_load_path", None)
+    eval_only = bool(config.pop("eval_only", False))
     action_descriptions = env_config["action_descriptions"]
     if len(action_descriptions) != 1:
         raise ValueError("SAC requires exactly one action topic.")
@@ -75,24 +154,25 @@ def launch_sac_agent(
         env = FlattenObservation(env)
     if hasattr(env.action_space, "spaces"):
         env = SingleTopicActionEnv(env, action_topic)
+
+    if eval_only:
+        if not load_path:
+            raise ValueError(
+                "eval requires a saved model: set agent.load_model."
+            )
+        evaluate_saved_model(
+            str(load_path), env, algorithm=SAC, log_name="sac_eval"
+        )
+        return
+
     training_env = DeferredResetDummyVecEnv(env)
     sac_kwargs = {
         key: value for key, value in config.items() if key in _VALID_SAC_KWARGS
     }
 
-    try:
-        model = (
-            # SAC model archives do not contain replay-buffer samples. This
-            # restores model/optimizer state while intentionally starting a
-            # fresh replay history for the new process.
-            SAC.load(str(load_path), env=training_env, device="cpu")
-            if load_path
-            else SAC(policy=policy, env=training_env, **sac_kwargs)
-        )
-    except Exception as error:
-        raise RuntimeError(
-            f"Failed to create SAC model: {error}\nSAC kwargs:\n{sac_kwargs}"
-        ) from error
+    model, restored_replay = _create_or_resume_model(
+        policy, training_env, sac_kwargs, load_path
+    )
 
     model_dir = os.path.dirname(model_path)
     if model_dir:
@@ -109,10 +189,17 @@ def launch_sac_agent(
             training_env,
             total_timesteps=total_timesteps,
             callback=saver,
+            # A restored buffer continues the run it came from: keep SB3's
+            # timestep, episode, and update counters so learning_starts is
+            # not served again with random actions on the hardware.
+            reset_num_timesteps=not restored_replay,
         )
         model.save(latest_path)
+        # Saved once per run, after the run-over signal or the last episode;
+        # it is the whole preallocated buffer, so size buffer_size for it.
+        model.save_replay_buffer(replay_buffer_path(model_path))
     finally:
         training_env.close()
 
 
-__all__ = ["launch_sac_agent"]
+__all__ = ["launch_sac_agent", "replay_buffer_path"]

@@ -218,15 +218,44 @@ def build_sac_drag_control_config(
     learning_starts: int = 100,
     train_batch_size: int = 256,
     gradient_steps: int = -1,
+    buffer_size: int = 1_000_000,
+    train_freq: tuple[int, str] = (1, "episode"),
     model_load_path: str | None = None,
+    eval_only: bool = False,
 ) -> dict[str, Any]:
     """Build the shared episode-aligned SAC agent configuration.
 
-    SAC collects exactly one complete physical episode per SB3 rollout so
-    optimization can run while FlowGames is waiting for an explicit reset.
-    Consequently, ``train_freq`` is intentionally fixed to one episode.
-    Replay remains in memory across those episodes, but is not part of SB3's
-    saved model archive and is not restored in a later process.
+    SAC collects complete physical episodes and optimizes while FlowGames
+    waits for the explicit reset; any SB3 ``train_freq`` is honored by
+    running the rounds it would interleave with collection in that window
+    instead. The replay buffer persists across episodes in memory and, at
+    the end of a run, next to the model archive, from where a resume
+    restores it.
+
+    Args:
+        topics: Setup-specific ``Topics`` class supplying topic names.
+        nodes: Setup-specific ``Nodes`` class supplying the env node name.
+        agents: Setup-specific ``Agents`` class supplying the agent id.
+        action_dim: Agent action dimension (the commanded cylinder count).
+        motor_speed_dim: Width of the published motor-speed array.
+        flow_field: Whether the agent observes the optical flow grid.
+        flow_shape: Shape of the published flow grid.
+        max_episodes: Number of training episodes.
+        max_steps_per_episode: Number of steps per episode.
+        model_save_path: Path the run persists its model under.
+        learning_starts: Transitions collected before optimization starts.
+        train_batch_size: SAC minibatch size.
+        gradient_steps: SAC updates per training round; ``-1`` uses the
+            collected transition count.
+        buffer_size: Replay-buffer capacity, which also sizes the
+            persisted replay file.
+        train_freq: SB3 ``(count, unit)`` training frequency.
+        model_load_path: Optional saved model to evaluate or resume from.
+        eval_only: Run deterministic episodes from ``model_load_path``
+            instead of training.
+
+    Returns:
+        The SAC agent config dict consumed by the agent process.
     """
     return {
         "env_wrapper_config": _env_wrapper_config(
@@ -245,7 +274,9 @@ def build_sac_drag_control_config(
         "learning_starts": learning_starts,
         "batch_size": train_batch_size,
         "gradient_steps": gradient_steps,
-        "train_freq": (1, "episode"),
+        "buffer_size": buffer_size,
+        "train_freq": tuple(train_freq),
+        "eval_only": eval_only,
     }
 
 

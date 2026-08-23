@@ -21,7 +21,9 @@ def build_sac_agent_config(
     learning_starts: int = 100,
     train_batch_size: int = 256,
     gradient_steps: int = -1,
+    buffer_size: int = 1_000_000,
     model_load_path: str | None = None,
+    eval_only: bool = False,
 ) -> dict[str, Any]:
     """Build SAC config for the resolved motor layout."""
     return build_sac_drag_control_config(
@@ -38,5 +40,7 @@ def build_sac_agent_config(
         learning_starts=learning_starts,
         train_batch_size=train_batch_size,
         gradient_steps=gradient_steps,
+        buffer_size=buffer_size,
         model_load_path=model_load_path,
+        eval_only=eval_only,
     )

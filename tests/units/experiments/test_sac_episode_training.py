@@ -186,13 +186,87 @@ def test_actions_use_environment_and_replay_scales() -> None:
     np.testing.assert_allclose(callback_locals["buffer_actions"], [[1.0]])
 
 
-@pytest.mark.parametrize("train_freq", [1, (2, "episode"), (1, "step")])
-def test_unsupported_train_frequency_is_rejected(train_freq: Any) -> None:
-    """Physical reset-window training supports one episode per rollout."""
+def _train_calls(
+    env: DeferredResetDummyVecEnv, model: SAC, total_timesteps: int
+) -> list[int]:
+    """Run the episode runner and return the gradient steps of each update.
+
+    Args:
+        env: Deferred-reset environment attached to ``model``.
+        model: SAC model whose ``train`` is replaced by a recorder.
+        total_timesteps: SB3 budget for the run.
+
+    Returns:
+        The ``gradient_steps`` argument of every training call, in order.
+    """
+    calls: list[int] = []
+    model.train = lambda *, batch_size, gradient_steps: calls.append(  # type: ignore[method-assign]
+        gradient_steps
+    )
+    learn_during_resets(
+        SACEpisodeTrainingStrategy(model),
+        env,
+        total_timesteps=total_timesteps,
+        callback=_NoopCallback(),
+    )
+    return calls
+
+
+@pytest.mark.parametrize("train_freq", [(0, "episode"), (0, "step"), -1])
+def test_non_positive_train_frequency_is_rejected(train_freq: Any) -> None:
+    """A frequency SB3 could never trigger is an error, not a silent skip."""
     env = DeferredResetDummyVecEnv(_SACEnv([], episodes=1, steps=1))
     model = _model(env, train_freq=train_freq)
-    with pytest.raises(ValueError, match=r"train_freq=\(1, 'episode'\)"):
+    with pytest.raises(ValueError, match="must be positive"):
         SACEpisodeTrainingStrategy(model)
+
+
+@pytest.mark.parametrize(
+    ("gradient_steps", "expected"),
+    [(-1, [4, 4]), (3, [3, 3]), (0, [])],
+)
+def test_episode_train_frequency_trains_every_nth_reset_window(
+    gradient_steps: int, expected: list[int]
+) -> None:
+    """``(2, "episode")`` trains every second window on both episodes."""
+    env = DeferredResetDummyVecEnv(_SACEnv([], episodes=5, steps=2))
+    model = _model(
+        env, train_freq=(2, "episode"), gradient_steps=gradient_steps
+    )
+    # Five episodes: windows 2 and 4 train, windows 1, 3, and 5 do not; with
+    # gradient_steps=-1 each update covers the two episodes' four transitions.
+    assert _train_calls(env, model, total_timesteps=10) == expected, (
+        "Episode-unit rounds must complete every n physical episodes with "
+        "SB3's gradient-step semantics"
+    )
+
+
+@pytest.mark.parametrize(
+    ("gradient_steps", "expected"),
+    [(-1, [3, 6]), (2, [2, 4]), (0, [])],
+)
+def test_step_train_frequency_defers_rounds_to_the_reset_window(
+    gradient_steps: int, expected: list[int]
+) -> None:
+    """``(3, "step")`` rounds completed mid-episode train at the next reset."""
+    env = DeferredResetDummyVecEnv(_SACEnv([], episodes=2, steps=5))
+    model = _model(env, train_freq=(3, "step"), gradient_steps=gradient_steps)
+    # Rounds end at transitions 3, 6, and 9: one in the first episode, two
+    # in the second; the partial round carries over like SB3's collector.
+    assert _train_calls(env, model, total_timesteps=10) == expected, (
+        "Step-unit rounds must be accrued per transition and run in the "
+        "reset window with SB3's gradient-step semantics"
+    )
+
+
+def test_step_rounds_during_warm_up_are_skipped_not_deferred() -> None:
+    """A round triggered before ``learning_starts`` never trains, as in SB3."""
+    env = DeferredResetDummyVecEnv(_SACEnv([], episodes=1, steps=6))
+    model = _model(env, train_freq=(2, "step"), learning_starts=3)
+    # Rounds end at timesteps 2 (still warming up), 4, and 6.
+    assert _train_calls(env, model, total_timesteps=6) == [
+        4
+    ], "Only rounds triggered past learning_starts contribute updates"
 
 
 @pytest.mark.parametrize(

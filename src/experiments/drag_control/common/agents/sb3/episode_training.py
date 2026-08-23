@@ -158,6 +158,7 @@ def learn_during_resets(
     *,
     total_timesteps: int,
     callback: BaseCallback,
+    reset_num_timesteps: bool = True,
 ) -> None:
     """Run complete physical episodes and optimize before explicit reset.
 
@@ -166,6 +167,10 @@ def learn_during_resets(
         env: Single deferred-reset vector environment attached to the model.
         total_timesteps: SB3 schedule horizon for the learning run.
         callback: Initialized through SB3 and notified during collection.
+        reset_num_timesteps: SB3's resume switch. ``False`` continues the
+            loaded model's timestep, episode, and update counters (the
+            budget is added on top), so warm-up thresholds such as
+            ``learning_starts`` see the run being resumed.
 
     Raises:
         ValueError: If ``env`` does not contain exactly one environment.
@@ -181,7 +186,7 @@ def learn_during_resets(
     total_timesteps, callback = model._setup_learn(
         total_timesteps=total_timesteps,
         callback=callback,
-        reset_num_timesteps=True,
+        reset_num_timesteps=reset_num_timesteps,
         tb_log_name=strategy.tb_log_name,
         progress_bar=False,
     )

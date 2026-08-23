@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any, Protocol, cast
 
 import gymnasium
+from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.callbacks import BaseCallback
 
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.types import ActionValue
 
 
@@ -73,4 +75,56 @@ class SaveLatestAndBest(BaseCallback):
         return True
 
 
-__all__ = ["SaveLatestAndBest", "SingleTopicActionEnv"]
+def evaluate_saved_model(
+    load_path: str,
+    env: Any,
+    *,
+    algorithm: type[BaseAlgorithm],
+    log_name: str,
+) -> list[float]:
+    """Run deterministic episodes from a saved model until the run ends.
+
+    Logs each episode's mean per-step reward in the oracle's format, so an
+    evaluated policy reads directly against the calibration tables.
+
+    Args:
+        load_path: Path of the saved SB3 model archive.
+        env: The wrapped FlowGames environment to roll out in.
+        algorithm: SB3 algorithm class the archive was saved with.
+        log_name: Logger suffix naming the agent (e.g. ``"ppo_eval"``).
+
+    Returns:
+        The mean per-step reward of every completed episode, in order.
+    """
+    import goggles as gg  # noqa: PLC0415 - logger only used on this path
+
+    logger = gg.get_logger(
+        f"flowgames.experiments.drag_control.{log_name}",
+        scope=f"flowgames.experiments.drag_control.{log_name}",
+    )
+    model = algorithm.load(load_path, env=env, device="cpu")
+    means: list[float] = []
+    try:
+        obs, _ = env.reset()
+        rewards: list[float] = []
+        while True:
+            action, _ = model.predict(obs, deterministic=True)
+            obs, reward, terminated, truncated, _ = env.step(action)
+            rewards.append(float(reward))
+            if terminated or truncated:
+                mean = sum(rewards) / len(rewards) if rewards else 0.0
+                logger.info(
+                    f"eval episode {len(means)}: mean per-step reward "
+                    f"{mean:+.4f} over {len(rewards)} steps"
+                )
+                means.append(mean)
+                obs, _ = env.reset()
+                rewards = []
+    except FlowGamesRunDoneError:
+        logger.info(f"eval run over after {len(means)} episode(s).")
+    finally:
+        env.close()
+    return means
+
+
+__all__ = ["SaveLatestAndBest", "SingleTopicActionEnv", "evaluate_saved_model"]

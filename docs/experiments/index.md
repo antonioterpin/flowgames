@@ -50,7 +50,7 @@ src/experiments/
 
 A module belongs in `shared/` only when more than one experiment imports it;
 code used by a single experiment lives under that experiment's `common/`. For
-example, the PPO/Dreamer launchers and filter factories under
+example, the PPO/SAC/Dreamer launchers and filter factories under
 `drag_control/common/`, the solver layer under `open_loop_optimization/common/`,
 and the replay agent under `replay/common/`.
 
@@ -109,7 +109,7 @@ Setup v0 runs on the serial setup: a single Maxon EPOS2 cylinder motor and an Ap
 | Experiment | Description |
 |---|---|
 | [Viewer demo](setup_v0/viewer_demo.md) | Runs the setup-v0 component nodes and sine agents, with optional browser visualization and Hydra vision-pipeline scaling sweeps. Supports simulation and hardware. |
-| [Drag control](setup_v0/drag_control.md) | Closed-loop drag control (PPO or Dreamer via `agent=`). Fixed 1 cylinder + 3 propellers. |
+| [Drag control](setup_v0/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer via `agent=`). Fixed 1 cylinder + 3 propellers. |
 | [Open-loop optimization](setup_v0/open_loop_optimization.md) | Sine sweeps over the motor, the propellers, or both (`teams=motor_only \| prop_only \| motor_and_prop`). Grid solver only. |
 | [Replay](setup_v0/replay.md) | Open-loop trajectory replay on any subset of {propellers, cylinder}. |
 
@@ -119,7 +119,7 @@ Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
 
 | Experiment | Description |
 |---|---|
-| [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO or Dreamer), 1-6 cylinders, 1-3 propellers |
+| [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 

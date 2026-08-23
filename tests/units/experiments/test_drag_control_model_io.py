@@ -123,7 +123,7 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
 
 
 def test_v0_sac_config_carries_episode_training_options() -> None:
-    """SAC config fixes episode frequency and rejects evaluation."""
+    """SAC config carries its training options and the eval switch."""
     configs = build_process_configs_v0(
         agent_type="sac",
         flow_field=False,
@@ -136,6 +136,7 @@ def test_v0_sac_config_carries_episode_training_options() -> None:
         train_batch_size=32,
         sac_learning_starts=7,
         sac_gradient_steps=-1,
+        sac_buffer_size=5000,
         agent_load_model="/runs/prev/model.zip",
     )
     agent = configs["agent0"]["config"]
@@ -154,26 +155,35 @@ def test_v0_sac_config_carries_episode_training_options() -> None:
     assert agent["train_freq"] == (
         1,
         "episode",
-    ), "Episode-aligned SAC must collect exactly one episode per rollout."
+    ), "The default SAC schedule trains once per physical episode."
+    assert (
+        agent["buffer_size"] == 5000
+    ), "The configured replay capacity must reach the agent."
     assert (
         agent["model_load_path"] == "/runs/prev/model.zip"
     ), "The SAC resume model path must reach the agent config."
     assert (
+        agent["eval_only"] is False
+    ), "Without the flag a SAC run trains (and restores replay on resume)."
+    assert (
         configs["agent0"]["launch_fn_name"] == "launch_sac_agent"
     ), "Selecting SAC must dispatch to the SAC launcher."
 
-    with pytest.raises(ValueError, match="not implemented for the SAC"):
-        build_process_configs_v0(
-            agent_type="sac",
-            flow_field=False,
-            estimator="dis_jax",
-            vision_overrides=None,
-            max_episodes=3,
-            max_steps_per_episode=10,
-            model_save_path="/tmp/model",
-            logdir="/tmp/logs",
-            agent_eval=True,
-        )
+    evaluating = build_process_configs_v0(
+        agent_type="sac",
+        flow_field=False,
+        estimator="dis_jax",
+        vision_overrides=None,
+        max_episodes=3,
+        max_steps_per_episode=10,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+        agent_load_model="/runs/prev/model_best.zip",
+        agent_eval=True,
+    )["agent0"]["config"]
+    assert (
+        evaluating["eval_only"] is True
+    ), "agent.eval must reach the SAC launcher like it reaches PPO."
 
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
@@ -210,6 +220,26 @@ def test_load_and_eval_compose_from_the_cli(setup: str) -> None:
     assert (
         str(cfg.agent.load_model) == "/runs/prev/checkpoint.ckpt"
     ), "Dreamer must accept a resume checkpoint from the CLI."
+
+    with initialize_config_module(
+        config_module=f"experiments.drag_control.{setup}.configs",
+        version_base=None,
+    ):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "agent=sac",
+                "agent.load_model=/runs/prev/model_best.zip",
+                "agent.eval=true",
+                "agent.buffer_size=5000",
+            ],
+        )
+    assert (
+        bool(cfg.agent.eval) is True
+    ), "SAC must accept the same eval switch as PPO from the CLI."
+    assert (
+        int(cfg.agent.buffer_size) == 5000
+    ), "agent.buffer_size must be a real SAC config key."
 
 
 def test_wandb_flag_false_means_false(
