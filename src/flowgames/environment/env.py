@@ -30,6 +30,10 @@ from flowgames.environment.finite_state_machine import (
     FSMOutcomeType,
     ObsFreshness,
 )
+from flowgames.environment.phase_clock import (
+    PHASE_CLOCK_OBS_KEY,
+    phase_clock_observation,
+)
 from flowgames.environment.state import (
     ComponentStatus,
     FlowGamesEnvironmentState,
@@ -2168,6 +2172,32 @@ class FlowGamesEnvironment(FlowGamesNode):
                 )
         return obs
 
+    def _append_phase_clock(
+        self, obs: dict[str, Any], agent_cfg: AgentConfig
+    ) -> None:
+        """Append the configured clock using the existing episode epoch.
+
+        Args:
+            obs: The observation dictionary to append the phase clock to.
+            agent_cfg: The configuration for the agent, which may specify a
+                phase clock frequency.
+
+        Raises:
+            RuntimeError: If the phase clock observation is requested before
+                the episode start time is initialized.
+        """
+        if agent_cfg.phase_clock_hz is None:
+            return
+        if self._t0_episode is None:
+            raise RuntimeError(
+                "Phase-clock observation requested before episode start time "
+                "was initialized."
+            )
+        obs[PHASE_CLOCK_OBS_KEY] = phase_clock_observation(
+            agent_cfg.phase_clock_hz,
+            time.perf_counter() - self._t0_episode,
+        )
+
     # One scope per agent: the freshness bookkeeping and the reward it
     # gates read the same locals, and splitting them would publish that
     # state.
@@ -2316,6 +2346,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 ).to_dict()
 
             # --- Complete delivery: a step (reward, logging, state update). ---
+            self._append_phase_clock(obs, agent_cfg)
+
             # Log video frames if configured
             total_time_video_log = 0.0
             if agent_cfg.video_log:

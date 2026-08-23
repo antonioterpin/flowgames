@@ -7,3 +7,5 @@ estimator: dis_jax
 load_model: null
 # Run the loaded model deterministically instead of training.
 eval: false
+# Optional episode-relative phase-clock observation frequency in physical Hz.
+phase_clock_hz: null

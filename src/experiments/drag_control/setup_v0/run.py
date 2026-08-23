@@ -69,6 +69,11 @@ def main(cfg: DictConfig) -> None:
         else None
     )
     agent_eval = bool(cfg.agent.get("eval", False))
+    phase_clock_hz = (
+        cfg.agent.phase_clock_hz
+        if cfg.agent.get("phase_clock_hz") is not None
+        else None
+    )
     oracle_sine: dict[str, Any] | None = None
     if "sine" in cfg.agent:
         oracle_sine = cast(
@@ -138,7 +143,10 @@ def main(cfg: DictConfig) -> None:
                 **base_agents_config.agents,
                 Agents.AGENT_0: base_agents_config.agents[
                     Agents.AGENT_0
-                ].update(reward_fn=reward_mode),
+                ].update(
+                    reward_fn=reward_mode,
+                    phase_clock_hz=phase_clock_hz,
+                ),
             }
         )
 
