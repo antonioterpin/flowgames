@@ -13,6 +13,7 @@ from torch import Tensor
 
 from experiments.drag_control.common.agents.ppo.episode_training import (
     DeferredResetDummyVecEnv,
+    PPOEpisodeTrainingStrategy,
     _build_episode_rollout_buffer,
     _EpisodeRecord,
     learn_during_resets,
@@ -160,9 +161,14 @@ class _OneEpisodeEnv(_TerminalEnv):
 
 
 class _RecordingCallback(BaseCallback):
-    """Record when SB3 declares the exact-size rollout finalized."""
+    """Verify and record PPO's pre-refactor rollout-end ordering."""
 
     def __init__(self, events: list[str]) -> None:
+        """Store the ordered event sink.
+
+        Args:
+            events: Mutable sequence recording lifecycle operations.
+        """
         super().__init__()
         self.events = events
 
@@ -170,10 +176,11 @@ class _RecordingCallback(BaseCallback):
         return True
 
     def _on_rollout_end(self) -> None:
+        """Require a finalized PPO buffer before recording rollout end."""
         model = cast(PPO, self.model)
         assert (
             model.rollout_buffer.full
-        ), "The episode rollout must be full before training."
+        ), "PPO must finalize its buffer before the rollout-end callback."
         self.events.append("rollout_end")
 
 
@@ -183,10 +190,15 @@ def test_episode_is_finalized_and_trained_before_final_reset() -> None:
     env = DeferredResetDummyVecEnv(_OneEpisodeEnv(events))
     model = PPO("MlpPolicy", env, n_steps=8, batch_size=2, n_epochs=1)
     model.train = lambda: events.append("train")  # type: ignore[method-assign]
-    model.dump_logs = lambda _iteration: None  # type: ignore[method-assign]
+    model.dump_logs = lambda iteration: events.append(  # type: ignore[method-assign]
+        f"log:{iteration}"
+    )
+    model._update_current_progress_remaining = (  # type: ignore[method-assign]
+        lambda _timesteps, _total: events.append("progress")
+    )
 
     learn_during_resets(
-        model,
+        PPOEpisodeTrainingStrategy(model),
         env,
         total_timesteps=3,
         callback=_RecordingCallback(events),
@@ -198,6 +210,8 @@ def test_episode_is_finalized_and_trained_before_final_reset() -> None:
     assert events == [
         "terminal",
         "rollout_end",
+        "progress",
         "train",
+        "log:1",
         "reset",
-    ], "PPO must train the terminal episode before reset."
+    ], "PPO lifecycle ordering must match the pre-refactor implementation."

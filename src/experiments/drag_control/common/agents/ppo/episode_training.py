@@ -1,9 +1,9 @@
-"""Episode-aligned PPO collection and reset-window optimization."""
+"""PPO collection and training for the shared physical-episode runner."""
 
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass
+from typing import Any, cast
 
 import goggles as gg
 import gymnasium
@@ -11,16 +11,13 @@ import numpy as np
 import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.buffers import RolloutBuffer
-from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.utils import obs_as_tensor
-from stable_baselines3.common.vec_env import DummyVecEnv
-from stable_baselines3.common.vec_env.base_vec_env import (
-    VecEnvObs,
-    VecEnvStepReturn,
-)
+from stable_baselines3.common.vec_env.base_vec_env import VecEnvObs
 
-from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+from experiments.drag_control.common.agents.sb3 import (
+    DeferredResetDummyVecEnv,
+    learn_during_resets,
+)
 
 logger = gg.get_logger(
     "flowgames.experiments.drag_control.ppo_episode_training",
@@ -28,68 +25,18 @@ logger = gg.get_logger(
 )
 
 
-class DeferredResetDummyVecEnv(DummyVecEnv):
-    """Single-environment VecEnv that returns terminal steps before reset.
-
-    Stable-Baselines3's normal ``DummyVecEnv`` resets inside ``step_wait``.
-    Deferring that reset lets PPO optimize while FlowGames performs its
-    already-asynchronous physical reset.
-    """
-
-    def __init__(self, env: gymnasium.Env) -> None:
-        """Wrap one monitored Gymnasium environment.
-
-        Args:
-            env: The drag-control environment to vectorize.
-        """
-        super().__init__([lambda: Monitor(env)])
-        self._needs_reset = False
-
-    def step_wait(self) -> VecEnvStepReturn:
-        """Take one step without automatically resetting after termination.
-
-        Returns:
-            SB3's vectorized observation, reward, done, and info tuple.
-
-        Raises:
-            RuntimeError: If called again after a terminal step without reset.
-        """
-        if self._needs_reset:
-            raise RuntimeError(
-                "Terminal environment must be reset before step()."
-            )
-
-        obs, reward, terminated, truncated, info = self.envs[0].step(
-            self.actions[0]
-        )
-        done = terminated or truncated
-        info = dict(info)
-        info["TimeLimit.truncated"] = truncated and not terminated
-        if done:
-            info["terminal_observation"] = obs
-            self._needs_reset = True
-
-        self.buf_rews[0] = reward
-        self.buf_dones[0] = done
-        self.buf_infos[0] = info
-        self._save_obs(0, obs)
-        return (
-            self._obs_from_buf(),
-            np.copy(self.buf_rews),
-            np.copy(self.buf_dones),
-            deepcopy(self.buf_infos),
-        )
-
-    def reset(self) -> VecEnvObs:
-        """Reset while preserving parent VecEnv bookkeeping."""
-        obs = super().reset()
-        self._needs_reset = False
-        return obs
-
-
 @dataclass(frozen=True)
 class _EpisodeRecord:
-    """One transition in the format consumed by ``RolloutBuffer.add``."""
+    """One transition in the format consumed by ``RolloutBuffer.add``.
+
+    Attributes:
+        observation: Observation preceding the selected action.
+        action: Original PPO action stored for optimization.
+        reward: Reward, including any time-limit bootstrap adjustment.
+        episode_start: SB3 episode-start marker for the observation.
+        value: Value estimate from action selection.
+        log_prob: Action log probability from action selection.
+    """
 
     observation: np.ndarray
     action: np.ndarray
@@ -99,101 +46,177 @@ class _EpisodeRecord:
     log_prob: torch.Tensor
 
 
-def _collect_physical_episode(
-    model: PPO,
-    env: DeferredResetDummyVecEnv,
-    callback: BaseCallback,
-) -> tuple[list[_EpisodeRecord], bool]:
-    """Collect one physical episode using SB3 policy inference.
+class PPOEpisodeTrainingStrategy:
+    """Collect exact physical episodes and train PPO during their reset.
 
-    Args:
-        model: Initialized PPO model.
-        env: Deferred-reset one-environment VecEnv.
-        callback: Initialized SB3 callback.
-
-    Returns:
-        The episode records and whether callback-driven training should
-        continue.
+    The adapter preserves PPO's pre-refactor rollout construction, callback
+    boundary, optimization timing, and logging counter.
     """
-    assert (
-        model._last_obs is not None
-    ), "PPO learning must initialize observations."
-    assert (
-        model._last_episode_starts is not None
-    ), "PPO learning must initialize episode-start markers."
-    model.policy.set_training_mode(False)
-    callback.on_rollout_start()
-    records: list[_EpisodeRecord] = []
-    dones = np.zeros(env.num_envs, dtype=bool)
-    n_steps = 0
-    if model.use_sde:
-        model.policy.reset_noise(env.num_envs)
 
-    while not bool(dones[0]):
+    tb_log_name = "PPO"
+
+    def __init__(self, model: PPO) -> None:
+        """Attach the PPO model whose rollout buffer will be replaced.
+
+        Args:
+            model: Initialized PPO model attached to the shared environment.
+        """
+        self.model = model
+        self._records: list[_EpisodeRecord] = []
+        self._episode_steps = 0
+        self._iteration = 0
+        self._pending_action: (
+            tuple[np.ndarray, torch.Tensor, torch.Tensor] | None
+        ) = None
+
+    def begin_episode(self) -> None:
+        """Prepare policy inference and a fresh episode record list.
+
+        Side Effects:
+            Switches the policy to inference mode and resets SDE noise using
+            the same schedule as the pre-refactor collector.
+        """
+        self.model.policy.set_training_mode(False)
+        self._records = []
+        self._episode_steps = 0
+        self._pending_action = None
+        if self.model.use_sde:
+            self.model.policy.reset_noise(self.model.n_envs)
+
+    def select_action(
+        self, observation: VecEnvObs
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """Sample a PPO action and retain its training quantities.
+
+        Args:
+            observation: Current vectorized environment observation.
+
+        Returns:
+            Environment action and PPO's original callback locals.
+        """
         if (
-            model.use_sde
-            and model.sde_sample_freq > 0
-            and n_steps % model.sde_sample_freq == 0
+            self.model.use_sde
+            and self.model.sde_sample_freq > 0
+            and self._episode_steps % self.model.sde_sample_freq == 0
         ):
-            model.policy.reset_noise(env.num_envs)
-        old_obs = model._last_obs
-        assert (
-            old_obs is not None
-        ), "PPO must have an observation before collecting."
-        episode_starts = model._last_episode_starts
+            self.model.policy.reset_noise(self.model.n_envs)
         with torch.no_grad():
-            obs_tensor = obs_as_tensor(old_obs, model.device)
-            actions, values, log_probs = model.policy(obs_tensor)
-        actions = actions.cpu().numpy()
-        clipped_actions = actions
-        if isinstance(model.action_space, gymnasium.spaces.Box):
-            if model.policy.squash_output:
-                clipped_actions = model.policy.unscale_action(clipped_actions)
+            assert isinstance(
+                observation, (np.ndarray, dict)
+            ), "PPO observations must be arrays or dictionaries of arrays."
+            ppo_observation = cast(
+                np.ndarray | dict[str, np.ndarray], observation
+            )
+            obs_tensor = obs_as_tensor(ppo_observation, self.model.device)
+            actions, values, log_probs = self.model.policy(obs_tensor)
+        buffer_action = actions.cpu().numpy()
+        env_action = buffer_action
+        if isinstance(self.model.action_space, gymnasium.spaces.Box):
+            if self.model.policy.squash_output:
+                env_action = self.model.policy.unscale_action(env_action)
             else:
-                clipped_actions = np.clip(
-                    actions,
-                    model.action_space.low,
-                    model.action_space.high,
+                env_action = np.clip(
+                    env_action,
+                    self.model.action_space.low,
+                    self.model.action_space.high,
                 )
+        self._episode_steps += 1
+        self._pending_action = (
+            buffer_action,
+            values.detach().clone(),
+            log_probs.detach().clone(),
+        )
+        return (
+            env_action,
+            {
+                "actions": buffer_action,
+                "values": values,
+                "log_probs": log_probs,
+                "obs_tensor": obs_tensor,
+                "clipped_actions": env_action,
+                "records": self._records,
+            },
+        )
 
-        new_obs, rewards, dones, infos = env.step(clipped_actions)
-        model.num_timesteps += env.num_envs
-        callback.update_locals(locals())
-        if not callback.on_step():
-            return records, False
-        model._update_info_buffer(infos, dones)
-        n_steps += 1
+    def record_transition(
+        self,
+        observation: VecEnvObs,
+        rewards: np.ndarray,
+        dones: np.ndarray,
+        infos: list[dict[str, Any]],
+        episode_starts: np.ndarray,
+    ) -> None:
+        """Retain a PPO transition, including timeout value bootstrap.
 
-        # Match SB3's time-limit bootstrap behavior. FlowGames currently ends
-        # physical episodes as terminated, but the VecEnv remains compatible
-        # with a future or synthetic truncated episode.
-        if (
-            dones[0]
-            and infos[0].get("terminal_observation") is not None
-            and infos[0].get("TimeLimit.truncated", False)
-        ):
-            terminal_obs = model.policy.obs_to_tensor(
-                infos[0]["terminal_observation"]
-            )[0]
-            with torch.no_grad():
-                terminal_value = model.policy.predict_values(terminal_obs)[0]
-            rewards[0] += model.gamma * terminal_value
+        Args:
+            observation: Observation used to select the pending PPO action.
+            rewards: Vectorized rewards returned by the environment.
+            dones: Vectorized terminal flags.
+            infos: Per-environment transition metadata.
+            episode_starts: SB3 markers for the current observation.
+        """
+        assert (
+            self._pending_action is not None
+        ), "PPO must select an action before recording its transition."
+        buffer_action, value, log_prob = self._pending_action
+        for index, done in enumerate(dones):
+            if (
+                done
+                and infos[index].get("terminal_observation") is not None
+                and infos[index].get("TimeLimit.truncated", False)
+            ):
+                terminal_obs = self.model.policy.obs_to_tensor(
+                    infos[index]["terminal_observation"]
+                )[0]
+                with torch.no_grad():
+                    terminal_value = self.model.policy.predict_values(
+                        terminal_obs
+                    )[0]
+                rewards[index] += self.model.gamma * terminal_value
 
-        # Keep SB3's callback-before-buffer ordering.
-        records.append(
+        self._records.append(
             _EpisodeRecord(
-                observation=np.array(old_obs, copy=True),
-                action=np.array(actions, copy=True),
+                observation=np.array(observation, copy=True),
+                action=np.array(buffer_action, copy=True),
                 reward=np.array(rewards, copy=True),
                 episode_start=np.array(episode_starts, copy=True),
-                value=values.detach().clone(),
-                log_prob=log_probs.detach().clone(),
+                value=value,
+                log_prob=log_prob,
             )
         )
-        model._last_obs = new_obs  # type: ignore[assignment]
-        model._last_episode_starts = dones
+        self._pending_action = None
 
-    return records, True
+    def finalize_episode(self, episode_steps: int) -> bool:
+        """Build PPO's exact-size rollout before the rollout-end callback.
+
+        Args:
+            episode_steps: Transitions collected in the physical episode.
+
+        Returns:
+            True when the rollout was finalized, or False for the pre-existing
+            unsupported one-transition episode case.
+        """
+        if episode_steps < 2:
+            logger.warning(
+                "Skipping PPO update for pathological episode with "
+                f"{episode_steps} transition(s)."
+            )
+            return False
+        self.model.rollout_buffer = _build_episode_rollout_buffer(
+            self.model, self._records
+        )
+        return True
+
+    def finish_episode(self) -> None:
+        """Optimize and log PPO after the rollout-end callback.
+
+        Side Effects:
+            Updates PPO, advances the trained-rollout counter, and emits the
+            same per-rollout log as the pre-refactor implementation.
+        """
+        self._iteration += 1
+        self.model.train()
+        self.model.dump_logs(self._iteration)
 
 
 def _build_episode_rollout_buffer(
@@ -206,7 +229,7 @@ def _build_episode_rollout_buffer(
         records: Every valid transition from one physical episode.
 
     Returns:
-        A full rollout buffer ready for ``PPO.train``.
+        Full exact-size rollout buffer ready for ``PPO.train``.
 
     Raises:
         ValueError: If ``records`` is empty.
@@ -231,9 +254,7 @@ def _build_episode_rollout_buffer(
             record.value,
             record.log_prob,
         )
-    assert (
-        buffer.full
-    ), "Exact-size episode buffer must be full after insertion."
+    assert buffer.full, "The exact-size PPO rollout buffer must be full."
     buffer.compute_returns_and_advantage(
         last_values=records[-1].value.new_zeros(model.n_envs),
         dones=np.ones(model.n_envs, dtype=bool),
@@ -241,65 +262,8 @@ def _build_episode_rollout_buffer(
     return buffer
 
 
-def learn_during_resets(
-    model: PPO,
-    env: DeferredResetDummyVecEnv,
-    *,
-    total_timesteps: int,
-    callback: BaseCallback,
-) -> None:
-    """Train once per physical episode while its successor is resetting.
-
-    Args:
-        model: Fresh or loaded PPO model using ``env``.
-        env: Deferred-reset environment attached to ``model``.
-        total_timesteps: Schedule horizon for this run.
-        callback: Persistence and lifecycle callback.
-    """
-    total_timesteps, callback = model._setup_learn(
-        total_timesteps=total_timesteps,
-        callback=callback,
-        reset_num_timesteps=True,
-        tb_log_name="PPO",
-        progress_bar=False,
-    )
-    callback.on_training_start(locals(), globals())
-    iteration = 0
-    try:
-        while True:
-            records, continue_training = _collect_physical_episode(
-                model, env, callback
-            )
-            if not continue_training:
-                break
-
-            # PPO training assumes each physical episode contains at least two
-            # transitions.
-            if len(records) < 2:
-                logger.warning(
-                    "Skipping PPO update for pathological episode with "
-                    f"{len(records)} transition(s)."
-                )
-            else:
-                model.rollout_buffer = _build_episode_rollout_buffer(
-                    model, records
-                )
-                callback.on_rollout_end()
-                model._update_current_progress_remaining(
-                    model.num_timesteps,
-                    total_timesteps,
-                )
-                iteration += 1
-                model.train()
-                model.dump_logs(iteration)
-
-            try:
-                model._last_obs = env.reset()  # type: ignore[assignment]
-            except FlowGamesRunDoneError:
-                break
-            model._last_episode_starts = np.ones(env.num_envs, dtype=bool)
-    finally:
-        callback.on_training_end()
-
-
-__all__ = ["DeferredResetDummyVecEnv", "learn_during_resets"]
+__all__ = [
+    "DeferredResetDummyVecEnv",
+    "PPOEpisodeTrainingStrategy",
+    "learn_during_resets",
+]

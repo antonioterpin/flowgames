@@ -12,12 +12,16 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from tinyros import TinyNetworkConfig
 
+from experiments.drag_control.common.agents.sb3 import (
+    DeferredResetDummyVecEnv,
+    learn_during_resets,
+)
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 from flowgames.types import ActionValue
 
-from .episode_training import DeferredResetDummyVecEnv, learn_during_resets
+from .episode_training import PPOEpisodeTrainingStrategy
 from .utils import input_checks
 
 # Valid PPO hyperparameter keys that can be passed to PPO constructor
@@ -232,7 +236,7 @@ def launch_ppo_agent(
 
     try:
         learn_during_resets(
-            model,
+            PPOEpisodeTrainingStrategy(model),
             training_env,
             total_timesteps=total_timesteps,
             callback=saver,
