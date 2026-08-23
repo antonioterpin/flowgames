@@ -105,3 +105,37 @@ def load_vision_config(
         assert isinstance(pruned, dict), "Pruning a mapping yields a mapping."
         node = deep_merge(node, pruned)
     return node
+
+
+def resolve_vision_config_demand(
+    config: dict[str, Any], *, flow_required: bool
+) -> tuple[dict[str, Any], bool]:
+    """Resolve stream controls and whether the vision process is required.
+
+    Explicit publish/log controls remain demand in their own right.  An
+    agent observation additionally requires flow publication so the
+    environment can deliver that topic.
+
+    Args:
+        config: Composed vision-node configuration containing its publish and
+            logging controls.
+        flow_required: Whether an active agent observes the flow topic.
+
+    Returns:
+        The resolved vision configuration and whether any image, flow, or
+        seeding-density stream requires the vision process.
+    """
+    # Importing a flowgames.vision submodule executes flowgames.vision's
+    # launcher-exporting package initializer. Keep that heavyweight import
+    # out of experiment config module initialization.
+    from flowgames.vision.utils import (  # noqa: PLC0415
+        resolve_stream_controls,
+    )
+
+    resolved = deep_merge({}, config)
+    if flow_required:
+        publish = dict(resolved.get("publish", {}))
+        publish["flow"] = True
+        resolved["publish"] = publish
+    _, _, _, active = resolve_stream_controls(resolved)
+    return resolved, any(active.values())

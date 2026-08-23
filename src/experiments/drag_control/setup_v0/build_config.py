@@ -34,6 +34,7 @@ def build_env_config(
     reset_settle_s: float,
     experiment_name: str,
     reset_sim: bool,
+    vision_required: bool = True,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
 
@@ -49,6 +50,7 @@ def build_env_config(
         reset_sim: Whether a simulated water channel is live for the
             run; adds the reset stage that clears its state between
             episodes.
+        vision_required: Whether vision participates in lifecycle commands.
 
     Returns:
         The environment config dict: command topics, the reset spec
@@ -73,7 +75,7 @@ def build_env_config(
         "command_topics": {
             Nodes.PROP: Topics.PROP_CMD,
             Nodes.MOTOR: Topics.MOTOR_CMD,
-            Nodes.VISION: Topics.VISION_CMD,
+            **({Nodes.VISION: Topics.VISION_CMD} if vision_required else {}),
             Nodes.TORQUE: Topics.TORQUE_CMD,
             Nodes.FILTER: Topics.FILTER_CMD,
         },
