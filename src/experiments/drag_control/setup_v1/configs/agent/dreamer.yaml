@@ -9,3 +9,11 @@ load_model: null
 eval: false
 # Optional episode-relative phase-clock observation frequency in physical Hz.
 phase_clock_hz: null
+# Dreamer config blocks merged in order: model sizes and ``debug`` come
+# from the fork's ``dreamerv3/configs.yaml`` (third_party/dreamerv3),
+# ``flowgames`` and ``policy_sync_episode`` from
+# ``common/agents/dreamer/dreamer.yaml``.
+dreamer_configs: [flowgames, size25m]
+# Dotted Dreamer config keys applied last, e.g. from the CLI:
+# ``+agent.dreamer_overrides.jax.policy_sync_mode=episode``.
+dreamer_overrides: {}

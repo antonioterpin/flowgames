@@ -13,7 +13,7 @@ contract broke. In shipped code the assert is a runtime precondition, and
 its traceback shows only the expression, so the message is where the
 invariant it was protecting has to be written down.
 
-Vendored third-party code is excluded; its asserts are not ours to rewrite.
+Third-party code lives under ``third_party/``, outside the scanned roots.
 
 Run by the ``assert-messages`` pre-commit hook on the staged files; with no
 arguments it scans both trees. Stdlib only, so it needs no project
@@ -29,7 +29,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src", "tests")
-EXCLUDED = ("src/experiments/drag_control/common/agents/dreamer/",)
 
 
 def default_paths() -> list[Path]:
@@ -43,14 +42,12 @@ def default_paths() -> list[Path]:
 
 
 def _in_scope(path: Path) -> bool:
-    """Whether this path is ours to check, rather than vendored or elsewhere."""
+    """Whether this path is ours to check (under a scanned root)."""
     try:
         relative = path.resolve().relative_to(REPO_ROOT).as_posix()
     except ValueError:
         return False
-    if not any(relative.startswith(f"{root}/") for root in SCAN_ROOTS):
-        return False
-    return not any(relative.startswith(excluded) for excluded in EXCLUDED)
+    return any(relative.startswith(f"{root}/") for root in SCAN_ROOTS)
 
 
 def find_violations(paths: Iterable[Path]) -> list[tuple[Path, int]]:

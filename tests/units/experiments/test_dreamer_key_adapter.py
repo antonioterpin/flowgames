@@ -2,38 +2,29 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
-import sys
-from pathlib import Path
 from typing import Any
 
 import gym
 import numpy as np
 import pytest
+from embodied.envs.from_gym import FromGym
 
-_DREAMER_DIR = (
-    Path(__file__).parents[3]
-    / "src/experiments/drag_control/common/agents/dreamer"
+from experiments.drag_control.common.agents.dreamer.key_adapter import (
+    DreamerKeyAdapter,
 )
-sys.path.insert(0, str(_DREAMER_DIR))
-try:
-    from embodied.envs.from_gym import FromGym  # type: ignore
-finally:
-    sys.path.remove(str(_DREAMER_DIR))
 
-_ADAPTER_SPEC = importlib.util.spec_from_file_location(
-    "dreamer_key_adapter", _DREAMER_DIR / "key_adapter.py"
-)
-assert (
-    _ADAPTER_SPEC is not None
-), "The Dreamer key adapter module must be discoverable"
-assert (
-    _ADAPTER_SPEC.loader is not None
-), "The Dreamer key adapter module must provide an import loader"
-_ADAPTER_MODULE = importlib.util.module_from_spec(_ADAPTER_SPEC)
-_ADAPTER_SPEC.loader.exec_module(_ADAPTER_MODULE)
-DreamerKeyAdapter = _ADAPTER_MODULE.DreamerKeyAdapter
+
+def _keys(space: Any) -> set[str]:
+    """Return the keys of a Gym ``Dict`` space.
+
+    Args:
+        space: A ``gym.spaces.Dict`` (typed as the generic ``Space`` by gym).
+
+    Returns:
+        The space's key set.
+    """
+    return set(space.spaces)
 
 
 class _FakeFlowGamesEnv(gym.Env):
@@ -135,23 +126,23 @@ def test_adapter_translates_spaces_observations_and_actions() -> None:
     raw = _FakeFlowGamesEnv()
     env = DreamerKeyAdapter(raw)
 
-    assert set(env.observation_space.spaces) == {
+    assert _keys(env.observation_space) == {
         "agent_previous_action",
         "cylinder_speed",
         "torque_filtered",
     }, "Dreamer observation-space keys must be sanitized"
-    assert set(env.action_space.spaces) == {
+    assert _keys(env.action_space) == {
         "cylinder_speed_command"
     }, "Dreamer action-space keys must be sanitized"
 
     reset_observation, _ = env.reset()
-    assert set(reset_observation) == set(
-        env.observation_space.spaces
+    assert set(reset_observation) == _keys(
+        env.observation_space
     ), "Reset observations must use the sanitized observation-space keys"
     action = np.array([0.25], dtype=np.float32)
     step_observation, *_ = env.step({"cylinder_speed_command": action})
-    assert set(step_observation) == set(
-        env.observation_space.spaces
+    assert set(step_observation) == _keys(
+        env.observation_space
     ), "Step observations must use the sanitized observation-space keys"
     assert (
         raw.received_action is not None
@@ -166,7 +157,7 @@ def test_adapter_translates_spaces_observations_and_actions() -> None:
         "." not in key for key in reset_observation
     ), "Dotted observation keys must not cross the Dreamer boundary"
     assert all(
-        "." not in key for key in env.action_space.spaces
+        "." not in key for key in _keys(env.action_space)
     ), "Dotted action keys must not cross the Dreamer boundary"
 
 

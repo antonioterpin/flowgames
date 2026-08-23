@@ -82,6 +82,26 @@ type: dreamer
 max_episodes: 10
 flow: false
 estimator: dis_jax
+# Dreamer config blocks merged in order: the fork's model sizes / debug
+# and the FlowGames blocks (flowgames, policy_sync_episode).
+dreamer_configs: [flowgames, size25m]
+# Dotted Dreamer config keys applied last.
+dreamer_overrides: {}
+```
+
+Dreamer itself is the `third_party/dreamerv3` submodule (a fork with
+generic real-time adaptations, see its `FORK.md`); the FlowGames-side
+glue and the `flowgames` config block live in
+`common/agents/dreamer/`. By default the learner's latest parameters
+reach the acting policy after every step. To hold the policy fixed
+for a whole physical episode, or to refresh it every N steps:
+
+```bash
+# one policy per episode
+... agent=dreamer agent.dreamer_configs=[flowgames,size25m,policy_sync_episode]
+# every 50 steps
+... agent=dreamer +agent.dreamer_overrides.jax.policy_sync_mode=steps \
+    +agent.dreamer_overrides.jax.policy_sync_steps=50
 ```
 
 Flow estimator variants live in `common/configs/flow_estimators/`

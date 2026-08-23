@@ -44,7 +44,7 @@ of control algorithms**.
 ## Install
 
 ```bash
-git clone https://github.com/antonioterpin/flowgames.git
+git clone --recurse-submodules https://github.com/antonioterpin/flowgames.git
 cd flowgames
 uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU
                              # support

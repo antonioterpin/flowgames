@@ -27,6 +27,8 @@ jobs:
               uses: actions/checkout@v7
               with:
                 fetch-depth: 0
+                # The Dreamer tests import the DreamerV3 submodule.
+                submodules: true
 
             # Step 2: Install uv
             - name: Install uv

@@ -39,8 +39,8 @@ tree, which `setup-uv`'s cache keeps warm.
 
 `scripts/check_assert_messages.py` reports every `assert` under `src/` and
 `tests/` that carries no message. Every assert in the repository has one,
-so there is no allowance and no exception list. Vendored third-party code
-is excluded, since its asserts are not ours to rewrite.
+so there is no allowance and no exception list. Third-party code (the
+DreamerV3 submodule under `third_party/`) lies outside the scanned roots.
 
 In a test, the message should say which contract broke rather than which
 values differed; pytest already prints the values. `f"expected {y}, got

@@ -80,15 +80,16 @@ dependencies = [
 typeCheckingMode = "standard"
 pythonVersion = "3.11"
 include = ["src", "tests"]
-# Exclude vendored third-party code (DreamerV3 / embodied) that ships untyped.
+# The DreamerV3 submodule ships untyped and is outside the type gate; the
+# first-party glue under src/experiments/.../agents/dreamer stays checked.
 exclude = [
     "**/__pycache__",
     ".venv",
-    # Only the vendored DreamerV3/embodied trees; the first-party glue
-    # (launch.py, utils.py) stays type-checked.
-    "src/experiments/drag_control/common/agents/dreamer/dreamerv3",
-    "src/experiments/drag_control/common/agents/dreamer/embodied",
+    "third_party",
 ]
+# The submodule's packages (dreamerv3, embodied) are imported from its root,
+# which the Dreamer launcher puts on sys.path at runtime.
+extraPaths = ["third_party/dreamerv3"]
 # Downgraded to warning: high false-positive rate on this codebase's patterns --
 # possibly-unbound names in try/except blocks, and optional native dependencies
 # (Kvaser canlib, Maxon EPOS) that are imported behind guards and absent here.
@@ -216,9 +217,10 @@ source_paths = ["src/flowgames"]
 # mutmut runs the suite against its own copy of the tree, and puts that
 # copy's src/ ahead of the checkout. Neither of these is mutated, but the
 # tests read them -- src/experiments is imported by the experiment tests,
-# scripts/ is loaded by the pre-commit scanner guards -- so they have to
+# scripts/ is loaded by the pre-commit scanner guards, third_party/ holds
+# the DreamerV3 submodule the Dreamer tests import -- so they have to
 # travel along or collection fails before a single mutant is scored.
-also_copy = ["src/experiments", "scripts"]
+also_copy = ["src/experiments", "scripts", "third_party"]
 # Only tests/units can kill a mutant. The repository guards read docs/ and
 # pyproject.toml relative to their own root, which inside the copy is the
 # copy, so they fail there for reasons that have nothing to do with mutants.
@@ -271,6 +273,10 @@ extend-ignore-names = ["H", "W", "B", "N", "T"]
 # The PPO benchmark imports its optional extras only after the
 # importorskip calls, so a machine without them skips at collection.
 "tests/units/experiments/test_ppo_resonant_benchmark.py" = ["E402"]
+# The Dreamer package imports the DreamerV3 submodule only after putting
+# its root on sys.path, so those imports cannot sit at the top.
+"src/experiments/drag_control/common/agents/dreamer/__init__.py" = ["E402"]
+"src/experiments/drag_control/common/agents/dreamer/runner.py" = ["E402"]
 # MyActuator tests import the driver only after the fake canlib fixture has
 # replaced the optional hardware bindings.
 "tests/units/actuation/hw/conftest.py" = ["PLC0415"]

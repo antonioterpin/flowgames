@@ -81,7 +81,9 @@ Get from a fresh checkout to a running experiment:
 
 ```bash
 # 1. Provision from a fresh checkout (add --extra cuda13, or --extra cuda12,
-#    for GPU; --extra dev for the test/lint tooling)
+#    for GPU; --extra dev for the test/lint tooling). The DreamerV3 fork is
+#    a git submodule: clone with --recurse-submodules, or fetch it now.
+git submodule update --init
 uv sync
 
 # 2. Run an experiment in simulation (no hardware required)

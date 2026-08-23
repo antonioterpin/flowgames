@@ -62,8 +62,8 @@ uv run python scripts/check_comment_hygiene.py
 ## Assertion messages
 
 - **Every `assert` carries a message**, in library code as well as in tests.
-  The `assert-messages` pre-commit hook enforces it; only vendored
-  third-party code is exempt.
+  The `assert-messages` pre-commit hook enforces it; only third-party
+  code under `third_party/` (the DreamerV3 submodule) is exempt.
 - In library code the assert is a runtime precondition, and its traceback
   shows the expression and nothing else. The message carries the invariant
   the expression was protecting, and where it was relied on:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from experiments.drag_control.common.agent_spec import (
@@ -42,6 +43,8 @@ def build_process_configs(
     oracle_sine: dict[str, Any] | None = None,
     agent_load_model: str | None = None,
     agent_eval: bool = False,
+    dreamer_configs: Sequence[str] | None = None,
+    dreamer_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a drag_control run.
 
@@ -64,6 +67,10 @@ def build_process_configs(
             evaluates or resumes from.
         agent_eval: Run the loaded model deterministically instead of
             training (PPO only).
+        dreamer_configs: Dreamer config blocks merged in order (Dreamer
+            only); the shared default selection when omitted.
+        dreamer_overrides: Dotted Dreamer config keys applied last
+            (Dreamer only).
 
     Returns:
         A mapping from node/agent name to its process config dict (type,
@@ -117,6 +124,8 @@ def build_process_configs(
             model_save_path=model_save_path,
             logdir=logdir,
             model_load_path=agent_load_model,
+            dreamer_configs=dreamer_configs,
+            dreamer_overrides=dreamer_overrides,
         )
         if agent_eval:
             raise ValueError(

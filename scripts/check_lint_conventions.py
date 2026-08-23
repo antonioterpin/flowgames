@@ -41,16 +41,12 @@ NOQA = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*(.*)$")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src", "tests", "scripts")
-EXCLUDED = ("src/experiments/drag_control/common/agents/dreamer/",)
 
 
 def default_paths() -> list[Path]:
     """Return every Python file under the scanned top-level directories."""
     return sorted(
-        path
-        for root in SCAN_ROOTS
-        for path in (REPO_ROOT / root).rglob("*.py")
-        if not _relative(path).startswith(EXCLUDED)
+        path for root in SCAN_ROOTS for path in (REPO_ROOT / root).rglob("*.py")
     )
 
 
@@ -140,8 +136,6 @@ def find_violations(paths: Iterable[Path]) -> list[tuple[str, int, str]]:
     violations: list[tuple[str, int, str]] = []
     for path in paths:
         relative = _relative(path)
-        if relative.startswith(EXCLUDED):
-            continue
         try:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(path))

@@ -72,6 +72,17 @@ def main(cfg: DictConfig) -> None:
         else None
     )
     agent_eval = bool(cfg.agent.get("eval", False))
+    dreamer_configs: list[str] | None = (
+        [str(name) for name in cfg.agent.dreamer_configs]
+        if cfg.agent.get("dreamer_configs") is not None
+        else None
+    )
+    dreamer_overrides: dict[str, Any] | None = None
+    if cfg.agent.get("dreamer_overrides") is not None:
+        dreamer_overrides = cast(
+            dict[str, Any],
+            OmegaConf.to_container(cfg.agent.dreamer_overrides, resolve=True),
+        )
     phase_clock_hz = (
         cfg.agent.phase_clock_hz
         if cfg.agent.get("phase_clock_hz") is not None
@@ -116,6 +127,8 @@ def main(cfg: DictConfig) -> None:
             oracle_sine=oracle_sine,
             agent_load_model=agent_load_model,
             agent_eval=agent_eval,
+            dreamer_configs=dreamer_configs,
+            dreamer_overrides=dreamer_overrides,
         )
         env_config: dict[str, Any] = build_env_config(
             training_run_name=training_run_name,
