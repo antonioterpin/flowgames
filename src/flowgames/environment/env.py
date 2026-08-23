@@ -354,6 +354,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._shutdown_done_seen_agents: set[str] = set()
         self._done_flags_condition = threading.Condition()
 
+        # Episode readiness coordination prevents new_episode() from starting
+        # until all agents poll after observing the episode_done flag.
+        self._episode_ready_agents: set[str] = set()
+        self._episode_ready_condition = threading.Condition()
+
         # new episode worker (prevents deadlock when calling new_episode from
         # RPC handler)
         self._new_episode_requested = threading.Event()
@@ -1290,6 +1295,8 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Start a fresh delivery window for episode_done notifications.
         with self._done_flags_condition:
             self._episode_done_seen_agents.clear()
+        with self._episode_ready_condition:
+            self._episode_ready_agents.clear()
 
         # Set episode transition flag to block RPC calls
         # and on_topic callbacks
@@ -1406,6 +1413,32 @@ class FlowGamesEnvironment(FlowGamesNode):
             f"(waited {time.perf_counter() - wait_start:.2f}s)."
         )
 
+    def _wait_for_episode_readiness(self) -> None:
+        """Wait until every configured agent polls after done delivery."""
+        required = set(self.agents_config.agents)
+        logger = loggers[self.name].summary
+        last_log_time = float("-inf")
+        with self._episode_ready_condition:
+            while required - self._episode_ready_agents:
+                if self._shutdown_requested.is_set() or self._closing.is_set():
+                    return
+                missing = required - self._episode_ready_agents
+                for agent_id in sorted(missing):
+                    process = self.state.processes.get(agent_id)
+                    if process is None or not process.running:
+                        raise RuntimeError(
+                            "Episode transition requires running agent "
+                            f"'{agent_id}'."
+                        )
+                now = time.perf_counter()
+                if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
+                    logger.info(
+                        "Waiting for agents to become episode-ready: "
+                        + ", ".join(sorted(missing))
+                    )
+                    last_log_time = now
+                self._episode_ready_condition.wait(timeout=0.1)
+
     def new_episode(self) -> None:
         """Advance the environment and all components to a new episode.
 
@@ -1477,12 +1510,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         # 5. Reset components
         self.reset()
 
-        # 6. Reset FSM to initial state for new episode
+        # 6. Wait for agents to finish between-episode work.
+        self._wait_for_episode_readiness()
+
+        # 7. Reset FSM to initial state for new episode
         start_fsm = time.perf_counter()
         self.fsm.reset()
         timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
-        # 7. Start episodic logging for components.
+        # 8. Start episodic logging for components.
         start_episode_time = time.perf_counter()
         # Episode custom-step origin is the exact start signal timestamp.
         self._t0_episode = start_episode_time
@@ -2201,7 +2237,7 @@ class FlowGamesEnvironment(FlowGamesNode):
     # One scope per agent: the freshness bookkeeping and the reward it
     # gates read the same locals, and splitting them would publish that
     # state.
-    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
+    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0912, PLR0915
         """Method called by agents to get their observations & rewards.
 
         Args:
@@ -2235,9 +2271,18 @@ class FlowGamesEnvironment(FlowGamesNode):
                     f"transition."
                 )
                 with self._done_flags_condition:
-                    if agent_id not in self._episode_done_seen_agents:
+                    first_done_delivery = (
+                        agent_id not in self._episode_done_seen_agents
+                    )
+
+                    if first_done_delivery:
                         self._episode_done_seen_agents.add(agent_id)
                         self._done_flags_condition.notify_all()
+
+                if not first_done_delivery:
+                    with self._episode_ready_condition:
+                        self._episode_ready_agents.add(agent_id)
+                        self._episode_ready_condition.notify_all()
                 return FlowGamesFeedback(
                     ready=False,
                     observation=None,

@@ -117,7 +117,16 @@ Each flag excludes an agent from **its own barrier only**: `async_obs` drops it 
 
 ### Lifecycle barriers
 
-The sync flags govern the *per-step* barriers only. Two episode-scoped barriers -- the episode transition and shutdown done-flag deliveries -- count **every configured agent, with no exclusion**. An agent is counted as having acknowledged once it calls `get_obs` inside the window: during a transition that call returns `ready=false, episode_done=true`, and during shutdown `ready=false, run_done=true`. **Only `get_obs` acknowledges**, since `perform_action` is rejected outright in both windows. A non-acting agent therefore participates in both barriers exactly like any other agent, and for the viewer the `run_done` reply is its normal exit signal; conversely, an agent that acts but never polls is cleared only by the timeout.
+The sync flags govern the *per-step* barriers only. Episode transitions count
+**every configured agent, with no exclusion**, in two phases: each agent must
+first call `get_obs` and receive `ready=false, episode_done=true`, then call
+`get_obs` again to declare that its between-episode work is complete. The next
+episode starts only after the physical reset and this second-poll readiness
+barrier are complete. Shutdown likewise requires every configured agent to
+poll and receive `ready=false, run_done=true`. **Only `get_obs` acknowledges**
+these lifecycle barriers because `perform_action` is rejected in both windows.
+A non-acting agent therefore participates like any other agent, and for the
+viewer the `run_done` reply is its normal exit signal.
 
 Agents are also outside every barrier keyed on *component* command topics: the startup readiness wait, the reset steps, `start_episode` / `stop_episode`, and the `stop` command at shutdown. This follows from configuration rather than from a flag -- no experiment gives an agent a command topic, so none of these commands ever reach one. See [environment.md](environment.md) for the full barrier matrix and the delivery timeout.
 

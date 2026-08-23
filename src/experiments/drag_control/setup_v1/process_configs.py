@@ -56,6 +56,8 @@ def build_process_configs(
     max_steps_per_episode: int,
     model_save_path: str,
     logdir: str,
+    train_epochs_per_episode: int = 10,
+    train_batch_size: int = 64,
     oracle_sine: dict[str, Any] | None = None,
     agent_load_model: str | None = None,
     agent_eval: bool = False,
@@ -75,6 +77,8 @@ def build_process_configs(
         max_steps_per_episode: Steps per episode.
         model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory (unused for PPO).
+        train_epochs_per_episode: PPO optimization passes over each episode.
+        train_batch_size: PPO minibatch size used during episode training.
         oracle_sine: The oracle's ``sine`` section (``amp``,
             ``freq_hz``); required exactly for ``agent_type="oracle"``.
         agent_load_model: Optional saved model/checkpoint the agent
@@ -110,6 +114,8 @@ def build_process_configs(
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
+            train_epochs_per_episode=train_epochs_per_episode,
+            train_batch_size=train_batch_size,
             model_save_path=model_save_path,
             model_load_path=agent_load_model,
             eval_only=agent_eval,

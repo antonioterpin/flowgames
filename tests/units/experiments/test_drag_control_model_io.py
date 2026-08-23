@@ -33,6 +33,8 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
         max_steps_per_episode=10,
         model_save_path="/tmp/model",
         logdir="/tmp/logs",
+        train_epochs_per_episode=7,
+        train_batch_size=32,
         agent_load_model="/runs/prev/model.zip",
         agent_eval=True,
     )
@@ -41,6 +43,21 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
         agent["model_load_path"] == "/runs/prev/model.zip"
     ), "The load path must reach the agent config."
     assert agent["eval_only"] is True, "The eval flag must reach the agent."
+    assert (
+        agent["train_epochs_per_episode"] == 7
+    ), "The train_epochs_per_episode must reach the agent."
+    assert (
+        agent["train_batch_size"] == 32
+    ), "The train_batch_size must reach the agent."
+    assert (
+        "n_steps" not in agent
+    ), "The agent config must not have the old n_steps key."
+    assert (
+        "n_epochs" not in agent
+    ), "The agent config must not have the old n_epochs key."
+    assert (
+        "batch_size" not in agent
+    ), "The agent config must not have the old batch_size key."
 
     fresh = build_process_configs_v0(
         agent_type="ppo",

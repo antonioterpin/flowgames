@@ -14,9 +14,17 @@ from pathlib import Path
 import pytest
 from tinyros import TinyNetworkConfig, TinyNodeDescription, TinySubscription
 
+import flowgames.environment.utils as utils_module
 from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.utils import config_validation
+from tests.support.null_logger import NullLogger
+
+
+@pytest.fixture(autouse=True)
+def _null_logger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep validation tests independent of the external logging socket."""
+    monkeypatch.setattr(utils_module, "logger", NullLogger())
 
 
 def _agents_config(

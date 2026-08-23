@@ -107,6 +107,10 @@ def main(cfg: DictConfig) -> None:
             vision_overrides=vision_overrides,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
+            train_epochs_per_episode=int(
+                cfg.agent.get("train_epochs_per_episode", 10)
+            ),
+            train_batch_size=int(cfg.agent.get("train_batch_size", 64)),
             model_save_path=model_save_path,
             logdir=logdir,
             oracle_sine=oracle_sine,

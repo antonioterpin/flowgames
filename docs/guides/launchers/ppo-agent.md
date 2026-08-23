@@ -15,8 +15,8 @@ This launcher runs PPO (Proximal Policy Optimization) training against FlowGames
 #### Optional
 Valid PPO hyperparameters are extracted and passed to the PPO constructor:
 - `learning_rate` (float): Learning rate (default: 0.0003)
-- `n_steps` (int): Steps before update (default: 2048)
-- `batch_size` (int): Batch size (default: 64)
+- `train_epochs_per_episode` (int): Optimization passes over each physical episode (default: 10)
+- `train_batch_size` (int): Minibatch size during episode training (default: 64)
 - `gamma` (float): Discount factor (default: 0.99)
 - `gae_lambda` (float): GAE lambda (default: 0.95)
 - `clip_range` (float): Clip range (default: 0.2)
@@ -50,8 +50,8 @@ config = {
     "model_save_path": "models/ppo_flowgames.zip",
     # PPO hyperparameters (optional)
     "learning_rate": 0.0003,
-    "n_steps": 2048,
-    "batch_size": 64,
+    "train_epochs_per_episode": 10,
+    "train_batch_size": 64,
 }
 ```
 
