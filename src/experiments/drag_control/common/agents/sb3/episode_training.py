@@ -113,6 +113,8 @@ class EpisodeTrainingStrategy(Protocol):
     def record_transition(
         self,
         observation: VecEnvObs,
+        *,
+        next_observation: VecEnvObs,
         rewards: np.ndarray,
         dones: np.ndarray,
         infos: list[dict[str, Any]],
@@ -122,6 +124,7 @@ class EpisodeTrainingStrategy(Protocol):
 
         Args:
             observation: Observation used to select the action.
+            next_observation: Observation returned by the environment.
             rewards: Vectorized rewards returned by the environment.
             dones: Vectorized terminal flags.
             infos: Per-environment transition metadata.
@@ -155,6 +158,7 @@ def learn_during_resets(
     *,
     total_timesteps: int,
     callback: BaseCallback,
+    reset_num_timesteps: bool = True,
 ) -> None:
     """Run complete physical episodes and optimize before explicit reset.
 
@@ -163,6 +167,10 @@ def learn_during_resets(
         env: Single deferred-reset vector environment attached to the model.
         total_timesteps: SB3 schedule horizon for the learning run.
         callback: Initialized through SB3 and notified during collection.
+        reset_num_timesteps: SB3's resume switch. ``False`` continues the
+            loaded model's timestep, episode, and update counters (the
+            budget is added on top), so warm-up thresholds such as
+            ``learning_starts`` see the run being resumed.
 
     Raises:
         ValueError: If ``env`` does not contain exactly one environment.
@@ -178,7 +186,7 @@ def learn_during_resets(
     total_timesteps, callback = model._setup_learn(
         total_timesteps=total_timesteps,
         callback=callback,
-        reset_num_timesteps=True,
+        reset_num_timesteps=reset_num_timesteps,
         tb_log_name=strategy.tb_log_name,
         progress_bar=False,
     )
@@ -223,10 +231,11 @@ def learn_during_resets(
                 n_steps += 1
                 strategy.record_transition(
                     old_obs,
-                    rewards,
-                    dones,
-                    infos,
-                    episode_starts,
+                    next_observation=new_obs,
+                    rewards=rewards,
+                    dones=dones,
+                    infos=infos,
+                    episode_starts=episode_starts,
                 )
                 model._last_obs = new_obs  # type: ignore[assignment]
                 model._last_episode_starts = dones

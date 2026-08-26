@@ -45,6 +45,15 @@ def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
     launch_ppo_agent(*args, **kwargs)
 
 
+def _launch_sac_agent(*args: Any, **kwargs: Any) -> None:
+    """Resolve and call the SAC launcher lazily."""
+    from experiments.drag_control.common.agents.sac import (  # noqa: PLC0415 - optional SB3 import stays lazy
+        launch_sac_agent,
+    )
+
+    launch_sac_agent(*args, **kwargs)
+
+
 def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the Dreamer launcher lazily (imports gym/dreamer)."""
     from experiments.drag_control.common.agents.dreamer import (  # noqa: PLC0415 - the DreamerV3 submodule (JAX) is imported at launch
@@ -55,7 +64,7 @@ def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
 
 
 # Agent launchers are wrapped so their optional dependencies (stable_baselines3
-# for PPO, gym for Dreamer) are imported only when that agent is actually
+# for SB3 agents, gym for Dreamer) are imported only when that agent is actually
 # launched -- not at module import, so running one agent never requires the
 # other's dependencies.
 launcher_fns: dict[str, Callable[..., None]] = {
@@ -64,6 +73,7 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_torque_sensor": launch_torque_sensor,
     "launch_filter_bank": launch_filter_bank,
     "launch_ppo_agent": _launch_ppo_agent,
+    "launch_sac_agent": _launch_sac_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_oracle_agent": launch_oracle_agent,
 }

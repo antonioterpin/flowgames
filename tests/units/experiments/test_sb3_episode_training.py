@@ -71,12 +71,14 @@ class _Strategy:
     def record_transition(
         self,
         observation: Any,
+        *,
+        next_observation: Any,
         rewards: np.ndarray,
         dones: np.ndarray,
         infos: list[dict[str, Any]],
         episode_starts: np.ndarray,
     ) -> None:
-        del observation, rewards, dones, infos, episode_starts
+        del observation, next_observation, rewards, dones, infos, episode_starts
         self.events.append("record")
 
     def finalize_episode(self, episode_steps: int) -> bool:

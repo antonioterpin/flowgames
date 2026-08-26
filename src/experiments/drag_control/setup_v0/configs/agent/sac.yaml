@@ -1,0 +1,19 @@
+# SAC agent
+type: sac
+max_episodes: 60
+learning_starts: 100
+train_batch_size: 256
+# Updates per training round; -1 runs one per collected transition.
+gradient_steps: -1
+# Replay capacity. The buffer is preallocated and persisted whole at the
+# end of a run (<model>_replay_buffer.pkl), so size it for the observation
+# (a flattened flow grid is large).
+buffer_size: 1000000
+flow: true
+estimator: dis_jax
+# Optional saved model to evaluate or resume from (absolute path). A resume
+# also restores the run's replay buffer and continues its counters.
+load_model: null
+# Run the loaded model deterministically instead of training.
+eval: false
+phase_clock_hz: null

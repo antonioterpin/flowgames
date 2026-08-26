@@ -111,6 +111,8 @@ class _FakeStrategy:
     def record_transition(
         self,
         observation: Any,
+        *,
+        next_observation: Any,
         rewards: np.ndarray,
         dones: np.ndarray,
         infos: list[dict[str, Any]],
@@ -120,12 +122,13 @@ class _FakeStrategy:
 
         Args:
             observation: Observation used for the transition.
+            next_observation: Observation returned by the environment.
             rewards: Vectorized transition rewards.
             dones: Vectorized terminal flags.
             infos: Per-environment transition metadata.
             episode_starts: SB3 episode-start markers.
         """
-        del observation, rewards, dones, infos, episode_starts
+        del observation, next_observation, rewards, dones, infos, episode_starts
         self.events.append("record")
 
     def finalize_episode(self, episode_steps: int) -> bool:

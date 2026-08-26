@@ -4,7 +4,7 @@
 
 Train a closed-loop RL policy that actuates the cylinder motor to either
 **reduce** or **increase** the measured drag, while the propellers hold
-the inflow at a fixed baseline. The agent (PPO or Dreamer) is selected
+the inflow at a fixed baseline. The agent (PPO, SAC, or Dreamer) is selected
 from the command line; the hardware layout is fixed.
 
 ## Hardware setup
@@ -22,7 +22,7 @@ is set in its hardware config.
 
 ## Control
 
-- **Agent**: one of `ppo` or `dreamer`, selected via `agent=<name>`.
+- **Agent**: one of `ppo`, `sac`, or `dreamer`, selected via `agent=<name>`.
 - **Observation**: torque (always) + motor speed + previous action, plus
   optional flow field from the camera / flow estimator when
   `agent.flow=true`.
@@ -73,6 +73,23 @@ max_episodes: 60
 flow: true
 estimator: dis_jax
 ```
+
+```yaml
+# configs/agent/sac.yaml
+type: sac
+max_episodes: 60
+learning_starts: 100
+train_batch_size: 256
+gradient_steps: -1
+buffer_size: 1000000
+flow: true
+estimator: dis_jax
+```
+
+SAC runs on the same episode-aligned SB3 lifecycle as PPO; `train_freq`
+and the replay buffer follow SB3 semantics, with the updates SB3 would
+interleave with collection run in the reset window instead (see the
+[SAC launcher guide](../../guides/launchers/sac-agent.md)).
 
 ```yaml
 # configs/agent/dreamer.yaml
@@ -161,11 +178,13 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     agent.load_model=/abs/path/to/model.zip
 ```
 
-Saving is an on-reset activity for both agents. Every PPO run keeps
+Saving is an on-reset activity for every agent. Every PPO or SAC run keeps
 two artifacts in its output directory, refreshed at each episode
 boundary: `model_latest.zip` (also written on exit, including Ctrl-C)
 and `model_best.zip` (the episode with the highest mean per-step
-reward). Dreamer mirrors the scheme under the run's `logs/ckpt/`
+reward); a SAC run also writes `model_replay_buffer.pkl` at its end, and
+resuming from either snapshot restores that replay history and continues
+SB3's counters (`agent.eval=true` evaluates SAC like PPO). Dreamer mirrors the scheme under the run's `logs/ckpt/`
 directory: `agent` (latest, saved when the actor sees an episode end)
 and `agent_best` (best episode mean); resume via
 `agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluation is not

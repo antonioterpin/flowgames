@@ -8,6 +8,7 @@
 dreamer-agent
 ppo-agent
 replay-agent
+sac-agent
 sine-agent
 ```
 
