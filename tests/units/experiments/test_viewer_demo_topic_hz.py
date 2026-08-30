@@ -17,8 +17,8 @@ import pytest
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.common import PULL_HEADROOM
-from experiments.viewer_demo.common.assemble import (
+from experiments.viewer_demo.shared import PULL_HEADROOM
+from experiments.viewer_demo.shared.assemble import (
     CLOCK_TOPIC,
     AgentSpec,
     _pace_on_clock,

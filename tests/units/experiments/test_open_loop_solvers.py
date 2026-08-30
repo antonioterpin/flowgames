@@ -20,22 +20,22 @@ from unittest.mock import Mock
 import optuna
 import pytest
 
-from experiments.open_loop_optimization.common.solvers import (
+from experiments.open_loop_optimization.shared.solvers import (
     nested_optuna as nested_optuna_module,
 )
-from experiments.open_loop_optimization.common.solvers.grid import (
+from experiments.open_loop_optimization.shared.solvers.grid import (
     GridSolver,
     GridSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.grid_x_optuna import (
+from experiments.open_loop_optimization.shared.solvers.grid_x_optuna import (
     GridXOptunaSolver,
     GridXOptunaSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.nested_optuna import (
+from experiments.open_loop_optimization.shared.solvers.nested_optuna import (
     NestedOptunaSolver,
     NestedOptunaSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.optuna import (
+from experiments.open_loop_optimization.shared.solvers.optuna import (
     OptunaSolver,
     OptunaSolverConfig,
 )

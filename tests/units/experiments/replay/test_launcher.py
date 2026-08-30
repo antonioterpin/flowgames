@@ -16,10 +16,10 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from experiments.replay.common.agents.replay import launch_replay_agent
+from experiments.replay.shared.agents.replay import launch_replay_agent
 from tests.support.fake_portal import FakePortalClient
 
-_LAUNCHER = "experiments.replay.common.agents.replay.launcher"
+_LAUNCHER = "experiments.replay.shared.agents.replay.launcher"
 _MOTOR_ID = "7"
 
 

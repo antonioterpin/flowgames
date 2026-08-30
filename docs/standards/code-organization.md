@@ -16,7 +16,7 @@
   - machine-readable markers a parent process parses back (e.g. the team-scores marker in `open_loop_optimization`).
 - Everything an experiment **measures** still goes through `goggles`.
 
-Rationale: goggles handlers run in a dedicated host subprocess reached over a socket, so their console output is neither ordered against the driver's own stdout nor visible to an in-process capture (`capsys`). Driver messages also straddle the logger's lifetime--they are emitted before `gg.attach` and after `gg.finish`--and teardown reapers such as `_force_kill_spawned` in [`assemble.py`](../../src/experiments/viewer_demo/common/assemble.py) SIGKILL whole process trees that can contain the goggles host. `print` is the only channel guaranteed to work at those points.
+Rationale: goggles handlers run in a dedicated host subprocess reached over a socket, so their console output is neither ordered against the driver's own stdout nor visible to an in-process capture (`capsys`). Driver messages also straddle the logger's lifetime--they are emitted before `gg.attach` and after `gg.finish`--and teardown reapers such as `_force_kill_spawned` in [`assemble.py`](../../src/experiments/viewer_demo/shared/assemble.py) SIGKILL whole process trees that can contain the goggles host. `print` is the only channel guaranteed to work at those points.
 
 ## Console handlers
 

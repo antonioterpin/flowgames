@@ -1,7 +1,7 @@
 """Evaluator factory for the open_loop_optimization solver (setup_v0).
 
 Thin wrapper around
-:mod:`experiments.open_loop_optimization.common.evaluator` that
+:mod:`experiments.open_loop_optimization.shared.evaluator` that
 points the trial subprocess at the setup_v0 ``run_one`` module.
 """
 
@@ -9,13 +9,6 @@ from __future__ import annotations
 
 from omegaconf import DictConfig
 
-from experiments.open_loop_optimization.common.evaluator import (
-    artifacts_dir_for,
-)
-from experiments.open_loop_optimization.common.evaluator import (
-    make_evaluator as _make_evaluator_common,
-)
-from experiments.open_loop_optimization.common.solver_types import Evaluator
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
     ENV_AGENT_RPC_PORT_ENV,
 )
@@ -23,6 +16,13 @@ from experiments.open_loop_optimization.setup_v0.configs.network import (
     MOTOR_PORT_ENV,
     PROP_PORT_ENV,
 )
+from experiments.open_loop_optimization.shared.evaluator import (
+    artifacts_dir_for,
+)
+from experiments.open_loop_optimization.shared.evaluator import (
+    make_evaluator as _make_subprocess_evaluator,
+)
+from experiments.open_loop_optimization.shared.solver_types import Evaluator
 
 _RUN_ONE_MODULE = "experiments.open_loop_optimization.setup_v0.run_one"
 
@@ -59,7 +59,7 @@ def make_evaluator(
         An :data:`Evaluator` callable that scores one parameter point by
         spawning v0's ``run_one`` as an isolated subprocess.
     """
-    return _make_evaluator_common(
+    return _make_subprocess_evaluator(
         base_cfg=base_cfg,
         run_timestamp=run_timestamp,
         run_one_module=_RUN_ONE_MODULE,

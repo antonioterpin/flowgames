@@ -9,11 +9,6 @@ from typing import Any, cast
 
 from omegaconf import OmegaConf
 
-from experiments.viewer_demo.common import run_demo
-from experiments.viewer_demo.common.timing_check import (
-    check_timing,
-    format_report,
-)
 from experiments.viewer_demo.setup_v0.components import (
     AGENT_RPC_PORT_ENV,
     ENV_PORT_ENV,
@@ -21,6 +16,11 @@ from experiments.viewer_demo.setup_v0.components import (
     build_components,
     build_viewer_config,
     expected_timing,
+)
+from experiments.viewer_demo.shared import run_demo
+from experiments.viewer_demo.shared.timing_check import (
+    check_timing,
+    format_report,
 )
 
 

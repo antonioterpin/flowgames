@@ -11,14 +11,14 @@ All concrete solvers live in sibling modules and are registered in
 
 Type aliases and data classes (:data:`Params`, :data:`TeamScores`,
 :data:`Evaluator`, :class:`Trial`, :class:`SolverResult`) are defined
-in :mod:`experiments.open_loop_optimization.common.solver_types`.
+in :mod:`experiments.open_loop_optimization.shared.solver_types`.
 """
 
 from __future__ import annotations
 
 from typing import Protocol
 
-from experiments.open_loop_optimization.common.solver_types import (
+from experiments.open_loop_optimization.shared.solver_types import (
     Evaluator,
     Params,
     SolverResult,

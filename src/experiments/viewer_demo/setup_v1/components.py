@@ -18,7 +18,8 @@ from typing import Any
 
 import goggles as gg
 
-from experiments.viewer_demo.common import (
+from experiments.viewer_demo.setup_v0.components import _component_rates
+from experiments.viewer_demo.shared import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
     AgentSpec,
@@ -26,11 +27,10 @@ from experiments.viewer_demo.common import (
     load_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import (
+from experiments.viewer_demo.shared.vision import (
     apply_ground_truth_flow,
     apply_log_full_s,
 )
-from experiments.viewer_demo.setup_v0.components import _component_rates
 from flowgames.actuation.units import overlay_scales
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"

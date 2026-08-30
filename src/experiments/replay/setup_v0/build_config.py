@@ -6,7 +6,7 @@ propellers + 1 Maxon EPOS2 cylinder motor). A replay agent is launched
 per active actuator topic (propellers and/or cylinder) and streams
 commands from a file.
 
-See :mod:`experiments.replay.common.agents.replay` for the trajectory file
+See :mod:`experiments.replay.shared.agents.replay` for the trajectory file
 formats and temporization semantics.
 """
 
@@ -15,8 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from experiments.replay.common.agents.replay import launch_replay_agent
 from experiments.replay.setup_v0.configs.network import Nodes, Topics
+from experiments.replay.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.rewards import reward_zero
 from flowgames.actuation import launch_actuator

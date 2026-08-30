@@ -38,7 +38,7 @@ from pathlib import Path
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.open_loop_optimization.common.solver_types import (
+from experiments.open_loop_optimization.shared.solver_types import (
     Evaluator,
     Params,
     TeamScores,

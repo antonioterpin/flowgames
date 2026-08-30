@@ -18,13 +18,13 @@ from omegaconf import OmegaConf
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.common import load_vision_config
-from experiments.viewer_demo.common.timing_check import (
+from experiments.viewer_demo.shared import load_vision_config
+from experiments.viewer_demo.shared.timing_check import (
     check_timing,
     format_report,
     read_timing_series,
 )
-from experiments.viewer_demo.common.vision import apply_log_full_s
+from experiments.viewer_demo.shared.vision import apply_log_full_s
 
 
 def _write_log(path: Path, events: list[dict]) -> None:

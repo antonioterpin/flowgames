@@ -9,7 +9,7 @@ Filter Factory Pattern:
     filter state across episodes.
 
     Example usage in launcher_fns:
-        from experiments.drag_control.common.filters import (
+        from experiments.drag_control.shared.filters import (
             identity_filter_factory,
         )
         from flowgames.aux_nodes.filter_bank import launch_filter_bank

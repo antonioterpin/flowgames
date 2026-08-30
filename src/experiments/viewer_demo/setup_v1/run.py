@@ -25,16 +25,16 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import argparse
 import sys
 
-from experiments.viewer_demo.common import run_demo
-from experiments.viewer_demo.common.timing_check import (
-    check_timing,
-    format_report,
-)
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
     build_viewer_config,
     expected_timing,
+)
+from experiments.viewer_demo.shared import run_demo
+from experiments.viewer_demo.shared.timing_check import (
+    check_timing,
+    format_report,
 )
 
 

@@ -1,4 +1,4 @@
-"""Common agent launchers for FlowGames experiments."""
+"""Shared agent launchers for FlowGames experiments."""
 
 from __future__ import annotations
 

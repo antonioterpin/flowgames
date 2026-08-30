@@ -11,11 +11,6 @@ from __future__ import annotations
 
 import pytest
 
-from experiments.open_loop_optimization.common.run_one import (
-    AgentServerConstants,
-    _build_agents_config,
-    _resolve_clock,
-)
 from experiments.open_loop_optimization.setup_v1.base_configs import (
     CLOCK_TICK_HZ,
     build_base_configs,
@@ -24,6 +19,11 @@ from experiments.open_loop_optimization.setup_v1.base_configs import (
 )
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Topics,
+)
+from experiments.open_loop_optimization.shared.run_one import (
+    AgentServerConstants,
+    _build_agents_config,
+    _resolve_clock,
 )
 
 _TEAMS_CFG = {

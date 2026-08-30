@@ -5,8 +5,8 @@ from typing import Any
 
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.common.agents.oracle import launch_oracle_agent
-from experiments.drag_control.common.filters import identity_filter_factory
+from experiments.drag_control.shared.agents.oracle import launch_oracle_agent
+from experiments.drag_control.shared.filters import identity_filter_factory
 from flowgames.actuation import launch_actuator
 from flowgames.agents.types import AgentsConfig
 from flowgames.aux_nodes.filter_bank import (
@@ -38,7 +38,7 @@ def launch_filter_bank(
 
 def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the PPO launcher lazily (imports stable_baselines3)."""
-    from experiments.drag_control.common.agents.ppo import (  # noqa: PLC0415 - optional extra imported at launch
+    from experiments.drag_control.shared.agents.ppo import (  # noqa: PLC0415 - optional extra imported at launch
         launch_ppo_agent,
     )
 
@@ -47,7 +47,7 @@ def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
 
 def _launch_sac_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the SAC launcher lazily."""
-    from experiments.drag_control.common.agents.sac import (  # noqa: PLC0415 - optional SB3 import stays lazy
+    from experiments.drag_control.shared.agents.sac import (  # noqa: PLC0415 - optional SB3 import stays lazy
         launch_sac_agent,
     )
 
@@ -56,7 +56,7 @@ def _launch_sac_agent(*args: Any, **kwargs: Any) -> None:
 
 def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the Dreamer launcher lazily (imports gym/dreamer)."""
-    from experiments.drag_control.common.agents.dreamer import (  # noqa: PLC0415 - the DreamerV3 submodule (JAX) is imported at launch
+    from experiments.drag_control.shared.agents.dreamer import (  # noqa: PLC0415 - the DreamerV3 submodule (JAX) is imported at launch
         launch_dreamer_agent,
     )
 

@@ -13,12 +13,12 @@ import os
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
-from experiments.viewer_demo.common import run_demo
 from experiments.viewer_demo.setup_v1.components import (
     build_agents,
     build_components,
     build_viewer_config,
 )
+from experiments.viewer_demo.shared import run_demo
 
 
 def main() -> None:

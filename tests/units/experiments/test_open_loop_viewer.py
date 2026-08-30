@@ -20,11 +20,7 @@ import pytest
 from omegaconf import OmegaConf
 from tinyros import TinyNetworkConfig
 
-import experiments.open_loop_optimization.common.run_one as run_one_module
-from experiments.open_loop_optimization.common.run_one import (
-    AgentServerConstants,
-    run_trial,
-)
+import experiments.open_loop_optimization.shared.run_one as run_one_module
 from experiments.open_loop_optimization.setup_v0 import build_config as v0
 from experiments.open_loop_optimization.setup_v0.configs.network import (
     NETWORK_CONFIG as V0_NETWORK,
@@ -41,6 +37,10 @@ from experiments.open_loop_optimization.setup_v1.configs.network import (
 )
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Topics as V1Topics,
+)
+from experiments.open_loop_optimization.shared.run_one import (
+    AgentServerConstants,
+    run_trial,
 )
 from experiments.shared.viewer import VIEWER_AGENT_ID
 from flowgames.viewer.app import build_stream_config

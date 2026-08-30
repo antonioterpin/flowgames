@@ -156,7 +156,7 @@ FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
 ## How it is wired
 
 `run.py` dispatches each Hydra job to `run_one.py`. The job passes the setup-v0
-components and sine-agent configurations to `experiments.viewer_demo.common`,
+components and sine-agent configurations to `experiments.viewer_demo.shared`,
 which builds the network, environment configuration, and launcher registry.
 `setup_v1` uses the same assembler with a different component list.
 

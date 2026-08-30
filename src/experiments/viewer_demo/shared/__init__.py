@@ -17,14 +17,14 @@ physics, so it uses a zero reward and no reset sequence.
 
 from __future__ import annotations
 
-from experiments.viewer_demo.common.assemble import (
+from experiments.viewer_demo.shared.assemble import (
     PULL_HEADROOM,
     AgentSpec,
     ComponentSpec,
     pull_hz_for,
     run_demo,
 )
-from experiments.viewer_demo.common.vision import (
+from experiments.viewer_demo.shared.vision import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
     load_vision_config,

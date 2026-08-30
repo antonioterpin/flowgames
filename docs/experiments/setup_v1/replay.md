@@ -112,7 +112,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ## Related
 
-- [common replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/common/launcher.py)--shared FlowGames lifecycle
-- [common replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/common/agents/replay/launcher.py)--trajectory formats and temporization
+- [shared replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/launcher.py)--shared FlowGames lifecycle
+- [shared replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/agents/replay/launcher.py)--trajectory formats and temporization
 - [drag control](drag_control.md)--closed-loop sibling experiment
 - [open loop optimization](open_loop_optimization.md)--parameterized open-loop sweeps

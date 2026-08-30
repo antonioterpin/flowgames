@@ -22,10 +22,10 @@ import portal
 from ruamel import yaml
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.common.agents.dreamer.key_adapter import (
+from experiments.drag_control.shared.agents.dreamer.key_adapter import (
     DreamerKeyAdapter,
 )
-from experiments.drag_control.common.agents.dreamer.paths import (
+from experiments.drag_control.shared.agents.dreamer.paths import (
     DREAMERV3_ROOT,
     ensure_importable,
 )

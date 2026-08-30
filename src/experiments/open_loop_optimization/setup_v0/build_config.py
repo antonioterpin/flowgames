@@ -19,15 +19,15 @@ from typing import Any
 
 import goggles as gg
 
-from experiments.open_loop_optimization.common.reward_fns import (
-    build_open_loop_reward_fns,
-)
 from experiments.open_loop_optimization.setup_v0.configs.agents import (
     team_agent_id,
 )
 from experiments.open_loop_optimization.setup_v0.configs.network import (
     Nodes,
     Topics,
+)
+from experiments.open_loop_optimization.shared.reward_fns import (
+    build_open_loop_reward_fns,
 )
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.composition import load_shared_config

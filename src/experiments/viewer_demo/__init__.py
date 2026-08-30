@@ -1,1 +1,1 @@
-"""Viewer-demo experiment (shared common + setup_v0/setup_v1)."""
+"""Viewer-demo experiment (shared + setup_v0/setup_v1)."""

@@ -7,7 +7,7 @@ imported, lets the Dreamer tests import those packages at module level like
 any other dependency and keeps the import block isort-clean.
 """
 
-from experiments.drag_control.common.agents.dreamer.paths import (
+from experiments.drag_control.shared.agents.dreamer.paths import (
     ensure_importable,
 )
 

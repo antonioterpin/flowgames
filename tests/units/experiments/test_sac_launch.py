@@ -15,12 +15,12 @@ import numpy as np
 import pytest
 from stable_baselines3 import SAC
 
-from experiments.drag_control.common.agents.sac import launch as sac_launch
-from experiments.drag_control.common.agents.sac.launch import (
+from experiments.drag_control.shared.agents.sac import launch as sac_launch
+from experiments.drag_control.shared.agents.sac.launch import (
     launch_sac_agent,
     replay_buffer_path,
 )
-from experiments.drag_control.common.agents.sb3 import evaluate_saved_model
+from experiments.drag_control.shared.agents.sb3 import evaluate_saved_model
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 
@@ -137,9 +137,9 @@ def test_replay_buffer_path_is_shared_by_a_run(
     model_path: str, expected: str
 ) -> None:
     """The latest and best snapshots resolve to the run's single buffer."""
-    assert replay_buffer_path(model_path) == expected, (
-        "The replay file must follow the run, not the snapshot suffix"
-    )
+    assert (
+        replay_buffer_path(model_path) == expected
+    ), "The replay file must follow the run, not the snapshot suffix"
 
 
 def test_run_persists_replay_and_a_resume_restores_it(
@@ -161,7 +161,10 @@ def test_run_persists_replay_and_a_resume_restores_it(
     resumed = SAC.load(str(tmp_path / "model_latest.zip"), device="cpu")
     resumed.load_replay_buffer(buffer_file)
     assert (
-        resumed.replay_buffer is not None and resumed.replay_buffer.pos == 4
+        resumed.replay_buffer is not None
+    ), "The resumed run must restore its replay buffer"
+    assert (
+        resumed.replay_buffer.pos == 4
     ), "The resumed run must add its transitions to the restored replay"
     assert (
         resumed.num_timesteps == 4
@@ -177,9 +180,7 @@ def test_resume_without_a_replay_file_starts_counters_afresh(
     (tmp_path / "model_replay_buffer.pkl").unlink()
 
     launch_sac_agent(
-        _config(
-            tmp_path, model_load_path=str(tmp_path / "model_latest.zip")
-        ),
+        _config(tmp_path, model_load_path=str(tmp_path / "model_latest.zip")),
         None,  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
     )
@@ -194,7 +195,9 @@ def test_resume_without_a_replay_file_starts_counters_afresh(
 
 
 def test_eval_only_runs_the_saved_policy_without_training(
-    tmp_path: Path, launched_env: list[_FiniteEnv], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    launched_env: list[_FiniteEnv],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``eval_only`` dispatches to the shared evaluator and never trains."""
     launch_sac_agent(_config(tmp_path), None, None)  # type: ignore[arg-type]
@@ -212,14 +215,16 @@ def test_eval_only_runs_the_saved_policy_without_training(
         None,  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
     )
-    assert calls == [(load_path, SAC, "sac_eval")], (
-        "Evaluation must load the SAC archive through the shared evaluator"
+    assert calls == [
+        (load_path, SAC, "sac_eval")
+    ], "Evaluation must load the SAC archive through the shared evaluator"
+    assert not launched_env[
+        -1
+    ].actions, (
+        "The evaluator owns the rollout; the launcher must not step itself"
     )
-    assert (
-        not launched_env[-1].actions
-    ), "The evaluator owns the rollout; the launcher must not step itself"
 
-    with pytest.raises(ValueError, match="set agent.load_model"):
+    with pytest.raises(ValueError, match=r"set agent\.load_model"):
         launch_sac_agent(
             _config(tmp_path, eval_only=True),
             None,  # type: ignore[arg-type]
@@ -241,9 +246,11 @@ def test_evaluator_reports_each_episode_until_the_run_ends(
         algorithm=SAC,
         log_name="sac_eval",
     )
-    assert means == [1.0, 1.0, 1.0], (
-        "One mean per-step reward per completed episode, then the run ends"
-    )
+    assert means == [
+        1.0,
+        1.0,
+        1.0,
+    ], "One mean per-step reward per completed episode, then the run ends"
     assert (
         len(env.actions) == 12
     ), "Every step of every episode must be driven by the saved policy"

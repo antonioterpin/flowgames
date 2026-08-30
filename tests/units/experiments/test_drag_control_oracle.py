@@ -17,7 +17,6 @@ import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
 
-from experiments.drag_control.common.agents.oracle import launch_oracle_agent
 from experiments.drag_control.setup_v0.configs.agents import (
     build_agents_config,
 )
@@ -28,6 +27,7 @@ from experiments.drag_control.setup_v0.configs.oracle_agent import (
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs as build_process_configs_v0,
 )
+from experiments.drag_control.shared.agents.oracle import launch_oracle_agent
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"

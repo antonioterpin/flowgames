@@ -42,7 +42,7 @@ Each agent ID appearing here **must also appear** in `obs_specs`.
 ### Example from drag_control
 
 ```python
-# src/experiments/drag_control/common/agents.py
+# src/experiments/drag_control/shared/agents.py
 GAME: dict[str, str] = {"agent0": "default"}
 ```
 
@@ -66,7 +66,7 @@ Topics are strings that match the topics published by your nodes (defined in the
 ### Example from drag_control
 
 ```python
-# src/experiments/drag_control/common/agents.py
+# src/experiments/drag_control/shared/agents.py
 def build_drag_control_obs_specs(
     *,
     topics: Any,
@@ -207,7 +207,7 @@ video_logs = {
 ## Complete example: drag_control
 
 ```python
-# src/experiments/drag_control/common/agents.py
+# src/experiments/drag_control/shared/agents.py
 from flowgames.agents.types import AgentsConfig
 
 class Agents:

@@ -981,7 +981,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 The drag-control entry points are not in the tree yet:
 `src/experiments/drag_control/` currently holds the shared pieces
-(`common/`, `config.yaml`, `network.py`) and no `setup_v0`/`setup_v1`
+(`shared/`, `config.yaml`, `network.py`) and no `setup_v0`/`setup_v1`
 `run.py`. The intended interface and configuration are documented in
 [`setup_v0/drag_control.md`](../experiments/setup_v0/drag_control.md)
 and [`setup_v1/drag_control.md`](../experiments/setup_v1/drag_control.md);

@@ -99,7 +99,7 @@ def test_ungated_patterns_span_the_experiments_tree(gate: ModuleType) -> None:
     """
     nested = str(
         _REPO_ROOT
-        / "src/experiments/open_loop_optimization/common/evaluator.py"
+        / "src/experiments/open_loop_optimization/shared/evaluator.py"
     )
     assert any(
         fnmatch.fnmatch(nested, pattern) for pattern in gate.UNGATED_PATTERNS

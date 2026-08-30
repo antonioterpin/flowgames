@@ -2,7 +2,7 @@
 
 Loads a fully-resolved config from the YAML path given as argv[1],
 delegates the shared trial loop to
-:func:`experiments.open_loop_optimization.common.run_one.run_trial`,
+:func:`experiments.open_loop_optimization.shared.run_one.run_trial`,
 and prints a single ``__FLOWGAMES_TEAM_SCORES__ {...}`` marker line to
 stdout so the parent evaluator can pick up the per-team average reward.
 """
@@ -12,11 +12,6 @@ from __future__ import annotations
 import json
 import sys
 
-from experiments.open_loop_optimization.common.run_one import (
-    TEAM_SCORES_MARKER,
-    AgentServerConstants,
-    run_trial,
-)
 from experiments.open_loop_optimization.setup_v0.build_config import (
     build_base_configs,
     build_viewer_config,
@@ -31,6 +26,11 @@ from experiments.open_loop_optimization.setup_v0.configs.agents import (
 )
 from experiments.open_loop_optimization.setup_v0.configs.network import (
     NETWORK_CONFIG,
+)
+from experiments.open_loop_optimization.shared.run_one import (
+    TEAM_SCORES_MARKER,
+    AgentServerConstants,
+    run_trial,
 )
 from experiments.shared.sim_channel import maybe_start_channel
 

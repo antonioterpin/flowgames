@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import psutil
 import pytest
 
-from experiments.viewer_demo.common import assemble as demo_assemble
+from experiments.viewer_demo.shared import assemble as demo_assemble
 from flowgames.environment import assemble
 
 

@@ -19,12 +19,12 @@ from typing import Any
 
 import goggles as gg
 
-from experiments.open_loop_optimization.common.reward_fns import (
-    build_open_loop_reward_fns,
-)
 from experiments.open_loop_optimization.setup_v1.configs.network import (
     Nodes,
     Topics,
+)
+from experiments.open_loop_optimization.shared.reward_fns import (
+    build_open_loop_reward_fns,
 )
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.composition import load_shared_config
@@ -52,7 +52,7 @@ TORQUE_REFERENCE_KEY: str = "torque_reference"
 # episode duration (1800 steps at 30 Hz = 60 s). Without the clock, agents
 # with no observation requirements step at RPC speed and exhaust the episode
 # budget in seconds (issue #146). The trial config's ``clock`` block can
-# override rate and time scale (see common.run_one.run_trial).
+# override rate and time scale (see shared.run_one.run_trial).
 CLOCK_TICK_HZ: float = 30.0
 
 _SHARED = "src/experiments/shared/configs"

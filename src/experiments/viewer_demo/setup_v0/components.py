@@ -17,7 +17,7 @@ from typing import Any
 import goggles as gg
 
 from experiments.shared.composition import deep_merge, load_shared_config
-from experiments.viewer_demo.common import (
+from experiments.viewer_demo.shared import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
     AgentSpec,
@@ -25,7 +25,7 @@ from experiments.viewer_demo.common import (
     load_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import (
+from experiments.viewer_demo.shared.vision import (
     apply_ground_truth_flow,
     apply_log_full_s,
 )
