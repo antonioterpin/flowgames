@@ -10,7 +10,7 @@ from gymnasium.wrappers import FlattenObservation
 from stable_baselines3 import PPO
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.shared.agents.sb3 import (
+from experiments.shared.agents.sb3 import (
     DeferredResetDummyVecEnv,
     SaveLatestAndBest,
     SingleTopicActionEnv,

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from embodied.envs.from_gym import FromGym
 
-from experiments.drag_control.shared.agents.dreamer.key_adapter import (
+from experiments.shared.agents.dreamer.key_adapter import (
     DreamerKeyAdapter,
 )
 

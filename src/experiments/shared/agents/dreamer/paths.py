@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-REPO_ROOT: Path = Path(__file__).resolve().parents[6]
+REPO_ROOT: Path = Path(__file__).resolve().parents[5]
 DREAMERV3_ROOT: Path = REPO_ROOT / "third_party" / "dreamerv3"
 
 # Files whose presence shows the submodule is checked out rather than the

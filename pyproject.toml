@@ -275,8 +275,8 @@ extend-ignore-names = ["H", "W", "B", "N", "T"]
 "tests/units/experiments/test_ppo_resonant_benchmark.py" = ["E402"]
 # The Dreamer package imports the DreamerV3 submodule only after putting
 # its root on sys.path, so those imports cannot sit at the top.
-"src/experiments/drag_control/shared/agents/dreamer/__init__.py" = ["E402"]
-"src/experiments/drag_control/shared/agents/dreamer/runner.py" = ["E402"]
+"src/experiments/shared/agents/dreamer/__init__.py" = ["E402"]
+"src/experiments/shared/agents/dreamer/runner.py" = ["E402"]
 # MyActuator tests import the driver only after the fake canlib fixture has
 # replaced the optional hardware bindings.
 "tests/units/actuation/hw/conftest.py" = ["PLC0415"]

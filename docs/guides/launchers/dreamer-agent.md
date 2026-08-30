@@ -90,9 +90,9 @@ overrides are `+agent.dreamer_overrides.<dotted.key>=<value>`.
 
 ## Source
 
-[`src/experiments/drag_control/shared/agents/dreamer/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/shared/agents/dreamer/launch.py)
+[`src/experiments/shared/agents/dreamer/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/launch.py)
 (entry point),
-[`runner.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/shared/agents/dreamer/runner.py)
+[`runner.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/runner.py)
 (config assembly, environment factory, parallel run), and the
-[`README.md`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/shared/agents/dreamer/README.md)
+[`README.md`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/README.md)
 of that directory for the submodule workflow.

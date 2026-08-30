@@ -5,7 +5,7 @@ Importing this package makes the DreamerV3 fork (a git submodule under
 the ``README.md`` next to this file.
 """
 
-from experiments.drag_control.shared.agents.dreamer.paths import (
+from experiments.shared.agents.dreamer.paths import (
     ensure_importable,
 )
 
@@ -13,7 +13,7 @@ ensure_importable()
 
 # The launcher imports the fork, so the path above must be installed first
 # (E402 is off for this file in pyproject.toml).
-from experiments.drag_control.shared.agents.dreamer.launch import (
+from experiments.shared.agents.dreamer.launch import (
     launch_dreamer_agent,
 )
 

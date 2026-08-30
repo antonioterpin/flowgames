@@ -15,12 +15,12 @@ import numpy as np
 import pytest
 from stable_baselines3 import SAC
 
-from experiments.drag_control.shared.agents.sac import launch as sac_launch
-from experiments.drag_control.shared.agents.sac.launch import (
+from experiments.shared.agents.sac import launch as sac_launch
+from experiments.shared.agents.sac.launch import (
     launch_sac_agent,
     replay_buffer_path,
 )
-from experiments.drag_control.shared.agents.sb3 import evaluate_saved_model
+from experiments.shared.agents.sb3 import evaluate_saved_model
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 

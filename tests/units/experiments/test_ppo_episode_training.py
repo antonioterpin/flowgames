@@ -11,7 +11,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from torch import Tensor
 
-from experiments.drag_control.shared.agents.ppo.episode_training import (
+from experiments.shared.agents.ppo.episode_training import (
     DeferredResetDummyVecEnv,
     PPOEpisodeTrainingStrategy,
     _build_episode_rollout_buffer,

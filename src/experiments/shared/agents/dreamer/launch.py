@@ -8,8 +8,8 @@ from typing import Any
 import goggles as gg
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.shared.agents.dreamer import runner
-from experiments.drag_control.shared.agents.dreamer.utils import input_checks
+from experiments.shared.agents.dreamer import runner
+from experiments.shared.agents.dreamer.utils import input_checks
 from flowgames.agents.types import AgentsConfig
 from flowgames.logging import attach_console
 

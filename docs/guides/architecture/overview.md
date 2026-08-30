@@ -52,12 +52,14 @@ src/
     replay/                       # Trajectory replay (same layout)
     viewer_demo/                  # Live-viewer demo (same layout)
     shared/                       # Configs and helpers shared across all
-                                  # experiments
+      agents/                     # Reusable FlowGames-side agent integrations
+                                  # built on generic FlowGames contracts
+                                  # (PPO, SAC, SB3, Dreamer, sine)
 
 third_party/
   dreamerv3/                      # DreamerV3 fork, a git submodule; the
                                   # FlowGames glue lives in
-                                  # experiments/drag_control/shared/agents/dreamer
+                                  # experiments/shared/agents/dreamer
 
 tests/
   units/                          # Fast, isolated unit tests (environment, FSM,

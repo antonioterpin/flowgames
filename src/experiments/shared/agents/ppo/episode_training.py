@@ -14,7 +14,7 @@ from stable_baselines3.common.buffers import RolloutBuffer
 from stable_baselines3.common.utils import obs_as_tensor
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvObs
 
-from experiments.drag_control.shared.agents.sb3 import (
+from experiments.shared.agents.sb3 import (
     DeferredResetDummyVecEnv,
     learn_during_resets,
 )
