@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from experiments.replay.common.agents.replay import (
+from experiments.replay.shared.agents.replay import (
     ReplayTrajectory,
     load_trajectory,
 )

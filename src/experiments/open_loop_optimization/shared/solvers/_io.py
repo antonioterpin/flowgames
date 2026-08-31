@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from experiments.open_loop_optimization.common.solvers.base import Trial
+from experiments.open_loop_optimization.shared.solvers.base import Trial
 
 
 def write_trials_jsonl(path: Path, trials: list[Trial]) -> None:

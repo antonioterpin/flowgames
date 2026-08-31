@@ -43,16 +43,16 @@ src/experiments/
 │   └── experiment_lifecycle.py   # env setup + shutdown coordination
 └── <experiment>/                 # open_loop_optimization · drag_control ·
                                   # replay · viewer_demo
-    ├── common/                   # shared across this experiment's setups
+    ├── shared/                   # shared across this experiment's setups
     ├── setup_v0/                 # serial-setup wiring
     └── setup_v1/                 # CAN-setup wiring
 ```
 
 A module belongs in `shared/` only when more than one experiment imports it;
-code used by a single experiment lives under that experiment's `common/`. For
+code used by a single experiment lives under that experiment's `shared/`. For
 example, the PPO/SAC/Dreamer launchers and filter factories under
-`drag_control/common/`, the solver layer under `open_loop_optimization/common/`,
-and the replay agent under `replay/common/`.
+`drag_control/shared/`, the solver layer under `open_loop_optimization/shared/`,
+and the replay agent under `replay/shared/`.
 
 ### Which setup?
 
@@ -157,13 +157,13 @@ Build experiment configurations using these tutorials:
 
 When adding new reward functions, agents, or other utilities:
 
-- **Don't bury them in a single setup** -- if more than one experiment will use a utility, put it in `src/experiments/shared/`; if it is shared only across one experiment's setups, put it in that experiment's `common/`.
+- **Don't bury them in a single setup** -- if more than one experiment will use a utility, put it in `src/experiments/shared/`; if it is shared only across one experiment's setups, put it in that experiment's `shared/`.
 - Use `functools.partial` to bind experiment-specific parameters (e.g., topic names, thresholds) at runtime.
 - Place implementations in the appropriate module:
   - Rewards → `shared/rewards.py`
   - Data collection → `shared/data_collection.py`
   - Cross-experiment agents → `shared/agents/` (e.g. the sine agent)
-  - Experiment-specific code → that experiment's `common/` (e.g. `drag_control/common/filters.py`, the PPO/Dreamer launchers)
+  - Experiment-specific code → that experiment's `shared/` (e.g. `drag_control/shared/filters.py`, the PPO/Dreamer launchers)
 - Document parameterization so other experiments can reuse it.
 
 ### Adding a new observation or action filter

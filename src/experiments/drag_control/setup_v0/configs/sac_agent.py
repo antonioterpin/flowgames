@@ -2,11 +2,11 @@
 
 from typing import Any
 
-from experiments.drag_control.common.agent_builders import (
-    build_sac_drag_control_config,
-)
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
+from experiments.drag_control.shared.agent_builders import (
+    build_sac_drag_control_config,
+)
 
 
 def build_sac_agent_config(

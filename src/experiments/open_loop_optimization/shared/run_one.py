@@ -20,7 +20,7 @@ import goggles as gg
 from omegaconf import OmegaConf
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.common.evaluator import (
+from experiments.open_loop_optimization.shared.evaluator import (
     TEAM_SCORES_MARKER,
 )
 from experiments.shared.viewer import (
@@ -352,7 +352,7 @@ def run_trial(
             (process_configs, env_config, launcher_fns, base_reward_fns),
             where ``base_reward_fns`` maps each reward mode to a per-team
             factory ``agent_id -> reward`` (see
-            :func:`experiments.open_loop_optimization.common.reward_fns.build_open_loop_reward_fns`),
+            :func:`experiments.open_loop_optimization.shared.reward_fns.build_open_loop_reward_fns`),
             so each team is bound to its own reward instance.
         teams_from_config: Setup-specific parser turning the ``teams``
             dict block into a list of team specs.

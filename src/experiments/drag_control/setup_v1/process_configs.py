@@ -5,14 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from experiments.drag_control.common.agent_spec import (
-    resolve_agent_launcher,
-)
-from experiments.drag_control.common.node_configs import (
-    load_filter_bank_config,
-    load_vision_config,
-    resolve_vision_config_demand,
-)
 from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
@@ -27,6 +19,14 @@ from experiments.drag_control.setup_v1.configs.ppo_agent import (
 )
 from experiments.drag_control.setup_v1.configs.sac_agent import (
     build_sac_agent_config,
+)
+from experiments.drag_control.shared.agent_spec import (
+    resolve_agent_launcher,
+)
+from experiments.drag_control.shared.node_configs import (
+    load_filter_bank_config,
+    load_vision_config,
+    resolve_vision_config_demand,
 )
 from experiments.shared.composition import load_shared_config
 from experiments.shared.sim_channel import torque_sensor_config
@@ -79,7 +79,7 @@ def build_process_configs(
             width of the published motor-speed observation).
         flow_field: Whether the agent observes the flow grid.
         estimator: Flow-field estimator name (a variant under
-            ``common/configs/flow_estimators`` or the shared default).
+            ``shared/configs/flow_estimators`` or the shared default).
         vision_overrides: Edits applied to the composed vision config
             (the experiment's ``vision`` section).
         max_episodes: Episodes per run.

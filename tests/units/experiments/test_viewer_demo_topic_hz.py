@@ -17,12 +17,16 @@ import pytest
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.common import PULL_HEADROOM
-from experiments.viewer_demo.common.assemble import (
+from experiments.viewer_demo.shared import PULL_HEADROOM
+from experiments.viewer_demo.shared.assemble import (
     CLOCK_TOPIC,
     AgentSpec,
     _pace_on_clock,
 )
+from experiments.viewer_demo.shared.component_rates import component_rates
+
+_V0_RATE_COMPONENTS = {"torque": "torque_sensor", "maxon": "maxon"}
+_V1_RATE_COMPONENTS = {"myactuator": "myactuator"}
 
 
 def _cfg(**values: Any) -> dict[str, Any]:
@@ -37,7 +41,7 @@ def _configs_by_name(components: list) -> dict[str, dict]:
 
 def test_v0_config_defaults_every_publisher_and_agent_to_30_hz() -> None:
     """The shared config paces every v0 publisher and command agent."""
-    rates = v0._component_rates(topic_hz=None)
+    rates = component_rates(None, _V0_RATE_COMPONENTS)
     configs = _configs_by_name(v0.build_components(_cfg()))
     agents = v0.build_agents(_cfg())
 
@@ -173,30 +177,35 @@ def test_rates_come_from_the_component_configs() -> None:
     simulation read it from the same file and a run paces itself the
     moment the component is instantiated.
     """
-    rates = v0._component_rates(topic_hz=None)
+    rates = component_rates(None, _V0_RATE_COMPONENTS)
     assert set(rates) == {
-        "torque",
-        "maxon",
-        "myactuator",
         "image",
         "flow",
-    }, f"every paced component must name a rate, got {sorted(rates)}"
+        "torque",
+        "maxon",
+    }, f"only setup-v0's paced components may name rates, got {sorted(rates)}"
     assert set(rates.values()) == {
         30.0
     }, f"the shipped component rates must agree, got {rates}"
-    assert set(v0._component_rates(topic_hz=80.0).values()) == {
+    assert set(component_rates(80.0, _V0_RATE_COMPONENTS).values()) == {
         80.0
     }, "--topic-hz must override every component rate, not just one"
 
 
-def test_v1_rates_come_from_the_config_file() -> None:
-    """Every v1 rate is the single pipeline rate in configs/rates.yaml.
+def test_v1_rates_come_from_the_component_configs() -> None:
+    """Every v1 rate comes from its shared component config.
 
     One value paces the sim camera, both vision streams, the MyActuator
     feedback, and the sine agent's command loop; nothing is derived in
     code.
     """
-    rate = v1._component_rates(topic_hz=None)["myactuator"]
+    rates = component_rates(None, _V1_RATE_COMPONENTS)
+    assert set(rates) == {
+        "image",
+        "flow",
+        "myactuator",
+    }, f"only setup-v1's paced components may name rates, got {sorted(rates)}"
+    rate = rates["myactuator"]
     assert rate == 30.0, "the v1 pipeline uses the shared configured default"
     configs = _configs_by_name(v1.build_components())
     (agent,) = v1.build_agents()
@@ -244,18 +253,18 @@ def test_rate_configuration_is_shared_and_overridable() -> None:
     reads the backend (see the composition-identity test in
     test_viewer_demo_scaling.py).
     """
-    sim_v0 = v0._component_rates(topic_hz=None)
-    sim_v1 = v1._component_rates(topic_hz=None)["myactuator"]
+    sim_v0 = component_rates(None, _V0_RATE_COMPONENTS)
+    sim_v1 = component_rates(None, _V1_RATE_COMPONENTS)["myactuator"]
 
     assert set(sim_v0.values()) == {
         30.0
     }, f"every v0 default rate must be the shared 30 Hz, got {sim_v0}"
     assert sim_v1 == 30.0, f"the v1 default rate must be 30 Hz, got {sim_v1}"
-    assert set(v0._component_rates(topic_hz=60.0).values()) == {
+    assert set(component_rates(60.0, _V0_RATE_COMPONENTS).values()) == {
         60.0
     }, "topic_hz must override every v0 rate"
     assert (
-        v1._component_rates(topic_hz=60.0)["myactuator"] == 60.0
+        component_rates(60.0, _V1_RATE_COMPONENTS)["myactuator"] == 60.0
     ), "topic_hz must override the v1 rate"
 
 

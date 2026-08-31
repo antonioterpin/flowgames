@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from experiments.open_loop_optimization.common.run_one import apply_topic_hz
+from experiments.open_loop_optimization.shared.run_one import apply_topic_hz
 from flowgames.rates import pull_hz_for
 
 

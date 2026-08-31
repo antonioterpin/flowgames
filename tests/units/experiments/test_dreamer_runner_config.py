@@ -17,7 +17,7 @@ import gym
 import numpy as np
 import pytest
 
-from experiments.drag_control.common.agents.dreamer import paths, runner
+from experiments.shared.agents.dreamer import paths, runner
 
 
 def _config(**config_dict: Any) -> elements.Config:

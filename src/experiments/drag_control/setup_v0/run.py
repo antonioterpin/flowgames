@@ -19,7 +19,6 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.drag_control.common.viewer import maybe_add_viewer
 from experiments.drag_control.setup_v0.build_config import (
     build_env_config,
     build_viewer_config,
@@ -37,6 +36,7 @@ from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs,
 )
 from experiments.drag_control.setup_v0.reward_fns import reward_fns
+from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig

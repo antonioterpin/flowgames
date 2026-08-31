@@ -150,7 +150,7 @@ Registered solvers:
 
 All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
-the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/common/solvers/base.py).
+the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/solvers/base.py).
 
 For `nested_optuna`, `n_outer_trials` is the total number of outer trials and
 `n_inner_trials` is the total number of trials in each inner study. Startup
@@ -200,7 +200,7 @@ FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 `run_one` starts a per-trial channel RPC server (shared with setup_v0,
 see
-[`common/sim_channel.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/common/sim_channel.py));
+[`shared/sim_channel.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/sim_channel.py));
 the sim actuator pushes its physical output (RPM per CAN id) in and the
 sim torque sensor pulls the computed torque out, so the component network
 is identical to the hardware run. The physics is the `wake_coupled_drag`
@@ -350,7 +350,7 @@ trial starts.
 All four solvers -- `grid`, `optuna`, `nested_optuna`, and
 `grid_x_optuna` -- are fully implemented and dispatchable: each has a
 real `run()` and is listed in `IMPLEMENTED_SOLVERS`
-(`src/experiments/open_loop_optimization/common/solvers/__init__.py`).
+(`src/experiments/open_loop_optimization/shared/solvers/__init__.py`).
 `IMPLEMENTED_SOLVERS` is an explicit gate so a *future* scaffold can be
 registered for Hydra config-group composition without becoming
 dispatchable until its `run()` is done.
@@ -388,7 +388,7 @@ dispatchable until its `run()` is done.
 - Console: one `[evaluator] Trial N done: <params> -> <scores>` line
   per finished trial, and an end-of-run summary with the winner, a
   ranked table over the swept parameters, the bilevel outer-point
-  structure, and the failure count (see `common/report.py`).
+  structure, and the failure count (see `shared/report.py`).
 - Per-motor commanded and measured speed (RPM).
 - Filtered torque.
 - Per-team reward (per step, per episode, cumulative).
@@ -405,7 +405,7 @@ dispatchable until its `run()` is done.
   per-team reward accumulation, stdout marker.
 - [`base_configs.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/base_configs.py)--`TeamSpec` /
   `MotorSpec` + `build_base_configs(teams)`.
-- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/open_loop_optimization/common/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
-- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/common/solvers/)--`Solver` protocol and implementations.
+- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/open_loop_optimization/shared/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
+- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/shared/solvers/)--`Solver` protocol and implementations.
 - [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
 - [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.

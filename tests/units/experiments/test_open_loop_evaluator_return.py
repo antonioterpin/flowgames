@@ -19,8 +19,8 @@ from pathlib import Path
 import pytest
 from omegaconf import OmegaConf
 
-import experiments.open_loop_optimization.common.evaluator as evaluator_module
-from experiments.open_loop_optimization.common.evaluator import (
+import experiments.open_loop_optimization.shared.evaluator as evaluator_module
+from experiments.open_loop_optimization.shared.evaluator import (
     TEAM_SCORES_MARKER,
     make_evaluator,
 )

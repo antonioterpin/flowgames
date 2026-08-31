@@ -8,13 +8,13 @@ from typing import Any, Protocol, cast
 
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.open_loop_optimization.common.report import summarize_result
-from experiments.open_loop_optimization.common.solvers import (
+from experiments.open_loop_optimization.shared.report import summarize_result
+from experiments.open_loop_optimization.shared.solvers import (
     IMPLEMENTED_SOLVERS,
     SOLVER_CONFIGS,
     SOLVERS,
 )
-from experiments.open_loop_optimization.common.solvers.base import (
+from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
     Solver,
     SolverResult,

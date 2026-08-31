@@ -131,7 +131,7 @@ trial starts.
 - Console: one `[evaluator] Trial N done: <params> -> <scores>` line per
   finished trial, and an end-of-run summary with the winner, a ranked
   table over the swept parameters, and the failure count (see
-  `common/report.py`).
+  `shared/report.py`).
 - Per-run Hydra directory: `results/experiments/open_loop_optimization_v0/<timestamp>/`
 - Grid log: `trials.jsonl` (one JSON line per trial with params + team scores)
 - W&B runs: one per subprocess trial, tagged with ``experiment`` and

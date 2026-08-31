@@ -16,7 +16,6 @@ os.environ["WANDB_QUIET"] = "true"
 import hydra
 from omegaconf import DictConfig
 
-from experiments.replay.common.launcher import run_replay, section_as_dict
 from experiments.replay.setup_v0.build_config import (
     MOTOR_AGENT_ID,
     PROP_AGENT_ID,
@@ -25,6 +24,7 @@ from experiments.replay.setup_v0.build_config import (
     spec_from_section,
 )
 from experiments.replay.setup_v0.configs.network import NETWORK_CONFIG
+from experiments.replay.shared.launcher import run_replay, section_as_dict
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "replay_v0"

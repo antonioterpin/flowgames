@@ -17,11 +17,6 @@ from typing import Any, cast
 import pytest
 from hydra import compose, initialize_config_module
 
-from experiments.drag_control.common.node_configs import (
-    load_filter_bank_config,
-    load_vision_config,
-)
-from experiments.drag_control.common.viewer import maybe_add_viewer
 from experiments.drag_control.setup_v0.build_config import (
     build_env_config as build_env_config_v0,
 )
@@ -44,6 +39,11 @@ from experiments.drag_control.setup_v1.configs import network as network_v1
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
+from experiments.drag_control.shared.node_configs import (
+    load_filter_bank_config,
+    load_vision_config,
+)
+from experiments.drag_control.shared.viewer import maybe_add_viewer
 from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
 

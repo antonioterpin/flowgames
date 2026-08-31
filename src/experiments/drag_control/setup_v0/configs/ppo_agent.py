@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from experiments.drag_control.common.agent_builders import (
-    build_ppo_drag_control_config,
-)
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
+from experiments.drag_control.shared.agent_builders import (
+    build_ppo_drag_control_config,
+)
 
 # The v0 setup has a single agent-commanded cylinder, so the action
 # dimension is fixed at 1 (propellers are baseline-only, on a separate node).

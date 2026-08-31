@@ -11,7 +11,7 @@ import pytest
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 
-from experiments.drag_control.common.agents.sb3 import (
+from experiments.shared.agents.sb3 import (
     DeferredResetDummyVecEnv,
     learn_during_resets,
 )

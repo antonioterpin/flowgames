@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from experiments.drag_control.common.agent_builders import (
-    build_dreamer_drag_control_config,
-)
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
+from experiments.drag_control.shared.agent_builders import (
+    build_dreamer_drag_control_config,
+)
 
 
 def build_dreamer_agent_config(

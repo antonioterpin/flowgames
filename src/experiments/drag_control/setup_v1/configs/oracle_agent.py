@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from experiments.drag_control.common.agent_builders import (
-    build_oracle_drag_control_config,
-)
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
+from experiments.drag_control.shared.agent_builders import (
+    build_oracle_drag_control_config,
+)
 
 
 def build_oracle_agent_config(

@@ -23,9 +23,9 @@ from unittest.mock import MagicMock
 import pytest
 from omegaconf import OmegaConf
 
-import experiments.open_loop_optimization.common.run_one as run_one_module
+import experiments.open_loop_optimization.shared.run_one as run_one_module
 import experiments.shared.experiment_lifecycle as lifecycle_module
-from experiments.open_loop_optimization.common.run_one import (
+from experiments.open_loop_optimization.shared.run_one import (
     AgentServerConstants,
     run_trial,
 )

@@ -96,8 +96,8 @@ config = {
 
 ## Source
 
-[`src/experiments/drag_control/common/agents/sac/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/sac/launch.py)
+[`src/experiments/shared/agents/sac/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/sac/launch.py)
 (launcher) and
-[`sac/episode_training.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/sac/episode_training.py)
+[`sac/episode_training.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/sac/episode_training.py)
 (the reset-window schedule); the shared lifecycle lives in
-[`common/agents/sb3/`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/sb3/).
+[`shared/agents/sb3/`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/sb3/).

@@ -10,25 +10,25 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from experiments.open_loop_optimization.common.solvers.base import (
+from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
     Solver,
     SolverResult,
     Trial,
 )
-from experiments.open_loop_optimization.common.solvers.grid import (
+from experiments.open_loop_optimization.shared.solvers.grid import (
     GridSolver,
     GridSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.grid_x_optuna import (
+from experiments.open_loop_optimization.shared.solvers.grid_x_optuna import (
     GridXOptunaSolver,
     GridXOptunaSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.nested_optuna import (
+from experiments.open_loop_optimization.shared.solvers.nested_optuna import (
     NestedOptunaSolver,
     NestedOptunaSolverConfig,
 )
-from experiments.open_loop_optimization.common.solvers.optuna import (
+from experiments.open_loop_optimization.shared.solvers.optuna import (
     OptunaSolver,
     OptunaSolverConfig,
 )

@@ -43,7 +43,7 @@ Validated by `utils.input_checks` before anything starts.
 Blocks are merged onto the `defaults` of the fork's
 `dreamerv3/configs.yaml`. Model sizes (`size12m`, `size25m`, ...) and
 `debug` come from the fork; the FlowGames blocks live in
-`common/agents/dreamer/dreamer.yaml` and shadow same-named fork blocks:
+`shared/agents/dreamer/dreamer.yaml` and shadow same-named fork blocks:
 
 | block | effect |
 | --- | --- |
@@ -90,9 +90,9 @@ overrides are `+agent.dreamer_overrides.<dotted.key>=<value>`.
 
 ## Source
 
-[`src/experiments/drag_control/common/agents/dreamer/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/dreamer/launch.py)
+[`src/experiments/shared/agents/dreamer/launch.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/launch.py)
 (entry point),
-[`runner.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/dreamer/runner.py)
+[`runner.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/runner.py)
 (config assembly, environment factory, parallel run), and the
-[`README.md`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/drag_control/common/agents/dreamer/README.md)
+[`README.md`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/dreamer/README.md)
 of that directory for the submodule workflow.

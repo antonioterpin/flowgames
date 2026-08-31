@@ -12,7 +12,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from experiments.drag_control.common.agents.dreamer.paths import (
+from experiments.shared.agents.dreamer.paths import (
     DREAMERV3_ROOT,
 )
 

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from experiments.drag_control.common.agents_config import (
+from experiments.drag_control.setup_v1.configs.network import Topics
+from experiments.drag_control.shared.agents_config import (
     ENV_AGENT_RPC_PORT,
     ENV_AGENT_SERVER_NAME,
     GAME,
@@ -13,7 +14,6 @@ from experiments.drag_control.common.agents_config import (
     make_setup_agents_config_builder,
     make_setup_obs_specs_builder,
 )
-from experiments.drag_control.setup_v1.configs.network import Topics
 
 __all__ = [
     "ENV_AGENT_RPC_PORT",

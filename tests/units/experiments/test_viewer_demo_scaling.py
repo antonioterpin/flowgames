@@ -10,9 +10,9 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.viewer_demo.common.assemble import _add_viewer_agent
-from experiments.viewer_demo.common.vision import load_vision_config
 from experiments.viewer_demo.setup_v0 import components
+from experiments.viewer_demo.shared.assemble import _add_viewer_agent
+from experiments.viewer_demo.shared.vision import load_vision_config
 from flowgames import settings
 from flowgames.viewer.app import _build_layout, build_stream_config
 

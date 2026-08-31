@@ -18,13 +18,14 @@ from omegaconf import OmegaConf
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.common import load_vision_config
-from experiments.viewer_demo.common.timing_check import (
+from experiments.viewer_demo.shared import load_vision_config
+from experiments.viewer_demo.shared.component_rates import component_rates
+from experiments.viewer_demo.shared.timing_check import (
     check_timing,
     format_report,
     read_timing_series,
 )
-from experiments.viewer_demo.common.vision import apply_log_full_s
+from experiments.viewer_demo.shared.vision import apply_log_full_s
 
 
 def _write_log(path: Path, events: list[dict]) -> None:
@@ -113,7 +114,7 @@ def test_v0_publishers_log_their_cadence() -> None:
 
 def test_v0_expected_timing_covers_every_judged_publisher() -> None:
     """One expected series per v0 publisher, at the configured periods."""
-    rates = v0._component_rates(topic_hz=None)
+    rates = component_rates(None, {"torque": "torque_sensor", "maxon": "maxon"})
     expected = v0.expected_timing()
     assert expected == {
         "timing/vision/dt_pub_img_s": 1.0 / rates["image"],

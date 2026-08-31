@@ -1,7 +1,7 @@
 """Evaluator factory for the open_loop_optimization solver (setup_v1).
 
 Thin wrapper around
-:mod:`experiments.open_loop_optimization.common.evaluator` that
+:mod:`experiments.open_loop_optimization.shared.evaluator` that
 points the trial subprocess at the setup_v1 ``run_one`` module and
 forwards the solver name so W&B dashboards can filter by solver.
 """
@@ -10,16 +10,16 @@ from __future__ import annotations
 
 from omegaconf.dictconfig import DictConfig
 
-from experiments.open_loop_optimization.common.evaluator import (
-    artifacts_dir_for,
-)
-from experiments.open_loop_optimization.common.evaluator import (
-    make_evaluator as _make_evaluator_common,
-)
-from experiments.open_loop_optimization.common.solver_types import Evaluator
 from experiments.open_loop_optimization.setup_v1.configs.agents import (
     ENV_AGENT_RPC_PORT_ENV,
 )
+from experiments.open_loop_optimization.shared.evaluator import (
+    artifacts_dir_for,
+)
+from experiments.open_loop_optimization.shared.evaluator import (
+    make_evaluator as _make_subprocess_evaluator,
+)
+from experiments.open_loop_optimization.shared.solver_types import Evaluator
 
 _RUN_ONE_MODULE: str = "experiments.open_loop_optimization.setup_v1.run_one"
 
@@ -53,7 +53,7 @@ def make_evaluator(
     Returns:
         An :data:`Evaluator` that scores one parameter point per call.
     """
-    return _make_evaluator_common(
+    return _make_subprocess_evaluator(
         base_cfg=base_cfg,
         run_timestamp=run_timestamp,
         run_one_module=_RUN_ONE_MODULE,

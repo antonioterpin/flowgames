@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from experiments.open_loop_optimization.common.solver_types import (
+from experiments.open_loop_optimization.shared.solver_types import (
     SolverResult,
     Trial,
 )

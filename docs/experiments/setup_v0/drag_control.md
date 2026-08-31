@@ -107,7 +107,7 @@ dreamer_overrides: {}
 Dreamer itself is the `third_party/dreamerv3` submodule (a fork with
 generic real-time adaptations, see its `FORK.md`); the FlowGames-side
 glue and the `flowgames` config block live in
-`common/agents/dreamer/`. By default the learner's latest parameters
+`shared/agents/dreamer/`. By default the learner's latest parameters
 reach the acting policy after every step. To hold the policy fixed
 for a whole physical episode, or to refresh it every N steps:
 
@@ -119,7 +119,7 @@ for a whole physical episode, or to refresh it every N steps:
     +agent.dreamer_overrides.jax.policy_sync_steps=50
 ```
 
-Flow estimator variants live in `common/configs/flow_estimators/`
+Flow estimator variants live in `shared/configs/flow_estimators/`
 (shared by both setups); the default `dis_jax` is the shared component
 file `shared/configs/flow_estimator.yaml`. Estimator files carry only
 the algorithm -- every shape the vision node runs at is a key of the

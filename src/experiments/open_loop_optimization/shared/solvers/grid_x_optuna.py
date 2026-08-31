@@ -24,17 +24,17 @@ from typing import Any
 
 import optuna
 
-from experiments.open_loop_optimization.common.solvers._io import (
+from experiments.open_loop_optimization.shared.solvers._io import (
     best_objective,
     write_trials_jsonl,
 )
-from experiments.open_loop_optimization.common.solvers.base import (
+from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
     SolverResult,
     TeamScores,
     Trial,
 )
-from experiments.open_loop_optimization.common.solvers.optuna import _suggest
+from experiments.open_loop_optimization.shared.solvers.optuna import _suggest
 
 
 @dataclass
@@ -46,7 +46,7 @@ class GridXOptunaSolverConfig:
             (adversary) team to the list of values the grid sweeps.
         inner_search_space: Mapping from a dotted parameter path of the
             inner (defender) team to an Optuna distribution spec (see
-            :mod:`experiments.open_loop_optimization.common.solvers.optuna`).
+            :mod:`experiments.open_loop_optimization.shared.solvers.optuna`).
         outer_team: Team held fixed at each grid cell.
         inner_team: Team the inner Optuna study optimises.
         n_inner_trials: Inner Optuna trials run per outer grid cell.

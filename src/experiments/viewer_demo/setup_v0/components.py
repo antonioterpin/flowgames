@@ -17,7 +17,7 @@ from typing import Any
 import goggles as gg
 
 from experiments.shared.composition import deep_merge, load_shared_config
-from experiments.viewer_demo.common import (
+from experiments.viewer_demo.shared import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
     AgentSpec,
@@ -25,7 +25,8 @@ from experiments.viewer_demo.common import (
     load_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import (
+from experiments.viewer_demo.shared.component_rates import component_rates
+from experiments.viewer_demo.shared.vision import (
     apply_ground_truth_flow,
     apply_log_full_s,
 )
@@ -33,6 +34,7 @@ from flowgames.actuation.units import overlay_scales
 from flowgames.local_config import prune_nulls
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
+_RATE_COMPONENTS = {"torque": "torque_sensor", "maxon": "maxon"}
 
 # --- Topics published on the bus (tapped by the viewer) ----------------------
 TORQUE_TOPIC = "/torque/value"
@@ -102,37 +104,6 @@ def _component_config(
     )
 
 
-def _component_rates(topic_hz: float | None) -> dict[str, float]:
-    """Publish rates, each from the component's own shared config.
-
-    A component's rate belongs to the component, so a run paces itself
-    the moment its components are instantiated.
-
-    Args:
-        topic_hz: Override every rate with this value, or None to keep
-            what each component config declares.
-
-    Returns:
-        Mapping of component key to its publish rate in Hz.
-
-    Raises:
-        ValueError: If ``topic_hz`` is not positive.
-    """
-    vision_rates = dict(load_shared_config("vision")["sampling_hz"])
-    rates = {
-        "torque": float(load_shared_config("torque_sensor")["sampling_hz"]),
-        "maxon": float(load_shared_config("maxon")["sampling_hz"]),
-        "myactuator": float(load_shared_config("myactuator")["sampling_hz"]),
-        "image": float(vision_rates["image"]),
-        "flow": float(vision_rates["flow"]),
-    }
-    if topic_hz is not None:
-        if topic_hz <= 0:
-            raise ValueError(f"topic_hz must be positive, got {topic_hz}.")
-        return {key: float(topic_hz) for key in rates}
-    return rates
-
-
 def build_components(config: dict[str, Any]) -> list[ComponentSpec]:
     """v0 components: vision, torque, the Maxon cylinder, and the props.
 
@@ -152,7 +123,7 @@ def build_components(config: dict[str, Any]) -> list[ComponentSpec]:
         if config.get("topic_hz") is not None
         else None
     )
-    rates = _component_rates(topic_hz)
+    rates = component_rates(topic_hz, _RATE_COMPONENTS)
 
     vision_config = load_vision_config(_section(config, "vision"))
     vision_config["sampling_hz"] = {
@@ -241,7 +212,7 @@ def build_agents(config: dict[str, Any]) -> list[AgentSpec]:
         if config.get("topic_hz") is not None
         else None
     )
-    rate_hz = _component_rates(topic_hz)["maxon"]
+    rate_hz = component_rates(topic_hz, _RATE_COMPONENTS)["maxon"]
     return [
         AgentSpec(
             agent_id=AGENT_ID,
@@ -288,7 +259,7 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
     Returns:
         Mapping of ``timing/...`` series name to its expected period (s).
     """
-    rates = _component_rates(topic_hz)
+    rates = component_rates(topic_hz, _RATE_COMPONENTS)
     return {
         f"timing/{VISION}/dt_pub_img_s": 1.0 / rates["image"],
         f"timing/{VISION}/dt_pub_flow_s": 1.0 / rates["flow"],
@@ -325,7 +296,9 @@ def build_viewer_config(config: dict[str, Any]) -> dict[str, Any]:
         else None
     )
     viewer = dict(gg.load_configuration(viewer_config_path()))
-    viewer["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
+    viewer["pull_hz"] = pull_hz_for(
+        max(component_rates(topic_hz, _RATE_COMPONENTS).values())
+    )
     publish = dict(
         load_vision_config(_section(config, "vision")).get("publish", {})
     )

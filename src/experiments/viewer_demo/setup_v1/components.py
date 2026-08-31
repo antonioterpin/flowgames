@@ -18,7 +18,7 @@ from typing import Any
 
 import goggles as gg
 
-from experiments.viewer_demo.common import (
+from experiments.viewer_demo.shared import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
     AgentSpec,
@@ -26,14 +26,15 @@ from experiments.viewer_demo.common import (
     load_vision_config,
     pull_hz_for,
 )
-from experiments.viewer_demo.common.vision import (
+from experiments.viewer_demo.shared.component_rates import component_rates
+from experiments.viewer_demo.shared.vision import (
     apply_ground_truth_flow,
     apply_log_full_s,
 )
-from experiments.viewer_demo.setup_v0.components import _component_rates
 from flowgames.actuation.units import overlay_scales
 
 _CFG_DIR = Path(__file__).resolve().parent / "configs"
+_RATE_COMPONENTS = {"myactuator": "myactuator"}
 
 # --- Topics published on the bus (tapped by the viewer) ----------------------
 MYACTUATOR_FEEDBACK_TOPIC = "/myactuator/feedback"
@@ -129,7 +130,7 @@ def build_components(
         The component specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
-    rates = _component_rates(topic_hz)
+    rates = component_rates(topic_hz, _RATE_COMPONENTS)
     vision_config = load_vision_config(
         {
             "sampling_hz": {"image": rates["image"], "flow": rates["flow"]},
@@ -179,7 +180,7 @@ def build_agents(
         The agent specs, ready for :func:`run_demo`.
     """
     motors = _load_motors(cylinders)
-    rate_hz = _component_rates(topic_hz)["myactuator"]
+    rate_hz = component_rates(topic_hz, _RATE_COMPONENTS)["myactuator"]
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
     motor_ids = motors["cylinder_ids"] + motors["propeller_ids"]
@@ -221,7 +222,7 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
     Returns:
         Mapping of ``timing/...`` series name to its expected period (s).
     """
-    period = 1.0 / _component_rates(topic_hz)["myactuator"]
+    period = 1.0 / component_rates(topic_hz, _RATE_COMPONENTS)["myactuator"]
     return {
         f"timing/{VISION}/dt_pub_img_s": period,
         f"timing/{VISION}/dt_pub_flow_s": period,
@@ -253,7 +254,9 @@ def build_viewer_config(
     """
     motors = _load_motors(cylinders)
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
-    config["pull_hz"] = pull_hz_for(max(_component_rates(topic_hz).values()))
+    config["pull_hz"] = pull_hz_for(
+        max(component_rates(topic_hz, _RATE_COMPONENTS).values())
+    )
     labeled = [("Cylinder", i) for i in motors["cylinder_ids"]] + [
         ("Propeller", i) for i in motors["propeller_ids"]
     ]

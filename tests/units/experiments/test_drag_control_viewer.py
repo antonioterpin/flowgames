@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from experiments.drag_control.common.viewer import maybe_add_viewer
 from experiments.drag_control.setup_v0.build_config import (
     build_env_config as build_env_config_v0,
 )
@@ -34,6 +33,7 @@ from experiments.drag_control.setup_v1.build_config import (
 from experiments.drag_control.setup_v1.build_config import (
     build_viewer_config as build_viewer_config_v1,
 )
+from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.composition import load_shared_config
 from experiments.shared.viewer import VIEWER_AGENT_ID
 

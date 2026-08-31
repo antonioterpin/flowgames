@@ -32,7 +32,7 @@ __all__ = [
 ]
 
 # Dreamer config blocks a run merges unless the agent config selects others:
-# the FlowGames task block (``common/agents/dreamer/dreamer.yaml``) and the
+# the FlowGames task block (``shared/agents/dreamer/dreamer.yaml``) and the
 # 25M-parameter model size from the fork's ``configs.yaml``.
 DEFAULT_DREAMER_CONFIGS: tuple[str, ...] = ("flowgames", "size25m")
 

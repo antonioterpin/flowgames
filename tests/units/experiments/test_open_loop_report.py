@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from experiments.open_loop_optimization.common.report import summarize_result
-from experiments.open_loop_optimization.common.solver_types import (
+from experiments.open_loop_optimization.shared.report import summarize_result
+from experiments.open_loop_optimization.shared.solver_types import (
     SolverResult,
     Trial,
 )

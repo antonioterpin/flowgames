@@ -3,7 +3,7 @@ r"""Hydra entry point for open_loop_optimization (setup_v0).
 Thin dispatcher: composes a Hydra config, picks a solver from
 ``cfg.solver.name``, builds an :data:`Evaluator` that shells out to
 ``run_one`` in an isolated subprocess, and hands both to the solver.
-Solvers are registered in :mod:`experiments.open_loop_optimization.common.
+Solvers are registered in :mod:`experiments.open_loop_optimization.shared.
 solvers`.
 """
 
@@ -17,11 +17,11 @@ os.environ["WANDB_QUIET"] = "true"
 import hydra
 from omegaconf import DictConfig
 
-from experiments.open_loop_optimization.common.runner import run_solver
 from experiments.open_loop_optimization.setup_v0.evaluator import (
     artifacts_dir_for,
     make_evaluator,
 )
+from experiments.open_loop_optimization.shared.runner import run_solver
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")

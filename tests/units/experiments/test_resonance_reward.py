@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from experiments.open_loop_optimization.common.reward_fns import (
+from experiments.open_loop_optimization.shared.reward_fns import (
     build_open_loop_reward_fns,
     make_resonance_reward,
 )

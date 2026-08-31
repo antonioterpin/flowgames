@@ -26,16 +26,16 @@ import optuna
 from optuna.storages import JournalStorage
 from optuna.storages.journal import JournalFileBackend
 
-from experiments.open_loop_optimization.common.solvers._io import (
+from experiments.open_loop_optimization.shared.solvers._io import (
     write_trials_jsonl,
 )
-from experiments.open_loop_optimization.common.solvers.base import (
+from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
     SolverResult,
     TeamScores,
     Trial,
 )
-from experiments.open_loop_optimization.common.solvers.optuna import _suggest
+from experiments.open_loop_optimization.shared.solvers.optuna import _suggest
 
 _OUTER_STUDY_NAME: str = "nested_optuna_outer"
 logger = gg.get_logger(
