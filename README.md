@@ -60,6 +60,24 @@ water channel (walkthrough in
 Developing FlowGames itself? See the
 [Contributing Guide](docs/guides/contributing.md) for the full setup.
 
+### USB permissions for manual testing (Linux)
+
+If a non-root user encounters permission errors accessing USB devices during
+manual testing, run the following commands to install and reload udev rules.
+These rules grant all local users read and write access to USB devices and
+`ttyUSB*` / `ttyACM*` serial devices:
+
+```bash
+sudo tee /etc/udev/rules.d/99-usb-all-users.rules >/dev/null <<'EOF'
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", MODE="0666"
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", MODE="0666"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0666"
+EOF
+
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
 ## Same interface for hardware and simulation
 
 FlowGames ships two interchangeable backends — `hardware` for deployment and
