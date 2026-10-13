@@ -1,0 +1,918 @@
+"""KSTX06plus driver tests on a fake joint bus.
+
+The driver is the only code that turns an agent's normalized action into
+joint motion, so these tests pin its whole conversation with the firmware:
+the startup handshake (every joint heard, deactivated, then activated, and
+nothing activated when one is missing), the setpoint stream (scaled and
+signed per joint, streamed every tick, refused for a joint that does not
+exist), the feedback (geometric degrees, NaN once stale, untouched by other
+nodes' frames), the fault latch that turns an over-current trip or a
+refused setpoint into ``fatal()``, and the shutdown (neutral first, then
+every H-bridge off).
+
+The fake firmware (``tests/support/fake_kstx06plus.py``) answers like the
+real joints and pushes telemetry on events rather than on a clock, so a
+test can wait until every frame sent so far has been handled.
+"""
+
+import struct
+import time
+from collections.abc import Callable, Generator
+from typing import Any
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
+from flowgames.actuation.hw.kstx06plus.actuator import (
+    SETPOINT_PERIOD_S,
+    ActuatorKstx06Plus,
+)
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.hw.kstx06plus.protocol import (
+    SET_ANGLE_TAG,
+    Kstx06PlusReply,
+    Kstx06PlusSetAngleCommand,
+    MessageType,
+    arbitration_id,
+    parse_arbitration_id,
+)
+from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
+from tests.support.fake_kstx06plus import FakeKstx06PlusBus
+
+_DRIVER = "flowgames.actuation.hw.kstx06plus.actuator"
+
+NODES = (101, 102, 103, 104, 105, 106, 107)
+SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+
+# Staleness window so wide that event-driven telemetry never expires
+# mid-test, even on a loaded machine.
+_NO_STALE_WINDOW_S = 60.0
+# Bound for the tests that expect a timeout: long enough to be a real
+# wait, short enough to keep the suite fast.
+_SHORT_TIMEOUT_S = 0.1
+# Staleness window for the staleness test, and a clock jump past it.
+_STALE_WINDOW_S = 0.05
+_PAST_STALE_JUMP_S = 3 * _STALE_WINDOW_S
+# Long enough for several setpoint ticks, to show none were sent.
+_QUIET_WINDOW_S = 5 * SETPOINT_PERIOD_S
+
+
+def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
+    """A valid seven-joint config, with per-test overrides."""
+    values: dict[str, Any] = {
+        "name": "foil",
+        "actuator_model": "KSTX06plus",
+        "joint_nodes": NODES,
+        "joint_signs": SIGNS,
+        "feedback_stale_after_s": _NO_STALE_WINDOW_S,
+    }
+    values.update(overrides)
+    return ActuatorConfigKstx06Plus(**values)
+
+
+@pytest.fixture
+def firmware(monkeypatch: pytest.MonkeyPatch) -> FakeKstx06PlusBus:
+    """Seven fake joints on a fake Kvaser channel, wired into the driver."""
+    bus = FakeKstx06PlusBus(NODES)
+    patch_canlib(monkeypatch, FakeCanlib(bus), module=_DRIVER)
+    return bus
+
+
+@pytest.fixture
+def make_actuator(
+    firmware: FakeKstx06PlusBus,
+) -> Generator[Callable[..., ActuatorKstx06Plus], None, None]:
+    """Factory building drivers on the fake bus, closed in teardown."""
+    created: list[ActuatorKstx06Plus] = []
+
+    def _make(**overrides: Any) -> ActuatorKstx06Plus:
+        actuator = ActuatorKstx06Plus(_config(**overrides))
+        created.append(actuator)
+        return actuator
+
+    yield _make
+    for actuator in created:
+        actuator.close()
+
+
+def _commands(
+    firmware: FakeKstx06PlusBus, start: int = 0
+) -> list[tuple[int, str]]:
+    """(node, command name) of every frame written since index ``start``."""
+    commands = []
+    for frame in firmware.writes[start:]:
+        _, node = parse_arbitration_id(frame.id)
+        payload = bytes(frame.data)
+        if payload.startswith(SET_ANGLE_TAG):
+            commands.append((node, SET_ANGLE_TAG.decode()))
+        else:
+            commands.append((node, payload.decode()))
+    return commands
+
+
+def _wait_until(
+    predicate: Callable[[], bool], what: str, timeout: float = 2.0
+) -> None:
+    """Poll ``predicate`` until it holds, failing after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"Timed out after {timeout}s waiting for {what}"
+            )
+        time.sleep(0.002)
+
+
+def _warnings(spy_logger: MagicMock) -> str:
+    """Every warning the driver logged, joined into one string."""
+    return " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
+
+
+def _all_inactive(firmware: FakeKstx06PlusBus) -> bool:
+    """Whether every joint is back in DIAG mode, its H-bridge off."""
+    return not any(joint.active for joint in firmware.joints.values())
+
+
+# --------------------------------------------------------------------- #
+# Startup
+# --------------------------------------------------------------------- #
+def test_startup_deactivates_then_activates_every_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Construction sends _DIAG_ to every joint, then _ACTIVE_ to every joint.
+
+    _DIAG_ first puts every joint in a known mode whatever state the last
+    session left it in; nothing else, and no setpoint, is sent.
+    """
+    make_actuator()
+
+    expected = [(n, "_DIAG_") for n in NODES]
+    expected += [(n, "_ACTIVE_") for n in NODES]
+    sent = _commands(firmware)
+    assert (
+        sent == expected
+    ), f"Startup must be _DIAG_ then _ACTIVE_ per joint, got {sent}"
+    assert all(
+        joint.active for joint in firmware.joints.values()
+    ), "Every joint must be active once construction returns"
+
+
+def test_startup_recovers_a_joint_left_active_by_a_crash(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint still active from an aborted session does not block startup.
+
+    Sent straight away, _ACTIVE_ would be refused with _E1_; the _DIAG_
+    sent first deactivates the joint so the activation succeeds.
+    """
+    firmware.joints[104].active = True
+
+    make_actuator()
+
+    assert all(
+        joint.active for joint in firmware.joints.values()
+    ), "A joint left active must be deactivated, then activated again"
+
+
+def test_startup_refuses_when_a_joint_is_silent(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint sending no telemetry stops startup before any activation.
+
+    A silent joint means a wrong node, an unpowered foil or a wrong
+    bitrate; activating the others would leave the foil half-driven.
+    """
+    firmware.joints[105].streams = False
+
+    with pytest.raises(
+        RuntimeError, match=r"telemetry from joint node\(s\) \[105\]"
+    ):
+        make_actuator(startup_timeout_s=_SHORT_TIMEOUT_S)
+
+    assert all(
+        name != "_ACTIVE_" for _, name in _commands(firmware)
+    ), "No joint may be activated when one is silent"
+    assert (
+        firmware.close_calls == 1
+    ), "A failed startup must release the channel it opened"
+
+
+def test_startup_refuses_when_a_joint_does_not_answer(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint that streams but never answers _DIAG_ stops startup."""
+    firmware.joints[102].answers = False
+
+    with pytest.raises(RuntimeError, match=r"\[102\] did not answer _DIAG_"):
+        make_actuator(startup_timeout_s=_SHORT_TIMEOUT_S)
+
+    assert all(
+        name != "_ACTIVE_" for _, name in _commands(firmware)
+    ), "No joint may be activated when one does not answer"
+
+
+def test_startup_refuses_when_a_joint_will_not_activate(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint refusing _ACTIVE_ fails startup and leaves no joint active.
+
+    The joints that did activate are deactivated again, so a failed
+    startup never leaves part of the foil holding position.
+    """
+    firmware.joints[106].refuses_activation = True
+
+    with pytest.raises(RuntimeError, match="Joint node 106 refused _ACTIVE_"):
+        make_actuator(startup_timeout_s=_SHORT_TIMEOUT_S)
+
+    assert _all_inactive(
+        firmware
+    ), "After a failed activation every joint must be back in DIAG mode"
+
+
+def test_frames_are_extended_and_unpadded(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Every frame uses a 29-bit command ID and its exact length.
+
+    The firmware refuses a padded frame, and only reads 29-bit IDs.
+    """
+    actuator = make_actuator()
+    actuator.apply({0: 0.5})
+    _wait_until(lambda: bool(firmware.setpoints[101]), "a streamed setpoint")
+
+    for frame in list(firmware.writes):
+        message_type, _ = parse_arbitration_id(frame.id)
+        assert frame.flags & EXT, f"Frame {frame.id:#x} must be extended"
+        assert frame.dlc == len(
+            frame.data
+        ), f"Frame {bytes(frame.data)!r} must not be padded"
+        assert (
+            message_type == MessageType.COMMAND
+        ), f"The driver may only send commands, got type {message_type}"
+
+
+# --------------------------------------------------------------------- #
+# Setpoints
+# --------------------------------------------------------------------- #
+def test_setpoint_period_matches_the_telemetry_tick() -> None:
+    """Setpoints stream every 10 ms, the joints' telemetry period."""
+    assert (
+        SETPOINT_PERIOD_S == 0.01
+    ), "The setpoint stream must run at the 10 ms telemetry rate"
+
+
+def test_no_setpoint_is_sent_before_the_first_command(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """After activation the joints hold until the agent first commands them."""
+    make_actuator()
+
+    time.sleep(_QUIET_WINDOW_S)
+
+    assert all(
+        name != "_SA_" for _, name in _commands(firmware)
+    ), "No setpoint may be sent before the first command"
+
+
+def test_setpoints_stream_every_tick(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """One apply() keeps its target streaming, not sent once.
+
+    apply() only stores the target; the sender thread repeats it each
+    tick, which is where motion shaping will later fit in.
+    """
+    actuator = make_actuator()
+
+    result = actuator.apply({0: 0.2})
+
+    assert result == {}, f"A hardware apply() must return {{}}, got {result}"
+    _wait_until(
+        lambda: len(firmware.setpoints[101]) >= 3,
+        "the target to be streamed repeatedly",
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "command", "node", "wire_angle"),
+    [
+        ({}, {0: 1.0}, 101, -5.0),
+        ({}, {1: 0.5}, 102, 2.5),
+        (
+            {"max_angle_deg": (5.0, 5.0, 4.0, 3.0, 3.0, 2.0, 2.0)},
+            {6: -1.0},
+            107,
+            2.0,
+        ),
+        ({}, {103: 1.0}, 103, -5.0),
+    ],
+    ids=["flipped-joint", "plain-joint", "own-limit", "node-keyed"],
+)
+def test_command_is_scaled_and_signed_per_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    overrides: dict[str, Any],
+    command: dict[int, float],
+    node: int,
+    wire_angle: float,
+) -> None:
+    """U becomes u * max_angle_deg[i] * joint_signs[i] degrees on the wire.
+
+    Keys are positions 0..6 or, when every key is a joint node, nodes.
+    The exact frame bytes are checked, not just the decoded angle.
+    """
+    actuator = make_actuator(**overrides)
+
+    actuator.apply(command)
+
+    _wait_until(
+        lambda: bool(firmware.setpoints[node]), f"a setpoint for {node}"
+    )
+    assert firmware.setpoints[node][-1] == pytest.approx(
+        wire_angle
+    ), f"Node {node} must be sent {wire_angle} deg"
+    frame = next(
+        f
+        for f in reversed(firmware.writes)
+        if f.id == arbitration_id(MessageType.COMMAND, node)
+    )
+    assert (
+        bytes(frame.data) == Kstx06PlusSetAngleCommand(wire_angle).to_bytes()
+    ), f"Node {node} got the wrong _SA_ bytes {bytes(frame.data)!r}"
+
+
+def test_unlisted_joints_keep_their_targets(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A command naming some joints leaves the others' targets unchanged.
+
+    Joints never commanded are not streamed at all: they keep holding
+    where activation left them.
+    """
+    actuator = make_actuator()
+
+    actuator.apply({0: 0.4})
+    actuator.apply({1: 0.6})
+
+    _wait_until(lambda: bool(firmware.setpoints[102]), "a setpoint for 102")
+    sent_to_101 = len(firmware.setpoints[101])
+    _wait_until(
+        lambda: len(firmware.setpoints[101]) > sent_to_101,
+        "joint 101 to keep streaming",
+    )
+    assert firmware.setpoints[101][-1] == pytest.approx(
+        -2.0
+    ), "Joint 101 must keep its earlier target"
+    assert all(
+        not firmware.setpoints[n] for n in NODES[2:]
+    ), "Joints never commanded must not be sent setpoints"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [{7: 0.5}, {-1: 0.5}, {108: 0.5}, {0: 0.1, 101: 0.2}],
+    ids=[
+        "eighth-position",
+        "negative-position",
+        "load-cell-node",
+        "mixed-keys",
+    ],
+)
+def test_command_for_a_missing_joint_raises(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    command: dict[int, float],
+) -> None:
+    """A key naming no joint is an error, and nothing in the command is sent.
+
+    It means the agent and the config disagree on the joints; raising
+    leads to fatal() instead of a silently ignored value.
+    """
+    actuator = make_actuator()
+
+    with pytest.raises(ValueError, match="names no joint"):
+        actuator.apply(command)
+
+    time.sleep(_QUIET_WINDOW_S)
+    assert all(
+        name != "_SA_" for _, name in _commands(firmware)
+    ), "A rejected command must not be partly applied"
+
+
+# --------------------------------------------------------------------- #
+# wait=True
+# --------------------------------------------------------------------- #
+def test_wait_returns_once_joints_reach_their_targets(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    spy_logger: MagicMock,
+) -> None:
+    """apply(wait=True) returns because every joint reached its target."""
+    actuator = make_actuator()
+
+    actuator.apply({i: 0.5 for i in range(len(NODES))}, wait=True)
+
+    assert actuator.get_feedback() == pytest.approx(
+        np.full(len(NODES), 2.5), abs=0.25
+    ), "After wait=True every joint must be at its target"
+    assert "timed out" not in _warnings(
+        spy_logger
+    ), "wait=True must return via the reached condition, not the timeout"
+
+
+def test_wait_times_out_without_raising(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    spy_logger: MagicMock,
+) -> None:
+    """A stuck joint bounds wait=True by wait_timeout_s; it logs, not raises."""
+    firmware.joints[104].follows = False
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
+
+    actuator.apply({3: 1.0}, wait=True)
+
+    assert "timed out" in _warnings(
+        spy_logger
+    ), "The bounded wait must log its timeout instead of raising"
+
+
+# --------------------------------------------------------------------- #
+# Feedback
+# --------------------------------------------------------------------- #
+def test_feedback_is_geometric_degrees_per_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Telemetry is multiplied by each joint's sign: one angle per joint."""
+    actuator = make_actuator()
+    firmware.joints[101].angle_deg = -3.0
+    firmware.joints[102].angle_deg = 2.0
+
+    firmware.tick()
+    firmware.wait_all_handled()
+    feedback = actuator.get_feedback()
+
+    assert feedback.shape == (
+        len(NODES),
+    ), f"Feedback must have one entry per joint, got {feedback.shape}"
+    assert feedback[0] == pytest.approx(
+        3.0
+    ), "A flipped joint's angle must be reported with its sign applied"
+    assert feedback[1] == pytest.approx(
+        2.0
+    ), "A plain joint's angle must be reported unchanged"
+
+
+def test_feedback_goes_stale_to_nan(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A joint unheard for feedback_stale_after_s reads NaN, not its last angle.
+
+    The driver's clock is replaced by one the test advances, so the
+    outcome does not depend on scheduler timing.
+    """
+    actuator = make_actuator(feedback_stale_after_s=_STALE_WINDOW_S)
+    clock = [time.perf_counter()]
+    monkeypatch.setattr(f"{_DRIVER}.time.perf_counter", lambda: clock[0])
+
+    firmware.tick()
+    firmware.wait_all_handled()
+    assert not np.any(
+        np.isnan(actuator.get_feedback())
+    ), "Fresh telemetry must be reported before it can go stale"
+
+    clock[0] += _PAST_STALE_JUMP_S
+    assert np.all(
+        np.isnan(actuator.get_feedback())
+    ), "Telemetry older than the staleness window must be reported as NaN"
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 108),
+            data=struct.pack("<ff", -62.4, 10.0),
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.COMMAND, 101),
+            data=Kstx06PlusSetAngleCommand(4.0).to_bytes(),
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 101),
+            data=b"_IF_" + struct.pack("<f", 120.0),
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 101),
+            data=b"_TP_" + struct.pack("<H", 2048),
+            dlc=6,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.REPLY, 108),
+            data=Kstx06PlusReply.E1.value,
+            dlc=4,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 101),
+            data=b"_AA_" + bytes(2),
+            dlc=6,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.REPLY, 101),
+            data=b"_E4_",
+            dlc=4,
+            flags=EXT,
+        ),
+        FakeFrame(id_=0x141, data=bytes([0xA2] + [0] * 7), dlc=8),
+    ],
+    ids=[
+        "load-cell-telemetry",
+        "own-setpoint-echo",
+        "current-telemetry",
+        "raw-adc-telemetry",
+        "load-cell-refusal",
+        "truncated-angle",
+        "unknown-reply",
+        "myactuator-frame",
+    ],
+)
+def test_other_frames_never_touch_feedback_or_faults(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    frame: FakeFrame,
+) -> None:
+    """Frames that are not this foil's _AA_ or replies change nothing.
+
+    The bus is shared with the load cell (node 108) and other drivers, and
+    the adapter echoes our own commands, so the driver must ignore them.
+    """
+    actuator = make_actuator()
+    firmware.joints[101].angle_deg = -1.0
+    firmware.tick()
+
+    firmware.push(frame)
+    firmware.wait_all_handled()
+
+    assert actuator.get_feedback()[0] == pytest.approx(
+        1.0
+    ), "A foreign frame must not change a joint's angle"
+    # Raises if the frame was mistaken for one of this foil's faults.
+    actuator.apply({0: 0.0})
+
+
+def test_rx_survives_a_read_error(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A real bus error is logged and the RX thread keeps decoding."""
+    actuator = make_actuator()
+
+    firmware.raise_once(RuntimeError("canERR_HARDWARE"))
+    firmware.wait_errors_handled(1)
+    firmware.joints[102].angle_deg = 4.0
+    firmware.tick()
+    firmware.wait_all_handled()
+
+    assert actuator.get_feedback()[1] == pytest.approx(
+        4.0
+    ), "The RX thread must survive a read error and decode later frames"
+
+
+# --------------------------------------------------------------------- #
+# Faults
+# --------------------------------------------------------------------- #
+def test_over_current_trip_latches_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """After _OC_ every apply() raises, so the controller reaches fatal().
+
+    The latch holds: the trip is reported once by the firmware, so the
+    driver must not forget it after the first failed command.
+    """
+    actuator = make_actuator()
+
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.wait_all_handled()
+
+    for _ in range(2):
+        with pytest.raises(
+            RuntimeError, match="103 reported an over-current trip"
+        ):
+            actuator.apply({0: 0.0})
+
+
+def test_refused_setpoint_latches_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint answering setpoints with _E1_ is ignoring them: a fault."""
+    actuator = make_actuator()
+    firmware.joints[102].active = False
+
+    actuator.apply({1: 0.5})
+    _wait_until(
+        lambda: (102, Kstx06PlusReply.E1) in firmware.replies,
+        "joint 102 to refuse a setpoint",
+    )
+    firmware.wait_all_handled()
+
+    with pytest.raises(RuntimeError, match="102 refused a command"):
+        actuator.apply({1: 0.5})
+
+
+def test_sensor_absent_reply_is_not_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """_E0_ only means a sensor is missing; commands keep working."""
+    actuator = make_actuator()
+
+    firmware.reply(101, Kstx06PlusReply.E0)
+    firmware.wait_all_handled()
+
+    actuator.apply({0: 0.0})
+
+
+def test_feedback_still_reads_after_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A latched fault blocks commands, not the angles being reported."""
+    actuator = make_actuator()
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.joints[101].angle_deg = -2.0
+
+    firmware.tick()
+    firmware.wait_all_handled()
+
+    assert actuator.get_feedback()[0] == pytest.approx(
+        2.0
+    ), "Feedback must keep updating after a fault"
+
+
+# --------------------------------------------------------------------- #
+# Mode
+# --------------------------------------------------------------------- #
+def test_set_mode_accepts_position(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+) -> None:
+    """The one supported mode is accepted without complaint."""
+    actuator = make_actuator()
+
+    actuator.set_mode("position")
+
+    assert (
+        actuator.mode == "position"
+    ), f"The one supported mode must be kept, got {actuator.mode}"
+
+
+@pytest.mark.parametrize("mode", ["speed", "current"])
+def test_set_mode_rejects_every_other_mode(
+    make_actuator: Callable[..., ActuatorKstx06Plus], mode: ActuationMode
+) -> None:
+    """Another mode is refused, not silently ignored."""
+    actuator = make_actuator()
+
+    with pytest.raises(ValueError, match="only supports 'position'"):
+        actuator.set_mode(mode)
+
+
+# --------------------------------------------------------------------- #
+# Stop and close
+# --------------------------------------------------------------------- #
+def test_stop_returns_to_neutral_then_deactivates_every_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """stop() moves every joint to 0 deg, ends the stream, then sends _DIAG_.
+
+    No setpoint may follow _DIAG_: a deactivated joint answers each one
+    with _E1_.
+    """
+    actuator = make_actuator()
+    actuator.apply({i: 0.5 for i in range(len(NODES))}, wait=True)
+    start = len(firmware.writes)
+
+    actuator.stop()
+
+    tail = _commands(firmware, start)
+    names = [name for _, name in tail]
+    first_diag = names.index("_DIAG_")
+    assert "_SA_" not in names[first_diag:], "No setpoint may follow _DIAG_"
+    assert [n for n, name in tail if name == "_DIAG_"] == list(
+        NODES
+    ), "stop() must send _DIAG_ to every joint, once"
+    assert all(
+        firmware.setpoints[n][-1] == 0.0 for n in NODES
+    ), "Every joint's last setpoint must be neutral"
+    assert _all_inactive(firmware), "stop() must leave every joint in DIAG mode"
+
+
+def test_stop_ends_the_setpoint_stream(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Nothing is written after stop() returns."""
+    actuator = make_actuator()
+    actuator.apply({0: 0.5})
+
+    actuator.stop()
+    written = len(firmware.writes)
+    time.sleep(_QUIET_WINDOW_S)
+
+    assert (
+        len(firmware.writes) == written
+    ), "The sender thread must not outlive stop()"
+
+
+def test_stop_is_bounded_by_a_stuck_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    spy_logger: MagicMock,
+) -> None:
+    """A joint that never reaches neutral still gets its _DIAG_."""
+    firmware.joints[104].angle_deg = 3.0
+    firmware.joints[104].follows = False
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
+
+    actuator.stop()
+
+    assert _all_inactive(firmware), "stop() must deactivate a stuck joint too"
+    assert "timed out" in _warnings(
+        spy_logger
+    ), "The neutral move timing out must be logged"
+
+
+def test_stop_still_runs_after_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A latched fault blocks apply(), never the shutdown."""
+    actuator = make_actuator()
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.wait_all_handled()
+
+    actuator.stop()
+
+    assert _all_inactive(firmware), "stop() must still deactivate every joint"
+
+
+def test_close_without_stop_deactivates_every_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """close() alone sends _DIAG_ to every joint: the emergency stop.
+
+    It also ends both threads and releases the channel exactly once.
+    """
+    actuator = make_actuator()
+    actuator.apply({0: 0.5}, wait=True)
+    threads = (actuator._rx_thread, actuator._tx_thread)
+
+    actuator.close()
+
+    assert _all_inactive(firmware), "close() must deactivate every joint"
+    assert not any(
+        thread.is_alive() for thread in threads
+    ), "close() must end the RX and TX threads"
+    assert (
+        firmware.bus_off_calls == 1
+    ), "close() must take the channel bus-off once"
+    assert firmware.close_calls == 1, "close() must release the channel once"
+
+
+def test_close_after_stop_sends_no_second_sweep(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """stop() already deactivated every joint; close() does not repeat it."""
+    actuator = make_actuator()
+    actuator.stop()
+    diags = _commands(firmware).count((101, "_DIAG_"))
+
+    actuator.close()
+
+    assert (
+        _commands(firmware).count((101, "_DIAG_")) == diags
+    ), "close() after stop() must not send _DIAG_ again"
+
+
+def test_close_is_idempotent(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A second close() does nothing."""
+    actuator = make_actuator()
+
+    actuator.close()
+    actuator.close()
+
+    assert (
+        firmware.close_calls == 1
+    ), f"The channel must be released once, got {firmware.close_calls}"
+
+
+def test_close_survives_a_dead_channel(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A write failing during close() does not stop the channel's release."""
+    actuator = make_actuator()
+
+    def dead_write(frame: Any) -> None:
+        raise RuntimeError("channel handle is gone")
+
+    monkeypatch.setattr(firmware, "write", dead_write)
+
+    actuator.close()
+
+    assert (
+        firmware.close_calls == 1
+    ), "The channel must be released even when writes fail"
+
+
+def test_context_manager_closes(firmware: FakeKstx06PlusBus) -> None:
+    """The driver can be used in a with-block that closes it."""
+    with ActuatorKstx06Plus(_config()) as actuator:
+        assert (
+            actuator._rx_thread.is_alive()
+        ), "Inside the block the RX thread must be running"
+
+    assert _all_inactive(
+        firmware
+    ), "Leaving the block must deactivate every joint"
+    assert (
+        firmware.close_calls == 1
+    ), "Leaving the block must release the channel"
+
+
+# --------------------------------------------------------------------- #
+# Discovery and construction guards
+# --------------------------------------------------------------------- #
+def test_detect_port_is_empty() -> None:
+    """The joints are reached by CAN channel, never by a port."""
+    assert ActuatorKstx06Plus.detect_port() == [], "A CAN driver has no ports"
+
+
+def test_detect_channel_reuses_the_kvaser_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Channel discovery is MyActuator's: both use the same Kvaser adapter."""
+    monkeypatch.setattr(
+        ActuatorMyActuator,
+        "detect_channel",
+        classmethod(lambda cls: ["1", "0"]),
+    )
+
+    assert ActuatorKstx06Plus.detect_channel() == [
+        "1",
+        "0",
+    ], "detect_channel must return the Kvaser channel listing"
+
+
+def test_init_without_canlib_raises_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the Kvaser driver the actuator refuses to be built."""
+    monkeypatch.setattr(f"{_DRIVER}._canlib_module", None)
+
+    with pytest.raises(ImportError, match="canlib"):
+        ActuatorKstx06Plus(_config())
+
+
+def test_init_rejects_a_non_position_mode(firmware: FakeKstx06PlusBus) -> None:
+    """The driver checks the mode itself, not only through its config."""
+    config = ActuatorConfig(
+        name="foil", actuator_model="KSTX06plus", actuation_mode="speed"
+    )
+
+    with pytest.raises(ValueError, match="only supports 'position'"):
+        ActuatorKstx06Plus(config)  # pyright: ignore[reportArgumentType]
+
+    assert (
+        not firmware.bus_on
+    ), "A refused mode must be caught before the channel is opened"

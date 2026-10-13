@@ -1,5 +1,6 @@
 """KSTX06plus joint CAN actuator module."""
 
+from .actuator import SETPOINT_PERIOD_S, ActuatorKstx06Plus
 from .config import JOINT_ANGLE_LIMIT_DEG, ActuatorConfigKstx06Plus
 from .protocol import (
     Kstx06PlusActivateCommand,
@@ -16,7 +17,9 @@ from .protocol import (
 
 __all__ = [
     "JOINT_ANGLE_LIMIT_DEG",
+    "SETPOINT_PERIOD_S",
     "ActuatorConfigKstx06Plus",
+    "ActuatorKstx06Plus",
     "Kstx06PlusActivateCommand",
     "Kstx06PlusAngleTelemetry",
     "Kstx06PlusDiagnosticCommand",
