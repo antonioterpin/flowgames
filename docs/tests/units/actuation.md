@@ -7,8 +7,8 @@ actuator backend.
 
 | File | What it tests |
 |---|---|
-| `test_actuator_contract.py` | Actuator API contract across backends: normalized-range guard (NaN/inf), empty-dict contract, `ActuatorSim` key-aligned feedback, unknown-config-key warning, public re-exports |
-| `test_actuator_launcher.py` | Actuator-launcher configuration contracts |
+| `test_actuator_contract.py` | Actuator API contract across backends: normalized-range guard (NaN/inf), empty-dict contract, `ActuatorSim` key-aligned feedback, unknown-config-key warning, public re-exports, every model in `ACTUATOR_MODELS` resolving to classes `flowgames.actuation.hw` exports, and a three-joint KSTX06plus YAML dict loading its typed config |
+| `test_actuator_launcher.py` | Actuator-launcher configuration contracts, including Kvaser channel detection for KSTX06plus |
 | `test_config_validation.py` | Every concrete config chains the base `ActuatorConfig` validation from its own `__post_init__`; the Maxon config rejects invalid parameter values at construction time |
 | `test_controller.py` | ActuationController state machine and retry logic, command forwarding, retry on failure, clean shutdown, post-stop command handling; the `_on_cmd` command path -- `set_actuators` payload validation, unknown-command rejection, commands dropped while stopping, and the `try/finally` that restores the configured actuation mode after a temporary switch even when the command raises; `_to_actuation_command` normalizing int-keyed, decimal-string-keyed and positional array commands, and rejecting a key that names no motor |
 

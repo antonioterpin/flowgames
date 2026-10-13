@@ -15,6 +15,7 @@ from .actuator import (
 from .actuator_launcher import launch_actuator
 from .hw import (
     ActuatorConfigApisqueen,
+    ActuatorConfigKstx06Plus,
     ActuatorConfigMaxon,
     ActuatorConfigMyActuator,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "Actuator",
     "ActuatorConfig",
     "ActuatorConfigApisqueen",
+    "ActuatorConfigKstx06Plus",
     "ActuatorConfigMaxon",
     "ActuatorConfigMyActuator",
     "get_actuator",
