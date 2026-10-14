@@ -18,13 +18,11 @@ from flowgames.sim_water_channel.laws import (
     resonant_drag_law,
 )
 from flowgames.sim_water_channel.wake_coupled import wake_coupled_drag_law
-from flowgames.sim_water_channel.wake_mode import wake_mode_law
 
 _EXPECTED = {
     "resonant_drag": resonant_drag_law,
     "factored_drag": factored_drag_law,
     "wake_coupled_drag": wake_coupled_drag_law,
-    "wake_mode": wake_mode_law,
 }
 
 

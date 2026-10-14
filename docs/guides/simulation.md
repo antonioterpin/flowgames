@@ -68,11 +68,6 @@ Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAW
   quadratic inflow drag. Every cylinder has a dominant strategy, so
   team-vs-team games have a closed-form equilibrium value (see
   `flowgames.sim_water_channel.wake_coupled`).
-- **`wake_mode`** -- stochastic minimal wake model (complex shedding-mode
-  amplitude, drag `|a|^2`, noisy `drag`/`flow` channels) from A. Terpin and
-  R. D'Andrea, *The value of feedback for learning*, preprint, July 24, 2026
-  (Example 2.1). The input is bounded by `u_max` on the normalized command
-  rather than penalized. Model documentation is tracked in issue #56.
 
 ---
 
