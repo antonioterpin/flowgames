@@ -40,8 +40,7 @@ this for you:
   way to confirm which physical sensors are actually streaming:
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw --all
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque raw --all
 ```
 
 The fallback `port` used when neither `--detect-port` nor `--port` is given
@@ -52,8 +51,7 @@ set in the git-ignored `local.yaml`
 ## Basic usage
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor <mode> [options]
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque <mode> [options]
 ```
 
 > [!NOTE]
@@ -71,8 +69,7 @@ Stream raw torque measurements continuously (no filtering). Add
 config `measure_hz`); this flag also works for `filtered` and `raw-filtered`.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw --datarate 50
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque raw --datarate 50
 ```
 
 ### filtered
@@ -80,8 +77,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Stream filtered torque measurements
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor filtered
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque filtered
 ```
 
 ### raw-filtered
@@ -89,8 +85,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Print both raw and filtered values side-by-side
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw-filtered
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque raw-filtered
 ```
 
 ### delay
@@ -98,8 +93,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Measure read latency statistics and classify into histogram ranges to identify timing issues.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor delay \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque delay \
     --total-measurements 20000 --verbose
 ```
 
@@ -108,8 +102,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Detect measurements exceeding an absolute threshold.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor outliers-threshold \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque outliers-threshold \
     --threshold 0.15
 ```
 
@@ -118,8 +111,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Rolling-buffer sigma-based outlier analysis.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor outliers-statistics \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque outliers-statistics \
     --buffer-size 1000 --total-measurements 15000
 ```
 
@@ -128,16 +120,14 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Long-duration soak test: Repeatedly connect → configure → start → sample → stop → close for stress testing.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor reset-cycle \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000
 ```
 
 Disable W&B logging:
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor reset-cycle \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000 --no-wandb
 ```
 
@@ -146,8 +136,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
 Record measurements to CSV (raw and/or filtered).
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor record \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque record \
     --store --verbose --show-filtered --store-filtered
 ```
 

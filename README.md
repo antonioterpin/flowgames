@@ -60,6 +60,10 @@ water channel (walkthrough in
 Developing FlowGames itself? See the
 [Contributing Guide](docs/guides/contributing.md) for the full setup.
 
+Hardware tools have [documented command shorthands](docs/hw_diagnostics/index.md#command-shorthands),
+for example `uv run --no-sync flowgames-gsv-amplifiers` and
+`uv run --no-sync flowgames-torque --help`.
+
 ### USB permissions for manual testing (Linux)
 
 If a non-root user encounters permission errors accessing USB devices during

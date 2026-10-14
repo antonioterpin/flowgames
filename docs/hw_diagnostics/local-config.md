@@ -66,7 +66,7 @@ List the connected amplifiers -- one `serial data-port` line each;
 enumeration only, it never opens a port:
 
 ```bash
-uv run python -m tests.hw_diagnostics.detect_port.gsv_amplifiers
+uv run --no-sync flowgames-gsv-amplifiers
 ```
 
 Repeat one `sensors` entry per amplifier (lists are replaced whole, see
@@ -74,8 +74,7 @@ Repeat one `sensors` entry per amplifier (lists are replaced whole, see
 serial is decided by the two-sensor liveness check in §1.1 of the manual:
 load one sensor and watch which column moves. Prefer `--detect-port` at run
 time over pinning `torque_sensor.port` -- tty numbering is not stable
-across replug (`uv run python -m
-tests.hw_diagnostics.detect_port.torque_sensor` if you fill it in anyway;
+across replug (`uv run --no-sync flowgames-detect-torque` if you fill it in anyway;
 that detection also only enumerates).
 
 ## Cylinder motor -- Maxon EPOS2 (setup v0)
@@ -136,7 +135,7 @@ Component doc: [vision](vision.md).
 
 The laser port is normally resolved at launch (the dashboard sets
 `detect_port: true`; the vision diagnostic takes `--detect-port`). To pin it
-instead, `uv run python -m tests.hw_diagnostics.detect_port.laser` --
+instead, `uv run --no-sync flowgames-detect-laser` --
 **this detection probes candidate ports by sending a laser command**, so run
 it only when nothing else owns the serial ports.
 
@@ -145,7 +144,7 @@ camera and the laser** (print the AprilTag board first; see "Vision --
 camera + laser" in the manual):
 
 ```bash
-uv run --extra dev python -m flowgames.vision.hw.calibration.calibration
+uv run --no-sync flowgames-calibrate
 ```
 
 It writes `homography` -- and the matching `offset_x`/`offset_y`,

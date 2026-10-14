@@ -29,8 +29,6 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-attach_console()
-
 
 def main() -> int:
     """Detect the torque sensor port and optionally patch a config file."""
@@ -45,6 +43,7 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    attach_console()
 
     port = detect_first_port(TorqueSensorGSV)
     logger.info(f"Detected torque sensor port: {port}")

@@ -47,14 +47,14 @@ is not stable across replug anyway.
 
 ---
 
-## Diagnostic: `tests.hw_diagnostics.vision`
+## Diagnostic: `flowgames-vision`
 
 One tool drives the camera + laser. Every mode accepts `--detect-port`.
 
 ### Grab mode (default) -- capture pairs / focus
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --store-viz 10 --detect-port
 ```
 
@@ -64,7 +64,7 @@ Lightweight (cv2 only, no jax/matplotlib) -- good for checking focus.
 ### Flow mode -- live flow + seeding dashboard
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --flow --detect-port
 ```
 
@@ -76,7 +76,7 @@ the `dev` extra (matplotlib); GPU is used for the flow estimator.
 ### Stop the laser
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --stop --detect-port
 ```
 
@@ -103,7 +103,7 @@ homography from a printed AprilTag board -- one tag per corner, family
 (prebuilt wheels).
 
 ```bash
-uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
+uv run --no-sync flowgames-calibrate \
     --store-viz
 ```
 

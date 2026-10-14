@@ -13,8 +13,8 @@ keeps the diagnostics uncollected is purely the filename convention:
 pytest only collects files matching `test_*.py`, and no diagnostic
 script uses that prefix.
 
-Renaming any script under
-`tests/hw_diagnostics/`, `tests/sim_diagnostics/`, or
+Renaming any script under `tests/hw_diagnostics/`,
+`tests/sim_diagnostics/`, or
 `tests/node_validation/` to `test_*.py` would make every plain `pytest`
 run import it -- and, for the hardware diagnostics, open serial ports.
 Keep diagnostic entry points *without* the `test_` prefix; conversely,
@@ -29,28 +29,31 @@ Interactive scripts to exercise one physical subsystem at a time.
 Documented in detail under [hardware diagnostics](../hw_diagnostics/index.md)
 and used throughout the [manual testing procedure](../guides/manual-testing.md).
 Machine-local values (serials, calibration, ports) come from a git-ignored
-`configs/local.yaml` layered over the committed configs -- see
+`local.yaml` at the repository root, layered over the committed configs -- see
 [local configuration](../hw_diagnostics/local-config.md).
 
-| Entry point | What it is |
-|---|---|
-| `python -m tests.hw_diagnostics.torque_sensor` | GSV3 torque sensor CLI: raw/filtered streams, latency, outlier scans, reset-cycle soak ([docs](../hw_diagnostics/torque-sensor.md)) |
-| `python -m tests.hw_diagnostics.actuation_apisqueen` | Apisqueen propellers: sinusoidal/constant speed profiles over serial ([docs](../hw_diagnostics/apisqueen-actuation.md)) |
-| `python -m tests.hw_diagnostics.maxon.actuation_maxon` | Maxon EPOS2 cylinder: functional sinusoid tracking ([docs](../hw_diagnostics/maxon-actuation.md)) |
-| `python -m tests.hw_diagnostics.maxon.actuation_maxon_benchmark` | Maxon command/feedback latency benchmark with W&B spike logging |
-| `python -m tests.hw_diagnostics.myactuator.actuation_myactuator` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
-| `python -m tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark` | Per-motor CAN command/feedback latency benchmark |
-| `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
-| `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
-
-The following entry points are shipped applications rather than
-diagnostics, so they live in the `flowgames` package and carry ordinary
-unit tests that run on every `pytest` invocation:
+The implementations and defaults are checkout tools. Installed
+[command shorthands](../hw_diagnostics/index.md#command-shorthands) replace
+the long module invocations and delegate to the same diagnostic modules.
 
 | Entry point | What it is |
 |---|---|
-| `python -m flowgames.dashboard.app` (or `./dashboard.sh`) | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md), [tests](units/dashboard.md)); its committed configs stay in `tests/hw_diagnostics/configs/` |
-| `python -m flowgames.actuation.hw.myactuator.cli` | Low-level CAN provisioning CLI: read/set motor IDs, emergency stop ([docs](../hw_diagnostics/myactuator.md)) |
+| `flowgames-torque` | GSV3 torque sensor CLI: raw/filtered streams, latency, outlier scans, reset-cycle soak ([docs](../hw_diagnostics/torque-sensor.md)) |
+| `flowgames-apisqueen` | Apisqueen propellers: sinusoidal/constant speed profiles over serial ([docs](../hw_diagnostics/apisqueen-actuation.md)) |
+| `flowgames-maxon` | Maxon EPOS2 cylinder: functional sinusoid tracking ([docs](../hw_diagnostics/maxon-actuation.md)) |
+| `flowgames-maxon-benchmark` | Maxon command/feedback latency benchmark with W&B spike logging |
+| `flowgames-myactuator-test` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
+| `flowgames-myactuator-benchmark` | CAN command/feedback API timing benchmark |
+| `flowgames-vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
+| `flowgames-gsv-amplifiers`, `flowgames-detect-torque`, `flowgames-detect-laser` | USB identity and serial-port discovery; detection commands can optionally patch a supplied config |
+
+The dashboard and low-level CAN utility also ship console commands and
+carry ordinary unit tests that run on every `pytest` invocation:
+
+| Entry point | What it is |
+|---|---|
+| `flowgames-dashboard` (or `./dashboard.sh`) | Flask web dashboard running + monitoring every enabled node ([docs](../hw_diagnostics/dashboard.md), [tests](units/dashboard.md)); its committed configs stay in `tests/hw_diagnostics/configs/` |
+| `flowgames-myactuator` | Low-level CAN provisioning CLI: read/set motor IDs, emergency stop ([docs](../hw_diagnostics/myactuator.md)) |
 
 ## `tests/sim_diagnostics/` -- simulation-mode diagnostics
 

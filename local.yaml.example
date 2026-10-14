@@ -18,7 +18,7 @@ dashboard:
     # Lists are replaced whole: repeat the full entry for every sensor.
     # List the USB serial number of each connected GSV-3USB amplifier
     # (one `serial data-port` line each; enumeration only, no port opened):
-    #   uv run python -m tests.hw_diagnostics.detect_port.gsv_amplifiers
+    #   uv run --no-sync flowgames-gsv-amplifiers
     sensors:
       - name: torque_1
         config: src/experiments/shared/configs/torque_sensor.yaml
@@ -30,13 +30,13 @@ dashboard:
 camera_optolution:
   camera_config:
     # Laser serial port. Discover it with:
-    #   uv run python -m tests.hw_diagnostics.detect_port.laser
+    #   uv run --no-sync flowgames-detect-laser
     # (Or skip pinning it and leave detect_laser_port doing the resolution
     # at launch.)
     laser_port: /dev/ttyUSB3
     # Homography from the AprilTag calibration workflow (see
     # docs/guides/manual-testing.md, "Vision -- camera + laser"):
-    #   uv run --extra dev python -m flowgames.vision.hw.calibration.calibration
+    #   uv run --no-sync flowgames-calibrate
     # It writes homography (and the matching offset_x/y, image_width/height
     # crop) into src/flowgames/vision/hw/calibration/vision.yaml; copy the
     # matrix here. If your calibrated crop differs from the committed
@@ -57,7 +57,7 @@ torque_sensor:
   # Fallback data port used only when detection is off and no --port is
   # given. /dev/ttyUSB* numbering is not stable across replug; to fill this
   # in anyway:
-  #   uv run python -m tests.hw_diagnostics.detect_port.torque_sensor
+  #   uv run --no-sync flowgames-detect-torque
   port: /dev/ttyUSB0
 
 apisqueen:

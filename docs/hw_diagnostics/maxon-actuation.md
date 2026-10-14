@@ -86,24 +86,21 @@ The by-hand equivalent:
 ### Constant speed (no oscillation)
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 0.0 --ampl 100
 ```
 
 ### Sinusoidal actuation at 1.0 Hz, 150 RPM amplitude
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 1.0 --ampl 150
 ```
 
 ### Higher frequency, larger amplitude
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 3.0 --ampl 200
 ```
 
@@ -132,16 +129,14 @@ The `actuation_maxon_benchmark` tool measures command-loop and feedback-read lat
 ### Measure command delay (constant value)
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run --no-sync flowgames-maxon-benchmark \
     --mode command_delay
 ```
 
 ### Measure command delay with sinusoidal drive
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run --no-sync flowgames-maxon-benchmark \
     --mode command_delay \
     --actuation-mode speed \
     --max-value 150 \
@@ -151,8 +146,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
 ### Measure feedback delay
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run --no-sync flowgames-maxon-benchmark \
     --mode feedback_delay \
     --rpm 150
 ```
@@ -160,8 +154,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
 ### Measure feedback latency (no commanding)
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run --no-sync flowgames-maxon-benchmark \
     --mode measurement
 ```
 

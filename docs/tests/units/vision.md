@@ -4,6 +4,7 @@ Located under `tests/units/vision/`.
 
 | File | What it tests |
 |---|---|
+| `test_calibration_cli.py` | Calibration entry point with a fake camera: help avoids device access, captured geometry is saved as reloadable YAML, optional plots are displayed or saved, and a missing target leaves calibration unchanged. |
 | `test_camera_base.py` | `CameraConfig` validation and the `get_camera` factory/singleton (sim mode via `CameraSim`). |
 | `test_camera_config.py` | Camera config dispatch: on hardware `get_camera_config_from_dict` picks the model's class (`TriggeredCameraConfig` for the Optolution) and validates its laser fields; in simulation the same dict parses as the base `CameraConfig`, so hardware-only fields are neither validated nor warned about; a typo'd key warns naming the key, declared fields stay silent. |
 | `test_image_publisher.py` | `ImagePublisher` wiring in isolation -- image-pair handling, flow/seeding guards and shapes -- with the camera, laser, estimators and TinyROS mocked. The published flow grid derives from the config, else the estimator's final resize, else the camera's frame. Also `_camera_read_loop`: a grabbed pair reaching the buffer and bumping the frame sequence, a failed grab warned about and retried rather than fatal, grab errors during shutdown staying silent, and a pair with a missing image dropped instead of published. |

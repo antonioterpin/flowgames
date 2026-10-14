@@ -22,7 +22,7 @@ The Python `canlib` package is already declared in `pyproject.toml`, but it requ
 
     ```powershell
     $env:GOGGLES_SOCKET = "$env:TEMP\gg-9374.sock"
-    uv run python -m tests.hw_diagnostics.myactuator.actuation_myactuator `
+    uv run --no-sync flowgames-myactuator-test `
         --motor 1=60 --detect-channel --seconds 5
     ```
 
@@ -137,8 +137,7 @@ The by-hand equivalent:
 
     ```bash
     uv sync
-    GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-        tests.hw_diagnostics.myactuator.actuation_myactuator \
+    GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
         --motor 1=60 --detect-channel --seconds 5
     ```
 
@@ -228,16 +227,14 @@ Where:
 ### Multiple motors at constant speeds for 10 seconds
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10
 ```
 
 ### Two motors: forward and reverse
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 1=60 --motor 2=-60
 ```
 
@@ -245,32 +242,28 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 1=0:80:1.0 --seconds 20
 ```
 
 ### Three motors with different sinusoids
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30
 ```
 
 ### Run indefinitely (Ctrl+C to stop)
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 1=60 --seconds 0
 ```
 
 ### Auto-detect Kvaser CAN channel
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
     --motor 1=60 --detect-channel
 ```
 
@@ -288,9 +281,8 @@ Lower-level CLI for direct motor control, CAN ID configuration, and debugging. C
 
 It is a provisioning tool (its `set-id` permanently rewrites motor
 firmware CAN IDs), living next to the protocol it wraps in
-`src/flowgames/actuation/hw/myactuator/cli/`. Besides `python -m
-flowgames.actuation.hw.myactuator.cli` shown below, an installed
-environment also exposes it as the `flowgames-myactuator` console script.
+`src/flowgames/actuation/hw/myactuator/cli/`. The installed `flowgames-myactuator` shorthand shown below accepts the
+same arguments as `python -m flowgames.actuation.hw.myactuator.cli`.
 
 ### Commands
 
@@ -299,8 +291,7 @@ environment also exposes it as the `flowgames-myactuator` console script.
 Reads the CAN ID of the only motor powered on the bus.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli read-id
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator read-id
 ```
 
 #### Set CAN ID
@@ -309,12 +300,10 @@ Sets the CAN ID of the only powered motor on the bus. **Warning: only one motor 
 
 ```bash
 # Set motor CAN ID to 11
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli set-id 11
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator set-id 11
 
 # Set and verify
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli set-id 11 --verify
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator set-id 11 --verify
 ```
 
 #### Run motors at constant speed
@@ -323,18 +312,15 @@ Send speed commands to one or more motors for a fixed duration.
 
 ```bash
 # Run two motors for 10 seconds, then stop
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     speed --motor 31=200 --motor 32=500 --seconds 10
 
 # Monitor motor replies while running
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     speed --motor 31=200 --motor 32=500 --seconds 10 --monitor
 
 # Send once and keep running (no automatic stop)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     speed --motor 31=200 --motor 32=500 --seconds 0 --no-stop --send-rate-hz 0
 ```
 
@@ -343,8 +329,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
 Send stop command to one or more motors.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     stop --motor-id 31 --motor-id 32
 ```
 

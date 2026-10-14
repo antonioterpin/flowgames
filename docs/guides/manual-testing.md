@@ -82,6 +82,9 @@ make every plain `pytest` run import it and open serial ports (see
 [diagnostics and manual tests](../tests/diagnostics.md)). If pytest
 fails before you touch the hardware, fix that first.
 
+The installed [command shorthands](../hw_diagnostics/index.md#command-shorthands)
+below accept the same arguments as the older `python -m` commands.
+
 ### 0.2 Vendor drivers
 
 `uv sync` installs every Python dependency, but two actuator stacks
@@ -170,30 +173,24 @@ Bring up the GSV3 amplifier and sanity-check the signal chain.
 ```bash
 # a. Raw stream (add --datarate {1,10,50,100,500,1000} to pick the rate,
 #    e.g. --datarate 50 for a human-readable stream)
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw --detect-port
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque raw --detect-port
 
 # b. Filtered stream (exercises the filter pipeline the env uses)
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor filtered --detect-port
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque filtered --detect-port
 
 # c. Side-by-side raw vs filtered
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw-filtered --detect-port
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque raw-filtered --detect-port
 
 # d. Read-latency distribution (do this before trusting any training run)
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor delay \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque delay \
     --total-measurements 20000 --verbose
 
 # e. Absolute-threshold outlier scan (channel at rest)
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor outliers-threshold --threshold 0.15 \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque outliers-threshold --threshold 0.15 \
     --detect-port
 
 # f. Rolling-sigma outlier scan
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor outliers-statistics \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque outliers-statistics \
     --buffer-size 1000 --total-measurements 15000 --detect-port
 ```
 
@@ -221,8 +218,7 @@ under `port:`.
 Optional long soak (run overnight before important experiments):
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor reset-cycle \
+GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque reset-cycle \
     --hours 12 --period 3600 --sample-seconds 60 --datarate 1000 \
     --detect-port
 ```
@@ -241,20 +237,16 @@ to two ports. Each runs independently on its own serial connection.
 # a. Identify which port belongs to which sensor (read-only; no port is
 #    opened). Note the serial-number -> data-port mapping; /dev/ttyUSBN
 #    numbering is NOT stable across replug, so map by serial number.
-GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock uv run python -m \
-    tests.hw_diagnostics.detect_port.gsv_amplifiers
+GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock uv run --no-sync flowgames-gsv-amplifiers
 
 # b. Both sensors live in one process (liveness): load one and confirm
 #    only its column moves.
-GOGGLES_SOCKET=/run/user/$UID/gg-all.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor raw --all
+GOGGLES_SOCKET=/run/user/$UID/gg-all.sock uv run --no-sync flowgames-torque raw --all
 
 # c. Parallel throughput (mirrors deployment: one node/process per
 #    sensor). Run in TWO terminals, each with its OWN GOGGLES_SOCKET.
-GOGGLES_SOCKET=/run/user/$UID/gg-a.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor delay --port /dev/ttyUSB0   # terminal A
-GOGGLES_SOCKET=/run/user/$UID/gg-b.sock uv run python -m \
-    tests.hw_diagnostics.torque_sensor delay --port /dev/ttyUSB4   # terminal B
+GOGGLES_SOCKET=/run/user/$UID/gg-a.sock uv run --no-sync flowgames-torque delay --port /dev/ttyUSB0   # terminal A
+GOGGLES_SOCKET=/run/user/$UID/gg-b.sock uv run --no-sync flowgames-torque delay --port /dev/ttyUSB4   # terminal B
 ```
 
 **What to check:**
@@ -280,18 +272,15 @@ There are **two** Maxon diagnostics, testing different things -- run both:
 
 ```bash
 # Zero command (safe start--should spin up then hold)
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 0.0 --ampl 0.0 --detect-port
 
 # Slow sinusoid
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 1.0 --ampl 150 --detect-port
 
 # Faster sinusoid
-GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon \
+GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
     --freq 3.0 --ampl 200 --detect-port
 ```
 
@@ -309,11 +298,9 @@ under `port:`.
 Latency benchmarks (run before merging changes to actuation code):
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark --mode command_delay
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run --no-sync flowgames-maxon-benchmark --mode command_delay
 
-GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run python -m \
-    tests.hw_diagnostics.maxon.actuation_maxon_benchmark \
+GOGGLES_SOCKET=/run/user/$UID/gg-9565.sock uv run --no-sync flowgames-maxon-benchmark \
     --mode feedback_delay --rpm 150
 ```
 
@@ -325,18 +312,15 @@ actuation stack.
 
 ```bash
 # a. Dead bias (idle thrust, no oscillation)
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
    --freq 0.0 --ampl 0.0 --bias 0.235 --detect-port
 
 # b. Slow oscillation around the idle bias
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
    --freq 0.5 --ampl 0.005 --bias 0.235 --detect-port
 
 # c. Faster oscillation
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
    --freq 1.0 --ampl 0.01 --bias 0.235 --detect-port
 ```
 
@@ -356,16 +340,13 @@ Low-level CAN connectivity and CAN-ID management:
 
 ```bash
 # a. Read the CAN ID of the only motor on the bus
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli read-id
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator read-id
 
 # b. Re-address a motor (use only when a single motor is on the bus)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli set-id 11
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator set-id 11
 
 # c. Emergency stop (two motors shown, extend as needed)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     stop --motor-id 19 --motor-id 20
 ```
 
@@ -373,29 +354,24 @@ Actuation via the production driver (same path the experiments use):
 
 ```bash
 # d. Single cylinder at constant 150 RPM for 10 s
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
    --motor 1=150 --seconds 10 --detect-channel
 
 # e. Two cylinders, opposite directions
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
    --motor 1=150 --motor 2=-150 --seconds 10 --detect-channel
 
 # f. Sinusoid tracking: cylinders 1-3 oscillating +-150 RPM
 #    (mean 0, amplitude 150), a different frequency per motor (0.5 / 1 / 2 Hz)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
    --motor 1=0:150:0.5 --motor 2=0:150:1.0 --motor 3=0:150:2.0 \
    --seconds 30 --detect-channel
 
 # g. Propellers 19-20 at 200 RPM (constant, and sinusoid 0-200 @ 0.5 Hz)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
    --motor 19=200 --motor 20=200 --seconds 10 \
    --detect-channel
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator-test \
    --motor 19=100:100:0.5 --motor 20=100:100:0.5 \
    --seconds 30 --detect-channel
 ```
@@ -414,48 +390,39 @@ under `channel:`.
 - No motor on the bus that was *not* listed in `--motor` should move
   (catches CAN-ID collisions early).
 
-Latency benchmark (all motors on the bus) -- like the Maxon benchmark (§1.2),
-but measures per-motor latencies across every motor sharing the CAN channel
-and logs per-measurement delay spikes to W&B:
-
-- `command_delay` -- time for `apply()` to write all motors' command frames.
-- `feedback_delay` -- per-motor command→reply round-trip (one W&B series per
-  motor; motors silent past `--feedback-timeout-ms` are counted as misses).
+The latency benchmark commands motion and measures `apply()` and cached
+`get_feedback()` durations, plus stale-feedback statistics. It does not
+measure CAN request/reply round-trip latency.
 
 ```bash
-# command-write latency for the cylinders (motors 1-3 at 150 RPM)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
-    --mode command_delay --rpm 150 \
-    --motor-id 1 --motor-id 2 --motor-id 3 --detect-channel
-
-# per-motor feedback round-trip for the propellers (motors 19-20 at 200 RPM)
-GOGGLES_SOCKET=/run/user/$UID/gg-9365.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark \
-    --mode feedback_delay --rpm 200 \
-    --motor-id 19 --motor-id 20 --detect-channel
+GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run --no-sync flowgames-myactuator-benchmark \
+    --motor 1=60 --motor 2=60 --motor 3=60 \
+    --seconds 10 --rate-hz 30 --detect-channel --no-wandb
 ```
+
+See [MyActuator diagnostics](../hw_diagnostics/myactuator.md) for expected
+results, channel selection, and the different `--seconds 0` behaviors.
 
 ### 1.5 Vision--camera + laser **[v0][v1]**
 
-One tool, `tests.hw_diagnostics.vision`; every mode resolves the laser with
+One tool, `flowgames-vision`; every mode resolves the laser with
 `--detect-port` (no manual `laser_port` editing needed).
 
 ```bash
 # a. Grab + store 10 image pairs (laser on; lightweight, headless)
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --store-viz 10 --detect-port
 
 # b. Live flow + seeding dashboard (GPU; overwrites a composite each loop)
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --extra dev python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --flow --detect-port
 
 # c. Always turn the laser back off when done
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m tests.hw_diagnostics.vision \
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --stop --detect-port
 
 # d. Calibrate the crop + homography (print apriltags/AprilTag_13mm.pdf first)
-uv run --extra dev python -m flowgames.vision.hw.calibration.calibration \
+uv run --no-sync flowgames-calibrate \
     --store-viz
 ```
 
@@ -487,12 +454,12 @@ driver script--instead, verify the whole tabletop water channel by running the i
 them interact:
 
 - Drive the cylinder and the propellers at the same time by launching
-  the Maxon (§1.2, `tests.hw_diagnostics.maxon.actuation_maxon`) and
-  Apisqueen (§1.3, `tests.hw_diagnostics.actuation_apisqueen`)
+  the Maxon (§1.2, `flowgames-maxon`) and
+  Apisqueen (§1.3, `flowgames-apisqueen`)
   diagnostics in parallel, with the laser armed via the vision
-  diagnostic (§1.5, `tests.hw_diagnostics.vision`).
+  diagnostic (§1.5, `flowgames-vision`).
 - Read the torque sensor concurrently (§1.1,
-  `tests.hw_diagnostics.torque_sensor`) and confirm the filtered torque
+  `flowgames-torque`) and confirm the filtered torque
   clearly responds to the Maxon sinusoid (a few percent of full scale
   is enough).
 
@@ -501,7 +468,7 @@ dashboard (see [dashboard](../hw_diagnostics/dashboard.md)):
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-dash.sock TMPDIR=$HOME/uvtmp \
-    uv run --extra dev python -m flowgames.dashboard.app --port 4321
+    uv run --no-sync flowgames-dashboard --port 4321
 ```
 
 The startup CAN scan decides the motor set: whatever is not detected is
@@ -769,7 +736,7 @@ scripts/reap_orphans.sh clean
 ```
 
 `scripts/reap_orphans.sh` is a thin wrapper over
-`uv run python -m flowgames.pids`; both accept the same subcommands.
+`uv run --no-sync flowgames-pids`; both accept the same subcommands.
 Safety class: **software-only**--it signals only registry-recorded
 processes and never commands hardware, so after a kill the devices may
 still be in their last commanded state. Finish with the hardware
@@ -817,13 +784,11 @@ but left the devices commanded:
 ```bash
 # a. Emergency-stop the CAN motors (list the ids that were running; add
 #    --channel N if your Kvaser is not channel 0) [v1]
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
+GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
     stop --motor-id 1 --motor-id 19 --motor-id 20
 
 # b. Disarm the laser [v0][v1]
-GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run python -m \
-    tests.hw_diagnostics.vision --stop --detect-port
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision --stop --detect-port
 ```
 
 A [v0] Maxon cylinder has no equivalent one-shot stop: re-run the §1.2

@@ -16,6 +16,8 @@ e.g. ``GOGGLES_SOCKET=/run/user/$UID/gg-detect.sock``.
 
 from __future__ import annotations
 
+import argparse
+
 import goggles as gg
 
 from flowgames.logging import attach_console
@@ -26,8 +28,6 @@ logger = gg.get_logger(
     scope="flowgames.hw_diagnostics.detect_port.gsv_amplifiers",
     with_metrics=True,
 )
-
-attach_console()
 
 _emit = logger.info
 
@@ -52,6 +52,13 @@ def run() -> int:
 
 def main() -> int:
     """Run the listing and flush goggles."""
+    argparse.ArgumentParser(
+        description=(
+            "List GSV amplifier serial numbers and data ports; "
+            "no port is opened."
+        )
+    ).parse_args()
+    attach_console()
     code = run()
     gg.finish()
     return code

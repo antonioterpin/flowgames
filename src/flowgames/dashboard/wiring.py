@@ -95,8 +95,7 @@ def load_node_config(path: str) -> gg.PrettyConfig:
     Returns:
         The layered configuration.
     """
-    # Checkout-only config layering; imported lazily -- see the package
-    # docstring. Deliberately trips PLC0415.
+    # Defer diagnostic configuration loading until a node needs it.
     from tests.hw_diagnostics._harness import load_local_config
 
     return load_local_config(Path(path).stem, path=path)
