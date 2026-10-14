@@ -60,27 +60,26 @@ If these fail, do not move on--hardware checks will be noisy and
 misleading.
 
 ```bash
-# 1. Provision env (dev + CUDA where available; use cuda12 for CUDA 12)
-uv sync --extra dev --extra cuda13
+# 1. Provision env; choose the CUDA extra supported by the machine.
+uv sync --extra dev --extra cuda12
+# Alternative for CUDA 13: uv sync --extra dev --extra cuda13
+# Add --extra stable-baselines3 to exercise the optional SB3 tests.
 
-# 2. Full automated test suite (unit + integrations + sim end-to-end)
-uv run pytest
+# 2. Default automated tests; live hardware and integrations are opt-in.
+uv run --no-sync pytest
 
 # 3. Quality gates
-uv run pre-commit run --all-files
-uv run pre-commit run --hook-stage push --all-files
+UV_NO_SYNC=1 uv run --no-sync pre-commit run --all-files
+UV_NO_SYNC=1 uv run --no-sync pre-commit run --hook-stage pre-push --all-files
 ```
 
-**Expected:** all three commands exit `0`. `pytest` should pick up
+**Expected:** all commands exit `0`. `pytest` should pick up
 `tests/units/` (including the multi-process suites under
 `tests/units/{environment,sim_water_channel}/`)--but *not* the manual
-diagnostics in `tests/hw_diagnostics/`. Those *are* inside pytest's
-`testpaths = ["tests"]`; the only thing keeping them uncollected is that
-none of their files match the `test_*.py` filename pattern. That naming
-convention decides what runs: renaming a diagnostic to `test_*.py` would
-make every plain `pytest` run import it and open serial ports (see
-[diagnostics and manual tests](../tests/diagnostics.md)). If pytest
-fails before you touch the hardware, fix that first.
+diagnostics under `tests/hw_diagnostics/`. They have no `test_*.py` names
+and run only when invoked as commands. See
+[diagnostics and manual tests](../tests/diagnostics.md).
+If pytest fails before you touch the hardware, fix that first.
 
 The installed [command shorthands](../hw_diagnostics/index.md#command-shorthands)
 below accept the same arguments as the older `python -m` commands.
@@ -97,11 +96,19 @@ or `FileNotFoundError` for the EPOS library):
 `canlib` package binds to Kvaser's linuxcan kernel module and
 `libcanlib.so`; one command downloads and installs both (DKMS, so the
 module survives kernel upgrades) and hands the adapter to linuxcan,
-blacklisting the conflicting in-kernel `kvaser_usb` driver:
+blacklisting the conflicting in-kernel `kvaser_usb` driver. Stop CAN
+applications, then install or repair the driver and verify discovery from
+the repository root:
 
 ```bash
 sudo scripts/install-kvaser-driver.sh
+uv run --no-sync flowgames-myactuator channels
 ```
+
+**Expected:** both commands exit `0`, and discovery prints
+`Physical Kvaser channel indices: ...`. Virtual channels alone are not a
+successful hardware check. Use the reported physical index for the scan in
+[§1.4](#14-myactuator-can-motors-v1).
 
 Manual steps and Windows are in
 [MyActuator driver setup](../hw_diagnostics/myactuator.md#driver-setup);
@@ -336,19 +343,25 @@ under `port:`.
 
 ### 1.4 MyActuator CAN motors **[v1]**
 
-Low-level CAN connectivity and CAN-ID management:
+First enumerate adapters, then inventory motor IDs on an idle bus:
 
 ```bash
-# a. Read the CAN ID of the only motor on the bus
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator read-id
+# a. Adapter metadata only: no CAN frames.
+uv run --no-sync flowgames-myactuator channels
 
-# b. Re-address a motor (use only when a single motor is on the bus)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator set-id 11
+# b. Sends zero-speed commands to IDs 1–32; stop other controllers first.
+# Replace 0 with the verified channel index.
+uv run --no-sync flowgames-myactuator --channel 0 scan
 
-# c. Emergency stop (two motors shown, extend as needed)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator \
+# c. Stop selected, verified motor IDs; extend the list as needed.
+uv run --no-sync flowgames-myactuator --channel 0 \
     stop --motor-id 19 --motor-id 20
 ```
+
+Expect a channel list, then a list of responding motor IDs. Verify which
+physical motor each ID represents before motion. `read-id` and `set-id`
+are separate [single-motor provisioning operations](../hw_diagnostics/myactuator.md#optional-provisioning-read-one-isolated-motors-id),
+not routine tests for the assembled bus.
 
 Actuation via the production driver (same path the experiments use):
 
@@ -376,9 +389,10 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run --no-sync flowgames-myactuator
    --seconds 30 --detect-channel
 ```
 
-**Update config:** copy the detected Kvaser channel into
-[`src/experiments/shared/configs/myactuator.yaml`](../../src/experiments/shared/configs/myactuator.yaml)
-under `channel:`.
+`--detect-channel` picks the first physical adapter, without probing
+motors. For a specific adapter, omit the flag and set `myactuator.channel`
+in `local.yaml`. Use the verified motor IDs; the examples assume cylinders
+1–3 and propellers 19–20.
 
 **What to check:**
 - The CLI prints per-motor `target -> feedback` columns with the

@@ -362,3 +362,31 @@ def test_scan_bus_success_emits_no_bus_diagnosis(
         "A successful scan must diagnose nothing, got"
         f" {spy_logger.error.call_args_list}"
     )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ids": []},
+        {"ids": [0]},
+        {"ids": [33]},
+        {"ids": [True]},
+        {"rounds": 0},
+        {"rounds": 1.5},
+        {"reply_window_ms": 0},
+        {"inter_frame_delay_s": float("nan")},
+    ],
+)
+def test_invalid_scan_never_opens_channel(monkeypatch, overrides) -> None:
+    """Invalid discovery requests must fail before sending any CAN frames."""
+    from unittest.mock import MagicMock
+
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    open_channel = MagicMock()
+    monkeypatch.setattr(ActuatorMyActuator, "_open_scan_channel", open_channel)
+    with pytest.raises(
+        ValueError, match=r"IDs|rounds|reply_window|inter_frame"
+    ):
+        ActuatorMyActuator.scan_bus(channel=0, **overrides)
+    open_channel.assert_not_called()

@@ -1,4 +1,4 @@
-"""Shared conventions for the diagnostic scripts under ``tests/``.
+"""Shared conventions for the hardware diagnostic commands.
 
 Every hardware/sim diagnostic repeats the same scaffolding: load its YAML
 config with the machine-local overlay layered on top, detect a device or
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import math
 import os
 import time
 from collections.abc import Sequence
@@ -215,12 +216,15 @@ def load_local_config(
     return gg.PrettyConfig(config)
 
 
-def resolve_device_or_exit(cls: type, kind: str) -> str:
-    """Return the first device detected by ``cls.detect_port()`` or exit.
+def resolve_device_or_exit(
+    cls: type, kind: str, *, channel: bool = False
+) -> str:
+    """Return the first detected serial port or CAN channel, or exit.
 
     Args:
-        cls: Hardware class exposing a ``detect_port()`` classmethod.
+        cls: Hardware class exposing the requested discovery classmethod.
         kind: Human-readable device description for the log messages.
+        channel: Use ``detect_channel()`` instead of ``detect_port()``.
 
     Returns:
         The first detected device (a serial port path or CAN channel index,
@@ -229,7 +233,7 @@ def resolve_device_or_exit(cls: type, kind: str) -> str:
     Raises:
         SystemExit: If no device is detected.
     """
-    devices = cls.detect_port()
+    devices = cls.detect_channel() if channel else cls.detect_port()
     if not devices:
         logger.error(f"No {kind} detected.")
         raise SystemExit(1)
@@ -295,6 +299,29 @@ class MotorSpec:
     freq_hz: float = 0.0
 
 
+def validate_motor_peaks(
+    specs: Sequence[MotorSpec], limits: dict[int, float]
+) -> None:
+    """Reject requested sinusoid peaks outside each motor's RPM limit.
+
+    Args:
+        specs: Requested motor profiles.
+        limits: Maximum RPM keyed by motor ID.
+
+    Raises:
+        ValueError: If a requested peak exceeds the configured limit.
+    """
+    for spec in specs:
+        peak = abs(spec.bias_rpm) + abs(spec.ampl_rpm)
+        limit = limits[spec.motor_id]
+        if peak > limit:
+            raise ValueError(
+                f"Motor {spec.motor_id}: peak speed {peak:.1f} RPM exceeds "
+                f"max_actuation_speed {limit:.1f} RPM. "
+                "Reduce bias_rpm or ampl_rpm."
+            )
+
+
 def parse_motor_spec(item: str) -> MotorSpec:
     """Parse ``'ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]'`` into a MotorSpec.
 
@@ -320,8 +347,12 @@ def parse_motor_spec(item: str) -> MotorSpec:
         )
     motor_s, rest = item.split("=", 1)
     parts = rest.split(":")
+    if len(parts) > 3:
+        raise argparse.ArgumentTypeError(
+            "Motor spec accepts at most three values."
+        )
     try:
-        return MotorSpec(
+        spec = MotorSpec(
             motor_id=int(motor_s),
             bias_rpm=float(parts[0]),
             ampl_rpm=float(parts[1]) if len(parts) > 1 else 0.0,
@@ -331,6 +362,13 @@ def parse_motor_spec(item: str) -> MotorSpec:
         raise argparse.ArgumentTypeError(
             f"Invalid motor spec '{item}': {e}"
         ) from e
+    if not all(
+        math.isfinite(v) for v in (spec.bias_rpm, spec.ampl_rpm, spec.freq_hz)
+    ):
+        raise argparse.ArgumentTypeError(
+            "Motor speed and frequency must be finite."
+        )
+    return spec
 
 
 def validate_ranges(ranges: list[float]) -> None:

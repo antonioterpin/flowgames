@@ -116,13 +116,30 @@ USB identity.
 
 Component doc: [MyActuator CAN motors](myactuator.md).
 
-**No `local.yaml` key.** The Kvaser channel is auto-detected
-(physical-first) at launch, and the motor CAN ids belong to the experiment
-configs -- the dashboard's startup scan decides the live motor set. Listed
-here so a fresh install knows nothing is missing for this component; the
-per-motor id checks are §1.4 of the manual. The channel only appears once
-Kvaser's system drivers are installed --
-`sudo scripts/install-kvaser-driver.sh` (details in the component doc).
+**No required `local.yaml` key.** Enumerate adapters without sending CAN
+frames:
+
+```bash
+uv run --no-sync flowgames-myactuator channels
+```
+
+The dashboard and diagnostics with `--detect-channel` choose the first
+physical adapter. This does not probe motors. For multiple adapters, pin
+the intended channel and disable automatic channel selection in the caller:
+
+```yaml
+myactuator:
+  channel: 0  # replace with the verified channel index
+```
+
+Motor IDs belong to the experiment configs. The CLI `scan` command and
+dashboard startup scan discover responsive IDs using zero-speed commands;
+use an idle bus with no other motor controller. `read-id` and `set-id`
+are provisioning tools that require a single powered motor.
+
+Follow the [component walkthrough](myactuator.md#first-checks-and-expected-results)
+for adapter, motor-inventory, and motion checks. If no adapter enumerates,
+follow its driver checks before installing or rebinding system drivers.
 
 ## Camera + laser -- PIV vision
 

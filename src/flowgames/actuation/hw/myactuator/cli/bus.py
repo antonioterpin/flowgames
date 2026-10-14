@@ -9,6 +9,8 @@ from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import (
     ERROR_FRAME_FLAG,
+    CanBitrate,
+    to_canlib_bitrate,
     tx_id,
 )
 
@@ -55,30 +57,38 @@ def maybe_write_sync(ch, timeout_ms: int = 20) -> None:
 class MyActuatorBus:
     """Context-managed wrapper around a Kvaser CAN channel for MyActuator."""
 
-    def __init__(self, channel: int, bitrate: int):
-        """Initialize with Kvaser channel index and CAN bitrate constant."""
+    def __init__(self, channel: int, bitrate: CanBitrate):
+        """Initialize with a Kvaser channel index and CAN bitrate."""
         self._frame_type, self._canlib = _load_canlib_backend()
         self.channel = channel
-        self.bitrate = bitrate
+        self.bitrate = to_canlib_bitrate(bitrate)
         self.ch = None
 
     def __enter__(self) -> MyActuatorBus:
         """Open the CAN channel and go bus-on."""
         self.ch = self._canlib.openChannel(self.channel)
-        self.ch.setBusParams(self.bitrate)
-        self.ch.busOn()
-        # Read status to clear stale error flags from previous sessions.
-        self.ch.readStatus()
+        try:
+            self.ch.setBusParams(self.bitrate)
+            self.ch.busOn()
+            # Read status to clear stale error flags from previous sessions.
+            self.ch.readStatus()
+        except BaseException:
+            # __exit__ is not invoked when __enter__ fails.
+            try:
+                self.__exit__(None, None, None)
+            except Exception:
+                pass  # Preserve the original setup failure.
+            raise
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         """Go bus-off and close the CAN channel."""
         if self.ch is not None:
+            channel, self.ch = self.ch, None
             try:
-                self.ch.busOff()
+                channel.busOff()
             finally:
-                self.ch.close()
-        self.ch = None
+                channel.close()
 
     def read_status(self):
         """Read and return the current CAN bus status flags."""

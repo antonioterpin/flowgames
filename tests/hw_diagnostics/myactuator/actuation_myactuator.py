@@ -7,6 +7,7 @@ motors spin and respond correctly.
 """
 
 import argparse
+import math
 import time
 from typing import cast
 
@@ -25,6 +26,7 @@ from tests.hw_diagnostics._harness import (
     load_local_config,
     parse_motor_spec,
     resolve_device_or_exit,
+    validate_motor_peaks,
 )
 
 DEFAULT_CONFIG = default_config_path(
@@ -118,15 +120,7 @@ def run_actuation(
         )
     )
 
-    for spec in specs:
-        ms = max_speed_per_motor[spec.motor_id]
-        peak = abs(spec.bias_rpm) + abs(spec.ampl_rpm)
-        if peak > ms:
-            raise ValueError(
-                f"Motor {spec.motor_id}: peak speed {peak:.1f} RPM exceeds "
-                f"max_actuation_speed {ms:.1f} RPM. "
-                "Reduce bias_rpm or ampl_rpm."
-            )
+    validate_motor_peaks(specs, max_speed_per_motor)
 
     period = 1.0 / rate_hz
     run_indefinitely = seconds <= 0
@@ -262,6 +256,12 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    if not math.isfinite(args.seconds) or args.seconds < 0:
+        parser.error(
+            "--seconds must be finite and non-negative (0 = indefinite)"
+        )
+    if not math.isfinite(args.rate_hz) or args.rate_hz <= 0:
+        parser.error("--rate-hz must be finite and positive")
     specs: list[MotorSpec] = args.motor
 
     attach_console()
@@ -272,7 +272,9 @@ def main() -> None:
 
     if args.detect_channel:
         config["channel"] = int(
-            resolve_device_or_exit(ActuatorMyActuator, "Kvaser CAN channel")
+            resolve_device_or_exit(
+                ActuatorMyActuator, "Kvaser CAN channel", channel=True
+            )
         )
 
     # Override motor_ids so the actuator addresses exactly the motors under
@@ -301,6 +303,7 @@ def main() -> None:
         run_actuation(specs, actuator, args.seconds, args.rate_hz)
     except ValueError as e:
         logger.error(f"Invalid actuation parameters: {e}")
+        raise SystemExit(2) from e
     except KeyboardInterrupt:
         logger.info("Interrupted by user")
     finally:

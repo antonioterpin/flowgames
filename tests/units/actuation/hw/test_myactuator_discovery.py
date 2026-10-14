@@ -1,8 +1,8 @@
 """Tests for MyActuator channel discovery and its failure diagnosis.
 
-``detect_channel`` reports the usable Kvaser channels, physical ones
-first so a caller taking the first entry does not land on a virtual
-channel. When it finds none, ``diagnose_missing_channels`` reads sysfs to
+``detect_channel`` reports only physical Kvaser channels so a caller
+never selects a virtual channel. When it finds none,
+``diagnose_missing_channels`` reads sysfs to
 say *why* -- an adapter claimed by the in-kernel driver, an unbound
 adapter, a canlib/linuxcan version skew, or no Kvaser hardware at all --
 because "zero channels" alone is not actionable.
@@ -17,14 +17,10 @@ import pytest
 from tests.support.fake_canlib import VIRTUAL_CAP, FakeCanlib, FakeChannel
 
 
-def test_detect_channel_deprioritizes_virtual_channels(
+def test_detect_channel_excludes_virtual_channels(
     patched_canlib: FakeCanlib,
 ) -> None:
-    """Virtual Kvaser channels are returned after physical ones.
-
-    So a caller picking the first prefers a real interface. Channel
-    indices are reported as strings.
-    """
+    """Virtual channels cannot reach motors and must never be selected."""
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
     # Channel 0 virtual, channel 1 physical -> physical must come first. The
@@ -32,12 +28,7 @@ def test_detect_channel_deprioritizes_virtual_channels(
     # channel, so reading flags would (wrongly) call every channel physical.
     patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
     ports = ActuatorMyActuator.detect_channel()
-    assert ports, "detect_channel must list every usable channel."
-    assert all(
-        isinstance(p, str) for p in ports
-    ), f"detect_channel must return channel indices as strings, got {ports!r}."
-    assert ports[0] == "1", "The physical channel must be listed first."
-    assert ports[-1] == "0", "The virtual channel must be listed last."
+    assert ports == ["1"], "Only the physical channel should be returned."
 
 
 def _fake_sysfs(tmp_path: Any, driver: str | None) -> str:
@@ -139,15 +130,18 @@ def test_diagnose_reports_missing_canlib(
     ), f"The diagnosis must name the missing package, got {msg}"
 
 
-def test_detect_channel_zero_channels_logs_diagnosis_once(
-    monkeypatch: pytest.MonkeyPatch, spy_logger: MagicMock
+@pytest.mark.parametrize("channel_caps", [[], [VIRTUAL_CAP, VIRTUAL_CAP]])
+def test_detect_channel_no_physical_channels_logs_diagnosis_once(
+    monkeypatch: pytest.MonkeyPatch,
+    spy_logger: MagicMock,
+    channel_caps: list[int],
 ) -> None:
-    """detect_channel with no channels ERROR-logs the diagnosis, once."""
+    """Virtual channels must not hide an absent physical driver."""
     import flowgames.actuation.hw.myactuator.actuator as m
 
-    monkeypatch.setattr(
-        m, "_canlib_module", FakeCanlib(FakeChannel(), n_channels=0)
-    )
+    backend = FakeCanlib(FakeChannel(), n_channels=len(channel_caps))
+    backend.channel_caps = channel_caps
+    monkeypatch.setattr(m, "_canlib_module", backend)
     monkeypatch.setattr(m, "_no_channel_diagnosis_logged", threading.Event())
     monkeypatch.setattr(
         m.ActuatorMyActuator,
@@ -168,3 +162,67 @@ def test_detect_channel_zero_channels_logs_diagnosis_once(
         "The logged diagnosis must be the real one, got"
         f" {spy_logger.error.call_args_list}"
     )
+
+
+@pytest.mark.parametrize("metadata_error", [False, True])
+def test_physical_channel_open_failure_does_not_imply_driver_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+    patched_canlib: FakeCanlib,
+    spy_logger: MagicMock,
+    metadata_error: bool,
+) -> None:
+    """Busy channels or unavailable metadata must not invent a USB fault."""
+    import flowgames.actuation.hw.myactuator.actuator as m
+
+    patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
+    if metadata_error:
+        monkeypatch.setattr(
+            patched_canlib,
+            "ChannelData",
+            MagicMock(side_effect=RuntimeError("metadata unavailable")),
+        )
+    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", threading.Event())
+    diagnosis = MagicMock(return_value="driver conflict")
+    monkeypatch.setattr(
+        m.ActuatorMyActuator, "diagnose_missing_channels", diagnosis
+    )
+    monkeypatch.setattr(
+        patched_canlib,
+        "openChannel",
+        MagicMock(side_effect=RuntimeError("channel busy")),
+    )
+    assert (
+        m.ActuatorMyActuator.scan_bus(channel=1) == []
+    ), "An unavailable channel must return no motors."
+    diagnosis.assert_not_called()
+    spy_logger.error.assert_not_called()
+
+
+def test_scan_virtual_channel_reports_problem_without_opening(
+    monkeypatch: pytest.MonkeyPatch,
+    patched_canlib: FakeCanlib,
+    spy_logger: MagicMock,
+) -> None:
+    """A virtual scan should explain the problem before touching the bus."""
+    import flowgames.actuation.hw.myactuator.actuator as m
+
+    patched_canlib.channel_caps = [VIRTUAL_CAP, VIRTUAL_CAP]
+    monkeypatch.setattr(m, "_no_channel_diagnosis_logged", threading.Event())
+    monkeypatch.setattr(
+        m.ActuatorMyActuator,
+        "diagnose_missing_channels",
+        staticmethod(lambda: "physical adapter unbound"),
+    )
+    open_channel = MagicMock()
+    monkeypatch.setattr(patched_canlib, "openChannel", open_channel)
+    assert (
+        m.ActuatorMyActuator.scan_bus(channel=0) == []
+    ), "Virtual channels cannot find physical motors."
+    open_channel.assert_not_called()
+    warnings = " ".join(
+        str(c.args[0]) for c in spy_logger.warning.call_args_list
+    )
+    assert (
+        "channel 0 is virtual" in warnings
+    ), "The scan must identify the selected channel as virtual."
+    spy_logger.error.assert_called_once_with("physical adapter unbound")

@@ -92,7 +92,7 @@ _KVASER_FIX_HINT = (
     "(add --persist so the fix survives reboots)"
 )
 
-# Log the no-channel diagnosis once per process: discovery paths (detect_port,
+# Log the no-channel diagnosis once per process: paths (detect_channel,
 # scan_bus) may retry many times and must not spam the same error.
 _no_channel_diagnosis_logged = threading.Event()
 
@@ -202,16 +202,21 @@ class ActuatorMyActuator(Actuator):
             f"({config.bitrate.value}), motors: {self.motor_ids}"
         )
         self._ch = _canlib_module.openChannel(config.channel)
-        self._ch.setBusParams(bitrate)
-        self._ch.busOn()
-        self._summary_logger.info("MyActuator CAN channel opened.")
-
-        self._rx_thread = threading.Thread(
-            target=self._rx_loop,
-            name=f"myactuator-rx-{config.name}",
-            daemon=True,
-        )
-        self._rx_thread.start()
+        try:
+            self._ch.setBusParams(bitrate)
+            self._ch.busOn()
+            self._summary_logger.info("MyActuator CAN channel opened.")
+            self._rx_thread = threading.Thread(
+                target=self._rx_loop,
+                name=f"myactuator-rx-{config.name}",
+                daemon=True,
+            )
+            self._rx_thread.start()
+        except BaseException:
+            self._closed = True
+            self._rx_stop.set()
+            self._close_scan_channel(self._ch)
+            raise
 
     # ------------------------------------------------------------------ #
     # Background RX
@@ -249,6 +254,7 @@ class ActuatorMyActuator(Actuator):
             motor_id = rx_to_motor.get(frame.id)
             if (
                 motor_id is None
+                or frame.flags & ERROR_FRAME_FLAG
                 or frame.dlc != 8
                 or len(frame.data) < 8
                 or frame.data[0] != MyActuatorFeedback.REPLY_COMMAND_BYTE
@@ -278,8 +284,9 @@ class ActuatorMyActuator(Actuator):
 
         Disambiguation rule (intentionally fixed, not guessed per-call):
         a command is treated as **motor-ID-keyed** iff *every* key is a
-        configured motor ID; otherwise it is treated as **positional** and
-        remapped through ``self.motor_ids``.
+        configured motor ID; otherwise all keys must be valid **positional**
+        indices and are remapped through ``self.motor_ids``. Invalid keys
+        raise before any frame is sent.
 
         This is unambiguous for full commands. It is *inherently*
         ambiguous for a strict subset whose keys also happen to be valid
@@ -291,13 +298,16 @@ class ActuatorMyActuator(Actuator):
         """
         if not command:
             return command
+        if any(type(key) is not int or key < 0 for key in command):
+            raise ValueError("Motor keys must be non-negative integers.")
         if all(k in self.motor_ids for k in command):
             return command
-        return {
-            self.motor_ids[k]: v
-            for k, v in command.items()
-            if k < len(self.motor_ids)
-        }
+        if not all(k < len(self.motor_ids) for k in command):
+            raise ValueError(
+                "Command keys must all be configured CAN IDs or valid "
+                "positional indices; unknown or mixed keys are invalid."
+            )
+        return {self.motor_ids[k]: v for k, v in command.items()}
 
     @synchronized
     def _apply_command(
@@ -317,6 +327,8 @@ class ActuatorMyActuator(Actuator):
                 until every addressed motor's measured speed is within
                 tolerance of its setpoint.
         """
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
         command = self._remap_command(command)
         motors = [
             (mid, command[mid]) for mid in self.motor_ids if mid in command
@@ -444,8 +456,7 @@ class ActuatorMyActuator(Actuator):
     def _send_emergency_stop(self) -> None:
         """Send 0x81 emergency stop to all motors.
 
-        Aborts (with a single warning) on the first write failure rather
-        than hammering a dead channel handle once per motor.
+        Attempts every motor even when a previous write or flush failed.
         """
         for motor_id in self.motor_ids:
             try:
@@ -459,9 +470,8 @@ class ActuatorMyActuator(Actuator):
             except Exception as exc:
                 self._summary_logger.warning(
                     f"Emergency-stop write failed on motor {motor_id}; "
-                    f"aborting remaining stop frames: {exc}"
+                    f"continuing with remaining motors: {exc}"
                 )
-                return
 
     @synchronized
     def close(self) -> None:
@@ -509,7 +519,7 @@ class ActuatorMyActuator(Actuator):
     def diagnose_missing_channels(
         sysfs_usb_root: str = "/sys/bus/usb/devices",
     ) -> str | None:
-        """Explain why canlib sees no channels despite attached hardware.
+        """Explain why canlib sees no physical channels despite hardware.
 
         Inspects sysfs for Kvaser USB interfaces (vendor id 0bfd) and the
         driver each one is bound to. Returns an actionable message when an
@@ -557,7 +567,7 @@ class ActuatorMyActuator(Actuator):
                         problems.append(
                             f"Kvaser adapter {iface.name} is bound to "
                             f"linuxcan driver '{driver}' yet canlib reports "
-                            "no channels -- canlib/linuxcan version skew? "
+                            "no physical channels -- driver version skew? "
                             "Reinstall Kvaser linuxcan (DKMS) and canlib."
                         )
                     elif driver is None:
@@ -570,7 +580,7 @@ class ActuatorMyActuator(Actuator):
                         problems.append(
                             f"Kvaser adapter {iface.name} was claimed by the "
                             f"in-kernel '{driver}' (socketcan) driver, so "
-                            "canlib sees no channels and the MyActuator CAN "
+                            "canlib sees no physical channels and the CAN "
                             f"bus is unreachable; {_KVASER_FIX_HINT}"
                         )
             return "; ".join(problems) if problems else None
@@ -581,15 +591,18 @@ class ActuatorMyActuator(Actuator):
     def _log_missing_channels(cls) -> None:
         """ERROR-log the no-channel diagnosis, once per process.
 
-        Only fires when canlib truly reports zero channels: a failure to
-        *open* an existing channel (busy, permissions) is a different
-        problem and must not surface as a driver-conflict error.
+        Virtual channels do not prove that a physical adapter is available.
+        A failure to open an existing physical channel (busy, permissions)
+        is a different problem and must not imply a driver conflict.
         """
         if _no_channel_diagnosis_logged.is_set():
             return
         if _canlib_module is not None:
             try:
-                if _canlib_module.getNumberOfChannels() > 0:
+                if any(
+                    not cls._is_virtual_channel(i)
+                    for i in range(_canlib_module.getNumberOfChannels())
+                ):
                     return
             except Exception:  # canlib itself broken: diagnose anyway
                 pass
@@ -611,13 +624,22 @@ class ActuatorMyActuator(Actuator):
         """
         return []
 
+    @staticmethod
+    def _is_virtual_channel(channel: int) -> bool:
+        """Return whether CANlib positively identifies a virtual channel."""
+        try:
+            cap = int(_canlib_module.ChannelData(channel).channel_cap)
+            return bool(cap & _CHANNEL_CAP_VIRTUAL)
+        except Exception:
+            # Missing metadata must not falsely diagnose a driver conflict.
+            return False
+
     @classmethod
     def detect_channel(cls) -> list[str]:
-        """Detect Kvaser CAN channel indices, physical channels first.
+        """Detect physical Kvaser CAN channel indices.
 
-        Virtual / simulated Kvaser channels are returned *after* physical
-        ones so a caller that picks the first prefers a real interface.
-        When no channel is found but a Kvaser adapter is attached, an ERROR
+        Virtual channels cannot reach motors and are excluded. When no
+        physical channel is found but a Kvaser adapter is attached, an ERROR
         log explains why and what to run (see
         :meth:`diagnose_missing_channels`).
 
@@ -636,13 +658,19 @@ class ActuatorMyActuator(Actuator):
         physical: list[str] = []
         virtual: list[str] = []
         for i in range(n):
-            try:
-                cap = int(_canlib_module.ChannelData(i).channel_cap)
-                is_virtual = bool(cap & _CHANNEL_CAP_VIRTUAL)
-            except Exception:
-                is_virtual = False
+            is_virtual = cls._is_virtual_channel(i)
             (virtual if is_virtual else physical).append(str(i))
-        return physical + virtual
+        if not physical:
+            gg.get_logger(
+                "flowgames.actuation.hw.myactuator",
+                scope="flowgames.actuation.hw.myactuator",
+            ).warning(
+                "Only virtual Kvaser CAN channels detected: "
+                + ", ".join(virtual)
+                + "; these cannot communicate with physical motors."
+            )
+            cls._log_missing_channels()
+        return physical
 
     @staticmethod
     def _drain_channel(ch: Any, duration_ms: int = 50, log: Any = None) -> None:
@@ -762,6 +790,14 @@ class ActuatorMyActuator(Actuator):
         Returns:
             The bus-on channel handle, or ``None`` when setup fails.
         """
+        if cls._is_virtual_channel(channel):
+            log.warning(
+                f"scan_bus: CAN channel {channel} is virtual and cannot "
+                "communicate with physical motors; select a physical "
+                "channel using `flowgames-myactuator channels`."
+            )
+            cls._log_missing_channels()
+            return None
         handle = None
         try:
             handle = _canlib_module.openChannel(channel)
@@ -987,11 +1023,11 @@ class ActuatorMyActuator(Actuator):
     ) -> list[int]:
         """Probe the CAN bus for responsive MyActuator motor IDs.
 
-        Each round blasts a harmless zero-speed A2 command at every id not
+        Each round sends a zero-speed A2 command at every id not
         yet heard from, then collects matching A2 replies for a short
         window. Replies are tagged by their rx arbitration id, so the
-        back-to-back probes never cross-talk. Safe to call on a live bus
-        (commanded speed is zero for every motor).
+        back-to-back probes never cross-talk. This changes motor setpoints:
+        use an idle bus with no other controller commanding the motors.
 
         Multiple rounds are deliberate: a single command is unreliable on
         some firmware/bus combinations (the motor ignores the very first
@@ -1033,6 +1069,32 @@ class ActuatorMyActuator(Actuator):
         """
         bitrate = bitrate if bitrate is not None else CanBitrate.RATE_1M
         candidates = list(ids if ids is not None else range(1, 33))
+        if (
+            isinstance(channel, bool)
+            or not isinstance(channel, int)
+            or channel < 0
+        ):
+            raise ValueError("channel must be a non-negative integer")
+        if not candidates or any(
+            isinstance(mid, bool)
+            or not isinstance(mid, int)
+            or not 1 <= mid <= 32
+            for mid in candidates
+        ):
+            raise ValueError("scan IDs must be non-empty integers in 1..32")
+        candidates = list(dict.fromkeys(candidates))
+        if (
+            isinstance(rounds, bool)
+            or not isinstance(rounds, int)
+            or rounds < 1
+        ):
+            raise ValueError("rounds must be a positive integer")
+        if not math.isfinite(inter_frame_delay_s) or inter_frame_delay_s < 0:
+            raise ValueError(
+                "inter_frame_delay_s must be finite and non-negative"
+            )
+        if not math.isfinite(reply_window_ms) or reply_window_ms <= 0:
+            raise ValueError("reply_window_ms must be finite and positive")
         log = gg.get_logger(
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",

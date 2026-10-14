@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuatorConfig
@@ -60,7 +61,7 @@ def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
     if not motor_ids:
         raise ValueError("motor_ids must not be empty.")
     for motor_id in motor_ids:
-        if not isinstance(motor_id, int) or not (1 <= motor_id <= 32):
+        if type(motor_id) is not int or not (1 <= motor_id <= 32):
             raise ValueError(
                 "Each motor_id must be an integer in range 1..32, got"
                 f" {motor_id!r}."
@@ -103,9 +104,10 @@ def _coerce_speed_limits(
             f" entry per motor_id ({len(motor_ids)}), got"
             f" {len(speed) if isinstance(speed, tuple) else speed!r}."
         )
-    if any(value <= 0 for value in speed):
+    if any(not math.isfinite(value) or value <= 0 for value in speed):
         raise ValueError(
-            "Every max_actuation_speed entry must be a positive number."
+            "Every max_actuation_speed entry must be a positive number "
+            "and finite."
         )
 
 
@@ -121,6 +123,7 @@ def _validate_timing(config: ActuatorConfigMyActuator) -> None:
     """
     if (
         not isinstance(config.inter_frame_delay_s, (int, float))
+        or not math.isfinite(config.inter_frame_delay_s)
         or config.inter_frame_delay_s < 0
     ):
         raise ValueError("inter_frame_delay_s must be a non-negative number.")
@@ -131,11 +134,13 @@ def _validate_timing(config: ActuatorConfigMyActuator) -> None:
         raise ValueError("read_timeout_ms must be a positive integer.")
     if (
         not isinstance(config.feedback_stale_after_s, (int, float))
+        or not math.isfinite(config.feedback_stale_after_s)
         or config.feedback_stale_after_s <= 0
     ):
         raise ValueError("feedback_stale_after_s must be a positive number.")
     if (
         not isinstance(config.wait_timeout_s, (int, float))
+        or not math.isfinite(config.wait_timeout_s)
         or config.wait_timeout_s <= 0
     ):
         raise ValueError("wait_timeout_s must be a positive number.")
@@ -184,7 +189,7 @@ class ActuatorConfigMyActuator(ActuatorConfig):
                 f"Unsupported actuation mode: {self.actuation_mode}. "
                 "MyActuator only supports 'speed' mode."
             )
-        if not isinstance(self.channel, int) or self.channel < 0:
+        if type(self.channel) is not int or self.channel < 0:
             raise ValueError("channel must be a non-negative integer.")
         _coerce_bitrate(self)
         # motor_ids is safety-critical: no silent single-phantom-motor

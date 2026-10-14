@@ -89,9 +89,10 @@ def test_actuator_subset_command_leaves_others_untouched(
 def test_actuator_unconfigured_ids_produce_no_frames(
     make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
-    """Motor IDs not in motor_ids are ignored, not sent."""
+    """Unknown motor IDs fail explicitly without sending any frames."""
     act = make_actuator(motor_ids=(1, 2))
-    act.apply({99: 0.5})
+    with pytest.raises(ValueError, match="Command keys"):
+        act.apply({99: 0.5})
     assert (
         len(fake_ch.writes) == 0
     ), f"An unconfigured motor id must send nothing, got {fake_ch.writes}"
@@ -486,18 +487,13 @@ def test_emergency_stop_sends_one_stop_frame_per_motor(
         ), "Each frame must be the 0x81 emergency-stop payload"
 
 
-def test_emergency_stop_aborts_on_the_first_write_failure(
+def test_emergency_stop_continues_after_a_write_failure(
     make_actuator: Callable[..., Any],
     fake_ch: FakeChannel,
     spy_logger: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed write stops the sweep instead of hammering a dead handle.
-
-    Emergency stop runs while the channel may already be gone, so once
-    one write fails the rest are pointless: the contract is a single
-    warning and no further frames, not one failure per motor.
-    """
+    """A failed stop must not prevent attempts for the remaining motors."""
     act = make_actuator(motor_ids=(1, 2, 3))
     attempts: list[int] = []
 
@@ -511,16 +507,12 @@ def test_emergency_stop_aborts_on_the_first_write_failure(
 
     act._send_emergency_stop()
 
-    assert attempts == [tx_id(1), tx_id(2)], (
-        "The sweep must abort at the failing motor, leaving motor 3 "
-        f"untouched; attempted {attempts}"
-    )
-    assert (
-        spy_logger.warning.call_count == 1
-    ), "The abort must be reported once, not once per remaining motor"
-    assert "aborting remaining stop frames" in str(
-        spy_logger.warning.call_args_list[0][0][0]
-    ), "A failed write must abort the sweep and say so."
+    assert attempts == [
+        tx_id(1),
+        tx_id(2),
+        tx_id(3),
+    ], "Every motor needs a stop attempt."
+    assert spy_logger.warning.call_count == 1, "Report the failed stop."
 
 
 def test_emergency_stop_tolerates_a_channel_without_write_sync(
@@ -588,3 +580,50 @@ def test_init_rejects_a_non_speed_mode(patched_canlib: FakeCanlib) -> None:
 
     with pytest.raises(ValueError, match="Unsupported actuation mode"):
         ActuatorMyActuator(config)  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("failure", ["setBusParams", "busOn"])
+def test_failed_initialization_closes_channel(
+    patched_canlib,
+    fake_ch,
+    make_actuator_config,
+    monkeypatch,
+    failure,
+) -> None:
+    """Partially opened hardware handles must not leak on setup errors."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    def fail(*args):
+        raise RuntimeError("initialization failed")
+
+    monkeypatch.setattr(fake_ch, failure, fail)
+    with pytest.raises(RuntimeError, match="initialization failed"):
+        ActuatorMyActuator(make_actuator_config())
+    assert fake_ch.close_calls == 1, "The failed constructor must release CAN."
+    assert (
+        fake_ch.writes == []
+    ), "Initialization failure must not send commands."
+
+
+@pytest.mark.parametrize("command", [{-1: 0.5}, {99: 0.5}, {1: 0.5, 99: 0.5}])
+def test_invalid_motor_keys_do_not_retarget_or_send_commands(
+    make_actuator, fake_ch, command
+) -> None:
+    """Bad keys must not silently map to another motor or disappear."""
+    actuator = make_actuator(motor_ids=(1, 2, 3))
+    fake_ch.writes.clear()
+    with pytest.raises(ValueError, match=r"keys|indices"):
+        actuator.apply(command)
+    assert fake_ch.writes == [], "Validate all motor addresses before writing."
+
+
+def test_apply_after_close_does_not_write_to_released_channel(
+    make_actuator, fake_ch
+) -> None:
+    """A released CAN handle must never receive another speed command."""
+    actuator = make_actuator()
+    actuator.close()
+    fake_ch.writes.clear()
+    with pytest.raises(RuntimeError, match="closed"):
+        actuator.apply({1: 0.5})
+    assert fake_ch.writes == [], "Closed channels must not receive commands."

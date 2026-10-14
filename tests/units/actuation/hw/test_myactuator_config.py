@@ -253,3 +253,24 @@ def test_config_rejects_any_non_positive_per_motor_speed() -> None:
             motor_ids=(1, 2),
             max_actuation_speed=(100.0, 0.0),
         )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "max_actuation_speed",
+        "inter_frame_delay_s",
+        "feedback_stale_after_s",
+        "wait_timeout_s",
+    ],
+)
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_config_rejects_non_finite_limits_and_timing(field, value) -> None:
+    """NaN/inf may not disable limits or create unbounded waits."""
+    with pytest.raises(ValueError, match=field):
+        ActuatorConfigMyActuator(
+            name="myactuator",
+            actuator_model="MyActuator",
+            motor_ids=(1,),
+            **{field: value},
+        )

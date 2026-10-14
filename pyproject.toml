@@ -280,9 +280,12 @@ extend-ignore-names = ["H", "W", "B", "N", "T"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Allow magic values in tests
 "examples/*" = ["D"]          # Ignore docstring rules in examples
-# The PPO benchmark imports its optional extras only after the
+# The PPO/SB3 tests import their optional extras only after the
 # importorskip calls, so a machine without them skips at collection.
+"tests/units/experiments/test_ppo_episode_training.py" = ["E402"]
 "tests/units/experiments/test_ppo_resonant_benchmark.py" = ["E402"]
+"tests/units/experiments/test_sb3_episode_runner.py" = ["E402"]
+"tests/units/experiments/test_sb3_episode_training.py" = ["E402"]
 # MyActuator tests import the driver only after the fake canlib fixture has
 # replaced the optional hardware bindings.
 "tests/units/actuation/hw/conftest.py" = ["PLC0415"]

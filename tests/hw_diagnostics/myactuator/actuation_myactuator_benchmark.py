@@ -52,6 +52,7 @@ from tests.hw_diagnostics._harness import (
     log_series,
     parse_motor_spec,
     resolve_device_or_exit,
+    validate_motor_peaks,
     validate_ranges,
 )
 
@@ -79,7 +80,9 @@ def build_actuator(
 
     if args.detect_channel:
         config["channel"] = int(
-            resolve_device_or_exit(ActuatorMyActuator, "Kvaser CAN channel")
+            resolve_device_or_exit(
+                ActuatorMyActuator, "Kvaser CAN channel", channel=True
+            )
         )
 
     config["motor_ids"] = motor_ids
@@ -211,6 +214,7 @@ def run_benchmark(
             cast("tuple[float, ...]", cfg.max_actuation_speed),
         )
     )
+    validate_motor_peaks(specs, max_speed)
     period = 1.0 / args.rate_hz
     cmd_delays: list[float] = []
     fb_delays: list[float] = []
@@ -322,6 +326,10 @@ def main() -> None:
         help="Do not attach the W&B handler (console output only).",
     )
     args = parser.parse_args()
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        parser.error("--seconds must be finite and positive")
+    if not math.isfinite(args.rate_hz) or args.rate_hz <= 0:
+        parser.error("--rate-hz must be finite and positive")
     specs: list[MotorSpec] = args.motor
 
     attach_console()

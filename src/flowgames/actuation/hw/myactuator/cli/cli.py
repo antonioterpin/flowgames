@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import argparse
+import signal
+from types import FrameType
 
 import goggles as gg
 
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
-    to_canlib_bitrate,
 )
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
 
-from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop
-from .helpers import parse_bitrate, parse_motor_speed
+from .commands import (
+    cmd_channels,
+    cmd_read_id,
+    cmd_scan,
+    cmd_set_id,
+    cmd_speed,
+    cmd_stop,
+)
+from .helpers import logger, parse_bitrate, parse_motor_speed
+
+
+def _terminate(signum: int, frame: FrameType | None) -> None:
+    """Unwind command cleanup on SIGTERM before exiting with signal status."""
+    raise SystemExit(128 + signum)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,11 +45,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--bitrate",
         type=parse_bitrate,
-        default=to_canlib_bitrate(CanBitrate.RATE_1M),
+        default=CanBitrate.RATE_1M,
         help="CAN bitrate: 1M, 500K, 250K, 125K, ... (default: 1M)",
     )
 
     sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser(
+        "channels", help="List physical Kvaser channels without sending frames"
+    ).set_defaults(func=cmd_channels)
+    p_scan = sub.add_parser(
+        "scan",
+        help="Find motor IDs by sending zero-speed commands; use an idle bus",
+    )
+    p_scan.add_argument(
+        "--motor-id",
+        type=int,
+        action="append",
+        help="Candidate motor ID (repeatable; default: 1..32)",
+    )
+    p_scan.set_defaults(func=cmd_scan)
 
     p_read = sub.add_parser(
         "read-id", help="Read CAN ID of the only motor on the bus"
@@ -72,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=parse_motor_speed,
         action="append",
         required=True,
-        help="Motor speed as ID=SPEED_RPM, e.g.--motor 31=200--motor 32=500",
+        help="Motor speed as ID=SPEED_RPM, e.g. --motor 1=60 --motor 2=-60",
     )
     p_speed.add_argument(
         "--seconds",
@@ -115,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_speed.add_argument(
         "--no-stop",
         action="store_true",
-        help="Do not send stop at the end",
+        help="Skip stopping after normal completion; still stop on errors",
     )
     p_speed.add_argument(
         "--read-timeout-ms",
@@ -169,13 +197,23 @@ def main() -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args()
+    if args.channel < 0:
+        parser.error("--channel must be non-negative")
     attach_console()
     # Register for post-crash recovery (`python -m flowgames.pids`); the
     # atexit hook removes the record on every clean exit.
     track_current_process("myactuator_cli")
+    previous = signal.signal(signal.SIGTERM, _terminate)
     try:
         return args.func(args)
+    except KeyboardInterrupt:
+        logger.info("Interrupted; motor cleanup was attempted.")
+        return 130
+    except Exception as error:
+        logger.error(f"MyActuator command failed: {error}")
+        return 1
     finally:
+        signal.signal(signal.SIGTERM, previous)
         gg.finish()
 
 

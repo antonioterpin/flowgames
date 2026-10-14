@@ -6,6 +6,13 @@ from typing import Any
 
 import gymnasium
 import numpy as np
+import pytest
+
+pytest.importorskip("torch", reason="Requires the stable-baselines3 extra")
+pytest.importorskip(
+    "stable_baselines3", reason="Requires the stable-baselines3 extra"
+)
+
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 

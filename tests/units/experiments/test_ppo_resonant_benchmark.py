@@ -32,8 +32,10 @@ import pytest
 
 pytestmark = pytest.mark.rl
 
-pytest.importorskip("stable_baselines3")
-pytest.importorskip("torch")
+pytest.importorskip("torch", reason="Requires the stable-baselines3 extra")
+pytest.importorskip(
+    "stable_baselines3", reason="Requires the stable-baselines3 extra"
+)
 
 import gymnasium as gym
 import torch

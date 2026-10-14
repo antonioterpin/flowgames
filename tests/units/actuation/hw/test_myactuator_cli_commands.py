@@ -12,6 +12,7 @@ import pytest
 from flowgames.actuation.hw.myactuator.cli import bus as bus_module
 from flowgames.actuation.hw.myactuator.cli import commands
 from flowgames.actuation.hw.myactuator.protocol import (
+    CanBitrate,
     MyActuatorFeedback,
     MyActuatorStopCommand,
     rx_id,
@@ -93,7 +94,9 @@ def test_speed_settings_rejects_invalid_arguments(
     assert (
         commands._speed_settings(_args(**overrides)) is None
     ), "Invalid speed settings must return no launch configuration."
-    assert message in error.call_args.args[0], "The CLI error lacks context."
+    assert (
+        message.lower() in error.call_args.args[0].lower()
+    ), "The CLI error lacks context."
 
 
 @pytest.mark.parametrize(
@@ -303,8 +306,8 @@ def test_cmd_speed_runs_bounded_session_and_optional_stop(
     context = _BusContext()
     constructor = MagicMock(return_value=context)
     run_loop = MagicMock()
-    stop = MagicMock()
-    wait = MagicMock(return_value=set())
+    stop = MagicMock(return_value=set())
+    wait = MagicMock(return_value={1})
     monkeypatch.setattr(commands, "MyActuatorBus", constructor)
     monkeypatch.setattr(commands, "send_speed_batch", MagicMock())
     monkeypatch.setattr(commands, "_run_speed_loop", run_loop)
@@ -354,7 +357,7 @@ def test_cmd_stop_paces_between_motors(
 
     result = commands.cmd_stop(_args(motor_id=[1, 2], inter_frame_delay_ms=2.0))
 
-    assert result == 0, "Stopping reachable motors must succeed."
+    assert result == 1, "Missing stop acknowledgements must fail the command."
     assert sleep.call_args_list == [
         call(0.002),
         call(0.002),
@@ -538,3 +541,263 @@ def test_cmd_set_id_reports_a_readback_that_disagrees(
     status = commands.cmd_set_id(_args(new_id=7, verify=True, timeout=0.1))
 
     assert status == 1, "A readback that disagrees must report failure."
+
+
+@pytest.mark.parametrize("stage", ["startup", "loop"])
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("no_stop", [False, True])
+def test_speed_failure_stops_every_motor_before_closing(
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    error_type: type[BaseException],
+    no_stop: bool,
+) -> None:
+    """Partial startup and interrupted loops both stop before releasing CAN."""
+    bus = MagicMock()
+    events: list[str] = []
+    context = MagicMock()
+    context.__enter__.return_value = bus
+    context.__exit__.side_effect = lambda *args: events.append("close")
+    monkeypatch.setattr(commands, "MyActuatorBus", lambda *args: context)
+    start = MagicMock()
+    loop = MagicMock()
+    (start if stage == "startup" else loop).side_effect = error_type(
+        "interrupted"
+    )
+    monkeypatch.setattr(commands, "send_speed_batch", start)
+    monkeypatch.setattr(commands, "_run_speed_loop", loop)
+    monkeypatch.setattr(commands, "sleep", lambda _: None)
+    bus.write_motor.side_effect = lambda mid, data: events.append(f"stop:{mid}")
+    monkeypatch.setattr(
+        commands, "_wait_for_stop_acknowledgements", lambda *a: {1, 2}
+    )
+
+    with pytest.raises(error_type, match="interrupted"):
+        commands.cmd_speed(_args(motor=[(1, 10.0), (2, 10.0)], no_stop=no_stop))
+
+    assert events == [
+        "stop:1",
+        "stop:2",
+        "close",
+    ], "Stop must precede channel release."
+
+
+@pytest.mark.parametrize("command", [commands.cmd_speed, commands.cmd_stop])
+def test_missing_stop_ack_is_a_failed_command(monkeypatch, command) -> None:
+    """A process exit of zero must not imply an unconfirmed stop succeeded."""
+    monkeypatch.setattr(commands, "MyActuatorBus", lambda *args: _BusContext())
+    monkeypatch.setattr(commands, "_run_speed_loop", lambda *args: None)
+    monkeypatch.setattr(commands, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        commands, "_wait_for_stop_acknowledgements", lambda *a: set()
+    )
+    assert (
+        command(_args(motor_id=[1])) == 1
+    ), "An unacknowledged stop must fail."
+
+
+def test_stop_write_failure_does_not_skip_other_motors(monkeypatch) -> None:
+    """A failure sending the first stop must not prevent the second attempt."""
+    bus = MagicMock()
+    bus.write_motor.side_effect = [RuntimeError("write failed"), None]
+    monkeypatch.setattr(commands, "sleep", lambda _: None)
+    failed = commands._send_stop_commands(bus, {1: 0.0, 2: 0.0}, 0.0)
+    assert failed == {1}, "The failed stop must be reported."
+    assert [c.args[0] for c in bus.write_motor.call_args_list] == [
+        1,
+        2,
+    ], "Every motor needs a stop attempt."
+
+
+@pytest.mark.parametrize("failure", ["setBusParams", "busOn", "readStatus"])
+def test_bus_setup_failure_releases_handle(monkeypatch, failure) -> None:
+    """Context-manager setup failure must close the handle it already opened."""
+    channel = MagicMock()
+    getattr(channel, failure).side_effect = RuntimeError("setup failed")
+    backend = MagicMock()
+    backend.openChannel.return_value = channel
+    monkeypatch.setattr(
+        bus_module, "_load_canlib_backend", lambda: (object, backend)
+    )
+    monkeypatch.setattr(bus_module, "to_canlib_bitrate", lambda _: 0)
+    bus = bus_module.MyActuatorBus(0, CanBitrate.RATE_1M)
+    with pytest.raises(RuntimeError, match="setup failed"):
+        with bus:
+            pytest.fail("Failed initialization must not enter the body.")
+    channel.close.assert_called_once()
+    assert bus.ch is None, "No failed handle may remain attached."
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"motor": [(1, 1.0), (1, 2.0)]},
+        {"motor": [(33, 1.0)]},
+        {"motor": [(1, float("nan"))]},
+        {"motor": [(1, float("inf"))]},
+        {"motor": [(1, 1e20)]},
+        {"seconds": -1.0},
+        {"seconds": float("nan")},
+        {"send_rate_hz": float("inf")},
+        {"inter_frame_delay_ms": float("nan")},
+        {"read_timeout_ms": 0},
+        {"stop_ack_timeout": 0},
+    ],
+)
+def test_invalid_speed_request_never_opens_bus(monkeypatch, overrides) -> None:
+    """Reject duplicate IDs and non-finite or invalid settings before I/O."""
+    constructor = MagicMock()
+    monkeypatch.setattr(commands, "MyActuatorBus", constructor)
+    assert (
+        commands.cmd_speed(_args(**overrides)) == 2
+    ), "Invalid request must fail."
+    constructor.assert_not_called()
+
+
+def test_parser_and_help_work_without_native_driver(monkeypatch) -> None:
+    """Getting help or parsing a bitrate needs no Kvaser installation."""
+    from flowgames.actuation.hw.myactuator import protocol
+    from flowgames.actuation.hw.myactuator.cli.cli import build_parser
+
+    monkeypatch.setattr(protocol, "_canlib", None)
+    parser = build_parser()
+    args = parser.parse_args(["--channel", "2", "--bitrate", "500K", "scan"])
+    assert args.channel == 2, "Explicit channel must survive parsing."
+    assert (
+        args.bitrate == protocol.CanBitrate.RATE_500K
+    ), "Bitrate must stay symbolic until bus open."
+    with pytest.raises(SystemExit) as result:
+        parser.parse_args(["--help"])
+    assert result.value.code == 0, "Help must work without the native driver."
+
+
+def test_channels_does_not_scan_or_open_bus(monkeypatch) -> None:
+    """Channel enumeration must not send motor probes."""
+    monkeypatch.setattr(
+        commands.ActuatorMyActuator, "detect_channel", lambda: ["1", "0"]
+    )
+    scan = MagicMock()
+    constructor = MagicMock()
+    monkeypatch.setattr(commands.ActuatorMyActuator, "scan_bus", scan)
+    monkeypatch.setattr(commands, "MyActuatorBus", constructor)
+    assert (
+        commands.cmd_channels(_args()) == 0
+    ), "Channel enumeration should succeed."
+    scan.assert_not_called()
+    constructor.assert_not_called()
+
+
+def test_channels_fails_when_only_virtual_channels_exist(
+    monkeypatch, patched_canlib
+) -> None:
+    """Virtual-only enumeration must not report hardware readiness."""
+    from tests.support.fake_canlib import VIRTUAL_CAP
+
+    patched_canlib.channel_caps = [VIRTUAL_CAP, VIRTUAL_CAP]
+    monkeypatch.setattr(
+        commands.ActuatorMyActuator,
+        "diagnose_missing_channels",
+        staticmethod(lambda: None),
+    )
+    open_channel = MagicMock()
+    monkeypatch.setattr(patched_canlib, "openChannel", open_channel)
+    assert (
+        commands.cmd_channels(_args()) == 1
+    ), "Virtual channels must not count as available hardware."
+    open_channel.assert_not_called()
+
+
+@pytest.mark.parametrize("found", [[], [1, 19]])
+def test_scan_uses_selected_channel_and_reports_missing_motors(
+    monkeypatch, found
+) -> None:
+    """Inventory respects the selected channel and IDs and fails when empty."""
+    scan = MagicMock(return_value=found)
+    monkeypatch.setattr(commands.ActuatorMyActuator, "scan_bus", scan)
+    args = _args(channel=2, motor_id=[1, 19])
+    assert commands.cmd_scan(args) == (
+        0 if found else 1
+    ), "Empty inventory must fail."
+    scan.assert_called_once_with(channel=2, bitrate="1M", ids=[1, 19])
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, SystemExit])
+def test_stop_read_failure_preserves_original_motion_error(
+    monkeypatch, error_type
+) -> None:
+    """Cleanup failures must not replace the exception that ended motion."""
+    context = _BusContext()
+    monkeypatch.setattr(commands, "MyActuatorBus", lambda *a: context)
+    monkeypatch.setattr(commands, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        commands,
+        "_run_speed_loop",
+        MagicMock(side_effect=error_type("motion failure")),
+    )
+    monkeypatch.setattr(
+        commands,
+        "_wait_for_stop_acknowledgements",
+        MagicMock(side_effect=RuntimeError("read failed")),
+    )
+    with pytest.raises(error_type, match="motion failure"):
+        commands.cmd_speed(_args())
+    assert any(
+        c.args[1][0] == 0x81 for c in context.bus.write_motor.call_args_list
+    ), "Cleanup must still send a stop."
+
+
+def test_cli_sigterm_unwinds_motion_before_exiting(monkeypatch) -> None:
+    """The installed SIGTERM handler must reach the speed-command cleanup."""
+    import signal
+    import sys
+
+    from flowgames.actuation.hw.myactuator.cli import cli
+
+    context = _BusContext()
+    handlers = {}
+
+    def install(sig, handler):
+        previous = handlers.get(sig, signal.SIG_DFL)
+        handlers[sig] = handler
+        return previous
+
+    monkeypatch.setattr(cli.signal, "signal", install)
+    monkeypatch.setattr(
+        sys, "argv", ["flowgames-myactuator", "speed", "--motor", "1=10"]
+    )
+    monkeypatch.setattr(cli, "attach_console", lambda: None)
+    monkeypatch.setattr(cli, "track_current_process", lambda _: None)
+    monkeypatch.setattr(cli.gg, "finish", lambda: None)
+    monkeypatch.setattr(commands, "MyActuatorBus", lambda *a: context)
+    monkeypatch.setattr(commands, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        commands,
+        "_run_speed_loop",
+        lambda *a: handlers[signal.SIGTERM](signal.SIGTERM, None),
+    )
+    monkeypatch.setattr(
+        commands, "_wait_for_stop_acknowledgements", lambda *a: {1}
+    )
+    with pytest.raises(SystemExit) as result:
+        cli.main()
+    assert result.value.code == 143, "SIGTERM must retain its process status."
+    assert (
+        context.bus.write_motor.call_args_list[-1].args[1][0] == 0x81
+    ), "SIGTERM must send the stop before exit."
+    assert (
+        handlers[signal.SIGTERM] == signal.SIG_DFL
+    ), "Signal handler must be restored."
+
+
+def test_truncated_stop_reply_is_ignored(monkeypatch) -> None:
+    """A short/error frame cannot satisfy a stop acknowledgement."""
+    bus = MagicMock()
+    bus.read_frame.return_value = SimpleNamespace(
+        id=rx_id(1), dlc=8, flags=0, data=b""
+    )
+    clock = iter([0.0, 0.0, 0.0, 2.0])
+    monkeypatch.setattr(commands, "monotonic_time", lambda: next(clock))
+    assert (
+        commands._wait_for_stop_acknowledgements(bus, _args(), {1: 0.0})
+        == set()
+    ), "Malformed stop reply must remain unconfirmed."
