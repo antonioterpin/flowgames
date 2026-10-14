@@ -34,7 +34,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-from flowgames.actuation.hw.myactuator.protocol import to_canlib_bitrate
+from flowgames.can import EXTENDED_ID_FLAG, to_canlib_bitrate
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigKstx06Plus
@@ -65,9 +65,6 @@ except BaseException:  # pragma: no cover - driver-absent path
 # Period of the setpoint stream: the joints' telemetry tick, so each joint
 # receives one setpoint for each angle it reports.
 SETPOINT_PERIOD_S = 0.01
-
-# canlib ``MessageFlag.EXT``: the joints only read 29-bit identifiers.
-_EXTENDED_ID_FLAG = 0x0004
 
 # Blocking timeout (ms) for each RX-thread ``read`` call. Small so the
 # thread reacts quickly to shutdown without busy-spinning.
@@ -414,7 +411,7 @@ class ActuatorKstx06Plus(Actuator):
             id_=arbitration_id(MessageType.COMMAND, node),
             data=payload,
             dlc=len(payload),
-            flags=_EXTENDED_ID_FLAG,
+            flags=EXTENDED_ID_FLAG,
         )
         with self._tx_lock:
             self._ch.write(frame)

@@ -8,10 +8,9 @@ import goggles as gg
 
 from flowgames.actuation.hw.myactuator.protocol import (
     DEG_S_PER_RPM,
-    CanBitrate,
     MyActuatorFeedback,
-    to_canlib_bitrate,
 )
+from flowgames.can import CanBitrate, to_canlib_bitrate
 
 # The CLI's single logger, shared by every module of the package; the CLI
 # entry attaches the console handler so it reaches the terminal too.

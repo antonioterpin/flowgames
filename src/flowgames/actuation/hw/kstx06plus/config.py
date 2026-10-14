@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
-from flowgames.actuation.hw.myactuator.protocol import CanBitrate
+from flowgames.can import CanBitrate
 
 # Hard ceiling on every joint's travel, in degrees. It is a module constant
 # rather than a field so that no config file can raise it: max_angle_deg may

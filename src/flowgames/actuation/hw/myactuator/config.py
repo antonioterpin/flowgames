@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuatorConfig
-from flowgames.actuation.hw.myactuator.protocol import CanBitrate
+from flowgames.can import CanBitrate
 
 
 def _coerce_bitrate(config: ActuatorConfigMyActuator) -> None:

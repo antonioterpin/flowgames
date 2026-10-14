@@ -17,7 +17,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_LIMIT_DEG,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.hw.myactuator.protocol import CanBitrate
+from flowgames.can import CanBitrate
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
 SIGNS = (-1, 1, -1, 1, -1, 1, -1)

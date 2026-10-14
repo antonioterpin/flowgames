@@ -26,18 +26,16 @@ import goggles as gg
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand, Actuator
+from flowgames.can import ERROR_FRAME_FLAG, CanBitrate, to_canlib_bitrate
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
 from .protocol import (
     DEG_S_PER_RPM,
-    ERROR_FRAME_FLAG,
-    CanBitrate,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
-    to_canlib_bitrate,
     tx_id,
 )
 

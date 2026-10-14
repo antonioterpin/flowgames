@@ -155,11 +155,9 @@ def _autodetect_motors(config: dict[str, Any]) -> None:
                     "has no bus scan; keeping the configured motors."
                 )
                 continue
-            # The MyActuator driver needs the Kvaser bindings, which
-            # only the hardware branch may require.
-            from flowgames.actuation.hw.myactuator import (
-                CanBitrate,
-            )
+            # flowgames.can loads the Kvaser bindings, which only the
+            # hardware branch may require.
+            from flowgames.can import CanBitrate
 
             acfg = load_node_config(a["config"])
             channel = int(acfg.get("channel", 0))
