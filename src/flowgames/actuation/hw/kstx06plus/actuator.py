@@ -33,8 +33,7 @@ from flowgames.actuation.actuator import (
     ActuationMode,
     Actuator,
 )
-from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-from flowgames.can import EXTENDED_ID_FLAG, to_canlib_bitrate
+from flowgames.can import EXTENDED_ID_FLAG, detect_channels, to_canlib_bitrate
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigKstx06Plus
@@ -662,13 +661,13 @@ class ActuatorKstx06Plus(Actuator):
     def detect_channel(cls) -> list[str]:
         """Detect Kvaser CAN channel indices, physical channels first.
 
-        The joints sit on the same Kvaser adapter as MyActuator motors, so
-        its discovery (and its diagnosis of a missing adapter) is reused.
+        See :func:`flowgames.can.detect_channels`, run on this driver's
+        canlib.
 
         Returns:
             List of channel index strings (e.g., ["0", "1"]).
         """
-        return ActuatorMyActuator.detect_channel()
+        return detect_channels(_canlib_module)
 
     # ------------------------------------------------------------------ #
     # Loggers

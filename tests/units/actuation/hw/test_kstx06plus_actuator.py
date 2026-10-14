@@ -38,8 +38,14 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     arbitration_id,
     parse_arbitration_id,
 )
-from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
-from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
+from tests.support.fake_canlib import (
+    EXT,
+    VIRTUAL_CAP,
+    FakeCanlib,
+    FakeChannel,
+    FakeFrame,
+    patch_canlib,
+)
 from tests.support.fake_kstx06plus import FakeKstx06PlusBus
 
 _DRIVER = "flowgames.actuation.hw.kstx06plus.actuator"
@@ -878,20 +884,22 @@ def test_detect_port_is_empty() -> None:
     assert ActuatorKstx06Plus.detect_port() == [], "A CAN driver has no ports"
 
 
-def test_detect_channel_reuses_the_kvaser_listing(
+def test_detect_channel_lists_kvaser_channels_physical_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Channel discovery is MyActuator's: both use the same Kvaser adapter."""
-    monkeypatch.setattr(
-        ActuatorMyActuator,
-        "detect_channel",
-        classmethod(lambda cls: ["1", "0"]),
-    )
+    """Channel discovery is the shared one, run on this driver's canlib.
+
+    Channel 0 is virtual and channel 1 physical, so the physical one must
+    be listed first: a caller taking the first entry gets the real bus.
+    """
+    canlib = FakeCanlib(FakeChannel())
+    canlib.channel_caps = [VIRTUAL_CAP, 0]
+    monkeypatch.setattr(f"{_DRIVER}._canlib_module", canlib)
 
     assert ActuatorKstx06Plus.detect_channel() == [
         "1",
         "0",
-    ], "detect_channel must return the Kvaser channel listing"
+    ], "detect_channel must list the physical Kvaser channel first"
 
 
 def test_init_without_canlib_raises_import_error(
