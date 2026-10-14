@@ -132,11 +132,11 @@ def test_the_tick_advances_the_physics_not_the_push(
 ) -> None:
     """By default a push only records; the server's own tick computes.
 
-    A law's time base is its update rate. ``resonant_drag_law`` and
-    ``wake_mode`` derive their clock from an internal step counter, so
-    recomputing once per push advanced that clock at the push rate --
-    and with several team agents pushing concurrently, at a multiple of
-    it. The bus path has always sampled on a periodic tick; this pins
+    A law's time base is its update rate. ``resonant_drag_law`` derives
+    its clock from an internal step counter. Recomputing once per push
+    advanced that clock at the push rate -- and with several team agents
+    pushing concurrently, at a multiple of it. The bus path has always
+    sampled on a periodic tick; this pins
     the same guarantee for the pull-based path.
     """
     calls: list[float] = []

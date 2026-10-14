@@ -44,10 +44,10 @@ class ChannelStateServer:
 
     **The physics advances on this server's own periodic tick**, at
     ``sim_params["update_hz"]``, not once per pushed command. A law's time
-    base is its update rate: ``resonant_drag_law`` and ``wake_mode`` derive
-    their clock from an internal step counter, so recomputing once per push
-    advanced that clock at the push rate instead -- and with several team
-    agents pushing concurrently, at a multiple of it. The bus pipeline has
+    base is its update rate: ``resonant_drag_law`` derives its clock from an
+    internal step counter. Recomputing once per push advanced that clock at
+    the push rate instead -- and with several team agents pushing
+    concurrently, at a multiple of it. The bus pipeline has
     always sampled on a periodic tick for exactly this reason
     (:meth:`~flowgames.sim_water_channel.channel.SimWaterChannel.on_actuator_data`);
     this gives the pull-based path the same guarantee, so ``update_hz`` is

@@ -33,7 +33,7 @@ derivable from the module path it exercises -- see
 | [Torque Sensor](torque-sensor.md) | Sensor config, publisher and launcher, GSV3 hardware sensor, simulated sensor |
 | [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver |
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup, trajectory replay |
-| [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake mode), RPC coupling, multi-process pipeline |
+| [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake-coupled), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |
 | [Dashboard](dashboard.md) | Dashboard web app (motor auto-detection, lifecycle, hide-what-is-not-detected) |
 | [Auxiliary Nodes](aux-nodes.md) | Filter-bank launcher and publisher |
