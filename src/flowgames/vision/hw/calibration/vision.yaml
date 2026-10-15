@@ -1,34 +1,21 @@
-# Camera configuration + calibration result for AprilTag calibration.
-# camera_config (below) is the INPUT; offset_x/offset_y/image_width/
-# image_height/homography at the TOP LEVEL are the calibration OUTPUT (the
-# crop the PIV pipeline consumes). Re-run the calibration to regenerate the
-# output for a different setup.
 camera_config:
   camera_model: optolution
-  # Lowest allowed frame rate -> longest exposure (~1 s). The board is shot
-  # under ambient light (no laser pulse) and is static, so a long, bright
-  # exposure is wanted. Allowed rates are discrete: [1, 25, 50, 60, ...];
-  # use 25 (~40 ms) if 1 s over-saturates.
   frame_rate: 1
-  # null -> capture the FULL sensor frame: calibration must see the whole
-  # board to determine the crop. Do NOT set a fixed width/height here.
-  image_width: null
   image_height: null
+  image_width: null
   pixel_format: Mono8
   triggered_mode: false
-
-# Calibration output (this setup).
-offset_x: 232
-offset_y: 232
-image_width: 1000
-image_height: 844
 homography:
-- - 1.0805938591362612
-  - -0.01111150497826489
-  - 2.6389824323379125
-- - 0.04726959866829943
-  - 1.0493850904362476
-  - -45.02901969142204
-- - 8.126126144616941e-05
-  - -3.844985834716465e-05
+- - 0.9801467228195212
+  - -0.00461788797559256
+  - 0.03232521582914793
+- - 0.00515075454472986
+  - 1.002680218040746
+  - -7.018761526285222
+- - -1.6253993315787118e-05
+  - -4.984837962627369e-06
   - 1.0
+image_height: 856
+image_width: 1168
+offset_x: 516
+offset_y: 188
