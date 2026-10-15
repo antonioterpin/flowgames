@@ -3,5 +3,5 @@ name: grid
 objective_team: team_cyl
 direction: maximize  # 'maximize' or 'minimize' the objective_team score
 params:
-  teams.cyl.sine.freq_hz: [0.0, 1.0, 3.0, 5.0]
-  teams.cyl.sine.max_rpm: [50.0, 100.0, 150.0]
+  teams.cyl.sine.freq_hz: [1.0]
+  teams.cyl.sine.max_rpm: [150.0]

@@ -165,7 +165,7 @@ flowgames:
   task: flowgames
   script: parallel
   jax.policy_devices: [0]
-  jax.train_devices: [0]
+  jax.train_devices: [1]
   run.eval_envs: -1
   run.eval_eps: -1
   run.train_ratio: -1
