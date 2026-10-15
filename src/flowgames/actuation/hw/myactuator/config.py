@@ -128,16 +128,10 @@ def _validate_timing(config: ActuatorConfigMyActuator) -> None:
     ):
         raise ValueError("inter_frame_delay_s must be a non-negative number.")
     if (
-        not isinstance(config.read_timeout_ms, int)
+        type(config.read_timeout_ms) is not int
         or config.read_timeout_ms <= 0
     ):
         raise ValueError("read_timeout_ms must be a positive integer.")
-    if (
-        not isinstance(config.feedback_stale_after_s, (int, float))
-        or not math.isfinite(config.feedback_stale_after_s)
-        or config.feedback_stale_after_s <= 0
-    ):
-        raise ValueError("feedback_stale_after_s must be a positive number.")
     if (
         not isinstance(config.wait_timeout_s, (int, float))
         or not math.isfinite(config.wait_timeout_s)
@@ -162,10 +156,8 @@ class ActuatorConfigMyActuator(ActuatorConfig):
             (one per motor_id).
         inter_frame_delay_s: Delay inserted between writes to different motors
             in a single command batch, in seconds.
-        read_timeout_ms: Per-read timeout hint for CAN frame reception,
-            in milliseconds.
-        feedback_stale_after_s: A motor's feedback is reported as NaN if
-            no fresh reply has been decoded within this many seconds.
+        read_timeout_ms: Maximum wait for fresh feedback from all motors
+            after sending status requests, in milliseconds.
         wait_timeout_s: Upper bound (seconds) on a blocking
             ``apply(wait=True)`` call before it gives up and logs.
     """
@@ -178,7 +170,6 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     )
     inter_frame_delay_s: float = 0.002  # seconds
     read_timeout_ms: int = 50  # milliseconds
-    feedback_stale_after_s: float = 0.2  # seconds
     wait_timeout_s: float = 2.0  # seconds
 
     def __post_init__(self) -> None:

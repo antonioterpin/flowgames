@@ -66,18 +66,6 @@ def test_config_rejects_duplicate_motor_ids() -> None:
         )
 
 
-@pytest.mark.parametrize("value", [0.0, -0.1])
-def test_config_rejects_non_positive_feedback_stale_after(value: float) -> None:
-    """A non-positive staleness window would make every reading look fresh."""
-    with pytest.raises(ValueError, match="feedback_stale_after_s"):
-        ActuatorConfigMyActuator(
-            name="myactuator",
-            actuator_model="MyActuator",
-            motor_ids=(1,),
-            feedback_stale_after_s=value,
-        )
-
-
 @pytest.mark.parametrize("value", [0.0, -1.0])
 def test_config_rejects_non_positive_wait_timeout(value: float) -> None:
     """A non-positive wait timeout would make apply(wait=True) never block."""
@@ -260,7 +248,6 @@ def test_config_rejects_any_non_positive_per_motor_speed() -> None:
     [
         "max_actuation_speed",
         "inter_frame_delay_s",
-        "feedback_stale_after_s",
         "wait_timeout_s",
     ],
 )

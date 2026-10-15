@@ -13,7 +13,7 @@ from flowgames.actuation.hw.myactuator.cli import bus as bus_module
 from flowgames.actuation.hw.myactuator.cli import commands
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
-    MyActuatorFeedback,
+    MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
 )
@@ -160,7 +160,7 @@ def test_monitored_frame_reports_error_and_decodes_matching_reply(
     commands._log_monitored_frame(error_frame, {1: 5.0})
     frame = SimpleNamespace(
         flags=0,
-        data=bytes([MyActuatorFeedback.REPLY_COMMAND_BYTE]) + b"\x00" * 7,
+        data=bytes([MyActuatorSpeedCommand.COMMAND_BYTE]) + b"\x00" * 7,
         id=rx_id(1),
         dlc=8,
     )

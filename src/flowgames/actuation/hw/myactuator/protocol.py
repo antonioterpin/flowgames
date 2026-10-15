@@ -1,8 +1,8 @@
 """CAN protocol types and constants for MyActuator L-series motors.
 
 Defines the message structures for the A2 closed-loop speed command and its
-reply, plus the 0x81 emergency stop command, following the MyActuator
-L-series CAN protocol specification.
+reply, the 0x9C status request and reply, plus the 0x81 emergency stop command,
+following the MyActuator L-series CAN protocol specification.
 
 TX arbitration IDs: 0x140 + motor_id
 RX arbitration IDs: 0x240 + motor_id
@@ -148,6 +148,19 @@ class MyActuatorSpeedCommand:
 
 
 @dataclass(frozen=True)
+class MyActuatorReadStatusCommand:
+    """Read measured motor status without changing its speed setpoint (0x9C)."""
+
+    motor_id: int
+
+    COMMAND_BYTE = 0x9C
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the read-only request to an eight-byte CAN payload."""
+        return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
+
+
+@dataclass(frozen=True)
 class MyActuatorStopCommand:
     """Emergency stop command (0x81) for a MyActuator L-series motor.
 
@@ -245,7 +258,7 @@ def decode_can_id_reply(data: bytes) -> tuple[int, int]:
 
 @dataclass(frozen=True)
 class MyActuatorFeedback:
-    """Decoded A2 reply from a MyActuator L-series motor.
+    """Decoded A2 or 0x9C reply from a MyActuator L-series motor.
 
     Reply layout: [cmd, temp, iq_lo, iq_hi, speed_lo, speed_hi, angle_lo,
     angle_hi]
@@ -264,7 +277,7 @@ class MyActuatorFeedback:
     speed_dps: int
     angle_deg: int
 
-    REPLY_COMMAND_BYTE = 0xA2
+    REPLY_COMMAND_BYTES = (0xA2, 0x9C)
 
     @classmethod
     def from_bytes(cls, motor_id: int, data: bytes) -> "MyActuatorFeedback":
@@ -279,18 +292,17 @@ class MyActuatorFeedback:
 
         Raises:
             ValueError: If ``data`` is shorter than 8 bytes or does not
-                start with the A2 reply command byte. This is a public
+                start with an A2 or 0x9C reply command byte. This is a public
                 protocol-decoding API, so it is defensive against
                 malformed input rather than raising a bare ``IndexError``.
         """
         if len(data) < 8:
             raise ValueError(
-                f"A2 reply must be at least 8 bytes, got {len(data)}"
+                f"Motor status reply must be at least 8 bytes, got {len(data)}"
             )
-        if data[0] != cls.REPLY_COMMAND_BYTE:
+        if data[0] not in cls.REPLY_COMMAND_BYTES:
             raise ValueError(
-                f"Not an A2 reply: command byte 0x{data[0]:02X} != "
-                f"0x{cls.REPLY_COMMAND_BYTE:02X}"
+                f"Not an A2 or 0x9C reply: command byte 0x{data[0]:02X}"
             )
         temp_c = struct.unpack("b", bytes([data[1]]))[0]
         iq_a = struct.unpack("<h", bytes(data[2:4]))[0] / 100.0

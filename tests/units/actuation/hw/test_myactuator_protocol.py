@@ -7,6 +7,7 @@ import pytest
 from flowgames.actuation.hw.myactuator.protocol import (
     CanBitrate,
     MyActuatorFeedback,
+    MyActuatorReadStatusCommand,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -151,7 +152,7 @@ def test_feedback_from_bytes_rejects_short_frame(length: int) -> None:
 def test_feedback_from_bytes_rejects_wrong_command_byte() -> None:
     """A payload not starting with the A2 reply byte raises ValueError."""
     raw = bytes([0x00] + [0] * 7)
-    with pytest.raises(ValueError, match="Not an A2 reply"):
+    with pytest.raises(ValueError, match="Not an A2 or 0x9C reply"):
         MyActuatorFeedback.from_bytes(motor_id=1, data=raw)
 
 
@@ -170,3 +171,20 @@ def test_can_bitrate_enum_members_are_strings(bitrate: CanBitrate) -> None:
     assert (
         CanBitrate(bitrate.value) is bitrate
     ), f"A bitrate must round-trip through its own value, got {bitrate!r}"
+
+
+@pytest.mark.parametrize("speed_dps", [-120, 0, 600])
+def test_read_status_reply_decodes_measured_speed(speed_dps: int) -> None:
+    """Read-only status replies use the same signed speed units as A2."""
+    raw = bytes([0x9C, 35]) + struct.pack("<hhH", 150, speed_dps, 45)
+    feedback = MyActuatorFeedback.from_bytes(motor_id=20, data=raw)
+    assert feedback.motor_id == 20
+    assert feedback.speed_dps == speed_dps
+    assert feedback.temp_c == 35
+    assert feedback.iq_a == pytest.approx(1.5)
+    assert feedback.angle_deg == 45
+
+
+def test_read_status_request_payload() -> None:
+    """Status acquisition sends no speed setpoint."""
+    assert MyActuatorReadStatusCommand(8).to_bytes() == bytes([0x9C] + [0] * 7)

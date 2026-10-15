@@ -9,10 +9,11 @@ blocks waiting for replies, so command throughput is bounded by the CAN
 write time, not by motor reply latency -- this is what makes
 high-frequency control possible.
 
-Feedback freshness is tracked per motor: :meth:`_get_feedback` returns
-``NaN`` for any motor that has not produced a fresh reply within
-``config.feedback_stale_after_s`` so a disconnected / silent motor is
-distinguishable from a genuinely stopped one.
+The launcher calls :meth:`_get_feedback` to request read-only status (0x9C)
+at its sampling rate, independently of speed commands.
+
+Every feedback read requires a fresh reply from every motor within
+``config.read_timeout_ms``; missing replies raise a feedback timeout.
 """
 
 import math
@@ -26,6 +27,7 @@ import goggles as gg
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand, Actuator
+from flowgames.utils import TimeoutError as FeedbackTimeoutError
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
@@ -34,6 +36,7 @@ from .protocol import (
     ERROR_FRAME_FLAG,
     CanBitrate,
     MyActuatorFeedback,
+    MyActuatorReadStatusCommand,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -72,8 +75,8 @@ _CHANNEL_CAP_VIRTUAL = 0x00010000
 # from "bus faulted while we transmitted".
 _STAT_ERROR_MASK = 0x7
 
-# Blocking timeout (ms) for each RX-thread ``ch.read`` call. Small so the
-# thread reacts quickly to shutdown without busy-spinning.
+# RX lock-acquisition timeout and idle backoff (ms). CAN reads themselves
+# are nonblocking so they do not hold up motor commands.
 _RX_READ_TIMEOUT_MS = 5
 
 # Poll interval while ``wait=True`` blocks until motors reach setpoint.
@@ -181,12 +184,12 @@ class ActuatorMyActuator(Actuator):
         )
         self.inter_frame_delay_s = config.inter_frame_delay_s
         self.read_timeout_ms = config.read_timeout_ms
-        self._feedback_stale_after_s = config.feedback_stale_after_s
         self._wait_timeout_s = config.wait_timeout_s
 
         self._last_feedback: dict[int, MyActuatorFeedback] = {}
         self._last_feedback_ts: dict[int, float] = {}
-        self._fb_lock = threading.Lock()
+        self._synchronization_lock = threading.RLock()
+        self._fb_condition = threading.Condition(self._synchronization_lock)
         self._rx_stop = threading.Event()
         self._closed = False
         # canlib raises CanNoMsg on a read timeout (the normal "no frame
@@ -234,8 +237,18 @@ class ActuatorMyActuator(Actuator):
 
         while not self._rx_stop.is_set():
             try:
-                frame = self._ch.read(timeout=_RX_READ_TIMEOUT_MS)
+                if not self._synchronization_lock.acquire(
+                    timeout=_RX_READ_TIMEOUT_MS / 1000.0
+                ):
+                    continue
+                try:
+                    if self._rx_stop.is_set():
+                        return
+                    frame = self._ch.read(timeout=0)
+                finally:
+                    self._synchronization_lock.release()
             except self._CanNoMsg:
+                self._rx_stop.wait(_RX_READ_TIMEOUT_MS / 1000.0)
                 continue
             except Exception as exc:  # real bus/hardware error
                 consecutive_errors += 1
@@ -250,14 +263,13 @@ class ActuatorMyActuator(Actuator):
             consecutive_errors = 0
             if frame is None:
                 continue
-
             motor_id = rx_to_motor.get(frame.id)
             if (
                 motor_id is None
                 or frame.flags & ERROR_FRAME_FLAG
                 or frame.dlc != 8
                 or len(frame.data) < 8
-                or frame.data[0] != MyActuatorFeedback.REPLY_COMMAND_BYTE
+                or frame.data[0] not in MyActuatorFeedback.REPLY_COMMAND_BYTES
             ):
                 continue
 
@@ -267,14 +279,26 @@ class ActuatorMyActuator(Actuator):
                 )
             except ValueError as exc:
                 self._episodic_logger.warning(
-                    f"Failed to decode A2 reply from motor {motor_id}: {exc}"
+                    f"Failed to decode status reply from motor "
+                    f"{motor_id}: {exc}"
                 )
                 continue
 
             now = time.perf_counter()
-            with self._fb_lock:
-                self._last_feedback[motor_id] = feedback
-                self._last_feedback_ts[motor_id] = now
+            # close() joins RX while holding the shared lock. Use bounded
+            # acquisition so shutdown cannot strand RX waiting for that lock.
+            while not self._rx_stop.is_set():
+                if not self._synchronization_lock.acquire(
+                    timeout=_RX_READ_TIMEOUT_MS / 1000.0
+                ):
+                    continue
+                try:
+                    self._last_feedback[motor_id] = feedback
+                    self._last_feedback_ts[motor_id] = now
+                    self._fb_condition.notify_all()
+                finally:
+                    self._synchronization_lock.release()
+                break
 
     # ------------------------------------------------------------------ #
     # Command path
@@ -380,14 +404,19 @@ class ActuatorMyActuator(Actuator):
         deadline = time.perf_counter() + self._wait_timeout_s
 
         while time.perf_counter() < deadline:
-            feedback = self._get_feedback()
+            try:
+                feedback = self._get_feedback()
+            except FeedbackTimeoutError:
+                # Preserve wait=True's warning-only setpoint timeout.
+                time.sleep(_WAIT_POLL_S)
+                continue
             reached = True
             for idx, mid in enumerate(self.motor_ids):
                 if mid not in targets:
                     continue
                 measured = feedback[idx]
                 band = tolerance * max(self._max_speed[mid], 1.0)
-                if math.isnan(measured) or abs(measured - targets[mid]) > band:
+                if abs(measured - targets[mid]) > band:
                     reached = False
                     break
             if reached:
@@ -402,30 +431,68 @@ class ActuatorMyActuator(Actuator):
     # ------------------------------------------------------------------ #
     # Feedback
     # ------------------------------------------------------------------ #
+    def get_feedback(self) -> np.ndarray:
+        """Return a complete sample, failing startup until all motors reply.
+
+        After the first successful read, preserve the shared actuator's cached
+        feedback fallback on communication failures.
+        """
+        feedback = super().get_feedback()
+        if feedback.shape != (len(self.motor_ids),):
+            raise FeedbackTimeoutError(
+                "MyActuator has no complete feedback sample; "
+                "all configured motors must reply before startup."
+            )
+        return feedback
+
     @synchronized
     def _get_feedback(self) -> np.ndarray:
-        """Return latest per-motor speed in RPM, NaN if stale.
+        """Request status and wait for fresh RPM feedback from every motor.
 
-        A motor that has never replied, or whose last reply is older than
-        ``config.feedback_stale_after_s``, is reported as ``NaN`` so a
-        disconnected / silent motor is not mistaken for one that is
-        commanded to (and actually at) zero speed.
+        Condition.wait_for releases the shared RLock while waiting, including
+        when called from apply(wait=True).
 
-        Returns:
-            Speed in RPM for each configured motor, shape (n_motors,).
+        Raises:
+            FeedbackTimeoutError: If any motor does not reply within
+                read_timeout_ms after the status requests are sent.
         """
-        now = time.perf_counter()
-        speeds: list[float] = []
-        with self._fb_lock:
-            for mid in self.motor_ids:
-                ts = self._last_feedback_ts.get(mid)
-                if ts is None or (now - ts) > self._feedback_stale_after_s:
-                    speeds.append(float("nan"))
-                else:
-                    speeds.append(
-                        float(self._last_feedback[mid].speed_dps)
-                        / DEG_S_PER_RPM
-                    )
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
+        requested_at = time.perf_counter()
+        for mid in self.motor_ids:
+            try:
+                request = MyActuatorReadStatusCommand(motor_id=mid)
+                self._ch.write(
+                    _Frame(id_=tx_id(mid), data=request.to_bytes(), dlc=8)
+                )
+            except Exception as exc:
+                self._episodic_logger.warning(
+                    f"Status request failed for motor {mid}: {exc}"
+                )
+
+        with self._fb_condition:
+            complete = self._fb_condition.wait_for(
+                lambda: all(
+                    self._last_feedback_ts.get(mid, -math.inf) >= requested_at
+                    for mid in self.motor_ids
+                ),
+                timeout=self.read_timeout_ms / 1000.0,
+            )
+            if not complete:
+                missing = [
+                    mid
+                    for mid in self.motor_ids
+                    if self._last_feedback_ts.get(mid, -math.inf) < requested_at
+                ]
+                raise FeedbackTimeoutError(
+                    "MyActuator feedback timed out after "
+                    f"{self.read_timeout_ms}ms "
+                    f"waiting for motors {missing}."
+                )
+            speeds = [
+                float(self._last_feedback[mid].speed_dps) / DEG_S_PER_RPM
+                for mid in self.motor_ids
+            ]
         return np.array(speeds, dtype=float)
 
     # ------------------------------------------------------------------ #
@@ -477,8 +544,9 @@ class ActuatorMyActuator(Actuator):
     def close(self) -> None:
         """Stop the RX thread, emergency-stop motors, release the channel.
 
-        Synchronized (shares the command lock) so it cannot run
-        concurrently with ``_apply_command`` / ``_get_feedback``.
+        Shares the command lock with command and status-request writes so
+        the channel cannot close during transmission. Feedback waiting does
+        not hold that lock and remains bounded by ``read_timeout_ms``.
         Idempotent: safe to call more than once and from a context
         manager.
         """
@@ -950,7 +1018,7 @@ class ActuatorMyActuator(Actuator):
                 motor_id is not None
                 and frame.dlc == 8
                 and len(frame.data) >= 8
-                and frame.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+                and frame.data[0] in MyActuatorFeedback.REPLY_COMMAND_BYTES
             ):
                 present.add(motor_id)
 

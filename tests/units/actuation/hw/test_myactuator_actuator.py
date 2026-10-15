@@ -1,7 +1,7 @@
 """Runtime tests for a single MyActuator on a fake CAN bus.
 
 Covers command routing & exact payloads, the background RX thread,
-staleness-aware feedback, malformed-frame handling, real-vs-timeout read
+fresh-feedback timeouts, malformed-frame handling, real-vs-timeout read
 errors, and lifecycle/close. Bus-wide motor discovery lives in
 ``test_myactuator_scan_bus.py`` and channel discovery in
 ``test_myactuator_discovery.py``.
@@ -11,7 +11,7 @@ The fake canlib stack (``tests/support/fake_canlib.py``) exposes a *real*
 actuator's "only a timeout is benign" contract is actually exercised.
 """
 
-import math
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -27,6 +27,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     rx_id,
     tx_id,
 )
+from flowgames.utils import TimeoutError as FeedbackTimeoutError
 from tests.support.fake_canlib import (
     FakeCanlib,
     FakeChannel,
@@ -44,11 +45,12 @@ def _feed(ch: FakeChannel, motor_id: int, speed_dps: int, **kw: Any) -> None:
 def _wait_feedback(actuator: Any, index: int, timeout: float = 2.0) -> float:
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
-        val = actuator.get_feedback()[index]
-        if not math.isnan(val):
-            return float(val)
+        with actuator._synchronization_lock:
+            sample = actuator._last_feedback.get(actuator.motor_ids[index])
+            if sample is not None:
+                return sample.speed_dps / 6.0
         time.sleep(0.005)
-    raise AssertionError(f"feedback[{index}] still NaN after {timeout}s")
+    raise AssertionError(f"feedback[{index}] not decoded after {timeout}s")
 
 
 # --------------------------------------------------------------------- #
@@ -187,22 +189,16 @@ def test_actuator_per_motor_scaling_exact_payload(
 # --------------------------------------------------------------------- #
 # Feedback (background RX thread)
 # --------------------------------------------------------------------- #
-def test_feedback_is_nan_before_first_reply(
+def test_feedback_fails_before_first_complete_reply(
     make_actuator: Callable[..., Any],
 ) -> None:
-    """A motor that has never replied reports NaN, not a fake 0.0.
-
-    0.0 is indistinguishable from "stopped"; NaN tells the controller
-    the motor has not been heard from.
-    """
+    """Neither the private nor public read fabricates startup measurements."""
     act = make_actuator(motor_ids=(1, 2))
-    fb = act.get_feedback()
-    assert fb.shape == (
-        2,
-    ), f"Feedback must have one entry per motor, got {fb.shape}"
-    assert np.all(
-        np.isnan(fb)
-    ), f"A motor that never replied must read NaN, not a fake 0.0, got {fb}"
+    with pytest.raises(FeedbackTimeoutError, match="motors "):
+        act._get_feedback()
+    with pytest.raises(FeedbackTimeoutError, match="before startup"):
+        act.get_feedback()
+    assert act._feedback.shape == (0,)
 
 
 def test_feedback_reported_in_rpm_via_rx_thread(
@@ -216,40 +212,23 @@ def test_feedback_reported_in_rpm_via_rx_thread(
     ), "The RX thread must convert the reply from deg/s to RPM."
 
 
-# Staleness window configured for the staleness test, and a clock jump
-# strictly past it. Staleness is a pure function of (now - last_reply_ts),
-# so jumping the clock replaces a real sleep deterministically.
-_STALE_WINDOW_S = 0.05
-_PAST_STALE_JUMP_S = 3 * _STALE_WINDOW_S
-
-
-def test_feedback_goes_stale_to_nan(
-    make_actuator: Callable[..., Any],
-    fake_ch: FakeChannel,
-    monkeypatch: pytest.MonkeyPatch,
+def test_feedback_timeout_preserves_last_complete_public_sample(
+    make_actuator, fake_ch, monkeypatch
 ) -> None:
-    """Feedback older than feedback_stale_after_s becomes NaN again.
+    """A missed poll raises privately and preserves the public sample."""
+    act = make_actuator(motor_ids=(1, 2))
+    original_write = fake_ch.write
 
-    After motors stop replying (cable yanked / bus-off) the actuator
-    must not keep reporting the last good value forever. The clock the
-    actuator reads is advanced past the window instead of sleeping, so
-    the outcome does not depend on scheduler timing.
-    """
-    act = make_actuator(motor_ids=(1,), feedback_stale_after_s=_STALE_WINDOW_S)
-    _feed(fake_ch, motor_id=1, speed_dps=60)
-    assert _wait_feedback(act, 0) == pytest.approx(
-        10.0
-    ), "A fresh reply must be reported before it can go stale."
-    # The reply timestamp was taken at or before this instant, so the
-    # frozen clock is >= last_reply_ts + jump > staleness window.
-    frozen_now = time.perf_counter() + _PAST_STALE_JUMP_S
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator.time.perf_counter",
-        lambda: frozen_now,
-    )
-    assert math.isnan(
-        act.get_feedback()[0]
-    ), "Feedback older than the staleness window must be reported as NaN."
+    def reply(frame):
+        original_write(frame)
+        _feed(fake_ch, frame.id - 0x140, 60)
+
+    monkeypatch.setattr(fake_ch, "write", reply)
+    np.testing.assert_allclose(act.get_feedback(), [10, 10])
+    monkeypatch.setattr(fake_ch, "write", original_write)
+    with pytest.raises(FeedbackTimeoutError, match="motors "):
+        act._get_feedback()
+    np.testing.assert_allclose(act.get_feedback(), [10, 10])
 
 
 @pytest.mark.parametrize(
@@ -258,6 +237,11 @@ def test_feedback_goes_stale_to_nan(
         FakeFrame(id_=rx_id(1), data=bytes([0xA2] + [0] * 7), dlc=4),  # dlc!=8
         FakeFrame(id_=rx_id(1), data=bytes([0x00] + [0] * 7), dlc=8),  # cmd!=A2
         FakeFrame(id_=rx_id(1), data=bytes([0xA2, 0, 0]), dlc=8),  # short
+        FakeFrame(id_=rx_id(1), data=bytes([0x9C, 0, 0]), dlc=8),
+        FakeFrame(id_=rx_id(1), data=bytes([0x9C] + [0] * 7), dlc=4),
+        FakeFrame(
+            id_=rx_id(1), data=bytes([0x9C] + [0] * 7), dlc=8, flags=0x20
+        ),  # bus-error frame
         FakeFrame(
             id_=rx_id(9), data=bytes([0xA2] + [0] * 7), dlc=8
         ),  # other id
@@ -266,18 +250,16 @@ def test_feedback_goes_stale_to_nan(
 def test_malformed_frames_are_ignored(
     make_actuator: Callable[..., Any], fake_ch: FakeChannel, frame: FakeFrame
 ) -> None:
-    """Malformed frames never corrupt feedback; the motor stays NaN.
+    """Malformed frames cannot satisfy a feedback read.
 
     Covers dlc!=8, wrong command byte, short payload, and foreign ID.
-    Waits until the RX thread has fully handled the frame, so NaN here
-    proves "deliberately rejected", not "not yet processed".
+    Waits until the RX thread has fully handled the frame before reading.
     """
     act = make_actuator(motor_ids=(1,))
     fake_ch.push(frame)
     fake_ch.wait_frames_handled(1)
-    assert math.isnan(
-        act.get_feedback()[0]
-    ), "A malformed frame must be ignored: feedback must stay NaN."
+    with pytest.raises(FeedbackTimeoutError):
+        act.get_feedback()
 
 
 def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
@@ -292,9 +274,8 @@ def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
     act = make_actuator(motor_ids=(1,))
     fake_ch.raise_once(RuntimeError("canERR_HARDWARE"))
     fake_ch.wait_errors_handled(1)
-    assert math.isnan(
-        act.get_feedback()[0]
-    ), "A read error must never be decoded as motor feedback."
+    with pytest.raises(FeedbackTimeoutError):
+        act.get_feedback()
     _feed(fake_ch, motor_id=1, speed_dps=120)
     assert _wait_feedback(act, 0) == pytest.approx(
         20.0
@@ -304,9 +285,6 @@ def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
 # --------------------------------------------------------------------- #
 # wait=True
 # --------------------------------------------------------------------- #
-# Generous staleness window so the pre-fed reply cannot expire between
-# being decoded and apply(wait=True) polling it, even on a loaded box.
-_NO_STALE_WINDOW_S = 60.0
 # Short wait bound for the timeout test: long enough to be a real wait,
 # short enough to keep the test fast.
 _SHORT_WAIT_TIMEOUT_S = 0.1
@@ -316,27 +294,27 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     make_actuator: Callable[..., Any],
     fake_ch: FakeChannel,
     spy_logger: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """apply(wait=True) returns because feedback reached the setpoint.
 
-    The matching reply is decoded BEFORE the wait starts polling, so the
-    wait must exit on the reached condition -- proven by the feedback
-    state and the absence of the timeout warning, not by wall-clock
-    bounds.
+    Each status request receives a matching reply. The feedback state and
+    absence of a timeout warning prove that the reached condition succeeds.
     """
     act = make_actuator(
         motor_ids=(1,),
         max_actuation_speed=60.0,
-        feedback_stale_after_s=_NO_STALE_WINDOW_S,
     )
 
-    # Setpoint 0.5 -> 30 RPM -> 180 deg/s; make the matching reply
-    # visible in feedback before wait starts polling.
-    _feed(fake_ch, motor_id=1, speed_dps=180)
-    assert _wait_feedback(act, 0) == pytest.approx(
-        30.0
-    ), "The pre-fed reply must be decoded before apply(wait=True) runs."
+    # Each status poll returns the measured setpoint, including nested waits.
+    original_write = fake_ch.write
 
+    def reply_to_status(frame):
+        original_write(frame)
+        if frame.data[0] == 0x9C:
+            _feed(fake_ch, 1, 180)
+
+    monkeypatch.setattr(fake_ch, "write", reply_to_status)
     act.apply({1: 0.5}, wait=True)
 
     assert act.get_feedback()[0] == pytest.approx(
@@ -356,14 +334,13 @@ def test_wait_true_times_out_without_raising(
     """A motor that never reports does not wedge the loop forever.
 
     wait=True is bounded by wait_timeout_s and logs instead of raising:
-    the call returns, feedback is still NaN, and the timeout warning is
+    the call returns without feedback, and the timeout warning is
     the observable outcome (no elapsed-time window needed).
     """
     act = make_actuator(motor_ids=(1,), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
-    act.apply({1: 0.5}, wait=True)  # no replies fed -> stays NaN
-    assert math.isnan(
-        act.get_feedback()[0]
-    ), "With no replies the motor must still be NaN after the wait."
+    act.apply({1: 0.5}, wait=True)
+    with pytest.raises(FeedbackTimeoutError):
+        act.get_feedback()
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
     assert "timed out" in warnings, (
         "The bounded wait must log its timeout instead of raising; "
@@ -627,3 +604,177 @@ def test_apply_after_close_does_not_write_to_released_channel(
     with pytest.raises(RuntimeError, match="closed"):
         actuator.apply({1: 0.5})
     assert fake_ch.writes == [], "Closed channels must not receive commands."
+
+
+def test_active_feedback_polls_all_motors_on_every_read(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """Repeated reads acquire changed measurements without speed commands."""
+    act = make_actuator(motor_ids=(2, 8, 20))
+    speeds = {2: 60, 8: -120, 20: 180}
+    original_write = fake_ch.write
+
+    def reply_to_status(frame):
+        original_write(frame)
+        assert bytes(frame.data) == bytes([0x9C] + [0] * 7)
+        mid = frame.id - 0x140
+        payload = bytes([0x9C]) + a2_reply(speeds[mid])[1:]
+        fake_ch.push(FakeFrame(id_=rx_id(mid), data=payload, dlc=8))
+
+    monkeypatch.setattr(fake_ch, "write", reply_to_status)
+    np.testing.assert_allclose(act.get_feedback(), [10, -20, 30])
+    speeds[20] = 240
+    np.testing.assert_allclose(act.get_feedback(), [10, -20, 40])
+    assert [frame.id for frame in fake_ch.writes] == [
+        tx_id(mid) for mid in (2, 8, 20, 2, 8, 20)
+    ]
+
+
+def test_active_feedback_partial_reply_times_out(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """Recent cached data cannot substitute for a reply to the current poll."""
+    act = make_actuator(motor_ids=(2, 8, 20))
+    _feed(fake_ch, 8, -120)
+    fake_ch.wait_frames_handled(1)
+    original_write = fake_ch.write
+
+    def reply_only_motor_two(frame):
+        original_write(frame)
+        if frame.id == tx_id(2):
+            _feed(fake_ch, 2, 60)
+
+    monkeypatch.setattr(fake_ch, "write", reply_only_motor_two)
+    with pytest.raises(FeedbackTimeoutError, match=r"motors \[8, 20\]"):
+        act._get_feedback()
+    with pytest.raises(FeedbackTimeoutError, match="before startup"):
+        act.get_feedback()
+    assert act._feedback.shape == (0,)
+
+
+def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """A silent motor cannot block commands or extend waiting per motor."""
+    act = make_actuator(motor_ids=(2, 8, 20))
+    waiting = threading.Event()
+    release_wait = threading.Event()
+    original_wait_for = act._fb_condition.wait_for
+
+    def observed_wait(predicate, timeout):
+        assert timeout == pytest.approx(act.read_timeout_ms / 1000.0)
+        waiting.set()
+        # Condition.wait releases the feedback lock, as the real wait does.
+        original_wait_for(release_wait.is_set, timeout=2.0)
+        return original_wait_for(predicate, timeout=timeout)
+
+    monkeypatch.setattr(act._fb_condition, "wait_for", observed_wait)
+    results = []
+    def read():
+        try:
+            act._get_feedback()
+        except FeedbackTimeoutError as error:
+            results.append(error)
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        assert waiting.wait(1.0)
+        assert act._synchronization_lock.acquire(timeout=0.5)
+        try:
+            act.apply({2: 0.5})
+            assert fake_ch.writes[-1].data[0] == 0xA2
+        finally:
+            act._synchronization_lock.release()
+    finally:
+        release_wait.set()
+        with act._fb_condition:
+            act._fb_condition.notify_all()
+        reader.join(timeout=1.0)
+    assert not reader.is_alive()
+    assert len(results) == 1
+    assert isinstance(results[0], FeedbackTimeoutError)
+
+
+def test_status_write_failure_does_not_skip_other_motors(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """A failed request must not prevent acquisition from remaining motors."""
+    act = make_actuator(motor_ids=(2, 8, 20))
+    attempts = []
+
+    def fail_motor_eight(frame):
+        attempts.append(frame.id)
+        if frame.id == tx_id(8):
+            raise RuntimeError("TX failed")
+        mid = frame.id - 0x140
+        fake_ch.push(
+            FakeFrame(
+                id_=rx_id(mid), data=bytes([0x9C]) + a2_reply(60)[1:], dlc=8
+            )
+        )
+
+    monkeypatch.setattr(fake_ch, "write", fail_motor_eight)
+    with pytest.raises(FeedbackTimeoutError, match=r"motors \[8\]"):
+        act._get_feedback()
+    assert attempts == [tx_id(mid) for mid in (2, 8, 20)]
+
+
+def test_rx_reads_share_command_lock(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """RX must not access the shared CAN handle during a command write."""
+    act = make_actuator(motor_ids=(2,))
+    read_called = threading.Event()
+    original_read = fake_ch.read
+
+    def observe_read(timeout):
+        assert timeout == 0
+        read_called.set()
+        return original_read(timeout=timeout)
+
+    monkeypatch.setattr(fake_ch, "read", observe_read)
+    with act._synchronization_lock:
+        read_called.clear()
+        assert not read_called.wait(0.03)
+    assert read_called.wait(1.0)
+
+
+def test_close_while_rx_waits_for_command_lock(make_actuator) -> None:
+    """Shutdown must let RX exit even when close owns the command lock."""
+    act = make_actuator(motor_ids=(2,))
+    with act._synchronization_lock:
+        act.close()
+        assert not act._rx_thread.is_alive()
+
+
+@pytest.mark.parametrize("shape", [(0,), (1,), (2, 1)])
+def test_public_feedback_rejects_incorrect_shape(
+    make_actuator, monkeypatch, shape
+) -> None:
+    """An invalid cache shape must never be published as motor speed."""
+    act = make_actuator(motor_ids=(1, 2))
+    monkeypatch.setattr(act, "_get_feedback", lambda: np.ones(shape))
+    with pytest.raises(FeedbackTimeoutError, match="no complete feedback"):
+        act.get_feedback()
+
+
+def test_rx_ignores_none_and_decodes_next_reply(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """A backend returning None cannot terminate the receiver thread."""
+    act = make_actuator(motor_ids=(1,))
+    original_read = fake_ch.read
+    returned_none = threading.Event()
+
+    def read(timeout):
+        if not returned_none.is_set():
+            returned_none.set()
+            return None
+        return original_read(timeout=timeout)
+
+    monkeypatch.setattr(fake_ch, "read", read)
+    assert returned_none.wait(1.0)
+    _feed(fake_ch, 1, 120)
+    assert _wait_feedback(act, 0) == pytest.approx(20)
+    assert act._rx_thread.is_alive()

@@ -302,7 +302,7 @@ def _log_monitored_frame(frame: Any, motor_speeds: dict[int, float]) -> None:
             frame.id == rx_id(motor_id)
             and frame.dlc == 8
             and len(frame.data) == 8
-            and frame.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+            and frame.data[0] in MyActuatorFeedback.REPLY_COMMAND_BYTES
         ):
             feedback = MyActuatorFeedback.from_bytes(
                 motor_id=motor_id, data=bytes(frame.data)

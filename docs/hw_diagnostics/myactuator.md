@@ -366,6 +366,13 @@ alone do not establish that the motor's controller is running normally.
 
 ## Production-driver motion diagnostic
 
+Each `get_feedback()` call sends read-only `0x9C` requests to all motors
+and waits up to `read_timeout_ms` for fresh feedback. If any motor fails
+to respond, the read raises a timeout; the shared actuator interface logs
+a warning and returns cached feedback. Before the first successful
+measurement, MyActuator raises an error rather than returning an empty
+array.
+
 Each repeated `--motor` uses `ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]`. A motor's
 command is `bias + amplitude * sin(2*pi*frequency*time)`; omitted amplitude
 and frequency default to zero. IDs must be unique integers in 1–32. All
