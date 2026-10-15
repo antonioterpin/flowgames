@@ -1,11 +1,11 @@
 """KSTX06plus config validation tests: required fields, coercion, limits.
 
 The config decides which CAN nodes receive setpoints, which way each joint
-turns, and how far it may move, so these tests pin that the joint nodes and
-direction signs must be given explicitly (an omission once flipped half the
-joints silently), that YAML lists and strings load, that every angle limit
-stays under the hard travel ceiling, and that every malformed value is
-refused before any frame can be sent.
+turns, how far it may move and how fast, so these tests pin that the joint
+nodes and direction signs must be given explicitly (an omission once
+flipped half the joints silently), that YAML lists and strings load, that
+every angle, velocity and acceleration limit stays under its hard ceiling,
+and that every malformed value is refused before any frame can be sent.
 """
 
 import math
@@ -14,13 +14,22 @@ from typing import Any
 import pytest
 
 from flowgames.actuation.hw.kstx06plus.config import (
+    JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_ANGLE_LIMIT_DEG,
+    JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
 from flowgames.can import CanBitrate
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
 SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+
+# Each per-joint limit, with the hard ceiling no config may raise it past.
+JOINT_LIMITS = [
+    ("max_angle_deg", JOINT_ANGLE_LIMIT_DEG),
+    ("max_velocity_deg_s", JOINT_VELOCITY_LIMIT_DEG_S),
+    ("max_acceleration_deg_s2", JOINT_ACCELERATION_LIMIT_DEG_S2),
+]
 
 
 def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
@@ -65,6 +74,8 @@ def test_config_yaml_lists_are_coerced_to_tuples() -> None:
         joint_nodes=[101, 102],
         joint_signs=[-1, 1],
         max_angle_deg=[5, 3],
+        max_velocity_deg_s=[30, 20],
+        max_acceleration_deg_s2=[40, 10],
     )
     assert config.joint_nodes == (101, 102), "Nodes must load from a list"
     assert config.joint_signs == (-1, 1), "Signs must load from a list"
@@ -72,6 +83,14 @@ def test_config_yaml_lists_are_coerced_to_tuples() -> None:
         5.0,
         3.0,
     ), "Per-joint angle limits must load from a list, as floats"
+    assert config.max_velocity_deg_s == (
+        30.0,
+        20.0,
+    ), "Per-joint velocity limits must load from a list, as floats"
+    assert config.max_acceleration_deg_s2 == (
+        40.0,
+        10.0,
+    ), "Per-joint acceleration limits must load from a list, as floats"
 
 
 def test_config_bitrate_coerced_from_string() -> None:
@@ -81,11 +100,25 @@ def test_config_bitrate_coerced_from_string() -> None:
     ), "A string bitrate must resolve to the shared CanBitrate enum"
 
 
-def test_config_scalar_angle_limit_broadcasts_to_every_joint() -> None:
-    """One max_angle_deg number applies the same limit to each joint."""
+@pytest.mark.parametrize(("field", "ceiling"), JOINT_LIMITS)
+def test_config_scalar_limit_broadcasts_to_every_joint(
+    field: str, ceiling: float
+) -> None:
+    """One number for a limit applies the same limit to each joint."""
+    limit = ceiling / 2
     assert (
-        _config(max_angle_deg=3.0).max_angle_deg == (3.0,) * 7
-    ), "A scalar angle limit must cover every configured joint"
+        getattr(_config(**{field: limit}), field) == (limit,) * 7
+    ), f"A scalar {field} must cover every configured joint"
+
+
+@pytest.mark.parametrize(("field", "ceiling"), JOINT_LIMITS)
+def test_config_limits_default_to_their_ceilings(
+    field: str, ceiling: float
+) -> None:
+    """A config that sets no limit gives every joint the ceiling."""
+    assert (
+        getattr(_config(), field) == (ceiling,) * 7
+    ), f"An unset {field} must default to its ceiling on every joint"
 
 
 def test_joint_travel_ceiling_is_five_degrees() -> None:
@@ -96,12 +129,33 @@ def test_joint_travel_ceiling_is_five_degrees() -> None:
     )
 
 
-def test_angle_limits_may_narrow_but_not_widen_the_ceiling() -> None:
+def test_joint_dynamic_ceilings_are_the_hydrofoil_script_limits() -> None:
+    """The velocity and acceleration ceilings are 0.6 rad/s, 0.8 rad/s^2.
+
+    These are the hydrofoil scripts' limits, in degrees, until the servos'
+    own limits are measured.
+    """
+    assert JOINT_VELOCITY_LIMIT_DEG_S == pytest.approx(math.degrees(0.6)), (
+        "The velocity ceiling is a safety limit; changing it must be a "
+        "deliberate edit of this test"
+    )
+    assert JOINT_ACCELERATION_LIMIT_DEG_S2 == pytest.approx(
+        math.degrees(0.8)
+    ), (
+        "The acceleration ceiling is a safety limit; changing it must be a "
+        "deliberate edit of this test"
+    )
+
+
+@pytest.mark.parametrize(("field", "ceiling"), JOINT_LIMITS)
+def test_limits_may_narrow_but_not_widen_the_ceiling(
+    field: str, ceiling: float
+) -> None:
     """Each joint may have its own limit, at or below the ceiling."""
-    limits = (5.0, 5.0, 4.0, 3.0, 3.0, 2.0, 2.0)
+    limits = tuple(ceiling * f for f in (1.0, 1.0, 0.8, 0.6, 0.6, 0.4, 0.4))
     assert (
-        _config(max_angle_deg=limits).max_angle_deg == limits
-    ), "Per-joint limits at or below the ceiling must be accepted"
+        getattr(_config(**{field: limits}), field) == limits
+    ), f"Per-joint {field} values at or below the ceiling must be accepted"
 
 
 @pytest.mark.parametrize(
@@ -127,6 +181,46 @@ def test_angle_limits_may_narrow_but_not_widen_the_ceiling() -> None:
             "must not exceed the joint travel limit",
         ),
         ({"max_angle_deg": (5.0, 5.0)}, "one entry per joint node"),
+        (
+            {"max_velocity_deg_s": 0.0},
+            "max_velocity_deg_s must be a positive",
+        ),
+        (
+            {"max_velocity_deg_s": math.nan},
+            "max_velocity_deg_s must be a positive",
+        ),
+        (
+            {"max_velocity_deg_s": JOINT_VELOCITY_LIMIT_DEG_S + 1},
+            "must not exceed the joint velocity limit",
+        ),
+        (
+            {
+                "max_velocity_deg_s": (10.0,) * 6
+                + (JOINT_VELOCITY_LIMIT_DEG_S + 1,)
+            },
+            "must not exceed the joint velocity limit",
+        ),
+        ({"max_velocity_deg_s": (10.0, 10.0)}, "one entry per joint node"),
+        (
+            {"max_acceleration_deg_s2": -1.0},
+            "max_acceleration_deg_s2 must be a positive",
+        ),
+        (
+            {"max_acceleration_deg_s2": math.inf},
+            "max_acceleration_deg_s2 must be a positive",
+        ),
+        (
+            {"max_acceleration_deg_s2": JOINT_ACCELERATION_LIMIT_DEG_S2 + 1},
+            "must not exceed the joint acceleration limit",
+        ),
+        (
+            {
+                "max_acceleration_deg_s2": (10.0,) * 6
+                + (JOINT_ACCELERATION_LIMIT_DEG_S2 + 1,)
+            },
+            "must not exceed the joint acceleration limit",
+        ),
+        ({"max_acceleration_deg_s2": (10.0,)}, "one entry per joint node"),
         (
             {"feedback_stale_after_s": 0.0},
             "feedback_stale_after_s must be a positive",
@@ -156,6 +250,16 @@ def test_angle_limits_may_narrow_but_not_widen_the_ceiling() -> None:
         "angle-above-ceiling",
         "one-joint-above-ceiling",
         "angles-wrong-length",
+        "zero-velocity",
+        "nan-velocity",
+        "velocity-above-ceiling",
+        "one-joint-velocity-above-ceiling",
+        "velocities-wrong-length",
+        "negative-acceleration",
+        "infinite-acceleration",
+        "acceleration-above-ceiling",
+        "one-joint-acceleration-above-ceiling",
+        "accelerations-wrong-length",
         "zero-stale-timeout",
         "zero-wait-timeout",
         "zero-tolerance",
