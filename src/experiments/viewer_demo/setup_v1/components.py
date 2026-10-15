@@ -103,7 +103,7 @@ def _load_motors(
         "propeller_ids": props,
         "max_rpm": float(layout["max_rpm"]),
         "cylinder_sine_rpm": float(layout["cylinder_sine_rpm"]),
-        "propeller_bias_rpm": float(layout["propeller_bias_rpm"]),
+        "propeller_bias_rpms": layout["propeller_bias_rpms"],
     }
 
 
@@ -236,9 +236,16 @@ def build_agents(
         0.0
     ] * n_prop
     freq_hz = [*motors["cylinder_freqs_hz"], *([0.0] * n_prop)]
+    propeller_rpms = motors["propeller_bias_rpms"]
+    if isinstance(propeller_rpms, (int, float)):
+        propeller_rpms = [propeller_rpms] * n_prop
+    if len(propeller_rpms) != n_prop:
+        raise ValueError(
+            "propeller_bias_rpms must have one speed per propeller"
+        )
     bias = [0.0] * n_cyl + [
-        motors["propeller_bias_rpm"] / motors["max_rpm"]
-    ] * n_prop
+        float(rpm) / motors["max_rpm"] for rpm in propeller_rpms
+    ]
     return [
         AgentSpec(
             agent_id=AGENT_ID,
