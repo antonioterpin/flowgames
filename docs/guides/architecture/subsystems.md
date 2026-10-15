@@ -66,6 +66,8 @@ Controls motors, propellers, and cylinder drives.
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
 
+**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps.
+
 ---
 
 ### 📷 Vision
