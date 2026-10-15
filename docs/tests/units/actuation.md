@@ -53,3 +53,12 @@ and a MyActuator device. It is auto-marked `live_hw` and skipped unless
 | `test_units.py` | The shared command/feedback unit convention (`flowgames.actuation.units`): `overlay_scales` on the native and normalized axes, cap validation, and the guard that every sim speed backend (Maxon, MyActuator) reports feedback in the hardware unit (RPM) so the scales hold on both backends without branching (issue #173). |
 | `sim/test_sim_backends.py` | The per-model sim backends stand in for their hardware: Maxon's single-motor feedback in RPM (with repeat-read stability) and three accepted modes, Apisqueen's `n_actuators` array and speed-only mode, and MyActuator's CAN-id addressing -- positional keys remapped through `motor_ids`, out-of-range positions dropped, and feedback reported in RPM per motor. |
 | `sim/test_channel_payload.py` | The payload a sim actuator pushes to the water channel: the base id-sorted value list, and MyActuator's override -- the complete physical output (RPM keyed by CAN id) so a team's subset push cannot erase the other teams' motors -- through both `_channel_payload` and the real RPC coupling. |
+
+## Shared actuation tests
+
+Files at `tests/units/actuation/shared/` cover code that several actuator
+backends share. It is pure arithmetic, so no hardware or fake bus is needed.
+
+| File | What it tests |
+|---|---|
+| `shared/test_trajectory.py` | The online trajectory generator, one joint at a time: random target streams never break the velocity or acceleration limit, at several agent rates and tick lengths; the setpoint never leaves the range of the targets it was given; a fixed target is reached exactly, never passed, and held; a target change mid-move keeps velocity continuous and ends exactly on the new target; from rest, a fixed target follows the LSPB triangle or trapezoid; zero, negative or non-finite limits are refused |

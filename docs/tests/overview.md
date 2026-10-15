@@ -13,6 +13,8 @@ tests/
                             validation, actuation controller
       hw/                   MyActuator CAN driver (protocol, config, fake-bus
                             runtime, bus and channel discovery)
+      shared/               Code shared by actuator backends (the online
+                            trajectory generator)
       sim/                  Simulated actuator commands
     agents/                 Agent configuration types (AgentsConfig.make)
     aux_nodes/
