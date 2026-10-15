@@ -6,18 +6,21 @@ Two daemon threads share the CAN channel. The RX thread
 (:meth:`ActuatorKstx06Plus._rx_loop`) turns ``_AA_`` telemetry into
 timestamped joint angles, collects the replies the startup handshake waits
 for, and latches a fault on ``_OC_`` or a refused command. The TX thread
-(:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's target
-as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()`` only stores
-targets, so motion shaping can later change what the TX thread sends each
-tick without touching the command path.
+(:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's next
+setpoint as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()``
+only stores targets; each tick, the joint's online trajectory generator
+(:mod:`flowgames.actuation.shared.trajectory`) steps the setpoint toward its
+target within the joint's velocity and acceleration limits, however the
+targets jump.
 
 Lifecycle
 ---------
 The joints boot in DIAG mode. Construction waits for telemetry from every
 joint, sends ``_DIAG_`` (resetting a joint an aborted session left active)
-and then ``_ACTIVE_``. ``stop()`` moves every joint to 0 deg, ends the
-stream and sends ``_DIAG_``, which turns each H-bridge off. ``close()``
-sends ``_DIAG_`` straight away if ``stop()`` never ran.
+and then ``_ACTIVE_``, and starts each joint's generator at rest on its
+measured angle. ``stop()`` moves every joint to 0 deg, ends the stream and
+sends ``_DIAG_``, which turns each H-bridge off. ``close()`` sends
+``_DIAG_`` straight away if ``stop()`` never ran.
 """
 
 import contextlib
@@ -33,6 +36,7 @@ from flowgames.actuation.actuator import (
     ActuationMode,
     Actuator,
 )
+from flowgames.actuation.shared import trajectory
 from flowgames.can import EXTENDED_ID_FLAG, detect_channels, to_canlib_bitrate
 from flowgames.utils import synchronized
 
@@ -90,7 +94,9 @@ class ActuatorKstx06Plus(Actuator):
     A normalized command ``u`` for joint ``i`` targets ``u *
     max_angle_deg[i]`` degrees; the wire angle is that times
     ``joint_signs[i]``. Feedback reverses the sign, so commands and
-    feedback share one geometric frame.
+    feedback share one geometric frame. The setpoints sent move toward each
+    target within ``max_velocity_deg_s[i]`` and
+    ``max_acceleration_deg_s2[i]``.
     """
 
     hw: bool = True
@@ -127,8 +133,20 @@ class ActuatorKstx06Plus(Actuator):
         self.joint_nodes = cast("tuple[int, ...]", config.joint_nodes)
         signs = cast("tuple[int, ...]", config.joint_signs)
         limits = cast("tuple[float, ...]", config.max_angle_deg)
+        velocities = cast("tuple[float, ...]", config.max_velocity_deg_s)
+        accelerations = cast(
+            "tuple[float, ...]", config.max_acceleration_deg_s2
+        )
         self._signs = dict(zip(self.joint_nodes, signs))
         self._max_angle_deg = dict(zip(self.joint_nodes, limits))
+        self._motion_limits = {
+            node: trajectory.MotionLimits(
+                max_velocity=velocity, max_acceleration=acceleration
+            )
+            for node, velocity, acceleration in zip(
+                self.joint_nodes, velocities, accelerations
+            )
+        }
         self._feedback_stale_after_s = config.feedback_stale_after_s
         self._wait_timeout_s = config.wait_timeout_s
         self._position_tolerance_deg = config.position_tolerance_deg
@@ -140,6 +158,9 @@ class ActuatorKstx06Plus(Actuator):
         self._angles: dict[int, float] = {}
         self._angle_ts: dict[int, float] = {}
         self._targets: dict[int, float] = {}
+        # Each joint's generator state: its last setpoint, in wire degrees,
+        # and that setpoint's velocity. Seeded once the joints are active.
+        self._motion: dict[int, trajectory.MotionState] = {}
         self._replies: dict[int, Kstx06PlusReply] = {}
         self._collecting_replies = False
         self._fault: str | None = None
@@ -182,12 +203,22 @@ class ActuatorKstx06Plus(Actuator):
     def _activate_joints(self) -> None:
         """Waits for every joint's telemetry, then sends _DIAG_ and _ACTIVE_.
 
+        Each joint's generator then starts at rest on its measured angle,
+        so its first setpoint is where the joint already is.
+
         Raises:
             RuntimeError: If a joint is silent, does not answer, or refuses.
         """
         self._await_telemetry()
         self._handshake(_DIAG, _DIAG_ACCEPTED, "_DIAG_")
         self._handshake(_ACTIVE, _ACTIVE_ACCEPTED, "_ACTIVE_")
+        with self._state:
+            self._motion = {
+                node: trajectory.MotionState(
+                    position=self._angles[node], velocity=0.0
+                )
+                for node in self.joint_nodes
+            }
         self._summary_logger.info(
             f"KSTX06plus joints {self.joint_nodes} are active."
         )
@@ -375,11 +406,13 @@ class ActuatorKstx06Plus(Actuator):
     # Background TX
     # ------------------------------------------------------------------ #
     def _tx_loop(self) -> None:
-        """Sends every commanded joint's target once per setpoint period.
+        """Sends every commanded joint's next setpoint once per period.
 
         Ticks are scheduled against a running deadline rather than a sleep
         after each send, so the stream does not drift; after a stall it
         resumes on time instead of sending the missed ticks in a burst.
+        Each tick is one generator step, so a stall delays the motion
+        rather than speeding it up.
         """
         consecutive_errors = 0
         next_tick = time.perf_counter()
@@ -390,9 +423,9 @@ class ActuatorKstx06Plus(Actuator):
             if self._tx_stop.wait(next_tick - now):
                 return
             with self._state:
-                targets = list(self._targets.items())
+                setpoints = self._next_setpoints()
             try:
-                for node, angle in targets:
+                for node, angle in setpoints:
                     self._write(
                         node, Kstx06PlusSetAngleCommand(angle).to_bytes()
                     )
@@ -403,6 +436,28 @@ class ActuatorKstx06Plus(Actuator):
                     self._episodic_logger.warning(
                         f"KSTX06plus TX error #{consecutive_errors}: {exc}"
                     )
+
+    def _next_setpoints(self) -> list[tuple[int, float]]:
+        """Steps every commanded joint's generator one tick toward its target.
+
+        Must be called with ``_state`` held. Waiters are notified, since a
+        generator landing on its target is part of a joint reaching it.
+
+        Returns:
+            (node, wire angle) of each commanded joint's next setpoint.
+        """
+        setpoints = []
+        for node, target in self._targets.items():
+            motion = trajectory.step(
+                self._motion[node],
+                target,
+                self._motion_limits[node],
+                SETPOINT_PERIOD_S,
+            )
+            self._motion[node] = motion
+            setpoints.append((node, motion.position))
+        self._state.notify_all()
+        return setpoints
 
     def _write(self, node: int, payload: bytes) -> None:
         """Writes one unpadded command frame to ``node``."""
@@ -463,8 +518,8 @@ class ActuatorKstx06Plus(Actuator):
                 positions 0..n-1 or joint nodes; unlisted joints keep their
                 targets.
             wait: If True, block (bounded by ``wait_timeout_s``) until every
-                addressed joint is within ``position_tolerance_deg`` of its
-                target.
+                addressed joint's setpoint has landed on its target and its
+                measured angle is within ``position_tolerance_deg`` of it.
 
         Returns:
             An empty dict: hardware publishes nothing.
@@ -518,10 +573,15 @@ class ActuatorKstx06Plus(Actuator):
         )
 
     def _is_near(self, node: int, angle: float, now: float) -> bool:
-        """Whether ``node``'s fresh measured angle is within tolerance.
+        """Whether ``node`` has settled on ``angle``.
 
-        Must be called with ``_state`` held.
+        Its generator must have landed on the angle and stopped, so the
+        setpoint is no longer moving, and its fresh measured angle must be
+        within tolerance. Must be called with ``_state`` held.
         """
+        landed = trajectory.MotionState(position=angle, velocity=0.0)
+        if self._motion.get(node) != landed:
+            return False
         ts = self._angle_ts.get(node)
         if ts is None or now - ts > self._feedback_stale_after_s:
             return False

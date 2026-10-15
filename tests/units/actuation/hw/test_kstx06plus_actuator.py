@@ -4,11 +4,12 @@ The driver is the only code that turns an agent's normalized action into
 joint motion, so these tests pin its whole conversation with the firmware:
 the startup handshake (every joint heard, deactivated, then activated, and
 nothing activated when one is missing), the setpoint stream (scaled and
-signed per joint, streamed every tick, refused for a joint that does not
-exist), the feedback (geometric degrees, NaN once stale, untouched by other
-nodes' frames), the fault latch that turns an over-current trip or a
-refused setpoint into ``fatal()``, and the shutdown (neutral first, then
-every H-bridge off).
+signed per joint, streamed every tick, ramped from the measured angle
+within each joint's own velocity and acceleration limits, refused for a
+joint that does not exist), the feedback (geometric degrees, NaN once
+stale, untouched by other nodes' frames), the fault latch that turns an
+over-current trip or a refused setpoint into ``fatal()``, and the shutdown
+(neutral first, then every H-bridge off).
 
 The fake firmware (``tests/support/fake_kstx06plus.py``) answers like the
 real joints and pushes telemetry on events rather than on a clock, so a
@@ -29,7 +30,11 @@ from flowgames.actuation.hw.kstx06plus.actuator import (
     SETPOINT_PERIOD_S,
     ActuatorKstx06Plus,
 )
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.hw.kstx06plus.config import (
+    JOINT_ACCELERATION_LIMIT_DEG_S2,
+    JOINT_VELOCITY_LIMIT_DEG_S,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.actuation.hw.kstx06plus.protocol import (
     SET_ANGLE_TAG,
     Kstx06PlusReply,
@@ -130,6 +135,12 @@ def _wait_until(
                 f"Timed out after {timeout}s waiting for {what}"
             )
         time.sleep(0.002)
+
+
+def _settled_on(firmware: FakeKstx06PlusBus, node: int, angle: float) -> bool:
+    """Whether ``node``'s latest setpoint is ``angle``, its ramp finished."""
+    sent = firmware.setpoints[node]
+    return bool(sent) and sent[-1] == pytest.approx(angle)
 
 
 def _warnings(spy_logger: MagicMock) -> str:
@@ -296,8 +307,8 @@ def test_setpoints_stream_every_tick(
 ) -> None:
     """One apply() keeps its target streaming, not sent once.
 
-    apply() only stores the target; the sender thread repeats it each
-    tick, which is where motion shaping will later fit in.
+    apply() only stores the target; the sender thread sends a setpoint
+    each tick, stepping it toward the target.
     """
     actuator = make_actuator()
 
@@ -336,18 +347,17 @@ def test_command_is_scaled_and_signed_per_joint(
     """U becomes u * max_angle_deg[i] * joint_signs[i] degrees on the wire.
 
     Keys are positions 0..6 or, when every key is a joint node, nodes.
-    The exact frame bytes are checked, not just the decoded angle.
+    The setpoint ramps there, so the angle it settles on is checked, down
+    to the exact frame bytes.
     """
     actuator = make_actuator(**overrides)
 
     actuator.apply(command)
 
     _wait_until(
-        lambda: bool(firmware.setpoints[node]), f"a setpoint for {node}"
+        lambda: _settled_on(firmware, node, wire_angle),
+        f"node {node} to settle on {wire_angle} deg",
     )
-    assert firmware.setpoints[node][-1] == pytest.approx(
-        wire_angle
-    ), f"Node {node} must be sent {wire_angle} deg"
     frame = next(
         f
         for f in reversed(firmware.writes)
@@ -372,18 +382,86 @@ def test_unlisted_joints_keep_their_targets(
     actuator.apply({0: 0.4})
     actuator.apply({1: 0.6})
 
-    _wait_until(lambda: bool(firmware.setpoints[102]), "a setpoint for 102")
-    sent_to_101 = len(firmware.setpoints[101])
     _wait_until(
-        lambda: len(firmware.setpoints[101]) > sent_to_101,
-        "joint 101 to keep streaming",
+        lambda: _settled_on(firmware, 101, -2.0)
+        and _settled_on(firmware, 102, 3.0),
+        "joint 101 to settle on its earlier target, and 102 on its own",
     )
-    assert firmware.setpoints[101][-1] == pytest.approx(
-        -2.0
-    ), "Joint 101 must keep its earlier target"
     assert all(
         not firmware.setpoints[n] for n in NODES[2:]
     ), "Joints never commanded must not be sent setpoints"
+
+
+def test_setpoints_ramp_within_each_joints_own_limits(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Each joint's setpoints move within that joint's dynamic limits.
+
+    Joint 101 gets tighter limits than joint 102 and both get the same
+    move, so each stream must keep to its own joint's limits: 101 reaching
+    its lower velocity limit, 102 going faster than 101 may.
+    """
+    tight_velocity, tight_acceleration = 5.0, 20.0
+    actuator = make_actuator(
+        max_velocity_deg_s=(tight_velocity,)
+        + (JOINT_VELOCITY_LIMIT_DEG_S,) * 6,
+        max_acceleration_deg_s2=(tight_acceleration,)
+        + (JOINT_ACCELERATION_LIMIT_DEG_S2,) * 6,
+    )
+
+    actuator.apply({0: 0.5, 1: 0.5})
+
+    _wait_until(
+        lambda: _settled_on(firmware, 101, -2.5)
+        and _settled_on(firmware, 102, 2.5),
+        "both joints to settle on their targets",
+    )
+    peaks = {}
+    for node, v_max, a_max in (
+        (101, tight_velocity, tight_acceleration),
+        (102, JOINT_VELOCITY_LIMIT_DEG_S, JOINT_ACCELERATION_LIMIT_DEG_S2),
+    ):
+        # From the measured 0 deg, at rest; float32 rounding on the wire
+        # is far below the slack allowed.
+        path = np.array([0.0, *firmware.setpoints[node]])
+        velocities = np.diff(path) / SETPOINT_PERIOD_S
+        accelerations = np.diff(velocities, prepend=0.0) / SETPOINT_PERIOD_S
+        assert (
+            np.max(np.abs(velocities)) <= v_max + 1e-3
+        ), f"Joint {node}'s setpoints moved faster than its velocity limit"
+        assert (
+            np.max(np.abs(accelerations)) <= a_max + 0.1
+        ), f"Joint {node}'s setpoints changed speed faster than a_max allows"
+        peaks[node] = np.max(np.abs(velocities))
+    assert peaks[101] == pytest.approx(
+        tight_velocity, abs=0.05
+    ), "Joint 101 must move at its own velocity limit, not another's"
+    assert (
+        peaks[102] > tight_velocity + 1.0
+    ), "Joint 102 must not be held to joint 101's tighter limits"
+
+
+def test_setpoints_start_from_the_measured_angle(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The first setpoint is one step from where the joint is, not a jump.
+
+    The joint rests at 3 deg when the driver starts; commanded to 0 deg,
+    its first setpoint must still be next to 3 deg.
+    """
+    firmware.joints[101].angle_deg = 3.0
+    actuator = make_actuator()
+
+    actuator.apply({0: 0.0})
+
+    _wait_until(lambda: bool(firmware.setpoints[101]), "a setpoint for 101")
+    first = firmware.setpoints[101][0]
+    one_step = JOINT_ACCELERATION_LIMIT_DEG_S2 * SETPOINT_PERIOD_S**2
+    assert (
+        abs(first - 3.0) <= one_step + 1e-6
+    ), f"The first setpoint must start from the measured 3 deg, got {first}"
 
 
 @pytest.mark.parametrize(

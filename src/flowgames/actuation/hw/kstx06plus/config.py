@@ -203,7 +203,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             no angle telemetry has arrived for this long.
         wait_timeout_s: Upper bound on a blocking ``apply(wait=True)``.
         position_tolerance_deg: A joint counts as having reached its target
-            once its measured angle is within this many degrees of it.
+            once its setpoint has landed on the target and its measured
+            angle is within this many degrees of it.
         startup_timeout_s: Upper bound on each wait during startup, such as
             for every joint's first telemetry.
     """
