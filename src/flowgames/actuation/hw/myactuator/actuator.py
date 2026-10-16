@@ -18,6 +18,12 @@ Every process on a Kvaser channel hears the others' frames, so the driver
 holds the run lock on its channel (:class:`flowgames.can.CanBusLock`)
 from before it opens the channel until :meth:`close`: the CLI and the
 dashboard's bus scan, which take the operator lock, are refused meanwhile.
+
+The adapter never hands this handle its own frames, so a command on one of
+its motors' command IDs, or on 0x300 where every motor's ID is read and
+changed, was sent by another process or machine. The RX thread latches it
+as a fault naming the command; every later command raises, so the run
+ends, while :meth:`stop` and :meth:`close` still stop the motors.
 """
 
 import contextlib
@@ -43,6 +49,7 @@ from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
 from .protocol import (
+    CANID_CONFIG_ARB_ID,
     DEG_S_PER_RPM,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
@@ -175,6 +182,8 @@ class ActuatorMyActuator(Actuator):
         self._last_feedback: dict[int, MyActuatorFeedback] = {}
         self._last_feedback_ts: dict[int, float] = {}
         self._fb_lock = threading.Lock()
+        # A fault latched by the RX thread; guarded by ``_fb_lock``.
+        self._fault: str | None = None
         self._rx_stop = threading.Event()
         self._closed = False
         # canlib raises CanNoMsg on a read timeout (the normal "no frame
@@ -240,6 +249,7 @@ class ActuatorMyActuator(Actuator):
         loop backs off briefly instead of busy-spinning.
         """
         rx_to_motor = {rx_id(mid): mid for mid in self.motor_ids}
+        tx_to_motor = {tx_id(mid): mid for mid in self.motor_ids}
         consecutive_errors = 0
 
         while not self._rx_stop.is_set():
@@ -259,6 +269,12 @@ class ActuatorMyActuator(Actuator):
 
             consecutive_errors = 0
             if frame is None:
+                continue
+
+            if frame.id in tx_to_motor or frame.id == CANID_CONFIG_ARB_ID:
+                self._on_another_senders_command(
+                    frame.id, tx_to_motor.get(frame.id), bytes(frame.data)
+                )
                 continue
 
             motor_id = rx_to_motor.get(frame.id)
@@ -284,6 +300,33 @@ class ActuatorMyActuator(Actuator):
             with self._fb_lock:
                 self._last_feedback[motor_id] = feedback
                 self._last_feedback_ts[motor_id] = now
+
+    def _on_another_senders_command(
+        self, arb_id: int, motor_id: int | None, data: bytes
+    ) -> None:
+        """Latches a fault: another sender commanded the motors.
+
+        Args:
+            arb_id: The command's arbitration ID.
+            motor_id: The motor it addresses, or None for 0x300.
+            data: The command's payload.
+        """
+        command = f"command 0x{data[0]:02X}" if data else "an empty frame"
+        where = (
+            f"to motor {motor_id}"
+            if motor_id is not None
+            else f"on 0x{arb_id:03X}, where every motor's ID is read and set"
+        )
+        fault = (
+            f"Another sender sent {command} {where}. Close any other tool "
+            "on the bus during a run."
+        )
+        with self._fb_lock:
+            first = self._fault is None
+            if first:
+                self._fault = fault
+        if first:
+            self._summary_logger.error(f"MyActuator fault: {fault}")
 
     # ------------------------------------------------------------------ #
     # Command path
@@ -331,12 +374,36 @@ class ActuatorMyActuator(Actuator):
             wait: If True, block (bounded by ``config.wait_timeout_s``)
                 until every addressed motor's measured speed is within
                 tolerance of its setpoint.
+
+        Returns:
+            An empty dict: hardware publishes nothing.
+
+        Raises:
+            RuntimeError: If a fault was latched; every later call raises
+                too, so the controller ends the run with ``fatal()``.
         """
+        with self._fb_lock:
+            fault = self._fault
+        if fault is not None:
+            raise RuntimeError(f"MyActuator fault: {fault}")
+
         command = self._remap_command(command)
         motors = [
             (mid, command[mid]) for mid in self.motor_ids if mid in command
         ]
+        self._send_speeds(motors)
 
+        if wait and motors:
+            self._wait_until_reached(dict(motors))
+
+        return {}
+
+    def _send_speeds(self, motors: list[tuple[int, float]]) -> None:
+        """Writes one A2 speed frame per motor.
+
+        Args:
+            motors: (motor ID, normalized speed in [-1, 1]) pairs.
+        """
         for motor_id, speed_normalized in motors:
             speed_rpm = speed_normalized * self._max_speed[motor_id]
             speed_dps = speed_rpm * DEG_S_PER_RPM
@@ -349,11 +416,6 @@ class ActuatorMyActuator(Actuator):
             self._flush_tx()
             if self.inter_frame_delay_s > 0:
                 time.sleep(self.inter_frame_delay_s)
-
-        if wait and motors:
-            self._wait_until_reached(dict(motors))
-
-        return {}
 
     def _flush_tx(self, timeout_ms: int = 20) -> None:
         """Flush queued TX frames if the backend supports writeSync."""
@@ -452,9 +514,9 @@ class ActuatorMyActuator(Actuator):
 
     @synchronized
     def stop(self) -> None:
-        """Send zero-speed command to all motors."""
+        """Send zero-speed command to all motors, even after a fault."""
         self._summary_logger.info("Stopping MyActuator motors...")
-        self.apply({mid: 0.0 for mid in self.motor_ids})
+        self._send_speeds([(mid, 0.0) for mid in self.motor_ids])
 
     def _send_emergency_stop(self) -> None:
         """Send 0x81 emergency stop to all motors.
