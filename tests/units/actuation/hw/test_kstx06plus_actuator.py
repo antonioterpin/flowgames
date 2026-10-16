@@ -18,6 +18,7 @@ real joints and pushes telemetry on events rather than on a clock, so a
 test can wait until every frame sent so far has been handled.
 """
 
+import re
 import struct
 import time
 from collections.abc import Callable, Generator
@@ -833,6 +834,24 @@ def test_a_failed_startup_releases_the_run_lock(
         assert tool.held, "A failed startup must release the run lock"
 
 
+def test_a_channel_that_will_not_open_releases_the_run_lock(
+    firmware: FakeKstx06PlusBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wrong channel index, say, leaves no lock behind."""
+
+    def _refuse(*_: Any, **__: Any) -> FakeChannel:
+        raise RuntimeError("canERR_NOTFOUND")
+
+    monkeypatch.setattr(f"{_DRIVER}._canlib_module.openChannel", _refuse)
+
+    with pytest.raises(RuntimeError, match="canERR_NOTFOUND"):
+        ActuatorKstx06Plus(_config())
+
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "A channel that did not open must release the lock"
+
+
 def test_the_run_lock_is_on_the_configured_channel(
     make_actuator: Callable[..., ActuatorKstx06Plus],
     firmware: FakeKstx06PlusBus,
@@ -879,6 +898,30 @@ def test_another_senders_command_to_a_joint_latches_a_fault(
             RuntimeError, match=f"Another sender sent {tag} to joint node 103"
         ):
             actuator.apply({0: 0.0})
+
+
+def test_the_first_command_from_another_sender_is_the_one_reported(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Later commands and refusals keep the first fault; no tag shows raw.
+
+    The untagged command is also refused with _E1_ by its joint, which
+    must not replace the fault that explains it.
+    """
+    actuator = make_actuator()
+
+    firmware.command_from_another_sender(105, bytes([0x07]))
+    firmware.command_from_another_sender(
+        103, Kstx06PlusDiagnosticCommand().to_bytes()
+    )
+    firmware.wait_all_handled()
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape("Another sender sent b'\\x07' to joint node 105"),
+    ):
+        actuator.apply({0: 0.0})
 
 
 def test_another_senders_command_during_startup_fails_it(

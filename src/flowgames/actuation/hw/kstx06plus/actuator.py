@@ -15,16 +15,26 @@ targets jump.
 
 Lifecycle
 ---------
-The joints boot in DIAG mode. Construction waits for telemetry from every
-joint, sends ``_DIAG_`` (resetting a joint an aborted session left active)
-and then ``_ACTIVE_``, and starts each joint's generator at rest on its
+The joints boot in DIAG mode. Construction first takes the run lock on the
+channel (:class:`flowgames.can.CanBusLock`), so no operator tool can use
+the bus during the run. It then waits for telemetry from every joint,
+sends ``_DIAG_`` (resetting a joint an aborted session left active) and
+then ``_ACTIVE_``, and starts each joint's generator at rest on its
 measured angle. ``stop()`` moves every joint to 0 deg, ends the stream and
 sends ``_DIAG_``, which turns each H-bridge off. ``close()`` sends
-``_DIAG_`` straight away if ``stop()`` never ran.
+``_DIAG_`` straight away if ``stop()`` never ran, and releases the lock.
+
+Watchdog
+--------
+The adapter never hands this handle its own frames, so a command on one of
+the joints' command IDs was sent by another process or machine, such as
+the hydrofoil's ``can_ui``. The RX thread latches it as a fault naming the
+command and the joint, which stops the run, or fails startup.
 """
 
 import contextlib
 import math
+import re
 import threading
 import time
 from typing import Any, cast
@@ -37,7 +47,12 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.can import EXTENDED_ID_FLAG, detect_channels, to_canlib_bitrate
+from flowgames.can import (
+    EXTENDED_ID_FLAG,
+    CanBusLock,
+    detect_channels,
+    to_canlib_bitrate,
+)
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigKstx06Plus
@@ -87,6 +102,10 @@ _ACTIVE = Kstx06PlusActivateCommand().to_bytes()
 _DIAG_ACCEPTED = frozenset({Kstx06PlusReply.OK, Kstx06PlusReply.ACK})
 _ACTIVE_ACCEPTED = frozenset({Kstx06PlusReply.OK})
 
+# The ASCII tag a command starts with, such as ``_SA_``, to name a command
+# another sender sent.
+_COMMAND_TAG = re.compile(rb"^_[A-Z0-9]+_")
+
 
 class ActuatorKstx06Plus(Actuator):
     """Hardware actuator for the KSTX06plus position-controlled joints.
@@ -110,9 +129,12 @@ class ActuatorKstx06Plus(Actuator):
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
             ValueError: If the actuation mode is not 'position'.
+            CanBusBusyError: If an operator tool holds the channel; nothing
+                is sent.
             RuntimeError: If a joint is silent, does not answer, or refuses
-                to activate. The channel is closed and every joint sent
-                ``_DIAG_`` before the error propagates.
+                to activate, or another sender commands a joint meanwhile.
+                The channel is closed, every joint sent ``_DIAG_`` and the
+                run lock released before the error propagates.
         """
         super().__init__(config)
 
@@ -176,7 +198,8 @@ class ActuatorKstx06Plus(Actuator):
             f"Connecting to KSTX06plus on CAN channel {config.channel} "
             f"({config.bitrate.value}), joints: {self.joint_nodes}"
         )
-        self._ch = _canlib_module.openChannel(config.channel)
+        self._bus_lock = CanBusLock(config.channel, "run")
+        self._ch = self._open_locked_channel(config.channel)
         try:
             self._ch.setBusParams(to_canlib_bitrate(config.bitrate))
             self._ch.busOn()
@@ -200,6 +223,28 @@ class ActuatorKstx06Plus(Actuator):
     # ------------------------------------------------------------------ #
     # Startup
     # ------------------------------------------------------------------ #
+    def _open_locked_channel(self, channel: int) -> Any:
+        """Takes the run lock, then opens the channel.
+
+        The lock comes first, so a run refused by an operator tool never
+        touches the bus; it is released again if the channel will not open.
+
+        Args:
+            channel: The Kvaser channel index.
+
+        Returns:
+            The opened canlib channel.
+
+        Raises:
+            CanBusBusyError: If an operator tool holds the channel.
+        """
+        self._bus_lock.acquire()
+        try:
+            return _canlib_module.openChannel(channel)
+        except BaseException:
+            self._bus_lock.release()
+            raise
+
     def _activate_joints(self) -> None:
         """Waits for every joint's telemetry, then sends _DIAG_ and _ACTIVE_.
 
@@ -207,9 +252,11 @@ class ActuatorKstx06Plus(Actuator):
         so its first setpoint is where the joint already is.
 
         Raises:
-            RuntimeError: If a joint is silent, does not answer, or refuses.
+            RuntimeError: If a joint is silent, does not answer, or refuses,
+                or another sender commands a joint meanwhile.
         """
         self._await_telemetry()
+        self._raise_if_faulted()
         self._handshake(_DIAG, _DIAG_ACCEPTED, "_DIAG_")
         self._handshake(_ACTIVE, _ACTIVE_ACCEPTED, "_ACTIVE_")
         with self._state:
@@ -261,7 +308,8 @@ class ActuatorKstx06Plus(Actuator):
 
         Raises:
             RuntimeError: If a joint does not answer in time, or answers
-                with a reply outside ``accepted``.
+                with a reply outside ``accepted``, or another sender
+                commanded a joint (its reply could be mistaken for ours).
         """
         with self._state:
             self._replies.clear()
@@ -274,6 +322,7 @@ class ActuatorKstx06Plus(Actuator):
             with self._state:
                 self._collecting_replies = False
 
+        self._raise_if_faulted()
         missing = [n for n in self.joint_nodes if n not in replies]
         if missing:
             raise RuntimeError(
@@ -309,10 +358,12 @@ class ActuatorKstx06Plus(Actuator):
     def _rx_loop(self) -> None:
         """Drains the bus into joint angles, handshake replies and faults.
 
-        Frames from other nodes (the load cell, other drivers), commands
-        echoed by the adapter, and telemetry other than ``_AA_`` are
-        ignored. Only canlib's read timeout counts as "nothing to do"; any
-        other exception is logged (rate-limited) and backed off from.
+        Frames from other nodes (the load cell, other drivers) and telemetry
+        other than ``_AA_`` are ignored. A command to one of the joints was
+        sent by another sender, since the adapter never hands this handle
+        its own frames, and is latched as a fault. Only canlib's read
+        timeout counts as "nothing to do"; any other exception is logged
+        (rate-limited) and backed off from.
         """
         telemetry_ids = {
             arbitration_id(MessageType.TELEMETRY, n): n
@@ -320,6 +371,9 @@ class ActuatorKstx06Plus(Actuator):
         }
         reply_ids = {
             arbitration_id(MessageType.REPLY, n): n for n in self.joint_nodes
+        }
+        command_ids = {
+            arbitration_id(MessageType.COMMAND, n): n for n in self.joint_nodes
         }
         consecutive_errors = 0
 
@@ -343,6 +397,8 @@ class ActuatorKstx06Plus(Actuator):
                 self._on_telemetry(telemetry_ids[frame.id], data)
             elif frame.id in reply_ids:
                 self._on_reply(reply_ids[frame.id], data)
+            elif frame.id in command_ids:
+                self._on_another_senders_command(command_ids[frame.id], data)
 
     def _on_telemetry(self, node: int, data: bytes) -> None:
         """Records an ``_AA_`` angle; other telemetry tags are not used."""
@@ -401,6 +457,34 @@ class ActuatorKstx06Plus(Actuator):
             self._episodic_logger.warning(
                 f"Joint node {node} reports a missing sensor (_E0_)."
             )
+
+    def _on_another_senders_command(self, node: int, data: bytes) -> None:
+        """Latches a fault: another sender commanded one of the joints."""
+        match = _COMMAND_TAG.match(data)
+        command = match.group().decode() if match else repr(data)
+        fault = (
+            f"Another sender sent {command} to joint node {node}. Close any "
+            "other tool on the bus, such as the hydrofoil's can_ui, during a "
+            "run."
+        )
+        with self._state:
+            first = self._fault is None
+            if first:
+                self._fault = fault
+            self._state.notify_all()
+        if first:
+            self._summary_logger.error(f"KSTX06plus fault: {fault}")
+
+    def _raise_if_faulted(self) -> None:
+        """Raises the latched fault, if there is one.
+
+        Raises:
+            RuntimeError: If a fault was latched.
+        """
+        with self._state:
+            fault = self._fault
+        if fault is not None:
+            raise RuntimeError(f"KSTX06plus fault: {fault}")
 
     # ------------------------------------------------------------------ #
     # Background TX
@@ -529,10 +613,7 @@ class ActuatorKstx06Plus(Actuator):
                 too, so the controller ends the run with ``fatal()``.
             ValueError: If a key names no joint.
         """
-        with self._state:
-            fault = self._fault
-        if fault is not None:
-            raise RuntimeError(f"KSTX06plus fault: {fault}")
+        self._raise_if_faulted()
 
         targets = self._to_targets(command)
         with self._state:
@@ -682,7 +763,8 @@ class ActuatorKstx06Plus(Actuator):
         """Ends both threads, deactivates the joints, releases the channel.
 
         Sends _DIAG_ to every joint unless ``stop()`` already did: without
-        the neutral move, this is the emergency stop. Idempotent.
+        the neutral move, this is the emergency stop. The run lock is
+        released last, once nothing more is sent. Idempotent.
         """
         if self._closed:
             return
@@ -696,6 +778,7 @@ class ActuatorKstx06Plus(Actuator):
             self._ch.busOff()
         with contextlib.suppress(Exception):
             self._ch.close()
+        self._bus_lock.release()
 
     def __enter__(self) -> "ActuatorKstx06Plus":
         """Enter the runtime context (returns self)."""
