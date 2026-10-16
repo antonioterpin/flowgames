@@ -20,6 +20,7 @@ sine-agent
 actuator
 camera
 filter-bank
+load-cell
 torque-sensor
 water-channel
 ```
