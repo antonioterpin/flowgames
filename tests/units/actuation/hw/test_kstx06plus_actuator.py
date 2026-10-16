@@ -8,8 +8,10 @@ signed per joint, streamed every tick, ramped from the measured angle
 within each joint's own velocity and acceleration limits, refused for a
 joint that does not exist), the feedback (geometric degrees, NaN once
 stale, untouched by other nodes' frames), the fault latch that turns an
-over-current trip or a refused setpoint into ``fatal()``, and the shutdown
-(neutral first, then every H-bridge off).
+over-current trip or a refused setpoint into ``fatal()``, the bus guard
+(the run lock on the channel, and the watchdog that stops the run when
+another sender commands a joint), and the shutdown (neutral first, then
+every H-bridge off).
 
 The fake firmware (``tests/support/fake_kstx06plus.py``) answers like the
 real joints and pushes telemetry on events rather than on a clock, so a
@@ -19,6 +21,7 @@ test can wait until every frame sent so far has been handled.
 import struct
 import time
 from collections.abc import Callable, Generator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -37,12 +40,16 @@ from flowgames.actuation.hw.kstx06plus.config import (
 )
 from flowgames.actuation.hw.kstx06plus.protocol import (
     SET_ANGLE_TAG,
+    Kstx06PlusActivateCommand,
+    Kstx06PlusDiagnosticCommand,
+    Kstx06PlusHeartbeatCommand,
     Kstx06PlusReply,
     Kstx06PlusSetAngleCommand,
     MessageType,
     arbitration_id,
     parse_arbitration_id,
 )
+from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     EXT,
     VIRTUAL_CAP,
@@ -82,6 +89,12 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     }
     values.update(overrides)
     return ActuatorConfigKstx06Plus(**values)
+
+
+@pytest.fixture(autouse=True)
+def _own_lock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own CAN bus locks, so none outlives its test."""
+    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
 
 
 @pytest.fixture
@@ -594,9 +607,15 @@ def test_feedback_goes_stale_to_nan(
             flags=EXT,
         ),
         FakeFrame(
-            id_=arbitration_id(MessageType.COMMAND, 101),
-            data=Kstx06PlusSetAngleCommand(4.0).to_bytes(),
-            dlc=8,
+            id_=arbitration_id(MessageType.COMMAND, 108),
+            data=b"_T_",
+            dlc=3,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.COMMAND, 200),
+            data=bytes(1),
+            dlc=1,
             flags=EXT,
         ),
         FakeFrame(
@@ -633,7 +652,8 @@ def test_feedback_goes_stale_to_nan(
     ],
     ids=[
         "load-cell-telemetry",
-        "own-setpoint-echo",
+        "load-cell-tare-command",
+        "command-to-an-unknown-node",
         "current-telemetry",
         "raw-adc-telemetry",
         "load-cell-refusal",
@@ -649,8 +669,10 @@ def test_other_frames_never_touch_feedback_or_faults(
 ) -> None:
     """Frames that are not this foil's _AA_ or replies change nothing.
 
-    The bus is shared with the load cell (node 108) and other drivers, and
-    the adapter echoes our own commands, so the driver must ignore them.
+    The bus is shared with the load cell (node 108) and other drivers, so
+    the driver must ignore their frames. That includes the commands the
+    load cell's driver sends: they go to another node, so they are not
+    another sender commanding a joint.
     """
     actuator = make_actuator()
     firmware.joints[101].angle_deg = -1.0
@@ -755,6 +777,134 @@ def test_feedback_still_reads_after_a_fault(
     assert actuator.get_feedback()[0] == pytest.approx(
         2.0
     ), "Feedback must keep updating after a fault"
+
+
+# --------------------------------------------------------------------- #
+# Bus guard: the run lock and the watchdog
+# --------------------------------------------------------------------- #
+def test_the_driver_holds_the_run_lock_until_closed(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """While the joints are driven, no operator tool may use the channel."""
+    actuator = make_actuator()
+
+    with pytest.raises(
+        CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+    ):
+        CanBusLock(0, "operator").acquire()
+
+    actuator.close()
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Closing the driver must release the run lock"
+
+
+def test_startup_refuses_while_an_operator_tool_holds_the_bus(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A run cannot start in the middle of a tool's session.
+
+    The lock is taken before the channel opens, so nothing reaches the bus.
+    """
+    with (
+        CanBusLock(0, "operator"),
+        pytest.raises(
+            CanBusBusyError, match="An operator tool is using CAN channel 0"
+        ),
+    ):
+        make_actuator()
+
+    assert firmware.writes == [], "A refused run must send nothing"
+    assert not firmware.bus_on, "A refused run must not go bus-on"
+
+
+def test_a_failed_startup_releases_the_run_lock(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A startup that fails leaves the channel free for a tool."""
+    firmware.joints[105].streams = False
+
+    with pytest.raises(RuntimeError, match="No _AA_ telemetry"):
+        make_actuator(startup_timeout_s=_SHORT_TIMEOUT_S)
+
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "A failed startup must release the run lock"
+
+
+def test_the_run_lock_is_on_the_configured_channel(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A run on channel 1 locks channel 1 and leaves channel 0 free."""
+    make_actuator(channel=1)
+
+    with pytest.raises(CanBusBusyError, match="CAN channel 1"):
+        CanBusLock(1, "operator").acquire()
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Another channel must stay free"
+
+
+@pytest.mark.parametrize(
+    ("payload", "tag"),
+    [
+        (Kstx06PlusSetAngleCommand(2.0).to_bytes(), "_SA_"),
+        (Kstx06PlusDiagnosticCommand().to_bytes(), "_DIAG_"),
+        (Kstx06PlusHeartbeatCommand().to_bytes(), "_HS_"),
+        (Kstx06PlusActivateCommand().to_bytes(), "_ACTIVE_"),
+    ],
+    ids=["setpoint", "diag", "heartbeat", "activate"],
+)
+def test_another_senders_command_to_a_joint_latches_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    payload: bytes,
+    tag: str,
+) -> None:
+    """A command to one of our joints that we did not send stops the run.
+
+    The adapter never hands the driver its own frames (confirmed on the
+    setup), so such a frame comes from another sender: a tool, or another
+    machine on the bus. The fault names it, rather than blaming the joint
+    for the refusals that follow.
+    """
+    actuator = make_actuator()
+
+    firmware.command_from_another_sender(103, payload)
+    firmware.wait_all_handled()
+
+    for _ in range(2):
+        with pytest.raises(
+            RuntimeError, match=f"Another sender sent {tag} to joint node 103"
+        ):
+            actuator.apply({0: 0.0})
+
+
+def test_another_senders_command_during_startup_fails_it(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A command heard while the driver starts fails the startup.
+
+    Every joint is left in DIAG mode and the channel is released, as for
+    any failed startup.
+    """
+    firmware.command_from_another_sender(
+        104, Kstx06PlusDiagnosticCommand().to_bytes()
+    )
+
+    with pytest.raises(
+        RuntimeError, match="Another sender sent _DIAG_ to joint node 104"
+    ):
+        make_actuator()
+
+    assert _all_inactive(
+        firmware
+    ), "A failed startup must leave every joint in DIAG mode"
+    assert (
+        firmware.close_calls == 1
+    ), "A failed startup must release the channel it opened"
 
 
 # --------------------------------------------------------------------- #

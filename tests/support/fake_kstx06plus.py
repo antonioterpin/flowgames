@@ -9,7 +9,8 @@ DIAG mode, as the real ones do.
 Telemetry is pushed on events (bus-on, an accepted move, ``tick()``) rather
 than on a clock, so a test can wait until the driver has handled every
 frame sent so far. Each joint can be made silent, deaf, stuck or unable to
-activate, to drive the driver's failure paths.
+activate, to drive the driver's failure paths, and another sender can
+command a joint, to drive the driver's watchdog.
 """
 
 from __future__ import annotations
@@ -118,6 +119,33 @@ class FakeKstx06PlusBus(FakeChannel):
                 flags=EXT,
             )
         )
+
+    def command_from_another_sender(self, node: int, payload: bytes) -> None:
+        """Another sender on the bus commands ``node``, as ``can_ui`` might.
+
+        Every handle on a channel hears the others' frames, so the driver
+        reads the command itself; then the joint acts on it and answers, as
+        it does the driver's own commands. Nothing is added to ``writes``,
+        which holds the driver's frames only.
+
+        Args:
+            node: Node the command is addressed to; it need not be a joint.
+            payload: The command's exact payload.
+        """
+        self.push(
+            FakeFrame(
+                id_=arbitration_id(MessageType.COMMAND, node),
+                data=payload,
+                dlc=len(payload),
+                flags=EXT,
+            )
+        )
+        joint = self.joints.get(node)
+        if joint is None:
+            return
+        response = self._handle(node, joint, payload)
+        if response is not None and joint.answers:
+            self.reply(node, response)
 
     def write(self, frame: FakeFrame) -> None:
         """Record a written frame, then answer it as the firmware would.
