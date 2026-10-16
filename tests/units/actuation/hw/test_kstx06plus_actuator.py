@@ -22,7 +22,6 @@ import re
 import struct
 import time
 from collections.abc import Callable, Generator
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -90,12 +89,6 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     }
     values.update(overrides)
     return ActuatorConfigKstx06Plus(**values)
-
-
-@pytest.fixture(autouse=True)
-def _own_lock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give each test its own CAN bus locks, so none outlives its test."""
-    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
 
 
 @pytest.fixture

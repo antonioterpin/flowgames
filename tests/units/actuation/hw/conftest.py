@@ -1,6 +1,11 @@
-"""Fixtures wiring MyActuator hardware tests to the fake canlib stack."""
+"""Fixtures wiring the CAN hardware tests to the fake canlib stack.
+
+Every test here also gets its own CAN bus lock directory, so a driver a
+test leaves open cannot hold a lock into the next test.
+"""
 
 from collections.abc import Callable, Generator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -9,6 +14,12 @@ import pytest
 
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from tests.support.fake_canlib import FakeCanlib, FakeChannel, patch_canlib
+
+
+@pytest.fixture(autouse=True)
+def _own_lock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own CAN bus locks, so none outlives its test."""
+    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
 
 
 @pytest.fixture

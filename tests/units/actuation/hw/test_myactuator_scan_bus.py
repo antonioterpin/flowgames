@@ -6,7 +6,9 @@ to be robust to firmware that ignores the first probe after bus-on, to
 error frames shaped like replies, and to read faults at either read site
 -- and when it finds nothing it must say whether the bus was dead or
 merely quiet, since "motors powered" and "scan heard nothing" can both be
-true when the wiring is broken.
+true when the wiring is broken. Its zero-speed probes would brake motors a
+run is driving, so it takes the operator lock: refused during a run, and
+keeping a run off the channel while it probes.
 """
 
 from typing import Any
@@ -15,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from flowgames.actuation.hw.myactuator.protocol import rx_id
+from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     ERROR_FRAME,
     FakeCanlib,
@@ -362,3 +365,80 @@ def test_scan_bus_success_emits_no_bus_diagnosis(
         "A successful scan must diagnose nothing, got"
         f" {spy_logger.error.call_args_list}"
     )
+
+
+class _RunAttemptChannel(FakeScanChannel):
+    """Tries to start a run on the channel while the scan sends a probe."""
+
+    def __init__(self, present_ids: set[int]) -> None:
+        """Answer like ``FakeScanChannel``; no run attempted yet."""
+        super().__init__(present_ids=present_ids)
+        self.run_refused: bool | None = None
+
+    def write(self, frame: FakeFrame) -> None:
+        """On the first probe, record whether a run could take the lock."""
+        if self.run_refused is None:
+            try:
+                with CanBusLock(0, "run"):
+                    self.run_refused = False
+            except CanBusBusyError:
+                self.run_refused = True
+        super().write(frame)
+
+
+def test_scan_bus_is_refused_during_a_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A scan's zero-speed probes would brake the run's motors.
+
+    It raises rather than returning empty, so the dashboard reports a busy
+    bus instead of a dead one, and it sends nothing.
+    """
+    ch = FakeScanChannel(present_ids={5})
+
+    with (
+        CanBusLock(0, "run"),
+        pytest.raises(
+            CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+        ),
+    ):
+        _scan(ch, monkeypatch, ids=[5])
+
+    assert ch.writes == [], "A refused scan must send no probe"
+    assert not ch.bus_on, "A refused scan must not go bus-on"
+
+
+def test_scan_bus_keeps_runs_off_the_channel_while_it_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan holds the operator lock while probing, then releases it."""
+    ch = _RunAttemptChannel(present_ids={5})
+
+    found = _scan(ch, monkeypatch, ids=[5], rounds=1)
+
+    assert found == [5], f"The scan must still find motor 5, got {found}"
+    assert ch.run_refused is True, "A run must be refused while the scan probes"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "The scan must release its lock when done"
+
+
+def test_scan_bus_releases_its_lock_when_the_channel_will_not_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A channel that cannot be opened leaves no lock behind."""
+    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+
+    fake = patch_canlib(
+        monkeypatch, FakeCanlib(FakeScanChannel(present_ids={5}))
+    )
+
+    def _boom(*_a: Any, **_k: Any) -> FakeChannel:
+        raise RuntimeError("canERR_NOTFOUND")
+
+    monkeypatch.setattr(fake, "openChannel", _boom)
+
+    assert (
+        ActuatorMyActuator.scan_bus(channel=0, ids=[5]) == []
+    ), "A channel that cannot be opened must still return empty"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "A failed open must release the scan's lock"

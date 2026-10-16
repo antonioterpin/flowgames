@@ -2,7 +2,8 @@
 
 Covers command routing & exact payloads, the background RX thread,
 staleness-aware feedback, malformed-frame handling, real-vs-timeout read
-errors, and lifecycle/close. Bus-wide motor discovery lives in
+errors, lifecycle/close, and the run lock that keeps operator tools off
+the channel while the motors are driven. Bus-wide motor discovery lives in
 ``test_myactuator_scan_bus.py`` and channel discovery in
 ``test_myactuator_discovery.py``.
 
@@ -27,6 +28,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     rx_id,
     tx_id,
 )
+from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     FakeCanlib,
     FakeChannel,
@@ -547,6 +549,78 @@ def test_emergency_stop_tolerates_a_channel_without_write_sync(
         "A backend without writeSync must still be stopped, got"
         f" {fake_ch.writes}"
     )
+
+
+# --------------------------------------------------------------------- #
+# Bus lock
+# --------------------------------------------------------------------- #
+def test_the_driver_holds_the_run_lock_until_closed(
+    make_actuator: Callable[..., Any],
+) -> None:
+    """While the motors are driven, no operator tool may use the channel."""
+    act = make_actuator(motor_ids=(1,))
+
+    with pytest.raises(
+        CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+    ):
+        CanBusLock(0, "operator").acquire()
+
+    act.close()
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Closing the driver must release the run lock"
+
+
+def test_startup_refuses_while_an_operator_tool_holds_the_bus(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """A run cannot start while a tool, the dashboard's scan say, is open.
+
+    The lock is taken before the channel opens, so nothing reaches the bus.
+    """
+    with (
+        CanBusLock(0, "operator"),
+        pytest.raises(
+            CanBusBusyError, match="An operator tool is using CAN channel 0"
+        ),
+    ):
+        make_actuator(motor_ids=(1,))
+
+    assert fake_ch.writes == [], "A refused run must send nothing"
+    assert not fake_ch.bus_on, "A refused run must not go bus-on"
+
+
+def test_a_failed_startup_releases_the_lock_and_the_channel(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A channel that will not go bus-on leaves no lock and no handle."""
+
+    def _refuse() -> None:
+        raise RuntimeError("canERR_NOTINITIALIZED")
+
+    monkeypatch.setattr(fake_ch, "busOn", _refuse)
+
+    with pytest.raises(RuntimeError, match="canERR_NOTINITIALIZED"):
+        make_actuator(motor_ids=(1,))
+
+    assert (
+        fake_ch.close_calls == 1
+    ), f"A failed startup must close the channel, got {fake_ch.close_calls}"
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "A failed startup must release the run lock"
+
+
+def test_the_run_lock_is_on_the_configured_channel(
+    make_actuator: Callable[..., Any],
+) -> None:
+    """A run on channel 1 locks channel 1 and leaves channel 0 free."""
+    make_actuator(motor_ids=(1,), channel=1)
+
+    with pytest.raises(CanBusBusyError, match="CAN channel 1"):
+        CanBusLock(1, "operator").acquire()
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Another channel must stay free"
 
 
 # --------------------------------------------------------------------- #
