@@ -17,7 +17,7 @@ os.environ.setdefault("FLOWGAMES_LOCAL_CONFIG", "/nonexistent/local.yaml")
 
 import socket
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -137,6 +137,24 @@ def pytest_collection_modifyitems(
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixtures
 # ──────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_can_bus_locks(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """Keep every CAN bus lock the suite takes away from a real run's.
+
+    A driver locks its Kvaser channel in ``FLOWGAMES_CAN_LOCK_DIR``, the
+    temp directory by default. Pointing it at a private directory for the
+    whole session means no test can block, or be refused by, a run on this
+    machine's bus.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "FLOWGAMES_CAN_LOCK_DIR", str(tmp_path_factory.mktemp("can-locks"))
+        )
+        yield
 
 
 @pytest.fixture
