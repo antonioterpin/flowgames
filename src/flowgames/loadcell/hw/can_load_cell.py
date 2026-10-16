@@ -4,7 +4,8 @@ Threading model
 ---------------
 One daemon RX thread (:meth:`CanLoadCell._rx_loop`) reads every frame on
 the channel and sorts it by ID: the node's telemetry becomes the latest
-reading, its replies answer a waiting tare, a command to the node that
+reading (and is handed to the ``on_reading`` callback, outside a tare),
+its replies answer a waiting tare, a command to the node that
 this driver did not send latches a fault, and every other frame (the
 joints', other drivers') is ignored. Nothing streams to the node, so there
 is no sending thread: :meth:`CanLoadCell.tare` writes from the caller's
@@ -44,6 +45,7 @@ from flowgames.can import (
 )
 from flowgames.logging import get_loggers
 
+from ..load_cell import LoadCell, ReadingCallback
 from .protocol import (
     LoadCellReading,
     LoadCellReply,
@@ -86,7 +88,7 @@ _TARE = LoadCellTareCommand().to_bytes()
 _TARE_ANSWERS = frozenset({LoadCellReply.ACK, LoadCellReply.NACK})
 
 
-class CanLoadCell:
+class CanLoadCell(LoadCell):
     """Hardware driver for the lift/drag load cell on the CAN bus.
 
     :meth:`read` returns the latest ``[lift, drag]`` in mN; :meth:`tare`
@@ -103,6 +105,7 @@ class CanLoadCell:
         stale_after_s: float = 0.1,
         reply_timeout_s: float = 1.0,
         tare_settle_s: float = 2.0,
+        on_reading: ReadingCallback | None = None,
     ) -> None:
         """Opens the CAN channel and waits for the node's first reading.
 
@@ -115,6 +118,10 @@ class CanLoadCell:
             reply_timeout_s: How long to wait for the tare's answer.
             tare_settle_s: How long after the tare's answer the readings
                 are still settling, and reported as NaN.
+            on_reading: Called on the RX thread with each new
+                ``[lift, drag]`` reading, NaN included, except from a
+                tare's ``_T_`` until its settle ends. A callback that
+                raises is logged and called again for the next reading.
 
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
@@ -135,6 +142,8 @@ class CanLoadCell:
         self._stale_after_s = stale_after_s
         self._reply_timeout_s = reply_timeout_s
         self._tare_settle_s = tare_settle_s
+        self._on_reading_cb = on_reading
+        self._callback_errors = 0
         self._summary_logger, self._episodic_logger = _loggers()
 
         # Shared with the RX thread; guarded by (and notified through)
@@ -270,7 +279,25 @@ class CanLoadCell:
         with self._state:
             self._reading = (reading.lift_mn, reading.drag_mn)
             self._reading_ts = now
+            settling = self._settling
             self._state.notify_all()
+        callback = self._on_reading_cb
+        if callback is not None and not settling:
+            self._hand_on(
+                callback, np.array([reading.lift_mn, reading.drag_mn])
+            )
+
+    def _hand_on(self, callback: ReadingCallback, reading: np.ndarray) -> None:
+        """Calls the reading callback; a failure is logged, rate-limited."""
+        try:
+            callback(reading)
+        except Exception as exc:
+            self._callback_errors += 1
+            count = self._callback_errors
+            if count <= 3 or count % 200 == 0:
+                self._episodic_logger.warning(
+                    f"Load cell reading callback failed (#{count}): {exc}"
+                )
 
     def _on_reply(self, data: bytes) -> None:
         """Hands a waiting tare its Ack or Nack; ignores everything else.
