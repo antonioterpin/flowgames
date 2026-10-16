@@ -16,16 +16,16 @@ from unittest.mock import MagicMock, patch
 import goggles as gg
 import numpy as np
 import pytest
-from flowgames.loadcell.load_cell_launcher import (
-    _publish_loop,
-    launch_load_cell,
-    parse_load_cell_config,
-)
 from tinyros import TinyNetworkConfig
 
 from flowgames.agents.types import AgentsConfig
 from flowgames.can import CanBusBusyError
 from flowgames.environment.types import INJECTED_KEYS_KEY
+from flowgames.loadcell.load_cell_launcher import (
+    _publish_loop,
+    launch_load_cell,
+    parse_load_cell_config,
+)
 
 _LAUNCHER = "flowgames.loadcell.load_cell_launcher"
 

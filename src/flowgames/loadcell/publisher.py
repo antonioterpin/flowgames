@@ -46,6 +46,11 @@ class LoadCellPublisher(ComponentNode):
             network_config: The network configuration.
             topic: Where the node publishes ``[lift, drag]``, or None when
                 it only logs.
+
+        Raises:
+            Exception: Whatever stops the load cell from opening (an
+                operator tool holding the bus, a silent node), after the
+                node has signalled ``fatal`` with it and ``terminated``.
         """
         self.config = load_cell_config
         self.topic = topic
@@ -69,9 +74,16 @@ class LoadCellPublisher(ComponentNode):
             network_config=network_config,
             info_topic=load_cell_config.info_topic,
         )
-        self.load_cell = get_load_cell(
-            load_cell_config, on_reading=self._on_reading
-        )
+        try:
+            self.load_cell = get_load_cell(
+                load_cell_config, on_reading=self._on_reading
+            )
+        except Exception as exc:
+            # The launcher gets no node to signal on, so say why here: the
+            # run ends at once instead of at the environment's timeout.
+            self.fatal(f"Load cell could not start: {exc}")
+            self.terminated()
+            raise
 
     # ------------------------------------------------------------------ #
     # Readings
