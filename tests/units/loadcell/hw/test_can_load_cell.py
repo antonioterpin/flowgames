@@ -6,8 +6,10 @@ the firmware: startup (the run lock, then a first reading, or a clear
 error naming the node); the reading (lift then drag in mN, the node's NaN
 passed through, both NaN once stale or while a tare settles, other nodes'
 frames ignored); the tare (exactly ``_T_``, answered only by ``Ack`` or
-``Nack``, returning once the zero has settled); the watchdog (a command to
-node 108 that the driver did not send latches a fault); and close.
+``Nack``, returning once the zero has settled); the reading callback the
+publisher's filter hangs on (every reading once, none from a tare); the
+watchdog (a command to node 108 that the driver did not send latches a
+fault); and close.
 
 The fake node (``tests/support/fake_load_cell.py``) answers like the
 firmware and pushes telemetry on events rather than on a clock, so a test
@@ -24,9 +26,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 
 from flowgames.can import CanBusBusyError, CanBusLock
+from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 from flowgames.loadcell.hw.protocol import (
     LoadCellCalibrateCommand,
     LoadCellParametersCommand,
@@ -455,6 +457,82 @@ def test_only_ack_or_nack_answers_a_tare(
     node.before_tare_reply = [b"_CAL_\x09", LoadCellReply.E1.value]
 
     load_cell.tare()  # raises if _E1_ were taken for the tare's answer
+
+
+# --------------------------------------------------------------------- #
+# Reading callback
+# --------------------------------------------------------------------- #
+def test_each_new_reading_reaches_the_callback_in_order(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """The publisher's filter sees every reading exactly once, NaN included.
+
+    Whether a NaN reading is filtered is the publisher's decision.
+    """
+    received: list[np.ndarray] = []
+    make_load_cell(on_reading=received.append)
+
+    node.send_reading(1.0, 2.0)
+    node.send_reading(3.0, math.nan)
+    node.wait_all_handled()
+
+    lifts = [float(reading[0]) for reading in received]
+    assert lifts == [
+        0.0,
+        1.0,
+        3.0,
+    ], f"The startup reading, then each one sent, in order; got {lifts}"
+    assert math.isnan(received[-1][1]), "A NaN reading is handed on as it is"
+
+
+def test_readings_during_a_tare_never_reach_the_callback(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """From _T_ until the settle ends, no reading reaches the filter.
+
+    A reading from then would mix the old zero with the new one.
+    """
+    received: list[np.ndarray] = []
+    load_cell = make_load_cell(on_reading=received.append)
+    node.hold_replies()
+    tare = threading.Thread(target=load_cell.tare)
+    tare.start()
+    assert node.tare_received.wait(2.0), "The driver must send _T_"
+
+    node.send_reading(9.0, 9.0)
+    node.wait_all_handled()
+    during = len(received)
+    node.release_replies()
+    tare.join(timeout=2.0)
+    node.send_reading(0.5, -0.5)
+    node.wait_all_handled()
+
+    assert during == 1, f"Only the startup reading may arrive, got {during}"
+    assert len(received) == 2, "Readings resume once the tare has settled"
+    assert received[-1] == pytest.approx(
+        [0.5, -0.5]
+    ), "The first reading after the tare must reach the callback"
+
+
+def test_a_failing_callback_does_not_stop_the_readings(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A callback that raises is logged; the RX thread keeps going."""
+    calls: list[np.ndarray] = []
+
+    def _failing(reading: np.ndarray) -> None:
+        calls.append(reading)
+        raise RuntimeError("filter failed")
+
+    load_cell = make_load_cell(on_reading=_failing)
+
+    node.send_reading(4.0, 0.5)
+    node.wait_all_handled()
+
+    assert load_cell.read() == pytest.approx(
+        [4.0, 0.5]
+    ), "Readings must keep arriving after a callback fails"
+    assert len(calls) == 2, "The callback must still be called afterwards"
 
 
 # --------------------------------------------------------------------- #
