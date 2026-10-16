@@ -15,6 +15,7 @@ import pytest
 
 import flowgames.actuation as fa
 import flowgames.actuation.actuator as actuator_module
+import flowgames.actuation.sim as sim_module
 from flowgames.actuation.actuator import (
     ActuatorConfig,
     ActuatorModelName,
@@ -334,7 +335,7 @@ def test_every_simulation_model_resolves_to_its_classes(
     config class is the hardware one, which the twin shares.
     """
     entry = actuator_module.SIM_ACTUATOR_MODELS[model]
-    assert hasattr(fa.sim, entry.class_name), (
+    assert hasattr(sim_module, entry.class_name), (
         f"{model} names {entry.class_name}, which flowgames.actuation.sim"
         " lacks"
     )

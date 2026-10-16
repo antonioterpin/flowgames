@@ -5,10 +5,12 @@ tells the water channel what shape the foil is. These tests pin both
 halves. The motion: a command settles on the same target the hardware
 would aim for, in geometric degrees; each joint ramps there within its own
 velocity and acceleration limits, through the same online trajectory
-generator; ``wait=True`` and ``stop()`` behave as on the hardware. The
-push: once per 10 ms tick while the joints move, and only then, the twin
-pushes the joint angles and the foil's shape at those angles to a real
-in-process channel server, starting with the neutral foil.
+generator; ``wait=True`` and ``stop()`` behave as on the hardware; and a
+flip mask unlike the foil's mounting is refused, since a wrong sign would
+otherwise go unseen. The push: once per 10 ms tick while the joints move,
+and only then, the twin pushes the joint angles and the foil's shape at
+those angles to a real in-process channel server, starting with the
+neutral foil.
 """
 
 import time
@@ -17,7 +19,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from flowgames.actuation.sim.kstx06plus.actuator import ActuatorSimKstx06Plus
 
 from flowgames import settings
 from flowgames.actuation.hw.kstx06plus.actuator import SETPOINT_PERIOD_S
@@ -26,6 +27,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
+from flowgames.actuation.sim.kstx06plus.actuator import ActuatorSimKstx06Plus
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
@@ -253,6 +255,35 @@ def test_wait_is_bounded_by_wait_timeout(
     assert (
         twin.get_feedback()[0] < 5.0
     ), "The joint must still be on its way when the bounded wait returns"
+
+
+@pytest.mark.parametrize(
+    ("signs", "node"),
+    [((-1, 1, -1, -1, -1, 1, -1), 104), ((1,) * 7, 101)],
+    ids=["one-joint-flipped", "all-positive"],
+)
+def test_a_flip_mask_unlike_the_foils_mounting_is_refused(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+    signs: tuple[int, ...],
+    node: int,
+) -> None:
+    """joint_signs must match how the foil's joints are mounted.
+
+    A wrong sign never shows in the joint feedback, on the real foil as
+    here, since the driver applies it both ways; it only mirrors that
+    joint's motion. Refusing it when the twin is built makes the mistake
+    fail loudly in simulation, before any run.
+    """
+    with pytest.raises(ValueError, match=rf"joint node {node}"):
+        make_twin(joint_signs=signs)
+
+
+def test_a_joint_count_other_than_the_foils_is_refused(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """The foil has seven joints; its geometry needs all seven angles."""
+    with pytest.raises(ValueError, match="7 joints"):
+        make_twin(joint_nodes=(101, 102, 103), joint_signs=(-1, 1, -1))
 
 
 def test_set_mode_accepts_only_position(
