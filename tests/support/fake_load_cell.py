@@ -3,7 +3,11 @@
 ``FakeLoadCellBus`` is a ``FakeChannel`` that answers like the load cell
 firmware: telemetry is lift then drag, two little-endian float32 in mN,
 on the node's telemetry ID; ``_T_`` is answered with a bare ``Ack`` (or
-``Nack``) on its reply ID. Every command the driver sends is recorded.
+``Nack``) on its reply ID, and every other command FlowGames sends with
+``_OK_``, ``_E1_`` or ``_E2_``, as ``main.cpp`` does: the guided
+calibration and its ``_CAL_`` pushes, the sign flips, the parameter dump,
+a new address (taking effect at once, as after the node's reboot) and a
+new bitrate. Every command the driver sends is recorded.
 
 Telemetry is pushed on events (bus-on, ``send_reading()``, ``tick()``)
 rather than on a clock, so a test can wait until the driver has handled
@@ -14,10 +18,13 @@ sender can command it, to drive the driver's failure paths and watchdog.
 
 from __future__ import annotations
 
+import math
 import struct
 import threading
 
 from flowgames.loadcell.hw.protocol import (
+    CalibrationError,
+    CalibrationStage,
     LoadCellReply,
     LoadCellTareCommand,
     MessageType,
@@ -26,6 +33,30 @@ from flowgames.loadcell.hw.protocol import (
 from tests.support.fake_canlib import EXT, FakeChannel, FakeFrame
 
 LOAD_CELL_NODE = 108
+
+_TARE = LoadCellTareCommand().to_bytes()
+_OK = LoadCellReply.OK.value
+_E1 = LoadCellReply.E1.value
+_E2 = LoadCellReply.E2.value
+
+# The firmware's MIN_CAL_MASS_GRAMS.
+_MIN_PROOF_MASS_G = 0.1
+
+# The stage each stage runs into without the operator (RunCalSequence), and
+# the stage _LDA_ moves each prompt to (NextCalStageAfterAck).
+_RUNS_INTO = {
+    CalibrationStage.TARE_LIFT: CalibrationStage.PROMPT_LIFT,
+    CalibrationStage.SAMPLE_LIFT: CalibrationStage.PROMPT_UNLOAD_DRAG,
+    CalibrationStage.TARE_DRAG: CalibrationStage.PROMPT_DRAG,
+    CalibrationStage.SAMPLE_DRAG: CalibrationStage.COMPUTE,
+    CalibrationStage.COMPUTE: CalibrationStage.SAVE,
+    CalibrationStage.SAVE: CalibrationStage.DONE,
+}
+_AFTER_PROMPT = {
+    CalibrationStage.PROMPT_LIFT: CalibrationStage.SAMPLE_LIFT,
+    CalibrationStage.PROMPT_UNLOAD_DRAG: CalibrationStage.TARE_DRAG,
+    CalibrationStage.PROMPT_DRAG: CalibrationStage.SAMPLE_DRAG,
+}
 
 
 class FakeLoadCellBus(FakeChannel):
@@ -46,6 +77,24 @@ class FakeLoadCellBus(FakeChannel):
         self.tare_reply: LoadCellReply | None = LoadCellReply.ACK
         # Reply-ID frames sent just before the tare's answer.
         self.before_tare_reply: list[bytes] = []
+        # Whether commands other than _T_ are answered at all.
+        self.answers = True
+        # Reply-ID frames sent just before another command's answer.
+        self.before_command_reply: list[bytes] = []
+        # The prompt a calibration waits at, or None when none is running.
+        self.calibration_stage: CalibrationStage | None = None
+        # A calibration fails with this reason once it reaches this stage.
+        self.calibration_failure: (
+            tuple[CalibrationStage, CalibrationError] | None
+        ) = None
+        # Saved settings, as the parameter dump reports them.
+        self.negate_lift = False
+        self.negate_drag = False
+        self.bitrate_code = 3
+        self.inverse_milli = (1002, -31, 4, 998)
+        self.cal_mass_milli = 0
+        # Whether the parameter dump ends with _P_END.
+        self.dump_ends = True
         self.commands: list[bytes] = []
         self.tare_received = threading.Event()
         self._holding_replies = False
@@ -152,7 +201,7 @@ class FakeLoadCellBus(FakeChannel):
                 flags=EXT,
             )
         )
-        if payload == LoadCellTareCommand().to_bytes():
+        if payload == _TARE:
             self.reply(LoadCellReply.ACK.value)
 
     # --- the driver's side ---
@@ -167,10 +216,122 @@ class FakeLoadCellBus(FakeChannel):
             return
         data = bytes(frame.data)
         self.commands.append(data)
-        if data != LoadCellTareCommand().to_bytes():
+        if data == _TARE:
+            self._answer_tare()
             return
+        if not self.answers:
+            return
+        for extra in self.before_command_reply:
+            self.reply(extra)
+        self._answer(data)
+
+    def _answer_tare(self) -> None:
+        """Answer _T_: Nack during a calibration, else ``tare_reply``."""
         self.tare_received.set()
         for extra in self.before_tare_reply:
             self.reply(extra)
-        if self.tare_reply is not None:
+        if self.calibration_stage is not None:
+            self.reply(LoadCellReply.NACK.value)
+        elif self.tare_reply is not None:
             self.reply(self.tare_reply.value)
+
+    # One branch per firmware command, as HandleCmdFrame has.
+    def _answer(self, data: bytes) -> None:  # noqa: PLR0911, PLR0912
+        """Answer any other command as HandleCmdFrame does."""
+        running = self.calibration_stage is not None
+        if data.startswith(b"_LD_") and len(data) == 8:
+            (mass,) = struct.unpack("<f", data[4:])
+            if running:
+                self.reply(_E1)
+            elif not math.isfinite(mass) or mass < _MIN_PROOF_MASS_G:
+                self.reply(_E2)
+            else:
+                self.reply(_OK)
+                self.cal_mass_milli = round(mass * 1000)
+                self._run_calibration(CalibrationStage.TARE_LIFT)
+            return
+        if data == b"_LDA_":
+            stage = self.calibration_stage
+            if stage is None:
+                self.reply(_E1)
+                return
+            self.reply(_OK)
+            self._run_calibration(_AFTER_PROMPT[stage])
+            return
+        if data == b"_LDX_":
+            if not running:
+                self.reply(_E1)
+                return
+            self.calibration_stage = None
+            self.reply(_OK)
+            self.reply(b"_CAL_\xfe" + bytes([CalibrationError.ABORTED_BY_HOST]))
+            return
+        if data == b"_PARAM_":
+            self._send_dump()
+            return
+        if running:
+            self.reply(_E1)  # everything else is locked out meanwhile
+            return
+        if data[:4] in (b"_LN_", b"_DN_") and len(data) == 5:
+            if data[4] > 1:
+                self.reply(_E2)
+                return
+            if data[:4] == b"_LN_":
+                self.negate_lift = bool(data[4])
+            else:
+                self.negate_drag = bool(data[4])
+            self.reply(_OK)
+            return
+        if data.startswith(b"_CANID_") and len(data) == 8:
+            if data[7] == 0xFF:
+                self.reply(_E2)
+                return
+            self.reply(_OK)
+            self.node = data[7]  # the node reboots at its new address
+            return
+        if data.startswith(b"_CAN_") and len(data) == 6:
+            if data[5] > 3:
+                self.reply(_E2)
+                return
+            self.reply(_OK)
+            self.bitrate_code = data[5]
+            return
+        self.reply(_E1)
+
+    def _run_calibration(self, stage: CalibrationStage) -> None:
+        """Push each stage until a prompt, the end, or the planned failure."""
+        while True:
+            self.reply(b"_CAL_" + bytes([stage]))
+            failure = self.calibration_failure
+            if failure is not None and failure[0] is stage:
+                self.calibration_stage = None
+                self.reply(b"_CAL_\xfe" + bytes([failure[1]]))
+                return
+            if stage.waits_for_operator:
+                self.calibration_stage = stage
+                return
+            if stage is CalibrationStage.DONE:
+                self.calibration_stage = None
+                return
+            stage = _RUNS_INTO[stage]
+
+    def _send_dump(self) -> None:
+        """Answer _PARAM_: the settings as text, in 8-byte frames."""
+        ll, ld, dl, dd = self.inverse_milli
+        negate_rows = int(self.negate_lift) | (int(self.negate_drag) << 1)
+        text = (
+            "_P_BEG_"
+            f"can_addr=0x{self.node:02X}\r\n"
+            f"can_bitrate={self.bitrate_code}\r\n"
+            "gain_idx=5\r\n"
+            "rate_idx=4\r\n"
+            f"inv_ll_milli={ll}\r\n"
+            f"inv_ld_milli={ld}\r\n"
+            f"inv_dl_milli={dl}\r\n"
+            f"inv_dd_milli={dd}\r\n"
+            f"negate_rows={negate_rows}\r\n"
+            f"cal_mass_milli={self.cal_mass_milli}\r\n"
+            "raw_mode=0\r\n"
+        ).encode() + (b"_P_END" if self.dump_ends else b"")
+        for start in range(0, len(text), 8):
+            self.reply(text[start : start + 8])
