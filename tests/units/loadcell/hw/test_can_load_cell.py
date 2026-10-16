@@ -1,0 +1,567 @@
+"""Load cell driver tests on a fake node 108.
+
+The driver keeps the latest lift and drag and tares on request; nothing
+else reaches the node from a run. These tests pin its conversation with
+the firmware: startup (the run lock, then a first reading, or a clear
+error naming the node); the reading (lift then drag in mN, the node's NaN
+passed through, both NaN once stale or while a tare settles, other nodes'
+frames ignored); the tare (exactly ``_T_``, answered only by ``Ack`` or
+``Nack``, returning once the zero has settled); the watchdog (a command to
+node 108 that the driver did not send latches a fault); and close.
+
+The fake node (``tests/support/fake_load_cell.py``) answers like the
+firmware and pushes telemetry on events rather than on a clock, so a test
+can wait until every frame sent so far has been handled.
+"""
+
+import math
+import struct
+import threading
+import time
+from collections.abc import Callable, Generator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from flowgames.loadcell.hw.can_load_cell import CanLoadCell
+
+from flowgames.can import CanBusBusyError, CanBusLock
+from flowgames.loadcell.hw.protocol import (
+    LoadCellCalibrateCommand,
+    LoadCellParametersCommand,
+    LoadCellReply,
+    LoadCellTareCommand,
+    MessageType,
+    arbitration_id,
+)
+from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
+from tests.support.fake_load_cell import FakeLoadCellBus
+
+_DRIVER = "flowgames.loadcell.hw.can_load_cell"
+
+# Staleness window so wide that event-driven telemetry never expires
+# mid-test, even on a loaded machine.
+_NO_STALE_WINDOW_S = 60.0
+# Staleness window for the staleness test, and a clock jump past it.
+_STALE_WINDOW_S = 0.05
+_PAST_STALE_JUMP_S = 3 * _STALE_WINDOW_S
+# Short bounds for the tests that expect a timeout or a settle.
+_SHORT_TIMEOUT_S = 0.1
+_SHORT_SETTLE_S = 0.05
+
+
+def _as_float32(value: float) -> float:
+    """Round a value to float32, as it travels on the wire."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def _both_nan(reading: np.ndarray) -> bool:
+    """Whether a ``[lift, drag]`` reading is NaN on both channels."""
+    return bool(np.isnan(reading).all())
+
+
+@pytest.fixture(autouse=True)
+def _own_lock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own CAN bus locks, so none outlives its test."""
+    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
+
+
+@pytest.fixture
+def node(monkeypatch: pytest.MonkeyPatch) -> FakeLoadCellBus:
+    """A fake node 108 on a fake Kvaser channel, wired into the driver."""
+    bus = FakeLoadCellBus()
+    patch_canlib(monkeypatch, FakeCanlib(bus), module=_DRIVER)
+    return bus
+
+
+@pytest.fixture
+def make_load_cell(
+    node: FakeLoadCellBus,
+) -> Generator[Callable[..., CanLoadCell], None, None]:
+    """Factory building drivers on the fake node, closed in teardown."""
+    created: list[CanLoadCell] = []
+
+    def _make(**overrides: Any) -> CanLoadCell:
+        values: dict[str, Any] = {
+            "stale_after_s": _NO_STALE_WINDOW_S,
+            "tare_settle_s": _SHORT_SETTLE_S,
+        }
+        values.update(overrides)
+        load_cell = CanLoadCell(**values)
+        created.append(load_cell)
+        return load_cell
+
+    yield _make
+    for load_cell in created:
+        load_cell.close()
+
+
+# --------------------------------------------------------------------- #
+# Startup
+# --------------------------------------------------------------------- #
+def test_startup_returns_with_a_first_reading(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """Construction goes bus-on and waits until the node has been heard."""
+    node.lift_mn, node.drag_mn = 12.5, -3.0
+
+    load_cell = make_load_cell()
+
+    assert node.bus_on, "The driver must take the channel bus-on"
+    assert load_cell.read() == pytest.approx(
+        [12.5, -3.0]
+    ), "The first reading must be available once construction returns"
+    assert node.commands == [], "Startup must send the node nothing"
+
+
+def test_startup_refuses_when_the_node_is_silent(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A silent node means a wrong address, no power or a wrong bitrate."""
+    node.streams = False
+
+    with pytest.raises(
+        RuntimeError, match="No telemetry from load cell node 108"
+    ):
+        make_load_cell(startup_timeout_s=_SHORT_TIMEOUT_S)
+
+    assert (
+        node.close_calls == 1
+    ), "A failed startup must release the channel it opened"
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "A failed startup must release the run lock"
+
+
+def test_startup_listens_to_the_configured_node(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A node commissioned at another address is not mistaken for 108."""
+    with pytest.raises(RuntimeError, match="load cell node 109"):
+        make_load_cell(node=109, startup_timeout_s=_SHORT_TIMEOUT_S)
+
+
+def test_init_without_canlib_raises_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the Kvaser driver the load cell refuses to be built."""
+    monkeypatch.setattr(f"{_DRIVER}._canlib_module", None)
+
+    with pytest.raises(ImportError, match="canlib"):
+        CanLoadCell()
+
+
+# --------------------------------------------------------------------- #
+# The run lock
+# --------------------------------------------------------------------- #
+def test_the_driver_holds_the_run_lock_until_closed(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """While forces are read, no operator tool may use the channel."""
+    load_cell = make_load_cell()
+
+    with pytest.raises(
+        CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+    ):
+        CanBusLock(0, "operator").acquire()
+
+    load_cell.close()
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Closing the driver must release the run lock"
+
+
+def test_startup_refuses_while_an_operator_tool_holds_the_bus(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A run cannot start in the middle of a calibration, say.
+
+    The lock is taken before the channel opens, so nothing reaches the bus.
+    """
+    with (
+        CanBusLock(0, "operator"),
+        pytest.raises(
+            CanBusBusyError, match="An operator tool is using CAN channel 0"
+        ),
+    ):
+        make_load_cell()
+
+    assert node.writes == [], "A refused run must send nothing"
+    assert not node.bus_on, "A refused run must not go bus-on"
+
+
+def test_a_channel_that_will_not_go_bus_on_releases_everything(
+    make_load_cell: Callable[..., CanLoadCell],
+    node: FakeLoadCellBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed open leaves no lock and no channel handle behind."""
+
+    def _refuse() -> None:
+        raise RuntimeError("canERR_NOTINITIALIZED")
+
+    monkeypatch.setattr(node, "busOn", _refuse)
+
+    with pytest.raises(RuntimeError, match="canERR_NOTINITIALIZED"):
+        make_load_cell()
+
+    assert (
+        node.close_calls == 1
+    ), f"A failed open must close the channel, got {node.close_calls}"
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "A failed open must release the run lock"
+
+
+# --------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------- #
+def test_read_is_lift_then_drag_in_mn(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """The latest telemetry frame, lift first, in mN, as an array."""
+    load_cell = make_load_cell()
+
+    node.send_reading(-62.4, 10.0)
+    node.wait_all_handled()
+    reading = load_cell.read()
+
+    assert reading.shape == (2,), f"A reading is [lift, drag], got {reading}"
+    assert reading[0] == _as_float32(-62.4), "Lift must come first, in mN"
+    assert reading[1] == _as_float32(10.0), "Drag must come second, in mN"
+
+
+def test_a_channel_the_node_sends_as_nan_stays_nan(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """The node's own stale marker passes through; the other channel reads."""
+    load_cell = make_load_cell()
+
+    node.send_reading(math.nan, 3.0)
+    node.wait_all_handled()
+    reading = load_cell.read()
+
+    assert math.isnan(reading[0]), "A lift the node sends as NaN stays NaN"
+    assert reading[1] == 3.0, "The other channel must still be reported"
+
+
+def test_readings_go_stale_to_nan(
+    make_load_cell: Callable[..., CanLoadCell],
+    node: FakeLoadCellBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without telemetry for the stale window, both channels are NaN.
+
+    A silent node is not mistaken for a foil with no load on it.
+    """
+    load_cell = make_load_cell(stale_after_s=_STALE_WINDOW_S)
+    node.send_reading(5.0, 1.0)
+    node.wait_all_handled()
+    assert not _both_nan(load_cell.read()), "A fresh reading must be reported"
+
+    frozen_now = time.perf_counter() + _PAST_STALE_JUMP_S
+    monkeypatch.setattr(f"{_DRIVER}.time.perf_counter", lambda: frozen_now)
+
+    assert _both_nan(load_cell.read()), "A stale reading must be NaN"
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 101),
+            data=b"_AA_" + struct.pack("<f", 3.0),
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.COMMAND, 101),
+            data=b"_SA_" + struct.pack("<f", 3.0),
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.REPLY, 101),
+            data=b"_OC_",
+            dlc=4,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.REPLY, 108),
+            data=b"_CAL_\x09",
+            dlc=6,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.REPLY, 108),
+            data=b"_P_BEG_c",
+            dlc=8,
+            flags=EXT,
+        ),
+        FakeFrame(
+            id_=arbitration_id(MessageType.TELEMETRY, 108),
+            data=bytes(6),
+            dlc=6,
+            flags=EXT,
+        ),
+        FakeFrame(id_=0x141, data=bytes([0xA2] + [0] * 7), dlc=8),
+    ],
+    ids=[
+        "joint-telemetry",
+        "joint-setpoint",
+        "joint-reply",
+        "calibration-push",
+        "parameter-dump",
+        "short-telemetry",
+        "myactuator-frame",
+    ],
+)
+def test_other_frames_change_nothing(
+    make_load_cell: Callable[..., CanLoadCell],
+    node: FakeLoadCellBus,
+    frame: FakeFrame,
+) -> None:
+    """The bus is shared with the joints and other drivers.
+
+    Their frames, commands included, are not the load cell's business, and
+    a malformed reading or an unasked reply from node 108 is not a reading
+    or a fault either.
+    """
+    load_cell = make_load_cell()
+    node.send_reading(7.0, 2.0)
+
+    node.push(frame)
+    node.wait_all_handled()
+
+    assert load_cell.read() == pytest.approx(
+        [7.0, 2.0]
+    ), "A frame that is not a reading must not change the reading"
+
+
+def test_rx_survives_a_read_error(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A real bus error is logged and the RX thread keeps decoding."""
+    load_cell = make_load_cell()
+
+    node.raise_once(RuntimeError("canERR_HARDWARE"))
+    node.wait_errors_handled(1)
+    node.send_reading(4.0, 0.5)
+    node.wait_all_handled()
+
+    assert load_cell.read() == pytest.approx(
+        [4.0, 0.5]
+    ), "The RX thread must survive a read error and decode later frames"
+
+
+# --------------------------------------------------------------------- #
+# Tare
+# --------------------------------------------------------------------- #
+def test_tare_sends_exactly_t_to_the_nodes_command_id(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """One extended, unpadded ``_T_``: the firmware matches its length."""
+    load_cell = make_load_cell()
+
+    load_cell.tare()
+
+    (frame,) = node.writes
+    assert frame.id == 0x026C0000, f"_T_ must go to node 108, got {frame.id:#x}"
+    assert (
+        bytes(frame.data) == b"_T_"
+    ), f"The tare must be _T_, got {frame.data}"
+    assert frame.dlc == 3, f"The tare must not be padded, got dlc {frame.dlc}"
+    assert frame.flags & EXT, "The tare must use a 29-bit ID"
+
+
+def test_readings_are_nan_while_a_tare_is_in_progress(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """From _T_ until a reading taken after the settle, none is reported.
+
+    The node is busy for about 0.3 s and its zero is moving; a reading
+    from then would be neither the old zero nor the new one, so it is not
+    reported after the tare either, until a fresh one arrives.
+    """
+    load_cell = make_load_cell()
+    node.hold_replies()
+    tare = threading.Thread(target=load_cell.tare)
+    tare.start()
+    assert node.tare_received.wait(2.0), "The driver must send _T_"
+
+    node.send_reading(9.0, 9.0)
+    node.wait_all_handled()
+    during = load_cell.read()
+    node.release_replies()
+    tare.join(timeout=2.0)
+    after = load_cell.read()
+    node.send_reading(0.5, -0.5)
+    node.wait_all_handled()
+
+    assert _both_nan(during), f"A tare in progress must read NaN, got {during}"
+    assert not tare.is_alive(), "The tare must return once the node answers"
+    assert _both_nan(
+        after
+    ), f"A reading from during the tare must not outlive it, got {after}"
+    assert load_cell.read() == pytest.approx(
+        [0.5, -0.5]
+    ), "Readings after the tare must be reported again"
+
+
+def test_tare_returns_only_once_the_zero_has_settled(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """When tare() returns, the zero is good; no caller waits on its own."""
+    settle_s = 0.2
+    load_cell = make_load_cell(tare_settle_s=settle_s)
+
+    start = time.monotonic()
+    load_cell.tare()
+    elapsed = time.monotonic() - start
+
+    assert (
+        elapsed >= settle_s
+    ), f"tare() must wait {settle_s} s for the zero to settle, took {elapsed}"
+
+
+def test_a_refused_tare_raises(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """Nack: a calibration is running, or a cell timed out."""
+    load_cell = make_load_cell()
+    node.tare_reply = LoadCellReply.NACK
+
+    with pytest.raises(RuntimeError, match=r"refused the tare \(Nack\)"):
+        load_cell.tare()
+
+
+def test_a_tare_the_node_does_not_answer_raises(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """No answer within the reply timeout is an error, not a hang."""
+    load_cell = make_load_cell(reply_timeout_s=_SHORT_TIMEOUT_S)
+    node.tare_reply = None
+
+    with pytest.raises(RuntimeError, match="did not answer the tare"):
+        load_cell.tare()
+
+
+def test_only_ack_or_nack_answers_a_tare(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A _CAL_ push or another command's _E1_ is not the tare's answer.
+
+    Tare is the one command the firmware answers with a bare Ack or Nack.
+    """
+    load_cell = make_load_cell()
+    node.before_tare_reply = [b"_CAL_\x09", LoadCellReply.E1.value]
+
+    load_cell.tare()  # raises if _E1_ were taken for the tare's answer
+
+
+# --------------------------------------------------------------------- #
+# Watchdog
+# --------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("payload", "tag"),
+    [
+        (LoadCellTareCommand().to_bytes(), "_T_"),
+        (LoadCellCalibrateCommand(proof_mass_g=112.34).to_bytes(), "_LD_"),
+        (LoadCellParametersCommand().to_bytes(), "_PARAM_"),
+    ],
+    ids=["tare", "calibrate", "parameters"],
+)
+def test_another_senders_command_latches_a_fault(
+    make_load_cell: Callable[..., CanLoadCell],
+    node: FakeLoadCellBus,
+    payload: bytes,
+    tag: str,
+) -> None:
+    """A command to node 108 that the driver did not send stops the run.
+
+    The adapter never hands the driver its own frames (confirmed on the
+    setup), so such a frame comes from another sender, such as the
+    hydrofoil's can_ui. A tare from it would move the zero under the run,
+    a calibration would lock out the run's own tares. Even a read-only
+    dump means another tool is on the bus during a run.
+    """
+    load_cell = make_load_cell()
+
+    node.command_from_another_sender(payload)
+    node.wait_all_handled()
+
+    message = f"Another sender sent {tag} to load cell node 108"
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match=message):
+            load_cell.read()
+    with pytest.raises(RuntimeError, match=message):
+        load_cell.tare()
+
+
+def test_another_senders_command_during_startup_fails_it(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A command heard while the driver starts fails the startup."""
+    node.command_from_another_sender(LoadCellTareCommand().to_bytes())
+
+    with pytest.raises(
+        RuntimeError, match="Another sender sent _T_ to load cell node 108"
+    ):
+        make_load_cell()
+
+    assert node.close_calls == 1, "A failed startup must release the channel"
+
+
+def test_the_first_command_from_another_sender_is_the_one_reported(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """Later commands keep the first fault; one with no tag shows raw."""
+    load_cell = make_load_cell()
+
+    node.command_from_another_sender(bytes([0x07]))
+    node.command_from_another_sender(LoadCellTareCommand().to_bytes())
+    node.wait_all_handled()
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"Another sender sent b'\\x07' to load cell node 108",
+    ):
+        load_cell.read()
+
+
+# --------------------------------------------------------------------- #
+# Close
+# --------------------------------------------------------------------- #
+def test_close_ends_the_thread_and_releases_the_channel(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """close() joins the RX thread and takes the channel bus-off."""
+    before = set(threading.enumerate())
+    load_cell = make_load_cell()
+
+    load_cell.close()
+
+    left = [t for t in threading.enumerate() if t not in before]
+    assert left == [], f"close() must end the RX thread, left {left}"
+    assert node.bus_off_calls == 1, "close() must take the channel bus-off"
+    assert node.close_calls == 1, "close() must release the channel"
+
+
+def test_close_is_idempotent(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A second close() does nothing."""
+    load_cell = make_load_cell()
+
+    load_cell.close()
+    load_cell.close()
+
+    assert node.close_calls == 1, "A second close() must not close again"
+
+
+def test_context_manager_closes(node: FakeLoadCellBus) -> None:
+    """``with CanLoadCell(...)`` releases the channel and the lock."""
+    with CanLoadCell(stale_after_s=_NO_STALE_WINDOW_S):
+        pass
+
+    assert node.close_calls == 1, "Leaving the with block must close"
+    with CanBusLock(0, "operator") as tool:
+        assert tool.held, "Leaving the with block must release the run lock"
