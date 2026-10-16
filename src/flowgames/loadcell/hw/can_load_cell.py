@@ -4,19 +4,21 @@ Threading model
 ---------------
 One daemon RX thread (:meth:`CanLoadCell._rx_loop`) reads every frame on
 the channel and sorts it by ID: the node's telemetry becomes the latest
-reading (and is handed to the ``on_reading`` callback, outside a tare),
-its replies answer a waiting tare, a command to the node that
-this driver did not send latches a fault, and every other frame (the
-joints', other drivers') is ignored. Nothing streams to the node, so there
-is no sending thread: :meth:`CanLoadCell.tare` writes from the caller's
-thread.
+reading (and is handed to the ``on_reading`` callback, outside a tare);
+its replies answer the waiting request, a tare or a command, its ``_CAL_``
+pushes are queued in order, and the frames of a parameter dump are
+reassembled; a command to the node that this driver did not send latches
+a fault; and every other frame (the joints', other drivers') is ignored.
+Nothing streams to the node, so there is no sending thread: requests are
+written from the caller's thread, one at a time.
 
 Lifecycle
 ---------
 Construction takes the run lock on the channel
 (:class:`flowgames.can.CanBusLock`), so no operator tool can use the bus
-while forces are read, then opens the channel and waits for a first
-reading. ``close()`` ends the thread, releases the channel, then the lock.
+while forces are read, or the operator lock when the operator tool builds
+the driver, then opens the channel and waits for a first reading.
+``close()`` ends the thread, releases the channel, then the lock.
 
 Watchdog
 --------
@@ -29,10 +31,11 @@ The RX thread latches it as a fault naming the command, and every later
 
 import contextlib
 import math
+import queue
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, Protocol
 
 import goggles as gg
 import numpy as np
@@ -41,17 +44,24 @@ from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBitrate,
     CanBusLock,
+    CanBusRole,
     to_canlib_bitrate,
 )
 from flowgames.logging import get_loggers
 
 from ..load_cell import LoadCell, ReadingCallback
 from .protocol import (
+    CalibrationError,
+    CalibrationStage,
+    LoadCellCalibrateCommand,
+    LoadCellParametersCommand,
     LoadCellReading,
     LoadCellReply,
     LoadCellTareCommand,
     MessageType,
+    ParameterDumpAssembler,
     arbitration_id,
+    decode_calibration_status,
     decode_reply,
 )
 
@@ -86,13 +96,31 @@ _TARE = LoadCellTareCommand().to_bytes()
 # The only replies that answer a tare; every other command is answered
 # with _OK_, _E1_ or _E2_.
 _TARE_ANSWERS = frozenset({LoadCellReply.ACK, LoadCellReply.NACK})
+_COMMAND_ANSWERS = frozenset(
+    {LoadCellReply.OK, LoadCellReply.E1, LoadCellReply.E2}
+)
+
+_PARAMETERS = LoadCellParametersCommand().to_bytes()
+
+# A _CAL_ push: the stage, and the reason when the stage is ERROR.
+CalibrationStatus = tuple[CalibrationStage, CalibrationError | None]
+
+
+class _Command(Protocol):
+    """Any of the protocol's commands."""
+
+    def to_bytes(self) -> bytes:
+        """The command's exact payload."""
+        ...
 
 
 class CanLoadCell(LoadCell):
     """Hardware driver for the lift/drag load cell on the CAN bus.
 
     :meth:`read` returns the latest ``[lift, drag]`` in mN; :meth:`tare`
-    zeroes both channels on the load they carry now.
+    zeroes both channels on the load they carry now. The operator tool
+    also uses :meth:`send`, :meth:`next_calibration_status` and
+    :meth:`read_parameters`.
     """
 
     def __init__(
@@ -106,6 +134,7 @@ class CanLoadCell(LoadCell):
         reply_timeout_s: float = 1.0,
         tare_settle_s: float = 2.0,
         on_reading: ReadingCallback | None = None,
+        lock_role: CanBusRole = "run",
     ) -> None:
         """Opens the CAN channel and waits for the node's first reading.
 
@@ -122,6 +151,8 @@ class CanLoadCell(LoadCell):
                 ``[lift, drag]`` reading, NaN included, except from a
                 tare's ``_T_`` until its settle ends. A callback that
                 raises is logged and called again for the next reading.
+            lock_role: ``"run"`` for a run's node; ``"operator"`` for the
+                operator tool, which must have the bus to itself.
 
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
@@ -155,11 +186,21 @@ class CanLoadCell(LoadCell):
         # they predate the last tare's settled zero.
         self._valid_after = -math.inf
         self._settling = False
-        self._awaiting_tare = False
-        self._tare_answer: LoadCellReply | None = None
+        # The request waiting for an answer: the replies that answer it,
+        # and the first one that came.
+        self._awaiting: frozenset[LoadCellReply] = frozenset()
+        self._answer: LoadCellReply | None = None
+        # A parameter dump being reassembled, and its result.
+        self._dump: ParameterDumpAssembler | None = None
+        self._parameters: dict[str, str] | None = None
+        # Every _CAL_ push, in order; a malformed one as its ValueError.
+        self._statuses: queue.Queue[CalibrationStatus | ValueError] = (
+            queue.Queue()
+        )
         self._fault: str | None = None
 
-        self._tare_lock = threading.Lock()
+        # One request at a time: a tare, a command, or a dump.
+        self._request_lock = threading.Lock()
         self._rx_stop = threading.Event()
         self._closed = False
         self._can_no_msg: type[BaseException] = _canlib_module.CanNoMsg
@@ -168,7 +209,7 @@ class CanLoadCell(LoadCell):
             f"Connecting to the load cell, node {node}, on CAN channel "
             f"{channel} ({bitrate.value})."
         )
-        self._bus_lock = CanBusLock(channel, "run")
+        self._bus_lock = CanBusLock(channel, lock_role)
         self._ch = self._open_locked_channel(to_canlib_bitrate(bitrate))
         try:
             self._rx_thread = threading.Thread(
@@ -300,24 +341,38 @@ class CanLoadCell(LoadCell):
                 )
 
     def _on_reply(self, data: bytes) -> None:
-        """Hands a waiting tare its Ack or Nack; ignores everything else.
+        """Sorts the reply ID's frames: pushes, answers and the dump.
 
-        ``_CAL_`` pushes and the parameter dump share the reply ID, and so
-        do the other commands' ``_OK_``/``_E1_``/``_E2_``; none of them
-        answers a tare.
+        A ``_CAL_`` push is queued for :meth:`next_calibration_status`. A
+        reply code answers the waiting request only if it is one of that
+        request's answers: ``Ack``/``Nack`` for a tare, ``_OK_``/``_E1_``/
+        ``_E2_`` for anything else. Any other frame is a piece of a
+        parameter dump, if one is awaited, and is ignored otherwise.
         """
         try:
-            reply = decode_reply(data)
-        except ValueError:
+            status = decode_calibration_status(data)
+        except ValueError as exc:
+            self._statuses.put(exc)
             return
+        if status is not None:
+            self._statuses.put(status)
+            return
+        try:
+            reply: LoadCellReply | None = decode_reply(data)
+        except ValueError:
+            reply = None
         with self._state:
-            if (
-                self._awaiting_tare
-                and reply in _TARE_ANSWERS
-                and self._tare_answer is None
-            ):
-                self._tare_answer = reply
-                self._state.notify_all()
+            if reply is not None:
+                if reply in self._awaiting and self._answer is None:
+                    self._answer = reply
+                    self._state.notify_all()
+                return
+            if self._dump is not None:
+                parameters = self._dump.add(data)
+                if parameters is not None:
+                    self._parameters = parameters
+                    self._dump = None
+                    self._state.notify_all()
 
     def _on_another_senders_command(self, data: bytes) -> None:
         """Latches a fault: another sender commanded the node."""
@@ -388,15 +443,12 @@ class CanLoadCell(LoadCell):
                 calibration is running, or a cell timed out; the old zero
                 is kept), does not answer in time, or a fault is latched.
         """
-        with self._tare_lock:
+        with self._request_lock:
             self._raise_if_faulted()
             with self._state:
                 self._settling = True
-                self._awaiting_tare = True
-                self._tare_answer = None
             try:
-                self._write(_TARE)
-                answer = self._await_tare_answer()
+                answer = self._request(_TARE, _TARE_ANSWERS)
                 self._raise_if_faulted()
                 if answer is None:
                     raise RuntimeError(
@@ -412,24 +464,145 @@ class CanLoadCell(LoadCell):
                 self._rx_stop.wait(self._tare_settle_s)
             finally:
                 with self._state:
-                    self._awaiting_tare = False
                     self._settling = False
                     self._valid_after = time.perf_counter()
 
-    def _await_tare_answer(self) -> LoadCellReply | None:
-        """Waits for the tare's Ack or Nack, a fault, or the timeout.
+    # ------------------------------------------------------------------ #
+    # The operator tool's requests
+    # ------------------------------------------------------------------ #
+    def send(self, command: _Command) -> LoadCellReply:
+        """Sends a command and returns the node's answer.
+
+        Starting a calibration first forgets any ``_CAL_`` push still
+        queued, so the pushes that follow are this calibration's.
+
+        Args:
+            command: Any command but the tare, which has :meth:`tare`.
 
         Returns:
-            The answer, or None if none came in time.
+            ``_OK_``, or ``_E1_``/``_E2_`` when the node refuses; whether
+            a refusal is an error is the caller's call.
+
+        Raises:
+            ValueError: For a tare.
+            RuntimeError: If the node does not answer within
+                ``reply_timeout_s``, or a fault is latched.
         """
-        deadline = time.perf_counter() + self._reply_timeout_s
+        payload = command.to_bytes()
+        if payload == _TARE:
+            raise ValueError("Use tare() to tare: it waits for its settle.")
+        with self._request_lock:
+            self._raise_if_faulted()
+            if isinstance(command, LoadCellCalibrateCommand):
+                self._forget_statuses()
+            answer = self._request(payload, _COMMAND_ANSWERS)
+            self._raise_if_faulted()
+        if answer is None:
+            match = _COMMAND_TAG.match(payload)
+            name = match.group().decode() if match else repr(payload)
+            raise RuntimeError(
+                f"Load cell node {self.node} did not answer {name} within "
+                f"{self._reply_timeout_s} s."
+            )
+        return answer
+
+    def next_calibration_status(
+        self, timeout_s: float
+    ) -> CalibrationStatus | None:
+        """Waits for the next ``_CAL_`` push.
+
+        Args:
+            timeout_s: How long to wait.
+
+        Returns:
+            ``(stage, reason)``, the reason set for ``ERROR`` only, or None
+            if no push came in time.
+
+        Raises:
+            ValueError: If the push cannot be read: the tool and the node
+                disagree about the protocol.
+        """
+        try:
+            item = self._statuses.get(timeout=timeout_s)
+        except queue.Empty:
+            return None
+        if isinstance(item, ValueError):
+            raise item
+        return item
+
+    def read_parameters(self) -> dict[str, str]:
+        """Reads every saved setting with ``_PARAM_``.
+
+        Returns:
+            The settings, keys to their text values, as the node sends them.
+
+        Raises:
+            RuntimeError: If the dump does not end within
+                ``reply_timeout_s``, or a fault is latched.
+        """
+        with self._request_lock:
+            self._raise_if_faulted()
+            with self._state:
+                self._dump = ParameterDumpAssembler()
+                self._parameters = None
+            try:
+                self._write(_PARAMETERS)
+                deadline = time.perf_counter() + self._reply_timeout_s
+                with self._state:
+                    while self._parameters is None and self._fault is None:
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0:
+                            break
+                        self._state.wait(remaining)
+                    parameters = self._parameters
+            finally:
+                with self._state:
+                    self._dump = None
+            self._raise_if_faulted()
+        if parameters is None:
+            raise RuntimeError(
+                f"Load cell node {self.node} did not finish its parameter "
+                f"dump within {self._reply_timeout_s} s."
+            )
+        return parameters
+
+    def _request(
+        self, payload: bytes, answers: frozenset[LoadCellReply]
+    ) -> LoadCellReply | None:
+        """Writes a command and waits for one of its answers.
+
+        Args:
+            payload: The command's payload.
+            answers: The replies that answer it.
+
+        Returns:
+            The answer, or None if none came within ``reply_timeout_s`` or
+            a fault was latched meanwhile.
+        """
         with self._state:
-            while self._tare_answer is None and self._fault is None:
-                remaining = deadline - time.perf_counter()
-                if remaining <= 0:
-                    break
-                self._state.wait(remaining)
-            return self._tare_answer
+            self._awaiting = answers
+            self._answer = None
+        try:
+            self._write(payload)
+            deadline = time.perf_counter() + self._reply_timeout_s
+            with self._state:
+                while self._answer is None and self._fault is None:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        break
+                    self._state.wait(remaining)
+                return self._answer
+        finally:
+            with self._state:
+                self._awaiting = frozenset()
+
+    def _forget_statuses(self) -> None:
+        """Drops every queued ``_CAL_`` push."""
+        while True:
+            try:
+                self._statuses.get_nowait()
+            except queue.Empty:
+                return
 
     def _write(self, payload: bytes) -> None:
         """Writes one unpadded command frame to the node."""
