@@ -2,8 +2,9 @@
 
 Covers command routing & exact payloads, the background RX thread,
 staleness-aware feedback, malformed-frame handling, real-vs-timeout read
-errors, lifecycle/close, and the run lock that keeps operator tools off
-the channel while the motors are driven. Bus-wide motor discovery lives in
+errors, lifecycle/close, the run lock that keeps operator tools off the
+channel while the motors are driven, and the watchdog that stops the run
+when another sender commands its motors. Bus-wide motor discovery lives in
 ``test_myactuator_scan_bus.py`` and channel discovery in
 ``test_myactuator_discovery.py``.
 
@@ -23,6 +24,8 @@ import pytest
 
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.hw.myactuator.protocol import (
+    CANID_CONFIG_ARB_ID,
+    MyActuatorSetIdCommand,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -621,6 +624,139 @@ def test_the_run_lock_is_on_the_configured_channel(
         CanBusLock(1, "operator").acquire()
     with CanBusLock(0, "operator") as tool:
         assert tool.held, "Another channel must stay free"
+
+
+# --------------------------------------------------------------------- #
+# Watchdog
+# --------------------------------------------------------------------- #
+def _from_another_sender(
+    ch: FakeChannel, arb_id: int, data: bytes | bytearray
+) -> None:
+    """Another sender's command on the bus, which the driver hears."""
+    ch.push(FakeFrame(id_=arb_id, data=bytes(data), dlc=len(data)))
+
+
+@pytest.mark.parametrize(
+    ("arb_id", "data", "message"),
+    [
+        (
+            tx_id(1),
+            MyActuatorSpeedCommand(motor_id=1, speed_dps=90.0).to_bytes(),
+            "Another sender sent command 0xA2 to motor 1",
+        ),
+        (
+            tx_id(1),
+            MyActuatorStopCommand(motor_id=1).to_bytes(),
+            "Another sender sent command 0x81 to motor 1",
+        ),
+        (
+            CANID_CONFIG_ARB_ID,
+            MyActuatorSetIdCommand(new_id=7).to_bytes(),
+            "Another sender sent command 0x79 on 0x300",
+        ),
+    ],
+    ids=["speed", "stop", "set-id"],
+)
+def test_another_senders_command_latches_a_fault(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    arb_id: int,
+    data: bytes,
+    message: str,
+) -> None:
+    """A command to our motors that we did not send stops the run.
+
+    The adapter never hands the driver its own frames (confirmed on the
+    setup), so such a frame comes from another sender: a tool, or another
+    machine on the bus. Every motor obeys 0x300, where motor IDs are read
+    and changed, and the driver never uses it. Every later apply() raises,
+    so the controller ends the run with fatal().
+    """
+    act = make_actuator(motor_ids=(1,))
+
+    _from_another_sender(fake_ch, arb_id, data)
+    fake_ch.wait_frames_handled(1)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match=message):
+            act.apply({1: 0.0})
+
+
+def test_a_command_to_another_motor_is_not_another_sender(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """Motors another actuator drives on the same bus are its business."""
+    act = make_actuator(motor_ids=(1,))
+
+    _from_another_sender(
+        fake_ch,
+        tx_id(2),
+        MyActuatorSpeedCommand(motor_id=2, speed_dps=90.0).to_bytes(),
+    )
+    fake_ch.wait_frames_handled(1)
+
+    act.apply({1: 0.0})  # raises if motor 2's command were taken for ours
+
+
+def test_the_first_command_from_another_sender_is_the_one_reported(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """Later commands from another sender keep the first fault."""
+    act = make_actuator(motor_ids=(1, 2))
+
+    _from_another_sender(
+        fake_ch, tx_id(2), MyActuatorStopCommand(motor_id=2).to_bytes()
+    )
+    _from_another_sender(
+        fake_ch,
+        tx_id(1),
+        MyActuatorSpeedCommand(motor_id=1, speed_dps=90.0).to_bytes(),
+    )
+    fake_ch.wait_frames_handled(2)
+
+    with pytest.raises(
+        RuntimeError, match="Another sender sent command 0x81 to motor 2"
+    ):
+        act.apply({1: 0.0})
+
+
+def test_stop_still_zeroes_every_motor_after_a_fault(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """A latched fault blocks commands, never the stop that ends the run."""
+    act = make_actuator(motor_ids=(1, 2))
+    _from_another_sender(
+        fake_ch, tx_id(1), MyActuatorStopCommand(motor_id=1).to_bytes()
+    )
+    fake_ch.wait_frames_handled(1)
+    fake_ch.writes.clear()
+
+    act.stop()
+
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(m) for m in (1, 2)
+    ], f"stop() must still reach every motor, got {fake_ch.writes}"
+    for frame in fake_ch.writes:
+        assert (
+            frame.data
+            == MyActuatorSpeedCommand(motor_id=0, speed_dps=0.0).to_bytes()
+        ), "stop() must still send an exact zero-speed setpoint"
+
+
+def test_feedback_still_reads_after_a_fault(
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+) -> None:
+    """A latched fault blocks commands, not the speeds being reported."""
+    act = make_actuator(motor_ids=(1,))
+    _from_another_sender(
+        fake_ch, tx_id(1), MyActuatorStopCommand(motor_id=1).to_bytes()
+    )
+
+    _feed(fake_ch, motor_id=1, speed_dps=60)
+
+    assert _wait_feedback(act, 0) == pytest.approx(
+        10.0
+    ), "Feedback must keep updating after a fault"
 
 
 # --------------------------------------------------------------------- #
