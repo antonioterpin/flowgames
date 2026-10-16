@@ -16,8 +16,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 
+from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from tests.support.kstx06plus_foil_reference import (
     POSES,
     SPAN_M,
