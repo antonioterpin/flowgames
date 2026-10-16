@@ -21,7 +21,6 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Generator
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -61,12 +60,6 @@ def _as_float32(value: float) -> float:
 def _both_nan(reading: np.ndarray) -> bool:
     """Whether a ``[lift, drag]`` reading is NaN on both channels."""
     return bool(np.isnan(reading).all())
-
-
-@pytest.fixture(autouse=True)
-def _own_lock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give each test its own CAN bus locks, so none outlives its test."""
-    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
 
 
 @pytest.fixture
