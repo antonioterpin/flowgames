@@ -15,6 +15,8 @@ import math
 import struct
 
 import pytest
+
+from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.protocol import (
     CalibrationError,
     CalibrationStage,
@@ -35,8 +37,6 @@ from flowgames.loadcell.hw.protocol import (
     decode_calibration_status,
     decode_reply,
 )
-
-from flowgames.can import CanBitrate
 
 LOAD_CELL_NODE = 108
 

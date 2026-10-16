@@ -106,6 +106,14 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 ---
 
+### ⚖️ Lift/drag load cell
+
+Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus foil: a node (108) on the joints' CAN bus.
+
+**Hardware** (`loadcell/hw/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
+
+---
+
 ## 🛠️ Utility nodes
 
 These aren't tied to physical hardware--they transform data, manage filtering, or enable remote monitoring.
