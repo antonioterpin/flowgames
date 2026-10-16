@@ -30,7 +30,7 @@ tests/
                             detect-port, vision diagnostic)
     loadcell/               Lift/drag load cell config, factory, publisher,
                             launcher
-      hw/                   CAN protocol and driver (node 108)
+      hw/                   CAN protocol, driver and operator tool (node 108)
     torque/                 Sensor config, publisher, launcher
       hw/                   Hardware torque sensor (GSV3)
       sim/                  Simulated torque sensor and read loop
