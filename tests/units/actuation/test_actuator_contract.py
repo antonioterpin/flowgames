@@ -323,6 +323,41 @@ def test_every_registered_model_resolves_to_its_classes(
         ), f"{model} names {class_name}, which flowgames.actuation.hw lacks"
 
 
+@pytest.mark.parametrize("model", sorted(actuator_module.SIM_ACTUATOR_MODELS))
+def test_every_simulation_model_resolves_to_its_classes(
+    model: ActuatorModelName,
+) -> None:
+    """Each simulation entry names a class flowgames.actuation.sim exports.
+
+    Like the hardware registry, it holds class names as strings, so a twin
+    registered but not exported would fail at launch instead of here. Its
+    config class is the hardware one, which the twin shares.
+    """
+    entry = actuator_module.SIM_ACTUATOR_MODELS[model]
+    assert hasattr(fa.sim, entry.class_name), (
+        f"{model} names {entry.class_name}, which flowgames.actuation.sim"
+        " lacks"
+    )
+    assert hasattr(fa.hw, entry.config_class_name), (
+        f"{model} names {entry.config_class_name}, which"
+        " flowgames.actuation.hw lacks"
+    )
+
+
+def test_kstx06plus_has_its_own_simulated_twin() -> None:
+    """In simulation the KSTX06plus is its twin, not the generic ActuatorSim.
+
+    The generic one knows nothing of joints, limits or the foil's shape.
+    """
+    entry = actuator_module.SIM_ACTUATOR_MODELS.get("KSTX06plus")
+    assert (
+        entry is not None
+    ), "The KSTX06plus must have an entry in SIM_ACTUATOR_MODELS"
+    assert (
+        entry.class_name == "ActuatorSimKstx06Plus"
+    ), f"The KSTX06plus must be simulated by its twin, got {entry.class_name}"
+
+
 def test_kstx06plus_config_loads_from_a_yaml_dict() -> None:
     """A YAML block naming KSTX06plus loads its typed config.
 
