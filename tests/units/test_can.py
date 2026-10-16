@@ -295,6 +295,14 @@ def test_the_lock_is_free_again_after_its_with_block(tmp_path: Path) -> None:
         assert tool.held, "A tool must get the lock once the run has ended"
 
 
+def test_taking_a_held_lock_again_changes_nothing(tmp_path: Path) -> None:
+    """A tool that takes its own lock twice is not refused by itself."""
+    with can.CanBusLock(0, "operator", lock_dir=tmp_path) as tool:
+        tool.acquire()
+
+        assert tool.held, "Taking a held lock again must keep it held"
+
+
 def test_a_refused_tool_leaves_the_lock_free_once_the_run_ends(
     tmp_path: Path,
 ) -> None:
