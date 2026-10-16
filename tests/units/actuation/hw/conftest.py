@@ -1,6 +1,7 @@
 """Fixtures wiring the CAN hardware tests to the fake canlib stack.
 
-Every test here also gets its own CAN bus lock directory, so a driver a
+Every test here also gets its own CAN bus lock directory, so no test can
+block, or be refused by, a real run on this machine's bus, and a driver a
 test leaves open cannot hold a lock into the next test.
 """
 

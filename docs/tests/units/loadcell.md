@@ -3,7 +3,8 @@
 `tests/units/loadcell/` mirrors `src/flowgames/loadcell/`: the lift/drag
 load cell on CAN node 108. The driver tests run against
 `tests/support/fake_load_cell.py`, a fake node 108 on the fake Kvaser
-channel that answers like the firmware.
+channel that answers like the firmware. `conftest.py` gives every test its own
+CAN bus lock directory, so no test can touch a real run's lock.
 
 | File / Folder | What it tests |
 |---|---|
