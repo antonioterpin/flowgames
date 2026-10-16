@@ -6,11 +6,11 @@ import argparse
 
 import goggles as gg
 
-from flowgames.can import CanBitrate, to_canlib_bitrate
+from flowgames.can import CanBitrate, CanBusBusyError, to_canlib_bitrate
 from flowgames.logging import attach_console
 
 from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop
-from .helpers import parse_bitrate, parse_motor_speed
+from .helpers import logger, parse_bitrate, parse_motor_speed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -162,12 +162,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    """CLI entry point."""
+    """CLI entry point.
+
+    Returns:
+        The command's exit code, or 1 if a FlowGames run (or another
+        operator tool) is using the channel, which is logged as one error.
+    """
     parser = build_parser()
     args = parser.parse_args()
     attach_console()
     try:
         return args.func(args)
+    except CanBusBusyError as error:
+        logger.error(str(error))
+        return 1
     finally:
         gg.finish()
 
