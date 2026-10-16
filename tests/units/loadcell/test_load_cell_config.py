@@ -11,9 +11,9 @@ from typing import Any
 
 import goggles as gg
 import pytest
-from flowgames.loadcell.load_cell import LoadCellConfig
 
 from flowgames.can import CanBitrate
+from flowgames.loadcell.load_cell import LoadCellConfig
 
 
 def test_the_defaults_fit_the_setup() -> None:

@@ -13,12 +13,12 @@ from typing import Any, ClassVar
 
 import numpy as np
 import pytest
-from flowgames.loadcell.factory import get_load_cell
-from flowgames.loadcell.load_cell import LoadCell, LoadCellConfig
 
 from flowgames.can import CanBitrate
 from flowgames.loadcell import factory
+from flowgames.loadcell.factory import get_load_cell
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
+from flowgames.loadcell.load_cell import LoadCell, LoadCellConfig
 
 _FACTORY = "flowgames.loadcell.factory"
 
