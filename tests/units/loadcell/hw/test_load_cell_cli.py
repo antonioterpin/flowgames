@@ -19,10 +19,10 @@ import sys
 from collections.abc import Callable, Sequence
 
 import pytest
-from flowgames.loadcell.hw.cli import cli as cli_module
-from flowgames.loadcell.hw.cli import commands
 
 from flowgames.can import CanBusLock
+from flowgames.loadcell.hw.cli import cli as cli_module
+from flowgames.loadcell.hw.cli import commands
 from flowgames.loadcell.hw.protocol import (
     CalibrationStage,
     LoadCellReply,
