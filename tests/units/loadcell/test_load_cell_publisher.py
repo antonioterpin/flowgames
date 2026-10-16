@@ -23,7 +23,6 @@ from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 import pytest
-from flowgames.loadcell.publisher import LoadCellPublisher
 from tinyros import TinyNetworkConfig
 
 from flowgames.environment.types import FlowGamesCmd
@@ -32,6 +31,7 @@ from flowgames.loadcell.load_cell import (
     LoadCellConfig,
     ReadingCallback,
 )
+from flowgames.loadcell.publisher import LoadCellPublisher
 
 _PUBLISHER = "flowgames.loadcell.publisher"
 _TOPIC = "loadcell.forces"

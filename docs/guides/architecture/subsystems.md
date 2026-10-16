@@ -112,6 +112,8 @@ Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus fo
 
 **Interface** (`load_cell.py`): `read()` → `[lift, drag]` in mN, `tare()`, `close()`; `LoadCellConfig` holds the node's fields, the driver's arguments, the filter chain (none by default) and `tare_at_startup`. **Factory** (`factory.py`): `get_load_cell` builds the CAN driver on hardware; there is no simulated load cell yet, so a simulated run is refused.
 
+**Node** (`publisher.py`): `LoadCellPublisher` turns the driver's readings into the latest good filtered `[lift, drag]`, never NaN: a reading with a NaN is skipped and the last good value held. Its health check ends the run on a driver fault or on no good reading for `max_hold_s`. A `tare` command pauses publishing, tares, resets the filter and publishes the first post-tare value before `ready()`, so the next episode starts on the new zero.
+
 **Hardware** (`loadcell/hw/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
 
 **Driver** (`loadcell/hw/can_load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run.
