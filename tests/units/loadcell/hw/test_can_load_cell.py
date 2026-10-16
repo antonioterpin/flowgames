@@ -820,13 +820,21 @@ def test_the_first_command_from_another_sender_is_the_one_reported(
 def test_close_ends_the_thread_and_releases_the_channel(
     make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
 ) -> None:
-    """close() joins the RX thread and takes the channel bus-off."""
+    """close() joins the RX thread and takes the channel bus-off.
+
+    Only the driver's own thread is checked: the logging library may
+    start a background thread of its own the first time the driver logs.
+    """
     before = set(threading.enumerate())
     load_cell = make_load_cell()
 
     load_cell.close()
 
-    left = [t for t in threading.enumerate() if t not in before]
+    left = [
+        t
+        for t in threading.enumerate()
+        if t not in before and t.name.startswith("loadcell-rx")
+    ]
     assert left == [], f"close() must end the RX thread, left {left}"
     assert node.bus_off_calls == 1, "close() must take the channel bus-off"
     assert node.close_calls == 1, "close() must release the channel"
