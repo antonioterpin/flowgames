@@ -7,9 +7,10 @@ error naming the node); the reading (lift then drag in mN, the node's NaN
 passed through, both NaN once stale or while a tare settles, other nodes'
 frames ignored); the tare (exactly ``_T_``, answered only by ``Ack`` or
 ``Nack``, returning once the zero has settled); the reading callback the
-publisher's filter hangs on (every reading once, none from a tare); the
-watchdog (a command to node 108 that the driver did not send latches a
-fault); and close.
+publisher's filter hangs on (every reading once, none from a tare); what
+the operator tool needs (its own lock role, any command and its reply, the
+calibration's pushes, the parameter dump); the watchdog (a command to node
+108 that the driver did not send latches a fault); and close.
 
 The fake node (``tests/support/fake_load_cell.py``) answers like the
 firmware and pushes telemetry on events rather than on a clock, so a test
@@ -29,7 +30,11 @@ import pytest
 from flowgames.can import CanBusBusyError, CanBusLock
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 from flowgames.loadcell.hw.protocol import (
+    CalibrationError,
+    CalibrationStage,
     LoadCellCalibrateCommand,
+    LoadCellConfirmCommand,
+    LoadCellLiftSignCommand,
     LoadCellParametersCommand,
     LoadCellReply,
     LoadCellTareCommand,
@@ -526,6 +531,217 @@ def test_a_failing_callback_does_not_stop_the_readings(
         [4.0, 0.5]
     ), "Readings must keep arriving after a callback fails"
     assert len(calls) == 2, "The callback must still be called afterwards"
+
+
+# --------------------------------------------------------------------- #
+# The operator tool's lock
+# --------------------------------------------------------------------- #
+def test_the_operator_tool_takes_the_lock_alone(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """While the tool is open, no run starts and no other tool opens."""
+    make_load_cell(lock_role="operator")
+
+    with pytest.raises(
+        CanBusBusyError, match="An operator tool is using CAN channel 0"
+    ):
+        CanBusLock(0, "run").acquire()
+    with pytest.raises(CanBusBusyError, match="Another operator tool"):
+        CanBusLock(0, "operator").acquire()
+
+
+def test_the_operator_tool_is_refused_during_a_run(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A calibration never starts under a run; nothing is sent."""
+    with (
+        CanBusLock(0, "run"),
+        pytest.raises(
+            CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+        ),
+    ):
+        make_load_cell(lock_role="operator")
+
+    assert node.writes == [], "A refused tool must send nothing"
+
+
+# --------------------------------------------------------------------- #
+# Operator commands
+# --------------------------------------------------------------------- #
+def test_send_returns_the_nodes_answer(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A command goes out unpadded and its _OK_ comes back."""
+    load_cell = make_load_cell(lock_role="operator")
+
+    reply = load_cell.send(LoadCellLiftSignCommand(negated=True))
+
+    assert reply is LoadCellReply.OK, f"The node accepts _LN_, got {reply}"
+    assert node.commands == [b"_LN_\x01"], f"Sent {node.commands}"
+    assert node.negate_lift, "The node must have flipped lift's sign"
+
+
+def test_send_returns_a_refusal_as_the_answer(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """_E1_ and _E2_ are answers for the caller to judge, not errors."""
+    load_cell = make_load_cell(lock_role="operator")
+
+    reply = load_cell.send(LoadCellConfirmCommand())
+
+    assert (
+        reply is LoadCellReply.E1
+    ), f"_LDA_ with no calibration running is refused, got {reply}"
+
+
+def test_send_raises_when_the_node_does_not_answer(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """No answer within the reply timeout is an error, not a hang."""
+    load_cell = make_load_cell(
+        lock_role="operator", reply_timeout_s=_SHORT_TIMEOUT_S
+    )
+    node.answers = False
+
+    with pytest.raises(RuntimeError, match="did not answer _LN_"):
+        load_cell.send(LoadCellLiftSignCommand(negated=True))
+
+
+def test_send_refuses_a_tare(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A tare is answered by Ack and needs its settle: tare() does both."""
+    load_cell = make_load_cell(lock_role="operator")
+
+    with pytest.raises(ValueError, match=r"tare\(\)"):
+        load_cell.send(LoadCellTareCommand())
+
+    assert node.commands == [], "Nothing may be sent"
+
+
+def test_only_ok_e1_or_e2_answers_a_command(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A stray Ack or a _CAL_ push is not a command's answer."""
+    load_cell = make_load_cell(lock_role="operator")
+    node.before_command_reply = [b"Ack", b"_CAL_\x09"]
+
+    reply = load_cell.send(LoadCellLiftSignCommand(negated=False))
+
+    assert reply is LoadCellReply.OK, f"Only _OK_ answers here, got {reply}"
+
+
+def test_calibration_pushes_arrive_in_order(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """Each _CAL_ push is handed on as it arrives, up to each prompt."""
+    load_cell = make_load_cell(lock_role="operator")
+
+    started = load_cell.send(LoadCellCalibrateCommand(proof_mass_g=50.0))
+    first = [load_cell.next_calibration_status(1.0) for _ in range(2)]
+    confirmed = load_cell.send(LoadCellConfirmCommand())
+    second = [load_cell.next_calibration_status(1.0) for _ in range(2)]
+
+    assert started is LoadCellReply.OK, f"_LD_ must be accepted, got {started}"
+    assert first == [
+        (CalibrationStage.TARE_LIFT, None),
+        (CalibrationStage.PROMPT_LIFT, None),
+    ], f"The tare, then the first prompt, got {first}"
+    assert confirmed is LoadCellReply.OK, "_LDA_ at a prompt is accepted"
+    assert second == [
+        (CalibrationStage.SAMPLE_LIFT, None),
+        (CalibrationStage.PROMPT_UNLOAD_DRAG, None),
+    ], f"The sample, then the next prompt, got {second}"
+
+
+def test_a_failed_calibration_reports_its_reason(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """ERROR comes with the reason, such as a cell that barely responded."""
+    load_cell = make_load_cell(lock_role="operator")
+    node.calibration_failure = (
+        CalibrationStage.TARE_LIFT,
+        CalibrationError.SAMPLE_TIMEOUT,
+    )
+
+    load_cell.send(LoadCellCalibrateCommand(proof_mass_g=50.0))
+    statuses = [load_cell.next_calibration_status(1.0) for _ in range(2)]
+
+    assert statuses == [
+        (CalibrationStage.TARE_LIFT, None),
+        (CalibrationStage.ERROR, CalibrationError.SAMPLE_TIMEOUT),
+    ], f"The stage, then the error and its reason, got {statuses}"
+
+
+def test_no_push_gives_none_after_the_timeout(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """Waiting for a push that never comes ends, empty-handed."""
+    load_cell = make_load_cell(lock_role="operator")
+
+    assert (
+        load_cell.next_calibration_status(_SHORT_TIMEOUT_S) is None
+    ), "No push within the timeout must give None"
+
+
+def test_a_malformed_push_raises(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """An unknown stage means the tool and node disagree: stop, don't guess.
+
+    Following prompts for a sequence the tool cannot track would have the
+    operator hang or remove the mass at the wrong moment.
+    """
+    load_cell = make_load_cell(lock_role="operator")
+
+    node.reply(b"_CAL_\x0a")
+
+    with pytest.raises(ValueError, match="_CAL_"):
+        load_cell.next_calibration_status(1.0)
+
+
+def test_starting_a_calibration_forgets_old_pushes(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A push left over from before cannot be mistaken for this one's."""
+    load_cell = make_load_cell(lock_role="operator")
+    node.reply(b"_CAL_\x09")
+    node.wait_all_handled()
+
+    load_cell.send(LoadCellCalibrateCommand(proof_mass_g=50.0))
+    first = load_cell.next_calibration_status(1.0)
+
+    assert first == (
+        CalibrationStage.TARE_LIFT,
+        None,
+    ), f"The first push must be this calibration's, got {first}"
+
+
+def test_read_parameters_reassembles_the_dump(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """The settings come back as key=value text, from their 8-byte frames."""
+    load_cell = make_load_cell(lock_role="operator")
+    node.negate_drag = True
+
+    parameters = load_cell.read_parameters()
+
+    assert parameters["can_addr"] == "0x6C", f"Got {parameters}"
+    assert parameters["negate_rows"] == "2", "Drag's sign is bit 1"
+    assert parameters["inv_ld_milli"] == "-31", "Negative values survive"
+
+
+def test_a_dump_that_never_ends_raises(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A dump cut short is an error, not a half-read set of settings."""
+    load_cell = make_load_cell(
+        lock_role="operator", reply_timeout_s=_SHORT_TIMEOUT_S
+    )
+    node.dump_ends = False
+
+    with pytest.raises(RuntimeError, match="parameter dump"):
+        load_cell.read_parameters()
 
 
 # --------------------------------------------------------------------- #
