@@ -28,7 +28,8 @@ tests/
       replay/               Trajectory loading, temporization, replay launcher
     hw_diagnostics/         Diagnostics tooling (harness, local config,
                             detect-port, vision diagnostic)
-    loadcell/               Lift/drag load cell config, factory, publisher
+    loadcell/               Lift/drag load cell config, factory, publisher,
+                            launcher
       hw/                   CAN protocol and driver (node 108)
     torque/                 Sensor config, publisher, launcher
       hw/                   Hardware torque sensor (GSV3)

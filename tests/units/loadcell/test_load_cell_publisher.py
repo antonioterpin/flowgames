@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
 
+from flowgames.can import CanBusBusyError
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.loadcell.load_cell import (
     LoadCell,
@@ -132,6 +133,38 @@ def _with_average(window: int) -> dict[str, Any]:
             {"type": "AverageFilter", "parameters": {"window_size": window}}
         ]
     }
+
+
+# --------------------------------------------------------------------- #
+# Opening
+# --------------------------------------------------------------------- #
+def test_a_load_cell_that_will_not_open_signals_fatal_with_the_reason(
+    empty_network_config: TinyNetworkConfig,
+) -> None:
+    """The run ends at once, saying why, rather than at a startup timeout.
+
+    An operator tool left open is the likeliest cause. The node signals
+    fatal and terminated itself, since the launcher gets no node to signal
+    on, then re-raises.
+    """
+    config = LoadCellConfig.from_config({"name": "load_cell"})
+    fatal = MagicMock()
+    terminated = MagicMock()
+    refusal = CanBusBusyError("An operator tool is using CAN channel 0.")
+
+    with (
+        patch(f"{_PUBLISHER}.ComponentNode.__init__", return_value=None),
+        patch(f"{_PUBLISHER}.get_load_cell", side_effect=refusal),
+        patch.object(LoadCellPublisher, "fatal", fatal),
+        patch.object(LoadCellPublisher, "terminated", terminated),
+        pytest.raises(CanBusBusyError),
+    ):
+        LoadCellPublisher(config, empty_network_config, topic=_TOPIC)
+
+    assert fatal.call_args == call(
+        "Load cell could not start: An operator tool is using CAN channel 0."
+    ), f"fatal must carry the reason, got {fatal.call_args}"
+    terminated.assert_called_once()
 
 
 # --------------------------------------------------------------------- #
