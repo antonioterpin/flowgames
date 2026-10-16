@@ -10,6 +10,7 @@ environment
 environment-fsm
 actuation
 torque-sensor
+loadcell
 vision
 experiments
 sim-water-channel
@@ -31,6 +32,7 @@ derivable from the module path it exercises -- see
 | [FSM -- Finite State Machine](environment-fsm.md) | Detailed FSM behavior, per-agent async modes, full cycles, thread safety |
 | [Actuation](actuation.md) | Cross-backend contracts, CAN protocol, device drivers, bus and channel discovery, hardware smoke tests |
 | [Torque Sensor](torque-sensor.md) | Sensor config, publisher and launcher, GSV3 hardware sensor, simulated sensor |
+| [Load Cell](loadcell.md) | Lift/drag load cell CAN protocol |
 | [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver |
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup, trajectory replay |
 | [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake mode), RPC coupling, multi-process pipeline |
