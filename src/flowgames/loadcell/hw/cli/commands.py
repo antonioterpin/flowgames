@@ -18,6 +18,7 @@ from typing import Protocol
 
 import numpy as np
 
+from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 from flowgames.loadcell.hw.protocol import (
     CALIBRATION_ERROR_TEXT,
@@ -25,10 +26,12 @@ from flowgames.loadcell.hw.protocol import (
     CalibrationError,
     CalibrationStage,
     LoadCellAbortCommand,
+    LoadCellBitrateCommand,
     LoadCellCalibrateCommand,
     LoadCellConfirmCommand,
     LoadCellDragSignCommand,
     LoadCellLiftSignCommand,
+    LoadCellNodeAddressCommand,
     LoadCellReply,
 )
 
@@ -55,6 +58,10 @@ _WATCH_REPORT_PERIOD_S = 1.0
 # up on it. A prompt waits for the operator instead; the node itself gives
 # up on a prompt after 300 s.
 _STAGE_TIMEOUT_S = 10.0
+
+# How long ``set-node`` waits to hear the node at its new address: it saves
+# the address, then reboots.
+_REBOOT_TIMEOUT_S = 5.0
 
 # The stages a calibration shows, numbered: TARE_LIFT is 1 of 10.
 _STAGE_COUNT = len(CalibrationStage) - 1
@@ -129,11 +136,15 @@ class Session:
         load_cell: The open load cell, with the operator lock.
         console: Where to talk to the operator.
         readings: Every reading the driver hands on.
+        open_node: Opens the load cell at another address, with a startup
+            timeout, on the same channel and with the operator lock; close
+            ``load_cell`` first, since the lock admits one tool at a time.
     """
 
     load_cell: CanLoadCell
     console: Console
     readings: ReadingLog
+    open_node: Callable[[int, float], CanLoadCell]
 
 
 # ---------------------------------------------------------------------- #
@@ -245,11 +256,7 @@ def cmd_signs(args: argparse.Namespace, session: Session) -> int:
             continue
         reply = load_cell.send(command(negated=choice == "negated"))
         if reply is not LoadCellReply.OK:
-            console.say(
-                f"The node refused {tag} ({reply.value.decode()}): "
-                f"{_REFUSALS[reply]}."
-            )
-            return 1
+            return _refused(console, tag, reply)
     console.say(f"Signs now: {describe_signs(load_cell.read_parameters())}")
     return 0
 
@@ -452,10 +459,110 @@ def _show_new_calibration(session: Session) -> None:
     )
 
 
+def _confirmed(console: Console, expected: str) -> bool:
+    """Ask for ``expected`` to be typed again; Ctrl+C cancels.
+
+    Returns:
+        Whether the answer matches, ignoring case and spaces around it.
+    """
+    try:
+        answer = console.ask(
+            f"Type {expected} to confirm, anything else to cancel: "
+        )
+    except (KeyboardInterrupt, EOFError):
+        return False
+    return answer.strip().upper() == expected.upper()
+
+
+def _refused(console: Console, tag: str, reply: LoadCellReply) -> int:
+    """Say that the node refused a setting, and why it might have.
+
+    Returns:
+        1, the exit code of a refusal.
+    """
+    console.say(
+        f"The node refused {tag} ({reply.value.decode()}): "
+        f"{_REFUSALS[reply]}."
+    )
+    return 1
+
+
+def cmd_set_node(args: argparse.Namespace, session: Session) -> int:
+    """Save a new node address, then check the node answers there.
+
+    Returns:
+        0 once the node is heard at its new address; 1 when cancelled,
+        refused, or not heard there.
+    """
+    load_cell, console = session.load_cell, session.console
+    old, new = load_cell.node, args.address
+    if new == old:
+        console.say(f"Load cell node {old} is already at that address.")
+        return 0
+    console.say(
+        f"Load cell node {old} will save address {new} and reboot at it. "
+        f"Every config that names the load cell must then use node {new}."
+    )
+    if not _confirmed(console, str(new)):
+        console.say("Cancelled: nothing was sent.")
+        return 1
+    reply = load_cell.send(LoadCellNodeAddressCommand(address=new))
+    if reply is not LoadCellReply.OK:
+        return _refused(console, "_CANID_", reply)
+    load_cell.close()  # free the lock for the check at the new address
+    try:
+        renamed = session.open_node(new, _REBOOT_TIMEOUT_S)
+    except RuntimeError:
+        console.say(
+            f"The node saved address {new} but did not answer at address "
+            f"{new} within {_REBOOT_TIMEOUT_S:g} s. Check its power, then "
+            f"try --node {new} params."
+        )
+        return 1
+    renamed.close()
+    console.say(f"Load cell node {new} answers at address {new}.")
+    return 0
+
+
+def cmd_set_bitrate(args: argparse.Namespace, session: Session) -> int:
+    """Save a new bitrate, after a warning that the whole bus must match.
+
+    The node reboots onto it at once, so it is then heard only by a tool
+    or run that opens the bus at that bitrate.
+
+    Returns:
+        0 once saved; 1 when cancelled or refused.
+    """
+    load_cell, console = session.load_cell, session.console
+    rate, node = args.rate, load_cell.node
+    if rate == args.bitrate:
+        console.say(f"Load cell node {node} already runs at {rate}.")
+        return 0
+    console.say(
+        "Every node on a CAN bus must use the same bitrate, and the joints "
+        f"run at 1M. Load cell node {node} will save {rate} and reboot onto "
+        f"it; from then on it is heard only at --bitrate {rate}."
+    )
+    if not _confirmed(console, rate):
+        console.say("Cancelled: nothing was sent.")
+        return 1
+    reply = load_cell.send(LoadCellBitrateCommand(bitrate=CanBitrate(rate)))
+    if reply is not LoadCellReply.OK:
+        return _refused(console, "_CAN_", reply)
+    console.say(
+        f"Load cell node {node} saved {rate} and is rebooting onto it. To "
+        f"reach it again: python -m flowgames.loadcell.hw.cli --bitrate "
+        f"{rate} --node {node} params"
+    )
+    return 0
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace, Session], int]] = {
     "tare": cmd_tare,
     "signs": cmd_signs,
     "params": cmd_params,
     "watch": cmd_watch,
     "calibrate": cmd_calibrate,
+    "set-node": cmd_set_node,
+    "set-bitrate": cmd_set_bitrate,
 }

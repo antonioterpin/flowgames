@@ -135,7 +135,7 @@ Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus fo
 
 **Driver** (`loadcell/hw/can_load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
 
-**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), and `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the hydrofoil `can_ui`'s words.
+**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the hydrofoil `can_ui`'s words, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
 
 ---
 
