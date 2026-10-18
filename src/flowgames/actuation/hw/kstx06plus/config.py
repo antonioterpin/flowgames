@@ -22,6 +22,18 @@ JOINT_ANGLE_LIMIT_DEG = 5.0
 JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(0.6)
 JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(0.8)
 
+# The foil's joints, joint 1 first: joint N is node 100+N.
+FOIL_JOINT_NODES: tuple[int, ...] = (101, 102, 103, 104, 105, 106, 107)
+
+# How each joint is mounted, joint 1 first: its angle in the foil's frame is
+# sign * the servo's own angle. Odd joints turn positive their own way, even
+# joints the other, as chosen at the setup on 2026-10-18: the negative of the
+# hydrofoil repository's JOINT_DIRECTION_SIGN. Every config uses it, as
+# its default and its only accepted signs: a wrong sign mirrors its joint
+# without any error, since the driver applies it to command and feedback
+# alike.
+JOINT_MOUNTING_SIGNS: tuple[int, ...] = (1, -1, 1, -1, 1, -1, 1)
+
 _MAX_NODE = 0xFF
 
 
@@ -103,31 +115,50 @@ def _coerce_joint_nodes(config: ActuatorConfigKstx06Plus) -> tuple[int, ...]:
 
 
 def _coerce_joint_signs(
-    config: ActuatorConfigKstx06Plus, n_joints: int
+    config: ActuatorConfigKstx06Plus, nodes: tuple[int, ...]
 ) -> None:
-    """Validates one direction sign per joint and stores them as a tuple.
+    """Gives each joint its mounting sign, or checks the signs given match.
+
+    Each node's sign is its joint's, from ``JOINT_MOUNTING_SIGNS``, whatever
+    subset and order of the foil's joints the config lists.
 
     Args:
-        config: Configuration whose signs are normalized in place.
-        n_joints: Number of configured joint nodes.
+        config: Configuration whose signs are set or normalized in place.
+        nodes: The configured joint nodes, already validated.
 
     Raises:
-        ValueError: If the signs are missing, their count differs from the
-            joints, or a sign is not +1 or -1.
+        ValueError: If a node is not one of the foil's joints, or the signs
+            given are the wrong count, not +1 or -1, or differ from how a
+            joint is mounted.
     """
+    mounting = dict(zip(FOIL_JOINT_NODES, JOINT_MOUNTING_SIGNS, strict=True))
+    for node in nodes:
+        if node not in mounting:
+            raise ValueError(
+                f"joint node {node} is not one of the foil's joints, nodes "
+                f"{FOIL_JOINT_NODES[0]} to {FOIL_JOINT_NODES[-1]} (joint N is "
+                "node 100+N), so its direction sign is unknown."
+            )
+    expected = tuple(mounting[node] for node in nodes)
     if config.joint_signs is None:
-        raise ValueError(
-            "joint_signs is required for KSTX06plus and was not set. It is"
-            " normally injected by the experiment from its joint preset."
-        )
+        object.__setattr__(config, "joint_signs", expected)
+        return
     signs = tuple(config.joint_signs)
-    if len(signs) != n_joints:
+    if len(signs) != len(nodes):
         raise ValueError(
             "joint_signs must have one entry per joint node"
-            f" ({n_joints}), got {len(signs)}."
+            f" ({len(nodes)}), got {len(signs)}."
         )
     if any(sign not in (1, -1) for sign in signs):
         raise ValueError(f"Each joint sign must be +1 or -1, got {signs}.")
+    for node, sign, mounted in zip(nodes, signs, expected, strict=True):
+        if sign != mounted:
+            raise ValueError(
+                "joint_signs do not match how the foil's joints are mounted: "
+                f"joint node {node} has sign {sign:+d}, but it is mounted "
+                f"{mounted:+d}. Leave joint_signs out, and each joint gets "
+                "its mounting's."
+            )
     object.__setattr__(config, "joint_signs", tuple(int(s) for s in signs))
 
 
@@ -184,11 +215,13 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     Attributes:
         channel: Kvaser CAN channel index (0-based).
         bitrate: CAN bus bitrate; must match every other node on the bus.
-        joint_nodes: CAN node address of each joint, in joint order.
-            Required: there is no safe default for which nodes to command.
+        joint_nodes: CAN node address of each joint, in joint order,
+            each one of the foil's (``FOIL_JOINT_NODES``). Required: there
+            is no safe default for which nodes to command.
         joint_signs: Direction sign (+1 or -1) of each joint, in joint
-            order. Required: a silent default would turn mounted-reversed
-            joints the wrong way.
+            order. Defaults to, and must equal, how each listed joint is
+            mounted (``JOINT_MOUNTING_SIGNS``): a wrong sign would mirror
+            its joint without any error.
         max_angle_deg: Angle reached at a normalized command of +/-1, in
             degrees. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_ANGLE_LIMIT_DEG``.
@@ -244,7 +277,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             raise ValueError("channel must be a non-negative integer.")
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
-        _coerce_joint_signs(self, len(nodes))
+        _coerce_joint_signs(self, nodes)
         for field, ceiling, ceiling_name in (
             (
                 "max_angle_deg",

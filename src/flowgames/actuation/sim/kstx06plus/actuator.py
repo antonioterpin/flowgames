@@ -8,9 +8,10 @@ joint's velocity and acceleration limits. Its feedback is the generator's
 angles, a servo that tracks its setpoint perfectly.
 
 The twin works in geometric degrees throughout, the kinematics' frame, so
-it never applies the joints' direction signs. It does check them: a wrong
-sign would be invisible in the feedback, on the real foil too, so the twin
-refuses a ``joint_signs`` unlike the foil's mounting when it is built.
+it never applies the joints' direction signs; its config, shared with the
+hardware, refuses any signs unlike the foil's mounting. It needs the
+foil's 7 joints, 101 to 107 in order, since the geometry takes the angles
+in joint order.
 FlowGames' angles are the negative of the hydrofoil repository's, whose
 frame the foil geometry keeps, so the twin negates them
 (:data:`foil_geometry.HYDROFOIL_FRAME_SIGN`) before building the shape:
@@ -33,7 +34,10 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.hw.kstx06plus.actuator import SETPOINT_PERIOD_S
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.actuation.shared import trajectory
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
@@ -59,17 +63,15 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             config: The KSTX06plus config, shared with the hardware driver.
 
         Raises:
-            ValueError: If the config does not name the foil's 7 joints, or
-                its ``joint_signs`` differ from how they are mounted.
+            ValueError: If the config does not name the foil's 7 joints, in
+                order.
         """
         super().__init__(config)
         self.config = config
         # config.__post_init__ guarantees per-joint tuples, which the declared
         # (caller-permissive) field types do not capture.
         self.joint_nodes = cast("tuple[int, ...]", config.joint_nodes)
-        _check_joints(
-            self.joint_nodes, cast("tuple[int, ...]", config.joint_signs)
-        )
+        _check_joints(self.joint_nodes)
         self._max_angle_deg = cast("tuple[float, ...]", config.max_angle_deg)
         self._limits = [
             trajectory.MotionLimits(max_velocity=v, max_acceleration=a)
@@ -318,27 +320,18 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             self._channel_client = None
 
 
-def _check_joints(nodes: tuple[int, ...], signs: tuple[int, ...]) -> None:
-    """Refuses joints that are not the foil's 7, or are wrongly signed.
+def _check_joints(nodes: tuple[int, ...]) -> None:
+    """Refuses joints that are not the foil's 7, in joint order.
 
     Args:
         nodes: The config's joint nodes.
-        signs: The config's joint signs, one per node.
 
     Raises:
-        ValueError: If there are not 7 joints, or a sign differs from that
-            joint's mounting.
+        ValueError: If they are not nodes 101 to 107, in order.
     """
-    if len(nodes) != N_JOINTS:
+    if nodes != FOIL_JOINT_NODES:
         raise ValueError(
-            f"The simulated foil has {N_JOINTS} joints, but the config "
-            f"names {len(nodes)}: {nodes}."
+            f"The simulated foil has {N_JOINTS} joints, nodes "
+            f"{FOIL_JOINT_NODES} in joint order, but the config names "
+            f"{len(nodes)}: {nodes}."
         )
-    for node, sign, mounting in zip(nodes, signs, foil_geometry.MOUNTING_SIGNS):
-        if sign != mounting:
-            raise ValueError(
-                f"joint_signs do not match how the foil's joints are "
-                f"mounted: joint node {node} has sign {sign:+d}, but it is "
-                f"mounted {mounting:+d}. The foil's mounting is "
-                f"{foil_geometry.MOUNTING_SIGNS}."
-            )

@@ -12,6 +12,11 @@ repository's, so FlowGames' angles are the negative of the angles the
 geometry takes (:data:`HYDROFOIL_FRAME_SIGN`).
 """
 
+from flowgames.actuation.hw.kstx06plus.config import JOINT_MOUNTING_SIGNS
+
+SOURCE_COMMIT = "a42972b"
+"""The hydrofoil_software commit these values were copied from."""
+
 SPAN_M = 0.086
 """The skin's spanwise width, m: 86 mm since 2026-10-04 (88 mm before)."""
 
@@ -22,20 +27,13 @@ uses. FlowGames counts the other way: chosen at the setup on 2026-10-18,
 so that a positive angle turns each joint the way the operator calls
 positive."""
 
-MOUNTING_SIGNS: tuple[int, ...] = (
-    1,
-    -1,
-    1,
-    -1,
-    1,
-    -1,
-    1,
-)
+MOUNTING_SIGNS: tuple[int, ...] = JOINT_MOUNTING_SIGNS
 """How each joint is mounted, joint 1 first: FlowGames' angle = sign *
 the servo's own angle. Odd joints turn positive their own way, even
-joints the other. This is the hydrofoil repository's table
-(``JOINT_DIRECTION_SIGN``, joints 1, 3, 5 and 7 inverted, verified against
-the physical build) times :data:`HYDROFOIL_FRAME_SIGN`."""
+joints the other. The hardware config's table, the one every run uses;
+it is the hydrofoil repository's (``JOINT_DIRECTION_SIGN``, joints 1, 3,
+5 and 7 inverted, verified against the physical build) times
+:data:`HYDROFOIL_FRAME_SIGN`."""
 
 CHAIN_LENGTH_MM = 101.71
 """Joint 1 to the kinematic tip of link 7, mm."""
