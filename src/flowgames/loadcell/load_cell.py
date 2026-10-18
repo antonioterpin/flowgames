@@ -27,6 +27,17 @@ _NODE_BITRATES = frozenset(
 
 _BROADCAST_ADDRESS = 0xFF
 
+
+def _is_positive_number(value: object) -> bool:
+    """Whether ``value`` is a positive finite number, not a flag."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
 _TIMES = (
     "startup_timeout_s",
     "stale_after_s",
@@ -58,6 +69,13 @@ class LoadCellConfig(gg.PrettyConfig):
             then zeroes the flow's own drag.
         filter_configs: The filter chain each good reading goes through;
             none by default.
+        sim_topic: In simulation, the channel topic the load cell reads,
+            the one its law writes.
+        sim_rate_hz: In simulation, how often the load cell reads the
+            channel; 100 Hz, as the real one sends.
+        sim_noise_mn: In simulation, the standard deviation of the noise
+            added to lift and drag, in mN; none by default. The setup at
+            rest measured about 0.7 and 1.2.
     """
 
     name: str = "flowgames.load_cell"
@@ -73,6 +91,9 @@ class LoadCellConfig(gg.PrettyConfig):
     max_hold_s: float = 1.0
     tare_at_startup: bool = True
     filter_configs: list[gg.filters.FilterConfig] = field(default_factory=list)
+    sim_topic: str = "loadcell"
+    sim_rate_hz: float = 100.0
+    sim_noise_mn: tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self) -> None:
         """Validates every field and resolves a YAML bitrate string.
@@ -112,6 +133,34 @@ class LoadCellConfig(gg.PrettyConfig):
                 )
         if not isinstance(self.tare_at_startup, bool):
             raise ValueError("tare_at_startup must be true or false.")
+        self._check_simulated_backend()
+
+    def _check_simulated_backend(self) -> None:
+        """Validates the simulated backend's fields; a noise list to a pair.
+
+        Raises:
+            ValueError: If any of them is invalid.
+        """
+        if not isinstance(self.sim_topic, str) or not self.sim_topic:
+            raise ValueError("sim_topic must be a non-empty string.")
+        if not _is_positive_number(self.sim_rate_hz):
+            raise ValueError(
+                f"sim_rate_hz must be a positive number, got "
+                f"{self.sim_rate_hz!r}."
+            )
+        noise = self.sim_noise_mn
+        if (
+            not isinstance(noise, (list, tuple))
+            or len(noise) != 2
+            or not all(_is_positive_number(std) or std == 0 for std in noise)
+        ):
+            raise ValueError(
+                "sim_noise_mn must be two standard deviations in mN, for lift "
+                f"and drag, each 0 or more; got {noise!r}."
+            )
+        object.__setattr__(
+            self, "sim_noise_mn", (float(noise[0]), float(noise[1]))
+        )
 
     @classmethod
     def from_config(cls, config: dict) -> Self:

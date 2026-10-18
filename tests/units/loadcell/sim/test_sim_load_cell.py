@@ -20,13 +20,15 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 
 from flowgames import settings
 from flowgames.loadcell.load_cell import LoadCellConfig
+from flowgames.loadcell.sim import sim_load_cell
+from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 from flowgames.sim_water_channel.rpc import (
     ChannelStateClient,
     ChannelStateServer,
@@ -85,6 +87,15 @@ def _wait_until(
                 f"Timed out after {timeout}s waiting for {what}"
             )
         time.sleep(0.005)
+
+
+def _sim_threads() -> set[threading.Thread]:
+    """The simulated load cells' read threads alive now."""
+    return {
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "loadcell-sim" and thread.is_alive()
+    }
 
 
 def _run_channel(
@@ -276,9 +287,11 @@ def test_the_topic_is_a_setting(
     server = _run_channel(_Law(topic="forces"), pick_free_port)
     monkeypatch.setattr(settings, "CHANNEL_RPC", f"127.0.0.1:{server.port}")
     try:
-        _, readings = make_load_cell(sim_topic="forces")
+        load_cell, readings = make_load_cell(sim_topic="forces")
 
         _wait_until(lambda: bool(readings.all), "a reading from 'forces'")
+        # Before the server goes, or its thread waits on a dead channel.
+        load_cell.close()
     finally:
         server.close()
 
@@ -304,7 +317,9 @@ def test_a_failed_pull_is_survived(
     monkeypatch: pytest.MonkeyPatch,
     make_load_cell: Callable[..., tuple[SimLoadCell, _Readings]],
 ) -> None:
-    """An RPC error loses one reading, not the load cell."""
+    """An RPC error is logged and loses one reading, not the load cell."""
+    recorder = MagicMock()
+    monkeypatch.setattr(sim_load_cell, "logger", recorder)
     real_get_state = ChannelStateClient.get_state
     failures = [RuntimeError("the channel did not answer")]
 
@@ -319,12 +334,16 @@ def test_a_failed_pull_is_survived(
 
     _wait_until(lambda: bool(readings.all), "a reading after the failure")
     assert failures == [], "The first pull must have failed"
+    assert "the channel did not answer" in str(
+        recorder.warning.call_args_list
+    ), "The failure must be logged"
 
 
 def test_close_ends_the_thread_and_can_be_repeated(
     channel: None, make_load_cell: Callable[..., tuple[SimLoadCell, _Readings]]
 ) -> None:
     """Closing stops the pulls; a second close does nothing."""
+    earlier = _sim_threads()
     load_cell, readings = make_load_cell()
     _wait_until(lambda: bool(readings.all), "a first reading")
 
@@ -333,9 +352,8 @@ def test_close_ends_the_thread_and_can_be_repeated(
     count = len(readings.all)
     time.sleep(0.1)
 
-    assert not any(
-        thread.name == "loadcell-sim" and thread.is_alive()
-        for thread in threading.enumerate()
+    assert (
+        _sim_threads() - earlier == set()
     ), "Closing must end the load cell's thread"
     assert len(readings.all) == count, "No reading may come after closing"
     assert all(
