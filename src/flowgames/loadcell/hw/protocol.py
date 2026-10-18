@@ -391,6 +391,56 @@ class CalibrationError(IntEnum):
     STAGE_TIMEOUT = 0x05
 
 
+CALIBRATION_STAGE_TEXT: dict[CalibrationStage, str] = {
+    CalibrationStage.TARE_LIFT: "Taring both channels for the lift axis...",
+    CalibrationStage.PROMPT_LIFT: (
+        "Hang the proof mass on the LIFT pulley, then confirm."
+    ),
+    CalibrationStage.SAMPLE_LIFT: "Sampling the lift axis...",
+    CalibrationStage.PROMPT_UNLOAD_DRAG: (
+        "Remove the mass from the LIFT pulley, then confirm."
+    ),
+    CalibrationStage.TARE_DRAG: "Re-taring both channels for the drag axis...",
+    CalibrationStage.PROMPT_DRAG: (
+        "Hang the proof mass on the DRAG pulley, then confirm."
+    ),
+    CalibrationStage.SAMPLE_DRAG: "Sampling the drag axis...",
+    CalibrationStage.COMPUTE: "Inverting the interaction matrix...",
+    CalibrationStage.SAVE: "Saving to non-volatile memory...",
+    CalibrationStage.DONE: "Calibration complete -- S^-1 is live.",
+    CalibrationStage.ERROR: "Calibration failed.",
+}
+"""What to tell the operator at each stage.
+
+Word for word the hydrofoil ``can_ui``'s (``LOADCELL_CAL_STAGE_TEXT``),
+kept beside the stages as there: the wording belongs to the procedure, and
+a tool that worded a prompt differently would be telling the operator to
+do something subtly different at the same physical step."""
+
+
+CALIBRATION_ERROR_TEXT: dict[CalibrationError, str] = {
+    CalibrationError.SAMPLE_TIMEOUT: (
+        "ADC sample timed out during a tare or sample burst."
+    ),
+    CalibrationError.INVALID_MASS: "The node rejected the proof mass value.",
+    CalibrationError.SINGULAR_MATRIX: (
+        "Interaction matrix is singular -- a cell barely responded to "
+        "loading. Check that both cells are wired and that the mass "
+        "actually hung on the pulley."
+    ),
+    CalibrationError.NV_SAVE_FAILED: (
+        "Saving to non-volatile memory failed; the stored calibration "
+        "may be in an undefined state."
+    ),
+    CalibrationError.ABORTED_BY_HOST: "Aborted. Nothing was written.",
+    CalibrationError.STAGE_TIMEOUT: (
+        "Timed out waiting for confirmation; the sequence was abandoned."
+    ),
+}
+"""What to tell the operator for each failure, word for word the hydrofoil
+``can_ui``'s (``LOADCELL_CAL_ERROR_TEXT``)."""
+
+
 def decode_calibration_status(
     data: bytes,
 ) -> tuple[CalibrationStage, CalibrationError | None] | None:
