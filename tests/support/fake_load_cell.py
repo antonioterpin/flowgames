@@ -87,6 +87,9 @@ class FakeLoadCellBus(FakeChannel):
         self.calibration_failure: (
             tuple[CalibrationStage, CalibrationError] | None
         ) = None
+        # A calibration goes quiet once it reaches this stage, as a node
+        # that hung or lost power would.
+        self.calibration_stalls_at: CalibrationStage | None = None
         # Saved settings, as the parameter dump reports them.
         self.negate_lift = False
         self.negate_drag = False
@@ -306,6 +309,9 @@ class FakeLoadCellBus(FakeChannel):
             if failure is not None and failure[0] is stage:
                 self.calibration_stage = None
                 self.reply(b"_CAL_\xfe" + bytes([failure[1]]))
+                return
+            if stage is self.calibration_stalls_at:
+                self.calibration_stage = stage  # still running, but quiet
                 return
             if stage.waits_for_operator:
                 self.calibration_stage = stage

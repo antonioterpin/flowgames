@@ -18,6 +18,8 @@ import pytest
 
 from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.protocol import (
+    CALIBRATION_ERROR_TEXT,
+    CALIBRATION_STAGE_TEXT,
     CalibrationError,
     CalibrationStage,
     LoadCellAbortCommand,
@@ -288,6 +290,40 @@ def test_only_the_three_prompts_wait_for_the_operator() -> None:
         CalibrationStage.DONE,
         CalibrationStage.ERROR,
     }, "Only DONE and ERROR may end the sequence"
+
+
+def test_every_stage_and_reason_has_its_operator_text() -> None:
+    """Whatever the node pushes, the operator is told what it means."""
+    stages = set(CalibrationStage) - set(CALIBRATION_STAGE_TEXT)
+    reasons = set(CalibrationError) - set(CALIBRATION_ERROR_TEXT)
+
+    assert not stages, f"Stages without a text: {stages}"
+    assert not reasons, f"Reasons without a text: {reasons}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            CALIBRATION_STAGE_TEXT[CalibrationStage.PROMPT_LIFT],
+            "Hang the proof mass on the LIFT pulley, then confirm.",
+        ),
+        (
+            CALIBRATION_STAGE_TEXT[CalibrationStage.DONE],
+            "Calibration complete -- S^-1 is live.",
+        ),
+        (
+            CALIBRATION_ERROR_TEXT[CalibrationError.ABORTED_BY_HOST],
+            "Aborted. Nothing was written.",
+        ),
+    ],
+    ids=["prompt-lift", "done", "aborted"],
+)
+def test_the_texts_are_the_hydrofoil_tools_word_for_word(
+    text: str, expected: str
+) -> None:
+    """Both tools tell the operator the same thing at the same step."""
+    assert text == expected, f"Expected the can_ui's {expected!r}, got {text!r}"
 
 
 # --- The parameter dump ----------------------------------------------------
