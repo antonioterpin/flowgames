@@ -15,6 +15,7 @@ apisqueen-actuation
 maxon-actuation
 myactuator
 load-cell
+load-cell-operator
 torque-sensor
 vision
 ```
