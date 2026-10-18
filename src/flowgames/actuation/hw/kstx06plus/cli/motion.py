@@ -5,8 +5,9 @@ through the run's own driver,
 :class:`ActuatorKstx06Plus`, opened with the operator lock. It activates
 all seven joints, holding each where it stands, and streams every
 joint's setpoint through its trajectory generator, within the joint's
-velocity and acceleration limits. Angles are each joint's own degrees:
-the tool opens the driver with every direction sign +1.
+velocity and acceleration limits. Angles are in the foil's frame, as a
+run's: the tool opens the driver with FlowGames' mounting table, so an
+even joint is sent the negative of the angle asked for.
 
 Whatever happens, Ctrl+C included, every joint ends braked: returned to
 0 deg first, unless ``--stay`` asks to leave them where they are, or a
@@ -81,7 +82,7 @@ def _send_and_settle(
     Args:
         driver: The open driver.
         node: The joint to move.
-        target_deg: Its angle, in its own degrees.
+        target_deg: Its angle, in the foil's frame.
         tolerance_deg: How close counts as there.
         timeout_s: How long it has to settle.
 
