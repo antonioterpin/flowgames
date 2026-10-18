@@ -69,9 +69,8 @@ _READ_TIMEOUT_MS = 5
 _DIAG = Kstx06PlusDiagnosticCommand().to_bytes()
 _PARAM = Kstx06PlusParametersCommand().to_bytes()
 
-# The ASCII tag a command starts with, such as ``_SA_``, to name a command
-# another sender sent.
-_COMMAND_TAG = re.compile(rb"^_[A-Z0-9]+_")
+# The ASCII tag a frame starts with, such as ``_SA_`` or ``_AA_``.
+_TAG = re.compile(rb"^_[A-Z0-9]+_")
 
 
 @dataclass(frozen=True)
@@ -347,7 +346,7 @@ class JointBus:
                 reply = _as_reply(frame.data)
                 if reply is not None:
                     return reply
-        name = _tag_of(payload)
+        name = tag_of(payload)
         raise RuntimeError(
             f"Joint node {node} did not answer {name} within "
             f"{self._reply_timeout_s} s. Check the address (a new joint "
@@ -402,7 +401,7 @@ class JointBus:
         else:
             return
         raise RuntimeError(
-            f"Another sender sent {_tag_of(frame.data)} to {recipient}. "
+            f"Another sender sent {tag_of(frame.data)} to {recipient}. "
             "Close any other tool on the bus, such as the hydrofoil's "
             "can_ui, and try again."
         )
@@ -451,7 +450,14 @@ def _as_reply(data: bytes) -> Kstx06PlusReply | None:
         return None
 
 
-def _tag_of(data: bytes) -> str:
-    """A command's ASCII tag, such as ``_DIAG_``, or its bytes if untagged."""
-    match = _COMMAND_TAG.match(data)
+def tag_of(data: bytes) -> str:
+    """A frame's ASCII tag, such as ``_DIAG_``, or its bytes if untagged.
+
+    Args:
+        data: A command or telemetry payload.
+
+    Returns:
+        The tag, or the payload's ``repr`` when it starts with none.
+    """
+    match = _TAG.match(data)
     return match.group().decode() if match else repr(data)
