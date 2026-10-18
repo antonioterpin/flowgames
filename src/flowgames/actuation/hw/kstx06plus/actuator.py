@@ -17,19 +17,26 @@ Lifecycle
 ---------
 The joints boot in DIAG mode. Construction first takes the run lock on the
 channel (:class:`flowgames.can.CanBusLock`), so no operator tool can use
-the bus during the run. It then waits for telemetry from every joint,
-sends ``_DIAG_`` (resetting a joint an aborted session left active) and
-then ``_ACTIVE_``, and starts each joint's generator at rest on its
-measured angle. ``stop()`` moves every joint to 0 deg, ends the stream and
-sends ``_DIAG_``, which turns each H-bridge off. ``close()`` sends
-``_DIAG_`` straight away if ``stop()`` never ran, and releases the lock.
+the bus during the run; the KSTX06plus operator tool, which moves joints
+through this driver, takes the operator lock instead. It then waits for
+telemetry from every joint and sends ``_DIAG_`` (resetting a joint an
+aborted session left active). Each joint's ``_ACTIVE_`` is followed at
+once by an ``_SA_`` at its measured angle: an activated joint servos to
+the last setpoint it received since boot, not to where it stands, and the
+firmware handles a joint's commands in order. Each joint's generator then
+starts at rest on that angle, and the TX thread streams it as the joint's
+target until the joint is first commanded. ``stop()`` moves every joint to
+0 deg, ends the stream and sends ``_DIAG_``, which turns each H-bridge
+off. ``close()`` sends ``_DIAG_`` straight away if ``stop()`` never ran,
+and releases the lock.
 
 Watchdog
 --------
 The adapter never hands this handle its own frames, so a command on one of
-the joints' command IDs was sent by another process or machine, such as
-another CAN tool. The RX thread latches it as a fault naming the command
-and the joint, which stops the run, or fails startup.
+the joints' command IDs, or on the broadcast address's, which every joint
+obeys, was sent by another process or machine, such as the hydrofoil's
+``can_ui``. The RX thread latches it as a fault naming the command and
+where it went, which stops the run, or fails startup.
 """
 
 import contextlib
@@ -50,6 +57,7 @@ from flowgames.actuation.shared import trajectory
 from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBusLock,
+    CanBusRole,
     detect_channels,
     to_canlib_bitrate,
 )
@@ -58,6 +66,7 @@ from flowgames.utils import synchronized
 from .config import ActuatorConfigKstx06Plus
 from .protocol import (
     ANGLE_TAG,
+    BROADCAST_ADDRESS,
     Kstx06PlusActivateCommand,
     Kstx06PlusAngleTelemetry,
     Kstx06PlusDiagnosticCommand,
@@ -120,17 +129,25 @@ class ActuatorKstx06Plus(Actuator):
 
     hw: bool = True
 
-    def __init__(self, config: ActuatorConfigKstx06Plus) -> None:
+    def __init__(
+        self,
+        config: ActuatorConfigKstx06Plus,
+        *,
+        lock_role: CanBusRole = "run",
+    ) -> None:
         """Opens the CAN channel and activates every joint.
 
         Args:
             config: Configuration for the KSTX06plus joints.
+            lock_role: "run" for a run; "operator" when the KSTX06plus
+                operator tool drives the joints.
 
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
             ValueError: If the actuation mode is not 'position'.
-            CanBusBusyError: If an operator tool holds the channel; nothing
-                is sent.
+            CanBusBusyError: If the lock for ``lock_role`` is refused: an
+                operator tool holds the channel or, for the operator role,
+                a run does; nothing is sent.
             RuntimeError: If a joint is silent, does not answer, or refuses
                 to activate, or another sender commands a joint meanwhile.
                 The channel is closed, every joint sent ``_DIAG_`` and the
@@ -179,6 +196,8 @@ class ActuatorKstx06Plus(Actuator):
         self._state = threading.Condition()
         self._angles: dict[int, float] = {}
         self._angle_ts: dict[int, float] = {}
+        # Each joint's target, in wire degrees: its measured angle at
+        # activation until it is first commanded.
         self._targets: dict[int, float] = {}
         # Each joint's generator state: its last setpoint, in wire degrees,
         # and that setpoint's velocity. Seeded once the joints are active.
@@ -198,7 +217,7 @@ class ActuatorKstx06Plus(Actuator):
             f"Connecting to KSTX06plus on CAN channel {config.channel} "
             f"({config.bitrate.value}), joints: {self.joint_nodes}"
         )
-        self._bus_lock = CanBusLock(config.channel, "run")
+        self._bus_lock = CanBusLock(config.channel, lock_role)
         self._ch = self._open_locked_channel(config.channel)
         try:
             self._ch.setBusParams(to_canlib_bitrate(config.bitrate))
@@ -224,10 +243,10 @@ class ActuatorKstx06Plus(Actuator):
     # Startup
     # ------------------------------------------------------------------ #
     def _open_locked_channel(self, channel: int) -> Any:
-        """Takes the run lock, then opens the channel.
+        """Takes the bus lock, then opens the channel.
 
-        The lock comes first, so a run refused by an operator tool never
-        touches the bus; it is released again if the channel will not open.
+        The lock comes first, so a driver refused the bus never touches it;
+        the lock is released again if the channel will not open.
 
         Args:
             channel: The Kvaser channel index.
@@ -248,8 +267,10 @@ class ActuatorKstx06Plus(Actuator):
     def _activate_joints(self) -> None:
         """Waits for every joint's telemetry, then sends _DIAG_ and _ACTIVE_.
 
-        Each joint's generator then starts at rest on its measured angle,
-        so its first setpoint is where the joint already is.
+        Each _ACTIVE_ is followed at once by an _SA_ at the joint's angle,
+        measured while _DIAG_ holds it braked. Each joint's generator then
+        starts at rest on that angle and targets it, so the TX thread holds
+        the joint there until it is first commanded.
 
         Raises:
             RuntimeError: If a joint is silent, does not answer, or refuses,
@@ -258,14 +279,23 @@ class ActuatorKstx06Plus(Actuator):
         self._await_telemetry()
         self._raise_if_faulted()
         self._handshake(_DIAG, _DIAG_ACCEPTED, "_DIAG_")
-        self._handshake(_ACTIVE, _ACTIVE_ACCEPTED, "_ACTIVE_")
+        with self._state:
+            hold = {node: self._angles[node] for node in self.joint_nodes}
+        self._handshake(
+            _ACTIVE,
+            _ACTIVE_ACCEPTED,
+            "_ACTIVE_",
+            follow_up={
+                node: Kstx06PlusSetAngleCommand(angle).to_bytes()
+                for node, angle in hold.items()
+            },
+        )
         with self._state:
             self._motion = {
-                node: trajectory.MotionState(
-                    position=self._angles[node], velocity=0.0
-                )
-                for node in self.joint_nodes
+                node: trajectory.MotionState(position=angle, velocity=0.0)
+                for node, angle in hold.items()
             }
+            self._targets = dict(hold)
         self._summary_logger.info(
             f"KSTX06plus joints {self.joint_nodes} are active."
         )
@@ -298,6 +328,7 @@ class ActuatorKstx06Plus(Actuator):
         payload: bytes,
         accepted: frozenset[Kstx06PlusReply],
         name: str,
+        follow_up: dict[int, bytes] | None = None,
     ) -> None:
         """Sends ``payload`` to every joint and checks each one's reply.
 
@@ -305,6 +336,10 @@ class ActuatorKstx06Plus(Actuator):
             payload: Command frame payload to send.
             accepted: Replies that count as success.
             name: Command name, for error messages.
+            follow_up: Node -> payload written to that joint straight after
+                ``payload``, before the next joint's. A joint answers its
+                commands in order, so any reply to it comes after the one
+                checked here.
 
         Raises:
             RuntimeError: If a joint does not answer in time, or answers
@@ -317,6 +352,8 @@ class ActuatorKstx06Plus(Actuator):
         try:
             for node in self.joint_nodes:
                 self._write(node, payload)
+                if follow_up is not None:
+                    self._write(node, follow_up[node])
             replies = self._await_replies()
         finally:
             with self._state:
@@ -359,11 +396,11 @@ class ActuatorKstx06Plus(Actuator):
         """Drains the bus into joint angles, handshake replies and faults.
 
         Frames from other nodes (the load cell, other drivers) and telemetry
-        other than ``_AA_`` are ignored. A command to one of the joints was
-        sent by another sender, since the adapter never hands this handle
-        its own frames, and is latched as a fault. Only canlib's read
-        timeout counts as "nothing to do"; any other exception is logged
-        (rate-limited) and backed off from.
+        other than ``_AA_`` are ignored. A command to one of the joints, or
+        to the broadcast address, was sent by another sender, since the
+        adapter never hands this handle its own frames, and is latched as a
+        fault. Only canlib's read timeout counts as "nothing to do"; any
+        other exception is logged (rate-limited) and backed off from.
         """
         telemetry_ids = {
             arbitration_id(MessageType.TELEMETRY, n): n
@@ -373,8 +410,13 @@ class ActuatorKstx06Plus(Actuator):
             arbitration_id(MessageType.REPLY, n): n for n in self.joint_nodes
         }
         command_ids = {
-            arbitration_id(MessageType.COMMAND, n): n for n in self.joint_nodes
+            arbitration_id(MessageType.COMMAND, n): f"joint node {n}"
+            for n in self.joint_nodes
         }
+        command_ids[arbitration_id(MessageType.COMMAND, BROADCAST_ADDRESS)] = (
+            f"the broadcast address {BROADCAST_ADDRESS}, which every joint "
+            "obeys"
+        )
         consecutive_errors = 0
 
         while not self._rx_stop.is_set():
@@ -458,13 +500,19 @@ class ActuatorKstx06Plus(Actuator):
                 f"Joint node {node} reports a missing sensor (_E0_)."
             )
 
-    def _on_another_senders_command(self, node: int, data: bytes) -> None:
-        """Latches a fault: another sender commanded one of the joints."""
+    def _on_another_senders_command(self, recipient: str, data: bytes) -> None:
+        """Latches a fault: another sender commanded the joints.
+
+        Args:
+            recipient: Where the command went: one joint, or every joint
+                through the broadcast address.
+            data: The command's payload.
+        """
         match = _COMMAND_TAG.match(data)
         command = match.group().decode() if match else repr(data)
         fault = (
-            f"Another sender sent {command} to joint node {node}. Close any "
-            "other tool on the bus during a run."
+            f"Another sender sent {command} to {recipient}. Close any other "
+            "tool on the bus, such as the hydrofoil's can_ui, during a run."
         )
         with self._state:
             first = self._fault is None
@@ -489,7 +537,7 @@ class ActuatorKstx06Plus(Actuator):
     # Background TX
     # ------------------------------------------------------------------ #
     def _tx_loop(self) -> None:
-        """Sends every commanded joint's next setpoint once per period.
+        """Sends every active joint's next setpoint once per period.
 
         Ticks are scheduled against a running deadline rather than a sleep
         after each send, so the stream does not drift; after a stall it
@@ -521,13 +569,14 @@ class ActuatorKstx06Plus(Actuator):
                     )
 
     def _next_setpoints(self) -> list[tuple[int, float]]:
-        """Steps every commanded joint's generator one tick toward its target.
+        """Steps every active joint's generator one tick toward its target.
 
         Must be called with ``_state`` held. Waiters are notified, since a
         generator landing on its target is part of a joint reaching it.
 
         Returns:
-            (node, wire angle) of each commanded joint's next setpoint.
+            (node, wire angle) of each active joint's next setpoint; none
+            before the joints are activated.
         """
         setpoints = []
         for node, target in self._targets.items():

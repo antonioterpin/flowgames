@@ -28,6 +28,10 @@ SET_ANGLE_TAG = b"_SA_"
 ANGLE_TAG = b"_AA_"
 FRAME_LENGTH = 8
 
+# The address every joint obeys besides its own: the firmware's second
+# acceptance filter passes it. FlowGames never sends to it.
+BROADCAST_ADDRESS = 255
+
 _ANGLE_FORMAT = "<f"
 _TYPE_SHIFT = 24
 _NODE_SHIFT = 16
