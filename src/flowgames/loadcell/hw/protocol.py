@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import ClassVar
 
+from flowgames import can
 from flowgames.can import CanBitrate
 
 FRAME_LENGTH = 8
@@ -36,8 +37,12 @@ MIN_PROOF_MASS_G = 0.1
 BROADCAST_ADDRESS = 0xFF
 
 CALIBRATION_TAG = b"_CAL_"
-PARAMETERS_BEGIN = b"_P_BEG_"
-PARAMETERS_END = b"_P_END"
+
+# The parameter dump's reassembler and markers live in flowgames.can,
+# shared with the joints; the load cell keeps its names for them.
+PARAMETERS_BEGIN = can.PARAMETERS_BEGIN
+PARAMETERS_END = can.PARAMETERS_END
+ParameterDumpAssembler = can.ParameterDumpAssembler
 
 # The settings a complete ``_PARAM_`` dump has, as the firmware prints them.
 PARAMETER_KEYS = frozenset(
@@ -494,45 +499,3 @@ def decode_calibration_status(
         return stage, CalibrationError(body[1])
     except ValueError:
         raise ValueError(f"Unknown _CAL_ error reason in {data!r}.") from None
-
-
-class ParameterDumpAssembler:
-    """Reassembles a ``_PARAM_`` dump from its 8-byte reply frames.
-
-    The node answers ``_PARAM_`` with one text, ``_P_BEG_``, then one
-    ``key=value`` line per setting, each ending in CR LF, then ``_P_END``,
-    sent as consecutive frames of up to 8 bytes. Frames before a dump
-    begins are ignored, and a new ``_P_BEG_`` restarts the dump.
-
-    The node never resends a frame that lost arbitration, so a dump can
-    arrive with frames missing, gluing lines together. A line left without
-    ``=`` is skipped rather than raised on: a dump that is missing any of
-    :data:`PARAMETER_KEYS` is incomplete, and the caller asks again.
-    """
-
-    def __init__(self) -> None:
-        """Starts with no dump in progress."""
-        self._text: bytearray | None = None
-
-    def add(self, frame: bytes) -> dict[str, str] | None:
-        """Takes the next reply frame.
-
-        Args:
-            frame: A received CAN payload from the reply ID.
-
-        Returns:
-            The parameters, keys to their text values, once the frame that
-            ends the dump arrives; otherwise None.
-        """
-        frame = bytes(frame)
-        if frame.startswith(PARAMETERS_BEGIN):
-            self._text = bytearray()
-        if self._text is None:
-            return None
-        self._text += frame
-        if not self._text.endswith(PARAMETERS_END):
-            return None
-        text = bytes(self._text[len(PARAMETERS_BEGIN) : -len(PARAMETERS_END)])
-        self._text = None
-        lines = text.decode("ascii", errors="replace").split("\r\n")
-        return dict(line.split("=", 1) for line in lines if "=" in line)

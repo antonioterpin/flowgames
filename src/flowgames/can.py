@@ -13,6 +13,9 @@ handle it opens them with (and which its tests replace with a fake).
 ``CanBusLock`` keeps operator tools off a channel while a run uses it:
 every process on a channel hears the others' frames, so a tool's command
 and its reply would reach the run's drivers too.
+
+``ParameterDumpAssembler`` rebuilds the settings dump the joints and the
+load cell both send in answer to ``_PARAM_``.
 """
 
 import os
@@ -398,3 +401,53 @@ class CanBusLock:
     def __exit__(self, *exc_info: object) -> None:
         """Gives the lock back at the end of the ``with`` block."""
         self.release()
+
+
+# A ``_PARAM_`` dump begins and ends with these, from the joints and the
+# load cell alike.
+PARAMETERS_BEGIN = b"_P_BEG_"
+PARAMETERS_END = b"_P_END"
+
+
+class ParameterDumpAssembler:
+    """Reassembles a ``_PARAM_`` dump from its 8-byte reply frames.
+
+    The KSTX06plus joints and the load cell answer ``_PARAM_`` with the
+    same kind of text, ``_P_BEG_``, then one ``key=value`` line per
+    setting, each ending in CR LF, then ``_P_END``, sent as consecutive
+    frames of up to 8 bytes. Frames before a dump begins are ignored, and a
+    new ``_P_BEG_`` restarts the dump.
+
+    The load cell's firmware never resends a frame that lost arbitration,
+    so its dump can arrive with frames missing, gluing lines together. A
+    line left without ``=`` is skipped rather than raised on: a dump
+    missing any of the keys its node always prints is incomplete, and the
+    caller asks again.
+    """
+
+    def __init__(self) -> None:
+        """Starts with no dump in progress."""
+        self._text: bytearray | None = None
+
+    def add(self, frame: bytes) -> dict[str, str] | None:
+        """Takes the next reply frame.
+
+        Args:
+            frame: A received CAN payload from the reply ID.
+
+        Returns:
+            The parameters, keys to their text values, once the frame that
+            ends the dump arrives; otherwise None.
+        """
+        frame = bytes(frame)
+        if frame.startswith(PARAMETERS_BEGIN):
+            self._text = bytearray()
+        if self._text is None:
+            return None
+        self._text += frame
+        if not self._text.endswith(PARAMETERS_END):
+            return None
+        text = bytes(self._text[len(PARAMETERS_BEGIN) : -len(PARAMETERS_END)])
+        self._text = None
+        lines = text.decode("ascii", errors="replace").split("\r\n")
+        return dict(line.split("=", 1) for line in lines if "=" in line)
