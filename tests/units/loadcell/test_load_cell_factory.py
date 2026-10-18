@@ -13,7 +13,9 @@ from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 
+from flowgames import settings
 from flowgames.can import CanBitrate
 from flowgames.loadcell import factory
 from flowgames.loadcell.factory import get_load_cell
@@ -85,14 +87,29 @@ def test_hardware_builds_the_can_driver_from_the_config(
     ], f"The driver must be built from the config, got {stub_driver.built}"
 
 
-def test_simulation_refuses_until_there_is_a_simulated_load_cell(
+def test_simulation_builds_the_simulated_load_cell(
     monkeypatch: pytest.MonkeyPatch, config: LoadCellConfig
 ) -> None:
-    """Off hardware there is no load cell to build yet: say so."""
-    monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", False)
+    """Off hardware the load cell reads the simulated channel.
 
-    with pytest.raises(RuntimeError, match="no simulated load cell yet"):
-        get_load_cell(config)
+    Its readings go to the callback given, as the CAN driver's do.
+    """
+    monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(settings, "CHANNEL_RPC", None)
+
+    def on_reading(reading: np.ndarray) -> None:
+        del reading
+
+    load_cell = get_load_cell(config, on_reading=on_reading)
+    try:
+        assert isinstance(
+            load_cell, SimLoadCell
+        ), f"Simulation must build a SimLoadCell, got {type(load_cell)}"
+        assert (
+            load_cell.on_reading is on_reading
+        ), "The readings must go to the callback given"
+    finally:
+        load_cell.close()
 
 
 def test_each_call_builds_a_fresh_load_cell(

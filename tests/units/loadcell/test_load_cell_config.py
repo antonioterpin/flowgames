@@ -38,6 +38,58 @@ def test_the_defaults_fit_the_setup() -> None:
     ) == (0.1, 1.0, 2.0, 2.0, 1.0), "The driver's times default as designed"
 
 
+def test_the_simulated_backend_defaults_to_the_real_ones_rate() -> None:
+    """In simulation: the 'loadcell' topic, 100 Hz, no noise."""
+    config = LoadCellConfig.from_config({})
+
+    assert config.sim_topic == "loadcell", f"Got {config.sim_topic!r}"
+    assert (
+        config.sim_rate_hz == 100.0
+    ), f"The real one sends at 100 Hz, got {config.sim_rate_hz}"
+    assert config.sim_noise_mn == (
+        0.0,
+        0.0,
+    ), f"No noise by default, got {config.sim_noise_mn}"
+
+
+def test_a_yaml_noise_list_becomes_a_pair() -> None:
+    """The setup's noise at rest, as YAML would give it."""
+    config = LoadCellConfig.from_config({"sim_noise_mn": [0.7, 1.2]})
+
+    assert config.sim_noise_mn == (0.7, 1.2), f"Got {config.sim_noise_mn!r}"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"sim_topic": ""}, "sim_topic"),
+        ({"sim_rate_hz": 0}, "sim_rate_hz"),
+        ({"sim_rate_hz": math.nan}, "sim_rate_hz"),
+        ({"sim_rate_hz": True}, "sim_rate_hz"),
+        ({"sim_noise_mn": (-1.0, 0.0)}, "sim_noise_mn"),
+        ({"sim_noise_mn": (0.5,)}, "sim_noise_mn"),
+        ({"sim_noise_mn": (math.inf, 0.0)}, "sim_noise_mn"),
+        ({"sim_noise_mn": "0.7"}, "sim_noise_mn"),
+    ],
+    ids=[
+        "empty-topic",
+        "zero-rate",
+        "nan-rate",
+        "flag-rate",
+        "negative-noise",
+        "one-noise",
+        "infinite-noise",
+        "string-noise",
+    ],
+)
+def test_the_simulated_backends_fields_are_checked(
+    overrides: dict[str, Any], message: str
+) -> None:
+    """A bad simulated setting fails when the config is built."""
+    with pytest.raises(ValueError, match=message):
+        LoadCellConfig.from_config(overrides)
+
+
 def test_yaml_strings_and_dicts_are_coerced() -> None:
     """A YAML bitrate string and filter dicts become their typed values."""
     config = LoadCellConfig.from_config(
