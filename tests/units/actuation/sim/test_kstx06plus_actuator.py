@@ -289,7 +289,7 @@ def test_a_joint_count_other_than_the_foils_is_refused(
 ) -> None:
     """The foil has seven joints; its geometry needs all seven angles."""
     with pytest.raises(ValueError, match="7 joints"):
-        make_twin(joint_nodes=(101, 102, 103), joint_signs=(-1, 1, -1))
+        make_twin(joint_nodes=(101, 102, 103), joint_signs=None)
 
 
 def test_set_mode_accepts_only_position(
