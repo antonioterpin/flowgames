@@ -21,8 +21,8 @@ import struct
 from collections.abc import Callable, Iterable
 
 import pytest
-from flowgames.actuation.hw.kstx06plus.cli.bus import JointBus
 
+from flowgames.actuation.hw.kstx06plus.cli.bus import JointBus
 from flowgames.actuation.hw.kstx06plus.protocol import (
     PARAMETER_KEYS,
     Kstx06PlusDiagnosticCommand,
