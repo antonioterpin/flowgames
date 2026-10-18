@@ -8,6 +8,9 @@ the operator sees them all. A failure that ends the whole command, such
 as a bus error, raises ``RuntimeError``, which the entry point turns into
 one line and exit code 1.
 
+Angles are shown in the foil's frame, as a run's: each joint's reported
+angle times its mounting sign.
+
 None of these commands activates a joint: ``scan`` and ``watch`` only
 listen, and ``params``, ``release``, ``set-node`` and ``set-bitrate``
 send ``_DIAG_`` first.
@@ -86,11 +89,15 @@ class Session:
         console: Where to talk to the operator.
         joints: The joints to act on: those given with --node, or the
             foil's seven.
+        signs: Each joint's mounting sign, by node: the angle it reports
+            times its sign is its angle in the foil's frame. A node not
+            listed is shown as it reports.
     """
 
     bus: JointBus
     console: Console
     joints: tuple[int, ...]
+    signs: dict[int, int]
 
 
 # ---------------------------------------------------------------------- #
@@ -104,8 +111,12 @@ class _Source:
     latest: bytes
 
 
-def _describe_telemetry(data: bytes) -> tuple[str, str]:
+def _describe_telemetry(data: bytes, sign: int = 1) -> tuple[str, str]:
     """Name a telemetry frame's kind and read its value.
+
+    Args:
+        data: The frame's payload.
+        sign: The sender's mounting sign, which an angle is multiplied by.
 
     Returns:
         What the node sends, such as ``"_AA_ angle"``, and the frame's
@@ -115,7 +126,7 @@ def _describe_telemetry(data: bytes) -> tuple[str, str]:
     try:
         if data.startswith(ANGLE_TAG):
             angle = Kstx06PlusAngleTelemetry.from_bytes(data).angle_deg
-            return "_AA_ angle", f"{angle:+.3f} deg"
+            return "_AA_ angle", f"{angle * sign + 0.0:+.3f} deg"
         if data.startswith(UNCALIBRATED_TAG):
             count = Kstx06PlusUncalibratedTelemetry.from_bytes(data).adc_count
             return "_TP_ raw ADC (uncalibrated)", f"{count} counts"
@@ -155,7 +166,9 @@ def cmd_scan(args: argparse.Namespace, session: Session) -> int:
         return 1
     console.say(f"{'Node':<5} {'Sends':<30} {'Rate':>7}  Latest")
     for (node, kind), source in sorted(sources.items()):
-        _, latest = _describe_telemetry(source.latest)
+        _, latest = _describe_telemetry(
+            source.latest, session.signs.get(node, 1)
+        )
         rate = source.count / seconds
         console.say(f"{node:<5} {kind:<30} {rate:>4.0f} Hz  {latest}")
     for node, tag in commands:
@@ -198,7 +211,7 @@ def cmd_watch(args: argparse.Namespace, session: Session) -> int:
         while (remaining := start + seconds - time.monotonic()) > 0:
             period = min(_WATCH_REPORT_PERIOD_S, remaining)
             for frame in session.bus.frames(period):
-                _collect_angle(frame, angles)
+                _collect_angle(frame, angles, session.signs)
             console.say(_latest_angles(angles))
     except KeyboardInterrupt:
         console.say(f"Stopped early after {time.monotonic() - start:.1f} s.")
@@ -212,8 +225,10 @@ def cmd_watch(args: argparse.Namespace, session: Session) -> int:
     return code
 
 
-def _collect_angle(frame: HeardFrame, angles: dict[int, list[float]]) -> None:
-    """Keep an ``_AA_`` angle from a joint being watched; skip the rest."""
+def _collect_angle(
+    frame: HeardFrame, angles: dict[int, list[float]], signs: dict[int, int]
+) -> None:
+    """Keep a watched joint's ``_AA_`` angle, in the foil's frame."""
     if (
         frame.node not in angles
         or frame.message_type != MessageType.TELEMETRY
@@ -224,7 +239,8 @@ def _collect_angle(frame: HeardFrame, angles: dict[int, list[float]]) -> None:
         telemetry = Kstx06PlusAngleTelemetry.from_bytes(frame.data)
     except ValueError:
         return
-    angles[frame.node].append(telemetry.angle_deg)
+    sign = signs.get(frame.node, 1)
+    angles[frame.node].append(telemetry.angle_deg * sign + 0.0)
 
 
 def _latest_angles(angles: dict[int, list[float]]) -> str:

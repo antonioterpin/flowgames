@@ -45,7 +45,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --help
 
 **Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a joint missing, silent or refusing, a joint that did not settle, a cancelled command); `2` a mistake on the command line, found before the bus is opened. Ctrl+C ends any command with one line and releases the bus; a command that moves joints first returns every joint to 0° and brakes it (a second Ctrl+C brakes them at once), and `watch` gives the numbers so far.
 
-**Degrees:** angles are each joint's own degrees, as its `_AA_` telemetry reports them. A run works in the foil's frame instead, where joints 1, 3, 5 and 7 (nodes 101, 103, 105, 107) are mounted inverted, so a run's +2° on those joints is the tool's −2°.
+**Degrees:** every angle the tool takes or shows is in the foil's frame, as a run's: a positive angle turns each joint the way the foil counts positive. The joints are mounted alternately, so the tool sends the odd joints (101, 103, 105, 107) the angle asked for and the even joints (102, 104, 106) its negative: `move --node 102 --angle 2` sends −2° to joint 102's own sensor. This table (+1, −1, +1, −1, +1, −1, +1) is the negative of the hydrofoil repository's, so the hydrofoil control panel's +2° is the tool's −2° until that repository's table is changed too. `params` shows the firmware's settings as the joint sends them.
 
 **Several tools at once:** if another FlowGames tool that logs through goggles runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9683.sock` in front of the command, to keep their logs apart.
 

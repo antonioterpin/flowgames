@@ -14,6 +14,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.hw.kstx06plus.protocol import BROADCAST_ADDRESS
+from flowgames.actuation.sim.kstx06plus.foil_geometry import MOUNTING_SIGNS
 from flowgames.can import CanBitrate
 from flowgames.logging import attach_console
 
@@ -242,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--angle",
         type=_joint_angle,
         required=True,
-        help="Its angle, in its own degrees, within +/-5",
+        help="Its angle, in the foil's frame, within +/-5",
     )
     move.add_argument(
         "--tolerance",
@@ -360,7 +361,12 @@ def _run_passive(args: argparse.Namespace, console: Console) -> int:
         reply_timeout_s=_REPLY_TIMEOUT_S,
     )
     with bus:
-        session = Session(bus=bus, console=console, joints=joints)
+        session = Session(
+            bus=bus,
+            console=console,
+            joints=joints,
+            signs=dict(zip(JOINT_NODES, MOUNTING_SIGNS, strict=True)),
+        )
         return COMMANDS[args.command](args, session)
 
 
@@ -372,8 +378,8 @@ def _run_motion(args: argparse.Namespace, console: Console) -> int:
         channel=args.channel,
         bitrate=CanBitrate(args.bitrate),
         joint_nodes=JOINT_NODES,
-        # Each joint's own degrees, as its telemetry reports them.
-        joint_signs=(1,) * len(JOINT_NODES),
+        # The foil's frame, as a run's: even joints turn the other way.
+        joint_signs=MOUNTING_SIGNS,
         startup_timeout_s=_STARTUP_TIMEOUT_S,
         wait_timeout_s=_NEUTRAL_TIMEOUT_S,
     )
