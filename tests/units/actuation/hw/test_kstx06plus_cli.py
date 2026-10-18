@@ -14,8 +14,10 @@ also cover the commands that move joints through the run's driver:
 they stand, says how it settled, and holds it until Enter before
 returning every joint to 0 deg (or, with ``--stay``, brakes them where
 they are); and ``neutral``, which returns every joint to 0 deg and says
-where each one ended up. Whatever happens, ``Ctrl+C`` included, every
-joint ends braked.
+where each one ended up; and ``test``, the self-test, which sends each
+joint in turn to the angle and back to 0 deg, checks each settles, and
+ends with a table and how many joints passed. Whatever happens,
+``Ctrl+C`` included, every joint ends braked.
 
 The tool talks through a console; a scripted one stands in for the
 terminal, recording what is said, and lets a test send frames as soon as
@@ -859,3 +861,222 @@ def test_neutral_names_a_joint_that_did_not_get_there(
         "1 joint did not reach 0 deg; every joint is braked." in console.lines
     ), console.lines
     assert _all_braked(firmware), "Every joint must end braked"
+
+
+# --------------------------------------------------------------------- #
+# test: the self-test
+# --------------------------------------------------------------------- #
+def _rows(console: ScriptedConsole, node: int) -> list[list[str]]:
+    """The self-test table's rows for ``node``, split into fields.
+
+    A row is: joint, target, settled, settle time (``-`` or two fields,
+    ``0.84 s``), final error, overshoot, back at 0; so the last three
+    fields are always the error, the overshoot and back at 0.
+    """
+    return [
+        fields
+        for line in console.lines
+        if (fields := line.split())
+        and fields[0] == str(node)
+        and len(fields) >= 7
+    ]
+
+
+def test_the_self_test_passes_joints_that_settle_there_and_back(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Each joint to the angle and back: a row each, and all passed."""
+    console = ScriptedConsole()
+
+    code = _run(
+        ["test", "--node", "101", "--node", "103", "--angle", "1"], console
+    )
+
+    assert code == 0, f"A self-test every joint passed exits 0, got {code}"
+    assert (
+        "Joint 101 to +1.000 deg: settled in" in console.text
+    ), f"Progress must be said as it goes: {console.lines}"
+    assert any(
+        line.startswith("Joint  Target  Settled") for line in console.lines
+    ), f"The table must have its header: {console.lines}"
+    for node in (101, 103):
+        (row,) = _rows(console, node)
+        assert row[1:3] == ["+1.000", "yes"], f"{node} settled: {row}"
+        assert row[-3:] == ["+0.000", "0.000", "yes"], f"{node} is back: {row}"
+        assert 1.0 in firmware.setpoints[node], f"{node} was sent +1 deg"
+    assert "2 of 2 joints passed." in console.lines, console.lines
+    assert _all_braked(firmware), "Every joint must end braked"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "The tool must release the operator lock"
+
+
+def test_the_self_test_leaves_the_joints_not_asked_for_holding(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--node narrows the test; the other joints only hold, then return."""
+    firmware.joints[104].angle_deg = 0.5
+    console = ScriptedConsole()
+
+    _run(["test", "--node", "103", "--angle", "1"], console)
+
+    assert _rows(console, 104) == [], "Joint 104 was not asked for"
+    assert (
+        firmware.setpoints[104][0] == 0.5
+    ), "Joint 104 must first be held where it stood"
+    assert max(abs(angle) for angle in firmware.setpoints[104]) == (
+        pytest.approx(0.5)
+    ), "Joint 104 must never be sent past 0.5 deg"
+
+
+def test_a_joint_that_does_not_settle_fails_and_the_test_carries_on(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A stuck joint fails its row; the joints after it are still tested.
+
+    A 0.5 deg move takes about 0.21 s at the joints' limits, so 0.6 s is
+    enough for the joints that move, and short for the one that is stuck.
+    """
+    firmware.joints[103].follows = False
+    console = ScriptedConsole()
+
+    code = _run(
+        [
+            "test",
+            *("--node", "101", "--node", "103", "--node", "104"),
+            *("--angle", "0.5", "--timeout", "0.6"),
+        ],
+        console,
+    )
+
+    assert code == 1, f"A joint that failed must exit 1, got {code}"
+    (row,) = _rows(console, 103)
+    assert row[1:4] == ["+0.500", "no", "-"], f"103 did not settle: {row}"
+    assert row[-3] == "-0.500", f"103 stayed 0.5 deg short: {row}"
+    (after,) = _rows(console, 104)
+    assert after[2] == "yes", f"Joint 104 must still be tested: {after}"
+    assert "2 of 3 joints passed." in console.lines, console.lines
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_a_joint_that_does_not_come_back_fails(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settling at the angle is not enough: it must settle back at 0 too.
+
+    The joint already stands at +1 deg and is stuck there, so it settles
+    at once, then never comes back.
+    """
+    monkeypatch.setattr(cli_module, "_NEUTRAL_TIMEOUT_S", _SHORT_TIMEOUT_S)
+    firmware.joints[101].angle_deg = 1.0
+    firmware.joints[101].follows = False
+    console = ScriptedConsole()
+
+    code = _run(
+        ["test", "--node", "101", "--angle", "1", "--timeout", "0.3"], console
+    )
+
+    assert code == 1, f"A joint not back at 0 must exit 1, got {code}"
+    (row,) = _rows(console, 101)
+    assert row[2] == "yes", f"It did settle at +1 deg: {row}"
+    assert row[-1] == "no", f"It did not come back: {row}"
+    assert "not back at 0 deg (at +1.000 deg)" in console.text, console.lines
+    assert "0 of 1 joint passed." in console.lines, console.lines
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_both_directions_adds_the_negative_angle(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--both-directions: +angle and back, then -angle and back."""
+    console = ScriptedConsole()
+
+    code = _run(
+        ["test", "--node", "103", "--angle", "1", "--both-directions"],
+        console,
+    )
+
+    assert code == 0, f"A joint that passed both ways exits 0, got {code}"
+    targets = [row[1] for row in _rows(console, 103)]
+    assert targets == ["+1.000", "-1.000"], f"Both directions: {targets}"
+    assert -1.0 in firmware.setpoints[103], "103 was sent -1 deg"
+
+
+def test_the_self_test_runs_every_joint_by_default(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Without --node, the seven joints in turn, 101 first."""
+    console = ScriptedConsole()
+
+    code = _run(["test", "--angle", "0.5"], console)
+
+    assert code == 0, f"A self-test every joint passed exits 0, got {code}"
+    tested = [
+        int(fields[0])
+        for line in console.lines
+        if (fields := line.split()) and fields[0].isdigit() and len(fields) >= 7
+    ]
+    assert tested == list(NODES), f"Every joint in order: {tested}"
+    assert "7 of 7 joints passed." in console.lines, console.lines
+
+
+def test_the_self_test_defaults_are_the_agreed_ones() -> None:
+    """+5 deg, within 0.2 deg for 0.5 s straight, 5 s each, one direction."""
+    args = cli_module.build_parser().parse_args(["test"])
+
+    assert args.angle == 5.0, f"The default angle is 5 deg, got {args.angle}"
+    assert args.tolerance == 0.2, f"Default tolerance 0.2, got {args.tolerance}"
+    assert args.timeout == 5.0, f"Default timeout 5 s, got {args.timeout}"
+    assert not args.both_directions, "One direction by default"
+    assert motion._SETTLE_HOLD_S == 0.5, "Settled means 0.5 s straight"
+
+
+def test_ctrl_c_during_the_self_test_returns_every_joint(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Interrupted after one joint: all back to 0 deg, braked, exit 1."""
+
+    def _interrupt_after_101(text: str) -> None:
+        if text.startswith("Joint 101 to"):
+            raise KeyboardInterrupt
+
+    console = ScriptedConsole(on_say=_interrupt_after_101)
+
+    code = _run(
+        ["test", "--node", "101", "--node", "103", "--angle", "1"], console
+    )
+
+    assert code == 1, f"An interrupted self-test exits 1, got {code}"
+    assert "Interrupted" in console.text, console.text
+    assert len(_rows(console, 101)) == 1, "Joint 101's row, as far as it got"
+    assert _rows(console, 103) == [], "Joint 103 was never tested"
+    assert 1.0 not in firmware.setpoints[103], "Joint 103 never moved"
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_the_self_test_is_refused_during_a_run(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The joints are the run's: nothing is sent, and the tool says so."""
+    console = ScriptedConsole()
+
+    with CanBusLock(0, "run"):
+        code = _run(["test", "--node", "103"], console)
+
+    assert code == 1, f"A busy bus must exit with code 1, got {code}"
+    assert firmware.writes == [], "A refused self-test must send nothing"
+
+
+@pytest.mark.parametrize(
+    "angle",
+    ["0", "-1", "5.5", "nan"],
+    ids=["zero", "negative", "past-5", "nan"],
+)
+def test_the_self_test_angle_is_a_size_up_to_5_deg(
+    firmware: FakeKstx06PlusBus, angle: str
+) -> None:
+    """--angle is how far to go each way: above 0, at most 5 deg."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(["test", "--angle", angle])
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert not firmware.bus_on, "The bus must not even be opened"
