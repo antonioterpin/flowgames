@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import runpy
+import struct
 import sys
 from collections.abc import Callable, Sequence
 
@@ -24,9 +25,11 @@ from flowgames.can import CanBusLock
 from flowgames.loadcell.hw.cli import cli as cli_module
 from flowgames.loadcell.hw.cli import commands
 from flowgames.loadcell.hw.protocol import (
+    CalibrationError,
     CalibrationStage,
     LoadCellReply,
 )
+from tests.support import fake_load_cell
 from tests.support.fake_canlib import FakeCanlib, patch_canlib
 from tests.support.fake_load_cell import FakeLoadCellBus
 
@@ -374,6 +377,232 @@ def test_watch_needs_a_positive_duration(
     """A watch of no time is a usage error, before the bus is opened."""
     with pytest.raises(SystemExit) as stopped:
         _run(["watch", "--seconds", seconds])
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert node.writes == [], "Nothing may reach the bus"
+
+
+# --------------------------------------------------------------------- #
+# calibrate
+# --------------------------------------------------------------------- #
+_LD_50G = b"_LD_" + struct.pack("<f", 50.0)
+
+
+def test_a_calibration_runs_every_stage_and_shows_the_new_matrix(
+    node: FakeLoadCellBus,
+) -> None:
+    """Three Enters, ten stages, then the matrix the node now applies."""
+    console = ScriptedConsole(answers=["", "", ""])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 0, f"A completed calibration exits 0, got {code}"
+    assert node.commands == [
+        _LD_50G,
+        b"_LDA_",
+        b"_LDA_",
+        b"_LDA_",
+        b"_PARAM_",
+    ], f"_LD_, one _LDA_ per prompt, then a read-back; got {node.commands}"
+    for line in (
+        "[1/10] Taring both channels for the lift axis...",
+        "[2/10] Hang the proof mass on the LIFT pulley, then confirm.",
+        "[4/10] Remove the mass from the LIFT pulley, then confirm.",
+        "[6/10] Hang the proof mass on the DRAG pulley, then confirm.",
+        "[10/10] Calibration complete -- S^-1 is live.",
+    ):
+        assert line in console.lines, f"Missing {line!r}: {console.lines}"
+    assert (
+        "New inverse matrix: [[1.002, -0.031], [0.004, 0.998]], proof mass "
+        "50 g." in console.lines
+    ), f"The new matrix must be read back, got {console.lines}"
+
+
+def test_each_prompt_shows_the_live_reading(node: FakeLoadCellBus) -> None:
+    """Whether the mass really hangs is visible before confirming it."""
+
+    def _hang_the_mass(text: str) -> None:
+        if "Hang the proof mass on the LIFT" in text:
+            node.send_reading(1101.9, 12.0)
+            node.wait_all_handled()
+
+    console = ScriptedConsole(answers=["", "", ""], on_say=_hang_the_mass)
+
+    _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert (
+        "       now: lift 1101.9 mN, drag 12.0 mN" in console.lines
+    ), f"The prompt must show the live reading, got {console.lines}"
+
+
+def test_r_shows_the_reading_again_without_confirming(
+    node: FakeLoadCellBus,
+) -> None:
+    """Refreshing the reading never moves the sequence on."""
+    console = ScriptedConsole(answers=["r", "", "", ""])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    readings_shown = sum("now:" in line for line in console.lines)
+    assert code == 0, f"The calibration still completes, got {code}"
+    assert readings_shown == 4, f"3 prompts and 1 refresh, got {readings_shown}"
+    assert node.commands.count(b"_LDA_") == 3, "r must not confirm"
+
+
+def test_any_other_answer_asks_again(node: FakeLoadCellBus) -> None:
+    """A typo at a prompt neither confirms nor aborts."""
+    console = ScriptedConsole(answers=["yes", "", "", ""])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 0, f"The calibration still completes, got {code}"
+    assert "       Press Enter, or type r or a." in console.lines, console.lines
+    assert node.commands.count(b"_LDA_") == 3, "A typo must not confirm"
+
+
+def test_a_stale_reading_at_a_prompt_is_said(node: FakeLoadCellBus) -> None:
+    """A channel the node sends as NaN is not shown as a number."""
+
+    def _go_stale(text: str) -> None:
+        if "Hang the proof mass on the LIFT" in text:
+            node.send_reading(math.nan, 1.0)
+            node.wait_all_handled()
+
+    console = ScriptedConsole(answers=["", "", ""], on_say=_go_stale)
+
+    _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert "       now: no fresh reading" in console.lines, console.lines
+
+
+def test_a_refused_confirmation_abandons_the_sequence(
+    node: FakeLoadCellBus,
+) -> None:
+    """_E1_ to _LDA_: the node is no longer at a prompt; stop prompting."""
+
+    def _lose_the_prompt(text: str) -> None:
+        if "Hang the proof mass on the LIFT" in text:
+            node.calibration_stage = None
+
+    console = ScriptedConsole(answers=[""], on_say=_lose_the_prompt)
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"A refused confirmation exits 1, got {code}"
+    assert "The node refused _LDA_ (_E1_)" in console.text, console.text
+
+
+def test_a_aborts_and_nothing_is_written(node: FakeLoadCellBus) -> None:
+    """The node is told to abandon the sequence; the old calibration stays."""
+    console = ScriptedConsole(answers=["a"])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"An aborted calibration exits 1, got {code}"
+    assert node.commands == [_LD_50G, b"_LDX_"], f"Sent {node.commands}"
+    assert "Aborted. Nothing was written." in console.lines, console.lines
+
+
+def test_ctrl_c_aborts_too(node: FakeLoadCellBus) -> None:
+    """Interrupting the tool at a prompt still tells the node to abandon."""
+
+    class _Interrupting(ScriptedConsole):
+        def ask(self, prompt: str) -> str:
+            raise KeyboardInterrupt
+
+    console = _Interrupting()
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"An interrupted calibration exits 1, got {code}"
+    assert node.commands[-1] == b"_LDX_", f"Sent {node.commands}"
+    assert "Aborted. Nothing was written." in console.lines, console.lines
+
+
+def test_a_failed_calibration_says_why(node: FakeLoadCellBus) -> None:
+    """The node's reason, in the hydrofoil tool's words."""
+    node.calibration_failure = (
+        CalibrationStage.SAMPLE_LIFT,
+        CalibrationError.SINGULAR_MATRIX,
+    )
+    console = ScriptedConsole(answers=[""])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"A failed calibration exits 1, got {code}"
+    assert (
+        "Interaction matrix is singular -- a cell barely responded"
+        in console.text
+    ), f"The reason must be said, got {console.text!r}"
+
+
+def test_a_proof_mass_the_node_rejects_is_said(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_E2_ to _LD_: the node refuses the value."""
+    monkeypatch.setattr(fake_load_cell, "_MIN_PROOF_MASS_G", 100.0)
+    console = ScriptedConsole()
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"A rejected mass exits 1, got {code}"
+    assert "rejected the proof mass" in console.text, console.text
+
+
+def test_a_calibration_already_running_is_said(node: FakeLoadCellBus) -> None:
+    """_E1_ to _LD_: another sequence is still waiting at a prompt."""
+    node.calibration_stage = CalibrationStage.PROMPT_DRAG
+    console = ScriptedConsole()
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"A refused start exits 1, got {code}"
+    assert "already in progress" in console.text, console.text
+
+
+def test_a_node_gone_quiet_mid_calibration_is_aborted(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No push for too long between stages: abandon, do not hang."""
+    monkeypatch.setattr(commands, "_STAGE_TIMEOUT_S", 0.1)
+    node.calibration_stalls_at = CalibrationStage.SAMPLE_LIFT
+    console = ScriptedConsole(answers=[""])
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"A stalled calibration exits 1, got {code}"
+    assert node.commands[-1] == b"_LDX_", "The node must be told to abandon"
+    assert "went quiet" in console.text, console.text
+
+
+def test_a_stage_the_tool_cannot_read_aborts(node: FakeLoadCellBus) -> None:
+    """Prompting through a sequence it cannot follow would mislead you."""
+    node.before_command_reply = [b"_CAL_\x0a"]
+    console = ScriptedConsole()
+
+    code = _run(["calibrate", "--proof-mass", "50"], console)
+
+    assert code == 1, f"An unreadable stage exits 1, got {code}"
+    assert node.commands[-1] == b"_LDX_", "The node must be told to abandon"
+    assert "cannot follow" in console.text, console.text
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["--proof-mass", "0.05"],
+        ["--proof-mass", "nan"],
+        ["--proof-mass", "x"],
+    ],
+    ids=["missing", "too-light", "nan", "not-a-number"],
+)
+def test_the_proof_mass_is_required_and_real(
+    node: FakeLoadCellBus, arguments: list[str]
+) -> None:
+    """No default: the mass on the pulley is the operator's to give."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(["calibrate", *arguments])
 
     assert stopped.value.code == 2, "argparse's usage error is exit code 2"
     assert node.writes == [], "Nothing may reach the bus"
