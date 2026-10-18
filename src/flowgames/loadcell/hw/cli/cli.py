@@ -10,7 +10,7 @@ import goggles as gg
 
 from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
-from flowgames.loadcell.hw.protocol import MIN_PROOF_MASS_G
+from flowgames.loadcell.hw.protocol import BROADCAST_ADDRESS, MIN_PROOF_MASS_G
 from flowgames.logging import attach_console
 
 from .commands import (
@@ -63,6 +63,24 @@ def _proof_mass_g(value: str) -> float:
             f"got {value!r}"
         )
     return grams
+
+
+def _node_address(value: str) -> int:
+    """Parse a node address: one byte, but never the broadcast address.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not 0 to 254.
+    """
+    try:
+        address = int(value)
+    except ValueError:
+        address = -1
+    if not 0 <= address < BROADCAST_ADDRESS:
+        raise argparse.ArgumentTypeError(
+            f"must be a node address, 0 to 254 (255 is broadcast), got "
+            f"{value!r}"
+        )
+    return address
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -122,6 +140,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Your proof mass, in grams (no default)",
     )
 
+    set_node = sub.add_parser(
+        "set-node",
+        help="Save a new node address; the node reboots at it",
+    )
+    set_node.add_argument(
+        "address", type=_node_address, help="The new address, 0 to 254"
+    )
+
+    set_bitrate = sub.add_parser(
+        "set-bitrate",
+        help="Save a new bitrate; the node reboots onto it",
+    )
+    set_bitrate.add_argument(
+        "rate",
+        type=str.upper,
+        choices=_NODE_BITRATES,
+        help="The new bitrate; every node on the bus must match",
+    )
+
     watch = sub.add_parser(
         "watch", help="Print live lift and drag, then each one's mean and std"
     )
@@ -164,21 +201,29 @@ def _run(args: argparse.Namespace, console: Console) -> int:
         The command's exit code, or 1 with the reason said.
     """
     readings = ReadingLog()
-    try:
-        load_cell = CanLoadCell(
+
+    def open_node(node: int, startup_timeout_s: float) -> CanLoadCell:
+        """Open the load cell at ``node`` with the operator lock."""
+        return CanLoadCell(
             channel=args.channel,
             bitrate=CanBitrate(args.bitrate),
-            node=args.node,
-            startup_timeout_s=_STARTUP_TIMEOUT_S,
+            node=node,
+            startup_timeout_s=startup_timeout_s,
             on_reading=readings.add,
             lock_role="operator",
         )
+
+    try:
+        load_cell = open_node(args.node, _STARTUP_TIMEOUT_S)
     except (RuntimeError, ImportError) as exc:
         console.say(str(exc))
         return 1
     try:
         session = Session(
-            load_cell=load_cell, console=console, readings=readings
+            load_cell=load_cell,
+            console=console,
+            readings=readings,
+            open_node=open_node,
         )
         return COMMANDS[args.command](args, session)
     except RuntimeError as exc:
