@@ -10,11 +10,12 @@ import goggles as gg
 
 from flowgames.actuation.hw.kstx06plus.actuator import ActuatorKstx06Plus
 from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
     JOINT_ANGLE_LIMIT_DEG,
+    JOINT_MOUNTING_SIGNS,
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.hw.kstx06plus.protocol import BROADCAST_ADDRESS
-from flowgames.actuation.sim.kstx06plus.foil_geometry import MOUNTING_SIGNS
 from flowgames.can import CanBitrate
 from flowgames.logging import attach_console
 
@@ -23,7 +24,7 @@ from .bus import JointBus
 from .commands import COMMANDS, Console, Session, Terminal
 
 # The joints a command acts on without --node: the foil's seven.
-JOINT_NODES = (101, 102, 103, 104, 105, 106, 107)
+JOINT_NODES = FOIL_JOINT_NODES
 
 # How long a joint has to answer a command, or to finish its dump.
 _REPLY_TIMEOUT_S = 1.0
@@ -365,7 +366,7 @@ def _run_passive(args: argparse.Namespace, console: Console) -> int:
             bus=bus,
             console=console,
             joints=joints,
-            signs=dict(zip(JOINT_NODES, MOUNTING_SIGNS, strict=True)),
+            signs=dict(zip(JOINT_NODES, JOINT_MOUNTING_SIGNS, strict=True)),
         )
         return COMMANDS[args.command](args, session)
 
@@ -377,9 +378,9 @@ def _run_motion(args: argparse.Namespace, console: Console) -> int:
         actuator_model="KSTX06plus",
         channel=args.channel,
         bitrate=CanBitrate(args.bitrate),
+        # No joint_signs: the config gives each joint its mounting's, so
+        # the tool works in the foil's frame, as a run does.
         joint_nodes=JOINT_NODES,
-        # The foil's frame, as a run's: even joints turn the other way.
-        joint_signs=MOUNTING_SIGNS,
         startup_timeout_s=_STARTUP_TIMEOUT_S,
         wait_timeout_s=_NEUTRAL_TIMEOUT_S,
     )
