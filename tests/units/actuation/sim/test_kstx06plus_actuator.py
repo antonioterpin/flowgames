@@ -10,7 +10,11 @@ flip mask unlike the foil's mounting is refused, since a wrong sign would
 otherwise go unseen. The push: once per 10 ms tick while the joints move,
 and only then, the twin pushes the joint angles and the foil's shape at
 those angles to a real in-process channel server, starting with the
-neutral foil.
+neutral foil. FlowGames' angles are the negative of the hydrofoil
+repository's, in whose frame the geometry stays, so the shape pushed is
+the geometry's at the negated angles. ``shape_payload`` gives that push
+for any pose without a twin or a channel, and every push is exactly it,
+so a pose scored offline is scored as in a run.
 """
 
 import time
@@ -27,7 +31,10 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.sim.kstx06plus.actuator import ActuatorSimKstx06Plus
+from flowgames.actuation.sim.kstx06plus.actuator import (
+    ActuatorSimKstx06Plus,
+    shape_payload,
+)
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
@@ -352,6 +359,47 @@ def test_each_push_is_the_foil_at_its_joint_angles(
         assert np.array_equal(
             np.array(push["coordinates"]), shape.coordinates
         ), "A pushed profile must be the foil's at the joint angles"
+
+
+def test_the_shape_payload_is_the_foil_at_the_negated_angles() -> None:
+    """What the twin pushes for a pose, without a twin or a channel.
+
+    The joint angles stay FlowGames'; the shape is the geometry's at the
+    negated angles, in plain lists the channel's RPC can carry.
+    """
+    angles = [1.0, 2.0, 0.0, -1.0, 0.0, 1.0, 0.0]
+
+    payload = shape_payload(angles)
+
+    shape = foil_shape([-angle for angle in angles])
+    assert (
+        set(payload) == _PAYLOAD_KEYS
+    ), f"The payload must carry exactly {_PAYLOAD_KEYS}, got {set(payload)}"
+    assert (
+        payload["joint_angles_deg"] == angles
+    ), "The payload carries FlowGames' own angles"
+    assert (
+        payload["chord_m"] == shape.chord_m
+    ), "The chord must be the foil's at the negated angles"
+    assert payload["span_m"] == shape.span_m, "The span must be the foil's"
+    assert (
+        payload["coordinates"] == shape.coordinates.tolist()
+    ), "The profile must be the foil's at the negated angles, as a list"
+
+
+def test_each_push_is_the_shape_payload_at_its_joint_angles(
+    pushes: list[dict[str, Any]],
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """The twin pushes exactly what ``shape_payload`` gives for its angles."""
+    twin = make_twin()
+
+    twin.apply({0: 0.3, 3: -0.6, 6: 0.2}, wait=True)
+
+    for push in (pushes[0], pushes[len(pushes) // 2], pushes[-1]):
+        assert push == shape_payload(
+            push["joint_angles_deg"]
+        ), "A push must be shape_payload at the angles it carries"
 
 
 def test_nothing_is_pushed_while_the_joints_are_still(
