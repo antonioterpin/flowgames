@@ -606,3 +606,162 @@ def test_the_proof_mass_is_required_and_real(
 
     assert stopped.value.code == 2, "argparse's usage error is exit code 2"
     assert node.writes == [], "Nothing may reach the bus"
+
+
+# --------------------------------------------------------------------- #
+# set-node and set-bitrate
+# --------------------------------------------------------------------- #
+class _InterruptingConsole(ScriptedConsole):
+    """A console whose operator presses Ctrl+C at the first question."""
+
+    def ask(self, prompt: str) -> str:
+        """Interrupt instead of answering."""
+        raise KeyboardInterrupt
+
+
+def test_set_node_saves_the_address_and_finds_the_node_there(
+    node: FakeLoadCellBus,
+) -> None:
+    """Commissioning a new node: from the factory address 1 to 108."""
+    node.node = 1
+    console = ScriptedConsole(answers=["108"])
+
+    code = _run(["--node", "1", "set-node", "108"], console)
+
+    assert code == 0, f"A commissioned node exits 0, got {code}"
+    assert node.commands == [b"_CANID_\x6c"], f"Sent {node.commands}"
+    assert node.node == 108, "The node must now be at address 108"
+    assert "answers at address 108" in console.text, console.text
+
+
+def test_set_node_needs_the_address_typed_again(node: FakeLoadCellBus) -> None:
+    """A typo at the confirmation sends nothing."""
+    console = ScriptedConsole(answers=["10"])
+
+    code = _run(["set-node", "107"], console)
+
+    assert code == 1, f"A cancelled change exits 1, got {code}"
+    assert node.commands == [], f"Nothing may be sent, got {node.commands}"
+    assert "Cancelled" in console.text, console.text
+
+
+def test_ctrl_c_at_the_confirmation_sends_nothing(
+    node: FakeLoadCellBus,
+) -> None:
+    """Interrupting the question cancels the change."""
+    console = _InterruptingConsole()
+
+    code = _run(["set-node", "107"], console)
+
+    assert code == 1, f"An interrupted change exits 1, got {code}"
+    assert node.commands == [], f"Nothing may be sent, got {node.commands}"
+
+
+def test_set_node_says_when_the_node_is_not_heard_at_its_new_address(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The address was saved, but nobody answers there: say so."""
+    monkeypatch.setattr(commands, "_REBOOT_TIMEOUT_S", 0.1)
+
+    def _go_silent(text: str) -> None:
+        if "will save address" in text:
+            node.streams = False
+
+    console = ScriptedConsole(answers=["107"], on_say=_go_silent)
+
+    code = _run(["set-node", "107"], console)
+
+    assert code == 1, f"An unheard node exits 1, got {code}"
+    assert "did not answer at address 107" in console.text, console.text
+
+
+def test_a_refused_address_is_said(node: FakeLoadCellBus) -> None:
+    """The node refuses during a calibration, and keeps its address."""
+    node.calibration_stage = CalibrationStage.PROMPT_LIFT
+    console = ScriptedConsole(answers=["107"])
+
+    code = _run(["set-node", "107"], console)
+
+    assert code == 1, f"A refused change exits 1, got {code}"
+    assert "_E1_" in console.text, console.text
+    assert node.node == 108, "The node must keep its address"
+
+
+def test_set_node_to_its_own_address_changes_nothing(
+    node: FakeLoadCellBus,
+) -> None:
+    """Nothing to do, nothing asked, nothing sent."""
+    console = ScriptedConsole()
+
+    code = _run(["set-node", "108"], console)
+
+    assert code == 0, f"Nothing to do exits 0, got {code}"
+    assert node.commands == [], f"Nothing may be sent, got {node.commands}"
+    assert "already" in console.text, console.text
+
+
+@pytest.mark.parametrize("address", ["255", "256", "-1", "x"])
+def test_set_node_needs_a_node_address(
+    node: FakeLoadCellBus, address: str
+) -> None:
+    """0..254: 255 is the broadcast address, never one node's."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(["set-node", address])
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert node.writes == [], "Nothing may reach the bus"
+
+
+def test_set_bitrate_warns_then_saves_the_rate(node: FakeLoadCellBus) -> None:
+    """Every node on the bus must match; the tool says how to reach it."""
+    console = ScriptedConsole(answers=["500k"])
+
+    code = _run(["set-bitrate", "500K"], console)
+
+    assert code == 0, f"A saved bitrate exits 0, got {code}"
+    assert node.commands == [b"_CAN_\x02"], f"Sent {node.commands}"
+    assert node.bitrate_code == 2, "The node must now run at 500K"
+    assert "the joints run at 1M" in console.text, console.text
+    assert "--bitrate 500K" in console.text, console.text
+
+
+def test_set_bitrate_needs_the_rate_typed_again(node: FakeLoadCellBus) -> None:
+    """A different answer sends nothing."""
+    console = ScriptedConsole(answers=["250K"])
+
+    code = _run(["set-bitrate", "500K"], console)
+
+    assert code == 1, f"A cancelled change exits 1, got {code}"
+    assert node.commands == [], f"Nothing may be sent, got {node.commands}"
+
+
+def test_set_bitrate_to_the_current_rate_changes_nothing(
+    node: FakeLoadCellBus,
+) -> None:
+    """The tool hears the node at 1M, so the node runs at 1M already."""
+    console = ScriptedConsole()
+
+    code = _run(["set-bitrate", "1M"], console)
+
+    assert code == 0, f"Nothing to do exits 0, got {code}"
+    assert node.commands == [], f"Nothing may be sent, got {node.commands}"
+
+
+def test_a_refused_bitrate_is_said(node: FakeLoadCellBus) -> None:
+    """The node refuses during a calibration, and keeps its bitrate."""
+    node.calibration_stage = CalibrationStage.PROMPT_LIFT
+    console = ScriptedConsole(answers=["500K"])
+
+    code = _run(["set-bitrate", "500K"], console)
+
+    assert code == 1, f"A refused change exits 1, got {code}"
+    assert "_E1_" in console.text, console.text
+    assert node.bitrate_code == 3, "The node must keep its bitrate"
+
+
+def test_set_bitrate_needs_a_rate_the_node_has(node: FakeLoadCellBus) -> None:
+    """125K, 250K, 500K or 1M only."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(["set-bitrate", "2M"])
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
