@@ -13,10 +13,14 @@ claimed by the in-kernel driver, an unbound adapter, a canlib/linuxcan
 version skew, or no Kvaser hardware at all -- because "zero channels"
 alone is not actionable.
 
-Last, the bus lock keeps operator tools off a channel while a run uses it:
-a run's drivers share the lock, an operator tool needs it alone, a refusal
+The bus lock keeps operator tools off a channel while a run uses it: a
+run's drivers share the lock, an operator tool needs it alone, a refusal
 is immediate and says who holds it, and the lock ends with its process.
 Every test here keeps its locks in its own directory, never the real one.
+
+Last, the parameter dump: the joints and the load cell answer ``_PARAM_``
+with the same text, which one reassembler rebuilds from its 8-byte frames,
+parsing what is left of a dump that lost frames rather than raising.
 """
 
 import subprocess
@@ -33,6 +37,7 @@ import goggles as gg
 import pytest
 
 from flowgames import can
+from flowgames.loadcell.hw import protocol as load_cell_protocol
 from tests.support.fake_canlib import VIRTUAL_CAP, FakeCanlib, FakeChannel
 
 
@@ -395,3 +400,136 @@ def test_a_lock_needs_a_known_role_and_a_channel(
     """A lock is for a run or an operator tool, on a real channel index."""
     with pytest.raises(ValueError, match=message):
         can.CanBusLock(channel, role, lock_dir=tmp_path)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------- #
+# Parameter dump
+# --------------------------------------------------------------------- #
+# A joint's _PARAM_ dump as its firmware prints it (main.cpp,
+# CANSendParameters), here from joint 103; the values are an example.
+_JOINT_DUMP = (
+    b"_P_BEG_"
+    b"addr=0x67\r\n"
+    b"ina219=0x40\r\n"
+    b"dac_pivot=2048\r\n"
+    b"rf_over_rin_milli=4700\r\n"
+    b"iir_fc_milli_hz=20000\r\n"
+    b"iir_enabled=0\r\n"
+    b"pid_p_micro=1000\r\n"
+    b"pid_i_micro=0\r\n"
+    b"pid_d_micro=0\r\n"
+    b"jiggle_band_milli_a=150\r\n"
+    b"stall_milli_a=900\r\n"
+    b"feedback_period_ms=10\r\n"
+    b"can_addr=0x67\r\n"
+    b"can_bitrate=3\r\n"
+    b"adc_per_angle_milli=91022\r\n"
+    b"angle_span_deg_milli=12000\r\n"
+    b"deadband_deg_milli=0\r\n"
+    b"deadband_hold_i=0\r\n"
+    b"_P_END"
+)
+_JOINT_PARAMETERS = {
+    "addr": "0x67",
+    "ina219": "0x40",
+    "dac_pivot": "2048",
+    "rf_over_rin_milli": "4700",
+    "iir_fc_milli_hz": "20000",
+    "iir_enabled": "0",
+    "pid_p_micro": "1000",
+    "pid_i_micro": "0",
+    "pid_d_micro": "0",
+    "jiggle_band_milli_a": "150",
+    "stall_milli_a": "900",
+    "feedback_period_ms": "10",
+    "can_addr": "0x67",
+    "can_bitrate": "3",
+    "adc_per_angle_milli": "91022",
+    "angle_span_deg_milli": "12000",
+    "deadband_deg_milli": "0",
+    "deadband_hold_i": "0",
+}
+
+
+def _frames(data: bytes) -> list[bytes]:
+    """Split a text into the 8-byte frames a node sends it in."""
+    return [data[i : i + 8] for i in range(0, len(data), 8)]
+
+
+def test_a_joints_parameter_dump_is_reassembled_from_its_frames() -> None:
+    """Every key=value line comes back once the frame ending the dump does."""
+    assembler = can.ParameterDumpAssembler()
+    frames = _frames(_JOINT_DUMP)
+
+    partial = [assembler.add(frame) for frame in frames[:-1]]
+    parameters = assembler.add(frames[-1])
+
+    assert all(
+        result is None for result in partial
+    ), "Nothing may be returned before the dump has ended"
+    assert (
+        parameters == _JOINT_PARAMETERS
+    ), f"The dump must parse to every key and value, got {parameters}"
+
+
+def test_a_dump_with_lost_frames_parses_what_is_left() -> None:
+    """Frames lost on the bus garble lines; the dump never raises.
+
+    The load cell's firmware never resends a frame that lost arbitration,
+    so its dumps can arrive with whole frames missing (on the setup,
+    2026-10-18). Raising would stop a driver's read thread; instead a line
+    left without ``=`` is skipped, and the missing keys show the caller the
+    dump is incomplete.
+    """
+    assembler = can.ParameterDumpAssembler()
+    frames = _frames(_JOINT_DUMP)
+    del frames[14:17]
+
+    results = [assembler.add(frame) for frame in frames]
+
+    parameters = results[-1]
+    assert parameters is not None, "The dump ended, so it must parse"
+    assert not (
+        _JOINT_PARAMETERS.keys() <= parameters.keys()
+    ), f"Keys must be missing from a dump that lost frames, got {parameters}"
+
+
+def test_frames_before_a_dump_begins_are_ignored() -> None:
+    """Replies already queued, or a dump's tail, cannot start a dump."""
+    assembler = can.ParameterDumpAssembler()
+
+    assert assembler.add(b"_OK_") is None, "A reply cannot start a dump"
+    assert assembler.add(b"=0\r\n") is None, "A stray chunk cannot either"
+    results = [assembler.add(frame) for frame in _frames(_JOINT_DUMP)]
+
+    assert (
+        results[-1] == _JOINT_PARAMETERS
+    ), "The dump must still parse whole after unrelated frames"
+
+
+def test_a_new_dump_restarts_the_reassembly() -> None:
+    """A dump cut short and asked for again parses as the new dump alone."""
+    assembler = can.ParameterDumpAssembler()
+    for frame in _frames(_JOINT_DUMP)[:10]:
+        assembler.add(frame)
+
+    results = [assembler.add(frame) for frame in _frames(_JOINT_DUMP)]
+
+    assert (
+        results[-1] == _JOINT_PARAMETERS
+    ), "Nothing of the abandoned dump may reach the new one"
+
+
+def test_the_load_cell_shares_the_reassembler() -> None:
+    """One reassembler serves every node; the load cell keeps its names."""
+    assert (
+        load_cell_protocol.ParameterDumpAssembler is can.ParameterDumpAssembler
+    ), "The load cell must use the shared reassembler, not a copy"
+    assert (
+        load_cell_protocol.PARAMETERS_BEGIN
+        == can.PARAMETERS_BEGIN
+        == b"_P_BEG_"
+    ), "Both nodes begin a dump with _P_BEG_"
+    assert (
+        load_cell_protocol.PARAMETERS_END == can.PARAMETERS_END == b"_P_END"
+    ), "Both nodes end a dump with _P_END"
