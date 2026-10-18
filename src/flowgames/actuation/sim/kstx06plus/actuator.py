@@ -15,12 +15,15 @@ in joint order.
 
 When the water channel is coupled, the twin tells it what shape the foil is:
 the neutral foil as soon as it is built, then the foil at the new angles on
-every tick that moves a joint. A still foil pushes nothing.
+every tick that moves a joint. A still foil pushes nothing. What it pushes
+for a pose is :func:`shape_payload`, which an offline search over poses
+can call without a twin.
 """
 
 import threading
 import time
-from typing import cast
+from collections.abc import Sequence
+from typing import Any, cast
 
 import numpy as np
 
@@ -256,16 +259,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             self._channel_client = ChannelStateClient(
                 settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
             )
-        shape = foil_shape(angles)
         self._channel_client.set_actuators(
-            {
-                self.config.name: {
-                    "joint_angles_deg": list(angles),
-                    "chord_m": shape.chord_m,
-                    "span_m": shape.span_m,
-                    "coordinates": shape.coordinates.tolist(),
-                }
-            }
+            {self.config.name: shape_payload(angles)}
         )
 
     # ------------------------------------------------------------------ #
@@ -310,6 +305,37 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         if self._channel_client is not None:
             self._channel_client.close()
             self._channel_client = None
+
+
+def shape_payload(joint_angles_deg: Sequence[float]) -> dict[str, Any]:
+    """What the twin pushes to the water channel for one pose.
+
+    The shape is the foil geometry's at the negated angles, in the hydrofoil
+    repository's frame, in plain lists the channel's RPC can carry.
+
+    Args:
+        joint_angles_deg: The seven joint angles, joint 1 first, in
+            FlowGames' geometric degrees.
+
+    Returns:
+        ``{joint_angles_deg, chord_m, span_m, coordinates}``: the angles
+        as given, the chord and span in m, the profile at unit chord.
+
+    Raises:
+        ValueError: If the angles are not 7 finite numbers.
+    """
+    shape = foil_shape(
+        [
+            foil_geometry.HYDROFOIL_FRAME_SIGN * angle
+            for angle in joint_angles_deg
+        ]
+    )
+    return {
+        "joint_angles_deg": list(joint_angles_deg),
+        "chord_m": shape.chord_m,
+        "span_m": shape.span_m,
+        "coordinates": shape.coordinates.tolist(),
+    }
 
 
 def _check_joints(nodes: tuple[int, ...]) -> None:
