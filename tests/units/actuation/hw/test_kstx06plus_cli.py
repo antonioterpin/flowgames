@@ -1,0 +1,622 @@
+"""Tests for the KSTX06plus joints' operator tool, on a fake joint bus.
+
+``python -m flowgames.actuation.hw.kstx06plus.cli <command>`` is for the
+jobs that need a person at the setup, never during a run. It holds the
+operator lock while open, so it is refused while a run uses the bus, and
+every failure (a busy bus, no Kvaser driver, a silent joint) ends it with
+one line saying why and exit code 1. These tests cover the tool and its
+commands that never activate a joint: ``scan``, which lists every node
+heard and what it sends; ``watch``, the joints' live angles and then each
+one's mean and spread; ``params``, each joint's settings decoded; and
+``release``, which brakes every joint and says which were active.
+
+The tool talks through a console; a scripted one stands in for the
+terminal, recording what is said, and lets a test send frames as soon as
+the tool starts listening.
+"""
+
+from __future__ import annotations
+
+import runpy
+import struct
+import sys
+from collections.abc import Callable, Iterator, Sequence
+
+import pytest
+
+from flowgames.actuation.hw.kstx06plus.cli import cli as cli_module
+from flowgames.actuation.hw.kstx06plus.cli import commands
+from flowgames.actuation.hw.kstx06plus.cli.bus import HeardFrame, JointBus
+from flowgames.actuation.hw.kstx06plus.protocol import (
+    Kstx06PlusDiagnosticCommand,
+    MessageType,
+    arbitration_id,
+)
+from flowgames.can import CanBusLock
+from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
+from tests.support.fake_kstx06plus import DUMP_VALUES, FakeKstx06PlusBus
+
+_BUS = "flowgames.actuation.hw.kstx06plus.cli.bus"
+
+NODES = (101, 102, 103, 104, 105, 106, 107)
+
+_DIAG = Kstx06PlusDiagnosticCommand().to_bytes()
+
+# Bound for the tests that expect a timeout: long enough to be a real
+# wait, short enough to keep the suite fast.
+_SHORT_TIMEOUT_S = 0.1
+
+
+class ScriptedConsole:
+    """A terminal stand-in: records what is said, answers what is asked."""
+
+    def __init__(
+        self,
+        answers: Sequence[str] = (),
+        on_say: Callable[[str], None] | None = None,
+    ) -> None:
+        """Answer each question with the next scripted answer, in order."""
+        self.lines: list[str] = []
+        self._answers = list(answers)
+        self._on_say = on_say
+
+    def say(self, text: str) -> None:
+        """Record a line, and let the test react to it."""
+        self.lines.append(text)
+        if self._on_say is not None:
+            self._on_say(text)
+
+    def ask(self, prompt: str) -> str:
+        """Record the prompt and give the next answer."""
+        self.lines.append(prompt)
+        return self._answers.pop(0)
+
+    @property
+    def text(self) -> str:
+        """Everything said and asked, one line each."""
+        return "\n".join(self.lines)
+
+    def line_for(self, start: str) -> str:
+        """The first line starting with ``start``."""
+        matches = [line for line in self.lines if line.startswith(start)]
+        assert matches, f"No line starts with {start!r}: {self.lines}"
+        return matches[0]
+
+
+@pytest.fixture
+def firmware(monkeypatch: pytest.MonkeyPatch) -> FakeKstx06PlusBus:
+    """The seven joints on a fake Kvaser channel, wired into the tool."""
+    fake = FakeKstx06PlusBus(NODES)
+    patch_canlib(monkeypatch, FakeCanlib(fake), module=_BUS)
+    monkeypatch.setattr(cli_module, "attach_console", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli_module.gg, "finish", lambda: None)
+    monkeypatch.setattr(cli_module, "_REPLY_TIMEOUT_S", _SHORT_TIMEOUT_S)
+    return fake
+
+
+def _run(argv: list[str], console: ScriptedConsole | None = None) -> int:
+    """Run the tool as ``python -m flowgames.actuation.hw.kstx06plus.cli``."""
+    return cli_module.main(argv, console=console or ScriptedConsole())
+
+
+def _on(start: str, action: Callable[[], None]) -> Callable[[str], None]:
+    """Do ``action`` once the tool says a line starting with ``start``."""
+
+    def _on_say(text: str) -> None:
+        if text.startswith(start):
+            action()
+
+    return _on_say
+
+
+def _ticks(firmware: FakeKstx06PlusBus, count: int) -> Callable[[], None]:
+    """Every streaming joint sends ``count`` more telemetry frames."""
+
+    def _send() -> None:
+        for _ in range(count):
+            firmware.tick()
+
+    return _send
+
+
+# --------------------------------------------------------------------- #
+# The tool
+# --------------------------------------------------------------------- #
+def test_a_busy_bus_ends_with_one_line_saying_why(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """During a run the tool is refused, sends nothing, and says so."""
+    console = ScriptedConsole()
+
+    with CanBusLock(0, "run"):
+        code = _run(["release"], console)
+
+    assert code == 1, f"A busy bus must exit with code 1, got {code}"
+    assert (
+        "A FlowGames run is using CAN channel 0" in console.text
+    ), f"The refusal must be said, got {console.text!r}"
+    assert firmware.writes == [], "A refused tool must send nothing"
+
+
+def test_the_tool_locks_the_channel_it_is_told(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--channel picks the channel, and so the lock the tool needs."""
+    console = ScriptedConsole()
+
+    with CanBusLock(1, "run"):
+        refused = _run(["--channel", "1", "release"], console)
+        allowed = _run(["--channel", "0", "release"])
+
+    assert refused == 1, "A run on channel 1 must refuse the tool there"
+    assert "CAN channel 1" in console.text, console.text
+    assert allowed == 0, "A run on channel 1 leaves channel 0 free"
+
+
+def test_without_canlib_the_tool_says_so(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No Kvaser driver is one line and exit code 1, not a traceback."""
+    monkeypatch.setattr(f"{_BUS}._canlib_module", None)
+    console = ScriptedConsole()
+
+    code = _run(["scan"], console)
+
+    assert code == 1, f"No driver must exit with code 1, got {code}"
+    assert "canlib" in console.text, console.text
+
+
+def test_the_tool_runs_as_a_module(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``python -m ...kstx06plus.cli`` reaches the same entry point."""
+    monkeypatch.setattr(sys, "argv", ["cli", "--help"])
+
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module(
+            "flowgames.actuation.hw.kstx06plus.cli", run_name="__main__"
+        )
+
+    assert stopped.value.code == 0, "--help exits 0"
+
+
+def test_the_terminal_prints_and_reads_lines(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """At the setup, the tool talks on the terminal and reads typed lines."""
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: f"typed after {prompt}"
+    )
+    terminal = commands.Terminal()
+
+    terminal.say("hello")
+    answer = terminal.ask("prompt> ")
+
+    assert capsys.readouterr().out == "hello\n", "say() prints one line"
+    assert answer == "typed after prompt> ", "ask() returns the typed line"
+
+
+def test_the_tool_releases_the_bus_when_done(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Once the tool exits, a run may start."""
+    _run(["release"])
+
+    assert firmware.close_calls == 1, "The tool must close the channel"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "The tool must release the operator lock"
+
+
+def test_ctrl_c_ends_a_command_with_one_line(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No traceback: one line, exit code 1, the bus released."""
+
+    def _interrupt(self: JointBus, node: int) -> dict[str, str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(JointBus, "read_parameters", _interrupt)
+    console = ScriptedConsole()
+
+    code = _run(["params"], console)
+
+    assert code == 1, f"An interrupted command exits 1, got {code}"
+    assert console.lines[-1] == "Interrupted.", console.lines
+    assert firmware.close_calls == 1, "The bus must still be released"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["params", "--node", "255"],
+        ["params", "--node", "-1"],
+        ["params", "--node", "joint"],
+        ["--bitrate", "100K", "scan"],
+        ["scan", "--seconds", "0"],
+        ["watch", "--seconds", "nan"],
+    ],
+    ids=[
+        "broadcast-node",
+        "negative-node",
+        "named-node",
+        "100k",
+        "no-scan",
+        "nan-watch",
+    ],
+)
+def test_a_usage_mistake_exits_2_before_the_bus_is_opened(
+    firmware: FakeKstx06PlusBus, argv: list[str]
+) -> None:
+    """A node, bitrate or duration the tool cannot use is argparse's error."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(argv)
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert not firmware.bus_on, "The bus must not even be opened"
+
+
+# --------------------------------------------------------------------- #
+# scan
+# --------------------------------------------------------------------- #
+def _load_cell_frame() -> FakeFrame:
+    """One of the load cell's untagged lift/drag frames, from node 108."""
+    return FakeFrame(
+        id_=arbitration_id(MessageType.TELEMETRY, 108),
+        data=struct.pack("<ff", 1.0, 2.0),
+        dlc=8,
+        flags=EXT,
+    )
+
+
+def test_scan_lists_every_node_heard_with_what_it_sends(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """One row per node: what it sends, how often, and its latest value.
+
+    A calibrated joint sends angles, an uncalibrated one raw ADC counts in
+    _TP_, one in assembly mode raw counts in _ADC_; another node, such as
+    the load cell, shows up too. The scan only listens.
+    """
+    firmware.joints[101].angle_deg = 3.0
+    firmware.joints[102].calibrated = False
+    firmware.joints[103].assembly = True
+    firmware.joints[103].adc_count = 1234
+
+    def _send() -> None:
+        _ticks(firmware, 4)()
+        firmware.push(_load_cell_frame())
+
+    console = ScriptedConsole(on_say=_on("Listening", _send))
+
+    code = _run(["scan", "--seconds", "0.5"], console)
+
+    assert code == 0, f"A scan hearing every joint exits 0, got {code}"
+    row = console.line_for("101 ")
+    assert "_AA_ angle" in row, row
+    assert "10 Hz" in row, f"5 frames in 0.5 s is 10 Hz: {row}"
+    assert "+3.000 deg" in row, row
+    uncalibrated, assembly = console.line_for("102 "), console.line_for("103 ")
+    assert "_TP_ raw ADC (uncalibrated)" in uncalibrated, uncalibrated
+    assert "2048 counts" in uncalibrated, uncalibrated
+    assert "_ADC_ raw ADC (assembly mode)" in assembly, assembly
+    assert "1234 counts" in assembly, assembly
+    assert "untagged" in console.line_for("108 "), "The load cell is listed"
+    assert "All 7 joints heard." in console.lines, console.lines
+    assert firmware.writes == [], "A scan must send nothing"
+
+
+def test_scan_names_the_joints_it_did_not_hear(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A missing joint is named, and the scan exits 1."""
+    firmware.joints[105].streams = False
+    console = ScriptedConsole()
+
+    code = _run(["scan", "--seconds", "0.2"], console)
+
+    assert code == 1, f"A joint not heard must exit 1, got {code}"
+    assert "Joints not heard: 105." in console.lines, console.lines
+
+
+def test_scan_warns_of_another_sender(firmware: FakeKstx06PlusBus) -> None:
+    """Another tool commanding a joint is said, with what it sent."""
+    console = ScriptedConsole(
+        on_say=_on(
+            "Listening",
+            lambda: firmware.command_from_another_sender(103, _DIAG),
+        )
+    )
+
+    _run(["scan", "--seconds", "0.2"], console)
+
+    assert (
+        "Another sender sent _DIAG_ to node 103" in console.text
+    ), console.text
+
+
+def test_scan_with_nothing_heard_ends_with_an_error(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A silent bus is a power, wiring or bitrate problem: said, exit 1."""
+    for joint in firmware.joints.values():
+        joint.streams = False
+    console = ScriptedConsole()
+
+    code = _run(["scan", "--seconds", "0.2"], console)
+
+    assert code == 1, f"Nothing heard must exit 1, got {code}"
+    assert "Nothing heard on CAN channel 0 at 1M" in console.text, console.text
+
+
+# --------------------------------------------------------------------- #
+# watch
+# --------------------------------------------------------------------- #
+def _moves_101_to(
+    firmware: FakeKstx06PlusBus, angles: Sequence[float]
+) -> Callable[[], None]:
+    """Joint 101 reports each angle in turn; every other joint ticks too."""
+
+    def _send() -> None:
+        for angle in angles:
+            firmware.joints[101].angle_deg = angle
+            firmware.tick()
+
+    return _send
+
+
+def test_watch_reports_each_joints_mean_and_spread(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """For the setup checks: where each joint sits, and its sensor's noise."""
+    firmware.joints[101].angle_deg = 1.0
+    console = ScriptedConsole(
+        on_say=_on("Watching", _moves_101_to(firmware, [2.0, 3.0]))
+    )
+
+    code = _run(["watch", "--seconds", "0.3"], console)
+
+    assert code == 0, f"Watching exits 0, got {code}"
+    assert (
+        "101: 3 angles, mean +2.000 deg, std 1.000 deg, min +1.000 deg, "
+        "max +3.000 deg" in console.lines
+    ), console.lines
+    assert (
+        "104: 3 angles, mean +0.000 deg, std 0.000 deg, min +0.000 deg, "
+        "max +0.000 deg" in console.lines
+    ), console.lines
+
+
+def test_watch_only_the_joints_asked_for(firmware: FakeKstx06PlusBus) -> None:
+    """--node narrows the watch; the others are left out of it."""
+    console = ScriptedConsole()
+
+    _run(["watch", "--seconds", "0.2", "--node", "103"], console)
+
+    assert any(line.startswith("103: ") for line in console.lines), console
+    assert not any(
+        line.startswith("101: ") for line in console.lines
+    ), f"Joint 101 was not asked for: {console.lines}"
+
+
+def test_watch_says_which_joints_sent_no_angle(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """An uncalibrated joint sends no angle: said, and the watch exits 1."""
+    firmware.joints[102].calibrated = False
+    console = ScriptedConsole()
+
+    code = _run(["watch", "--seconds", "0.2"], console)
+
+    assert code == 1, f"A joint with no angle must exit 1, got {code}"
+    assert "102: no angle heard." in console.lines, console.lines
+
+
+def test_watch_shows_the_latest_angles_as_it_goes(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While it collects, the tool shows where the joints are."""
+    monkeypatch.setattr(commands, "_WATCH_REPORT_PERIOD_S", 0.1)
+    firmware.joints[101].angle_deg = 3.0
+    console = ScriptedConsole()
+
+    _run(["watch", "--seconds", "0.3"], console)
+
+    assert any(
+        line.startswith("  101 +3.000  102 +0.000") for line in console.lines
+    ), f"The latest angles must be shown as it goes, got {console.lines}"
+
+
+def test_ctrl_c_during_watch_gives_the_summary_so_far(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stopping a long watch early still gives its numbers."""
+    real_frames = JointBus.frames
+
+    def _frames_then_interrupt(
+        self: JointBus, seconds: float
+    ) -> Iterator[HeardFrame]:
+        yield from real_frames(self, 0.05)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(JointBus, "frames", _frames_then_interrupt)
+    console = ScriptedConsole()
+
+    code = _run(["watch", "--seconds", "60"], console)
+
+    assert code == 0, f"A watch stopped early still exits 0, got {code}"
+    assert any(
+        line.startswith("Stopped early after") for line in console.lines
+    ), console.lines
+    assert any(
+        line.startswith("101: 1 angle,") for line in console.lines
+    ), console.lines
+
+
+# --------------------------------------------------------------------- #
+# params
+# --------------------------------------------------------------------- #
+def _dump(**changes: str) -> dict[str, str]:
+    """Joint 103's dump as the firmware sends it, with some values changed."""
+    return DUMP_VALUES | {"addr": "0x67", "can_addr": "0x67"} | changes
+
+
+def test_a_joints_settings_are_decoded_into_lines_a_person_can_read() -> None:
+    """Every setting of the dump, with its unit, one line each."""
+    lines = commands.describe_parameters(_dump())
+
+    assert lines == [
+        "CAN address:      0x67 (103)",
+        "CAN bitrate:      1M",
+        "Travel limit:     ±12.000 deg",
+        "ADC counts/deg:   91.022",
+        "PID gains:        P 0.001000, I 0.000000, D 0.000000",
+        "Dead band:        off",
+        "Current:          trip at 0.900 A, jiggle test up to 0.150 A",
+        "Telemetry period: 10 ms",
+        "Input filter:     IIR off (cut-off 20.000 Hz)",
+        "Front end:        gain 4.700 (Rf/Rin), DAC pivot 2048, "
+        "INA219 at 0x40",
+    ], lines
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"adc_per_angle_milli": "0"}, "ADC counts/deg:   0 (uncalibrated)"),
+        (
+            {"deadband_deg_milli": "50", "deadband_hold_i": "1"},
+            "Dead band:        ±0.050 deg, integral held inside it",
+        ),
+        (
+            {"deadband_deg_milli": "50", "deadband_hold_i": "0"},
+            "Dead band:        ±0.050 deg, output zero inside it",
+        ),
+        (
+            {"iir_enabled": "1", "iir_fc_milli_hz": "5000"},
+            "Input filter:     IIR on, cut-off 5.000 Hz",
+        ),
+        ({"can_bitrate": "2"}, "CAN bitrate:      500K"),
+        ({"can_bitrate": "7"}, "CAN bitrate:      code 7"),
+        (
+            {"pid_d_micro": "-25"},
+            "PID gains:        P 0.001000, I 0.000000, D -0.000025",
+        ),
+    ],
+    ids=[
+        "uncalibrated",
+        "dead-band-held",
+        "dead-band-zero",
+        "iir-on",
+        "500k",
+        "unknown-bitrate",
+        "negative-gain",
+    ],
+)
+def test_each_setting_reads_as_it_means(
+    changes: dict[str, str], expected: str
+) -> None:
+    """A setting off its default reads as what it does."""
+    lines = commands.describe_parameters(_dump(**changes))
+
+    assert expected in lines, lines
+
+
+def test_a_setting_the_tool_does_not_know_is_shown_as_sent() -> None:
+    """A newer firmware's extra setting is still shown, not dropped."""
+    lines = commands.describe_parameters(_dump(new_setting="5"))
+
+    assert lines[-1] == "new_setting: 5", lines
+
+
+def test_params_prints_each_joints_settings(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--node picks the joints; each one's settings come under its name."""
+    console = ScriptedConsole()
+
+    code = _run(["params", "--node", "103", "--node", "104"], console)
+
+    assert code == 0, f"Reading two joints exits 0, got {code}"
+    assert "Joint 103:" in console.lines, console.lines
+    assert "  CAN address:      0x67 (103)" in console.lines, console.lines
+    assert "Joint 104:" in console.lines, console.lines
+    assert "  CAN address:      0x68 (104)" in console.lines, console.lines
+    assert not any(
+        line.startswith("Joint 101") for line in console.lines
+    ), "Only the joints asked for"
+
+
+def test_params_without_node_reads_all_seven(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The default is every joint, 101 to 107, in turn."""
+    console = ScriptedConsole()
+
+    _run(["params"], console)
+
+    headers = [line for line in console.lines if line.startswith("Joint ")]
+    assert headers == [f"Joint {n}:" for n in NODES], headers
+
+
+def test_params_carries_on_past_a_silent_joint(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint that does not answer is said; the others are still read."""
+    firmware.joints[105].answers = False
+    console = ScriptedConsole()
+
+    code = _run(["params"], console)
+
+    assert code == 1, f"A silent joint must exit 1, got {code}"
+    after = console.lines[console.lines.index("Joint 105:") + 1]
+    assert "Joint node 105 did not answer" in after, console.lines
+    assert "Joint 106:" in console.lines, "The joints after it are still read"
+
+
+# --------------------------------------------------------------------- #
+# release
+# --------------------------------------------------------------------- #
+def test_release_brakes_every_joint_and_says_what_each_was(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The way out after a crash: every joint braked, the active ones named."""
+    firmware.joints[104].active = True
+    console = ScriptedConsole()
+
+    code = _run(["release"], console)
+
+    assert code == 0, f"A release every joint answered exits 0, got {code}"
+    assert "was active" in console.line_for("Joint 104:"), console.lines
+    assert (
+        console.line_for("Joint 101:") == "Joint 101: already braked."
+    ), "A joint already braked must be said to be"
+    assert not any(
+        joint.active for joint in firmware.joints.values()
+    ), "Every joint must be braked"
+
+
+def test_release_says_which_joints_did_not_answer(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint that does not answer is named; the others are still braked."""
+    firmware.joints[105].answers = False
+    firmware.joints[106].active = True
+    console = ScriptedConsole()
+
+    code = _run(["release"], console)
+
+    assert code == 1, f"A joint not answering must exit 1, got {code}"
+    assert "Joint node 105 did not answer" in console.text, console.lines
+    assert not firmware.joints[106].active, "Joint 106 must still be braked"
+
+
+def test_release_only_the_joints_asked_for(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--node picks the joints; nothing is sent to the others."""
+    _run(["release", "--node", "104"])
+
+    sent_to = {arbitration_id(MessageType.COMMAND, 104)}
+    assert {
+        frame.id for frame in firmware.writes
+    } == sent_to, "Only joint 104 may be sent _DIAG_"
