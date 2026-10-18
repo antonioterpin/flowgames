@@ -291,7 +291,10 @@ class PacedLoop:
 
 @dataclass
 class MotorSpec:
-    """Per-motor sinusoid: ``bias + ampl * sin(2*pi*freq*t)`` in RPM."""
+    """Per-motor sinusoid: ``bias + ampl * sin(2*pi*freq*t)``.
+
+    Bias and amplitude use RPM for speed, mA for current, and turns for position.
+    """
 
     motor_id: int
     bias_rpm: float
@@ -323,7 +326,7 @@ def validate_motor_peaks(
 
 
 def parse_motor_spec(item: str) -> MotorSpec:
-    """Parse ``'ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]'`` into a MotorSpec.
+    """Parse ``'ID=BIAS[:AMPL[:FREQ_HZ]]'`` into a MotorSpec.
 
     Examples:
         '1=60'          motor 1, constant 60 RPM
@@ -342,7 +345,7 @@ def parse_motor_spec(item: str) -> MotorSpec:
     """
     if "=" not in item:
         raise argparse.ArgumentTypeError(
-            "Expected MOTOR_ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]], "
+            "Expected MOTOR_ID=BIAS[:AMPL[:FREQ_HZ]], "
             "e.g. 1=60 or 2=0:100:1.0"
         )
     motor_s, rest = item.split("=", 1)
@@ -366,7 +369,7 @@ def parse_motor_spec(item: str) -> MotorSpec:
         math.isfinite(v) for v in (spec.bias_rpm, spec.ampl_rpm, spec.freq_hz)
     ):
         raise argparse.ArgumentTypeError(
-            "Motor speed and frequency must be finite."
+            "Motor reference and frequency must be finite."
         )
     return spec
 

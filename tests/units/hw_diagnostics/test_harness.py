@@ -231,6 +231,7 @@ def test_diagnostics_reject_overspeed_before_sending_commands(name) -> None:
     """Benchmark and actuation must enforce the same sinusoid peak limits."""
     module = importlib.import_module(f"tests.hw_diagnostics.myactuator.{name}")
     actuator = MagicMock()
+    actuator.mode = "speed"
     actuator.config = SimpleNamespace(
         motor_ids=(1,), max_actuation_speed=(60.0,)
     )
@@ -244,3 +245,37 @@ def test_diagnostics_reject_overspeed_before_sending_commands(name) -> None:
     with pytest.raises(ValueError, match="peak speed"):
         run(*args)
     actuator.apply.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "name", ["actuation_myactuator", "actuation_myactuator_benchmark"]
+)
+@pytest.mark.parametrize("mode", ["current", "position"])
+def test_cli_selects_mode_and_cleans_up(monkeypatch, name, mode):
+    """Both CLIs pass the selected mode and always release their actuator."""
+    module = importlib.import_module(f"tests.hw_diagnostics.myactuator.{name}")
+    argv = [name, "--motor", "1=0", "--seconds", "1", "--no-wandb"]
+    argv += ["--mode", mode]
+    monkeypatch.setattr("sys.argv", argv)
+    for attr in ["attach_console", "track_current_process", "attach_wandb"]:
+        monkeypatch.setattr(module, attr, MagicMock())
+    monkeypatch.setattr(module.gg, "finish", MagicMock())
+    monkeypatch.setattr(
+        module,
+        "load_local_config",
+        lambda *a, **kw: {
+            "actuator_model": "MyActuator",
+            "motor_ids": [1],
+        },
+    )
+    act = MagicMock()
+    factory = MagicMock(return_value=act)
+    monkeypatch.setattr(module, "get_actuator", factory)
+    run = "run_benchmark" if name.endswith("benchmark") else "run_actuation"
+    monkeypatch.setattr(module, run, MagicMock())
+    module.main()
+    assert factory.call_args.args[0].actuation_mode == mode, (
+        "The diagnostic CLI must pass the selected actuation mode to the factory."
+    )
+    act.stop.assert_called_once()
+    act.close.assert_called_once()

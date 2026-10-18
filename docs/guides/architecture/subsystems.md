@@ -62,7 +62,7 @@ Controls motors, propellers, and cylinder drives.
 |---|---|---|---|
 | `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
 | `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
-| `myactuator/` | CAN bus (Kvaser `canlib`) | Speed | CAN-bus actuators for cylinder control |
+| `myactuator/` | CAN bus (Kvaser `canlib`) | Speed, current, position | CAN-bus actuators for cylinder control |
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
 

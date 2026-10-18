@@ -587,7 +587,7 @@ def test_env_configs_take_the_reset_values_from_the_config() -> None:
         reset_sim=False,
     )
     assert (
-        v1["reset_spec"][2][0][1].data["duration"] == 2.5
+        v1["reset_spec"][3][0][1].data["duration"] == 2.5
     ), "The settle duration must come from the config."
     assert (
         v1["max_steps_per_episode"] == 9

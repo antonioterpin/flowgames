@@ -16,7 +16,7 @@ teams:
 # Cylinders in flow order (upstream first), then the propellers.
 geometry:
   cylinders: [2]
-  propellers: [19, 23]
+  propellers: [20, 8]
 
 simulation:
   sim_params:

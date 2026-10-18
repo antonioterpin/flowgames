@@ -11,6 +11,7 @@ The fake canlib stack (``tests/support/fake_canlib.py``) exposes a *real*
 actuator's "only a timeout is benign" contract is actually exercised.
 """
 
+import struct
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,7 @@ import pytest
 
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.hw.myactuator.protocol import (
+    MyActuatorCurrentCommand,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -164,41 +166,59 @@ def test_remap_subset_with_valid_id_is_motor_keyed_by_documented_rule(
     )
 
 
+@pytest.mark.parametrize("mode", ["speed", "current"])
 def test_actuator_per_motor_scaling_exact_payload(
-    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel, mode
 ) -> None:
-    """Each motor scales by its own max RPM; assert exact wire bytes.
+    """Each motor scales by its own speed or current limit.
 
     {1: 1.0, 2: 1.0} with max (100, 200) RPM must encode 600 and 1200
     deg/s -- verified at the byte level, not just by frame count.
     """
-    act = make_actuator(motor_ids=(1, 2), max_actuation_speed=(100.0, 200.0))
+    act = make_actuator(
+        motor_ids=(1, 2),
+        max_actuation_speed=(100.0, 200.0),
+        max_actuation_current=(1000, 2000),
+        actuation_mode=mode,
+    )
     act.apply({1: 1.0, 2: 1.0})
     assert (
         len(fake_ch.writes) == 2
     ), f"Each motor must get its own frame, got {fake_ch.writes}"
     by_id = {f.id: bytes(f.data) for f in fake_ch.writes}
     assert by_id[tx_id(1)] == bytes(
-        MyActuatorSpeedCommand(motor_id=1, speed_dps=100.0 * 6.0).to_bytes()
-    ), f"Motor 1 must scale by its own max RPM, got {by_id[tx_id(1)]!r}"
+        (
+            MyActuatorSpeedCommand(1, 600)
+            if mode == "speed"
+            else MyActuatorCurrentCommand(1, 1)
+        ).to_bytes()
+    ), f"Motor 1 must scale by its own limit, got {by_id[tx_id(1)]!r}"
     assert by_id[tx_id(2)] == bytes(
-        MyActuatorSpeedCommand(motor_id=2, speed_dps=200.0 * 6.0).to_bytes()
-    ), f"Motor 2 must scale by its own max RPM, got {by_id[tx_id(2)]!r}"
+        (
+            MyActuatorSpeedCommand(2, 1200)
+            if mode == "speed"
+            else MyActuatorCurrentCommand(2, 2)
+        ).to_bytes()
+    ), f"Motor 2 must scale by its own limit, got {by_id[tx_id(2)]!r}"
 
 
 # --------------------------------------------------------------------- #
 # Feedback (background RX thread)
 # --------------------------------------------------------------------- #
+@pytest.mark.parametrize("mode", ["speed", "current", "position"])
 def test_feedback_fails_before_first_complete_reply(
     make_actuator: Callable[..., Any],
+    mode,
 ) -> None:
     """Neither the private nor public read fabricates startup measurements."""
-    act = make_actuator(motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2), actuation_mode=mode)
     with pytest.raises(FeedbackTimeoutError, match="motors "):
         act._get_feedback()
     with pytest.raises(FeedbackTimeoutError, match="before startup"):
         act.get_feedback()
-    assert act._feedback.shape == (0,)
+    assert act._feedback.shape == (0,), (
+        "Startup failures must leave the public feedback cache empty."
+    )
 
 
 def test_feedback_reported_in_rpm_via_rx_thread(
@@ -212,23 +232,31 @@ def test_feedback_reported_in_rpm_via_rx_thread(
     ), "The RX thread must convert the reply from deg/s to RPM."
 
 
+@pytest.mark.parametrize("mode", ["speed", "current", "position"])
 def test_feedback_timeout_preserves_last_complete_public_sample(
-    make_actuator, fake_ch, monkeypatch
+    make_actuator, fake_ch, monkeypatch, mode
 ) -> None:
     """A missed poll raises privately and preserves the public sample."""
-    act = make_actuator(motor_ids=(1, 2))
+    act = make_actuator(motor_ids=(1, 2), actuation_mode=mode)
     original_write = fake_ch.write
 
     def reply(frame):
         original_write(frame)
-        _feed(fake_ch, frame.id - 0x140, 60)
+        if mode == "position":
+            payload = bytes([0x92, 0, 0, 0]) + struct.pack("<i", 81000)
+            fake_ch.push(
+                FakeFrame(id_=rx_id(frame.id - 0x140), data=payload, dlc=8)
+            )
+        else:
+            _feed(fake_ch, frame.id - 0x140, 60, iq_raw=12)
 
+    expected = {"speed": 10, "current": 120, "position": 0.25}[mode]
     monkeypatch.setattr(fake_ch, "write", reply)
-    np.testing.assert_allclose(act.get_feedback(), [10, 10])
+    np.testing.assert_allclose(act.get_feedback(), [expected, expected])
     monkeypatch.setattr(fake_ch, "write", original_write)
     with pytest.raises(FeedbackTimeoutError, match="motors "):
         act._get_feedback()
-    np.testing.assert_allclose(act.get_feedback(), [10, 10])
+    np.testing.assert_allclose(act.get_feedback(), [expected, expected])
 
 
 @pytest.mark.parametrize(
@@ -290,11 +318,13 @@ def test_real_read_error_does_not_kill_rx_or_corrupt_feedback(
 _SHORT_WAIT_TIMEOUT_S = 0.1
 
 
+@pytest.mark.parametrize("mode", ["speed", "current", "position"])
 def test_wait_true_returns_when_feedback_reaches_setpoint(
     make_actuator: Callable[..., Any],
     fake_ch: FakeChannel,
     spy_logger: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
+    mode,
 ) -> None:
     """apply(wait=True) returns because feedback reached the setpoint.
 
@@ -304,6 +334,8 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     act = make_actuator(
         motor_ids=(1,),
         max_actuation_speed=60.0,
+        max_actuation_current=1000,
+        actuation_mode=mode,
     )
 
     # Each status poll returns the measured setpoint, including nested waits.
@@ -312,14 +344,18 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     def reply_to_status(frame):
         original_write(frame)
         if frame.data[0] == 0x9C:
-            _feed(fake_ch, 1, 180)
+            _feed(fake_ch, 1, 180, iq_raw=50)
+
+        elif frame.data[0] == 0x92:
+            payload = bytes([0x92, 0, 0, 0]) + struct.pack("<i", 27000)
+            fake_ch.push(FakeFrame(id_=rx_id(1), data=payload, dlc=8))
 
     monkeypatch.setattr(fake_ch, "write", reply_to_status)
     act.apply({1: 0.5}, wait=True)
 
     assert act.get_feedback()[0] == pytest.approx(
-        30.0
-    ), "After wait=True returns, feedback must equal the setpoint speed."
+        {"speed": 30.0, "current": 500.0, "position": 0.75}[mode]
+    ), "Feedback must equal the mode-specific setpoint after wait=True."
     warnings = " ".join(str(c[0][0]) for c in spy_logger.warning.call_args_list)
     assert "timed out" not in warnings, (
         "wait=True must return via the reached condition, not by "
@@ -402,24 +438,23 @@ def test_context_manager_closes(
 # Mode, stop and emergency stop
 # --------------------------------------------------------------------- #
 def test_set_mode_accepts_speed(make_actuator: Callable[..., Any]) -> None:
-    """The one supported mode is accepted without complaint."""
+    """Selecting the active speed mode is accepted."""
     act = make_actuator(motor_ids=(1,))
 
     act.set_mode("speed")
 
     assert (
         act.mode == "speed"
-    ), f"The one supported mode must be stored, got {act.mode}"
+    ), f"The selected mode must be stored, got {act.mode}"
 
 
-@pytest.mark.parametrize("mode", ["current", "position", "torque"])
+@pytest.mark.parametrize("mode", ["torque"])
 def test_set_mode_rejects_every_other_mode(
     make_actuator: Callable[..., Any], mode: str
 ) -> None:
     """Any other mode is refused rather than silently ignored.
 
-    The driver speaks only the A2 speed command, so accepting a mode it
-    cannot honor would leave the caller believing the motor switched.
+    Unknown modes must not change command or feedback units.
     """
     act = make_actuator(motor_ids=(1,))
 
@@ -427,11 +462,12 @@ def test_set_mode_rejects_every_other_mode(
         act.set_mode(mode)
 
 
+@pytest.mark.parametrize("mode", ["speed", "current", "position"])
 def test_stop_commands_zero_speed_on_every_motor(
-    make_actuator: Callable[..., Any], fake_ch: FakeChannel
+    make_actuator: Callable[..., Any], fake_ch: FakeChannel, mode
 ) -> None:
-    """stop() drives every configured motor to zero speed."""
-    act = make_actuator(motor_ids=(1, 2, 3))
+    """stop() zeros speed/current and halts position without a target."""
+    act = make_actuator(motor_ids=(1, 2, 3), actuation_mode=mode)
     fake_ch.writes.clear()
 
     act.stop()
@@ -442,8 +478,12 @@ def test_stop_commands_zero_speed_on_every_motor(
     for frame in fake_ch.writes:
         assert (
             frame.data
-            == MyActuatorSpeedCommand(motor_id=0, speed_dps=0.0).to_bytes()
-        ), "stop() must send an exact zero-speed setpoint"
+            == {
+                "speed": MyActuatorSpeedCommand(0, 0),
+                "current": MyActuatorCurrentCommand(0, 0),
+                "position": MyActuatorStopCommand(0),
+            }[mode].to_bytes()
+        ), "stop() must zero speed or current, or halt position control"
 
 
 def test_emergency_stop_sends_one_stop_frame_per_motor(
@@ -539,22 +579,18 @@ def test_init_without_canlib_raises_import_error(
         actuator_module.ActuatorMyActuator(make_actuator_config())
 
 
-def test_init_rejects_a_non_speed_mode(patched_canlib: FakeCanlib) -> None:
-    """A config carrying another mode is refused by the driver too.
-
-    ``ActuatorConfigMyActuator`` rejects such a mode at construction, so
-    the guard is reached with a plain ``ActuatorConfig``: the driver does
-    not rely on its own config class having validated the mode.
-    """
+def test_init_rejects_an_unknown_mode(patched_canlib: FakeCanlib) -> None:
+    """The driver also rejects unknown modes in a generic config."""
     from flowgames.actuation.actuator import ActuatorConfig
     from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
 
     config = ActuatorConfig(
         name="myactuator",
         actuator_model="MyActuator",
-        actuation_mode="current",
+        actuation_mode="speed",
     )
 
+    object.__setattr__(config, "actuation_mode", "torque")
     with pytest.raises(ValueError, match="Unsupported actuation mode"):
         ActuatorMyActuator(config)  # pyright: ignore[reportArgumentType]
 
@@ -616,7 +652,9 @@ def test_active_feedback_polls_all_motors_on_every_read(
 
     def reply_to_status(frame):
         original_write(frame)
-        assert bytes(frame.data) == bytes([0x9C] + [0] * 7)
+        assert bytes(frame.data) == bytes([0x9C] + [0] * 7), (
+            "Feedback polls must send a read-only 0x9C status request."
+        )
         mid = frame.id - 0x140
         payload = bytes([0x9C]) + a2_reply(speeds[mid])[1:]
         fake_ch.push(FakeFrame(id_=rx_id(mid), data=payload, dlc=8))
@@ -627,7 +665,9 @@ def test_active_feedback_polls_all_motors_on_every_read(
     np.testing.assert_allclose(act.get_feedback(), [10, -20, 40])
     assert [frame.id for frame in fake_ch.writes] == [
         tx_id(mid) for mid in (2, 8, 20, 2, 8, 20)
-    ]
+    ], (
+        "Every feedback read must poll every configured motor in order."
+    )
 
 
 def test_active_feedback_partial_reply_times_out(
@@ -649,7 +689,9 @@ def test_active_feedback_partial_reply_times_out(
         act._get_feedback()
     with pytest.raises(FeedbackTimeoutError, match="before startup"):
         act.get_feedback()
-    assert act._feedback.shape == (0,)
+    assert act._feedback.shape == (0,), (
+        "Partial replies must not populate the public feedback cache."
+    )
 
 
 def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
@@ -662,7 +704,9 @@ def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
     original_wait_for = act._fb_condition.wait_for
 
     def observed_wait(predicate, timeout):
-        assert timeout == pytest.approx(act.read_timeout_ms / 1000.0)
+        assert timeout == pytest.approx(act.read_timeout_ms / 1000.0), (
+            "Feedback waiting must use the configured timeout once for all motors."
+        )
         waiting.set()
         # Condition.wait releases the feedback lock, as the real wait does.
         original_wait_for(release_wait.is_set, timeout=2.0)
@@ -670,6 +714,7 @@ def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
 
     monkeypatch.setattr(act._fb_condition, "wait_for", observed_wait)
     results = []
+
     def read():
         try:
             act._get_feedback()
@@ -679,11 +724,17 @@ def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
     reader = threading.Thread(target=read)
     reader.start()
     try:
-        assert waiting.wait(1.0)
-        assert act._synchronization_lock.acquire(timeout=0.5)
+        assert waiting.wait(1.0), (
+            "The feedback reader must enter its wait within one second."
+        )
+        assert act._synchronization_lock.acquire(timeout=0.5), (
+            "Feedback waiting must release the command lock so commands can proceed."
+        )
         try:
             act.apply({2: 0.5})
-            assert fake_ch.writes[-1].data[0] == 0xA2
+            assert fake_ch.writes[-1].data[0] == 0xA2, (
+                "A speed command must reach the CAN channel while feedback is waiting."
+            )
         finally:
             act._synchronization_lock.release()
     finally:
@@ -691,9 +742,15 @@ def test_feedback_wait_is_bounded_and_does_not_hold_command_lock(
         with act._fb_condition:
             act._fb_condition.notify_all()
         reader.join(timeout=1.0)
-    assert not reader.is_alive()
-    assert len(results) == 1
-    assert isinstance(results[0], FeedbackTimeoutError)
+    assert not reader.is_alive(), (
+        "The feedback reader must terminate after its bounded wait."
+    )
+    assert len(results) == 1, (
+        "The timed-out feedback read must report exactly one error."
+    )
+    assert isinstance(results[0], FeedbackTimeoutError), (
+        "The feedback read must fail with FeedbackTimeoutError."
+    )
 
 
 def test_status_write_failure_does_not_skip_other_motors(
@@ -717,7 +774,9 @@ def test_status_write_failure_does_not_skip_other_motors(
     monkeypatch.setattr(fake_ch, "write", fail_motor_eight)
     with pytest.raises(FeedbackTimeoutError, match=r"motors \[8\]"):
         act._get_feedback()
-    assert attempts == [tx_id(mid) for mid in (2, 8, 20)]
+    assert attempts == [tx_id(mid) for mid in (2, 8, 20)], (
+        "A failed status write must not skip polls for the remaining motors."
+    )
 
 
 def test_rx_reads_share_command_lock(
@@ -729,15 +788,21 @@ def test_rx_reads_share_command_lock(
     original_read = fake_ch.read
 
     def observe_read(timeout):
-        assert timeout == 0
+        assert timeout == 0, (
+            "The receiver must use nonblocking CAN reads."
+        )
         read_called.set()
         return original_read(timeout=timeout)
 
     monkeypatch.setattr(fake_ch, "read", observe_read)
     with act._synchronization_lock:
         read_called.clear()
-        assert not read_called.wait(0.03)
-    assert read_called.wait(1.0)
+        assert not read_called.wait(0.03), (
+            "The receiver must not read CAN while the command lock is held."
+        )
+    assert read_called.wait(1.0), (
+        "The receiver must resume CAN reads after the command lock is released."
+    )
 
 
 def test_close_while_rx_waits_for_command_lock(make_actuator) -> None:
@@ -745,7 +810,9 @@ def test_close_while_rx_waits_for_command_lock(make_actuator) -> None:
     act = make_actuator(motor_ids=(2,))
     with act._synchronization_lock:
         act.close()
-        assert not act._rx_thread.is_alive()
+        assert not act._rx_thread.is_alive(), (
+            "Closing with the command lock held must still terminate the receiver."
+        )
 
 
 @pytest.mark.parametrize("shape", [(0,), (1,), (2, 1)])
@@ -774,7 +841,90 @@ def test_rx_ignores_none_and_decodes_next_reply(
         return original_read(timeout=timeout)
 
     monkeypatch.setattr(fake_ch, "read", read)
-    assert returned_none.wait(1.0)
+    assert returned_none.wait(1.0), (
+        "The receiver must exercise the backend response that returns None."
+    )
     _feed(fake_ch, 1, 120)
-    assert _wait_feedback(act, 0) == pytest.approx(20)
-    assert act._rx_thread.is_alive()
+    assert _wait_feedback(act, 0) == pytest.approx(20), (
+        "The receiver must decode the next reply after a None response."
+    )
+    assert act._rx_thread.is_alive(), (
+        "A None response must not terminate the receiver thread."
+    )
+
+
+def test_mode_switch_stops_and_requires_new_feedback(make_actuator, fake_ch):
+    """Changing modes stops the motor and cannot reuse old-unit feedback."""
+    act = make_actuator()
+    for mode in ("current", "position", "speed"):
+        fake_ch.writes.clear()
+        act.set_mode(mode)
+        assert act.mode == mode, (
+            'Switching control modes must store the selected mode'
+        )
+        assert [f.data[0] for f in fake_ch.writes] == [0x81], (
+            'Switching control modes must stop the motor before using new command '
+            'units'
+        )
+        fake_ch.writes.clear()
+        act.set_mode(mode)
+        assert not fake_ch.writes, (
+            'Selecting the active control mode again must send no CAN commands'
+        )
+        with pytest.raises(FeedbackTimeoutError):
+            act.get_feedback()
+
+
+def test_position_mapping_retains_and_reacquires_reference(
+    make_actuator, fake_ch, monkeypatch
+):
+    """Map limits within the starting turn until leaving position mode."""
+    act = make_actuator(
+        actuation_mode="position", position_min=0.1, position_max=0.9
+    )
+    angle = [-79200]  # -2.2 revolutions: reference revolution is -3.
+    original = fake_ch.write
+
+    def reply(frame):
+        original(frame)
+        if frame.data[0] == 0x92:
+            payload = bytes([0x92, 0, 0, 0]) + struct.pack("<i", angle[0])
+            fake_ch.push(FakeFrame(id_=rx_id(1), data=payload, dlc=8))
+
+    monkeypatch.setattr(fake_ch, "write", reply)
+    for command, expected in [(-1, -2.9), (0, -2.5), (1, -2.1)]:
+        act.apply({1: command})
+        payload = fake_ch.writes[-1].data
+        assert payload[0] == 0xA4, (
+            'Position control must send an absolute position command'
+        )
+        assert struct.unpack("<H", payload[2:4])[0] == 360, (
+            'Position commands must encode the configured speed limit in degrees '
+            'per second'
+        )
+        assert struct.unpack("<i", payload[4:8])[0] / 36000 == pytest.approx(
+            expected
+        ), (
+            'Normalized position targets must stay within the limits of the '
+            'initial reference turn'
+        )
+        angle[0] = 72000  # Feedback crossing a turn must not move the limits.
+        act.get_feedback()
+    act.set_mode("speed")
+    act.set_mode("position")
+    act.apply({1: 0})
+    assert struct.unpack("<i", fake_ch.writes[-1].data[4:8])[0] == 90000, (
+        'Reentering position mode must acquire a new reference turn from '
+        'current feedback'
+    )
+
+
+def test_position_requires_initial_feedback(make_actuator, fake_ch):
+    """No position target is sent without an accurate starting reference."""
+    act = make_actuator(actuation_mode="position")
+    with pytest.raises(FeedbackTimeoutError):
+        act.apply({1: 0})
+    assert [f.data[0] for f in fake_ch.writes] == [0x92], (
+        'Position control must request the starting angle without sending a '
+        'target when feedback is unavailable'
+    )

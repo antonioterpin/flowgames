@@ -16,6 +16,7 @@ from experiments.open_loop_optimization.common.run_one import (
     _build_agents_config,
     _resolve_clock,
 )
+from experiments.open_loop_optimization.setup_v1 import base_configs
 from experiments.open_loop_optimization.setup_v1.base_configs import (
     CLOCK_TICK_HZ,
     build_base_configs,
@@ -23,6 +24,7 @@ from experiments.open_loop_optimization.setup_v1.base_configs import (
     teams_from_config,
 )
 from experiments.open_loop_optimization.setup_v1.configs.network import (
+    Nodes,
     Topics,
 )
 
@@ -148,3 +150,64 @@ class TestResolveClock:
         assert (
             "clock" not in env_config
         ), "trial clock overrides never create a clock"
+
+
+@pytest.mark.parametrize("hardware", [True, False])
+def test_position_reset_sequence(monkeypatch, hardware):
+    """Reset all configured motors before baseline, settling and calibration."""
+    monkeypatch.setattr(base_configs, "RUN_ON_HARDWARE", hardware)
+    teams = base_configs.teams_from_config(
+        {
+            "cyl": {
+                "reward": "drag_reduction",
+                "sine": {"amp": 1, "bias": 0, "freq_hz": 1, "max_rpm": 150},
+                "motors": [{"id": 2}],
+            },
+            "props": {
+                "reward": "zero_reward",
+                "sine": {"amp": 0, "bias": 0.9, "freq_hz": 0, "max_rpm": 800},
+                "motors": [{"id": 19}, {"id": 20}],
+            },
+        }
+    )
+    _processes, env, _, _ = base_configs.build_base_configs(teams)
+    steps = env["reset_spec"]
+    commands = [step[0][1] for step in steps]
+    zeros = {"2": 0.0, "19": 0.0, "20": 0.0}
+    if hardware:
+        assert commands[1].data == {
+            "actuation_mode": "position",
+            "values": {motor_id: -1.0 for motor_id in zeros},
+            "wait": True,
+        }, (
+            "Hardware reset must align all configured motors to encoder zero and wait."
+        )
+        assert steps[1][0][0] == Nodes.MOTORS, (
+            "The position reset must target the motor node."
+        )
+        baseline = commands[2]
+    else:
+        assert all(
+            cmd.data.get("actuation_mode") != "position" for cmd in commands
+        ), (
+            "Simulation reset must not issue hardware position commands."
+        )
+        assert steps[0][0][0] == Nodes.TORQUE, (
+            "Simulation reset must clear the torque simulation first."
+        )
+        commands = commands[1:]
+        baseline = commands[1]
+    assert commands[0].data == {
+        "actuation_mode": "speed",
+        "values": zeros,
+        "wait": False,
+    }, (
+        "Reset must stop all configured motors before applying the baseline."
+    )
+    assert baseline.data == {
+        "actuation_mode": "speed",
+        "values": {"2": 0.0, "19": 0.9, "20": 0.9},
+        "wait": False,
+    }, (
+        "Reset must restore the configured cylinder and propeller speed baselines."
+    )

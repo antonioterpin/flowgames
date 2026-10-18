@@ -404,9 +404,9 @@ in `local.yaml`. Use the verified motor IDs; the examples assume cylinders
 - No motor on the bus that was *not* listed in `--motor` should move
   (catches CAN-ID collisions early).
 
-The latency benchmark commands motion and measures `apply()` and cached
-`get_feedback()` durations, plus stale-feedback statistics. It does not
-measure CAN request/reply round-trip latency.
+The latency benchmark commands motion and measures `apply()` and
+`get_feedback()` durations, including status requests and the feedback wait.
+It does not measure CAN request/reply round-trip latency.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9566.sock uv run --no-sync flowgames-myactuator-benchmark \

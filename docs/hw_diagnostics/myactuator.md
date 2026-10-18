@@ -366,17 +366,20 @@ alone do not establish that the motor's controller is running normally.
 
 ## Production-driver motion diagnostic
 
-Each `get_feedback()` call sends read-only `0x9C` requests to all motors
-and waits up to `read_timeout_ms` for fresh feedback. If any motor fails
-to respond, the read raises a timeout; the shared actuator interface logs
+Each `get_feedback()` call sends read-only `0x9C` requests for speed/current
+or `0x92` requests for position to all motors and waits up to
+`read_timeout_ms` for fresh feedback. If any motor fails to respond, the read
+raises a timeout; the shared actuator interface logs
 a warning and returns cached feedback. Before the first successful
 measurement, MyActuator raises an error rather than returning an empty
 array.
 
-Each repeated `--motor` uses `ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]`. A motor's
+Select `--mode speed` (default), `current`, or `position`. Commands and
+feedback use RPM, mA, or revolutions (position feedback modulo one turn).
+Each repeated `--motor` uses `ID=BIAS[:AMPL[:FREQ_HZ]]`. A motor's
 command is `bias + amplitude * sin(2*pi*frequency*time)`; omitted amplitude
 and frequency default to zero. IDs must be unique integers in 1–32. All
-values must be finite and peaks must fit the configured speed limits.
+values must be finite and peaks must fit the configured mode limits.
 
 Examples assume IDs 1 and 2 have been verified and the selected speeds are
 appropriate for the assembly:
@@ -393,7 +396,8 @@ GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myac
 
 | Option | Meaning |
 | --- | --- |
-| `--motor ID=SPEC` | Repeated motor speed/sinusoid specification |
+| `--mode MODE` | `speed` (default), `current`, or `position` |
+| `--motor ID=SPEC` | Repeated motor reference/sinusoid specification |
 | `--seconds N` | Duration, default 10; `0` runs until interrupted |
 | `--rate-hz N` | Positive command cadence, default 30 Hz |
 | `--detect-channel` | Override the configured channel with the first physical adapter |
@@ -482,16 +486,17 @@ the motion command.
 
 ## Latency benchmark
 
-The benchmark uses `--motor ID=BIAS[:AMPL[:FREQ]]` and commands motion:
+The benchmark uses the same `--mode` and `--motor ID=BIAS[:AMPL[:FREQ]]`
+as the motion diagnostic and commands motion:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-benchmark \
     --motor 1=60 --seconds 10 --rate-hz 30 --detect-channel --no-wandb
 ```
 
-It measures `apply()` and cached `get_feedback()` call durations, plus
-stale-feedback statistics. It does **not** measure per-motor CAN
+It measures `apply()` and `get_feedback()` call durations, including status
+requests and the feedback wait. It does **not** measure per-motor CAN
 request/reply round trips: the RX thread receives replies asynchronously.
-The old `--mode`, `--rpm`, `--motor-id`, and `--feedback-timeout-ms`
+The old `--rpm`, `--motor-id`, and `--feedback-timeout-ms`
 benchmark options are unsupported. Duration and rate must be finite and
 positive. Unlike the actuation diagnostic, `--seconds 0` is rejected.

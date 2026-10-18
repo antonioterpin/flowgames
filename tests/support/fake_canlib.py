@@ -51,6 +51,7 @@ class FakeFrame:
         data: Any = b"",
         dlc: int = 0,
         flags: int = 0,
+        timestamp: int | None = None,
         **_: Any,
     ) -> None:
         """Store the frame's arbitration id, payload, dlc, and flags."""
@@ -58,6 +59,7 @@ class FakeFrame:
         self.data = data
         self.dlc = dlc
         self.flags = flags
+        self.timestamp = timestamp
 
 
 class FakeChannel:
@@ -106,6 +108,10 @@ class FakeChannel:
     def writeSync(self, *_: Any, **__: Any) -> None:
         """No-op TX flush."""
 
+    def readTimer(self) -> int:
+        """Return a wrapping millisecond channel clock, like CANlib."""
+        return int(time.monotonic() * 1000) & 0xFFFFFFFF
+
     def readStatus(self) -> int:
         """Return a clean bus status (no-op flag clear for the fake)."""
         return 0
@@ -134,6 +140,8 @@ class FakeChannel:
     # --- test helpers ---
     def push(self, frame: FakeFrame) -> None:
         """Enqueue a frame for the RX thread to read."""
+        if frame.timestamp is None:
+            frame.timestamp = self.readTimer()
         self._rx.put(frame)
 
     def raise_once(self, exc: BaseException) -> None:
