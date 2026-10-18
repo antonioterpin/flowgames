@@ -10,6 +10,7 @@ import goggles as gg
 
 from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
+from flowgames.loadcell.hw.protocol import MIN_PROOF_MASS_G
 from flowgames.logging import attach_console
 
 from .commands import (
@@ -43,6 +44,25 @@ def _positive_seconds(value: str) -> float:
             f"must be a positive number of seconds, got {value!r}"
         )
     return seconds
+
+
+def _proof_mass_g(value: str) -> float:
+    """Parse a proof mass in grams, at least what the node accepts.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not a number of grams the
+            node would take.
+    """
+    try:
+        grams = float(value)
+    except ValueError:
+        grams = math.nan
+    if not math.isfinite(grams) or grams < MIN_PROOF_MASS_G:
+        raise argparse.ArgumentTypeError(
+            f"must be the proof mass in grams, at least {MIN_PROOF_MASS_G} g, "
+            f"got {value!r}"
+        )
+    return grams
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,6 +107,20 @@ def build_parser() -> argparse.ArgumentParser:
     signs.add_argument("--drag", choices=SIGN_CHOICES, help="Drag's sign")
 
     sub.add_parser("params", help="Print every saved setting, decoded")
+
+    calibrate = sub.add_parser(
+        "calibrate",
+        help=(
+            "The guided calibration: hang the proof mass on lift, remove it, "
+            "hang it on drag, confirming each with Enter"
+        ),
+    )
+    calibrate.add_argument(
+        "--proof-mass",
+        type=_proof_mass_g,
+        required=True,
+        help="Your proof mass, in grams (no default)",
+    )
 
     watch = sub.add_parser(
         "watch", help="Print live lift and drag, then each one's mean and std"
