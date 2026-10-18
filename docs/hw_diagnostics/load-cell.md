@@ -4,6 +4,8 @@ Operator tool for the lift/drag load cell under the KSTX06plus foil, a node on t
 
 It lives in `src/flowgames/loadcell/hw/cli/` and runs as `python -m flowgames.loadcell.hw.cli`.
 
+Every command, with complete commands to copy, is in the [load cell operator tool](load-cell-operator.md) reference.
+
 ## What this tests
 
 - That the node is on the bus and streaming: lift and drag in mN at 100 Hz.
