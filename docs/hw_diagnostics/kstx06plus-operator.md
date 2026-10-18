@@ -322,7 +322,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --node 104 --angle 1
 | The tool says | Do this |
 |---|---|
 | *A FlowGames run is using CAN channel 0* | Stop the run first |
-| *An operator tool is using CAN channel 0* | Close the other tool (this one, the load cell's or MyActuator's) |
+| *Another operator tool is using CAN channel 0* | Close the other tool (this one, the load cell's or MyActuator's) |
 | *Joint node N did not answer _DIAG_ within 1.0 s* | Check the joint's power, its address (`--node 1` for a new joint) and `--bitrate` |
 | *No _AA_ telemetry from joint node(s) [N]* | The same: `move`, `neutral` and `test` need an angle from every joint before they activate any. A joint `scan` shows sending `_TP_` is there but uncalibrated, so it sends no angle |
 | *Joints not heard: N.* | Check the joint's power, its address and `--bitrate` |

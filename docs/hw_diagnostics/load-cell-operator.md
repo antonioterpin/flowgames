@@ -307,7 +307,7 @@ Check the signs with a known mass, as in [signs](#signs-show-or-set-the-signs).
 | The tool says | Do this |
 |---|---|
 | *A FlowGames run is using CAN channel 0* | Stop the run first |
-| *An operator tool is using CAN channel 0* | Close the other tool (this one, or MyActuator's) |
+| *Another operator tool is using CAN channel 0* | Close the other tool (this one, the joints' or MyActuator's) |
 | *No telemetry from load cell node 108* | Check the power, the address (`--node 1` for a new node) and `--bitrate` |
 | *Another sender sent ... to load cell node 108* | Close any other program on the bus |
 | *refused the tare (Nack)* or *(_E1_)* | A calibration is still running on the node: wait 300 s or power-cycle it |

@@ -183,9 +183,9 @@ In this order, with the joints and the load cell powered and no run going:
 
 A run's driver holds the bus. Stop the run first. If no run is going, another FlowGames process still has the channel open: a crashed process frees it, so look for one that is still alive.
 
-### "An operator tool is using CAN channel 0"
+### "Another operator tool is using CAN channel 0"
 
-Another operator tool (this one, or MyActuator's) is open on the channel. Close it.
+Another operator tool (this one, the joints' or MyActuator's) is open on the channel. Close it.
 
 ### "No telemetry from load cell node 108"
 
