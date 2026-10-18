@@ -72,6 +72,24 @@ def _positive_degrees(value: str) -> float:
     return degrees
 
 
+def _test_angle(value: str) -> float:
+    """Parse the self-test's angle: a size above 0, at most the limit.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not in (0, 5] deg.
+    """
+    try:
+        angle = float(value)
+    except ValueError:
+        angle = math.nan
+    if not 0 < angle <= JOINT_ANGLE_LIMIT_DEG:
+        raise argparse.ArgumentTypeError(
+            f"must be how far to go each way, in degrees, above 0 and at most "
+            f"{JOINT_ANGLE_LIMIT_DEG:g}, got {value!r}"
+        )
+    return angle
+
+
 def _joint_angle(value: str) -> float:
     """Parse an angle a joint may be sent to: within the FlowGames limit.
 
@@ -186,7 +204,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     move.add_argument(
-        "--node", type=_node_address, required=True, help="The joint to move"
+        "--node",
+        type=int,
+        choices=JOINT_NODES,
+        required=True,
+        help="The joint to move",
     )
     move.add_argument(
         "--angle",
@@ -214,6 +236,45 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser(
         "neutral", help="Return every joint to 0 deg, then brake them"
+    )
+
+    test = sub.add_parser(
+        "test",
+        help=(
+            "Self-test: each joint in turn to the angle and back to 0 deg, "
+            "checking it settles each time"
+        ),
+    )
+    test.add_argument(
+        "--angle",
+        type=_test_angle,
+        default=JOINT_ANGLE_LIMIT_DEG,
+        help="How far to send each joint, in degrees (default: 5)",
+    )
+    test.add_argument(
+        "--tolerance",
+        type=_positive_degrees,
+        default=0.2,
+        help="How close counts as settled, in degrees (default: 0.2)",
+    )
+    test.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=5.0,
+        help="How long each joint has to settle, in seconds (default: 5)",
+    )
+    test.add_argument(
+        "--both-directions",
+        action="store_true",
+        help="Test the negative angle too",
+    )
+    test.add_argument(
+        "--node",
+        type=int,
+        choices=JOINT_NODES,
+        action="append",
+        dest="nodes",
+        help="A joint to test; repeat for several (default: 101 to 107)",
     )
     return parser
 
@@ -292,5 +353,9 @@ def _run_motion(args: argparse.Namespace, console: Console) -> int:
     def open_joints() -> ActuatorKstx06Plus:
         return ActuatorKstx06Plus(config, lock_role="operator")
 
-    session = motion.MotionSession(console=console, open_joints=open_joints)
+    session = motion.MotionSession(
+        console=console,
+        open_joints=open_joints,
+        joints=tuple(getattr(args, "nodes", None) or JOINT_NODES),
+    )
     return motion.COMMANDS[args.command](args, session)
