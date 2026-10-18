@@ -218,6 +218,9 @@ def _run(args: argparse.Namespace, console: Console) -> int:
     except (RuntimeError, ImportError) as exc:
         console.say(str(exc))
         return 1
+    except KeyboardInterrupt:
+        console.say("Interrupted.")
+        return 1
     try:
         session = Session(
             load_cell=load_cell,
@@ -228,6 +231,9 @@ def _run(args: argparse.Namespace, console: Console) -> int:
         return COMMANDS[args.command](args, session)
     except RuntimeError as exc:
         console.say(str(exc))
+        return 1
+    except KeyboardInterrupt:
+        console.say("Interrupted.")
         return 1
     finally:
         load_cell.close()

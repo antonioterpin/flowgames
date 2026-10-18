@@ -51,6 +51,7 @@ from flowgames.logging import get_loggers
 
 from ..load_cell import LoadCell, ReadingCallback
 from .protocol import (
+    PARAMETER_KEYS,
     CalibrationError,
     CalibrationStage,
     LoadCellCalibrateCommand,
@@ -101,6 +102,12 @@ _COMMAND_ANSWERS = frozenset(
 )
 
 _PARAMETERS = LoadCellParametersCommand().to_bytes()
+
+# How many times a request is tried when its answer is lost on the bus.
+# The node never resends a frame that lost arbitration to the joints'
+# telemetry, so a tare's Ack, or frames of a parameter dump, can go missing
+# (on the setup, 2026-10-18). Only requests safe to repeat are retried.
+_ATTEMPTS = 3
 
 # A _CAL_ push: the stage, and the reason when the stage is ERROR.
 CalibrationStatus = tuple[CalibrationStage, CalibrationError | None]
@@ -448,12 +455,18 @@ class CanLoadCell(LoadCell):
             with self._state:
                 self._settling = True
             try:
-                answer = self._request(_TARE, _TARE_ANSWERS)
-                self._raise_if_faulted()
+                answer = None
+                for _ in range(_ATTEMPTS):
+                    # A lost Ack is asked for again: tare again, which is
+                    # safe with the flow off, as any tare must be.
+                    answer = self._request(_TARE, _TARE_ANSWERS)
+                    self._raise_if_faulted()
+                    if answer is not None:
+                        break
                 if answer is None:
                     raise RuntimeError(
                         f"Load cell node {self.node} did not answer the tare "
-                        f"within {self._reply_timeout_s} s."
+                        f"in {_ATTEMPTS} tries of {self._reply_timeout_s} s."
                     )
                 if answer is LoadCellReply.NACK:
                     raise RuntimeError(
@@ -533,37 +546,59 @@ class CanLoadCell(LoadCell):
     def read_parameters(self) -> dict[str, str]:
         """Reads every saved setting with ``_PARAM_``.
 
+        A dump that does not end, or ends without every one of
+        :data:`PARAMETER_KEYS` (frames lost on the bus), is asked for
+        again, up to three tries in all.
+
         Returns:
             The settings, keys to their text values, as the node sends them.
 
         Raises:
-            RuntimeError: If the dump does not end within
-                ``reply_timeout_s``, or a fault is latched.
+            RuntimeError: If no complete dump arrives in three tries of
+                ``reply_timeout_s`` each, or a fault is latched.
         """
         with self._request_lock:
-            self._raise_if_faulted()
+            for _ in range(_ATTEMPTS):
+                parameters = self._read_dump_once()
+                if (
+                    parameters is not None
+                    and PARAMETER_KEYS <= parameters.keys()
+                ):
+                    return parameters
+        raise RuntimeError(
+            f"Load cell node {self.node} did not send a complete parameter "
+            f"dump in {_ATTEMPTS} tries: frames are being lost on the bus, "
+            "and the node does not resend them."
+        )
+
+    def _read_dump_once(self) -> dict[str, str] | None:
+        """Asks for one parameter dump; the caller holds the request lock.
+
+        Returns:
+            The dump's settings, complete or not, or None if it did not end
+            within ``reply_timeout_s``.
+
+        Raises:
+            RuntimeError: If a fault is latched.
+        """
+        self._raise_if_faulted()
+        with self._state:
+            self._dump = ParameterDumpAssembler()
+            self._parameters = None
+        try:
+            self._write(_PARAMETERS)
+            deadline = time.perf_counter() + self._reply_timeout_s
             with self._state:
-                self._dump = ParameterDumpAssembler()
-                self._parameters = None
-            try:
-                self._write(_PARAMETERS)
-                deadline = time.perf_counter() + self._reply_timeout_s
-                with self._state:
-                    while self._parameters is None and self._fault is None:
-                        remaining = deadline - time.perf_counter()
-                        if remaining <= 0:
-                            break
-                        self._state.wait(remaining)
-                    parameters = self._parameters
-            finally:
-                with self._state:
-                    self._dump = None
-            self._raise_if_faulted()
-        if parameters is None:
-            raise RuntimeError(
-                f"Load cell node {self.node} did not finish its parameter "
-                f"dump within {self._reply_timeout_s} s."
-            )
+                while self._parameters is None and self._fault is None:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        break
+                    self._state.wait(remaining)
+                parameters = self._parameters
+        finally:
+            with self._state:
+                self._dump = None
+        self._raise_if_faulted()
         return parameters
 
     def _request(

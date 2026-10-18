@@ -54,18 +54,18 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
 ```text
 CAN address:    0x6C (108)
 CAN bitrate:    1M
-Inverse matrix: [[1.002, -0.031], [0.004, 0.998]]
-Signs:          lift normal, drag normal
-Proof mass:     112.34 g, at the last calibration
+Inverse matrix: [[0, 0], [0, 0]] (x1000 g per ADC count, truncated by the node)
+Signs:          lift negated, drag negated
+Proof mass:     43.2 g, at the last calibration
 Amplifier:      gain index 5, rate index 4
 Raw mode:       off
 ```
 
-(The numbers above are an example.) `Proof mass: never calibrated` means no calibration was ever saved.
+(These are the setup's settings on 2026-10-18.) `Proof mass: never calibrated` means no calibration was ever saved. The node sends its inverse matrix in grams per ADC count, multiplied by 1000 and cut to a whole number, so its real entries, about 0.001 g per count, come out as 0: the tool shows the numbers as the node sends them. The node does not resend a frame lost on a busy bus, so when a dump arrives incomplete, the tool asks for it again, up to three times.
 
 ### Watch the readings
 
-Shows the latest lift and drag every second, then each channel's mean, sample standard deviation and range. Readings the node marks stale (NaN) are counted out.
+Shows the latest lift and drag every second, then each channel's mean, sample standard deviation and range. Readings the node marks stale (NaN) are counted out. Ctrl+C stops it early, with the numbers of what arrived so far. About 98 readings a second arrive rather than 100: the node does not resend a reading lost on a busy bus.
 
 ```bash
 # 10 seconds (the default)
@@ -79,11 +79,11 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
 
 ```text
 Watching load cell node 108 for 10 s...
-  lift 0.4 mN, drag -0.2 mN
+  lift -0.1 mN, drag -0.3 mN
   ...
-1000 readings in 10 s.
-lift: mean 0.312 mN, std 1.204 mN, min -3.120 mN, max 3.870 mN
-drag: mean -0.150 mN, std 0.981 mN, min -2.540 mN, max 2.310 mN
+987 readings in 10 s.
+lift: mean -0.008 mN, std 0.726 mN, min -7.521 mN, max 5.646 mN
+drag: mean -0.092 mN, std 1.271 mN, min -13.706 mN, max 11.216 mN
 ```
 
 ### Tare
@@ -140,7 +140,7 @@ Calibrating load cell node 108 with a 112.34 g proof mass. Type a + Enter at any
 [8/10] Inverting the interaction matrix...
 [9/10] Saving to non-volatile memory...
 [10/10] Calibration complete -- S^-1 is live.
-New inverse matrix: [[1.002, -0.031], [0.004, 0.998]], proof mass 112.34 g.
+New inverse matrix: [[0, 0], [0, 0]] (x1000 g per ADC count, truncated by the node), proof mass 112.34 g.
 ```
 
 The node gives up on a prompt by itself after 300 s. If it fails, the tool prints the node's reason; *"Interaction matrix is singular"* usually means the mass did not actually hang on the pulley, or a cell is not wired.
@@ -194,6 +194,10 @@ The node sent nothing within 2 s. Check that it is powered, that the address is 
 ### "Another sender sent ... to load cell node 108"
 
 Another program, such as the hydrofoil `can_ui`, commanded the node while the tool ran. Close it and run the command again.
+
+### "did not send a complete parameter dump in 3 tries" or "did not answer the tare in 3 tries"
+
+The load cell's firmware does not resend a frame that loses arbitration, and the joints' telemetry always wins it, so on a busy bus the load cell's replies can be lost. The tool asks again three times before giving up. Run the command again; if it keeps failing, power the joints down, or ask for the firmware to resend lost frames (its `AutoRetransmission` is disabled).
 
 ### "refused the tare (Nack)" or "_E1_"
 
