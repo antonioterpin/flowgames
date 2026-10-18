@@ -9,7 +9,8 @@ as a bus error, raises ``RuntimeError``, which the entry point turns into
 one line and exit code 1.
 
 None of these commands activates a joint: ``scan`` and ``watch`` only
-listen, and ``params`` and ``release`` send ``_DIAG_`` first.
+listen, and ``params``, ``release``, ``set-node`` and ``set-bitrate``
+send ``_DIAG_`` first.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     Kstx06PlusUncalibratedTelemetry,
     MessageType,
 )
+from flowgames.can import CanBitrate
 
 from .bus import HeardFrame, JointBus, tag_of
 
@@ -43,6 +45,13 @@ _WATCH_REPORT_PERIOD_S = 1.0
 
 # The width of a decoded setting's label, so the values line up.
 _LABEL_WIDTH = 18
+
+# How long the settings commands listen to see who is on the bus.
+_LISTEN_S = 1.0
+
+# How long ``set-node`` waits to hear the joint at its new address: it
+# saves the address, then reboots.
+_REBOOT_TIMEOUT_S = 5.0
 
 
 class Console(Protocol):
@@ -391,9 +400,152 @@ def cmd_release(args: argparse.Namespace, session: Session) -> int:
     return code
 
 
+# ---------------------------------------------------------------------- #
+# set-node and set-bitrate
+# ---------------------------------------------------------------------- #
+def _heard(bus: JointBus, seconds: float, until: int | None = None) -> set[int]:
+    """The nodes heard sending telemetry while listening.
+
+    Args:
+        bus: The open joint bus.
+        seconds: How long to listen.
+        until: Stop as soon as this node is heard.
+
+    Returns:
+        Every node heard.
+    """
+    nodes: set[int] = set()
+    for frame in bus.frames(seconds):
+        if frame.message_type == MessageType.TELEMETRY:
+            nodes.add(frame.node)
+            if frame.node == until:
+                break
+    return nodes
+
+
+def _not_heard(session: Session, node: int) -> int:
+    """Say a joint is not heard, so nothing is sent to it.
+
+    Returns:
+        1, the exit code.
+    """
+    bus = session.bus
+    session.console.say(
+        f"Joint {node} is not heard on CAN channel {bus.channel} at "
+        f"{bus.bitrate.value}: check its address (a new joint answers at 1), "
+        "its power and the bitrate. Nothing was sent."
+    )
+    return 1
+
+
+def _confirmed(console: Console, expected: str, what: str) -> bool:
+    """Ask for a value typed again before it is saved.
+
+    Returns:
+        Whether the answer matched, ignoring case and spaces; when it did
+        not, that is said.
+    """
+    answer = console.ask(f"Type {expected} again to save it as {what}: ")
+    if answer.strip().upper() == expected.upper():
+        return True
+    console.say("Not confirmed; nothing was sent.")
+    return False
+
+
+def cmd_set_node(args: argparse.Namespace, session: Session) -> int:
+    """Save a new node address on one joint, then find it there.
+
+    Only one node may answer at an address, so an address already heard
+    on the bus is refused, and so is a joint not heard at all.
+
+    Returns:
+        0 once the joint answers at its new address, or when it already
+        had it; 1 otherwise.
+    """
+    console, bus = session.console, session.bus
+    node, address = args.node, args.address
+    heard = _heard(bus, _LISTEN_S)
+    if node not in heard:
+        return _not_heard(session, node)
+    if address == node:
+        console.say(
+            f"Joint {node} already has the address {address}; nothing to "
+            "change."
+        )
+        return 0
+    if address in heard:
+        console.say(
+            f"Node {address} is already on the bus: only one node may answer "
+            "at an address. Nothing was sent."
+        )
+        return 1
+    if not _confirmed(console, str(address), f"joint {node}'s new address"):
+        return 1
+    bus.set_node_address(node, address)
+    console.say(
+        f"Saved. Joint {node} reboots at {address}; listening for it..."
+    )
+    if address in _heard(bus, _REBOOT_TIMEOUT_S, until=address):
+        console.say(f"Joint {node} now answers at {address}.")
+        return 0
+    console.say(
+        f"Joint {node} is not heard at {address} within "
+        f"{_REBOOT_TIMEOUT_S:g} s: power-cycle it, then run scan."
+    )
+    return 1
+
+
+def cmd_set_bitrate(args: argparse.Namespace, session: Session) -> int:
+    """Save a new bitrate on one joint, then check it went quiet here.
+
+    Every node on a bus must share one bitrate, so this is rarely
+    wanted: the joint is heard afterwards only at its new bitrate.
+
+    Returns:
+        0 once the joint is no longer heard at the bus's bitrate, or when
+        it already runs at the rate asked for; 1 otherwise.
+    """
+    console, bus = session.console, session.bus
+    node, rate = args.node, CanBitrate(args.rate)
+    bus_rate = bus.bitrate.value
+    if node not in _heard(bus, _LISTEN_S):
+        return _not_heard(session, node)
+    if rate == bus.bitrate:
+        console.say(
+            f"Joint {node} already runs at {rate.value}, the bus's bitrate; "
+            "nothing to change."
+        )
+        return 0
+    console.say(
+        "Every node on a CAN bus must share one bitrate, and the joints run "
+        f"at 1M. After this, joint {node} is heard only with --bitrate "
+        f"{rate.value}."
+    )
+    if not _confirmed(console, rate.value, f"joint {node}'s new bitrate"):
+        return 1
+    bus.set_bitrate(node, rate)
+    console.say(
+        f"Saved. Joint {node} reboots onto {rate.value}; checking it has gone "
+        f"quiet at {bus_rate}..."
+    )
+    if node in _heard(bus, _LISTEN_S, until=node):
+        console.say(
+            f"Joint {node} is still heard at {bus_rate}: the change did not "
+            "take."
+        )
+        return 1
+    console.say(
+        f"Joint {node} is no longer heard at {bus_rate}. Reach it with "
+        f"--bitrate {rate.value}."
+    )
+    return 0
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace, Session], int]] = {
     "scan": cmd_scan,
     "watch": cmd_watch,
     "params": cmd_params,
     "release": cmd_release,
+    "set-node": cmd_set_node,
+    "set-bitrate": cmd_set_bitrate,
 }
