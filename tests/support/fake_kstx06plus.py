@@ -10,7 +10,9 @@ Telemetry is pushed on events (bus-on, an accepted move, ``tick()``) rather
 than on a clock, so a test can wait until the driver has handled every
 frame sent so far. Each joint can be made silent, deaf, stuck or unable to
 activate, to drive the driver's failure paths, and another sender can
-command a joint, to drive the driver's watchdog.
+command a joint, to drive the driver's watchdog. A command to the broadcast
+address reaches every joint, each answering on its own reply ID, as the
+firmware's second acceptance filter makes it.
 """
 
 from __future__ import annotations
@@ -31,6 +33,10 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     parse_arbitration_id,
 )
 from tests.support.fake_canlib import EXT, FakeChannel, FakeFrame
+
+# The address every joint obeys besides its own (the firmware's
+# kBroadcastAddr).
+BROADCAST_NODE = 255
 
 
 @dataclass
@@ -130,6 +136,7 @@ class FakeKstx06PlusBus(FakeChannel):
 
         Args:
             node: Node the command is addressed to; it need not be a joint.
+                ``BROADCAST_NODE`` reaches every joint.
             payload: The command's exact payload.
         """
         self.push(
@@ -140,12 +147,7 @@ class FakeKstx06PlusBus(FakeChannel):
                 flags=EXT,
             )
         )
-        joint = self.joints.get(node)
-        if joint is None:
-            return
-        response = self._handle(node, joint, payload)
-        if response is not None and joint.answers:
-            self.reply(node, response)
+        self._deliver(node, payload)
 
     def write(self, frame: FakeFrame) -> None:
         """Record a written frame, then answer it as the firmware would.
@@ -155,12 +157,20 @@ class FakeKstx06PlusBus(FakeChannel):
         """
         super().write(frame)
         message_type, node = parse_arbitration_id(frame.id)
-        joint = self.joints.get(node)
-        if message_type != MessageType.COMMAND or joint is None:
-            return
-        response = self._handle(node, joint, bytes(frame.data))
-        if response is not None and joint.answers:
-            self.reply(node, response)
+        if message_type == MessageType.COMMAND:
+            self._deliver(node, bytes(frame.data))
+
+    def _deliver(self, node: int, payload: bytes) -> None:
+        """Hand a command to every joint it reaches; each one answers."""
+        if node == BROADCAST_NODE:
+            reached = list(self.joints)
+        else:
+            reached = [node] if node in self.joints else []
+        for target in reached:
+            joint = self.joints[target]
+            response = self._handle(target, joint, payload)
+            if response is not None and joint.answers:
+                self.reply(target, response)
 
     def _handle(
         self, node: int, joint: FakeJoint, data: bytes
