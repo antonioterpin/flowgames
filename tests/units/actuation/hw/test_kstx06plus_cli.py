@@ -17,7 +17,11 @@ they are); and ``neutral``, which returns every joint to 0 deg and says
 where each one ended up; and ``test``, the self-test, which sends each
 joint in turn to the angle and back to 0 deg, checks each settles, and
 ends with a table and how many joints passed. Whatever happens,
-``Ctrl+C`` included, every joint ends braked.
+``Ctrl+C`` included, every joint ends braked. Last, the settings:
+``set-node`` and ``set-bitrate`` listen first, refusing a joint not
+heard and an address already taken, ask for the new value typed again,
+save it, then check: the joint heard at its new address, or gone quiet
+at the old bitrate.
 
 The tool talks through a console; a scripted one stands in for the
 terminal, recording what is said, and lets a test send frames as soon as
@@ -38,8 +42,10 @@ from flowgames.actuation.hw.kstx06plus.cli import commands, motion
 from flowgames.actuation.hw.kstx06plus.cli.bus import HeardFrame, JointBus
 from flowgames.actuation.hw.kstx06plus.protocol import (
     Kstx06PlusDiagnosticCommand,
+    Kstx06PlusReply,
     MessageType,
     arbitration_id,
+    parse_arbitration_id,
 )
 from flowgames.can import CanBusLock
 from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
@@ -105,21 +111,37 @@ class ScriptedConsole:
 
 
 @pytest.fixture
-def firmware(monkeypatch: pytest.MonkeyPatch) -> FakeKstx06PlusBus:
-    """The seven joints on a fake Kvaser channel, wired into the tool.
+def make_firmware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[Sequence[int]], FakeKstx06PlusBus]:
+    """Factory wiring fake joints at the given nodes into the tool.
 
-    Both the passive bus and the run's driver open the same channel. A
-    joint counts as settled after 0.1 s within tolerance, not 0.5 s, to
-    keep the suite fast.
+    Both the passive bus and the run's driver open the same channel. To
+    keep the suite fast, a joint counts as settled after 0.1 s within
+    tolerance, not 0.5 s, and the settings commands listen for 0.1 s, not
+    1 s, to see who is on the bus.
     """
-    fake = FakeKstx06PlusBus(NODES)
-    patch_canlib(monkeypatch, FakeCanlib(fake), module=_BUS)
-    patch_canlib(monkeypatch, FakeCanlib(fake), module=_DRIVER)
     monkeypatch.setattr(motion, "_SETTLE_HOLD_S", 0.1)
+    monkeypatch.setattr(commands, "_LISTEN_S", 0.1)
     monkeypatch.setattr(cli_module, "attach_console", lambda *_a, **_k: None)
     monkeypatch.setattr(cli_module.gg, "finish", lambda: None)
     monkeypatch.setattr(cli_module, "_REPLY_TIMEOUT_S", _SHORT_TIMEOUT_S)
-    return fake
+
+    def _make(nodes: Sequence[int]) -> FakeKstx06PlusBus:
+        fake = FakeKstx06PlusBus(nodes)
+        patch_canlib(monkeypatch, FakeCanlib(fake), module=_BUS)
+        patch_canlib(monkeypatch, FakeCanlib(fake), module=_DRIVER)
+        return fake
+
+    return _make
+
+
+@pytest.fixture
+def firmware(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+) -> FakeKstx06PlusBus:
+    """The seven joints, 101 to 107, on a fake Kvaser channel."""
+    return make_firmware(NODES)
 
 
 def _run(argv: list[str], console: ScriptedConsole | None = None) -> int:
@@ -1080,3 +1102,257 @@ def test_the_self_test_angle_is_a_size_up_to_5_deg(
 
     assert stopped.value.code == 2, "argparse's usage error is exit code 2"
     assert not firmware.bus_on, "The bus must not even be opened"
+
+
+# --------------------------------------------------------------------- #
+# set-node
+# --------------------------------------------------------------------- #
+def _tick_once_saved(firmware: FakeKstx06PlusBus) -> Callable[[str], None]:
+    """Once the tool says it saved, every joint heard sends one frame.
+
+    A rebooted joint is then heard at its new address, and one moved to
+    another bitrate is not heard at all.
+    """
+    return _on("Saved.", firmware.tick)
+
+
+def test_set_node_saves_the_address_and_finds_the_joint_there(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+) -> None:
+    """A new joint at 1 becomes 104: typed twice, saved, heard at 104."""
+    firmware = make_firmware([1, 101])
+    console = ScriptedConsole(
+        answers=["104"], on_say=_tick_once_saved(firmware)
+    )
+
+    code = _run(["set-node", "--node", "1", "104"], console)
+
+    assert code == 0, f"A saved and found address exits 0, got {code}"
+    assert {frame.id for frame in firmware.writes} == {
+        arbitration_id(MessageType.COMMAND, 1)
+    }, "Every frame must go to joint 1 only"
+    assert [bytes(frame.data) for frame in firmware.writes] == [
+        _DIAG,
+        b"_CANID_\x68",
+    ], "Only _DIAG_, then _CANID_ with 104"
+    assert "Joint 1 now answers at 104." in console.lines, console.lines
+    assert set(firmware.joints) == {101, 104}, "The joint must now be 104"
+
+
+def test_set_node_needs_the_address_typed_again(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+) -> None:
+    """A different answer is no confirmation: nothing is sent."""
+    firmware = make_firmware([1, 101])
+    console = ScriptedConsole(answers=["105"])
+
+    code = _run(["set-node", "--node", "1", "104"], console)
+
+    assert code == 1, f"An unconfirmed change exits 1, got {code}"
+    assert "Not confirmed; nothing was sent." in console.lines, console.lines
+    assert firmware.writes == [], "Nothing may be sent, not even _DIAG_"
+
+
+def test_ctrl_c_at_the_confirmation_sends_nothing(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+) -> None:
+    """Ctrl+C at the prompt: one line, exit 1, nothing sent."""
+    firmware = make_firmware([1, 101])
+    console = ScriptedConsole(answers=[KeyboardInterrupt()])
+
+    code = _run(["set-node", "--node", "1", "104"], console)
+
+    assert code == 1, f"An interrupted change exits 1, got {code}"
+    assert console.lines[-1] == "Interrupted.", console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_node_refuses_an_address_already_on_the_bus(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Two nodes at one address would both answer: refused, not asked."""
+    console = ScriptedConsole()
+
+    code = _run(["set-node", "--node", "103", "104"], console)
+
+    assert code == 1, f"A taken address exits 1, got {code}"
+    assert "Node 104 is already on the bus" in console.text, console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_node_refuses_a_joint_it_does_not_hear(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint not heard is the wrong address or bitrate: nothing is sent."""
+    console = ScriptedConsole()
+
+    code = _run(["set-node", "--node", "1", "110"], console)
+
+    assert code == 1, f"A joint not heard exits 1, got {code}"
+    assert "Joint 1 is not heard" in console.text, console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_node_to_its_own_address_changes_nothing(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Already there: said, nothing asked or sent, exit 0."""
+    console = ScriptedConsole()
+
+    code = _run(["set-node", "--node", "103", "103"], console)
+
+    assert code == 0, f"Nothing to change exits 0, got {code}"
+    assert (
+        "Joint 103 already has the address 103; nothing to change."
+        in console.lines
+    ), console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_node_says_when_the_joint_is_not_heard_at_its_new_address(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Saved, but silent at 104: said, with what to do, exit 1."""
+    monkeypatch.setattr(commands, "_REBOOT_TIMEOUT_S", _SHORT_TIMEOUT_S)
+    firmware = make_firmware([1, 101])
+    console = ScriptedConsole(answers=["104"])
+
+    code = _run(["set-node", "--node", "1", "104"], console)
+
+    assert code == 1, f"A joint not heard after saving exits 1, got {code}"
+    assert "Joint 1 is not heard at 104" in console.text, console.lines
+    assert set(firmware.joints) == {101, 104}, "The address was saved"
+
+
+def test_a_failed_save_of_the_address_is_said(
+    make_firmware: Callable[[Sequence[int]], FakeKstx06PlusBus],
+) -> None:
+    """_E1_: the joint could not save; it keeps its address."""
+    firmware = make_firmware([1, 101])
+    firmware.joints[1].save_fails = True
+    console = ScriptedConsole(answers=["104"])
+
+    code = _run(["set-node", "--node", "1", "104"], console)
+
+    assert code == 1, f"A failed save exits 1, got {code}"
+    assert (
+        "could not save the address 104 (_E1_)" in console.text
+    ), console.lines
+    assert 1 in firmware.joints, "The joint must keep its address"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["set-node", "--node", "1", "255"],
+        ["set-node", "--node", "1", "joint"],
+        ["set-node", "104"],
+        ["set-bitrate", "--node", "103", "100K"],
+        ["set-bitrate", "500K"],
+    ],
+    ids=["broadcast", "named", "no-node", "100k", "no-bitrate-node"],
+)
+def test_a_setting_the_tool_will_not_send_is_a_usage_error(
+    firmware: FakeKstx06PlusBus, argv: list[str]
+) -> None:
+    """255, a name, a rate the joints lack, or no joint: exit 2."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(argv)
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert not firmware.bus_on, "The bus must not even be opened"
+
+
+# --------------------------------------------------------------------- #
+# set-bitrate
+# --------------------------------------------------------------------- #
+def test_set_bitrate_warns_then_saves_and_the_joint_goes_quiet(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """500K: the warning, typed twice, saved; joint 103 is gone at 1M."""
+    console = ScriptedConsole(
+        answers=["500k"], on_say=_tick_once_saved(firmware)
+    )
+
+    code = _run(["set-bitrate", "--node", "103", "500K"], console)
+
+    assert code == 0, f"A saved bitrate exits 0, got {code}"
+    assert (
+        "Every node on a CAN bus must share one bitrate" in console.text
+    ), console.lines
+    assert [
+        (parse_arbitration_id(frame.id)[1], bytes(frame.data))
+        for frame in firmware.writes
+    ] == [
+        (103, _DIAG),
+        (103, b"_CAN_\x02"),
+    ], "Only _DIAG_, then _CAN_ with 500K's code, to joint 103"
+    assert (
+        "Joint 103 is no longer heard at 1M. Reach it with --bitrate 500K."
+        in console.lines
+    ), console.lines
+
+
+def test_set_bitrate_needs_the_rate_typed_again(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A different answer is no confirmation: nothing is sent."""
+    console = ScriptedConsole(answers=["250K"])
+
+    code = _run(["set-bitrate", "--node", "103", "500K"], console)
+
+    assert code == 1, f"An unconfirmed change exits 1, got {code}"
+    assert "Not confirmed; nothing was sent." in console.lines, console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_bitrate_to_the_buss_own_rate_changes_nothing(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint heard at 1M already runs at 1M: nothing asked or sent."""
+    console = ScriptedConsole()
+
+    code = _run(["set-bitrate", "--node", "103", "1M"], console)
+
+    assert code == 0, f"Nothing to change exits 0, got {code}"
+    assert (
+        "Joint 103 already runs at 1M, the bus's bitrate; nothing to change."
+        in console.lines
+    ), console.lines
+    assert firmware.writes == [], "Nothing may be sent"
+
+
+def test_set_bitrate_says_when_the_change_did_not_take(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answered _OK_ but still heard at 1M: said, exit 1."""
+    monkeypatch.setattr(
+        FakeKstx06PlusBus,
+        "_save_bitrate",
+        staticmethod(lambda joint, data: Kstx06PlusReply.OK),
+    )
+    console = ScriptedConsole(
+        answers=["500K"], on_say=_tick_once_saved(firmware)
+    )
+
+    code = _run(["set-bitrate", "--node", "103", "500K"], console)
+
+    assert code == 1, f"A change that did not take exits 1, got {code}"
+    assert (
+        "Joint 103 is still heard at 1M: the change did not take."
+        in console.lines
+    ), console.lines
+
+
+def test_set_bitrate_refuses_a_joint_it_does_not_hear(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A joint not heard is the wrong address or bitrate: nothing is sent."""
+    console = ScriptedConsole()
+
+    code = _run(["set-bitrate", "--node", "1", "500K"], console)
+
+    assert code == 1, f"A joint not heard exits 1, got {code}"
+    assert "Joint 1 is not heard" in console.text, console.lines
+    assert firmware.writes == [], "Nothing may be sent"
