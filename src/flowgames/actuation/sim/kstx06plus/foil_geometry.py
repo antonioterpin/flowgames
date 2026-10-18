@@ -1,24 +1,41 @@
 """The KSTX06plus foil's measured geometry.
 
-The joint chain, the links' drawing scales and outline points, the
-joints' mounting signs and the skin's span.
+Copied from hydrofoil_software at commit a42972b: ``hydrofoil.config`` for
+the chain, the scales and the joints' mounting signs, the per-link outline
+points that ``hydrofoil.geometry.foil_assembly`` loads from
+``assets/svgs``, and
+``hydrofoil.boundary_discovery.hardware_objective.HYDROFOIL_SPAN_M``.
+The values are copied exactly, so the foil built from them matches that
+repository's; change them there first, then copy them again. One table
+differs on purpose: FlowGames' mounting signs are the negative of that
+repository's, so FlowGames' angles are the negative of the angles the
+geometry takes (:data:`HYDROFOIL_FRAME_SIGN`).
 """
 
 SPAN_M = 0.086
 """The skin's spanwise width, m: 86 mm since 2026-10-04 (88 mm before)."""
 
+HYDROFOIL_FRAME_SIGN = -1
+"""A FlowGames joint angle times this is the hydrofoil repository's angle
+for the same pose, the frame the geometry here and in that repository
+uses. FlowGames counts the other way: chosen at the setup on 2026-10-18,
+so that a positive angle turns each joint the way the operator calls
+positive."""
+
 MOUNTING_SIGNS: tuple[int, ...] = (
-    -1,
     1,
     -1,
     1,
     -1,
     1,
     -1,
+    1,
 )
-"""How each joint is mounted, joint 1 first: geometric angle = sign *
-the servo's own angle. Joints 1, 3, 5 and 7 are mounted inverted, as
-verified against the physical build."""
+"""How each joint is mounted, joint 1 first: FlowGames' angle = sign *
+the servo's own angle. Odd joints turn positive their own way, even
+joints the other. This is the hydrofoil repository's table
+(``JOINT_DIRECTION_SIGN``, joints 1, 3, 5 and 7 inverted, verified against
+the physical build) times :data:`HYDROFOIL_FRAME_SIGN`."""
 
 CHAIN_LENGTH_MM = 101.71
 """Joint 1 to the kinematic tip of link 7, mm."""
