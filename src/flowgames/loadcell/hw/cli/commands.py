@@ -50,6 +50,13 @@ _REFUSALS = {
     LoadCellReply.E2: "the node rejected the value",
 }
 
+# The node's dump gives the inverse matrix in grams per ADC count x1000,
+# truncated to whole numbers (``%ld``): the real entries, about 0.001 g per
+# count, mostly come out as 0. The tool shows them as sent, with this label,
+# rather than pretend to more.
+_MATRIX_KEYS = ("inv_ll_milli", "inv_ld_milli", "inv_dl_milli", "inv_dd_milli")
+_MATRIX_UNITS = "(x1000 g per ADC count, truncated by the node)"
+
 # How often ``watch`` shows the latest reading while it collects.
 _WATCH_REPORT_PERIOD_S = 1.0
 
@@ -185,17 +192,9 @@ def describe_parameters(parameters: dict[str, str]) -> list[str]:
         lines.append(
             f"CAN bitrate:    {_BITRATE_NAMES.get(code, f'code {code}')}"
         )
-    matrix_keys = (
-        "inv_ll_milli",
-        "inv_ld_milli",
-        "inv_dl_milli",
-        "inv_dd_milli",
-    )
-    if all(key in known for key in matrix_keys):
-        ll, ld, dl, dd = (int(known.pop(key)) / 1000 for key in matrix_keys)
-        lines.append(
-            f"Inverse matrix: [[{ll:.3f}, {ld:.3f}], [{dl:.3f}, {dd:.3f}]]"
-        )
+    if all(key in known for key in _MATRIX_KEYS):
+        matrix = _describe_matrix([known.pop(key) for key in _MATRIX_KEYS])
+        lines.append(f"Inverse matrix: {matrix}")
     if "negate_rows" in known:
         lines.append(f"Signs:          {describe_signs(known)}")
         known.pop("negate_rows")
@@ -279,6 +278,8 @@ def cmd_watch(args: argparse.Namespace, session: Session) -> int:
     For the setup checks: the sign of a known mass, and the noise with the
     flow off and on. A channel the node sends as NaN is counted out.
 
+    Ctrl+C stops it early, with the numbers of what arrived so far.
+
     Returns:
         0, or 1 if no reading arrived while watching.
     """
@@ -289,15 +290,19 @@ def cmd_watch(args: argparse.Namespace, session: Session) -> int:
     )
     start = time.monotonic()
     next_report = start + _WATCH_REPORT_PERIOD_S
-    while (now := time.monotonic()) < start + seconds:
-        if now >= next_report:
-            latest = session.readings.latest()
-            if latest is not None:
-                console.say(
-                    f"  lift {latest[0]:.1f} mN, drag {latest[1]:.1f} mN"
-                )
-            next_report += _WATCH_REPORT_PERIOD_S
-        time.sleep(0.02)
+    try:
+        while (now := time.monotonic()) < start + seconds:
+            if now >= next_report:
+                latest = session.readings.latest()
+                if latest is not None:
+                    console.say(
+                        f"  lift {latest[0]:.1f} mN, drag {latest[1]:.1f} mN"
+                    )
+                next_report += _WATCH_REPORT_PERIOD_S
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        seconds = time.monotonic() - start
+        console.say(f"Stopped early after {seconds:.1f} s.")
     readings = session.readings.take()
     if not readings:
         console.say(
@@ -443,20 +448,21 @@ def _operator_confirms(session: Session) -> bool:
 def _show_new_calibration(session: Session) -> None:
     """Read back and show the matrix and proof mass the node now applies."""
     parameters = session.load_cell.read_parameters()
-    ll, ld, dl, dd = (
-        int(parameters[key]) / 1000
-        for key in (
-            "inv_ll_milli",
-            "inv_ld_milli",
-            "inv_dl_milli",
-            "inv_dd_milli",
-        )
-    )
+    matrix = _describe_matrix([parameters[key] for key in _MATRIX_KEYS])
     mass_g = int(parameters["cal_mass_milli"]) / 1000
     session.console.say(
-        f"New inverse matrix: [[{ll:.3f}, {ld:.3f}], [{dl:.3f}, {dd:.3f}]], "
-        f"proof mass {mass_g:g} g."
+        f"New inverse matrix: {matrix}, proof mass {mass_g:g} g."
     )
+
+
+def _describe_matrix(entries: list[str]) -> str:
+    """Show the inverse matrix's four dump entries as the node sent them.
+
+    Returns:
+        For example ``"[[0, 0], [0, 0]] (x1000 g per ADC count, ...)"``.
+    """
+    ll, ld, dl, dd = entries
+    return f"[[{ll}, {ld}], [{dl}, {dd}]] {_MATRIX_UNITS}"
 
 
 def _confirmed(console: Console, expected: str) -> bool:

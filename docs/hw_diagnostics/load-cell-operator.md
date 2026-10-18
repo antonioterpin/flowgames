@@ -35,7 +35,7 @@ uv run python -m flowgames.loadcell.hw.cli --help
 uv run python -m flowgames.loadcell.hw.cli calibrate --help
 ```
 
-**Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a silent node, a refusal, a cancelled or aborted command); `2` a mistake on the command line, found before anything is sent.
+**Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a silent node, a refusal, a cancelled or aborted command); `2` a mistake on the command line, found before anything is sent. Ctrl+C ends any command with one line, `Interrupted.`, and releases the bus; during a calibration it abandons the sequence, and during `watch` it gives the numbers so far.
 
 **Several tools at once:** if another FlowGames tool that logs through goggles runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock` in front of the command, to keep their logs apart:
 
@@ -64,14 +64,14 @@ uv run python -m flowgames.loadcell.hw.cli --channel 1 params
 ```text
 CAN address:    0x6C (108)
 CAN bitrate:    1M
-Inverse matrix: [[1.002, -0.031], [0.004, 0.998]]
-Signs:          lift normal, drag normal
-Proof mass:     112.34 g, at the last calibration
+Inverse matrix: [[0, 0], [0, 0]] (x1000 g per ADC count, truncated by the node)
+Signs:          lift negated, drag negated
+Proof mass:     43.2 g, at the last calibration
 Amplifier:      gain index 5, rate index 4
 Raw mode:       off
 ```
 
-The values above are an example. `Proof mass: never calibrated` means no calibration was ever saved.
+These are the setup's settings on 2026-10-18. `Proof mass: never calibrated` means no calibration was ever saved. The node sends its inverse matrix in grams per ADC count, multiplied by 1000 and cut to a whole number, so its real entries, about 0.001 g per count, come out as 0: the tool shows the numbers as the node sends them. The node does not resend a frame lost on a busy bus, so when a dump arrives incomplete, the tool asks for it again, up to three times.
 
 ## watch: live readings and their statistics
 
@@ -90,15 +90,15 @@ uv run python -m flowgames.loadcell.hw.cli watch --seconds 2
 
 ```text
 Watching load cell node 108 for 10 s...
-  lift 0.4 mN, drag -0.2 mN
-  lift 0.1 mN, drag -0.4 mN
+  lift -0.1 mN, drag -0.3 mN
+  lift 0.5 mN, drag -0.5 mN
   ...
-1000 readings in 10 s.
-lift: mean 0.312 mN, std 1.204 mN, min -3.120 mN, max 3.870 mN
-drag: mean -0.150 mN, std 0.981 mN, min -2.540 mN, max 2.310 mN
+987 readings in 10 s.
+lift: mean -0.008 mN, std 0.726 mN, min -7.521 mN, max 5.646 mN
+drag: mean -0.092 mN, std 1.271 mN, min -13.706 mN, max 11.216 mN
 ```
 
-A force reads in mN: a mass of m grams hanging in a channel's direction reads about m × 9.81 mN (100 g: about 981 mN). Ctrl+C stops `watch` early, without its summary.
+This is the setup at rest, just after a tare. A force reads in mN: a mass of m grams hanging in a channel's direction reads about m × 9.81 mN (100 g: about 981 mN). About 98 readings a second arrive rather than 100: the node does not resend a reading lost on a busy bus. Ctrl+C stops `watch` early, with the numbers of what arrived so far.
 
 ## tare: zero both channels
 
@@ -190,7 +190,7 @@ Calibrating load cell node 108 with a 112.34 g proof mass. Type a + Enter at any
 [8/10] Inverting the interaction matrix...
 [9/10] Saving to non-volatile memory...
 [10/10] Calibration complete -- S^-1 is live.
-New inverse matrix: [[1.002, -0.031], [0.004, 0.998]], proof mass 112.34 g.
+New inverse matrix: [[0, 0], [0, 0]] (x1000 g per ADC count, truncated by the node), proof mass 112.34 g.
 ```
 
 At each prompt:
@@ -312,5 +312,7 @@ Check the signs with a known mass, as in [signs](#signs-show-or-set-the-signs).
 | *Another sender sent ... to load cell node 108* | Close the hydrofoil `can_ui` or any other program on the bus |
 | *refused the tare (Nack)* or *(_E1_)* | A calibration is still running on the node: wait 300 s or power-cycle it |
 | *A calibration is already in progress* | The same: wait 300 s or power-cycle the node |
+| *did not send a complete parameter dump in 3 tries* | The load cell's replies are being lost on a busy bus (its firmware does not resend them): run the command again, or power the joints down |
+| *did not answer the tare in 3 tries* | The same |
 
 More in [the load cell diagnostics' troubleshooting](load-cell.md#troubleshooting).

@@ -39,6 +39,23 @@ CALIBRATION_TAG = b"_CAL_"
 PARAMETERS_BEGIN = b"_P_BEG_"
 PARAMETERS_END = b"_P_END"
 
+# The settings a complete ``_PARAM_`` dump has, as the firmware prints them.
+PARAMETER_KEYS = frozenset(
+    {
+        "can_addr",
+        "can_bitrate",
+        "gain_idx",
+        "rate_idx",
+        "inv_ll_milli",
+        "inv_ld_milli",
+        "inv_dl_milli",
+        "inv_dd_milli",
+        "negate_rows",
+        "cal_mass_milli",
+        "raw_mode",
+    }
+)
+
 _READING_FORMAT = "<ff"
 _MASS_FORMAT = "<f"
 _TYPE_SHIFT = 24
@@ -488,6 +505,11 @@ class ParameterDumpAssembler:
     ``key=value`` line per setting, each ending in CR LF, then ``_P_END``,
     sent as consecutive frames of up to 8 bytes. Frames before a dump
     begins are ignored, and a new ``_P_BEG_`` restarts the dump.
+
+    The node never resends a frame that lost arbitration, so a dump can
+    arrive with frames missing, gluing lines together. A line left without
+    ``=`` is skipped rather than raised on: a dump that is missing any of
+    :data:`PARAMETER_KEYS` is incomplete, and the caller asks again.
     """
 
     def __init__(self) -> None:
@@ -514,5 +536,5 @@ class ParameterDumpAssembler:
             return None
         text = bytes(self._text[len(PARAMETERS_BEGIN) : -len(PARAMETERS_END)])
         self._text = None
-        lines = text.decode("ascii").split("\r\n")
-        return dict(line.split("=", 1) for line in lines if line)
+        lines = text.decode("ascii", errors="replace").split("\r\n")
+        return dict(line.split("=", 1) for line in lines if "=" in line)
