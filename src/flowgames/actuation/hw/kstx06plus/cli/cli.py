@@ -196,6 +196,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_nodes(release)
 
+    set_node = sub.add_parser(
+        "set-node",
+        help="Save a new node address on one joint; it reboots at it",
+    )
+    set_node.add_argument(
+        "--node",
+        type=_node_address,
+        required=True,
+        help="The joint's present address (a new joint answers at 1)",
+    )
+    set_node.add_argument(
+        "address", type=_node_address, help="Its new address, 0 to 254"
+    )
+
+    set_bitrate = sub.add_parser(
+        "set-bitrate",
+        help="Save a new bitrate on one joint; it reboots onto it",
+    )
+    set_bitrate.add_argument(
+        "--node", type=_node_address, required=True, help="The joint's address"
+    )
+    set_bitrate.add_argument(
+        "rate",
+        type=str.upper,
+        choices=_JOINT_BITRATES,
+        help="Its new bitrate; every node on the bus must match",
+    )
+
     move = sub.add_parser(
         "move",
         help=(
