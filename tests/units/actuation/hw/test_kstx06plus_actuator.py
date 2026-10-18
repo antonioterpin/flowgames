@@ -65,7 +65,7 @@ from tests.support.fake_kstx06plus import BROADCAST_NODE, FakeKstx06PlusBus
 _DRIVER = "flowgames.actuation.hw.kstx06plus.actuator"
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
-SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+SIGNS = (1, -1, 1, -1, 1, -1, 1)
 
 # Staleness window so wide that event-driven telemetry never expires
 # mid-test, even on a loaded machine.
@@ -388,17 +388,17 @@ def test_setpoints_stream_every_tick(
 @pytest.mark.parametrize(
     ("overrides", "command", "node", "wire_angle"),
     [
-        ({}, {0: 1.0}, 101, -5.0),
-        ({}, {1: 0.5}, 102, 2.5),
+        ({}, {0: 1.0}, 101, 5.0),
+        ({}, {1: 0.5}, 102, -2.5),
         (
             {"max_angle_deg": (5.0, 5.0, 4.0, 3.0, 3.0, 2.0, 2.0)},
             {6: -1.0},
             107,
-            2.0,
+            -2.0,
         ),
-        ({}, {103: 1.0}, 103, -5.0),
+        ({}, {103: 1.0}, 103, 5.0),
     ],
-    ids=["flipped-joint", "plain-joint", "own-limit", "node-keyed"],
+    ids=["odd-joint", "even-joint", "own-limit", "node-keyed"],
 )
 def test_command_is_scaled_and_signed_per_joint(
     make_actuator: Callable[..., ActuatorKstx06Plus],
@@ -432,6 +432,26 @@ def test_command_is_scaled_and_signed_per_joint(
     ), f"Node {node} got the wrong _SA_ bytes {bytes(frame.data)!r}"
 
 
+def test_a_run_with_no_joint_signs_turns_every_joint_the_foils_way(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A run's config need not set joint_signs, and cannot then get them wrong.
+
+    +2 deg in the foil's frame is +2 deg on joint 101's own sensor and -2
+    deg on joint 102's: odd joints are mounted +1, even joints -1.
+    """
+    actuator = make_actuator(joint_signs=None)
+
+    actuator.apply({0: 0.4, 1: 0.4})
+
+    _wait_until(
+        lambda: _settled_on(firmware, 101, 2.0)
+        and _settled_on(firmware, 102, -2.0),
+        "joint 101 to settle on +2 deg and joint 102 on -2 deg, on the wire",
+    )
+
+
 def test_unlisted_joints_keep_their_targets(
     make_actuator: Callable[..., ActuatorKstx06Plus],
     firmware: FakeKstx06PlusBus,
@@ -446,8 +466,8 @@ def test_unlisted_joints_keep_their_targets(
     actuator.apply({1: 0.6})
 
     _wait_until(
-        lambda: _settled_on(firmware, 101, -2.0)
-        and _settled_on(firmware, 102, 3.0),
+        lambda: _settled_on(firmware, 101, 2.0)
+        and _settled_on(firmware, 102, -3.0),
         "joint 101 to settle on its earlier target, and 102 on its own",
     )
     assert all(
@@ -476,8 +496,8 @@ def test_setpoints_ramp_within_each_joints_own_limits(
     actuator.apply({0: 0.5, 1: 0.5})
 
     _wait_until(
-        lambda: _settled_on(firmware, 101, -2.5)
-        and _settled_on(firmware, 102, 2.5),
+        lambda: _settled_on(firmware, 101, 2.5)
+        and _settled_on(firmware, 102, -2.5),
         "both joints to settle on their targets",
     )
     peaks = {}
@@ -606,7 +626,7 @@ def test_feedback_is_geometric_degrees_per_joint(
 ) -> None:
     """Telemetry is multiplied by each joint's sign: one angle per joint."""
     actuator = make_actuator()
-    firmware.joints[101].angle_deg = -3.0
+    firmware.joints[101].angle_deg = 3.0
     firmware.joints[102].angle_deg = 2.0
 
     firmware.tick()
@@ -618,10 +638,10 @@ def test_feedback_is_geometric_degrees_per_joint(
     ), f"Feedback must have one entry per joint, got {feedback.shape}"
     assert feedback[0] == pytest.approx(
         3.0
-    ), "A flipped joint's angle must be reported with its sign applied"
+    ), "An odd joint's angle must be reported as it is"
     assert feedback[1] == pytest.approx(
-        2.0
-    ), "A plain joint's angle must be reported unchanged"
+        -2.0
+    ), "An even joint's angle must be reported with its sign applied"
 
 
 def test_feedback_goes_stale_to_nan(
@@ -728,7 +748,7 @@ def test_other_frames_never_touch_feedback_or_faults(
     another sender commanding a joint.
     """
     actuator = make_actuator()
-    firmware.joints[101].angle_deg = -1.0
+    firmware.joints[101].angle_deg = 1.0
     firmware.tick()
 
     firmware.push(frame)
@@ -750,7 +770,7 @@ def test_rx_survives_a_read_error(
 
     firmware.raise_once(RuntimeError("canERR_HARDWARE"))
     firmware.wait_errors_handled(1)
-    firmware.joints[102].angle_deg = 4.0
+    firmware.joints[102].angle_deg = -4.0
     firmware.tick()
     firmware.wait_all_handled()
 
@@ -822,7 +842,7 @@ def test_feedback_still_reads_after_a_fault(
     """A latched fault blocks commands, not the angles being reported."""
     actuator = make_actuator()
     firmware.reply(103, Kstx06PlusReply.OC)
-    firmware.joints[101].angle_deg = -2.0
+    firmware.joints[101].angle_deg = 2.0
 
     firmware.tick()
     firmware.wait_all_handled()

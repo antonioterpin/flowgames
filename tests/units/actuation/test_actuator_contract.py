@@ -362,14 +362,14 @@ def test_kstx06plus_has_its_own_simulated_twin() -> None:
 def test_kstx06plus_config_loads_from_a_yaml_dict() -> None:
     """A YAML block naming KSTX06plus loads its typed config.
 
-    Three joints, not seven: the joint count is only configuration.
+    Three joints, not seven: the joint count is only configuration. The
+    block sets no signs: each joint's comes from how it is mounted.
     """
     config = get_actuator_config_from_dict(
         {
             "name": "foil",
             "actuator_model": "KSTX06plus",
             "joint_nodes": [101, 102, 103],
-            "joint_signs": [-1, 1, -1],
         }
     )
 
@@ -381,3 +381,8 @@ def test_kstx06plus_config_loads_from_a_yaml_dict() -> None:
         102,
         103,
     ), f"The joint nodes must load as given, got {config.joint_nodes}"
+    assert config.joint_signs == (
+        1,
+        -1,
+        1,
+    ), f"Joints 1 to 3 are mounted +1, -1, +1, got {config.joint_signs}"
