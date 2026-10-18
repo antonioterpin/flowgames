@@ -23,6 +23,10 @@ heard and an address already taken, ask for the new value typed again,
 save it, then check: the joint heard at its new address, or gone quiet
 at the old bitrate.
 
+Every angle the tool takes or shows is in the foil's frame, as a run's:
+odd joints turn positive their own way, even joints the other way, so the
+tool sends an even joint the negative of the angle asked for.
+
 The tool talks through a console; a scripted one stands in for the
 terminal, recording what is said, and lets a test send frames as soon as
 the tool starts listening.
@@ -878,7 +882,9 @@ def test_neutral_names_a_joint_that_did_not_get_there(
     code = _run(["neutral"], console)
 
     assert code == 1, f"A joint not at 0 deg must exit 1, got {code}"
-    assert "Joint 104: +3.000 deg, not at 0 deg" in console.lines, console.lines
+    assert (
+        "Joint 104: -3.000 deg, not at 0 deg" in console.lines
+    ), f"Joint 104's own +3 deg is -3 deg in the foil's frame: {console.lines}"
     assert (
         "1 joint did not reach 0 deg; every joint is braked." in console.lines
     ), console.lines
@@ -1356,3 +1362,76 @@ def test_set_bitrate_refuses_a_joint_it_does_not_hear(
     assert code == 1, f"A joint not heard exits 1, got {code}"
     assert "Joint 1 is not heard" in console.text, console.lines
     assert firmware.writes == [], "Nothing may be sent"
+
+
+# --------------------------------------------------------------------- #
+# The foil's frame
+# --------------------------------------------------------------------- #
+def test_move_turns_an_even_joint_the_other_way_on_the_wire(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """+2.5 deg in the foil's frame is -2.5 deg on joint 102's own sensor.
+
+    The tool counts angles as a run does: odd joints +1, even joints -1.
+    """
+    console = ScriptedConsole(answers=[""])
+
+    code = _run(["move", "--node", "102", "--angle", "2.5"], console)
+
+    assert code == 0, f"A move that settled exits 0, got {code}"
+    assert (
+        -2.5 in firmware.setpoints[102]
+    ), "Joint 102 must be sent -2.5 deg on the wire"
+    assert (
+        2.5 not in firmware.setpoints[102]
+    ), "Joint 102 must never be sent its own +2.5 deg"
+    assert (
+        "Joint 102 settled at +2.500 deg (error +0.000 deg)" in console.text
+    ), f"The settle must be said in the foil's frame: {console.lines}"
+
+
+def test_the_self_test_turns_every_joint_the_same_way_in_the_foils_frame(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """+1 deg is +1 deg on joint 101's sensor and -1 deg on joint 102's."""
+    console = ScriptedConsole()
+
+    code = _run(
+        ["test", "--node", "101", "--node", "102", "--angle", "1"], console
+    )
+
+    assert code == 0, f"Both joints passing exits 0, got {code}"
+    assert 1.0 in firmware.setpoints[101], "Joint 101 is sent +1 deg"
+    assert -1.0 in firmware.setpoints[102], "Joint 102 is sent -1 deg"
+    for node in (101, 102):
+        (row,) = _rows(console, node)
+        assert row[1:3] == ["+1.000", "yes"], f"{node} in the foil frame: {row}"
+
+
+def test_watch_shows_the_foils_frame(firmware: FakeKstx06PlusBus) -> None:
+    """Joint 102 at +1.5 deg on its own sensor is -1.5 deg on the foil."""
+    firmware.joints[101].angle_deg = 1.5
+    firmware.joints[102].angle_deg = 1.5
+    console = ScriptedConsole()
+
+    _run(
+        ["watch", "--seconds", "0.2", "--node", "101", "--node", "102"], console
+    )
+
+    assert console.line_for("101: ").startswith(
+        "101: 1 angle, mean +1.500 deg"
+    ), console.lines
+    assert console.line_for("102: ").startswith(
+        "102: 1 angle, mean -1.500 deg"
+    ), console.lines
+
+
+def test_scan_shows_the_foils_frame(firmware: FakeKstx06PlusBus) -> None:
+    """A joint's latest angle is in the foil's frame; 0 deg is never -0."""
+    firmware.joints[102].angle_deg = 0.5
+    console = ScriptedConsole()
+
+    _run(["scan", "--seconds", "0.2"], console)
+
+    assert "-0.500 deg" in console.line_for("102 "), console.lines
+    assert "+0.000 deg" in console.line_for("104 "), console.lines
