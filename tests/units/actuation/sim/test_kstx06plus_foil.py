@@ -2,11 +2,18 @@
 
 The simulated KSTX06plus turns its joint angles into the foil's shape -- the
 chord, the span and 101 profile points at unit chord -- which the water
-channel's force law reads. These tests pin it to reference shapes, pose
-by pose, from ``tests/support/kstx06plus_foil_reference.py``. They then
-pin what the rest of the chain relies on: the setup's 125 mm neutral
-chord, the skin's 86 mm span, and 101 points closing at the trailing
-edge. Anything but seven finite angles is refused.
+channel's force law reads. The geometry is a faithful port of the hydrofoil
+repository's ``assemble_foil_profile``, so these tests pin it to that
+function's own outputs, pose by pose, from
+``tests/support/kstx06plus_foil_reference.py``. They then pin what the rest
+of the chain relies on: the setup's 125 mm neutral chord, the skin's 86 mm
+span, and 101 points closing at the trailing edge. Anything but seven
+finite angles is refused.
+
+They also pin FlowGames' angle convention: its joint table is the
+negative of the hydrofoil repository's, so a FlowGames angle is the
+negative of the angle the geometry, still in that repository's frame,
+takes.
 """
 
 import math
@@ -16,6 +23,10 @@ import numpy as np
 import pytest
 
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.actuation.sim.kstx06plus.foil_geometry import (
+    HYDROFOIL_FRAME_SIGN,
+    MOUNTING_SIGNS,
+)
 from tests.support.kstx06plus_foil_reference import (
     POSES,
     SPAN_M,
@@ -93,3 +104,30 @@ def test_angles_other_than_seven_finite_numbers_are_refused(
     """Anything but seven finite angles raises before any geometry is built."""
     with pytest.raises(ValueError, match="7 finite joint angles"):
         foil_shape(angles)
+
+
+# The hydrofoil repository's mounting table, hydrofoil.config's
+# JOINT_DIRECTION_SIGN at a42972b: joints 1, 3, 5 and 7 inverted.
+_HYDROFOIL_DIRECTION_SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+
+
+def test_flowgames_positive_is_the_hydrofoil_repos_negative() -> None:
+    """Odd joints turn positive their own way, even joints the other way.
+
+    Chosen at the setup on 2026-10-18, the opposite of the hydrofoil
+    repository's table. The geometry stays in that repository's frame, so
+    a FlowGames angle must be negated before it reaches the geometry.
+    """
+    assert MOUNTING_SIGNS == (
+        1,
+        -1,
+        1,
+        -1,
+        1,
+        -1,
+        1,
+    ), f"Odd joints +1, even joints -1, got {MOUNTING_SIGNS}"
+    assert HYDROFOIL_FRAME_SIGN == -1, "The hydrofoil frame is the negative"
+    assert MOUNTING_SIGNS == tuple(
+        HYDROFOIL_FRAME_SIGN * sign for sign in _HYDROFOIL_DIRECTION_SIGNS
+    ), "The table must be the hydrofoil repository's, times the frame sign"
