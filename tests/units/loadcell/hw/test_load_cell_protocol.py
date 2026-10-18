@@ -20,6 +20,7 @@ from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.protocol import (
     CALIBRATION_ERROR_TEXT,
     CALIBRATION_STAGE_TEXT,
+    PARAMETER_KEYS,
     CalibrationError,
     CalibrationStage,
     LoadCellAbortCommand,
@@ -374,6 +375,45 @@ def test_parameter_dump_is_reassembled_from_its_frames() -> None:
         "cal_mass_milli": "112340",
         "raw_mode": "0",
     }, f"The dump must parse to every key and value, got {parameters}"
+
+
+def test_the_dump_keys_are_the_firmwares() -> None:
+    """A complete dump has every setting the firmware's _PARAM_ prints."""
+    assert PARAMETER_KEYS == {
+        "can_addr",
+        "can_bitrate",
+        "gain_idx",
+        "rate_idx",
+        "inv_ll_milli",
+        "inv_ld_milli",
+        "inv_dl_milli",
+        "inv_dd_milli",
+        "negate_rows",
+        "cal_mass_milli",
+        "raw_mode",
+    }, f"Got {PARAMETER_KEYS}"
+
+
+def test_a_dump_with_lost_frames_parses_what_is_left() -> None:
+    """Frames lost on the bus garble lines; the dump never raises.
+
+    The node's firmware never resends a frame that lost arbitration, so a
+    dump can arrive with whole frames missing (on the setup, 2026-10-18).
+    Raising here would stop the driver's read thread; instead a line with
+    no ``=`` is skipped, and the missing keys show the dump is incomplete.
+    """
+    assembler = ParameterDumpAssembler()
+
+    parameters = assembler.add(
+        b"_P_BEG_can_addr=0x6C\r\nbroken line\r\nraw_mode=0\r\n_P_END"
+    )
+
+    assert parameters is not None, "The dump ended, so it must parse"
+    assert parameters == {
+        "can_addr": "0x6C",
+        "raw_mode": "0",
+    }, f"Only the well-formed lines, got {parameters}"
+    assert not PARAMETER_KEYS <= parameters.keys(), "Keys must be missing"
 
 
 def test_frames_before_a_dump_begins_are_ignored() -> None:

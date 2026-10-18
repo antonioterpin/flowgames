@@ -9,6 +9,10 @@ calibration and its ``_CAL_`` pushes, the sign flips, the parameter dump,
 a new address (taking effect at once, as after the node's reboot) and a
 new bitrate. Every command the driver sends is recorded.
 
+The node can also lose frames the way the setup's does, since its firmware
+never resends a frame that lost arbitration: a tare's ``Ack``, or frames of
+the parameter dump.
+
 Telemetry is pushed on events (bus-on, ``send_reading()``, ``tick()``)
 rather than on a clock, so a test can wait until the driver has handled
 every frame sent so far. The node can be made silent, can refuse or ignore
@@ -94,10 +98,18 @@ class FakeLoadCellBus(FakeChannel):
         self.negate_lift = False
         self.negate_drag = False
         self.bitrate_code = 3
-        self.inverse_milli = (1002, -31, 4, 998)
+        # The inverse matrix in grams per ADC count x1000, truncated to
+        # whole numbers as the firmware's dump does: on the setup, all 0.
+        self.inverse_milli: tuple[int, int, int, int] = (0, 0, 0, 0)
         self.cal_mass_milli = 0
         # Whether the parameter dump ends with _P_END.
         self.dump_ends = True
+        # How many of the next dumps lose frames 14 to 16, as on the setup.
+        self.garbled_dumps = 0
+        # A dump text to send instead of the settings, such as a broken one.
+        self.dump_text: bytes | None = None
+        # How many of the next tare answers are lost on the bus.
+        self.lost_tare_answers = 0
         self.commands: list[bytes] = []
         self.tare_received = threading.Event()
         self._holding_replies = False
@@ -233,6 +245,9 @@ class FakeLoadCellBus(FakeChannel):
         self.tare_received.set()
         for extra in self.before_tare_reply:
             self.reply(extra)
+        if self.lost_tare_answers > 0:
+            self.lost_tare_answers -= 1
+            return
         if self.calibration_stage is not None:
             self.reply(LoadCellReply.NACK.value)
         elif self.tare_reply is not None:
@@ -339,5 +354,11 @@ class FakeLoadCellBus(FakeChannel):
             f"cal_mass_milli={self.cal_mass_milli}\r\n"
             "raw_mode=0\r\n"
         ).encode() + (b"_P_END" if self.dump_ends else b"")
-        for start in range(0, len(text), 8):
-            self.reply(text[start : start + 8])
+        if self.dump_text is not None:
+            text = self.dump_text
+        frames = [text[start : start + 8] for start in range(0, len(text), 8)]
+        if self.garbled_dumps > 0:
+            self.garbled_dumps -= 1
+            frames = frames[:14] + frames[17:]  # lost on the setup, 2026-10-18
+        for frame in frames:
+            self.reply(frame)
