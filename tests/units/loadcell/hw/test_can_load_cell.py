@@ -30,6 +30,7 @@ import pytest
 from flowgames.can import CanBusBusyError, CanBusLock
 from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 from flowgames.loadcell.hw.protocol import (
+    PARAMETER_KEYS,
     CalibrationError,
     CalibrationStage,
     LoadCellCalibrateCommand,
@@ -443,6 +444,20 @@ def test_a_tare_the_node_does_not_answer_raises(
     with pytest.raises(RuntimeError, match="did not answer the tare"):
         load_cell.tare()
 
+    assert node.commands == [b"_T_"] * 3, f"Three tries, got {node.commands}"
+
+
+def test_a_lost_tare_answer_is_asked_for_again(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """An Ack lost on the bus: tare again, which is safe with the flow off."""
+    load_cell = make_load_cell(reply_timeout_s=_SHORT_TIMEOUT_S)
+    node.lost_tare_answers = 1
+
+    load_cell.tare()  # raises if the second try's Ack were not taken
+
+    assert node.commands == [b"_T_", b"_T_"], f"Sent {node.commands}"
+
 
 def test_only_ack_or_nack_answers_a_tare(
     make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
@@ -723,12 +738,62 @@ def test_read_parameters_reassembles_the_dump(
     """The settings come back as key=value text, from their 8-byte frames."""
     load_cell = make_load_cell(lock_role="operator")
     node.negate_drag = True
+    node.inverse_milli = (1, -31, 4, 2)
 
     parameters = load_cell.read_parameters()
 
     assert parameters["can_addr"] == "0x6C", f"Got {parameters}"
     assert parameters["negate_rows"] == "2", "Drag's sign is bit 1"
     assert parameters["inv_ld_milli"] == "-31", "Negative values survive"
+
+
+def test_a_dump_garbled_on_the_bus_is_asked_for_again(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """The node never resends a lost frame, so the tool asks again.
+
+    On the setup (2026-10-18) three frames of a dump were lost to the
+    joints' telemetry, which wins arbitration over the load cell's replies.
+    """
+    load_cell = make_load_cell(lock_role="operator")
+    node.garbled_dumps = 1
+
+    parameters = load_cell.read_parameters()
+
+    assert PARAMETER_KEYS <= parameters.keys(), f"Incomplete: {parameters}"
+    assert node.commands.count(b"_PARAM_") == 2, "One retry was needed"
+
+
+def test_a_dump_garbled_every_time_raises_after_three_tries(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A bus too busy for a whole dump is said, not half-read."""
+    load_cell = make_load_cell(lock_role="operator")
+    node.garbled_dumps = 99
+
+    with pytest.raises(RuntimeError, match="complete parameter dump"):
+        load_cell.read_parameters()
+
+    assert node.commands.count(b"_PARAM_") == 3, "Three tries, then give up"
+
+
+def test_a_broken_dump_never_stops_the_readings(
+    make_load_cell: Callable[..., CanLoadCell], node: FakeLoadCellBus
+) -> None:
+    """A dump line with no '=' is skipped, never fatal to the read thread."""
+    load_cell = make_load_cell(
+        lock_role="operator", reply_timeout_s=_SHORT_TIMEOUT_S
+    )
+    node.dump_text = b"_P_BEG_broken line\r\n_P_END"
+
+    with pytest.raises(RuntimeError, match="complete parameter dump"):
+        load_cell.read_parameters()
+    node.send_reading(4.0, 0.5)
+    node.wait_all_handled()
+
+    assert load_cell.read() == pytest.approx(
+        [4.0, 0.5]
+    ), "The read thread must still be decoding readings"
 
 
 def test_a_dump_that_never_ends_raises(

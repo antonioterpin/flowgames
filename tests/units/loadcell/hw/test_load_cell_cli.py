@@ -243,9 +243,15 @@ def test_a_refused_sign_change_ends_with_an_error(
 # params
 # --------------------------------------------------------------------- #
 def test_params_prints_every_setting_decoded(node: FakeLoadCellBus) -> None:
-    """Hex address, bitrate by name, the matrix in numbers, the signs."""
+    """Hex address, bitrate by name, the matrix as sent, the signs.
+
+    The node sends the inverse matrix in grams per ADC count x1000,
+    truncated to whole numbers, so it is shown as sent and labelled: on
+    the setup its entries are too small to survive (all 0).
+    """
     node.negate_lift = True
     node.cal_mass_milli = 112340
+    node.inverse_milli = (1, 0, -2, 3)
     console = ScriptedConsole()
 
     code = _run(["params"], console)
@@ -254,7 +260,8 @@ def test_params_prints_every_setting_decoded(node: FakeLoadCellBus) -> None:
     for expected in (
         "0x6C (108)",
         "1M",
-        "[[1.002, -0.031], [0.004, 0.998]]",
+        "Inverse matrix: [[1, 0], [-2, 3]] (x1000 g per ADC count, "
+        "truncated by the node)",
         "lift negated, drag normal",
         "112.34 g",
     ):
@@ -272,6 +279,59 @@ def test_a_partial_dump_shows_what_it_has_and_what_it_does_not_know() -> None:
         "CAN bitrate:    code 7",
         "future_key: 42",
     ], f"Only what the dump has, unknown keys raw, got {lines}"
+
+
+def test_params_asks_again_when_frames_are_lost(node: FakeLoadCellBus) -> None:
+    """On the setup a dump lost three frames; the tool asks again."""
+    node.garbled_dumps = 1
+    node.negate_lift = True
+    node.negate_drag = True
+    console = ScriptedConsole()
+
+    code = _run(["params"], console)
+
+    assert code == 0, f"A retried dump exits 0, got {code}"
+    assert (
+        "Signs:          lift negated, drag negated" in console.lines
+    ), f"The complete dump must be shown, got {console.lines}"
+
+
+def test_ctrl_c_ends_a_command_with_one_line(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No traceback: one line, exit code 1, the bus released."""
+
+    def _interrupt(self: object) -> dict[str, str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "flowgames.loadcell.hw.can_load_cell.CanLoadCell.read_parameters",
+        _interrupt,
+    )
+    console = ScriptedConsole()
+
+    code = _run(["params"], console)
+
+    assert code == 1, f"An interrupted command exits 1, got {code}"
+    assert console.lines[-1] == "Interrupted.", console.lines
+    assert node.close_calls == 1, "The bus must still be released"
+
+
+def test_ctrl_c_while_opening_the_node_ends_with_one_line(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupting the wait for the node's first reading: one line too."""
+
+    def _interrupt(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_module, "CanLoadCell", _interrupt)
+    console = ScriptedConsole()
+
+    code = _run(["params"], console)
+
+    assert code == 1, f"An interrupted start exits 1, got {code}"
+    assert console.lines == ["Interrupted."], console.lines
 
 
 def test_params_of_a_node_never_calibrated(node: FakeLoadCellBus) -> None:
@@ -358,6 +418,32 @@ def test_watch_shows_the_latest_reading_as_it_goes(
     ), f"The latest reading must be shown as it goes, got {console.lines}"
 
 
+def test_ctrl_c_during_watch_gives_the_summary_so_far(
+    node: FakeLoadCellBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stopping a long watch early still gives its numbers."""
+
+    def _send_and_wait(text: str) -> None:
+        if text.startswith("Watching"):
+            for lift, drag in [(10, 1), (12, 1), (14, 1)]:
+                node.send_reading(lift, drag)
+            node.wait_all_handled()
+
+    def _interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(commands.time, "sleep", _interrupt)
+    console = ScriptedConsole(on_say=_send_and_wait)
+
+    code = _run(["watch", "--seconds", "60"], console)
+
+    assert code == 0, f"A watch stopped early still exits 0, got {code}"
+    assert any(
+        line.startswith("Stopped early after") for line in console.lines
+    ), console.lines
+    assert "lift: mean 12.000 mN, std 2.000 mN" in console.text, console.text
+
+
 def test_watch_with_nothing_to_watch_ends_with_an_error(
     node: FakeLoadCellBus,
 ) -> None:
@@ -413,8 +499,8 @@ def test_a_calibration_runs_every_stage_and_shows_the_new_matrix(
     ):
         assert line in console.lines, f"Missing {line!r}: {console.lines}"
     assert (
-        "New inverse matrix: [[1.002, -0.031], [0.004, 0.998]], proof mass "
-        "50 g." in console.lines
+        "New inverse matrix: [[0, 0], [0, 0]] (x1000 g per ADC count, "
+        "truncated by the node), proof mass 50 g." in console.lines
     ), f"The new matrix must be read back, got {console.lines}"
 
 
