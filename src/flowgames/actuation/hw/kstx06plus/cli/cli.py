@@ -8,10 +8,16 @@ from collections.abc import Sequence
 
 import goggles as gg
 
+from flowgames.actuation.hw.kstx06plus.actuator import ActuatorKstx06Plus
+from flowgames.actuation.hw.kstx06plus.config import (
+    JOINT_ANGLE_LIMIT_DEG,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.actuation.hw.kstx06plus.protocol import BROADCAST_ADDRESS
 from flowgames.can import CanBitrate
 from flowgames.logging import attach_console
 
+from . import motion
 from .bus import JointBus
 from .commands import COMMANDS, Console, Session, Terminal
 
@@ -20,6 +26,13 @@ JOINT_NODES = (101, 102, 103, 104, 105, 106, 107)
 
 # How long a joint has to answer a command, or to finish its dump.
 _REPLY_TIMEOUT_S = 1.0
+
+# How long the driver waits for each joint's first angle, and for each
+# answer while it activates them.
+_STARTUP_TIMEOUT_S = 2.0
+
+# How long the driver gives the joints to return to 0 deg.
+_NEUTRAL_TIMEOUT_S = 2.0
 
 # The bitrates the joints' firmware runs at.
 _JOINT_BITRATES = ("125K", "250K", "500K", "1M")
@@ -40,6 +53,41 @@ def _positive_seconds(value: str) -> float:
             f"must be a positive number of seconds, got {value!r}"
         )
     return seconds
+
+
+def _positive_degrees(value: str) -> float:
+    """Parse a tolerance that must be a positive number of degrees.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not.
+    """
+    try:
+        degrees = float(value)
+    except ValueError:
+        degrees = math.nan
+    if not math.isfinite(degrees) or degrees <= 0:
+        raise argparse.ArgumentTypeError(
+            f"must be a positive number of degrees, got {value!r}"
+        )
+    return degrees
+
+
+def _joint_angle(value: str) -> float:
+    """Parse an angle a joint may be sent to: within the FlowGames limit.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not within +/-5 deg.
+    """
+    try:
+        angle = float(value)
+    except ValueError:
+        angle = math.nan
+    if not abs(angle) <= JOINT_ANGLE_LIMIT_DEG:
+        raise argparse.ArgumentTypeError(
+            f"must be an angle in degrees within +/-{JOINT_ANGLE_LIMIT_DEG:g}, "
+            f"got {value!r}"
+        )
+    return angle
 
 
 def _node_address(value: str) -> int:
@@ -129,6 +177,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Send _DIAG_ to each joint: motor braked, setpoints ignored",
     )
     _add_nodes(release)
+
+    move = sub.add_parser(
+        "move",
+        help=(
+            "Move one joint to an angle, the others holding where they stand; "
+            "hold it until Enter, then return every joint to 0 deg"
+        ),
+    )
+    move.add_argument(
+        "--node", type=_node_address, required=True, help="The joint to move"
+    )
+    move.add_argument(
+        "--angle",
+        type=_joint_angle,
+        required=True,
+        help="Its angle, in its own degrees, within +/-5",
+    )
+    move.add_argument(
+        "--tolerance",
+        type=_positive_degrees,
+        default=0.2,
+        help="How close counts as settled, in degrees (default: 0.2)",
+    )
+    move.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=5.0,
+        help="How long it has to settle, in seconds (default: 5)",
+    )
+    move.add_argument(
+        "--stay",
+        action="store_true",
+        help="Once settled, brake every joint where it is instead",
+    )
+
+    sub.add_parser(
+        "neutral", help="Return every joint to 0 deg, then brake them"
+    )
     return parser
 
 
@@ -156,24 +242,55 @@ def main(
 
 
 def _run(args: argparse.Namespace, console: Console) -> int:
-    """Open the bus with the operator lock, run the command, close it.
+    """Run the command with the operator lock, then free the bus.
+
+    A command that moves joints opens the run's driver; any other opens
+    the passive joint bus. Never both: each takes the operator lock.
 
     Returns:
         The command's exit code, or 1 with the reason said.
     """
-    joints = tuple(getattr(args, "nodes", None) or JOINT_NODES)
     try:
-        bus = JointBus(
-            channel=args.channel,
-            bitrate=CanBitrate(args.bitrate),
-            reply_timeout_s=_REPLY_TIMEOUT_S,
-        )
-        with bus:
-            session = Session(bus=bus, console=console, joints=joints)
-            return COMMANDS[args.command](args, session)
+        if args.command in motion.COMMANDS:
+            return _run_motion(args, console)
+        return _run_passive(args, console)
     except (RuntimeError, ImportError) as exc:
         console.say(str(exc))
         return 1
     except KeyboardInterrupt:
         console.say("Interrupted.")
         return 1
+
+
+def _run_passive(args: argparse.Namespace, console: Console) -> int:
+    """Open the passive joint bus, run the command, close the bus."""
+    joints = tuple(getattr(args, "nodes", None) or JOINT_NODES)
+    bus = JointBus(
+        channel=args.channel,
+        bitrate=CanBitrate(args.bitrate),
+        reply_timeout_s=_REPLY_TIMEOUT_S,
+    )
+    with bus:
+        session = Session(bus=bus, console=console, joints=joints)
+        return COMMANDS[args.command](args, session)
+
+
+def _run_motion(args: argparse.Namespace, console: Console) -> int:
+    """Run a command that moves joints; it opens and closes the driver."""
+    config = ActuatorConfigKstx06Plus(
+        name="kstx06plus-operator",
+        actuator_model="KSTX06plus",
+        channel=args.channel,
+        bitrate=CanBitrate(args.bitrate),
+        joint_nodes=JOINT_NODES,
+        # Each joint's own degrees, as its telemetry reports them.
+        joint_signs=(1,) * len(JOINT_NODES),
+        startup_timeout_s=_STARTUP_TIMEOUT_S,
+        wait_timeout_s=_NEUTRAL_TIMEOUT_S,
+    )
+
+    def open_joints() -> ActuatorKstx06Plus:
+        return ActuatorKstx06Plus(config, lock_role="operator")
+
+    session = motion.MotionSession(console=console, open_joints=open_joints)
+    return motion.COMMANDS[args.command](args, session)

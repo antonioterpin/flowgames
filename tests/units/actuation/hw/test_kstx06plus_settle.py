@@ -17,6 +17,7 @@ import math
 from collections.abc import Sequence
 
 import pytest
+
 from flowgames.actuation.hw.kstx06plus.cli.settle import (
     SettleResult,
     wait_to_settle,
