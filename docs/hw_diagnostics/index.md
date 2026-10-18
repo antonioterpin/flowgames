@@ -14,6 +14,7 @@ dashboard
 apisqueen-actuation
 maxon-actuation
 myactuator
+kstx06plus-operator
 load-cell
 load-cell-operator
 torque-sensor
