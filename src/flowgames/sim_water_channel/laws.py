@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from flowgames.sim_water_channel.channel import UpdateStateFn
+from flowgames.sim_water_channel.foil_force import foil_force_law
 from flowgames.sim_water_channel.wake_coupled import wake_coupled_drag_law
 
 
@@ -445,6 +446,7 @@ LAWS: dict[str, UpdateStateFn] = {
     "resonant_drag": resonant_drag_law,
     "factored_drag": factored_drag_law,
     "wake_coupled_drag": wake_coupled_drag_law,
+    "foil_force": foil_force_law,
 }
 
 

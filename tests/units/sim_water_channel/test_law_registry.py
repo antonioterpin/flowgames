@@ -10,8 +10,8 @@ lookup's failure message the only guidance a user gets.
 from __future__ import annotations
 
 import pytest
-from flowgames.sim_water_channel.foil_force import foil_force_law
 
+from flowgames.sim_water_channel.foil_force import foil_force_law
 from flowgames.sim_water_channel.laws import (
     LAWS,
     factored_drag_law,

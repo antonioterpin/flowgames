@@ -23,10 +23,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from flowgames.sim_water_channel.foil_force import foil_force_law
 
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from flowgames.sim_water_channel import foil_force
+from flowgames.sim_water_channel.foil_force import foil_force_law
 
 _KEY = "foil"
 _TOPIC = "loadcell"
