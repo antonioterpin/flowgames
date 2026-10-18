@@ -8,7 +8,14 @@ one line saying why and exit code 1. These tests cover the tool and its
 commands that never activate a joint: ``scan``, which lists every node
 heard and what it sends; ``watch``, the joints' live angles and then each
 one's mean and spread; ``params``, each joint's settings decoded; and
-``release``, which brakes every joint and says which were active.
+``release``, which brakes every joint and says which were active. They
+also cover the commands that move joints through the run's driver:
+``move``, which takes one joint to an angle while the others hold where
+they stand, says how it settled, and holds it until Enter before
+returning every joint to 0 deg (or, with ``--stay``, brakes them where
+they are); and ``neutral``, which returns every joint to 0 deg and says
+where each one ended up. Whatever happens, ``Ctrl+C`` included, every
+joint ends braked.
 
 The tool talks through a console; a scripted one stands in for the
 terminal, recording what is said, and lets a test send frames as soon as
@@ -25,7 +32,7 @@ from collections.abc import Callable, Iterator, Sequence
 import pytest
 
 from flowgames.actuation.hw.kstx06plus.cli import cli as cli_module
-from flowgames.actuation.hw.kstx06plus.cli import commands
+from flowgames.actuation.hw.kstx06plus.cli import commands, motion
 from flowgames.actuation.hw.kstx06plus.cli.bus import HeardFrame, JointBus
 from flowgames.actuation.hw.kstx06plus.protocol import (
     Kstx06PlusDiagnosticCommand,
@@ -37,6 +44,7 @@ from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
 from tests.support.fake_kstx06plus import DUMP_VALUES, FakeKstx06PlusBus
 
 _BUS = "flowgames.actuation.hw.kstx06plus.cli.bus"
+_DRIVER = "flowgames.actuation.hw.kstx06plus.actuator"
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
 
@@ -52,13 +60,19 @@ class ScriptedConsole:
 
     def __init__(
         self,
-        answers: Sequence[str] = (),
+        answers: Sequence[str | BaseException] = (),
         on_say: Callable[[str], None] | None = None,
+        on_ask: Callable[[str], None] | None = None,
     ) -> None:
-        """Answer each question with the next scripted answer, in order."""
+        """Answer each question with the next scripted answer, in order.
+
+        An exception among the answers is raised instead, as Ctrl+C at a
+        prompt raises ``KeyboardInterrupt``.
+        """
         self.lines: list[str] = []
         self._answers = list(answers)
         self._on_say = on_say
+        self._on_ask = on_ask
 
     def say(self, text: str) -> None:
         """Record a line, and let the test react to it."""
@@ -67,9 +81,14 @@ class ScriptedConsole:
             self._on_say(text)
 
     def ask(self, prompt: str) -> str:
-        """Record the prompt and give the next answer."""
+        """Record the prompt, let the test react, and give the next answer."""
         self.lines.append(prompt)
-        return self._answers.pop(0)
+        if self._on_ask is not None:
+            self._on_ask(prompt)
+        answer = self._answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
 
     @property
     def text(self) -> str:
@@ -85,9 +104,16 @@ class ScriptedConsole:
 
 @pytest.fixture
 def firmware(monkeypatch: pytest.MonkeyPatch) -> FakeKstx06PlusBus:
-    """The seven joints on a fake Kvaser channel, wired into the tool."""
+    """The seven joints on a fake Kvaser channel, wired into the tool.
+
+    Both the passive bus and the run's driver open the same channel. A
+    joint counts as settled after 0.1 s within tolerance, not 0.5 s, to
+    keep the suite fast.
+    """
     fake = FakeKstx06PlusBus(NODES)
     patch_canlib(monkeypatch, FakeCanlib(fake), module=_BUS)
+    patch_canlib(monkeypatch, FakeCanlib(fake), module=_DRIVER)
+    monkeypatch.setattr(motion, "_SETTLE_HOLD_S", 0.1)
     monkeypatch.setattr(cli_module, "attach_console", lambda *_a, **_k: None)
     monkeypatch.setattr(cli_module.gg, "finish", lambda: None)
     monkeypatch.setattr(cli_module, "_REPLY_TIMEOUT_S", _SHORT_TIMEOUT_S)
@@ -620,3 +646,216 @@ def test_release_only_the_joints_asked_for(
     assert {
         frame.id for frame in firmware.writes
     } == sent_to, "Only joint 104 may be sent _DIAG_"
+
+
+# --------------------------------------------------------------------- #
+# move
+# --------------------------------------------------------------------- #
+def _all_braked(firmware: FakeKstx06PlusBus) -> bool:
+    """Whether every joint is in DIAG mode, its motor braked."""
+    return not any(joint.active for joint in firmware.joints.values())
+
+
+_MOVE_103 = ["move", "--node", "103", "--angle", "2.5"]
+
+
+def test_move_takes_one_joint_there_holds_it_then_returns_every_joint(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Joint 103 to +2.5 deg, held until Enter, then all to 0 and braked."""
+    console = ScriptedConsole(answers=[""])
+
+    code = _run(_MOVE_103, console)
+
+    assert code == 0, f"A move that settled exits 0, got {code}"
+    assert (
+        "Joint 103 settled at +2.500 deg (error +0.000 deg)" in console.text
+    ), console.text
+    assert 2.5 in firmware.setpoints[103], "Joint 103 must be sent +2.5 deg"
+    assert any(
+        "Enter to return every joint to 0 deg" in line for line in console.lines
+    ), f"The tool must hold until Enter: {console.lines}"
+    assert (
+        firmware.setpoints[103][-1] == 0.0
+    ), "After Enter, joint 103 must be returned to 0 deg"
+    assert "Every joint at 0 deg and braked." in console.lines, console.lines
+    assert _all_braked(firmware), "Every joint must end braked"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "The tool must release the operator lock"
+
+
+def test_move_holds_the_other_joints_where_they_stand(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Only the joint asked for moves; the others hold their own angle."""
+    firmware.joints[101].angle_deg = 1.5
+    held: dict[int, set[float]] = {}
+
+    def _note_setpoints(_prompt: str) -> None:
+        held.update({n: set(firmware.setpoints[n]) for n in (101, 104)})
+
+    console = ScriptedConsole(answers=[""], on_ask=_note_setpoints)
+
+    _run(_MOVE_103, console)
+
+    assert held[101] == {1.5}, f"Joint 101 must hold 1.5 deg, got {held}"
+    assert held[104] == {0.0}, f"Joint 104 must hold 0 deg, got {held}"
+
+
+def test_move_with_stay_brakes_every_joint_where_it_is(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """--stay: no prompt, no return; joint 103 is left braked at -2.5 deg."""
+    console = ScriptedConsole()
+
+    code = _run(["move", "--node", "103", "--angle", "-2.5", "--stay"], console)
+
+    assert code == 0, f"A move that settled exits 0, got {code}"
+    assert (
+        firmware.setpoints[103][-1] == -2.5
+    ), "With --stay, joint 103 must not be returned to 0 deg"
+    assert firmware.joints[103].angle_deg == -2.5, "It stays at -2.5 deg"
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_a_joint_that_does_not_settle_is_said_and_every_joint_returned(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """A stuck joint: how far off it stayed, then all to 0 and braked."""
+    firmware.joints[103].follows = False
+    console = ScriptedConsole()
+
+    code = _run([*_MOVE_103, "--timeout", "0.3"], console)
+
+    assert code == 1, f"A joint that did not settle must exit 1, got {code}"
+    assert (
+        "Joint 103 did not settle within 0.2 deg of +2.500 deg in 0.3 s"
+        in console.text
+    ), console.text
+    assert "it stayed at +0.000 deg" in console.text, console.text
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_ctrl_c_during_move_returns_every_joint_and_releases_them(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Ctrl+C at the prompt: back to 0 deg and braked, then exit 1."""
+    console = ScriptedConsole(answers=[KeyboardInterrupt()])
+
+    code = _run(_MOVE_103, console)
+
+    assert code == 1, f"An interrupted move exits 1, got {code}"
+    assert "Interrupted" in console.text, console.text
+    assert (
+        firmware.setpoints[103][-1] == 0.0
+    ), "Joint 103 must still be returned to 0 deg"
+    assert _all_braked(firmware), "Every joint must end braked"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "The tool must release the operator lock"
+
+
+def test_move_is_refused_during_a_run(firmware: FakeKstx06PlusBus) -> None:
+    """The joints are the run's: nothing is sent, and the tool says so."""
+    console = ScriptedConsole()
+
+    with CanBusLock(0, "run"):
+        code = _run(_MOVE_103, console)
+
+    assert code == 1, f"A busy bus must exit with code 1, got {code}"
+    assert (
+        "A FlowGames run is using CAN channel 0" in console.text
+    ), console.text
+    assert firmware.writes == [], "A refused move must send nothing"
+
+
+def test_move_with_a_silent_joint_activates_nothing(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every joint must be heard before any is activated."""
+    monkeypatch.setattr(cli_module, "_STARTUP_TIMEOUT_S", _SHORT_TIMEOUT_S)
+    firmware.joints[105].streams = False
+    console = ScriptedConsole()
+
+    code = _run(_MOVE_103, console)
+
+    assert code == 1, f"A silent joint must exit 1, got {code}"
+    assert (
+        "No _AA_ telemetry from joint node(s) [105]" in console.text
+    ), console.text
+    assert not any(
+        bytes(frame.data) == b"_ACTIVE_" for frame in firmware.writes
+    ), "No joint may be activated"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["move", "--node", "103", "--angle", "5.5"],
+        ["move", "--node", "103", "--angle", "-6"],
+        ["move", "--node", "103", "--angle", "nan"],
+        ["move", "--angle", "2"],
+        ["move", "--node", "103"],
+        ["move", "--node", "103", "--angle", "1", "--tolerance", "0"],
+        ["move", "--node", "103", "--angle", "1", "--timeout", "0"],
+    ],
+    ids=[
+        "past-5-deg",
+        "past-minus-5-deg",
+        "nan-angle",
+        "no-node",
+        "no-angle",
+        "no-tolerance",
+        "no-timeout",
+    ],
+)
+def test_a_move_the_tool_will_not_make_is_a_usage_error(
+    firmware: FakeKstx06PlusBus, argv: list[str]
+) -> None:
+    """Past +/-5 deg, or missing what to move where: exit 2, bus unopened."""
+    with pytest.raises(SystemExit) as stopped:
+        _run(argv)
+
+    assert stopped.value.code == 2, "argparse's usage error is exit code 2"
+    assert not firmware.bus_on, "The bus must not even be opened"
+
+
+# --------------------------------------------------------------------- #
+# neutral
+# --------------------------------------------------------------------- #
+def test_neutral_returns_every_joint_to_zero_and_brakes_them(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Every joint to 0 deg, each one's final angle said, all braked."""
+    firmware.joints[101].angle_deg = 2.0
+    firmware.joints[104].angle_deg = -3.0
+    console = ScriptedConsole()
+
+    code = _run(["neutral"], console)
+
+    assert code == 0, f"A neutral every joint reached exits 0, got {code}"
+    assert "Joint 101: +0.000 deg" in console.lines, console.lines
+    assert "Joint 104: +0.000 deg" in console.lines, console.lines
+    assert "Every joint at 0 deg and braked." in console.lines, console.lines
+    assert all(
+        firmware.setpoints[n][-1] == 0.0 for n in NODES
+    ), "Every joint's last setpoint must be 0 deg"
+    assert _all_braked(firmware), "Every joint must end braked"
+
+
+def test_neutral_names_a_joint_that_did_not_get_there(
+    firmware: FakeKstx06PlusBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stuck joint is named with where it stayed; every joint is braked."""
+    monkeypatch.setattr(cli_module, "_NEUTRAL_TIMEOUT_S", 0.2)
+    firmware.joints[104].angle_deg = 3.0
+    firmware.joints[104].follows = False
+    console = ScriptedConsole()
+
+    code = _run(["neutral"], console)
+
+    assert code == 1, f"A joint not at 0 deg must exit 1, got {code}"
+    assert "Joint 104: +3.000 deg, not at 0 deg" in console.lines, console.lines
+    assert (
+        "1 joint did not reach 0 deg; every joint is braked." in console.lines
+    ), console.lines
+    assert _all_braked(firmware), "Every joint must end braked"

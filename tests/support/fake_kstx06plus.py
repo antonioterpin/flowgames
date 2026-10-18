@@ -103,7 +103,8 @@ class FakeJoint:
             bus runs at the same one.
         streams: Whether the joint sends telemetry.
         answers: Whether the joint replies to commands.
-        follows: Whether an accepted ``_SA_`` moves the joint.
+        follows: Whether an accepted ``_SA_`` moves the joint; a joint
+            that does not still reports its angle, as a stuck one does.
         refuses_activation: Whether ``_ACTIVE_`` is refused with ``_E1_``,
             as in assembly mode.
         save_fails: Whether saving a setting fails: ``_CANID_`` and
@@ -307,7 +308,8 @@ class FakeKstx06PlusBus(FakeChannel):
         self.setpoints[node].append(angle)
         if joint.follows:
             joint.angle_deg = angle
-            self._send_angle(node)
+        # A stuck joint still reports its angle; it just does not move.
+        self._send_angle(node)
         return None
 
     def _handle_diagnostic(
