@@ -60,6 +60,7 @@ dashboard
 apisqueen-actuation
 maxon-actuation
 myactuator
+load-cell
 torque-sensor
 vision
 ```
