@@ -14,7 +14,7 @@ polished. It takes about 50 s with NeuralFoil (the ``sim-foil`` extra):
 .. code-block:: console
 
     $ uv run python -m experiments.foil_control.setup_v1.optimum \
-        [--water-speed 0.21] [--seed 0]
+        [--water-speed 0.21312] [--seed 0]
 """
 
 from __future__ import annotations
@@ -33,7 +33,9 @@ from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS
 from flowgames.sim_water_channel.foil_force import shape_forces
 
 JOINT_LIMIT_DEG = JOINT_ANGLE_LIMIT_DEG
-WATER_SPEED_M_S = 0.21  # the setup's water at 300 RPM
+# The physical setup's water at 300 RPM, as the hydrofoil repository
+# calibrates it.
+WATER_SPEED_M_S = 0.21312
 DRAG_FLOOR_MN = 1.0
 MAXITER = 150  # generations; seeds 0 and 1 agree on the best pose by then
 
