@@ -18,6 +18,7 @@ from experiments.shared.composition import load_shared_config
 # The launcher of each agent type the experiment builds.
 _AGENT_LAUNCHERS: dict[str, str] = {
     "ppo": "launch_ppo_agent",
+    "oracle": "launch_pose_oracle",
 }
 
 

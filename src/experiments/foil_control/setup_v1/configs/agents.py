@@ -5,14 +5,23 @@ and the load cell's lift and drag (2, mN), and commands the 7 joint
 targets, each in [-1, 1]: +/-1 is the joints' +/-5 deg. It does not see
 its previous action: the measured angles already show where the joints
 are going. The run's ``mode`` names the reward it is scored by.
+
+``agent0`` is PPO, which learns its pose, or the pose oracle, which holds
+a given one: the offline optimum, to check the whole chain against its
+known lift over drag.
 """
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import Any
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    JOINT_ANGLE_LIMIT_DEG,
+)
 from flowgames.agents.types import AgentsConfig
 
 
@@ -116,4 +125,37 @@ def build_ppo_agent_config(
         "model_save_path": model_save_path,
         "model_load_path": model_load_path,
         "eval_only": eval_only,
+    }
+
+
+def build_pose_oracle_config(
+    *, pose_deg: Sequence[float], summary_path: str | None = None
+) -> dict[str, Any]:
+    """Build the pose oracle's config: one pose, held every step.
+
+    Args:
+        pose_deg: The 7 joint angles to hold, FlowGames' degrees, each
+            within the joints' +/-5 deg.
+        summary_path: File each episode's summary is appended to, as one
+            JSON line; none when ``None``.
+
+    Returns:
+        The pose oracle's config dict consumed by the agent process.
+
+    Raises:
+        ValueError: If the pose is not 7 finite angles within +/-5 deg.
+    """
+    pose = [float(angle) for angle in pose_deg]
+    if len(pose) != _N_JOINTS or not all(
+        math.isfinite(angle) and abs(angle) <= JOINT_ANGLE_LIMIT_DEG
+        for angle in pose
+    ):
+        raise ValueError(
+            f"pose_deg must be {_N_JOINTS} finite angles within "
+            f"+/-{JOINT_ANGLE_LIMIT_DEG} deg, got {list(pose_deg)}."
+        )
+    return {
+        "env_wrapper_config": _env_wrapper_config(),
+        "pose_deg": pose,
+        "summary_path": summary_path,
     }
