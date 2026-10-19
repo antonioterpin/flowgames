@@ -1,5 +1,9 @@
 defaults:
+  - agent: ppo
   - _self_
+
+# Reward mode: lift_to_drag
+mode: lift_to_drag
 
 # One episode is 10 s at the 30 Hz env rate.
 max_steps_per_episode: 300

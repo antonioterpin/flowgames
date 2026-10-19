@@ -3,24 +3,47 @@
 The foil and the load cell run on the shared device configs as they are
 (``shared/configs/kstx06plus.yaml`` and ``load_cell.yaml``): the foil's
 joints, signs and limits, and the load cell's node and noise, are the
-devices', not the experiment's.
+devices', not the experiment's. The agent runs on the config built for it
+(see ``configs/agents.py``), through its type's launcher.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.shared.composition import load_shared_config
 
+# The launcher of each agent type the experiment builds.
+_AGENT_LAUNCHERS: dict[str, str] = {
+    "ppo": "launch_ppo_agent",
+}
 
-def build_process_configs() -> dict[str, dict[str, Any]]:
+
+def build_process_configs(
+    *, agent_type: str, agent_config: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
+    Args:
+        agent_type: The agent's type, such as ``"ppo"``.
+        agent_config: The agent's process config.
+
     Returns:
-        Mapping from node name to its process config: the foil and the
-        load cell.
+        Mapping from process name to its process config: the foil, the
+        load cell and the agent.
+
+    Raises:
+        ValueError: On an agent type the experiment does not build.
     """
+    try:
+        agent_launcher = _AGENT_LAUNCHERS[agent_type]
+    except KeyError as error:
+        raise ValueError(
+            f"Unknown agent_type {agent_type!r}; foil_control builds "
+            f"{sorted(_AGENT_LAUNCHERS)}."
+        ) from error
     return {
         Nodes.FOIL: {
             "type": "foil",
@@ -31,5 +54,10 @@ def build_process_configs() -> dict[str, dict[str, Any]]:
             "type": "loadcell",
             "launch_fn_name": "launch_load_cell",
             "config": load_shared_config("load_cell"),
+        },
+        Agents.AGENT_0: {
+            "type": "agent",
+            "launch_fn_name": agent_launcher,
+            "config": agent_config,
         },
     }

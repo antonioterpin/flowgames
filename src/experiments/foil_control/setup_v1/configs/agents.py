@@ -1,0 +1,119 @@
+"""Agents config for foil_control (setup_v1).
+
+One agent, ``agent0``, sees the foil's measured joint angles (7, degrees)
+and the load cell's lift and drag (2, mN), and commands the 7 joint
+targets, each in [-1, 1]: +/-1 is the joints' +/-5 deg. It does not see
+its previous action: the measured angles already show where the joints
+are going. The run's ``mode`` names the reward it is scored by.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
+from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.agents.types import AgentsConfig
+
+
+class Agents:
+    """Agent names used in foil control."""
+
+    AGENT_0 = "agent0"
+
+
+ENV_AGENT_RPC_PORT: int = 2500
+ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
+
+# 3x the 30 Hz publishers, as drag_control polls: a fresh sample is noticed
+# within a third of its period.
+_OBS_POLLING_HZ: float = 90.0
+
+_N_JOINTS: int = len(FOIL_JOINT_NODES)
+
+# What the agent sees, in this order: the joint angles, then [lift, drag].
+_OBS_SHAPES: dict[str, tuple[int, ...]] = {
+    Topics.FOIL_JOINT_ANGLES: (_N_JOINTS,),
+    Topics.LOADCELL_FORCES: (2,),
+}
+
+
+def build_agents_config(mode: str) -> AgentsConfig:
+    """Build the environment's view of the run's one agent.
+
+    Args:
+        mode: The reward the agent is scored by, a key of the reward
+            registry.
+
+    Returns:
+        The :class:`AgentsConfig` for ``agent0``, async on observations
+        and actions as drag_control's agent is.
+    """
+    return AgentsConfig.make(
+        env_agent_rpc_port=ENV_AGENT_RPC_PORT,
+        env_agent_server_name=ENV_AGENT_SERVER_NAME,
+        obs_barrier=False,
+        async_obs_agents={Agents.AGENT_0},
+        async_action_agents={Agents.AGENT_0},
+        game={Agents.AGENT_0: mode},
+        obs_specs={Agents.AGENT_0: list(_OBS_SHAPES)},
+        video_logs=None,
+    )
+
+
+def _env_wrapper_config() -> dict[str, Any]:
+    """The agent's side of the bridge: what it observes and commands.
+
+    Returns:
+        The env-wrapper config dict nested under ``env_wrapper_config``.
+    """
+    return {
+        "agent_id": Agents.AGENT_0,
+        "env_node_name": Nodes.ENV,
+        "obs_polling_freq": _OBS_POLLING_HZ,
+        "action_descriptions": {
+            Topics.FOIL_TARGET_ANGLES: {
+                "type": "continuous",
+                "size": _N_JOINTS,
+            }
+        },
+        "obs_shapes": dict(_OBS_SHAPES),
+    }
+
+
+def build_ppo_agent_config(
+    *,
+    max_episodes: int,
+    max_steps_per_episode: int,
+    train_epochs_per_episode: int,
+    train_batch_size: int,
+    model_save_path: str,
+    model_load_path: str | None = None,
+    eval_only: bool = False,
+) -> dict[str, Any]:
+    """Build the PPO agent config dict for foil_control.
+
+    Args:
+        max_episodes: Number of training episodes; with
+            ``max_steps_per_episode`` sets ``total_timesteps``.
+        max_steps_per_episode: Number of steps per episode.
+        train_epochs_per_episode: PPO optimization passes over each episode.
+        train_batch_size: PPO minibatch size used during episode training.
+        model_save_path: Path where the trained model is saved.
+        model_load_path: Optional saved model to evaluate or resume from.
+        eval_only: Run deterministic episodes from ``model_load_path``
+            instead of training.
+
+    Returns:
+        The PPO agent config dict consumed by the agent process.
+    """
+    return {
+        "env_wrapper_config": _env_wrapper_config(),
+        "total_timesteps": max_episodes * max_steps_per_episode,
+        "train_epochs_per_episode": train_epochs_per_episode,
+        "train_batch_size": train_batch_size,
+        "policy": "MlpPolicy",
+        "model_save_path": model_save_path,
+        "model_load_path": model_load_path,
+        "eval_only": eval_only,
+    }
