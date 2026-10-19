@@ -1,0 +1,12 @@
+# The lift/drag load cell under the KSTX06plus foil: CAN node 108, on the
+# joints' Kvaser channel and bitrate (kstx06plus.yaml). Its signs are set
+# on the node itself (docs/hw_diagnostics/load-cell.md), never in
+# filter_configs.
+# sim_noise_mn: in simulation, the noise added to lift and drag, in mN;
+# the physical setup's own, measured at rest.
+channel: 0
+bitrate: "1M"
+node: 108
+publish_forces: true
+sampling_hz: 30
+sim_noise_mn: [0.7, 1.2]
