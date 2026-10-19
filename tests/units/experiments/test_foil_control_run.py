@@ -1,0 +1,181 @@
+"""Tests for the foil experiment's run (foil_control, setup_v1).
+
+``build_run`` turns the shipped config into everything a run hands the
+environment, with no process started: the agent its type asks for, built
+from its preset, saving under the run's output folder; the environment's
+config and the agents' config, scored by the run's mode; and the run's
+W&B identity. The opt-in integration test then runs the whole chain in
+simulation, the pose oracle holding the offline optimum, and checks every
+episode's settled reward against the optimum's lift over drag.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
+
+from experiments.foil_control.setup_v1 import optimum
+from experiments.foil_control.setup_v1.configs.agents import Agents
+from experiments.foil_control.setup_v1.run import (
+    ORACLE_SUMMARY,
+    build_run,
+)
+from experiments.shared.composition import load_shared_config
+
+# One episode is 10 s, plus the reset and every process's startup.
+_RUN_TIMEOUT_S = 300.0
+# A settled step's L/D carries the load cell's noise, about 1.9; the
+# mean of ~150 settled steps, about 0.16. 0.5 is about 3 sigma.
+_SETTLED_TOLERANCE = 0.5
+
+
+def _noisy_mean_lift_to_drag(pose: optimum.FoilPose) -> float:
+    """The mean L/D of many noisy readings of ``pose``.
+
+    Dividing by a noisy drag raises the mean: to second order,
+    E[L / (D + e)] = (L / D) * (1 + (s / D)^2) for zero-mean noise e of
+    standard deviation s. About +0.24 at the optimum; lift's noise has no
+    such effect.
+    """
+    _, drag_noise_mn = load_shared_config("load_cell")["sim_noise_mn"]
+    return pose.lift_to_drag * (1.0 + (drag_noise_mn / pose.drag_mn) ** 2)
+
+
+def _composed(*overrides: str) -> dict[str, Any]:
+    """The run's shipped config, composed and resolved to a plain dict."""
+    with initialize_config_module(
+        config_module="experiments.foil_control.setup_v1.configs",
+        version_base=None,
+    ):
+        cfg = compose(config_name="config", overrides=list(overrides))
+    return cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
+
+
+# --------------------------------------------------------------------- #
+# build_run
+# --------------------------------------------------------------------- #
+def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
+    """PPO for 100 episodes of 300 steps, its model in the output folder."""
+    run = build_run(_composed(), output_dir=str(tmp_path))
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_ppo_agent"
+    ), f"The default agent is PPO, got {agent}"
+    assert (
+        agent["config"]["total_timesteps"] == 100 * 300
+    ), f"PPO runs 100 episodes of 300 steps, got {agent['config']}"
+    assert agent["config"]["model_save_path"] == str(
+        tmp_path / "model"
+    ), "PPO's model must be saved in the run's output folder"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (100, 300), f"The environment runs the same, got {run.env_config}"
+    assert run.training_run_name.startswith(
+        "ppo_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+def test_the_oracle_run_sums_up_into_its_output_folder(
+    tmp_path: Path,
+) -> None:
+    """agent=oracle: 2 episodes at its pose, summed up next to the run."""
+    config = _composed("agent=oracle")
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_pose_oracle"
+    ), f"agent=oracle must run the pose oracle, got {agent}"
+    assert (
+        agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
+    ), "The oracle must hold its preset's pose"
+    assert agent["config"]["summary_path"] == str(
+        tmp_path / ORACLE_SUMMARY
+    ), "The oracle must sum up into the run's output folder"
+    assert (
+        run.env_config["max_episodes"] == 2
+    ), f"The oracle runs 2 episodes, got {run.env_config}"
+
+
+def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
+    """The mode reaches the agents' config and the W&B run's extras."""
+    run = build_run(_composed("agent=oracle"), output_dir="out")
+
+    assert (
+        run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
+    ), "agent0 must be scored by the run's mode"
+    assert run.wandb_extras == {
+        "agent": "oracle",
+        "mode": "lift_to_drag",
+    }, f"W&B must know the agent and the mode, got {run.wandb_extras}"
+
+
+# --------------------------------------------------------------------- #
+# The whole run, in simulation
+# --------------------------------------------------------------------- #
+@pytest.mark.integration
+def test_the_oracle_run_reads_the_optimums_lift_to_drag(
+    tmp_path: Path,
+) -> None:
+    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
+
+    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    """
+    pytest.importorskip("neuralfoil")
+    config = _composed("agent=oracle")
+    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
+    expected = _noisy_mean_lift_to_drag(
+        optimum.evaluate(
+            optimum.law_settings(speed), config["agent"]["pose_deg"]
+        )
+    )
+    log = tmp_path / "run.log"
+
+    # The logging socket's path must fit a Unix socket's ~108 characters,
+    # which a deep tmp_path need not.
+    with (
+        tempfile.TemporaryDirectory(prefix="gg") as socket_dir,
+        log.open("w") as output,
+    ):
+        env = dict(os.environ)
+        env.update(
+            FLOWGAMES_SIM="true",
+            FLOWGAMES_USE_WANDB="false",
+            GOGGLES_SOCKET=str(Path(socket_dir) / "goggles.sock"),
+            PYTHONUNBUFFERED="1",
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "experiments.foil_control.setup_v1.run",
+                "agent=oracle",
+                f"hydra.run.dir={tmp_path / 'run'}",
+            ],
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            timeout=_RUN_TIMEOUT_S,
+            check=False,
+        )
+
+    assert result.returncode == 0, f"The run failed; see {log}"
+    summary = tmp_path / "run" / ORACLE_SUMMARY
+    episodes = [json.loads(line) for line in summary.read_text().splitlines()]
+    assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
+    for episode in episodes:
+        assert episode["settled_mean_reward"] == pytest.approx(
+            expected, abs=_SETTLED_TOLERANCE
+        ), f"A settled episode must read L/D {expected:.2f}, got {episode}"
