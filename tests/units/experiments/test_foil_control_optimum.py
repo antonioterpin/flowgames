@@ -10,7 +10,8 @@ foil_force law, as lift over drag with drag floored at 1 mN, as the
 reward will; and that the best pose is the search over that score. They
 pin the command line's settings and what it prints. And with NeuralFoil
 installed (the ``sim-foil`` extra), they pin the best pose it found at
-the setup's 0.21 m/s: L/D 15.67, where the neutral foil gives about 0.
+the physical setup's 0.21312 m/s: L/D 16.02, where the neutral foil
+gives about 0.
 """
 
 from __future__ import annotations
@@ -26,8 +27,9 @@ from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.sim_water_channel import foil_force
 from flowgames.sim_water_channel.foil_force import shape_forces
 
-# The best pose NeuralFoil gave at 0.21 m/s (seeds 0 and 1 agree), rounded.
-_BEST_POSE = (5.0, 1.44, -5.0, -5.0, -2.42, 5.0, 5.0)
+# The best pose NeuralFoil gave at 0.21312 m/s (seeds 0 and 1 agree),
+# rounded.
+_BEST_POSE = (5.0, 1.45, -5.0, -5.0, -2.32, 5.0, 5.0)
 _POSE = (1.0, 2.0, 0.0, -1.0, 0.0, 1.0, 0.0)
 
 
@@ -164,7 +166,7 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     ("argv", "speed", "seed"),
-    [([], 0.21, 0), (["--water-speed", "0.3", "--seed", "2"], 0.3, 2)],
+    [([], 0.21312, 0), (["--water-speed", "0.3", "--seed", "2"], 0.3, 2)],
     ids=["defaults", "given"],
 )
 def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
@@ -174,14 +176,14 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
     speed: float,
     seed: int,
 ) -> None:
-    """The setup's 0.21 m/s and seed 0 by default; it prints the best pose."""
+    """Defaults: the physical setup's 0.21312 m/s, seed 0; prints the pose."""
     calls: list[tuple[dict[str, Any], int]] = []
 
     def best_lift_to_drag(
         sim_params: dict[str, Any], *, seed: int
     ) -> optimum.FoilPose:
         calls.append((sim_params, seed))
-        return optimum.FoilPose(_BEST_POSE, 152.0, 9.7, 0.99)
+        return optimum.FoilPose(_BEST_POSE, 158.97, 9.925, 0.99)
 
     monkeypatch.setattr(optimum, "best_lift_to_drag", best_lift_to_drag)
 
@@ -193,10 +195,10 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
     assert used_seed == seed, f"The seed must be {seed}, got {used_seed}"
     printed = capsys.readouterr().out
     for shown in (
-        "+5.00 +1.44 -5.00 -5.00 -2.42 +5.00 +5.00",
-        "152.0 mN",
-        "9.7 mN",
-        "L/D 15.67",
+        "+5.00 +1.45 -5.00 -5.00 -2.32 +5.00 +5.00",
+        "159.0 mN",
+        "9.9 mN",
+        "L/D 16.02",
         "confidence 0.99",
     ):
         assert shown in printed, f"{shown!r} must be printed: {printed!r}"
@@ -206,7 +208,7 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
 # NeuralFoil itself
 # --------------------------------------------------------------------- #
 def test_neuralfoils_best_pose_at_the_setups_water_speed() -> None:
-    """The best pose found at 0.21 m/s: L/D 15.67; neutral gives about 0.
+    """The best pose found at 0.21312 m/s: L/D 16.02; neutral gives about 0.
 
     The S-shaped pose has five joints on their limits, and NeuralFoil is
     sure of it. If NeuralFoil or the geometry changes, rerun the search.
@@ -218,8 +220,8 @@ def test_neuralfoils_best_pose_at_the_setups_water_speed() -> None:
     neutral = optimum.evaluate(sim_params, (0.0,) * 7)
 
     assert best.lift_to_drag == pytest.approx(
-        15.67, abs=0.05
-    ), f"The best pose's L/D must be 15.67, got {best}"
+        16.02, abs=0.05
+    ), f"The best pose's L/D must be 16.02, got {best}"
     assert best.confidence > 0.9, f"NeuralFoil must be sure, got {best}"
     assert (
         abs(neutral.lift_to_drag) < 1.0
