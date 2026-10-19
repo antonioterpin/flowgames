@@ -41,6 +41,7 @@ Machine-local values (serials, calibration, ports) come from a git-ignored
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark` | Per-motor CAN command/feedback latency benchmark |
 | `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
+| `python -m tests.hw_diagnostics.multielementwing.protocol_bringup` | Multielementwing setup: raw serial-protocol bring-up on the Teensy data port (HELLO_ACK, 50 Hz telemetry, infeasible and feasible `SET_TARGET`, `TARE`); `--list-ports` finds the data port ([tests](units/hw-diagnostics.md)) |
 | `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
 
 The following entry points are shipped applications rather than
