@@ -67,11 +67,16 @@ def _subscribers(publisher: str, topic: str) -> list[tuple[str, str]]:
     return [(s.actor, s.cb_name) for s in subscriptions.get(topic, [])]
 
 
+def _processes() -> dict[str, dict[str, Any]]:
+    """The run's processes, with a PPO agent."""
+    return build_process_configs(
+        agent_type="ppo", agent_config={"policy": "MlpPolicy"}
+    )
+
+
 def _load_cell() -> LoadCellConfig:
     """The load cell's config, as its process parses it."""
-    return parse_load_cell_config(
-        build_process_configs()[Nodes.LOADCELL]["config"]
-    )
+    return parse_load_cell_config(_processes()[Nodes.LOADCELL]["config"])
 
 
 # --------------------------------------------------------------------- #
@@ -141,7 +146,7 @@ def test_each_device_runs_on_its_shared_config(
     node: str, launch_fn_name: str, launch_fn: object, shared: str
 ) -> None:
     """The foil and the load cell are the shared devices, unchanged."""
-    process = build_process_configs()[node]
+    process = _processes()[node]
 
     assert (
         process["launch_fn_name"] == launch_fn_name
@@ -154,13 +159,20 @@ def test_each_device_runs_on_its_shared_config(
     ), f"{node} must run on {shared}.yaml as it is, got {process['config']}"
 
 
-def test_every_process_is_a_node_with_a_registered_launcher() -> None:
-    """The environment spawns each process by name and launcher."""
-    for name, process in build_process_configs().items():
-        assert name in NETWORK_CONFIG.nodes, f"{name} must be a network node"
+def test_every_process_has_its_launcher_and_every_device_a_node() -> None:
+    """The environment spawns each process by name and launcher.
+
+    The devices talk over the network; an agent talks to the environment
+    over its own RPC, so it is no network node.
+    """
+    for name, process in _processes().items():
         assert (
             process["launch_fn_name"] in launcher_fns
         ), f"{name}'s launcher must be registered"
+        if process["type"] != "agent":
+            assert (
+                name in NETWORK_CONFIG.nodes
+            ), f"{name} must be a network node"
 
 
 # --------------------------------------------------------------------- #
