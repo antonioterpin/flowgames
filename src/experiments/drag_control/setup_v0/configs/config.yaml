@@ -50,6 +50,7 @@ simulation:
 # loading (shared/configs/vision.yaml carries the defaults). Every shape
 # the node runs at is a scalar key, e.g. vision.flow_input_height=256.
 vision:
+  gpu: 2
   flow_input_height: 512
   flow_input_width: 512
   flow_height: 16
