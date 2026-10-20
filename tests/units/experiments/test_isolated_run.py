@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -96,7 +97,11 @@ def test_sigterm_tears_down_the_isolated_child(
     monkeypatch.setattr(
         isolated_run.subprocess, "Popen", lambda *_a, **_k: child
     )
-    monkeypatch.setattr(isolated_run, "kill_process_group", killed.append)
+    monkeypatch.setattr(
+        isolated_run,
+        "kill_process_group",
+        lambda proc, **_kw: killed.append(proc),
+    )
     previous = signal.getsignal(signal.SIGTERM)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -173,7 +178,11 @@ def test_ctrl_c_stops_the_demo_without_a_traceback(
     monkeypatch.setattr(
         isolated_run.subprocess, "Popen", lambda *_a, **_k: child
     )
-    monkeypatch.setattr(isolated_run, "kill_process_group", killed.append)
+    monkeypatch.setattr(
+        isolated_run,
+        "kill_process_group",
+        lambda proc, **_kw: killed.append(proc),
+    )
 
     with pytest.raises(SystemExit) as exit_info:
         isolated_run.run_resolved_config(
@@ -192,3 +201,38 @@ def test_ctrl_c_stops_the_demo_without_a_traceback(
     assert (
         "[isolated run] stopped" in capsys.readouterr().out
     ), "the stop must be announced instead of a traceback"
+
+
+def test_kill_process_group_escalates_after_the_grace(
+    tmp_path: Path,
+) -> None:
+    """A group that ignores SIGTERM is SIGKILLed once the grace expires."""
+    script = tmp_path / "ignore_term.py"
+    script.write_text(
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, str(script)],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert proc.stdout is not None, "the child must pipe stdout"
+        assert proc.stdout.readline().strip() == "ready", (
+            "the child must have installed its SIGTERM ignore before "
+            "the kill races it"
+        )
+
+        isolated_run.kill_process_group(proc, grace_s=0.3)
+
+        assert proc.wait(timeout=5) == -int(
+            signal.SIGKILL
+        ), "the group must die by SIGKILL after the grace"
+    finally:
+        if proc.poll() is None:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        proc.wait()

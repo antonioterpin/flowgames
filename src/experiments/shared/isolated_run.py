@@ -43,8 +43,15 @@ class _Signaled(BaseException):
         self.signum = signum
 
 
-def kill_process_group(proc: subprocess.Popen[str]) -> None:
-    """Best-effort SIGTERM then SIGKILL of an isolated child group."""
+def kill_process_group(
+    proc: subprocess.Popen[str], *, grace_s: float = 10.0
+) -> None:
+    """Send SIGTERM, allow ordered teardown, then escalate to SIGKILL.
+
+    Args:
+        proc: The leader of an isolated child group.
+        grace_s: Seconds allowed for the child's own ordered teardown.
+    """
     try:
         pgid = os.getpgid(proc.pid)
     except (ProcessLookupError, OSError):
@@ -54,7 +61,7 @@ def kill_process_group(proc: subprocess.Popen[str]) -> None:
     with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(pgid, signal.SIGTERM)
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=grace_s)
         return
     except subprocess.TimeoutExpired:
         pass
@@ -199,8 +206,17 @@ def run_resolved_config(
     run_one_module: str,
     port_env_vars: Sequence[str],
     temp_prefix: str,
+    grace_s: float = 10.0,
 ) -> None:
-    """Serialize a Hydra config and execute it in an isolated child."""
+    """Serialize a Hydra config and execute it in an isolated child.
+
+    Args:
+        cfg: The configuration to resolve and pass to the child.
+        run_one_module: Installed module to run in the isolated session.
+        port_env_vars: Environment variables receiving isolated TCP ports.
+        temp_prefix: Prefix for the temporary serialized configuration.
+        grace_s: SIGTERM-to-SIGKILL grace for the child's ordered teardown.
+    """
     resolved = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
     config_path: str | None = None
     try:
@@ -251,7 +267,7 @@ def run_resolved_config(
                 signal.signal(signal.SIGTERM, previous)
         except BaseException as error:
             if proc is not None:
-                kill_process_group(proc)
+                kill_process_group(proc, grace_s=grace_s)
                 proc.wait()
             await_pipe_quiescence(readers, out_chunks, err_chunks)
             if isinstance(error, KeyboardInterrupt):
@@ -266,7 +282,7 @@ def run_resolved_config(
         assert proc is not None, "A completed wait implies a launched child."
         await_pipe_quiescence(readers, out_chunks, err_chunks)
         if returncode != 0:
-            kill_process_group(proc)
+            kill_process_group(proc, grace_s=grace_s)
             raise subprocess.CalledProcessError(
                 returncode,
                 cmd,

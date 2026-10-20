@@ -144,13 +144,21 @@ The setup-v1 demo drives MyActuator CAN motors.
 sinusoidal frequencies, propellers, and RPM values. The node configuration,
 sine-agent parameters, and viewer panels are generated from this file.
 `--cylinders N` runs the first N cylinders in the table (1-6) alongside the
-configured propellers. The `--topic-hz N` option sets the vision, motor
-feedback, and agent command rates and derives a viewer pull rate with additional
-freshness headroom:
+configured propellers. When the ids on the bus differ from the checked-in
+table, `--cylinder-ids` and `--propeller-ids` (comma-separated CAN ids)
+replace the id tables themselves; the sinusoid frequencies are assigned to
+the given cylinders by position from the configured table. The `--topic-hz N`
+option sets the vision, motor feedback, and agent command rates and derives a
+viewer pull rate with additional freshness headroom:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
     --viewer --cylinders 6 --topic-hz 100
+
+# A bus whose motors are not flashed as the table expects (two cylinders
+# on ids 4 and 6, propellers on 21 and 22):
+FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
+    --viewer --cylinder-ids 4,6 --propeller-ids 21,22
 ```
 
 ## How it is wired
