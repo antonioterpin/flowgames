@@ -13,8 +13,20 @@ Feedback freshness is tracked per motor: :meth:`_get_feedback` returns
 ``NaN`` for any motor that has not produced a fresh reply within
 ``config.feedback_stale_after_s`` so a disconnected / silent motor is
 distinguishable from a genuinely stopped one.
+
+Every process on a Kvaser channel hears the others' frames, so the driver
+holds the run lock on its channel (:class:`flowgames.can.CanBusLock`)
+from before it opens the channel until :meth:`close`: the CLI and the
+dashboard's bus scan, which take the operator lock, are refused meanwhile.
+
+The adapter never hands this handle its own frames, so a command on one of
+its motors' command IDs, or on 0x300 where every motor's ID is read and
+changed, was sent by another process or machine. The RX thread latches it
+as a fault naming the command; every later command raises, so the run
+ends, while :meth:`stop` and :meth:`close` still stop the motors.
 """
 
+import contextlib
 import math
 import threading
 import time
@@ -28,6 +40,7 @@ from flowgames.actuation.actuator import ActuationCommand, Actuator
 from flowgames.can import (
     ERROR_FRAME_FLAG,
     CanBitrate,
+    CanBusLock,
     detect_channels,
     log_missing_channels,
     to_canlib_bitrate,
@@ -36,6 +49,7 @@ from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
 from .protocol import (
+    CANID_CONFIG_ARB_ID,
     DEG_S_PER_RPM,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
@@ -130,6 +144,8 @@ class ActuatorMyActuator(Actuator):
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
             ValueError: If the actuation mode is not 'speed'.
+            CanBusBusyError: If an operator tool, such as the CLI or the
+                dashboard's bus scan, holds the channel; nothing is sent.
         """
         super().__init__(config)
 
@@ -166,6 +182,8 @@ class ActuatorMyActuator(Actuator):
         self._last_feedback: dict[int, MyActuatorFeedback] = {}
         self._last_feedback_ts: dict[int, float] = {}
         self._fb_lock = threading.Lock()
+        # A fault latched by the RX thread; guarded by ``_fb_lock``.
+        self._fault: str | None = None
         self._rx_stop = threading.Event()
         self._closed = False
         # canlib raises CanNoMsg on a read timeout (the normal "no frame
@@ -180,9 +198,8 @@ class ActuatorMyActuator(Actuator):
             f"Connecting to MyActuator on CAN channel {config.channel} "
             f"({config.bitrate.value}), motors: {self.motor_ids}"
         )
-        self._ch = _canlib_module.openChannel(config.channel)
-        self._ch.setBusParams(bitrate)
-        self._ch.busOn()
+        self._bus_lock = CanBusLock(config.channel, "run")
+        self._ch = self._open_locked_channel(config.channel, bitrate)
         self._summary_logger.info("MyActuator CAN channel opened.")
 
         self._rx_thread = threading.Thread(
@@ -191,6 +208,34 @@ class ActuatorMyActuator(Actuator):
             daemon=True,
         )
         self._rx_thread.start()
+
+    def _open_locked_channel(self, channel: int, bitrate: int) -> Any:
+        """Takes the run lock, then opens the channel and goes bus-on.
+
+        The lock comes first, so a run refused by an operator tool never
+        touches the bus. If the channel will not open or go bus-on, the
+        handle is closed and the lock released before the error propagates.
+
+        Args:
+            channel: The Kvaser channel index.
+            bitrate: canlib's constant for the bus bitrate.
+
+        Returns:
+            The bus-on canlib channel.
+        """
+        self._bus_lock.acquire()
+        handle = None
+        try:
+            handle = _canlib_module.openChannel(channel)
+            handle.setBusParams(bitrate)
+            handle.busOn()
+        except BaseException:
+            if handle is not None:
+                with contextlib.suppress(Exception):
+                    handle.close()
+            self._bus_lock.release()
+            raise
+        return handle
 
     # ------------------------------------------------------------------ #
     # Background RX
@@ -204,6 +249,7 @@ class ActuatorMyActuator(Actuator):
         loop backs off briefly instead of busy-spinning.
         """
         rx_to_motor = {rx_id(mid): mid for mid in self.motor_ids}
+        tx_to_motor = {tx_id(mid): mid for mid in self.motor_ids}
         consecutive_errors = 0
 
         while not self._rx_stop.is_set():
@@ -223,6 +269,12 @@ class ActuatorMyActuator(Actuator):
 
             consecutive_errors = 0
             if frame is None:
+                continue
+
+            if frame.id in tx_to_motor or frame.id == CANID_CONFIG_ARB_ID:
+                self._on_another_senders_command(
+                    frame.id, tx_to_motor.get(frame.id), bytes(frame.data)
+                )
                 continue
 
             motor_id = rx_to_motor.get(frame.id)
@@ -248,6 +300,33 @@ class ActuatorMyActuator(Actuator):
             with self._fb_lock:
                 self._last_feedback[motor_id] = feedback
                 self._last_feedback_ts[motor_id] = now
+
+    def _on_another_senders_command(
+        self, arb_id: int, motor_id: int | None, data: bytes
+    ) -> None:
+        """Latches a fault: another sender commanded the motors.
+
+        Args:
+            arb_id: The command's arbitration ID.
+            motor_id: The motor it addresses, or None for 0x300.
+            data: The command's payload.
+        """
+        command = f"command 0x{data[0]:02X}" if data else "an empty frame"
+        where = (
+            f"to motor {motor_id}"
+            if motor_id is not None
+            else f"on 0x{arb_id:03X}, where every motor's ID is read and set"
+        )
+        fault = (
+            f"Another sender sent {command} {where}. Close any other tool "
+            "on the bus during a run."
+        )
+        with self._fb_lock:
+            first = self._fault is None
+            if first:
+                self._fault = fault
+        if first:
+            self._summary_logger.error(f"MyActuator fault: {fault}")
 
     # ------------------------------------------------------------------ #
     # Command path
@@ -295,12 +374,36 @@ class ActuatorMyActuator(Actuator):
             wait: If True, block (bounded by ``config.wait_timeout_s``)
                 until every addressed motor's measured speed is within
                 tolerance of its setpoint.
+
+        Returns:
+            An empty dict: hardware publishes nothing.
+
+        Raises:
+            RuntimeError: If a fault was latched; every later call raises
+                too, so the controller ends the run with ``fatal()``.
         """
+        with self._fb_lock:
+            fault = self._fault
+        if fault is not None:
+            raise RuntimeError(f"MyActuator fault: {fault}")
+
         command = self._remap_command(command)
         motors = [
             (mid, command[mid]) for mid in self.motor_ids if mid in command
         ]
+        self._send_speeds(motors)
 
+        if wait and motors:
+            self._wait_until_reached(dict(motors))
+
+        return {}
+
+    def _send_speeds(self, motors: list[tuple[int, float]]) -> None:
+        """Writes one A2 speed frame per motor.
+
+        Args:
+            motors: (motor ID, normalized speed in [-1, 1]) pairs.
+        """
         for motor_id, speed_normalized in motors:
             speed_rpm = speed_normalized * self._max_speed[motor_id]
             speed_dps = speed_rpm * DEG_S_PER_RPM
@@ -313,11 +416,6 @@ class ActuatorMyActuator(Actuator):
             self._flush_tx()
             if self.inter_frame_delay_s > 0:
                 time.sleep(self.inter_frame_delay_s)
-
-        if wait and motors:
-            self._wait_until_reached(dict(motors))
-
-        return {}
 
     def _flush_tx(self, timeout_ms: int = 20) -> None:
         """Flush queued TX frames if the backend supports writeSync."""
@@ -416,9 +514,9 @@ class ActuatorMyActuator(Actuator):
 
     @synchronized
     def stop(self) -> None:
-        """Send zero-speed command to all motors."""
+        """Send zero-speed command to all motors, even after a fault."""
         self._summary_logger.info("Stopping MyActuator motors...")
-        self.apply({mid: 0.0 for mid in self.motor_ids})
+        self._send_speeds([(mid, 0.0) for mid in self.motor_ids])
 
     def _send_emergency_stop(self) -> None:
         """Send 0x81 emergency stop to all motors.
@@ -447,9 +545,9 @@ class ActuatorMyActuator(Actuator):
         """Stop the RX thread, emergency-stop motors, release the channel.
 
         Synchronized (shares the command lock) so it cannot run
-        concurrently with ``_apply_command`` / ``_get_feedback``.
-        Idempotent: safe to call more than once and from a context
-        manager.
+        concurrently with ``_apply_command`` / ``_get_feedback``. The run
+        lock is released last, once nothing more is sent. Idempotent: safe
+        to call more than once and from a context manager.
         """
         if self._closed:
             return
@@ -472,6 +570,7 @@ class ActuatorMyActuator(Actuator):
             self._ch.close()
         except Exception:
             pass
+        self._bus_lock.release()
 
     def __enter__(self) -> "ActuatorMyActuator":
         """Enter the runtime context (returns self)."""
@@ -851,8 +950,7 @@ class ActuatorMyActuator(Actuator):
         Each round blasts a harmless zero-speed A2 command at every id not
         yet heard from, then collects matching A2 replies for a short
         window. Replies are tagged by their rx arbitration id, so the
-        back-to-back probes never cross-talk. Safe to call on a live bus
-        (commanded speed is zero for every motor).
+        back-to-back probes never cross-talk.
 
         Multiple rounds are deliberate: a single command is unreliable on
         some firmware/bus combinations (the motor ignores the very first
@@ -863,11 +961,12 @@ class ActuatorMyActuator(Actuator):
         frames are filtered so they are never mistaken for a reply.
 
         .. warning::
-            Opens its **own** Kvaser channel. Kvaser channels are
-            typically exclusive, so this must **not** be called while an
-            :class:`ActuatorMyActuator` instance holds the same channel
-            (the second open will fail). Use it for discovery *before*
-            constructing the actuator.
+            A zero-speed probe brakes a motor that a run is driving, and
+            every process on the channel hears the probes and the replies.
+            So the scan takes the operator lock on the channel
+            (:class:`flowgames.can.CanBusLock`): it is refused during a
+            FlowGames run, and keeps a run from starting while it probes.
+            Use it for discovery *before* constructing the actuator.
 
         Args:
             channel: Kvaser CAN channel index.
@@ -883,14 +982,18 @@ class ActuatorMyActuator(Actuator):
         Returns:
             Sorted list of motor IDs that replied. An empty list means
             *either* no motor replied *or* the channel could not be opened
-            (e.g. busy / permissions / missing driver) -- the open failure
-            is logged so the two cases are distinguishable in the logs.
+            (e.g. permissions / missing driver) -- the open failure is
+            logged so the two cases are distinguishable in the logs.
             A silent scan is additionally classified from bus evidence
             (were probes ACKed? did error frames arrive?) and logged: a
             bus that never acknowledged a single probe is an ERROR with a
             wiring/termination/bitrate checklist, because ANY powered,
             correctly wired CAN node ACKs valid frames regardless of
             protocol -- see :meth:`_log_silent_scan`.
+
+        Raises:
+            CanBusBusyError: If a FlowGames run or another operator tool is
+                using the channel; nothing is sent.
         """
         bitrate = bitrate if bitrate is not None else CanBitrate.RATE_1M
         candidates = list(ids if ids is not None else range(1, 33))
@@ -898,52 +1001,51 @@ class ActuatorMyActuator(Actuator):
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",
         )
-        # Kvaser channels are typically exclusive, so a partial open
-        # (openChannel succeeds but setBusParams/busOn raises) must not leak
-        # the handle -- close it before returning, or the next scan / actuator
-        # construction sees "channel busy". ``ch`` stays None until openChannel
-        # returns so the cleanup only fires on a handle we actually acquired.
-        scan_channel = cls._open_scan_channel(channel, bitrate, log)
-        if scan_channel is None:
-            return []
+        # A partial open (openChannel succeeds but setBusParams/busOn
+        # raises) is closed by _open_scan_channel, so a failed scan never
+        # leaks a handle, and the lock is released however the scan ends.
+        with CanBusLock(channel, "operator"):
+            scan_channel = cls._open_scan_channel(channel, bitrate, log)
+            if scan_channel is None:
+                return []
 
-        present: set[int] = set()
-        try:
-            # Clear stale bus-error flags from a previous session, then drop
-            # anything already buffered before the scan starts.
+            present: set[int] = set()
             try:
-                scan_channel.readStatus()
-            except Exception:
-                pass
-            cls._drain_channel(scan_channel, log=log)
-            present, evidence = cls._run_scan_rounds(
-                scan_channel,
-                candidates=candidates,
-                rounds=rounds,
-                inter_frame_delay_s=inter_frame_delay_s,
-                reply_window_ms=reply_window_ms,
-                error_frame_flag=cls._scan_error_frame_flag(),
-                log=log,
-                channel_index=channel,
-            )
-            if not present:
-                end_status: int | None = None
+                # Clear stale bus-error flags from a previous session, then drop
+                # anything already buffered before the scan starts.
                 try:
-                    end_status = int(scan_channel.readStatus())
+                    scan_channel.readStatus()
                 except Exception:
                     pass
-                cls._log_silent_scan(
-                    log,
-                    channel=channel,
-                    bitrate=bitrate,
-                    tx_acked=evidence.tx_acked,
-                    write_errors=evidence.write_errors,
-                    error_frames=evidence.error_frames,
-                    status=end_status,
+                cls._drain_channel(scan_channel, log=log)
+                present, evidence = cls._run_scan_rounds(
+                    scan_channel,
+                    candidates=candidates,
+                    rounds=rounds,
+                    inter_frame_delay_s=inter_frame_delay_s,
+                    reply_window_ms=reply_window_ms,
+                    error_frame_flag=cls._scan_error_frame_flag(),
+                    log=log,
+                    channel_index=channel,
                 )
-        finally:
-            cls._close_scan_channel(scan_channel)
-        return sorted(present)
+                if not present:
+                    end_status: int | None = None
+                    try:
+                        end_status = int(scan_channel.readStatus())
+                    except Exception:
+                        pass
+                    cls._log_silent_scan(
+                        log,
+                        channel=channel,
+                        bitrate=bitrate,
+                        tx_acked=evidence.tx_acked,
+                        write_errors=evidence.write_errors,
+                        error_frames=evidence.error_frames,
+                        status=end_status,
+                    )
+            finally:
+                cls._close_scan_channel(scan_channel)
+            return sorted(present)
 
     # ------------------------------------------------------------------ #
     # Loggers

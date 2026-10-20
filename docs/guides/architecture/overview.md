@@ -36,6 +36,7 @@ src/
     actuation/                    # Motor and propeller control
     vision/                       # Camera capture and flow estimation
     torque/                       # Torque/drag sensing
+    loadcell/                     # Lift/drag load cell (CAN)
     aux_nodes/                    # Auxiliary processing nodes
     viewer/                       # Live streaming
     dashboard/                    # Hardware dashboard web app

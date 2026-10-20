@@ -12,9 +12,19 @@ does not land on a virtual channel. When it finds none,
 claimed by the in-kernel driver, an unbound adapter, a canlib/linuxcan
 version skew, or no Kvaser hardware at all -- because "zero channels"
 alone is not actionable.
+
+Last, the bus lock keeps operator tools off a channel while a run uses it:
+a run's drivers share the lock, an operator tool needs it alone, a refusal
+is immediate and says who holds it, and the lock ends with its process.
+Every test here keeps its locks in its own directory, never the real one.
 """
 
+import subprocess
+import sys
+import tempfile
 import threading
+import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -208,3 +218,180 @@ def test_detect_channels_zero_channels_logs_diagnosis_once(
         "The logged diagnosis must be the real one, got"
         f" {log.error.call_args_list}"
     )
+
+
+# --- The bus lock ------------------------------------------------------------
+
+
+def test_runs_share_a_channel(tmp_path: Path) -> None:
+    """The joints' and the load cell's drivers hold the lock together."""
+    joints = can.CanBusLock(0, "run", lock_dir=tmp_path)
+    load_cell = can.CanBusLock(0, "run", lock_dir=tmp_path)
+
+    with joints, load_cell:
+        assert joints.held, "The first run must hold the lock"
+        assert load_cell.held, "A second run must hold it too"
+
+
+def test_an_operator_tool_is_refused_during_a_run(tmp_path: Path) -> None:
+    """A tool cannot send commands while a run's drivers are open."""
+    tool = can.CanBusLock(0, "operator", lock_dir=tmp_path)
+
+    with (
+        can.CanBusLock(0, "run", lock_dir=tmp_path),
+        pytest.raises(
+            can.CanBusBusyError,
+            match="A FlowGames run is using CAN channel 0",
+        ),
+    ):
+        tool.acquire()
+    assert not tool.held, "A refused tool must hold nothing"
+
+
+def test_a_run_is_refused_while_an_operator_tool_is_open(
+    tmp_path: Path,
+) -> None:
+    """A run cannot start in the middle of a calibration, say."""
+    with (
+        can.CanBusLock(0, "operator", lock_dir=tmp_path),
+        pytest.raises(
+            can.CanBusBusyError,
+            match="An operator tool is using CAN channel 0",
+        ),
+    ):
+        can.CanBusLock(0, "run", lock_dir=tmp_path).acquire()
+
+
+def test_two_operator_tools_refuse_each_other(tmp_path: Path) -> None:
+    """Only one operator tool talks to the bus at a time."""
+    with (
+        can.CanBusLock(0, "operator", lock_dir=tmp_path),
+        pytest.raises(
+            can.CanBusBusyError,
+            match="Another operator tool is using CAN channel 0",
+        ),
+    ):
+        can.CanBusLock(0, "operator", lock_dir=tmp_path).acquire()
+
+
+def test_channels_are_locked_separately(tmp_path: Path) -> None:
+    """A run on channel 0 does not stop a tool on channel 1."""
+    with (
+        can.CanBusLock(0, "run", lock_dir=tmp_path),
+        can.CanBusLock(1, "operator", lock_dir=tmp_path) as tool,
+    ):
+        assert tool.held, "A tool on another channel must get its lock"
+
+
+def test_the_lock_is_free_again_after_its_with_block(tmp_path: Path) -> None:
+    """Leaving the with block releases the lock; releasing twice is safe."""
+    run = can.CanBusLock(0, "run", lock_dir=tmp_path)
+    with run:
+        pass
+    run.release()
+
+    assert not run.held, "A released lock must no longer be held"
+    with can.CanBusLock(0, "operator", lock_dir=tmp_path) as tool:
+        assert tool.held, "A tool must get the lock once the run has ended"
+
+
+def test_taking_a_held_lock_again_changes_nothing(tmp_path: Path) -> None:
+    """A tool that takes its own lock twice is not refused by itself."""
+    with can.CanBusLock(0, "operator", lock_dir=tmp_path) as tool:
+        tool.acquire()
+
+        assert tool.held, "Taking a held lock again must keep it held"
+
+
+def test_a_refused_tool_leaves_the_lock_free_once_the_run_ends(
+    tmp_path: Path,
+) -> None:
+    """Being refused must not leave part of a lock behind."""
+    run = can.CanBusLock(0, "run", lock_dir=tmp_path)
+    run.acquire()
+    with pytest.raises(can.CanBusBusyError):
+        can.CanBusLock(0, "operator", lock_dir=tmp_path).acquire()
+    run.release()
+
+    with can.CanBusLock(0, "operator", lock_dir=tmp_path) as tool:
+        assert tool.held, "The refusal must not have kept a hold"
+
+
+def test_a_refusal_is_immediate(tmp_path: Path) -> None:
+    """A refused lock raises at once rather than waiting its turn."""
+    with can.CanBusLock(0, "run", lock_dir=tmp_path):
+        start = time.monotonic()
+        with pytest.raises(can.CanBusBusyError):
+            can.CanBusLock(0, "operator", lock_dir=tmp_path).acquire()
+        elapsed = time.monotonic() - start
+
+    assert elapsed < 1.0, f"A refusal must not wait, took {elapsed:.2f} s"
+
+
+def test_a_killed_process_frees_the_lock(tmp_path: Path) -> None:
+    """The lock ends with its process, so a crash leaves none behind."""
+    code = (
+        "import time\n"
+        "from flowgames import can\n"
+        f"can.CanBusLock(0, 'run', lock_dir={str(tmp_path)!r}).acquire()\n"
+        "print('held', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None, "The child's output must be piped"
+        assert (
+            child.stdout.readline().strip() == "held"
+        ), "The child process must take the run lock"
+        with pytest.raises(can.CanBusBusyError):
+            can.CanBusLock(0, "operator", lock_dir=tmp_path).acquire()
+
+        child.kill()
+        child.wait(timeout=10)
+
+        with can.CanBusLock(0, "operator", lock_dir=tmp_path) as tool:
+            assert tool.held, "A killed run must not keep the lock"
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+
+
+def test_the_lock_file_is_per_channel_in_the_lock_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FLOWGAMES_CAN_LOCK_DIR moves every lock, as the test suite's does."""
+    monkeypatch.setenv("FLOWGAMES_CAN_LOCK_DIR", str(tmp_path))
+
+    with can.CanBusLock(3, "run") as run:
+        assert run.path == (
+            tmp_path / "flowgames-can-3.lock"
+        ), f"Channel 3's lock must be in the lock directory, got {run.path}"
+        assert run.path.exists(), "Holding the lock must create its file"
+
+
+def test_by_default_the_lock_is_in_the_temp_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every FlowGames process on the machine finds the same file."""
+    monkeypatch.delenv("FLOWGAMES_CAN_LOCK_DIR", raising=False)
+
+    lock = can.CanBusLock(0, "run")
+
+    assert lock.path == (
+        Path(tempfile.gettempdir()) / "flowgames-can-0.lock"
+    ), f"The default lock must be in the temp directory, got {lock.path}"
+
+
+@pytest.mark.parametrize(
+    ("channel", "role", "message"),
+    [(0, "listener", "role"), (-1, "run", "channel")],
+    ids=["unknown-role", "negative-channel"],
+)
+def test_a_lock_needs_a_known_role_and_a_channel(
+    tmp_path: Path, channel: int, role: str, message: str
+) -> None:
+    """A lock is for a run or an operator tool, on a real channel index."""
+    with pytest.raises(ValueError, match=message):
+        can.CanBusLock(channel, role, lock_dir=tmp_path)  # type: ignore[arg-type]

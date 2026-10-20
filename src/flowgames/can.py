@@ -9,12 +9,18 @@ Kvaser channel discovery with its diagnosis of a missing adapter.
 The discovery functions take the caller's canlib module rather than
 importing their own, so each driver resolves channels through the same
 handle it opens them with (and which its tests replace with a fake).
+
+``CanBusLock`` keeps operator tools off a channel while a run uses it:
+every process on a channel hears the others' frames, so a tool's command
+and its reply would reach the run's drivers too.
 """
 
+import os
+import tempfile
 import threading
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
 import goggles as gg
 
@@ -246,3 +252,149 @@ def log_missing_channels(canlib_module: Any) -> None:
         return
     _no_channel_diagnosis_logged.set()
     gg.get_logger("flowgames.can", scope="flowgames.can").error(msg)
+
+
+LOCK_DIR_ENV = "FLOWGAMES_CAN_LOCK_DIR"
+
+CanBusRole = Literal["run", "operator"]
+
+_LOCK_ROLES = ("run", "operator")
+
+
+class CanBusBusyError(RuntimeError):
+    """The CAN bus lock is held by a process this one must not run beside."""
+
+
+class CanBusLock:
+    """Keeps operator tools off a Kvaser channel while a run uses it.
+
+    Every process on a channel hears the others' frames, and a reply does
+    not say which process asked, so an operator tool commanding a node
+    mid-run disturbs the run's drivers. A run's drivers therefore share
+    this lock while they are open, so the joints and the load cell hold it
+    together, and an operator tool needs it alone. Whichever comes second
+    is refused at once, never kept waiting.
+
+    The lock is the operating system's ``flock`` on one file per channel,
+    in ``FLOWGAMES_CAN_LOCK_DIR`` (the temp directory by default). It ends
+    with the process holding it, however that process ends, so a crash
+    cannot leave a stale lock. Only FlowGames processes on this machine
+    take it; the drivers' watchdogs catch every other sender. Linux only.
+
+    Attributes:
+        channel: The Kvaser channel index.
+        role: ``"run"`` for a run's driver, ``"operator"`` for a tool.
+        path: The lock file.
+    """
+
+    def __init__(
+        self,
+        channel: int,
+        role: CanBusRole,
+        lock_dir: str | Path | None = None,
+    ) -> None:
+        """Names the lock; nothing is held until :meth:`acquire`.
+
+        Args:
+            channel: The Kvaser channel index.
+            role: ``"run"`` or ``"operator"``.
+            lock_dir: Directory of the lock file. Defaults to
+                ``FLOWGAMES_CAN_LOCK_DIR``, else the temp directory.
+
+        Raises:
+            ValueError: If the role is unknown or the channel negative.
+        """
+        if role not in _LOCK_ROLES:
+            raise ValueError(f"role must be 'run' or 'operator', got {role!r}.")
+        if channel < 0:
+            raise ValueError(
+                f"channel must be a channel index (0 or more), got {channel}."
+            )
+        if lock_dir is None:
+            lock_dir = os.environ.get(LOCK_DIR_ENV) or tempfile.gettempdir()
+        self.channel = channel
+        self.role = role
+        self.path = Path(lock_dir) / f"flowgames-can-{channel}.lock"
+        self._fd: int | None = None
+
+    @property
+    def held(self) -> bool:
+        """Whether this lock is currently held."""
+        return self._fd is not None
+
+    def acquire(self) -> None:
+        """Takes the lock, shared for a run and alone for a tool.
+
+        Does nothing if this lock is already held.
+
+        Raises:
+            CanBusBusyError: At once, if the lock is held in a way that
+                excludes this role; the message says by whom.
+        """
+        if self._fd is not None:
+            return
+        import fcntl  # noqa: PLC0415 - Linux only, so not at import time
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o666)
+        mode = fcntl.LOCK_SH if self.role == "run" else fcntl.LOCK_EX
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            message = self._refusal(fd)
+            os.close(fd)
+            raise CanBusBusyError(message) from None
+        self._fd = fd
+
+    def _refusal(self, fd: int) -> str:
+        """Says who holds the lock this role was refused.
+
+        Only a tool excludes a run. A tool is excluded by runs or by
+        another tool, and since runs share the lock, a shared attempt tells
+        the two apart; closing ``fd`` drops it again.
+
+        Args:
+            fd: The refused lock file's descriptor.
+
+        Returns:
+            The refusal's message.
+        """
+        import fcntl  # noqa: PLC0415 - Linux only, so not at import time
+
+        channel = self.channel
+        if self.role == "run":
+            return (
+                f"An operator tool is using CAN channel {channel}. Close it"
+                " before starting a run."
+            )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return (
+                f"Another operator tool is using CAN channel {channel}."
+                " Close it first."
+            )
+        return (
+            f"A FlowGames run is using CAN channel {channel}. Stop it before"
+            " using an operator tool."
+        )
+
+    def release(self) -> None:
+        """Gives the lock back; does nothing if it is not held."""
+        if self._fd is None:
+            return
+        fd, self._fd = self._fd, None
+        os.close(fd)
+
+    def __enter__(self) -> Self:
+        """Takes the lock for a ``with`` block.
+
+        Returns:
+            This lock.
+        """
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Gives the lock back at the end of the ``with`` block."""
+        self.release()

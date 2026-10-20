@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import time
 from collections.abc import Callable
 from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import tx_id
-from flowgames.can import ERROR_FRAME_FLAG
+from flowgames.can import ERROR_FRAME_FLAG, CanBusLock
 
 # ERROR_FRAME_FLAG is re-exported (see __all__) so the CLI's parser and pure
 # helpers read the flag without importing a module that loads the native
@@ -51,7 +52,12 @@ def maybe_write_sync(ch, timeout_ms: int = 20) -> None:
 
 
 class MyActuatorBus:
-    """Context-managed wrapper around a Kvaser CAN channel for MyActuator."""
+    """Context-managed wrapper around a Kvaser CAN channel for MyActuator.
+
+    The CLI is an operator tool, so the bus holds the operator lock on its
+    channel while open (:class:`flowgames.can.CanBusLock`): it is refused
+    during a FlowGames run, and keeps a run from starting meanwhile.
+    """
 
     def __init__(self, channel: int, bitrate: int):
         """Initialize with Kvaser channel index and CAN bitrate constant."""
@@ -59,24 +65,45 @@ class MyActuatorBus:
         self.channel = channel
         self.bitrate = bitrate
         self.ch = None
+        self._lock = CanBusLock(channel, "operator")
 
     def __enter__(self) -> MyActuatorBus:
-        """Open the CAN channel and go bus-on."""
-        self.ch = self._canlib.openChannel(self.channel)
-        self.ch.setBusParams(self.bitrate)
-        self.ch.busOn()
-        # Read status to clear stale error flags from previous sessions.
-        self.ch.readStatus()
+        """Take the operator lock, open the CAN channel and go bus-on.
+
+        If the channel will not open or go bus-on, the handle is closed and
+        the lock released before the error propagates.
+
+        Raises:
+            CanBusBusyError: If a FlowGames run or another operator tool is
+                using the channel; nothing is sent.
+        """
+        self._lock.acquire()
+        try:
+            self.ch = self._canlib.openChannel(self.channel)
+            self.ch.setBusParams(self.bitrate)
+            self.ch.busOn()
+            # Read status to clear stale error flags from previous sessions.
+            self.ch.readStatus()
+        except BaseException:
+            if self.ch is not None:
+                with contextlib.suppress(Exception):
+                    self.ch.close()
+            self.ch = None
+            self._lock.release()
+            raise
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        """Go bus-off and close the CAN channel."""
-        if self.ch is not None:
-            try:
-                self.ch.busOff()
-            finally:
-                self.ch.close()
-        self.ch = None
+        """Go bus-off, close the CAN channel and release the lock."""
+        try:
+            if self.ch is not None:
+                try:
+                    self.ch.busOff()
+                finally:
+                    self.ch.close()
+        finally:
+            self.ch = None
+            self._lock.release()
 
     def read_status(self):
         """Read and return the current CAN bus status flags."""

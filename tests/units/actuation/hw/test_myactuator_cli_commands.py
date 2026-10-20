@@ -1,7 +1,14 @@
-"""Unit coverage for the MyActuator speed-command CLI helpers."""
+"""Unit coverage for the MyActuator speed-command CLI helpers.
+
+The CLI is an operator tool: its bus takes the operator lock, so it is
+refused while a FlowGames run uses the channel, and it keeps a run from
+starting while it is open. A refusal ends the CLI with an error message and
+exit code 1, not a traceback.
+"""
 
 from __future__ import annotations
 
+import sys
 from itertools import count
 from types import SimpleNamespace
 from typing import Any
@@ -10,12 +17,15 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from flowgames.actuation.hw.myactuator.cli import bus as bus_module
+from flowgames.actuation.hw.myactuator.cli import cli as cli_module
 from flowgames.actuation.hw.myactuator.cli import commands
 from flowgames.actuation.hw.myactuator.protocol import (
     MyActuatorFeedback,
     MyActuatorStopCommand,
     rx_id,
 )
+from flowgames.can import CanBusBusyError, CanBusLock
+from tests.support.fake_canlib import FakeCanlib, FakeChannel, FakeFrame
 
 
 def _args(**overrides: Any) -> SimpleNamespace:
@@ -538,3 +548,93 @@ def test_cmd_set_id_reports_a_readback_that_disagrees(
     status = commands.cmd_set_id(_args(new_id=7, verify=True, timeout=0.1))
 
     assert status == 1, "A readback that disagrees must report failure."
+
+
+# --- The operator lock ---------------------------------------------------
+
+
+def _fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeChannel:
+    """Wire ``MyActuatorBus`` to a fake channel, not the Kvaser library."""
+    channel = FakeChannel()
+    monkeypatch.setattr(
+        bus_module,
+        "_load_canlib_backend",
+        lambda: (FakeFrame, FakeCanlib(channel)),
+    )
+    return channel
+
+
+def test_the_cli_bus_keeps_runs_off_the_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While the CLI's bus is open, a run cannot start on its channel."""
+    _fake_backend(monkeypatch)
+
+    with (
+        bus_module.MyActuatorBus(0, 0),
+        pytest.raises(
+            CanBusBusyError, match="An operator tool is using CAN channel 0"
+        ),
+    ):
+        CanBusLock(0, "run").acquire()
+
+    with CanBusLock(0, "run") as run:
+        assert run.held, "Leaving the CLI's bus must release its lock"
+
+
+def test_the_cli_bus_is_refused_during_a_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CLI cannot command motors a run is driving; nothing is sent."""
+    channel = _fake_backend(monkeypatch)
+
+    with (
+        CanBusLock(0, "run"),
+        pytest.raises(
+            CanBusBusyError, match="A FlowGames run is using CAN channel 0"
+        ),
+    ):
+        bus_module.MyActuatorBus(0, 0).__enter__()
+
+    assert not channel.bus_on, "A refused CLI must not go bus-on"
+
+
+def test_the_cli_bus_releases_its_lock_when_the_channel_will_not_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A channel that will not go bus-on leaves no lock and no handle."""
+    channel = _fake_backend(monkeypatch)
+
+    def _refuse() -> None:
+        raise RuntimeError("canERR_NOTINITIALIZED")
+
+    monkeypatch.setattr(channel, "busOn", _refuse)
+
+    with pytest.raises(RuntimeError, match="canERR_NOTINITIALIZED"):
+        bus_module.MyActuatorBus(0, 0).__enter__()
+
+    assert (
+        channel.close_calls == 1
+    ), f"A failed open must close the channel, got {channel.close_calls}"
+    with CanBusLock(0, "run") as run:
+        assert run.held, "A failed open must release the CLI's lock"
+
+
+def test_the_cli_reports_a_busy_bus_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refusal is one error line and exit code 1, not a traceback."""
+    _fake_backend(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["myactuator", "stop", "--motor-id", "1"])
+    monkeypatch.setattr(cli_module, "attach_console", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli_module.gg, "finish", lambda: None)
+    error = MagicMock()
+    monkeypatch.setattr(cli_module.logger, "error", error)
+
+    with CanBusLock(0, "run"):
+        code = cli_module.main()
+
+    assert code == 1, f"A busy bus must exit with code 1, got {code}"
+    assert "A FlowGames run is using CAN channel 0" in str(
+        error.call_args
+    ), f"The refusal must be logged, got {error.call_args_list}"
