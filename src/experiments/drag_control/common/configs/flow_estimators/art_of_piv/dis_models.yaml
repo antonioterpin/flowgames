@@ -1,0 +1,58 @@
+# Top-3 DIS configs under 1 ms (scripts/select_ensemble.py, tune/cylinder).
+# cache_id_base maps them onto the existing piv-class1-dis_<hash> caches.
+cache_id_base: piv-class1-dis
+estimators:
+- name: piv-class1-dis_c6aec2a81
+  estimator: dis_jax
+  estimate_type: flow
+  config:
+    grad_desc_iters: 4
+    jit: true
+    level_steps: 1
+    levels: 3
+    output_full_res: true
+    patch_size: 11
+    patch_stride: 3
+    preset: 1
+    sequential_batch: true
+    start_level: 0
+    use_mean_normalization: false
+    use_spatial_propagation: false
+    use_temporal_propagation: false
+    var_refine_iters: 0
+- name: piv-class1-dis_cdc377309
+  estimator: dis_jax
+  estimate_type: flow
+  config:
+    grad_desc_iters: 4
+    jit: true
+    level_steps: 1
+    levels: 3
+    output_full_res: true
+    patch_size: 9
+    patch_stride: 4
+    preset: 1
+    sequential_batch: true
+    start_level: 0
+    use_mean_normalization: false
+    use_spatial_propagation: false
+    use_temporal_propagation: false
+    var_refine_iters: 0
+- name: piv-class1-dis_cdcbc9026
+  estimator: dis_jax
+  estimate_type: flow
+  config:
+    grad_desc_iters: 4
+    jit: true
+    level_steps: 1
+    levels: 3
+    output_full_res: true
+    patch_size: 7
+    patch_stride: 3
+    preset: 1
+    sequential_batch: true
+    start_level: 0
+    use_mean_normalization: false
+    use_spatial_propagation: false
+    use_temporal_propagation: false
+    var_refine_iters: 0

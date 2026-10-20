@@ -743,6 +743,18 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         prefix=f"timing/{name}/flow_compute_time_s",
                         logger_type="episodic",
                     )
+                    if (
+                        image_publisher.config["ff_estimator_config"].get(
+                            "estimator"
+                        )
+                        == "art_of_piv"
+                    ):
+                        choices = image_publisher.ff_estimator_state["choices"]
+                        log_value(
+                            value=int(jax.device_get(choices[0])),
+                            prefix="vision/art_of_piv/selected_estimator",
+                            logger_type="episodic",
+                        )
                     start_moving_flow_to_cpu = time.perf_counter()
                     flow = np.asarray(jax.device_get(flow_jax))
                     log_value(

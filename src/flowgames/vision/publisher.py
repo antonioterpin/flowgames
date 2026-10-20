@@ -331,6 +331,7 @@ class ImagePublisher(ComponentNode):
                 estimator_config=ff_estimator_config,
                 image_shape=image_shape,
                 estimate_shape=flow_shape,
+                load_from=ff_estimator_config.get("load_from"),
             )
         )
 
@@ -645,6 +646,8 @@ class ImagePublisher(ComponentNode):
             self.ff_estimator_state,
         )
         self.ff_estimator_state = next_state
+        if self.config["ff_estimator_config"].get("estimator") == "art_of_piv":
+            flow = flow * 2
 
         # _compute_flow already returns an unbatched (H, W, 2) field. Only the
         # resize path re-adds a batch dim, so it must strip it again; the
