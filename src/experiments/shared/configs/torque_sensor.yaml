@@ -9,7 +9,7 @@ sampling_hz: 30
 filter_configs:
   - type: ScaleFilter
     parameters:
-      scale: -1.0
+      scale: 1.0
   - type: AverageFilter
     parameters:
       window_size: 1000

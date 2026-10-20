@@ -14,10 +14,9 @@ flowgames:
   seed: 3
   # Scope summaries need the ``scope`` package; JSONL is what the runs use.
   logger.outputs: [jsonl]
-  # Logical JAX devices: a run exposes its GPU as device 0
-  # (e.g. ``CUDA_VISIBLE_DEVICES=0``).
+  # Logical JAX devices: expose both GPUs to separate policy and training.
   jax.policy_devices: [0]
-  jax.train_devices: [0]
+  jax.train_devices: [1]
   jax.profiler: False
   # Keep ninjax parameter summaries and compile chatter off the console.
   jax.verbose: False

@@ -71,10 +71,10 @@ def test_flowgames_block_layers_over_fork_defaults() -> None:
     assert config.seed == 3, "The overlay pins the seed the runs used"
     assert list(config.jax.policy_devices) == [
         0
-    ], "Policy and training share logical device 0"
+    ], "Policy inference uses logical device 0"
     assert list(config.jax.train_devices) == [
-        0
-    ], "Training shares logical device 0 with the policy"
+        1
+    ], "Training uses its configured separate logical device"
     assert list(config.agent.enc.simple.mults) == [
         2,
         3,
