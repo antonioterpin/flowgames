@@ -2,21 +2,23 @@
 teams:
   cyl:
     reward: drag_reduction
-    sine: {amp: 1.0, bias: 0.0, freq_hz: 3.0, max_rpm: 150.0}
+    sine: {amp: 1.0, bias: 0.0, freq_hz: 1.0, max_rpm: 150.0}
     motors:
-      - {id: 1}
+      - {id: 2}
   props:
     reward: zero_reward
-    sine: {amp: 0.0, bias: 1.0, freq_hz: 0.0, max_rpm: 800.0}
+    sine: {amp: 0.0, bias: 0.0, freq_hz: 0.0, max_rpm: 800.0}
     motors:
-      - {id: 19}
-      - {id: 20}
+      # Opposite rotation: motor 20 at +300 RPM, motor 8 at -300 RPM.
+      - {id: 20, bias: 0.375}
+      - {id: 8, bias: -0.375}
 
 # Cylinders in flow order (upstream first), then the propellers.
 geometry:
-  cylinders: [1]
-  propellers: [19, 20]
+  cylinders: [2]
+  propellers: [20, 8]
 
 simulation:
   sim_params:
-    freq_shift_neutral: 1.0
+    # The simulation uses the signed mean propeller RPM / 800.
+    freq_shift_neutral: 0.0
