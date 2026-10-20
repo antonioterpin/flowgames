@@ -9,6 +9,7 @@ out-of-range value itself rather than leaving it to fail on the bench.
 import pytest
 
 from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 
@@ -17,6 +18,9 @@ def _kwargs(model: str) -> dict:
     base: dict[str, object] = {"name": "act", "actuator_model": model}
     if model == "MyActuator":
         base["motor_ids"] = (1,)
+    if model == "KSTX06plus":
+        base["joint_nodes"] = (101,)
+        base["joint_signs"] = (1,)
     return base
 
 
@@ -26,6 +30,7 @@ def _kwargs(model: str) -> dict:
         (ActuatorConfigApisqueen, "Apisqueen"),
         (ActuatorConfigMaxon, "Maxon"),
         (ActuatorConfigMyActuator, "MyActuator"),
+        (ActuatorConfigKstx06Plus, "KSTX06plus"),
     ],
 )
 def test_subclass_config_runs_base_validation(cls: type, model: str) -> None:
@@ -44,6 +49,7 @@ def test_subclass_config_runs_base_validation(cls: type, model: str) -> None:
         (ActuatorConfigApisqueen, "Apisqueen"),
         (ActuatorConfigMaxon, "Maxon"),
         (ActuatorConfigMyActuator, "MyActuator"),
+        (ActuatorConfigKstx06Plus, "KSTX06plus"),
     ],
 )
 def test_subclass_config_rejects_unknown_actuator_model(

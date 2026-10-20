@@ -1,11 +1,10 @@
-"""Tests for MyActuator CAN protocol: serialization, addressing, bitrate."""
+"""Tests for MyActuator CAN protocol: serialization and addressing."""
 
 import struct
 
 import pytest
 
 from flowgames.actuation.hw.myactuator.protocol import (
-    CanBitrate,
     MyActuatorFeedback,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
@@ -153,20 +152,3 @@ def test_feedback_from_bytes_rejects_wrong_command_byte() -> None:
     raw = bytes([0x00] + [0] * 7)
     with pytest.raises(ValueError, match="Not an A2 reply"):
         MyActuatorFeedback.from_bytes(motor_id=1, data=raw)
-
-
-@pytest.mark.parametrize("bitrate", list(CanBitrate))
-def test_can_bitrate_enum_members_are_strings(bitrate: CanBitrate) -> None:
-    """Every CanBitrate member is a string so it round-trips through YAML.
-
-    YAML deserialises scalars as plain strings; requiring string
-    compatibility means config files can use '1M' and the enum value
-    compares equal.
-    """
-    assert isinstance(bitrate, str), (
-        "CanBitrate members must be strings to survive YAML, got"
-        f" {type(bitrate)}"
-    )
-    assert (
-        CanBitrate(bitrate.value) is bitrate
-    ), f"A bitrate must round-trip through its own value, got {bitrate!r}"

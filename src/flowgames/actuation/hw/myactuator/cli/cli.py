@@ -6,10 +6,7 @@ import argparse
 
 import goggles as gg
 
-from flowgames.actuation.hw.myactuator.protocol import (
-    CanBitrate,
-    to_canlib_bitrate,
-)
+from flowgames.can import CanBitrate, to_canlib_bitrate
 from flowgames.logging import attach_console
 
 from .commands import cmd_read_id, cmd_set_id, cmd_speed, cmd_stop

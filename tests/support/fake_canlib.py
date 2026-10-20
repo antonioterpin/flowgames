@@ -21,6 +21,8 @@ import pytest
 VIRTUAL_CAP = 0x00010000
 # canlib MessageFlag.ERROR_FRAME, carried on Frame.flags for bus-error frames.
 ERROR_FRAME = 0x20
+# canlib MessageFlag.EXT, carried on Frame.flags for 29-bit identifiers.
+EXT = 0x0004
 
 
 def a2_reply(
@@ -203,21 +205,17 @@ class FakeCanlib:
 
 
 def patch_canlib(
-    monkeypatch: pytest.MonkeyPatch, fake: FakeCanlib
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeCanlib,
+    module: str = "flowgames.actuation.hw.myactuator.actuator",
 ) -> FakeCanlib:
-    """Patch the MyActuator driver's canlib refs to ``fake``.
+    """Patch a CAN driver's canlib refs to ``fake``.
 
     Replaces the driver's canlib module, Frame class, and bitrate lookup so
     construction and bus scans run entirely against the fake channel.
+    ``module`` names the driver module; it defaults to MyActuator's.
     """
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._canlib_module", fake
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator._Frame", FakeFrame
-    )
-    monkeypatch.setattr(
-        "flowgames.actuation.hw.myactuator.actuator.to_canlib_bitrate",
-        lambda _: -1,
-    )
+    monkeypatch.setattr(f"{module}._canlib_module", fake)
+    monkeypatch.setattr(f"{module}._Frame", FakeFrame)
+    monkeypatch.setattr(f"{module}.to_canlib_bitrate", lambda _: -1)
     return fake

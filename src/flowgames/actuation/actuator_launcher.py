@@ -79,12 +79,14 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
     # hardware-only device drivers (serial/CAN); not importable in sim
     from flowgames.actuation.hw import (  # noqa: PLC0415
         ActuatorApisqueen,
+        ActuatorKstx06Plus,
         ActuatorMaxon,
         ActuatorMyActuator,
     )
 
     classes = {
         "Apisqueen": ActuatorApisqueen,
+        "KSTX06plus": ActuatorKstx06Plus,
         "Maxon": ActuatorMaxon,
         "MyActuator": ActuatorMyActuator,
     }

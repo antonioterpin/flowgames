@@ -7,10 +7,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from flowgames.actuation.hw.myactuator.protocol import (
-    ERROR_FRAME_FLAG,
-    tx_id,
-)
+from flowgames.actuation.hw.myactuator.protocol import tx_id
+from flowgames.can import ERROR_FRAME_FLAG
 
 # ERROR_FRAME_FLAG is re-exported (see __all__) so the CLI's parser and pure
 # helpers read the flag without importing a module that loads the native

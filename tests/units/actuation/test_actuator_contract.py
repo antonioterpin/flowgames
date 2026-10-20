@@ -1,8 +1,9 @@
 """Actuator API-contract tests shared across backends.
 
 Covers the normalized-range guard (NaN/inf), the empty-dict contract,
-ActuatorSim's key-aligned feedback, the unknown-config-key warning, and
-the public re-exports.
+ActuatorSim's key-aligned feedback, the unknown-config-key warning, the
+public re-exports, and that every registered model resolves to exported
+classes.
 """
 
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ import flowgames.actuation as fa
 import flowgames.actuation.actuator as actuator_module
 from flowgames.actuation.actuator import (
     ActuatorConfig,
+    ActuatorModelName,
     get_actuator,
     get_actuator_config_from_dict,
 )
@@ -294,6 +296,7 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
     """
     for name in (
         "ActuatorConfigApisqueen",
+        "ActuatorConfigKstx06Plus",
         "ActuatorConfigMaxon",
         "ActuatorConfigMyActuator",
         "ActuationCommand",
@@ -301,3 +304,44 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
     ):
         assert hasattr(fa, name), name
         assert name in fa.__all__, name
+
+
+@pytest.mark.parametrize("model", sorted(actuator_module.ACTUATOR_MODELS))
+def test_every_registered_model_resolves_to_its_classes(
+    model: ActuatorModelName,
+) -> None:
+    """Each registry entry names classes that flowgames.actuation.hw exports.
+
+    The registry holds class names as strings, resolved only when a config
+    is loaded, so a model registered but not exported would fail at launch
+    instead of here.
+    """
+    entry = actuator_module.ACTUATOR_MODELS[model]
+    for class_name in (entry.class_name, entry.config_class_name):
+        assert hasattr(
+            fa.hw, class_name
+        ), f"{model} names {class_name}, which flowgames.actuation.hw lacks"
+
+
+def test_kstx06plus_config_loads_from_a_yaml_dict() -> None:
+    """A YAML block naming KSTX06plus loads its typed config.
+
+    Three joints, not seven: the joint count is only configuration.
+    """
+    config = get_actuator_config_from_dict(
+        {
+            "name": "foil",
+            "actuator_model": "KSTX06plus",
+            "joint_nodes": [101, 102, 103],
+            "joint_signs": [-1, 1, -1],
+        }
+    )
+
+    assert isinstance(
+        config, fa.ActuatorConfigKstx06Plus
+    ), f"KSTX06plus must load its own config class, got {type(config)}"
+    assert config.joint_nodes == (
+        101,
+        102,
+        103,
+    ), f"The joint nodes must load as given, got {config.joint_nodes}"

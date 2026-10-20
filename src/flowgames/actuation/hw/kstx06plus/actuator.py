@@ -1,0 +1,676 @@
+"""Actuator interface implementation for the KSTX06plus joints.
+
+Threading model
+---------------
+Two daemon threads share the CAN channel. The RX thread
+(:meth:`ActuatorKstx06Plus._rx_loop`) turns ``_AA_`` telemetry into
+timestamped joint angles, collects the replies the startup handshake waits
+for, and latches a fault on ``_OC_`` or a refused command. The TX thread
+(:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's target
+as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()`` only stores
+targets, so motion shaping can later change what the TX thread sends each
+tick without touching the command path.
+
+Lifecycle
+---------
+The joints boot in DIAG mode. Construction waits for telemetry from every
+joint, sends ``_DIAG_`` (resetting a joint an aborted session left active)
+and then ``_ACTIVE_``. ``stop()`` moves every joint to 0 deg, ends the
+stream and sends ``_DIAG_``, which turns each H-bridge off. ``close()``
+sends ``_DIAG_`` straight away if ``stop()`` never ran.
+"""
+
+import contextlib
+import math
+import threading
+import time
+from typing import Any, cast
+
+import numpy as np
+
+from flowgames.actuation.actuator import (
+    ActuationCommand,
+    ActuationMode,
+    Actuator,
+)
+from flowgames.can import EXTENDED_ID_FLAG, detect_channels, to_canlib_bitrate
+from flowgames.utils import synchronized
+
+from .config import ActuatorConfigKstx06Plus
+from .protocol import (
+    ANGLE_TAG,
+    Kstx06PlusActivateCommand,
+    Kstx06PlusAngleTelemetry,
+    Kstx06PlusDiagnosticCommand,
+    Kstx06PlusReply,
+    Kstx06PlusSetAngleCommand,
+    MessageType,
+    arbitration_id,
+    decode_reply,
+)
+
+# canlib loads the Kvaser driver (libcanlib) at import time, and its loader
+# calls ``exit(1)`` when the driver is absent, so the guard catches
+# BaseException. Without the driver this module still imports; __init__
+# raises a clear ImportError instead. Tests inject fakes via these names.
+_Frame: Any = None
+_canlib_module: Any = None
+try:
+    from canlib import Frame as _Frame
+    from canlib import canlib as _canlib_module
+except BaseException:  # pragma: no cover - driver-absent path
+    pass
+
+# Period of the setpoint stream: the joints' telemetry tick, so each joint
+# receives one setpoint for each angle it reports.
+SETPOINT_PERIOD_S = 0.01
+
+# Blocking timeout (ms) for each RX-thread ``read`` call. Small so the
+# thread reacts quickly to shutdown without busy-spinning.
+_RX_READ_TIMEOUT_MS = 5
+
+# Back-off after a real RX error, so a persistent one does not pin a core.
+_RX_ERROR_BACKOFF_S = 0.05
+
+# Upper bound on joining a background thread during shutdown.
+_THREAD_JOIN_TIMEOUT_S = 1.0
+
+_DIAG = Kstx06PlusDiagnosticCommand().to_bytes()
+_ACTIVE = Kstx06PlusActivateCommand().to_bytes()
+
+# Replies that complete each startup step. A joint already in DIAG mode
+# answers _DIAG_ with _ACK_; one that was active answers _OK_.
+_DIAG_ACCEPTED = frozenset({Kstx06PlusReply.OK, Kstx06PlusReply.ACK})
+_ACTIVE_ACCEPTED = frozenset({Kstx06PlusReply.OK})
+
+
+class ActuatorKstx06Plus(Actuator):
+    """Hardware actuator for the KSTX06plus position-controlled joints.
+
+    A normalized command ``u`` for joint ``i`` targets ``u *
+    max_angle_deg[i]`` degrees; the wire angle is that times
+    ``joint_signs[i]``. Feedback reverses the sign, so commands and
+    feedback share one geometric frame.
+    """
+
+    hw: bool = True
+
+    def __init__(self, config: ActuatorConfigKstx06Plus) -> None:
+        """Opens the CAN channel and activates every joint.
+
+        Args:
+            config: Configuration for the KSTX06plus joints.
+
+        Raises:
+            ImportError: If the canlib package or Kvaser drivers are absent.
+            ValueError: If the actuation mode is not 'position'.
+            RuntimeError: If a joint is silent, does not answer, or refuses
+                to activate. The channel is closed and every joint sent
+                ``_DIAG_`` before the error propagates.
+        """
+        super().__init__(config)
+
+        if _canlib_module is None or _Frame is None:
+            raise ImportError(
+                "canlib (Kvaser driver) is required for ActuatorKstx06Plus "
+                "but is not available on this machine."
+            )
+        if self.mode != "position":
+            raise ValueError(
+                f"Unsupported actuation mode '{self.mode}'. "
+                "KSTX06plus only supports 'position' mode."
+            )
+
+        self.config = config
+        # config.__post_init__ guarantees per-joint tuples, which the declared
+        # (caller-permissive) field types do not capture.
+        self.joint_nodes = cast("tuple[int, ...]", config.joint_nodes)
+        signs = cast("tuple[int, ...]", config.joint_signs)
+        limits = cast("tuple[float, ...]", config.max_angle_deg)
+        self._signs = dict(zip(self.joint_nodes, signs))
+        self._max_angle_deg = dict(zip(self.joint_nodes, limits))
+        self._feedback_stale_after_s = config.feedback_stale_after_s
+        self._wait_timeout_s = config.wait_timeout_s
+        self._position_tolerance_deg = config.position_tolerance_deg
+        self._startup_timeout_s = config.startup_timeout_s
+
+        # Shared with the RX and TX threads; guarded by (and notified
+        # through) ``_state``.
+        self._state = threading.Condition()
+        self._angles: dict[int, float] = {}
+        self._angle_ts: dict[int, float] = {}
+        self._targets: dict[int, float] = {}
+        self._replies: dict[int, Kstx06PlusReply] = {}
+        self._collecting_replies = False
+        self._fault: str | None = None
+
+        self._tx_lock = threading.Lock()
+        self._rx_stop = threading.Event()
+        self._tx_stop = threading.Event()
+        self._stopped = False
+        self._closed = False
+        self._can_no_msg: type[BaseException] = _canlib_module.CanNoMsg
+
+        self._summary_logger.info(
+            f"Connecting to KSTX06plus on CAN channel {config.channel} "
+            f"({config.bitrate.value}), joints: {self.joint_nodes}"
+        )
+        self._ch = _canlib_module.openChannel(config.channel)
+        try:
+            self._ch.setBusParams(to_canlib_bitrate(config.bitrate))
+            self._ch.busOn()
+            self._rx_thread = threading.Thread(
+                target=self._rx_loop,
+                name=f"kstx06plus-rx-{config.name}",
+                daemon=True,
+            )
+            self._rx_thread.start()
+            self._tx_thread = threading.Thread(
+                target=self._tx_loop,
+                name=f"kstx06plus-tx-{config.name}",
+                daemon=True,
+            )
+            self._tx_thread.start()
+            self._activate_joints()
+        except BaseException:
+            self.close()
+            raise
+
+    # ------------------------------------------------------------------ #
+    # Startup
+    # ------------------------------------------------------------------ #
+    def _activate_joints(self) -> None:
+        """Waits for every joint's telemetry, then sends _DIAG_ and _ACTIVE_.
+
+        Raises:
+            RuntimeError: If a joint is silent, does not answer, or refuses.
+        """
+        self._await_telemetry()
+        self._handshake(_DIAG, _DIAG_ACCEPTED, "_DIAG_")
+        self._handshake(_ACTIVE, _ACTIVE_ACCEPTED, "_ACTIVE_")
+        self._summary_logger.info(
+            f"KSTX06plus joints {self.joint_nodes} are active."
+        )
+
+    def _await_telemetry(self) -> None:
+        """Blocks until every joint has sent an angle.
+
+        Raises:
+            RuntimeError: If a joint stays silent for the startup timeout.
+        """
+        deadline = time.perf_counter() + self._startup_timeout_s
+        with self._state:
+            while True:
+                silent = [
+                    n for n in self.joint_nodes if n not in self._angle_ts
+                ]
+                remaining = deadline - time.perf_counter()
+                if not silent:
+                    return
+                if remaining <= 0:
+                    raise RuntimeError(
+                        f"No _AA_ telemetry from joint node(s) {silent} "
+                        f"within {self._startup_timeout_s} s. Check the "
+                        "joint nodes, the foil's power and the bitrate."
+                    )
+                self._state.wait(remaining)
+
+    def _handshake(
+        self,
+        payload: bytes,
+        accepted: frozenset[Kstx06PlusReply],
+        name: str,
+    ) -> None:
+        """Sends ``payload`` to every joint and checks each one's reply.
+
+        Args:
+            payload: Command frame payload to send.
+            accepted: Replies that count as success.
+            name: Command name, for error messages.
+
+        Raises:
+            RuntimeError: If a joint does not answer in time, or answers
+                with a reply outside ``accepted``.
+        """
+        with self._state:
+            self._replies.clear()
+            self._collecting_replies = True
+        try:
+            for node in self.joint_nodes:
+                self._write(node, payload)
+            replies = self._await_replies()
+        finally:
+            with self._state:
+                self._collecting_replies = False
+
+        missing = [n for n in self.joint_nodes if n not in replies]
+        if missing:
+            raise RuntimeError(
+                f"Joint node(s) {missing} did not answer {name} within "
+                f"{self._startup_timeout_s} s."
+            )
+        for node in self.joint_nodes:
+            if replies[node] not in accepted:
+                raise RuntimeError(
+                    f"Joint node {node} refused {name} with "
+                    f"{replies[node].value.decode()} (already active, or in "
+                    "assembly mode)."
+                )
+
+    def _await_replies(self) -> dict[int, Kstx06PlusReply]:
+        """Waits until every joint replied, or the startup timeout passed.
+
+        Returns:
+            The first reply from each joint that answered.
+        """
+        deadline = time.perf_counter() + self._startup_timeout_s
+        with self._state:
+            while len(self._replies) < len(self.joint_nodes):
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+                self._state.wait(remaining)
+            return dict(self._replies)
+
+    # ------------------------------------------------------------------ #
+    # Background RX
+    # ------------------------------------------------------------------ #
+    def _rx_loop(self) -> None:
+        """Drains the bus into joint angles, handshake replies and faults.
+
+        Frames from other nodes (the load cell, other drivers), commands
+        echoed by the adapter, and telemetry other than ``_AA_`` are
+        ignored. Only canlib's read timeout counts as "nothing to do"; any
+        other exception is logged (rate-limited) and backed off from.
+        """
+        telemetry_ids = {
+            arbitration_id(MessageType.TELEMETRY, n): n
+            for n in self.joint_nodes
+        }
+        reply_ids = {
+            arbitration_id(MessageType.REPLY, n): n for n in self.joint_nodes
+        }
+        consecutive_errors = 0
+
+        while not self._rx_stop.is_set():
+            try:
+                frame = self._ch.read(timeout=_RX_READ_TIMEOUT_MS)
+            except self._can_no_msg:
+                continue
+            except Exception as exc:  # real bus/hardware error
+                consecutive_errors += 1
+                if consecutive_errors <= 3 or consecutive_errors % 200 == 0:
+                    self._episodic_logger.warning(
+                        f"KSTX06plus RX error #{consecutive_errors}: {exc}"
+                    )
+                self._rx_stop.wait(_RX_ERROR_BACKOFF_S)
+                continue
+
+            consecutive_errors = 0
+            data = bytes(frame.data)
+            if frame.id in telemetry_ids:
+                self._on_telemetry(telemetry_ids[frame.id], data)
+            elif frame.id in reply_ids:
+                self._on_reply(reply_ids[frame.id], data)
+
+    def _on_telemetry(self, node: int, data: bytes) -> None:
+        """Records an ``_AA_`` angle; other telemetry tags are not used."""
+        if not data.startswith(ANGLE_TAG):
+            return
+        try:
+            telemetry = Kstx06PlusAngleTelemetry.from_bytes(data)
+        except ValueError as exc:
+            self._episodic_logger.warning(
+                f"Malformed _AA_ from joint node {node}: {exc}"
+            )
+            return
+        now = time.perf_counter()
+        with self._state:
+            self._angles[node] = telemetry.angle_deg
+            self._angle_ts[node] = now
+            self._state.notify_all()
+
+    def _on_reply(self, node: int, data: bytes) -> None:
+        """Routes a joint's reply to the handshake or the fault latch.
+
+        ``_OC_`` is a fault at any time. During a handshake every other
+        reply is collected; outside one, ``_E1_`` means the joint is
+        ignoring its setpoints, and ``_E0_`` only that a sensor is missing.
+        """
+        try:
+            reply = decode_reply(data)
+        except ValueError:
+            self._episodic_logger.warning(
+                f"Unknown reply {data!r} from joint node {node}."
+            )
+            return
+
+        fault = None
+        with self._state:
+            if reply is Kstx06PlusReply.OC:
+                fault = (
+                    f"Joint node {node} reported an over-current trip (_OC_)."
+                )
+            elif self._collecting_replies:
+                self._replies.setdefault(node, reply)
+            elif reply is Kstx06PlusReply.E1:
+                fault = (
+                    f"Joint node {node} refused a command (_E1_): it is "
+                    "ignoring its setpoints."
+                )
+            if fault is not None and self._fault is None:
+                self._fault = fault
+            else:
+                fault = None
+            self._state.notify_all()
+
+        if fault is not None:
+            self._summary_logger.error(f"KSTX06plus fault: {fault}")
+        elif reply is Kstx06PlusReply.E0:
+            self._episodic_logger.warning(
+                f"Joint node {node} reports a missing sensor (_E0_)."
+            )
+
+    # ------------------------------------------------------------------ #
+    # Background TX
+    # ------------------------------------------------------------------ #
+    def _tx_loop(self) -> None:
+        """Sends every commanded joint's target once per setpoint period.
+
+        Ticks are scheduled against a running deadline rather than a sleep
+        after each send, so the stream does not drift; after a stall it
+        resumes on time instead of sending the missed ticks in a burst.
+        """
+        consecutive_errors = 0
+        next_tick = time.perf_counter()
+        while True:
+            next_tick += SETPOINT_PERIOD_S
+            now = time.perf_counter()
+            next_tick = max(next_tick, now)
+            if self._tx_stop.wait(next_tick - now):
+                return
+            with self._state:
+                targets = list(self._targets.items())
+            try:
+                for node, angle in targets:
+                    self._write(
+                        node, Kstx06PlusSetAngleCommand(angle).to_bytes()
+                    )
+                consecutive_errors = 0
+            except Exception as exc:  # real bus/hardware error
+                consecutive_errors += 1
+                if consecutive_errors <= 3 or consecutive_errors % 200 == 0:
+                    self._episodic_logger.warning(
+                        f"KSTX06plus TX error #{consecutive_errors}: {exc}"
+                    )
+
+    def _write(self, node: int, payload: bytes) -> None:
+        """Writes one unpadded command frame to ``node``."""
+        frame = _Frame(
+            id_=arbitration_id(MessageType.COMMAND, node),
+            data=payload,
+            dlc=len(payload),
+            flags=EXTENDED_ID_FLAG,
+        )
+        with self._tx_lock:
+            self._ch.write(frame)
+
+    # ------------------------------------------------------------------ #
+    # Command path
+    # ------------------------------------------------------------------ #
+    def _to_targets(self, command: ActuationCommand) -> dict[int, float]:
+        """Converts a normalized command to wire angles, keyed by node.
+
+        A command is node-keyed iff every key is a joint node; otherwise
+        each key is a position in ``joint_nodes`` (the controller sends
+        actions as positions 0..n-1). Every key is checked before any is
+        used, so a bad command changes nothing.
+
+        Args:
+            command: Joint key -> normalized angle in [-1, 1].
+
+        Returns:
+            Node -> wire angle in degrees, direction sign applied.
+
+        Raises:
+            ValueError: If a key names no joint.
+        """
+        nodes = self.joint_nodes
+        if all(key in nodes for key in command):
+            by_node = dict(command)
+        else:
+            by_node = {}
+            for key, value in command.items():
+                if not 0 <= key < len(nodes):
+                    raise ValueError(
+                        f"Command key {key} names no joint: use positions "
+                        f"0..{len(nodes) - 1} or the joint nodes {nodes}."
+                    )
+                by_node[nodes[key]] = value
+        return {
+            node: value * self._max_angle_deg[node] * self._signs[node]
+            for node, value in by_node.items()
+        }
+
+    @synchronized
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
+        """Stores new joint targets for the TX thread to stream.
+
+        Args:
+            command: Joint key -> normalized angle in [-1, 1]. Keys are
+                positions 0..n-1 or joint nodes; unlisted joints keep their
+                targets.
+            wait: If True, block (bounded by ``wait_timeout_s``) until every
+                addressed joint is within ``position_tolerance_deg`` of its
+                target.
+
+        Returns:
+            An empty dict: hardware publishes nothing.
+
+        Raises:
+            RuntimeError: If a fault was latched; every later call raises
+                too, so the controller ends the run with ``fatal()``.
+            ValueError: If a key names no joint.
+        """
+        with self._state:
+            fault = self._fault
+        if fault is not None:
+            raise RuntimeError(f"KSTX06plus fault: {fault}")
+
+        targets = self._to_targets(command)
+        with self._state:
+            self._targets.update(targets)
+        if wait and targets:
+            self._wait_until_reached(targets)
+        return {}
+
+    def _wait_until_reached(self, targets: dict[int, float]) -> None:
+        """Blocks until each joint is near its target, or the wait times out.
+
+        A timeout is logged, not raised, so one sluggish joint cannot wedge
+        the control loop. A joint with stale telemetry has not reached its
+        target.
+
+        Args:
+            targets: Node -> wire angle in degrees.
+        """
+        deadline = time.perf_counter() + self._wait_timeout_s
+        with self._state:
+            while True:
+                now = time.perf_counter()
+                late = [
+                    node
+                    for node, angle in targets.items()
+                    if not self._is_near(node, angle, now)
+                ]
+                remaining = deadline - now
+                if not late:
+                    return
+                if remaining <= 0:
+                    break
+                self._state.wait(remaining)
+        self._episodic_logger.warning(
+            "KSTX06plus wait=True timed out after "
+            f"{self._wait_timeout_s:.2f} s before joint node(s) {late} "
+            "reached their targets."
+        )
+
+    def _is_near(self, node: int, angle: float, now: float) -> bool:
+        """Whether ``node``'s fresh measured angle is within tolerance.
+
+        Must be called with ``_state`` held.
+        """
+        ts = self._angle_ts.get(node)
+        if ts is None or now - ts > self._feedback_stale_after_s:
+            return False
+        return abs(self._angles[node] - angle) <= self._position_tolerance_deg
+
+    # ------------------------------------------------------------------ #
+    # Feedback
+    # ------------------------------------------------------------------ #
+    def _get_feedback(self) -> np.ndarray:
+        """Returns each joint's latest angle in degrees, NaN if stale.
+
+        Not synchronized with the command path, so feedback keeps flowing
+        while ``apply(wait=True)`` blocks.
+
+        Returns:
+            Geometric angle per joint (direction sign applied), shape
+            (n_joints,).
+        """
+        now = time.perf_counter()
+        angles: list[float] = []
+        with self._state:
+            for node in self.joint_nodes:
+                ts = self._angle_ts.get(node)
+                if ts is None or now - ts > self._feedback_stale_after_s:
+                    angles.append(math.nan)
+                else:
+                    angles.append(self._angles[node] * self._signs[node])
+        return np.array(angles, dtype=float)
+
+    # ------------------------------------------------------------------ #
+    # Mode / lifecycle
+    # ------------------------------------------------------------------ #
+    def set_mode(self, mode: ActuationMode) -> None:
+        """Sets the actuation mode.
+
+        Args:
+            mode: Actuation mode to set.
+
+        Raises:
+            ValueError: If mode is not 'position'.
+        """
+        if mode != "position":
+            raise ValueError(
+                f"Unsupported actuation mode '{mode}'. "
+                "KSTX06plus only supports 'position' mode."
+            )
+        self.mode = mode
+        self._summary_logger.info("KSTX06plus mode: position")
+
+    @synchronized
+    def stop(self) -> None:
+        """Moves every joint to 0 deg, ends the stream, then sends _DIAG_.
+
+        Runs even with a latched fault. The neutral move is bounded by
+        ``wait_timeout_s``; a joint that never gets there is still
+        deactivated.
+        """
+        if self._stopped or self._closed:
+            return
+        self._summary_logger.info("Stopping KSTX06plus joints...")
+        neutral = {node: 0.0 for node in self.joint_nodes}
+        with self._state:
+            self._targets.update(neutral)
+        self._wait_until_reached(neutral)
+        self._end_thread(self._tx_stop, self._tx_thread)
+        self._deactivate_joints()
+        self._stopped = True
+
+    def _deactivate_joints(self) -> None:
+        """Sends _DIAG_ to every joint, turning its H-bridge off.
+
+        Every joint is tried even when a write fails, since each one left
+        active keeps driving its motor; the failures are logged once.
+        """
+        failed: list[int] = []
+        for node in self.joint_nodes:
+            try:
+                self._write(node, _DIAG)
+            except Exception:
+                failed.append(node)
+        if failed:
+            self._summary_logger.warning(
+                f"_DIAG_ could not be sent to joint node(s) {failed}; they "
+                "may still be active."
+            )
+
+    @staticmethod
+    def _end_thread(
+        stop_event: threading.Event, thread: threading.Thread | None
+    ) -> None:
+        """Signals a background thread to stop and joins it (bounded)."""
+        stop_event.set()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=_THREAD_JOIN_TIMEOUT_S)
+
+    @synchronized
+    def close(self) -> None:
+        """Ends both threads, deactivates the joints, releases the channel.
+
+        Sends _DIAG_ to every joint unless ``stop()`` already did: without
+        the neutral move, this is the emergency stop. Idempotent.
+        """
+        if self._closed:
+            return
+        self._closed = True
+
+        self._end_thread(self._tx_stop, getattr(self, "_tx_thread", None))
+        if not self._stopped:
+            self._deactivate_joints()
+        self._end_thread(self._rx_stop, getattr(self, "_rx_thread", None))
+        with contextlib.suppress(Exception):
+            self._ch.busOff()
+        with contextlib.suppress(Exception):
+            self._ch.close()
+
+    def __enter__(self) -> "ActuatorKstx06Plus":
+        """Enter the runtime context (returns self)."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Release the CAN channel on context exit."""
+        self.close()
+
+    # ------------------------------------------------------------------ #
+    # Discovery
+    # ------------------------------------------------------------------ #
+    @classmethod
+    def detect_port(cls) -> list[str]:
+        """Return no ports: the joints are addressed by CAN channel.
+
+        Returns:
+            Always empty; see :meth:`detect_channel`.
+        """
+        return []
+
+    @classmethod
+    def detect_channel(cls) -> list[str]:
+        """Detect Kvaser CAN channel indices, physical channels first.
+
+        See :func:`flowgames.can.detect_channels`, run on this driver's
+        canlib.
+
+        Returns:
+            List of channel index strings (e.g., ["0", "1"]).
+        """
+        return detect_channels(_canlib_module)
+
+    # ------------------------------------------------------------------ #
+    # Loggers
+    # ------------------------------------------------------------------ #
+    def _set_loggers(self) -> None:
+        """The base ``set_loggers`` already binds the instance loggers."""

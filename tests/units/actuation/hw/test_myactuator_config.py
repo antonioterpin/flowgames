@@ -3,7 +3,7 @@
 import pytest
 
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.hw.myactuator.protocol import CanBitrate
+from flowgames.can import CanBitrate
 
 
 def test_config_motor_ids_coerced_from_list() -> None:

@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from flowgames.actuation import actuator_launcher
+from flowgames.actuation.hw import ActuatorKstx06Plus
 
 
 def test_port_detection_rejects_non_string_actuator_model(
@@ -20,6 +21,30 @@ def test_port_detection_rejects_non_string_actuator_model(
 
     with pytest.raises(ValueError, match="actuator_model must be a string"):
         actuator_launcher._resolve_actuator_port(config)
+
+
+def test_channel_detection_resolves_a_kstx06plus_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """detect_channel finds the Kvaser channel for the KSTX06plus joints.
+
+    A model missing from the launcher's table is skipped silently, which
+    would leave the joints on the default channel 0.
+    """
+    monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(
+        ActuatorKstx06Plus, "detect_channel", classmethod(lambda cls: ["2"])
+    )
+    config: dict[str, Any] = {
+        "detect_channel": True,
+        "actuator_model": "KSTX06plus",
+    }
+
+    actuator_launcher._resolve_actuator_port(config)
+
+    assert (
+        config.get("channel") == 2
+    ), f"The detected channel must be used, got {config.get('channel')}"
 
 
 def _settings(**overrides: Any) -> actuator_launcher._FeedbackSettings:
