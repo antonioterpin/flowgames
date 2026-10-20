@@ -1,0 +1,337 @@
+"""The simulated KSTX06plus: a twin of the joints that pushes the foil's shape.
+
+In simulation the KSTX06plus is replaced by this twin. It takes the same
+config and commands as the hardware driver and moves the same way: each
+command sets a target, and every ``SETPOINT_PERIOD_S`` a tick thread steps
+each joint's online trajectory generator toward its target, within that
+joint's velocity and acceleration limits. Its feedback is the generator's
+angles, a servo that tracks its setpoint perfectly.
+
+The twin works in geometric degrees throughout, the kinematics' frame, so
+it never applies the joints' direction signs. It does check them: a wrong
+sign would be invisible in the feedback, on the real foil too, so the twin
+refuses a ``joint_signs`` unlike the foil's mounting when it is built.
+
+When the water channel is coupled, the twin tells it what shape the foil is:
+the neutral foil as soon as it is built, then the foil at the new angles on
+every tick that moves a joint. A still foil pushes nothing.
+"""
+
+import threading
+import time
+from typing import cast
+
+import numpy as np
+
+from flowgames import settings
+from flowgames.actuation.actuator import (
+    ActuationCommand,
+    Actuator,
+)
+from flowgames.actuation.hw.kstx06plus.actuator import SETPOINT_PERIOD_S
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.shared import trajectory
+from flowgames.actuation.sim.ideal import ActuatorSim
+from flowgames.sim_water_channel.rpc import ChannelStateClient
+
+from . import foil_geometry
+from .foil import N_JOINTS, foil_shape
+
+# Upper bound on joining the tick thread when the twin stops.
+_THREAD_JOIN_TIMEOUT_S = 1.0
+
+
+class ActuatorSimKstx06Plus(ActuatorSim):
+    """Simulated KSTX06plus joints, and the foil they shape.
+
+    A normalized command ``u`` for joint ``i`` targets ``u *
+    max_angle_deg[i]`` geometric degrees, as on the hardware.
+    """
+
+    def __init__(self, config: ActuatorConfigKstx06Plus) -> None:
+        """Checks the joints against the foil, then starts at rest on neutral.
+
+        Args:
+            config: The KSTX06plus config, shared with the hardware driver.
+
+        Raises:
+            ValueError: If the config does not name the foil's 7 joints, or
+                its ``joint_signs`` differ from how they are mounted.
+        """
+        super().__init__(config)
+        self.config = config
+        # config.__post_init__ guarantees per-joint tuples, which the declared
+        # (caller-permissive) field types do not capture.
+        self.joint_nodes = cast("tuple[int, ...]", config.joint_nodes)
+        _check_joints(
+            self.joint_nodes, cast("tuple[int, ...]", config.joint_signs)
+        )
+        self._max_angle_deg = cast("tuple[float, ...]", config.max_angle_deg)
+        self._limits = [
+            trajectory.MotionLimits(max_velocity=v, max_acceleration=a)
+            for v, a in zip(
+                cast("tuple[float, ...]", config.max_velocity_deg_s),
+                cast("tuple[float, ...]", config.max_acceleration_deg_s2),
+            )
+        ]
+        self._wait_timeout_s = config.wait_timeout_s
+
+        # Shared with the tick thread; guarded by (and notified through)
+        # ``_state``.
+        self._state = threading.Condition()
+        self._targets = [0.0] * N_JOINTS
+        self._motion = [
+            trajectory.MotionState(position=0.0, velocity=0.0)
+        ] * N_JOINTS
+        self._stopped = False
+
+        # The neutral foil, pushed before the tick starts so that no
+        # command can overtake it.
+        self._pushed_angles = (0.0,) * N_JOINTS
+        self._push(self._pushed_angles)
+        self._tick_stop = threading.Event()
+        self._tick_thread = threading.Thread(
+            target=self._tick_loop,
+            name=f"kstx06plus-sim-{config.name}",
+            daemon=True,
+        )
+        self._tick_thread.start()
+
+    # ------------------------------------------------------------------ #
+    # Command path
+    # ------------------------------------------------------------------ #
+    def apply(self, command: ActuationCommand, wait: bool = False) -> dict:
+        """Sets new targets; the tick moves the joints and pushes the shape.
+
+        Unlike ``ActuatorSim``, nothing is pushed per command: the foil's
+        shape changes on the ticks that move it, not when a target is set.
+
+        Args:
+            command: Joint key -> normalized angle in [-1, 1].
+            wait: If True, block (bounded by ``wait_timeout_s``) until every
+                addressed joint has come to rest on its target.
+
+        Returns:
+            An empty dict, as the hardware driver returns.
+        """
+        return Actuator.apply(self, command, wait=wait)
+
+    def _apply_command(
+        self, command: ActuationCommand, wait: bool = False
+    ) -> dict:
+        """Stores new targets, in geometric degrees.
+
+        Args:
+            command: Joint key -> normalized angle in [-1, 1]. Keys are
+                positions 0..6 or, when every key is a joint node, nodes;
+                unlisted joints keep their targets.
+            wait: See :meth:`apply`.
+
+        Returns:
+            An empty dict.
+
+        Raises:
+            ValueError: If a key names no joint; then nothing is changed.
+        """
+        targets = self._to_targets(command)
+        with self._state:
+            for joint, target in targets.items():
+                self._targets[joint] = target
+        if wait and targets:
+            self._wait_until_landed(targets)
+        return {}
+
+    def _to_targets(self, command: ActuationCommand) -> dict[int, float]:
+        """Converts a normalized command to targets, keyed by joint position.
+
+        A command is node-keyed iff every key is a joint node; otherwise
+        each key is a position in ``joint_nodes``, as the hardware driver
+        reads it. Every key is checked before any is used.
+
+        Args:
+            command: Joint key -> normalized angle in [-1, 1].
+
+        Returns:
+            Joint position -> target, geometric degrees.
+
+        Raises:
+            ValueError: If a key names no joint.
+        """
+        nodes = self.joint_nodes
+        if all(key in nodes for key in command):
+            by_joint = {
+                nodes.index(key): value for key, value in command.items()
+            }
+        else:
+            by_joint = {}
+            for key, value in command.items():
+                if not 0 <= key < len(nodes):
+                    raise ValueError(
+                        f"Command key {key} names no joint: use positions "
+                        f"0..{len(nodes) - 1} or the joint nodes {nodes}."
+                    )
+                by_joint[key] = value
+        return {
+            joint: value * self._max_angle_deg[joint]
+            for joint, value in by_joint.items()
+        }
+
+    def _wait_until_landed(self, targets: dict[int, float]) -> None:
+        """Blocks until each joint rests on its target, or the wait times out.
+
+        A timeout is logged, not raised, as on the hardware.
+
+        Args:
+            targets: Joint position -> target, geometric degrees.
+        """
+        deadline = time.perf_counter() + self._wait_timeout_s
+        with self._state:
+            while not all(
+                self._motion[joint]
+                == trajectory.MotionState(position=target, velocity=0.0)
+                for joint, target in targets.items()
+            ):
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    self._episodic_logger.warning(
+                        "Simulated KSTX06plus wait=True timed out after "
+                        f"{self._wait_timeout_s:.2f} s."
+                    )
+                    return
+                self._state.wait(remaining)
+
+    # ------------------------------------------------------------------ #
+    # The tick
+    # ------------------------------------------------------------------ #
+    def _tick_loop(self) -> None:
+        """Steps every joint once per setpoint period; pushes when one moved.
+
+        Ticks are scheduled against a running deadline, as the hardware's
+        TX thread is, so the motion does not drift; each tick is one
+        generator step.
+        """
+        consecutive_errors = 0
+        next_tick = time.perf_counter()
+        while True:
+            next_tick += SETPOINT_PERIOD_S
+            now = time.perf_counter()
+            next_tick = max(next_tick, now)
+            if self._tick_stop.wait(next_tick - now):
+                return
+            with self._state:
+                self._motion = [
+                    trajectory.step(motion, target, limits, SETPOINT_PERIOD_S)
+                    for motion, target, limits in zip(
+                        self._motion, self._targets, self._limits
+                    )
+                ]
+                angles = tuple(motion.position for motion in self._motion)
+                self._state.notify_all()
+            if angles == self._pushed_angles:
+                continue
+            try:
+                self._push(angles)
+                self._pushed_angles = angles
+                consecutive_errors = 0
+            except Exception as exc:  # the channel went away or failed
+                consecutive_errors += 1
+                if consecutive_errors <= 3 or consecutive_errors % 200 == 0:
+                    self._episodic_logger.warning(
+                        "Simulated KSTX06plus push error "
+                        f"#{consecutive_errors}: {exc}"
+                    )
+
+    def _push(self, angles: tuple[float, ...]) -> None:
+        """Pushes the joint angles and the foil's shape to the channel.
+
+        Does nothing when no channel is configured.
+
+        Args:
+            angles: The joint angles, geometric degrees.
+        """
+        if settings.CHANNEL_RPC is None:
+            return
+        if self._channel_client is None:
+            self._channel_client = ChannelStateClient(
+                settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
+            )
+        shape = foil_shape(angles)
+        self._channel_client.set_actuators(
+            {
+                self.config.name: {
+                    "joint_angles_deg": list(angles),
+                    "chord_m": shape.chord_m,
+                    "span_m": shape.span_m,
+                    "coordinates": shape.coordinates.tolist(),
+                }
+            }
+        )
+
+    # ------------------------------------------------------------------ #
+    # Feedback, mode, lifecycle
+    # ------------------------------------------------------------------ #
+    def _get_feedback(self) -> np.ndarray:
+        """Each joint's angle, geometric degrees, shape ``(7,)``."""
+        with self._state:
+            return np.array([motion.position for motion in self._motion])
+
+    def set_mode(self, mode: str) -> None:
+        """Sets the actuation mode.
+
+        Args:
+            mode: Actuation mode to set.
+
+        Raises:
+            ValueError: If mode is not 'position'.
+        """
+        if mode != "position":
+            raise ValueError(
+                f"Unsupported actuation mode '{mode}'. "
+                "KSTX06plus only supports 'position' mode."
+            )
+        self.mode = mode
+
+    def stop(self) -> None:
+        """Ramps every joint to 0 deg, then ends the tick. Idempotent.
+
+        The neutral move is bounded by ``wait_timeout_s``, and pushed like
+        any other, so the channel's last shape is the neutral foil.
+        """
+        if self._stopped:
+            return
+        self._stopped = True
+        neutral = dict.fromkeys(range(N_JOINTS), 0.0)
+        with self._state:
+            self._targets = [0.0] * N_JOINTS
+        self._wait_until_landed(neutral)
+        self._tick_stop.set()
+        self._tick_thread.join(timeout=_THREAD_JOIN_TIMEOUT_S)
+        if self._channel_client is not None:
+            self._channel_client.close()
+            self._channel_client = None
+
+
+def _check_joints(nodes: tuple[int, ...], signs: tuple[int, ...]) -> None:
+    """Refuses joints that are not the foil's 7, or are wrongly signed.
+
+    Args:
+        nodes: The config's joint nodes.
+        signs: The config's joint signs, one per node.
+
+    Raises:
+        ValueError: If there are not 7 joints, or a sign differs from that
+            joint's mounting.
+    """
+    if len(nodes) != N_JOINTS:
+        raise ValueError(
+            f"The simulated foil has {N_JOINTS} joints, but the config "
+            f"names {len(nodes)}: {nodes}."
+        )
+    for node, sign, mounting in zip(nodes, signs, foil_geometry.MOUNTING_SIGNS):
+        if sign != mounting:
+            raise ValueError(
+                f"joint_signs do not match how the foil's joints are "
+                f"mounted: joint node {node} has sign {sign:+d}, but it is "
+                f"mounted {mounting:+d}. The foil's mounting is "
+                f"{foil_geometry.MOUNTING_SIGNS}."
+            )

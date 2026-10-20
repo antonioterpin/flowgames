@@ -66,6 +66,8 @@ Controls motors, propellers, and cylinder drives.
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
 
+The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It refuses a `joint_signs` that differs from how the foil's joints are mounted, since a wrong sign would not show in its feedback.
+
 **Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps.
 
 ---

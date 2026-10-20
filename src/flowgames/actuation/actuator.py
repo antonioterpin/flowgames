@@ -116,6 +116,10 @@ SIM_ACTUATOR_MODELS: dict[ActuatorModelName, ActuatorModel] = {
         class_name="ActuatorSimApisqueen",
         config_class_name="ActuatorConfigApisqueen",
     ),
+    "KSTX06plus": ActuatorModel(
+        class_name="ActuatorSimKstx06Plus",
+        config_class_name="ActuatorConfigKstx06Plus",
+    ),
     "Maxon": ActuatorModel(
         class_name="ActuatorSimMaxon",
         config_class_name="ActuatorConfigMaxon",

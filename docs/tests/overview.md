@@ -15,7 +15,8 @@ tests/
                             runtime, bus and channel discovery)
       shared/               Code shared by actuator backends (the online
                             trajectory generator)
-      sim/                  Simulated actuator commands
+      sim/                  Simulated actuator commands, the KSTX06plus
+                            foil geometry
     agents/                 Agent configuration types (AgentsConfig.make)
     aux_nodes/
       filter_bank/          Filter bank launcher and publisher behavior
