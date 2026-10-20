@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 from pupil_apriltags import Detector
 
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
@@ -179,6 +180,9 @@ if __name__ == "__main__":
     # Only the CLI attaches the console handler: importing this module for its
     # detection helpers must not mutate global logging state.
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`); the
+    # atexit hook removes the record on every clean exit.
+    track_current_process("vision_calibration")
 
     args = argparse.ArgumentParser()
     args.add_argument(

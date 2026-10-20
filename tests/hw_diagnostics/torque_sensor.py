@@ -34,6 +34,7 @@ import numpy as np
 from serial import SerialException
 
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.settings import WANDB_PROJECT
 from flowgames.torque.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
@@ -1043,6 +1044,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`);
+    # the atexit hook removes the record on every clean exit.
+    track_current_process("diag:torque_sensor")
 
     if args.all:
         if args.cmd != "raw":
