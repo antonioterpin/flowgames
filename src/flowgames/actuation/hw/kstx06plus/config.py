@@ -14,6 +14,14 @@ from flowgames.can import CanBitrate
 # firmware's own clamp (+/-12 deg by default).
 JOINT_ANGLE_LIMIT_DEG = 5.0
 
+# Hard ceilings on how fast every joint's setpoint may move (deg/s) and
+# change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
+# max_acceleration_deg_s2 may narrow them but never widen them. Until the
+# servos' own limits are measured, they are the hydrofoil scripts' limits,
+# 0.6 rad/s and 0.8 rad/s^2, which are also the defaults.
+JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(0.6)
+JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(0.8)
+
 _MAX_NODE = 0xFF
 
 
@@ -123,38 +131,46 @@ def _coerce_joint_signs(
     object.__setattr__(config, "joint_signs", tuple(int(s) for s in signs))
 
 
-def _coerce_angle_limits(
-    config: ActuatorConfigKstx06Plus, n_joints: int
+def _coerce_joint_limit(
+    config: ActuatorConfigKstx06Plus,
+    field: str,
+    n_joints: int,
+    ceiling: float,
+    ceiling_name: str,
 ) -> None:
-    """Broadcasts or normalizes the per-joint angle limits, then checks them.
+    """Broadcasts or normalizes one per-joint limit, then checks it.
 
     Args:
-        config: Configuration whose limits are normalized in place.
+        config: Configuration whose limit is normalized in place.
+        field: Name of the limit's field, such as ``max_angle_deg``.
         n_joints: Number of configured joint nodes.
+        ceiling: Hard ceiling no joint's limit may exceed.
+        ceiling_name: What the ceiling bounds, with its unit, for the
+            error message (e.g. ``"travel limit of 5.0 deg"``).
 
     Raises:
         ValueError: If the count differs from the joints, or a limit is not
-            a positive finite number or exceeds ``JOINT_ANGLE_LIMIT_DEG``.
+            a positive finite number or exceeds ``ceiling``.
     """
-    limits = config.max_angle_deg
+    limits = getattr(config, field)
     if isinstance(limits, (list, tuple)):
         per_joint = tuple(float(limit) for limit in limits)
     else:
-        _require_positive_finite(limits, "max_angle_deg")
+        _require_positive_finite(limits, field)
         per_joint = (float(limits),) * n_joints
     if len(per_joint) != n_joints:
         raise ValueError(
-            "max_angle_deg must be a scalar or have one entry per joint"
+            f"{field} must be a scalar or have one entry per joint"
             f" node ({n_joints}), got {len(per_joint)}."
         )
     for limit in per_joint:
-        _require_positive_finite(limit, "max_angle_deg")
-        if limit > JOINT_ANGLE_LIMIT_DEG:
+        _require_positive_finite(limit, field)
+        if limit > ceiling:
             raise ValueError(
-                "max_angle_deg must not exceed the joint travel limit of"
-                f" {JOINT_ANGLE_LIMIT_DEG} deg, got {limit}."
+                f"{field} must not exceed the joint {ceiling_name},"
+                f" got {limit}."
             )
-    object.__setattr__(config, "max_angle_deg", per_joint)
+    object.__setattr__(config, field, per_joint)
 
 
 @dataclass(frozen=True)
@@ -176,11 +192,19 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         max_angle_deg: Angle reached at a normalized command of +/-1, in
             degrees. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_ANGLE_LIMIT_DEG``.
+        max_velocity_deg_s: Highest speed of each joint's setpoint, in
+            deg/s. A scalar is broadcast to every joint. Each value is
+            capped at ``JOINT_VELOCITY_LIMIT_DEG_S``.
+        max_acceleration_deg_s2: Highest rate at which each joint's
+            setpoint may change speed, in deg/s^2. A scalar is broadcast to
+            every joint. Each value is capped at
+            ``JOINT_ACCELERATION_LIMIT_DEG_S2``.
         feedback_stale_after_s: A joint's feedback is reported as NaN when
             no angle telemetry has arrived for this long.
         wait_timeout_s: Upper bound on a blocking ``apply(wait=True)``.
         position_tolerance_deg: A joint counts as having reached its target
-            once its measured angle is within this many degrees of it.
+            once its setpoint has landed on the target and its measured
+            angle is within this many degrees of it.
         startup_timeout_s: Upper bound on each wait during startup, such as
             for every joint's first telemetry.
     """
@@ -191,6 +215,10 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     joint_nodes: tuple[int, ...] | None = None
     joint_signs: tuple[int, ...] | None = None
     max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_LIMIT_DEG
+    max_velocity_deg_s: tuple[float, ...] | float = JOINT_VELOCITY_LIMIT_DEG_S
+    max_acceleration_deg_s2: tuple[float, ...] | float = (
+        JOINT_ACCELERATION_LIMIT_DEG_S2
+    )
     feedback_stale_after_s: float = 0.1
     wait_timeout_s: float = 2.0
     position_tolerance_deg: float = 0.25
@@ -217,7 +245,25 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, len(nodes))
-        _coerce_angle_limits(self, len(nodes))
+        for field, ceiling, ceiling_name in (
+            (
+                "max_angle_deg",
+                JOINT_ANGLE_LIMIT_DEG,
+                f"travel limit of {JOINT_ANGLE_LIMIT_DEG} deg",
+            ),
+            (
+                "max_velocity_deg_s",
+                JOINT_VELOCITY_LIMIT_DEG_S,
+                f"velocity limit of {JOINT_VELOCITY_LIMIT_DEG_S:.2f} deg/s",
+            ),
+            (
+                "max_acceleration_deg_s2",
+                JOINT_ACCELERATION_LIMIT_DEG_S2,
+                "acceleration limit of"
+                f" {JOINT_ACCELERATION_LIMIT_DEG_S2:.2f} deg/s^2",
+            ),
+        ):
+            _coerce_joint_limit(self, field, len(nodes), ceiling, ceiling_name)
         for name in (
             "feedback_stale_after_s",
             "wait_timeout_s",
