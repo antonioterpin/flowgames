@@ -12,12 +12,15 @@ handles, since both exist to survive failures a happy path never shows.
 from __future__ import annotations
 
 import socket
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import psutil
 import pytest
 
+from flowgames import pids
 from flowgames.environment import assemble
 from flowgames.environment.assemble import (
     INFO_TOPIC,
@@ -681,3 +684,39 @@ def test_sigkill_tree_reports_a_kill_that_fails(
     assert (
         "SIGKILL of 'vision' (pid 1) failed" in capsys.readouterr().out
     ), "a failed kill must name the process and the pid"
+
+
+@pytest.mark.parametrize("portal_fails", [False, True])
+def test_force_kill_preserves_record_until_os_confirms_exit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    portal_fails: bool,
+) -> None:
+    """A kill attempt and portal bookkeeping cannot prove termination."""
+    monkeypatch.setenv("FLOWGAMES_PID_DIR", str(tmp_path / "pids"))
+    child = subprocess.Popen(["sleep", "60"])
+    try:
+        path = pids.register("still-alive", pid=child.pid)
+        monkeypatch.setattr(
+            assemble, "_sigkill_tree", lambda *args, **kwargs: None
+        )
+        force_kill_spawned(
+            _env_with({"vision": _FakeProcess(child.pid, raises=portal_fails)}),
+            tag="test",
+        )
+        assert (
+            child.poll() is None
+        ), "The failed kill must leave the fixture alive"
+        assert (
+            path.exists()
+        ), "The survivor's PID record must remain recoverable"
+        child.kill()
+        child.wait(timeout=5)
+        force_kill_spawned(
+            _env_with({"vision": _FakeProcess(child.pid)}), tag="test"
+        )
+        assert not path.exists(), "Confirmed exit permits cleanup of the record"
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=5)

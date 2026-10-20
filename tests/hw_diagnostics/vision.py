@@ -41,6 +41,7 @@ import numpy as np
 from tinyros import TinyNetworkConfig
 
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
@@ -340,6 +341,9 @@ def main() -> None:
     args = parser.parse_args()
 
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`);
+    # the atexit hook removes the record on every clean exit.
+    track_current_process("diag:vision")
     # Each mode only needs the local keys it actually consumes: the laser port
     # is resolvable at runtime with --detect-port, and only --flow (a PIV
     # measurement) depends on the calibration homography.

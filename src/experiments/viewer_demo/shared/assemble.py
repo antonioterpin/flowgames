@@ -38,6 +38,7 @@ from flowgames.environment.assemble import (
 )
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.rates import PULL_HEADROOM, pull_hz_for
 from flowgames.torque.torque_sensor_launcher import launch_torque_sensor
 from flowgames.vision.camera_launcher import launch_camera
@@ -201,6 +202,9 @@ def run_demo(
     results_dir.mkdir(parents=True, exist_ok=True)
 
     attach_console(scopes=["flowgames", "experiments"])
+    # Register for post-crash recovery (`python -m flowgames.pids`); the
+    # atexit hook removes the record on every clean exit.
+    track_current_process(f"viewer_demo:{run_name}")
     gg.attach(
         gg.LocalStorageHandler(path=results_dir, name="jsonl"),
         scopes=["flowgames", "experiments"],
