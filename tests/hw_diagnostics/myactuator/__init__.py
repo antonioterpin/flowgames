@@ -1,1 +1,1 @@
-"""MyActuator CAN motor diagnostics (actuation, latency benchmark, CLI)."""
+"""Manual MyActuator actuation and timing diagnostics."""

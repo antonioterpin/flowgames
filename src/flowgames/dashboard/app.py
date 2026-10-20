@@ -521,8 +521,7 @@ def main() -> None:
     track_current_process("dashboard")
     _attach_session_storage()
 
-    # Checkout-only config layering; imported lazily -- see the package
-    # docstring. Deliberately trips PLC0415.
+    # Defer diagnostic configuration loading until the server is started.
     from tests.hw_diagnostics._harness import (  # noqa: PLC0415
         load_local_config,
     )

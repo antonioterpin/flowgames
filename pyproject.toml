@@ -143,6 +143,18 @@ Issues = "https://github.com/antonioterpin/flowgames/issues"
 [project.scripts]
 flowgames-dashboard = "flowgames.dashboard.app:main"
 flowgames-myactuator = "flowgames.actuation.hw.myactuator.cli.cli:main"
+flowgames-myactuator-test = "flowgames.diagnostics:myactuator_test"
+flowgames-myactuator-benchmark = "flowgames.diagnostics:myactuator_benchmark"
+flowgames-maxon = "flowgames.diagnostics:maxon"
+flowgames-maxon-benchmark = "flowgames.diagnostics:maxon_benchmark"
+flowgames-apisqueen = "flowgames.diagnostics:apisqueen"
+flowgames-torque = "flowgames.diagnostics:torque"
+flowgames-gsv-amplifiers = "flowgames.diagnostics:gsv_amplifiers"
+flowgames-detect-torque = "flowgames.diagnostics:detect_torque"
+flowgames-detect-laser = "flowgames.diagnostics:detect_laser"
+flowgames-vision = "flowgames.diagnostics:vision"
+flowgames-calibrate = "flowgames.vision.hw.calibration.calibration:main"
+flowgames-pids = "flowgames.pids:main"
 
 # Optional dependencies
 [project.optional-dependencies]

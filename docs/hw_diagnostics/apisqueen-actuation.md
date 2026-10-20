@@ -31,32 +31,28 @@ in the git-ignored `local.yaml` ([local configuration](local-config.md)).
 ### Constant speed (no oscillation)
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
     --freq 0.0 --ampl 0.0 --bias 0.235
 ```
 
 ### Sinusoidal at 1.0 Hz
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
     --freq 1.0 --ampl 0.01 --bias 0.235
 ```
 
 ### Sinusoidal at 0.5 Hz
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
     --freq 0.5 --ampl 0.005 --bias 0.235
 ```
 
 ### Auto-detect serial port
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run python -m \
-    tests.hw_diagnostics.actuation_apisqueen \
+GOGGLES_SOCKET=/run/user/$UID/gg-8344.sock uv run --no-sync flowgames-apisqueen \
     --freq 0.0 --ampl 0.0 --bias 0.235 --detect-port
 ```
 

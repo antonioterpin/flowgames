@@ -5,7 +5,12 @@ from typing import ClassVar
 import serial
 
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
-from flowgames.usb import find_devices, group_by_device, list_usb_serial_ports
+from flowgames.usb import (
+    UsbSerialPort,
+    find_devices,
+    group_by_device,
+    list_usb_serial_ports,
+)
 
 # USB identity of the GSV-3USB amplifier (FTDI FT2232). Each amplifier exposes
 # two serial interfaces; the GSV measurement stream is on interface 0.
@@ -207,24 +212,38 @@ class TorqueSensorGSV(TorqueSensor):
         return ((meas_frame[0] * 256 + meas_frame[1]) - 32768) / 32768
 
     @classmethod
+    def list_amplifiers(cls) -> list[UsbSerialPort]:
+        """List every connected GSV-3USB amplifier: serial number + data port.
+
+        Matches the amplifier's USB identity and returns one entry per
+        physical amplifier (deduplicated by USB serial number): interface 0,
+        which carries the measurement stream. This has no side effects -- it
+        never opens a port -- so it cannot disturb a sensor that is in use.
+        The serial number is what ``local.yaml`` pins each sensor by, since
+        ``/dev/ttyUSB*`` numbering is not stable across replug.
+
+        Returns:
+            The data-interface port of each physical amplifier, with its
+            identifying metadata. Empty if none are connected.
+        """
+        return find_devices(
+            vid=_GSV_VID,
+            pid=_GSV_PID,
+            description_contains=_GSV_DESCRIPTION,
+        )
+
+    @classmethod
     def detect_port(cls) -> list[str]:
         """Detect the data port of each connected GSV-3USB amplifier.
 
-        Matches the amplifier's USB identity and returns one port per physical
-        amplifier (deduplicated by USB serial number): interface 0, which
-        carries the measurement stream. This has no side effects -- it never
-        opens a port -- so it cannot disturb a sensor that is in use.
+        The ports-only view of :meth:`list_amplifiers` (same enumeration,
+        same no-side-effects guarantee).
 
         Returns:
             One data-interface device path per physical amplifier, e.g.
             ``["/dev/ttyUSB0", "/dev/ttyUSB4"]``. Empty if none are connected.
         """
-        devices = find_devices(
-            vid=_GSV_VID,
-            pid=_GSV_PID,
-            description_contains=_GSV_DESCRIPTION,
-        )
-        return [device.device for device in devices]
+        return [device.device for device in cls.list_amplifiers()]
 
     @classmethod
     def data_port_for_serial(cls, serial: str) -> str:
