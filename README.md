@@ -50,8 +50,37 @@ uv sync                      # add --extra cuda13 (or --extra cuda12) for GPU
                              # support
 ```
 
+This is everything simulation needs. **Installing the physical machine?**
+Follow [manual testing and installation](docs/guides/manual-testing.md):
+its §0 adds the vendor drivers (Kvaser CAN, Maxon EPOS -- one checked-in
+script each) and `local.yaml`, the git-ignored overlay identifying *your*
+water channel (walkthrough in
+[local configuration](docs/hw_diagnostics/local-config.md)).
+
 Developing FlowGames itself? See the
 [Contributing Guide](docs/guides/contributing.md) for the full setup.
+
+Hardware tools have [documented command shorthands](docs/hw_diagnostics/index.md#command-shorthands),
+for example `uv run --no-sync flowgames-gsv-amplifiers` and
+`uv run --no-sync flowgames-torque --help`.
+
+### USB permissions for manual testing (Linux)
+
+If a non-root user encounters permission errors accessing USB devices during
+manual testing, run the following commands to install and reload udev rules.
+These rules grant all local users read and write access to USB devices and
+`ttyUSB*` / `ttyACM*` serial devices:
+
+```bash
+sudo tee /etc/udev/rules.d/99-usb-all-users.rules >/dev/null <<'EOF'
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", MODE="0666"
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", MODE="0666"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0666"
+EOF
+
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
 
 ## Same interface for hardware and simulation
 
