@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuatorConfig
@@ -60,7 +61,7 @@ def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
     if not motor_ids:
         raise ValueError("motor_ids must not be empty.")
     for motor_id in motor_ids:
-        if not isinstance(motor_id, int) or not (1 <= motor_id <= 32):
+        if type(motor_id) is not int or not (1 <= motor_id <= 32):
             raise ValueError(
                 "Each motor_id must be an integer in range 1..32, got"
                 f" {motor_id!r}."
@@ -70,21 +71,52 @@ def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
     return motor_ids
 
 
-def _coerce_speed_limits(
-    config: ActuatorConfigMyActuator, motor_ids: tuple[int, ...]
-) -> None:
-    """Broadcast or normalize per-motor speed limits, then validate them.
+def _coerce_motor_limit(
+    value: float | list[float] | tuple[float, ...], name: str, count: int
+) -> tuple[float, ...]:
+    """Normalize a finite scalar or per-motor sequence to a float tuple.
 
     Args:
-        config: Configuration whose speed limits are normalized in place.
+        value: Scalar or sequence to normalize.
+        name: Configuration field name used in validation errors.
+        count: Required number of per-motor values.
+
+    Returns:
+        One finite float per motor.
+
+    Raises:
+        ValueError: If the input is unsupported, non-finite, or has the wrong
+            length.
+    """
+    if isinstance(value, (int, float)):
+        values = (value,) * count
+    elif isinstance(value, (list, tuple)):
+        values = tuple(value)
+    else:
+        raise ValueError(f"{name} must contain one finite number per motor.")
+    if len(values) != count or any(
+        not isinstance(entry, (int, float)) or not math.isfinite(entry)
+        for entry in values
+    ):
+        raise ValueError(f"{name} must contain one finite number per motor.")
+    return tuple(float(entry) for entry in values)
+
+
+def _coerce_actuation_limits(
+    config: ActuatorConfigMyActuator, motor_ids: tuple[int, ...]
+) -> None:
+    """Normalize and validate per-motor speed, current, and position limits.
+
+    Args:
+        config: Configuration whose actuation limits are normalized in place.
         motor_ids: Validated motor IDs that determine the required limit count.
 
     Raises:
-        ValueError: If speed limits do not match the motors or contain a
-            non-positive value.
+        ValueError: If limits do not match the motors, are non-finite,
+            non-positive, inconsistent, or unencodable.
     """
     speed = config.max_actuation_speed
-    if isinstance(speed, (int, float)) and not isinstance(speed, (list, tuple)):
+    if isinstance(speed, (int, float)):
         object.__setattr__(
             config,
             "max_actuation_speed",
@@ -103,10 +135,52 @@ def _coerce_speed_limits(
             f" entry per motor_id ({len(motor_ids)}), got"
             f" {len(speed) if isinstance(speed, tuple) else speed!r}."
         )
-    if any(value <= 0 for value in speed):
+    if any(not math.isfinite(value) or value <= 0 for value in speed):
         raise ValueError(
-            "Every max_actuation_speed entry must be a positive number."
+            "Every max_actuation_speed entry must be a positive number "
+            "and finite."
         )
+
+    currents = _coerce_motor_limit(
+        config.max_actuation_current, "max_actuation_current", len(motor_ids)
+    )
+    object.__setattr__(config, "max_actuation_current", currents)
+    lows = _coerce_motor_limit(
+        config.position_min, "position_min", len(motor_ids)
+    )
+    object.__setattr__(config, "position_min", lows)
+    highs = _coerce_motor_limit(
+        config.position_max, "position_max", len(motor_ids)
+    )
+    object.__setattr__(config, "position_max", highs)
+    tolerances = _coerce_motor_limit(
+        config.position_tolerance, "position_tolerance", len(motor_ids)
+    )
+    object.__setattr__(config, "position_tolerance", tolerances)
+    for current, low, high, tolerance in zip(
+        currents,
+        lows,
+        highs,
+        tolerances,
+    ):
+        if current < 10.0:
+            raise ValueError(
+                "max_actuation_current must be at least 10 mA, the smallest "
+                "positive CAN current increment (0xA1, 0.01 A/LSB)."
+            )
+        if not 0 <= low < high <= 1:
+            raise ValueError(
+                "position_min/position_max must satisfy 0 <= min < max <= 1."
+            )
+        if tolerance <= 0:
+            raise ValueError("position_tolerance must be positive.")
+        if math.ceil(low * 36000) > math.floor(high * 36000):
+            raise ValueError(
+                "Position range must contain a representable CAN target."
+            )
+    # A4 speed limits use integer degrees/s; zero removes the speed cap.
+    if any(not 1 <= v * 6 < 65536 for v in speed):
+        raise ValueError("Position speed limit must encode as 1..65535 deg/s.")
 
 
 def _validate_timing(config: ActuatorConfigMyActuator) -> None:
@@ -121,21 +195,15 @@ def _validate_timing(config: ActuatorConfigMyActuator) -> None:
     """
     if (
         not isinstance(config.inter_frame_delay_s, (int, float))
+        or not math.isfinite(config.inter_frame_delay_s)
         or config.inter_frame_delay_s < 0
     ):
         raise ValueError("inter_frame_delay_s must be a non-negative number.")
-    if (
-        not isinstance(config.read_timeout_ms, int)
-        or config.read_timeout_ms <= 0
-    ):
+    if type(config.read_timeout_ms) is not int or config.read_timeout_ms <= 0:
         raise ValueError("read_timeout_ms must be a positive integer.")
     if (
-        not isinstance(config.feedback_stale_after_s, (int, float))
-        or config.feedback_stale_after_s <= 0
-    ):
-        raise ValueError("feedback_stale_after_s must be a positive number.")
-    if (
         not isinstance(config.wait_timeout_s, (int, float))
+        or not math.isfinite(config.wait_timeout_s)
         or config.wait_timeout_s <= 0
     ):
         raise ValueError("wait_timeout_s must be a positive number.")
@@ -157,12 +225,25 @@ class ActuatorConfigMyActuator(ActuatorConfig):
             (one per motor_id).
         inter_frame_delay_s: Delay inserted between writes to different motors
             in a single command batch, in seconds.
-        read_timeout_ms: Per-read timeout hint for CAN frame reception,
-            in milliseconds.
-        feedback_stale_after_s: A motor's feedback is reported as NaN if
-            no fresh reply has been decoded within this many seconds.
-        wait_timeout_s: Upper bound (seconds) on a blocking
-            ``apply(wait=True)`` call before it gives up and logs.
+        read_timeout_ms: Maximum wait for fresh feedback from all motors
+            after sending status requests, in milliseconds.
+        max_actuation_current: Current cap in mA, at least 10 mA: the smallest
+            positive CAN current increment (0xA1, 0.01 A/LSB). Caps are
+            quantized down. Set for the actual motor/load; signed 16-bit
+            overflow is rejected when encoding commands.
+        position_min: Lower angular bound in [0, 1] revolutions.
+        position_max: Upper angular bound in [0, 1] revolutions.
+        position_tolerance: Target-reached tolerance in revolutions.
+        wait_timeout_s: Target-reached wait limit in seconds. Expiry logs a
+            warning in every mode. A missing initial position reference
+            raises TimeoutError when waiting, or FeedbackTimeoutError otherwise.
+
+    All limits accept scalars or one value per motor. Position maps
+    normalized [-1, 1] linearly to [position_min, position_max].
+    max_actuation_speed also limits A4 motion (RPM converted to integer deg/s).
+    Bounds select an angular interval within one revolution. Fresh feedback
+    establishes the reference revolution at the first position command; it
+    stays fixed until a mode change. Accumulated turns remain internal.
     """
 
     channel: int = 0
@@ -171,25 +252,27 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     max_actuation_speed: tuple[float, ...] | float = (
         60.0  # RPM, scalar or per-motor
     )
+    max_actuation_current: tuple[float, ...] | list[float] | float = 50.0  # mA
+    position_min: tuple[float, ...] | list[float] | float = 0.0  # turns
+    position_max: tuple[float, ...] | list[float] | float = 1.0  # turns
+    position_tolerance: tuple[float, ...] | list[float] | float = 0.01  # turns
     inter_frame_delay_s: float = 0.002  # seconds
     read_timeout_ms: int = 50  # milliseconds
-    feedback_stale_after_s: float = 0.2  # seconds
     wait_timeout_s: float = 2.0  # seconds
 
     def __post_init__(self) -> None:
-        """Validates the configuration parameters."""
+        """Validates the configuration parameters.
+
+        Raises:
+            ValueError: If motor IDs, limits, bitrate, or timing are invalid.
+        """
         super().__post_init__()
-        if self.actuation_mode != "speed":
-            raise ValueError(
-                f"Unsupported actuation mode: {self.actuation_mode}. "
-                "MyActuator only supports 'speed' mode."
-            )
-        if not isinstance(self.channel, int) or self.channel < 0:
+        if type(self.channel) is not int or self.channel < 0:
             raise ValueError("channel must be a non-negative integer.")
         _coerce_bitrate(self)
         # motor_ids is safety-critical: no silent single-phantom-motor
         # default. build_motor_layout must inject it; if it didn't, fail
         # loudly here instead of commanding an unintended motor 1.
         motor_ids = _coerce_motor_ids(self)
-        _coerce_speed_limits(self, motor_ids)
+        _coerce_actuation_limits(self, motor_ids)
         _validate_timing(self)

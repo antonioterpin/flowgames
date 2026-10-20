@@ -14,8 +14,9 @@ internals or adding synthetic polling:
   reply, exactly what the controller sees) per motor, and how long each
   stale stretch lasts (measured from loop timestamps).
 
-Everything is logged to W&B: per-motor target/feedback RPM, per-loop
-command_delay, feedback_read_delay, and the stale stretches.
+Everything is logged to W&B: per-motor targets/feedback in mode units
+(RPM, mA, or revolutions), per-loop command_delay, feedback_read_delay,
+and the stale stretches.
 
 The loop is paced to ``--rate-hz`` because that is the real operating cadence
 being benchmarked; the timed quantities are only the ``apply()`` /
@@ -52,6 +53,7 @@ from tests.hw_diagnostics._harness import (
     log_series,
     parse_motor_spec,
     resolve_device_or_exit,
+    validate_motor_peaks,
     validate_ranges,
 )
 
@@ -65,8 +67,8 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-# Histogram thresholds (seconds), kept relaxed like the Maxon benchmark: a
-# single-digit-ms delay is fine, so only >= 10 ms lands in the top bucket.
+# Histogram thresholds (seconds): a single-digit-ms delay is fine, so
+# only >= 10 ms lands in the top bucket.
 COMMAND_DELAY_RANGES = [0.001, 0.01]
 FEEDBACK_READ_RANGES = [0.001, 0.01]
 
@@ -76,10 +78,13 @@ def build_actuator(
 ) -> ActuatorMyActuator:
     """Load the config, optionally detect the channel, return the actuator."""
     config = load_local_config("myactuator", path=args.config)
+    config["actuation_mode"] = args.mode
 
     if args.detect_channel:
         config["channel"] = int(
-            resolve_device_or_exit(ActuatorMyActuator, "Kvaser CAN channel")
+            resolve_device_or_exit(
+                ActuatorMyActuator, "Kvaser CAN channel", channel=True
+            )
         )
 
     config["motor_ids"] = motor_ids
@@ -88,7 +93,10 @@ def build_actuator(
 
 
 def _command_for(
-    specs: list[MotorSpec], t: float, max_speed: dict[int, float]
+    specs: list[MotorSpec],
+    t: float,
+    max_speed: dict[int, float],
+    position_bounds: dict[int, tuple[float, float]] | None = None,
 ) -> dict[int, float]:
     """Normalized per-motor sinusoid command at elapsed time ``t``."""
     command: dict[int, float] = {}
@@ -97,7 +105,11 @@ def _command_for(
             rpm = s.bias_rpm + s.ampl_rpm * np.sin(2 * np.pi * s.freq_hz * t)
         else:
             rpm = s.bias_rpm
-        command[s.motor_id] = rpm / max_speed[s.motor_id]
+        if position_bounds:
+            low, high = position_bounds[s.motor_id]
+            command[s.motor_id] = 2 * (rpm - low) / (high - low) - 1
+        else:
+            command[s.motor_id] = rpm / max_speed[s.motor_id]
     return command
 
 
@@ -143,6 +155,8 @@ def _log_loop(
     fb_delay: float,
     now: float,
     step: int,
+    unit: str = "rpm",
+    position_bounds: dict[int, tuple[float, float]] | None = None,
 ) -> str:
     """Log tracking + the two call delays; return a console line."""
     logger.scalar(name="command_delay_ms", value=cmd_delay * 1000, step=step)
@@ -153,12 +167,17 @@ def _log_loop(
     for i, s in enumerate(specs):
         mid = s.motor_id
         target = command[mid] * max_speed[mid]
+        if position_bounds:
+            low, high = position_bounds[mid]
+            target = (low + (command[mid] + 1) / 2 * (high - low)) % 1.0
         fb = float(feedback[i]) if i < len(feedback) else float("nan")
         health.update(mid, fb, now)
         fb_str = f"{fb:+6.1f}" if not math.isnan(fb) else "  NaN "
         parts.append(f"m{mid}:{target:+6.1f}->{fb_str}")
-        logger.scalar(name=f"motor_{mid}/target_rpm", value=target, step=step)
-        logger.scalar(name=f"motor_{mid}/feedback_rpm", value=fb, step=step)
+        logger.scalar(
+            name=f"motor_{mid}/target_{unit}", value=target, step=step
+        )
+        logger.scalar(name=f"motor_{mid}/feedback_{unit}", value=fb, step=step)
     return "  ".join(parts)
 
 
@@ -195,7 +214,8 @@ def _decelerate_to_stop(
         time.sleep(period)
 
 
-def run_benchmark(
+# Keep mode-specific scaling and benchmark cleanup in one lifecycle.
+def run_benchmark(  # noqa: PLR0915
     args: argparse.Namespace,
     actuator: ActuatorMyActuator,
     specs: list[MotorSpec],
@@ -211,6 +231,41 @@ def run_benchmark(
             cast("tuple[float, ...]", cfg.max_actuation_speed),
         )
     )
+    mode = actuator.mode
+    unit = {"speed": "rpm", "current": "mA", "position": "rev"}[mode]
+    position_bounds = {}
+    if mode == "current":
+        currents = cfg.max_actuation_current
+        assert isinstance(
+            currents, tuple
+        ), "Current limits must be normalized to a per-motor tuple"
+        max_speed = dict(zip(actuator.motor_ids, currents))
+    elif mode == "position":
+        lows, highs = cfg.position_min, cfg.position_max
+        assert isinstance(
+            lows, tuple
+        ), "Expected position_min to be normalized to a per-motor tuple"
+        assert isinstance(
+            highs, tuple
+        ), "Expected position_max to be normalized to a per-motor tuple"
+        position_bounds = dict(zip(actuator.motor_ids, zip(lows, highs)))
+    if mode == "speed":
+        validate_motor_peaks(specs, max_speed)
+    else:
+        for spec in specs:
+            low, high = (
+                position_bounds[spec.motor_id]
+                if mode == "position"
+                else (-max_speed[spec.motor_id], max_speed[spec.motor_id])
+            )
+            if (
+                spec.bias_rpm - abs(spec.ampl_rpm) < low
+                or spec.bias_rpm + abs(spec.ampl_rpm) > high
+            ):
+                raise ValueError(
+                    f"Motor {spec.motor_id}: reference exceeds {mode} "
+                    f"bounds [{low}, {high}]."
+                )
     period = 1.0 / args.rate_hz
     cmd_delays: list[float] = []
     fb_delays: list[float] = []
@@ -233,7 +288,7 @@ def run_benchmark(
                 continue
             now = time.perf_counter()
             t = now - t0
-            command = _command_for(specs, t, max_speed)
+            command = _command_for(specs, t, max_speed, position_bounds)
 
             tc = time.perf_counter()
             actuator.apply(command)
@@ -253,6 +308,8 @@ def run_benchmark(
                 fb_delays[-1],
                 now,
                 step,
+                unit,
+                position_bounds,
             )
             logger.info(
                 f"t={t:6.2f}s  apply={cmd_delays[-1] * 1000:5.2f}ms  "
@@ -261,7 +318,10 @@ def run_benchmark(
             step += 1
         health.close(now)
 
-    _decelerate_to_stop(actuator, period)
+    if mode == "speed":
+        _decelerate_to_stop(actuator, period)
+    else:
+        actuator.stop()
 
     log_delay_statistics(
         logger,
@@ -286,12 +346,18 @@ def main() -> None:
         description="MyActuator CAN-bus latency benchmark (all motors).",
     )
     parser.add_argument(
+        "--mode",
+        choices=["speed", "current", "position"],
+        default="speed",
+        help="Reference units: RPM (speed), mA (current), rev (position).",
+    )
+    parser.add_argument(
         "--motor",
         type=parse_motor_spec,
         action="append",
         required=True,
         metavar="ID=BIAS[:AMPL[:FREQ]]",
-        help="Per-motor sinusoid spec; repeat for each motor.",
+        help="Per-motor sinusoid in mode units; repeat for each motor.",
     )
     parser.add_argument(
         "--seconds",
@@ -322,6 +388,10 @@ def main() -> None:
         help="Do not attach the W&B handler (console output only).",
     )
     args = parser.parse_args()
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        parser.error("--seconds must be finite and positive")
+    if not math.isfinite(args.rate_hz) or args.rate_hz <= 0:
+        parser.error("--rate-hz must be finite and positive")
     specs: list[MotorSpec] = args.motor
 
     attach_console()
@@ -337,6 +407,7 @@ def main() -> None:
                 s.motor_id: f"{s.bias_rpm}:{s.ampl_rpm}:{s.freq_hz}"
                 for s in specs
             },
+            "mode": args.mode,
             "seconds": args.seconds,
             "rate_hz": args.rate_hz,
         },

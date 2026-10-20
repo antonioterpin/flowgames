@@ -181,19 +181,20 @@ def test_myactuator_remap_drops_positions_past_the_motor_count() -> None:
     }, "A position beyond motor_ids must be dropped, not raise or wrap"
 
 
-def test_myactuator_feedback_is_rpm_per_motor() -> None:
-    """Feedback is the normalized command scaled to RPM, as hardware reports.
-
-    Keeping the unit identical across sim and hardware is what lets the
-    viewer and downstream consumers behave the same on both backends.
-    """
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [("speed", [60, -30]), ("current", [50, -25]), ("position", [1, 0.25])],
+)
+def test_myactuator_feedback_is_rpm_per_motor(mode, expected) -> None:
+    """Simulation returns RPM, mA or revolutions for normalized commands."""
     actuator = _myactuator(motor_ids=(1, 2), max_actuation_speed=60.0)
 
+    actuator.set_mode(mode)
     actuator._apply_command({0: 1.0, 1: -0.5})
 
     assert np.allclose(
-        actuator._get_feedback(), [60.0, -30.0]
-    ), f"Feedback must be RPM per motor, got {actuator._get_feedback()}"
+        actuator._get_feedback(), expected
+    ), f"Feedback must use mode-specific units, got {actuator._get_feedback()}"
 
 
 def test_myactuator_feedback_scales_each_motor_by_its_own_maximum() -> None:
@@ -227,13 +228,13 @@ def test_myactuator_apply_returns_nothing_to_publish() -> None:
     ), "The MyActuator sim backend must return the empty publish contract"
 
 
-def test_myactuator_rejects_a_non_speed_mode() -> None:
-    """MyActuator is speed-only on hardware, so the sim refuses the rest."""
+def test_myactuator_rejects_an_unknown_mode() -> None:
+    """MyActuator rejects modes unsupported by the driver."""
     actuator = _myactuator()
     actuator.set_mode("speed")
 
-    with pytest.raises(ValueError, match="Only 'speed' mode is supported"):
-        actuator.set_mode("current")
+    with pytest.raises(ValueError, match="Unsupported actuation mode"):
+        actuator.set_mode("torque")
 
 
 def test_ideal_set_mode_logs_through_the_instance() -> None:

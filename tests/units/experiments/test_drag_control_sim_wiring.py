@@ -215,8 +215,8 @@ def test_v1_geometry_follows_the_selected_presets() -> None:
     """v1 geometry interpolates the cylinders/propellers groups."""
     config = _composed("setup_v1")
     assert config["geometry"] == {
-        "cylinders": [1],
-        "propellers": [19, 20],
+        "cylinders": config["cylinders"]["cylinder_ids"],
+        "propellers": config["propellers"]["prop_ids"],
     }, "The geometry must follow the selected layout presets."
     assert (
         config["simulation"]["law"] == "wake_coupled_drag"
