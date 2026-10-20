@@ -13,6 +13,11 @@ from typing import Any
 import gymnasium
 import numpy as np
 import pytest
+
+from tests.support.optional_dependencies import require_stable_baselines3
+
+require_stable_baselines3()
+
 from stable_baselines3 import SAC
 
 from experiments.shared.agents.sac import launch as sac_launch

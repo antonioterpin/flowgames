@@ -7,6 +7,11 @@ from typing import Any
 import gymnasium
 import numpy as np
 import pytest
+
+from tests.support.optional_dependencies import require_stable_baselines3
+
+require_stable_baselines3()
+
 from stable_baselines3 import SAC
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.noise import ActionNoise
