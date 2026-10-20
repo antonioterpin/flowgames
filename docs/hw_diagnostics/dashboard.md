@@ -68,7 +68,7 @@ The equivalent manual invocation:
 ```bash
 # hardware
 GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock TMPDIR=$HOME/uvtmp \
-  uv run --extra dev python -m flowgames.dashboard.app \
+  uv run --no-sync flowgames-dashboard \
   --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 
@@ -82,8 +82,7 @@ backend (simulated torque/actuators, a synthetic camera, no laser):
 
 ```bash
 FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
-  TMPDIR=$HOME/uvtmp uv run --extra dev python -m \
-  flowgames.dashboard.app \
+  TMPDIR=$HOME/uvtmp uv run --no-sync flowgames-dashboard \
   --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 

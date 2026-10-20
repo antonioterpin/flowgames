@@ -28,7 +28,17 @@ from tests.hw_diagnostics._harness import (
     validate_ranges,
 )
 
-DEFAULT_CONFIG = default_config_path(__file__, "..", "configs", "maxon.yaml")
+DEFAULT_CONFIG = default_config_path(
+    __file__,
+    "..",
+    "..",
+    "..",
+    "src",
+    "experiments",
+    "shared",
+    "configs",
+    "maxon.yaml",
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_maxon_benchmark",
