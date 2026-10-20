@@ -15,8 +15,8 @@ actuator backend.
 ## Hardware actuation tests
 
 `tests/units/actuation/hw/` covers the hardware backends: the MyActuator
-and KSTX06plus CAN drivers, the Maxon EPOS driver and the Apisqueen serial
-driver. The MyActuator tests (all but the live smoke tests) run against the
+and KSTX06plus CAN drivers, the Maxon EPOS driver, and the Apisqueen and
+multielementwing serial drivers. The MyActuator tests (all but the live smoke tests) run against the
 fake canlib stack in `tests/support/fake_canlib.py`, wired in by
 `hw/conftest.py`, which also gives every test its own CAN bus lock
 directory; the KSTX06plus driver tests run against
@@ -24,7 +24,10 @@ directory; the KSTX06plus driver tests run against
 the joint firmware, and which can play another sender commanding a joint. The Apisqueen tests mock the serial port. The Maxon
 tests mock the EPOS library for its unit-level paths and drive the whole
 driver against `tests/support/fake_epos.py`, an ideal controller that
-answers the `VCS_*` protocol so a commanded value reads back.
+answers the `VCS_*` protocol so a commanded value reads back. The
+multielementwing tests use `tests/support/fake_teensy.py`, a fake data port
+that answers the binary protocol like the Teensy firmware, with telemetry
+ticks driven by the test so no real time passes.
 
 | File | What it tests |
 |---|---|
@@ -40,7 +43,10 @@ answers the `VCS_*` protocol so a commanded value reads back.
 | `test_myactuator_hardware.py` | Live device smoke tests (auto-skipped without Kvaser hardware) |
 | `test_maxon_actuator.py` | Hardware-free normalized speed/current/position dispatch, physical-unit tolerances, optional waits and bounded wait timeout; against a mocked EPOS library: construction, `setup`'s port resolution and open-failure handling, the velocity outlier filter, device-error listing, and every path logging through the per-instance loggers |
 | `test_apisqueen_actuator.py` | The Apisqueen JSON-over-serial protocol against a mocked port: the connection handshake and its failure path, feedback parsing (rpm, missing rpm, bad JSON), the command round-trip (success, statusless, malformed, rejected), the speed-only mode gate, `stop()` zeroing every motor, and every path logging through the per-instance loggers |
-| `test_multielementwing_protocol.py` | The multielementwing binary serial protocol against hand-built bytes, no hardware: every constant, message type, status code and flag bit equal to the firmware's `wing_protocol.h`; CRC-16/CCITT-FALSE; frame encoding; the streaming frame parser (split and merged chunks, resync after garbage, bad CRC, oversized length) and its host-side drop counters; payload builders and their early argument checks; `HELLO_ACK`, `ACK` and `TELEMETRY` decoding; the [-1, 1] to [0, 1] coordinate mapping |
+| `test_multielementwing_protocol.py` | Tests the multielementwing serial protocol with hand-built bytes, so no hardware is needed. Every constant, message type, status code and flag bit has the value the firmware uses, and the CRC and the frame encoding match it byte for byte. The frame parser handles frames split across reads or merged into one, finds the next frame after garbage, drops frames with a bad CRC or an oversized length and counts what it dropped. The payload builders check their arguments before sending, the `HELLO_ACK`, `ACK` and `TELEMETRY` replies decode field by field, and commands in [-1, 1] map to coordinates in [0, 1]. |
+| `test_multielementwing_fake_teensy.py` | Tests the fake Teensy with raw protocol frames, so the driver tests can rely on it. The fake answers `HELLO` with the protocol version and counts, sends telemetry only while streaming, and moves the pose by at most one step per tick. It answers every command with the firmware's status codes, keeps `last_status` across `CHECK_TARGET` and `PING`, and blocks during `MOVE_TO` and `TARE` for a chosen number of ticks while later commands wait. Test controls drop chosen frames, block a step, report ADC errors, trip the watchdog and close the port. |
+| `test_multielementwing_actuator.py` | Tests `ActuatorMultielementwing` against the fake Teensy. Construction sends `HELLO` and `START_STREAM`, moves nothing, refuses a firmware with another protocol, and closes the port when it fails. The RX thread keeps the newest telemetry, skips bad frames, survives read errors and pings the watchdog when no command was sent. `apply` maps commands to coordinates, keeps unnamed coordinates, waits only for the ACK, flags a refused target, resends a lost one once and counts the resends; with `wait=True` it sends one blocking `MOVE_TO`. The sweep test runs a `MOVE_TO`, one sine period of `SET_TARGET`s and a `MOVE_TO` back. `get_feedback` returns the 25-value layout, repeats the last sample during `MOVE_TO` and raises on stale telemetry. `stop`, `close` and the context manager hold the setup and release the port, also after errors, and `detect_port` finds the data port on macOS, Linux and Windows. |
+| `test_multielementwing_config.py` | Tests the multielementwing config. The defaults are valid and use `position` mode, the firmware's limits from `protocol.py` are accepted, and every field rejects a wrong type or an out-of-range value when the config is loaded. The `TARE` timeout grows with the number of samples. |
 | `test_maxon_hardware.py` | The EPOS driver on a fake command library: setup resolving the port the library reports over the tty-derived hint, opening, fault clearing and enabling; the activation call each mode makes; normalized commands scaled and clipped to integer RPM and mA; feedback read from the device; `wait=True` converging and timing out; `stop()` commanding zero while `close()` disables and releases. Missing library, no device, and a refused open each fail with their own error. |
 
 **Note:** `test_myactuator_hardware.py` requires a Kvaser CAN interface

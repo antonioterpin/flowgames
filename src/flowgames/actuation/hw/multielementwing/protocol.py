@@ -1,8 +1,7 @@
 """Serial protocol between the multielementwing actuator and its Teensy.
 
-Defines the frame format, the message types and the payload layouts, as
-well as functions to build frames and to decode them, so that the
-actuator speaks the same protocol as the Teensy firmware.
+Defines the frame format, the message types and the payload layouts, and
+the functions that build and decode frames.
 
 Frame layout (all multi-byte fields little-endian)::
 
@@ -12,7 +11,7 @@ The CRC is CRC-16/CCITT-FALSE over the bytes from ``type`` to the end of
 the payload. The Teensy uses this protocol on its second USB CDC port
 (USB type "Dual Serial"); the first port carries debug text. The Teensy
 reports its protocol version in ``HELLO_ACK``; this module speaks version
-``PROTOCOL_VERSION``, which must match the Teensy's firmware version.
+``PROTOCOL_VERSION``.
 
 This module builds and parses bytes and never touches a port.
 """
@@ -35,8 +34,8 @@ MAX_PAYLOAD = 256
 # ``detail`` value meaning "no specific coordinate or servo".
 DETAIL_NONE = 0xFF
 
-# Argument limits enforced by the firmware (rl_server.cpp). The host checks
-# them early for a clear error; the firmware stays the authority.
+# Argument limits the Teensy enforces. The host checks them before sending,
+# for a clear error message.
 MIN_PERIOD_US = 12_000  # one ADC capture (~10 ms) must fit in a tick
 MAX_PERIOD_US = 1_000_000
 MAX_STEP_DEG = 30.0  # servo-angle norm per tick or interpolation step
@@ -99,7 +98,7 @@ class Flag(IntFlag):
 
 
 def crc16_ccitt_false(data: bytes | bytearray) -> int:
-    """Compute CRC-16/CCITT-FALSE, bit for bit like the firmware's wing_crc16.
+    """Compute the CRC-16/CCITT-FALSE of ``data``.
 
     Args:
         data: Bytes to checksum.
@@ -120,7 +119,7 @@ def crc16_ccitt_false(data: bytes | bytearray) -> int:
 
 
 def encode_frame(msg_type: int, seq: int, payload: bytes = b"") -> bytes:
-    """Build one complete frame, like the firmware's wing_send_frame.
+    """Build one complete frame.
 
     Args:
         msg_type: Message type (a ``MsgType`` or any u8).
@@ -163,7 +162,7 @@ class Frame:
 
 
 class FrameParser:
-    """Incremental frame parser, mirroring the firmware's WingFrameParser.
+    """Incremental frame parser, ported from the Teensy's frame parser.
 
     Feed it bytes as they arrive from the port, in chunks of any size; it
     returns every complete frame whose CRC checks out. Garbage, an
@@ -181,7 +180,7 @@ class FrameParser:
         self.crc_errors = 0
         self.skipped_bytes = 0
         self.length_errors = 0
-        # Bytes of the frame in progress; its length is the firmware's pos.
+        # Bytes of the frame in progress.
         self._buf = bytearray()
         self._payload_len = 0
 
@@ -406,9 +405,9 @@ def ping() -> bytes:
 # ─── Reply payloads ─────────────────────────────────────────────────────────
 
 _HELLO_ACK = struct.Struct("<HBBI")
-# The trailing reserved byte is always 0 and is not decoded.
+# The trailing reserved byte is always 0 and is skipped.
 _ACK = struct.Struct("<BBHBx")
-# send_telemetry() in rl_server.cpp: t_us, tick, flags, last_cmd_seq,
+# TELEMETRY payload: t_us, tick, flags, last_cmd_seq,
 # last_status, last_detail, rejected, applied[12], target[12], LD[8].
 _TELEMETRY = struct.Struct(f"<IIHHBBH{N_COORDS}f{N_COORDS}f{N_FORCES}f")
 TELEMETRY_SIZE = _TELEMETRY.size
@@ -463,8 +462,8 @@ class Ack:
         status: Outcome of the command.
         cmd_seq: Sequence number of the command this answers.
         detail: Offending coordinate or servo index, or ``DETAIL_NONE``. For
-            an OK ``MOVE_TO``, 1 means ``precision()`` was skipped near a PWM
-            limit.
+            an OK ``MOVE_TO``, 1 means the setup reached the goal without
+            hysteresis compensation, near a PWM limit.
     """
 
     cmd_type: int
@@ -496,7 +495,8 @@ class Telemetry:
     """One control-tick sample from the setup.
 
     Attributes:
-        t_us: Teensy ``micros()`` at the start of the tick (wraps at 2^32).
+        t_us: Teensy clock in microseconds at the start of the tick (wraps
+            at 2^32).
         tick: Tick counter since streaming first started.
         flags: State of this tick.
         last_cmd_seq: Sequence number of the last answered command.

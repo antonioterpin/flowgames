@@ -55,6 +55,7 @@ down.)
 | `maxon.epos_library_path` | Absolute path to Maxon's proprietary EPOS Command Library | Install it per [Maxon cylinder actuation](maxon-actuation.md), then `ls /opt/EposCmdLib_*/lib/x86_64/libEposCmd.so.*` |
 | `torque_sensor.port` | Fallback data port for the standalone torque diagnostic, used only without `--detect-port`/`--port` | `uv run python -m tests.hw_diagnostics.detect_port.torque_sensor` (prefer `--detect-port` at run time; tty numbering is not stable across replug) |
 | `apisqueen.port` | Serial port of the Apisqueen ESC | `ls /dev/ttyACM*` (an STM32 virtual COM port); or pass `--detect-port` to the diagnostic |
+| `multielementwing.actuator.port` | Data port of the multielementwing setup's Teensy, the second of its two USB serial ports | `uv run python -m tests.hw_diagnostics.multielementwing.protocol_bringup --list-ports`; or pass `--port` to the diagnostics |
 
 List the GSV amplifier serials (one `serial data-port` line per connected
 amplifier; enumeration only, it never opens a port):

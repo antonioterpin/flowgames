@@ -1,1 +1,1 @@
-"""Multielementwing actuator for the whole four-element morphing-wing setup."""
+"""Access point for the multi-element wing setup."""

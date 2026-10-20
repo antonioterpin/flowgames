@@ -1,0 +1,307 @@
+"""Tests for the multielementwing actuator bench script, no hardware.
+
+The helpers are checked with hand-built telemetry. ``run`` then goes
+through every block against the fake Teensy, which a background thread
+ticks, with the operator's answers replaced by a fixed reply.
+"""
+
+import argparse
+import math
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from flowgames.actuation.hw.multielementwing.config import (
+    ActuatorConfigMultielementwing,
+)
+from flowgames.actuation.hw.multielementwing.protocol import (
+    N_COORDS,
+    Flag,
+    MsgType,
+    Status,
+    Telemetry,
+)
+from tests.hw_diagnostics._harness import load_local_config
+from tests.hw_diagnostics.multielementwing import actuator_bench
+from tests.hw_diagnostics.multielementwing.actuator_bench import (
+    bench_settings,
+    force_ranges,
+    nudged,
+    parse_elements,
+    record_new,
+    run,
+    sweep_check_poses,
+    sweep_settings,
+    tracking_stats,
+)
+from tests.support.fake_teensy import FakeTeensy, patch_teensy
+
+START = [0.5] * N_COORDS
+NO_OPTIONS = argparse.Namespace(
+    aoa_elements=None,
+    aoa_center=None,
+    aoa_amplitude=None,
+    aoa_period=None,
+    aoa_cycles=None,
+)
+LOADED = load_local_config("multielementwing")
+# The committed settings, shortened so a whole run takes about a second.
+BENCH = replace(bench_settings(LOADED["bench"]), feedback_s=0.2, settle_s=0.05)
+SWEEP = replace(
+    sweep_settings(LOADED["aoa"], NO_OPTIONS),
+    period_s=0.4,
+    cycles=1,
+    check_samples=8,
+)
+
+
+def _frame(
+    tick: int,
+    applied_t: float,
+    target_t: float,
+    forces: tuple[float, ...] = (0.0,) * 8,
+    flags: Flag = Flag.STREAMING,
+) -> Telemetry:
+    """A telemetry frame where only t1 (index 2) matters."""
+    applied = [0.5] * N_COORDS
+    target = [0.5] * N_COORDS
+    applied[2], target[2] = applied_t, target_t
+    return Telemetry(
+        t_us=tick * 20_000,
+        tick=tick,
+        flags=flags,
+        last_cmd_seq=0,
+        last_status=Status.OK,
+        last_detail=0xFF,
+        rejected=0,
+        applied=tuple(applied),
+        target=tuple(target),
+        forces=forces,
+    )
+
+
+# ─── Helpers ────────────────────────────────────────────────────────────────
+
+
+def test_record_new_keeps_each_tick_once() -> None:
+    """The same frame twice, or no frame yet, adds nothing."""
+    samples: list[Telemetry] = []
+    record_new(samples, None)
+    record_new(samples, _frame(0, 0.3, 0.3))
+    record_new(samples, _frame(0, 0.3, 0.3))
+    record_new(samples, _frame(1, 0.3, 0.3))
+    assert [s.tick for s in samples] == [0, 1], "One entry per tick"
+
+
+def test_nudged_stays_in_range() -> None:
+    """The feasible target moves up, or down near the top of the range."""
+    assert nudged(START, 1, 0.05)[1] == pytest.approx(0.55), "Up by default"
+    top = [1.0] * N_COORDS
+    assert nudged(top, 1, 0.05)[1] == pytest.approx(
+        0.95
+    ), "At the top the step goes down"
+
+
+def test_sweep_check_poses_start_with_the_safe_pose() -> None:
+    """The first pose is the safe pose; then one sampled period follows."""
+    poses = sweep_check_poses(START, SWEEP)
+    assert len(poses) == SWEEP.check_samples + 1, "Safe pose plus samples"
+    assert poses[0][2] == pytest.approx(
+        SWEEP.center
+    ), "The safe pose has t = center"
+    assert max(p[2] for p in poses) == pytest.approx(
+        SWEEP.center + SWEEP.amplitude
+    ), "The samples reach the top of the sine"
+
+
+def test_tracking_stats_error_and_lag() -> None:
+    """Error per frame and the lag of the applied t behind the target."""
+    targets = [0.3 + 0.01 * k for k in range(20)]
+    samples = [
+        _frame(k, targets[k - 2] if k >= 2 else targets[0], targets[k])
+        for k in range(20)
+    ]
+    stats = tracking_stats(samples, 2, SWEEP.max_lag_ticks)
+    assert stats.lag_ticks == 2, "The applied t trails by two ticks"
+    assert stats.max_error == pytest.approx(0.02), "Two ticks of 0.01 each"
+
+
+def test_tracking_stats_skips_missing_ticks() -> None:
+    """Ticks missing from the record are left out of the comparison."""
+    samples = [_frame(k, 0.3, 0.3) for k in (0, 1, 3, 4)]
+    stats = tracking_stats(samples, 2, SWEEP.max_lag_ticks)
+    assert (stats.max_error, stats.lag_ticks) == (
+        0.0,
+        0,
+    ), "A perfect follow has no error and no lag"
+
+
+def test_force_ranges_ignore_nan() -> None:
+    """Frames with an ADC error (NaN forces) do not count."""
+    nan = (math.nan,) * 8
+    samples = [
+        _frame(0, 0.3, 0.3, forces=(1.0, -2.0, *(0.0,) * 6)),
+        _frame(1, 0.3, 0.3, forces=nan, flags=Flag.ADC_ERROR),
+        _frame(2, 0.3, 0.3, forces=(3.0, -1.0, *(0.0,) * 6)),
+    ]
+    assert force_ranges(samples, 1) == (
+        (1.0, 3.0),
+        (-2.0, -1.0),
+    ), "L1 and D1 ranges over the valid frames"
+    (l_min, _), _ = force_ranges(samples[1:2], 1)
+    assert math.isnan(l_min), "No valid frame gives NaN"
+
+
+@pytest.mark.parametrize("text", ["0", "5", "1,x", ""])
+def test_parse_elements_rejects_bad_input(text: str) -> None:
+    """Only element numbers 1 to 4 are accepted."""
+    with pytest.raises(argparse.ArgumentTypeError, match="element"):
+        parse_elements(text)
+
+
+def test_settings_come_from_the_committed_yaml() -> None:
+    """Every bench and sweep value is set in configs/multielementwing.yaml."""
+    bench = bench_settings(LOADED["bench"])
+    sweep = sweep_settings(LOADED["aoa"], NO_OPTIONS)
+    assert bench.first_frame_timeout_s > 0, "The first frame needs a wait"
+    assert (sweep.elements, sweep.center, sweep.amplitude) == (
+        (1,),
+        0.3,
+        0.1,
+    ), "The default sweep is element 1 at t = 0.3 +- 0.1"
+    assert sweep.max_lag_ticks > 0, "The lag search needs a range"
+    assert sweep.trailing_ticks > 0, "The last frames must be recorded"
+
+
+def test_command_line_overrides_the_yaml() -> None:
+    """An --aoa option replaces the YAML value; unset options keep it."""
+    section = {
+        "elements": [1],
+        "center": 0.3,
+        "amplitude": 0.1,
+        "period_s": 4.0,
+        "cycles": 2,
+        "check_samples": 24,
+        "max_tracking_error": 0.02,
+        "max_lag_ticks": 10,
+        "trailing_ticks": 3,
+    }
+    args = argparse.Namespace(
+        aoa_elements=(1, 3),
+        aoa_center=None,
+        aoa_amplitude=None,
+        aoa_period=8.0,
+        aoa_cycles=None,
+    )
+    sweep = sweep_settings(section, args)
+    assert (sweep.elements, sweep.period_s, sweep.center) == (
+        (1, 3),
+        8.0,
+        0.3,
+    ), "Options set on the command line win, the rest comes from YAML"
+
+
+# ─── run() against the fake Teensy ──────────────────────────────────────────
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeTeensy]:
+    """A fake Teensy ticked every 2 ms by a background thread."""
+    teensy = patch_teensy(
+        monkeypatch,
+        FakeTeensy(
+            initial_pose=START,
+            infeasible=lambda coords: min(coords) > 0.99,
+        ),
+    )
+    stop = threading.Event()
+
+    def _tick() -> None:
+        while not stop.wait(0.002):
+            if teensy.is_open:
+                teensy.tick()
+
+    thread = threading.Thread(target=_tick, daemon=True)
+    thread.start()
+    yield teensy
+    stop.set()
+    thread.join(timeout=1.0)
+
+
+@pytest.fixture
+def answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
+    """Set the operator's answer to every y/N question."""
+
+    def _set(reply: bool) -> None:
+        monkeypatch.setattr(actuator_bench, "ask_yes_no", lambda _q: reply)
+
+    return _set
+
+
+def _config(**overrides: Any) -> ActuatorConfigMultielementwing:
+    return ActuatorConfigMultielementwing(port="fake-port", **overrides)
+
+
+def _statuses(results: list[actuator_bench.CheckResult]) -> dict[str, str]:
+    return {r.name: r.status for r in results}
+
+
+def _moving(fake: FakeTeensy) -> list[int]:
+    moving = (MsgType.SET_TARGET, MsgType.MOVE_TO)
+    return [f.msg_type for f in fake.received if f.msg_type in moving]
+
+
+def test_full_run_passes_on_the_fake(
+    fake: FakeTeensy, answer: Callable[[bool], None]
+) -> None:
+    """Every block passes, and the setup ends at the start pose."""
+    answer(True)
+    results = run(_config(), BENCH, SWEEP, motion=True)
+    failed = [r for r in results if r.status != "PASS"]
+    assert not failed, f"Every block must pass on the fake: {failed}"
+    assert [r.name for r in results][-1] == (
+        "move_back_after_sweep"
+    ), "The run ends with the MOVE_TO back"
+    assert fake.applied == pytest.approx(
+        START, abs=1e-6
+    ), "The setup must end at the start pose"
+    assert not fake.streaming, "The stream must be stopped at the end"
+
+
+def test_no_motion_moves_nothing(
+    fake: FakeTeensy, answer: Callable[[bool], None]
+) -> None:
+    """--no-motion skips both moving blocks and sends no target."""
+    answer(True)
+    statuses = _statuses(run(_config(), BENCH, SWEEP, motion=False))
+    assert (statuses["single_moves"], statuses["sweep"]) == (
+        "SKIP",
+        "SKIP",
+    ), "Both moving blocks must be skipped"
+    assert statuses["sweep_check"] == "PASS", "The checks still run"
+    assert not _moving(fake), "No SET_TARGET or MOVE_TO may be sent"
+
+
+def test_declined_question_moves_nothing(
+    fake: FakeTeensy, answer: Callable[[bool], None]
+) -> None:
+    """Answering no to both questions leaves the setup where it is."""
+    answer(False)
+    statuses = _statuses(run(_config(), BENCH, SWEEP, motion=True))
+    assert statuses["sweep"] == "SKIP", "A declined sweep is skipped"
+    assert not _moving(fake), "No SET_TARGET or MOVE_TO may be sent"
+
+
+def test_refused_sweep_pose_stops_before_moving(
+    fake: FakeTeensy, answer: Callable[[bool], None]
+) -> None:
+    """A sine pose the firmware refuses stops the sweep before any move."""
+    answer(True)
+    fake.infeasible = lambda coords: coords[2] > 0.35
+    results = run(_config(), BENCH, SWEEP, motion=False)
+    statuses = _statuses(results)
+    assert statuses["sweep_check"] == "FAIL", "The refused pose must fail"
+    assert not _moving(fake), "Nothing may move"
