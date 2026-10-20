@@ -1,6 +1,103 @@
 # MyActuator CAN bus motors
 
-Direct hardware test for MyActuator motors on the shared CAN bus (1 Mbit/s). Commands one or more motors independently with constant or sinusoidal speed profiles, useful for verifying CAN communication, motor responses, and identifying hardware issues.
+MyActuator motors share a Kvaser CAN bus, normally at 1 Mbit/s. Enumerate
+adapters first, inventory motors on an idle bus, then run an explicitly
+chosen motion test. Changing CAN IDs is a separate provisioning operation.
+
+## First checks and expected results
+
+Use the environment provisioned for this machine. `uv run --no-sync`
+uses that environment without syncing it. If provisioning is needed,
+choose **one** CUDA variant:
+
+```bash
+# CUDA 12 (this machine)
+uv sync --extra dev --extra cuda12
+```
+
+```bash
+# CUDA 13 alternative, on a compatible machine
+uv sync --extra dev --extra cuda13
+```
+
+Add `--extra stable-baselines3` to the chosen sync to run the optional
+PPO/SB3 tests. Keep the selected extras on subsequent syncs; a bare
+`uv sync` can remove them.
+
+### 1. Enumerate Kvaser channels — no motor commands
+
+```bash
+uv run --no-sync flowgames-myactuator channels
+```
+
+**Expected:** `Physical Kvaser channel indices: ...`, exit `0`.
+This enumerates CANlib metadata without opening a channel or sending CAN
+frames. Virtual channels cannot reach physical motors and are excluded.
+Adapter discovery does not prove communication with any motor. No physical
+channels gives exit `1`, even if virtual channels exist; use the driver
+checks below.
+
+Choose the physical channel wired to this assembly. With multiple
+adapters, do not assume channel `0`. Global CLI options `--channel` and
+`--bitrate` must appear **before** the subcommand.
+
+### 2. Inventory motors — zero-speed commands on an idle bus
+
+Stop other motor controllers first and prepare the assembly to receive
+zero-speed setpoints. Replace `0` with the verified channel:
+
+```bash
+uv run --no-sync flowgames-myactuator --channel 0 scan
+```
+
+**Expected:** `Responding motor IDs: ...`, exit `0`. This probes IDs 1–32
+with repeated zero-speed A2 commands and collects replies. It changes
+setpoints and can stop a running motor; it is not passive monitoring.
+It does not reprogram CAN IDs. An empty result exits `1`; the logs report
+channel-open failures and silent-bus evidence. Restrict candidates with
+repeated `--motor-id N` options after `scan`.
+
+For one idle L-4010-C expected at ID **21**, try the default rate first,
+then the alternative if necessary:
+
+```bash
+uv run --no-sync flowgames-myactuator --channel 0 --bitrate 1M scan --motor-id 21
+uv run --no-sync flowgames-myactuator --channel 0 --bitrate 500K scan --motor-id 21
+```
+
+The manufacturer's [L-series downloads](https://www.myactuator.com/downloads-lseries)
+include *Motor Motion Protocol V4.2*, which specifies 1 Mbit/s by default
+and 500 kbit/s as the other configurable CAN rate. `--bitrate` changes the
+Kvaser adapter's rate for that invocation; it does not change the motor's
+stored configuration. Success prints `Responding motor IDs: 21`. At this
+ID, the documented standard CAN command address is `0x155` and the reply
+address is `0x255`.
+
+Record the IDs and establish which physical motor each represents before
+motion. Duplicate physical IDs cannot be distinguished by this scan;
+isolate motors when investigating address collisions.
+
+### 3. Run one selected motor — commands motion
+
+This example assumes the scan found motor `1` and 60 RPM is appropriate
+for its attached mechanism. Substitute the verified ID and suitable speed:
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-test \
+    --motor 1=60 --seconds 5 --detect-channel --no-wandb
+```
+
+**Expected:** fresh feedback tracks the requested RPM, only the selected
+motor moves, and it stops after five seconds. Missing/stale feedback is
+not a successful test. The production diagnostic checks configured speed
+limits and attempts to stop and close on exit. `--no-wandb` keeps this
+check in the console.
+
+`--detect-channel` selects the first physical adapter. It does **not**
+try channels until a motor replies. For multiple adapters, omit that flag
+and pin `myactuator.channel` in `local.yaml`; see
+[local configuration](local-config.md). No MyActuator local key is required
+when automatic selection is appropriate.
 
 ## Driver setup
 
@@ -12,18 +109,11 @@ The Python `canlib` package is already declared in `pyproject.toml`, but it requ
     - *Kvaser Drivers for Windows* (required -- provides `canlib32.dll`).
     - *Kvaser CANlib SDK* (recommended -- ships diagnostic tools like `canMonitor`).
 2. **Plug in the Kvaser interface** (e.g. Leaf Light, USBcan) and verify it appears in *Kvaser Hardware* (Start menu) with a non-negative channel index.
-3. **Sync the Python environment** from the repo root:
+3. Provision the environment with the chosen extras from the walkthrough above.
+4. Enumerate adapters without commanding motors:
 
     ```powershell
-    uv sync
-    ```
-
-4. **Sanity-check the bus** with the auto-detect flag -- it enumerates channels and tries each until a motor replies:
-
-    ```powershell
-    $env:GOGGLES_SOCKET = "$env:TEMP\gg-9374.sock"
-    uv run python -m tests.hw_diagnostics.myactuator.actuation_myactuator `
-        --motor 1=60 --detect-channel --seconds 5
+    uv run --no-sync flowgames-myactuator channels
     ```
 
     If you hit `ImportError: canlib` or `canERR_NOTFOUND`, the Kvaser drivers are missing or the device isn't enumerated -- reinstall and re-plug before re-running.
@@ -33,6 +123,41 @@ In the examples below, replace the Linux `GOGGLES_SOCKET=/run/user/$UID/gg-9374.
 ### Linux
 
 Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `canlib` shared library that the Python `canlib` package binds to.
+
+**Install or repair the driver** (wraps steps 1-2 below: downloads linuxcan,
+installs the build prerequisites, registers the kernel module with DKMS,
+installs the CANlib SDK, and finishes with
+`fix-kvaser-driver.sh --persist` so linuxcan -- not the in-kernel
+`kvaser_usb` driver -- owns the adapter from now on; pass a downloaded
+tarball as the argument to skip the download).
+
+Stop CAN applications, then run the installer and verify discovery from the
+repository root:
+
+```bash
+sudo scripts/install-kvaser-driver.sh
+uv run --no-sync flowgames-myactuator channels
+```
+
+**Expected:** both commands exit `0`, and discovery prints
+`Physical Kvaser channel indices: ...`. If only virtual channels exist,
+discovery exits `1`; continue with [Linux troubleshooting](#troubleshooting-linux).
+
+The installer unloads the Kvaser stack, backs up existing Kvaser module
+files for the running kernel under
+`/var/backups/flowgames-linuxcan.*`, and installs a consistent DKMS build.
+This also repairs stale uncompressed `.ko` files shadowing newer compressed
+modules. Other drivers and other kernels' module files are left alone by
+the backup step. Backups survive installation failures; the installer prints
+their location so the previous files remain recoverable.
+
+Success requires one installed file per Kvaser module, matching release
+versions, and loaded modules matching the installed builds. A busy driver,
+failed build, or version mismatch exits with an error. The final `channels`
+check enumerates physical adapters without sending motor commands.
+
+For a fresh installation, the manual steps are below. Use the script above
+for upgrades so existing module files are backed up and verified.
 
 1. **Install build prerequisites** (Debian/Ubuntu). Include `dkms` so the
     driver auto-rebuilds on kernel upgrades (strongly recommended -- see the
@@ -67,7 +192,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     cd canlib && make && sudo make install && sudo ldconfig
     ```
 
-    Either way this builds Kvaser's **proprietary linuxcan kernel
+    Either way this builds Kvaser's **linuxcan kernel
     modules** (`mhydra` for Leaf v2/v3, U100 and other Hydra-generation
     devices; `leaf` for older Leaf Light; plus `usbcanII`, `pciefd`,
     `virtualcan`) **and** `libcanlib.so` under `/usr/lib`.
@@ -77,7 +202,7 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     > SocketCAN `kvaser_usb` driver. Installing only `libcanlib.so`
     > (e.g. as a transitive dependency) is **not enough**: with no
     > linuxcan kernel module loaded, `canlib.getNumberOfChannels()`
-    > returns `0` and `detect_port()` finds nothing, so the hardware test
+    > returns `0` and `detect_channel()` finds nothing, so the hardware test
     > silently skips with *"No Kvaser CAN channel detected"* even though
     > `lsusb` shows the device. You must build the `linuxcan` kernel
     > modules (above) and load one (`sudo modprobe mhydra`).
@@ -94,16 +219,15 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     > NVIDIA module survives kernel bumps -- do the same for linuxcan.
 
 3. **Plug in the Kvaser interface** and verify it enumerates. All three
-    must agree -- the USB device, a loaded linuxcan module, and a non-zero
-    `canlib` channel count:
+    must agree -- the USB device, a loaded physical linuxcan driver, and a
+    physical `canlib` channel:
 
     ```bash
     lsusb | grep -i kvaser                 # USB device present
     lsmod | grep -E 'mhydra|leaf|kvaser'   # linuxcan module loaded
     /usr/sbin/listChannels                 # ships with the SDK
-    # canlib's own view (this is what detect_port uses):
-    uv run python -c "from canlib import canlib; \
-        print('channels:', canlib.getNumberOfChannels())"
+    # Physical channels only; a raw CANlib count also includes virtual ones.
+    uv run --no-sync flowgames-myactuator channels
     ```
 
     If `lsusb` shows the Leaf but `lsmod` is empty and
@@ -120,13 +244,10 @@ Kvaser ships official open-source drivers (`kvaser-linuxcan`) and a userspace `c
     in-kernel SocketCAN driver instead of linuxcan -- see
     [Troubleshooting](#adapter-present-but-canlib-sees-0-channels).
 
-4. **Sync the Python environment and sanity-check the bus**:
+4. **Verify Python sees the adapter**, using the provisioned environment:
 
     ```bash
-    uv sync
-    GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-        tests.hw_diagnostics.myactuator.actuation_myactuator \
-        --motor 1=60 --detect-channel --seconds 5
+    uv run --no-sync flowgames-myactuator channels
     ```
 
     If `listChannels` shows the device but the Python script raises a permissions error, your user isn't in the group that owns `/dev/kvaser_usb*` -- add yourself (typically `dialout` or `plugdev`) and log out/in.
@@ -164,190 +285,225 @@ sudo scripts/fix-kvaser-driver.sh --persist  # + blacklist kvaser_usb so the
                                              #   fix survives reboots/replugs
 ```
 
-`detect_port()` / `scan_bus()` diagnose this state themselves (adapter on
-USB, zero channels) and ERROR-log the same fix, so a dashboard or experiment
-run tells you what to do instead of silently showing no motors.
+`detect_channel()` / `scan_bus()` diagnose this state themselves (adapter on
+USB, no physical channels) and ERROR-log the same fix, including when
+virtual channels exist.
+
+### Channels exist but opening one fails with `Specified device not found (-3)`
+
+CANlib includes virtual channels in `getNumberOfChannels()`. Two channels
+named `Kvaser Virtual CAN` do not mean that the Leaf adapter is available.
+Opening a virtual channel without `ACCEPT_VIRTUAL` produces `-3`; adding
+that flag cannot connect it to physical motors. See
+[Kvaser's virtual-channel example](https://kvaser.com/developer-blog/kvaser-canlib-and-python-part-1-initial-setup/).
+
+The `channels` command excludes virtual channels, and `scan` identifies a
+selected virtual channel before attempting to open it. If the USB adapter
+is present, check its driver binding as above. If `modprobe mhydra` fails,
+inspect the module versions and kernel log:
+
+```bash
+cat /sys/module/kvcommon/version
+modinfo -F version mhydra
+modinfo -n mhydra
+journalctl -k -b --no-pager -g 'mhydra|kvcommon|Unknown symbol' -n 40
+```
+
+`disagrees about version of symbol` / `Unknown symbol` can indicate mixed
+linuxcan module versions. On the issue #216 machine, `kvcommon` was loaded
+at 8.53, while `modprobe` selected an old 8.52 `mhydra.ko` alongside the
+installed 8.53 `mhydra.ko.zst`. All eight linuxcan modules had these duplicate
+files in `/lib/modules/$(uname -r)/updates/dkms/`.
+
+For that condition, stop CAN applications and run from the repository root
+(optionally pass a downloaded linuxcan tarball to the installer):
+
+```bash
+sudo scripts/install-kvaser-driver.sh
+uv run --no-sync flowgames-myactuator channels
+```
+
+The installer backs up the old module files **outside**
+`/lib/modules`, installs the new stack, refreshes module lookup, and checks
+the loaded build identities. Both commands must exit `0`; select the
+physical index reported by `channels` before scanning an idle bus.
 
 ### Scan finds no motors
 
 `ActuatorMyActuator.scan_bus` -- used by the dashboard's `detect_motors` and
-by `--detect-channel` -- classifies a silent scan from bus evidence and logs
+by the CLI `scan` subcommand -- classifies a silent scan from bus evidence and logs
 the verdict:
 
-- **"CAN bus fault … no probe was ever acknowledged"** (ERROR) -- the bus is
-  electrically dead. On CAN, *any* powered, correctly wired node
-  acknowledges every valid frame regardless of protocol, so this cannot be
-  explained by wrong ids or idle motors. Check, in order: CAN_H/CAN_L
+- **"CAN bus fault … no probe was ever acknowledged"** (ERROR) -- the
+  transmit queue did not drain before the timeout. This does not count
+  individual ACKs; error frames and an error-state controller status provide
+  additional evidence of a CAN communication fault. An active CAN node
+  acknowledges correctly received frames regardless of the addressed motor
+  ID, so a wrong motor ID alone does not explain failed transmission.
+  Check, in order: CAN_H/CAN_L
   continuity (and polarity) between the Kvaser and the motor chain, the
   120 Ω termination at **both** bus ends, the common ground, and that every
   node runs at the same bitrate (default 1M). Kvaser DB9 pinout: pin 7 =
   CAN_H, pin 2 = CAN_L, pin 3 = GND.
 - **"bus is alive … but no MyActuator replied"** (WARNING) -- frames are
-  acknowledged, so the wiring is fine; the powered nodes just are not
-  (reachable) MyActuator motors -- ids outside the scanned range, or a
+  acknowledged, so at least one node acknowledges traffic. That does not
+  prove every motor or connection is healthy. Possible causes include
+  unreachable MyActuator motors -- ids outside the scanned range, or a
   different CAN device on the bus.
 
-## What this tests
+With motor power off and the Kvaser's DB9 disconnected, approximately
+60 Ω between the cable's CAN_H and CAN_L is consistent with two 120 Ω
+terminators in parallel. It does not establish H/L polarity or continuity
+all the way to the motor's transceiver. See Kvaser's
+[termination check](https://kvaser.com/developer-blog/how-to-test-your-can-termination-works-correctly/).
 
-- CAN bus communication on channel 0 at 1 Mbit/s
-- Individual motor speed commands and feedback (RPM)
-- Per-motor sinusoidal or constant speed profiles
-- Multiple motors operating simultaneously
+If an L-4010-C still fails at both supported rates, power-cycle the motor
+before retrying at 1M and inspect its green status LED. The *MC Series
+Brushless Servo Driver Manual*, available from the same L-series downloads
+page, describes steady green as normal, slow flashing as a warning, and
+fast flashing as a serious error. Correct supply voltage and termination
+alone do not establish that the motor's controller is running normally.
 
----
+## Production-driver motion diagnostic
 
-## Motor specification format
+The driver holds the shared CAN run lock for its lifetime. Scanning and
+low-level CLI commands take the operator lock and refuse to open a channel
+already in use. If the driver receives another sender's motion or ID-change
+command, its watchdog rejects subsequent motion commands in every control
+mode. Feedback and `stop()` remain available after this fault; close the
+conflicting controller before restarting the driver.
 
-Each `--motor` argument follows:
+Each `get_feedback()` call sends read-only `0x9C` requests for speed/current
+or `0x92` requests for position to all motors and waits up to
+`read_timeout_ms` for fresh feedback. If any motor fails to respond, the read
+raises a timeout; the shared actuator interface logs
+a warning and returns cached feedback. Before the first successful
+measurement, MyActuator raises an error rather than returning an empty
+array.
 
-```
---motor ID=BIAS_RPM[:AMPL_RPM[:FREQ_HZ]]
-```
+Select `--mode speed` (default), `current`, or `position`. Commands and
+feedback use RPM, mA, or revolutions (position feedback modulo one turn).
+Each repeated `--motor` uses `ID=BIAS[:AMPL[:FREQ_HZ]]`. A motor's
+command is `bias + amplitude * sin(2*pi*frequency*time)`; omitted amplitude
+and frequency default to zero. IDs must be unique integers in 1–32. All
+values must be finite and peaks must fit the configured mode limits.
 
-Where:
-- `ID`: CAN motor ID
-- `BIAS_RPM`: Constant speed, or mean of sinusoid (RPM)
-- `AMPL_RPM`: Half-amplitude of sinusoid (RPM, default 0.0 → constant speed)
-- `FREQ_HZ`: Sinusoid frequency in Hz (default 0.0 → constant speed)
-
-## Usage examples
-
-### Multiple motors at constant speeds for 10 seconds
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 31=60 --motor 32=150 --motor 30=0:150:1.0 --seconds 10
-```
-
-### Two motors: forward and reverse
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 1=60 --motor 2=-60
-```
-
-### Single motor with sinusoidal command
-
+Examples assume IDs 1 and 2 have been verified and the selected speeds are
+appropriate for the assembly:
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 1=0:80:1.0 --seconds 20
+# Two motors at opposite constant speeds for five seconds.
+GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-test \
+    --motor 1=60 --motor 2=-60 --seconds 5 --detect-channel --no-wandb
+
+# One motor oscillating between -60 and +60 RPM at 1 Hz.
+GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-test \
+    --motor 1=0:60:1 --seconds 10 --detect-channel --no-wandb
 ```
 
-### Three motors with different sinusoids
+| Option | Meaning |
+| --- | --- |
+| `--mode MODE` | `speed` (default), `current`, or `position` |
+| `--motor ID=SPEC` | Repeated motor reference/sinusoid specification |
+| `--seconds N` | Duration, default 10; `0` runs until interrupted |
+| `--rate-hz N` | Positive command cadence, default 30 Hz |
+| `--detect-channel` | Override the configured channel with the first physical adapter |
+| `--config PATH` | Diagnostic base config; machine-local overlay still applies |
+| `--no-wandb` | Console output only |
+
+## Low-level CAN CLI
+
+`uv run --no-sync flowgames-myactuator` and
+`uv run --no-sync python -m flowgames.actuation.hw.myactuator.cli` are
+equivalent entry points. Use `--help` or `<subcommand> --help` to inspect
+arguments without opening a CAN channel. `--channel N` defaults to `0` and
+`--bitrate RATE` defaults to `1M`; both precede the subcommand.
+
+### Optional provisioning: read one isolated motor's ID
+
+Power only the motor being provisioned. `read-id` queries shared
+configuration address `0x300`; multiple powered motors can reply on that
+same address. It is not an inventory command for an assembled bus.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 1=50 --motor 2=0:80:2.0 --motor 3=-30:20:0.5 --seconds 30
+uv run --no-sync flowgames-myactuator --channel 0 read-id
 ```
 
-### Run indefinitely (Ctrl+C to stop)
+**Expected:** a decoded CAN ID and exit `0`; no reply gives exit `1`.
+Use `scan` for inventory of an idle multi-motor bus.
+
+### Optional provisioning: assign a new ID
+
+`set-id` permanently changes the address. It belongs only in deliberate
+provisioning, not routine testing. Isolate the intended motor and choose
+its planned ID first: the shared-address write can assign the same ID to
+multiple motors if they are powered together.
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 1=60 --seconds 0
+# Only when deliberately assigning ID 11 to the sole powered motor.
+uv run --no-sync flowgames-myactuator --channel 0 set-id 11 --verify
 ```
 
-### Auto-detect Kvaser CAN channel
+**Expected:** acknowledgement and matching readback, exit `0`. A missing
+or mismatched response gives exit `1`.
+
+### Bounded speed commands
+
+The low-level CLI uses RPM directly and does not load production-driver
+speed limits. Prefer the production diagnostic above for routine motion
+checks. Example for a verified motor and appropriate speed:
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    tests.hw_diagnostics.myactuator.actuation_myactuator \
-    --motor 1=60 --detect-channel
+uv run --no-sync flowgames-myactuator --channel 0 \
+    speed --motor 1=60 --seconds 5 --monitor
 ```
 
-## Parameters
+Every motor receives a stop attempt after completion. Ctrl-C, SIGTERM,
+and Python exceptions also attempt stopping. `--no-stop` suppresses only
+the stop after normal completion. It is an advanced option that leaves
+motors running when the process exits; it is not part of this walkthrough.
+Cleanup cannot run after SIGKILL or loss of power.
 
-- `--motor ID=SPEC`: Motor specification (repeatable; can specify multiple motors)
-- `--seconds N`: Duration in seconds (0 = run indefinitely until Ctrl+C)
-- `--detect-channel`: Auto-detect the Kvaser CAN channel
+**Expected:** requested speed feedback, then stop acknowledgements.
+Unconfirmed stops return a nonzero exit status. An acknowledgement confirms
+receipt, not a measured stationary shaft; verify physical stopping.
 
----
+| Option | Meaning |
+| --- | --- |
+| `--motor ID=RPM` | Unique motor ID and finite target RPM; repeatable |
+| `--seconds N` | Default 10; `0` sends the startup burst, then stops unless `--no-stop` |
+| `--send-rate-hz N` | Default 20; `0` sends only the startup burst |
+| `--startup-burst N` | Initial command repetitions, default 3 |
+| `--inter-frame-delay-ms N` | Delay between motor writes, default 2 |
+| `--monitor` | Log feedback during the command |
+| `--read-timeout-ms N` | Positive read timeout, default 50 |
+| `--stop-ack-timeout N` | Positive acknowledgement budget, default 1 second |
 
-## MyActuator CAN CLI
-
-Lower-level CLI for direct motor control, CAN ID configuration, and debugging. Conservative multi-motor strategy: refreshes setpoints periodically, repeats initial commands, inserts delays between writes, and flushes TX after each write.
-
-It is a provisioning tool (its `set-id` permanently rewrites motor
-firmware CAN IDs), living next to the protocol it wraps in
-`src/flowgames/actuation/hw/myactuator/cli/`. Besides `python -m
-flowgames.actuation.hw.myactuator.cli` shown below, an installed
-environment also exposes it as the `flowgames-myactuator` console script.
-
-### Commands
-
-#### Read CAN ID of connected motor
-
-Reads the CAN ID of the only motor powered on the bus.
+### Stop verified motor IDs
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli read-id
+uv run --no-sync flowgames-myactuator --channel 0 \
+    stop --motor-id 1 --motor-id 2
 ```
 
-#### Set CAN ID
+Every listed motor gets an attempt even if an earlier write fails. Exit
+`0` requires successful writes and acknowledgements from all listed motors;
+otherwise exit `1`. The stop command must use the same channel and IDs as
+the motion command.
 
-Sets the CAN ID of the only powered motor on the bus. **Warning: only one motor should be powered**.
+## Latency benchmark
+
+The benchmark uses the same `--mode` and `--motor ID=BIAS[:AMPL[:FREQ]]`
+as the motion diagnostic and commands motion:
 
 ```bash
-# Set motor CAN ID to 11
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli set-id 11
-
-# Set and verify
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli set-id 11 --verify
+GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-benchmark \
+    --motor 1=60 --seconds 10 --rate-hz 30 --detect-channel --no-wandb
 ```
 
-#### Run motors at constant speed
-
-Send speed commands to one or more motors for a fixed duration.
-
-```bash
-# Run two motors for 10 seconds, then stop
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
-    speed --motor 31=200 --motor 32=500 --seconds 10
-
-# Monitor motor replies while running
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
-    speed --motor 31=200 --motor 32=500 --seconds 10 --monitor
-
-# Send once and keep running (no automatic stop)
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
-    speed --motor 31=200 --motor 32=500 --seconds 0 --no-stop --send-rate-hz 0
-```
-
-#### Stop motors
-
-Send stop command to one or more motors.
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9374.sock uv run python -m \
-    flowgames.actuation.hw.myactuator.cli \
-    stop --motor-id 31 --motor-id 32
-```
-
-### CLI Parameters
-
-**Common options:**
-- `--channel N`: Kvaser channel index (default: 0)
-- `--bitrate RATE`: CAN bitrate (1M, 500K, 250K, 125K, etc.; default: 1M)
-
-**speed command:**
-- `--motor ID=SPEED_RPM`: Motor ID and target speed in RPM (repeatable)
-- `--seconds N`: Duration before stopping (0 = send-once mode)
-- `--send-rate-hz N`: Re-send commands at this rate (0 = send-once)
-- `--startup-burst N`: Repeat initial command batch N times (default: 3)
-- `--inter-frame-delay-ms N`: Delay between writes to different motors (default: 2.0 ms)
-- `--monitor`: Log motor replies while running
-- `--no-stop`: Do not send stop command at the end
-- `--read-timeout-ms N`: CAN read timeout (default: 50 ms)
-- `--stop-ack-timeout N`: Wait time for stop acknowledgements (default: 1.0 s)
+It measures `apply()` and `get_feedback()` call durations, including status
+requests and the feedback wait. It does **not** measure per-motor CAN
+request/reply round trips: the RX thread receives replies asynchronously.
+The old `--rpm`, `--motor-id`, and `--feedback-timeout-ms`
+benchmark options are unsupported. Duration and rate must be finite and
+positive. Unlike the actuation diagnostic, `--seconds 0` is rejected.

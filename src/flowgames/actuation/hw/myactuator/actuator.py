@@ -3,16 +3,16 @@
 Threading model
 ---------------
 A dedicated daemon RX thread (:meth:`ActuatorMyActuator._rx_loop`)
-continuously drains CAN replies and updates timestamped feedback. The
-command path (:meth:`_apply_command`) only *writes* frames and never
-blocks waiting for replies, so command throughput is bounded by the CAN
-write time, not by motor reply latency -- this is what makes
-high-frequency control possible.
+continuously drains CAN replies and updates timestamped feedback. Speed and
+current commands write frames without waiting for replies. Position commands
+acquire an accurate multi-turn reference after initialization or a mode change;
+subsequent commands retain that reference revolution until the mode changes.
 
-Feedback freshness is tracked per motor: :meth:`_get_feedback` returns
-``NaN`` for any motor that has not produced a fresh reply within
-``config.feedback_stale_after_s`` so a disconnected / silent motor is
-distinguishable from a genuinely stopped one.
+Feedback reads request status (0x9C) in speed/current mode or accurate position
+(0x92) in position mode, independently of command acknowledgements.
+
+Every feedback read requires a fresh reply from every motor within
+``config.read_timeout_ms``; missing replies raise a feedback timeout.
 
 Every process on a Kvaser channel hears the others' frames, so the driver
 holds the run lock on its channel (:class:`flowgames.can.CanBusLock`)
@@ -31,7 +31,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import goggles as gg
 import numpy as np
@@ -41,17 +41,22 @@ from flowgames.can import (
     ERROR_FRAME_FLAG,
     CanBitrate,
     CanBusLock,
-    detect_channels,
-    log_missing_channels,
+    diagnose_missing_channels,
     to_canlib_bitrate,
 )
+from flowgames.utils import TimeoutError as FeedbackTimeoutError
 from flowgames.utils import synchronized
 
 from .config import ActuatorConfigMyActuator
 from .protocol import (
     CANID_CONFIG_ARB_ID,
     DEG_S_PER_RPM,
+    MyActuatorCurrentCommand,
     MyActuatorFeedback,
+    MyActuatorPositionCommand,
+    MyActuatorPositionFeedback,
+    MyActuatorReadPositionCommand,
+    MyActuatorReadStatusCommand,
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -82,12 +87,19 @@ except BaseException:  # pragma: no cover - driver-absent path
 # from "bus faulted while we transmitted".
 _STAT_ERROR_MASK = 0x7
 
-# Blocking timeout (ms) for each RX-thread ``ch.read`` call. Small so the
-# thread reacts quickly to shutdown without busy-spinning.
+# RX lock-acquisition timeout and idle backoff (ms). CAN reads themselves
+# are nonblocking so they do not hold up motor commands.
 _RX_READ_TIMEOUT_MS = 5
 
 # Poll interval while ``wait=True`` blocks until motors reach setpoint.
 _WAIT_POLL_S = 0.002
+
+# Kvaser ChannelCap.VIRTUAL, stored in ChannelData.channel_cap.
+_CHANNEL_CAP_VIRTUAL = 0x00010000
+
+# Log the no-channel diagnosis once per process: paths (detect_channel,
+# scan_bus) may retry many times and must not spam the same error.
+_no_channel_diagnosis_logged = threading.Event()
 
 
 @dataclass
@@ -127,10 +139,12 @@ def _can_no_msg_type() -> type[BaseException]:
 class ActuatorMyActuator(Actuator):
     """Hardware actuator for MyActuator L-series motors over Kvaser CAN.
 
-    Supports closed-loop speed control (A2 command) for one or more motors
-    on a shared CAN bus. The public interface uses RPM; the CAN wire format
-    uses deg/s (0.01 deg/s per LSB). Feedback (speed, temperature, current,
-    angle) is decoded by a background thread from motor replies.
+    Supports speed (A2), current (A1) and absolute position (A4) control
+    on a shared CAN bus. Speed uses RPM publicly and deg/s on CAN
+    (0.01 deg/s per LSB). Current uses mA publicly and A on CAN;
+    position uses orientation from encoder zero modulo one turn publicly,
+    and absolute degrees on CAN. A background thread decodes status and
+    accurate 0x92 positions.
     """
 
     hw: bool = True
@@ -143,7 +157,7 @@ class ActuatorMyActuator(Actuator):
 
         Raises:
             ImportError: If the canlib package or Kvaser drivers are absent.
-            ValueError: If the actuation mode is not 'speed'.
+            ValueError: If the actuation mode is unsupported.
             CanBusBusyError: If an operator tool, such as the CLI or the
                 dashboard's bus scan, holds the channel; nothing is sent.
         """
@@ -155,10 +169,10 @@ class ActuatorMyActuator(Actuator):
                 "but is not available on this machine."
             )
 
-        if self.mode != "speed":
+        if self.mode not in ("speed", "current", "position"):
             raise ValueError(
                 f"Unsupported actuation mode '{self.mode}' for MyActuator. "
-                "Only 'speed' mode is supported."
+                "Supported modes are speed, current, position."
             )
 
         self.config = config
@@ -174,18 +188,40 @@ class ActuatorMyActuator(Actuator):
                 config.max_actuation_speed,  # pyright: ignore[reportArgumentType]
             )
         )
+        self._max_current = dict(
+            zip(
+                self.motor_ids,
+                cast(tuple[float, ...], config.max_actuation_current),
+            )
+        )
+        self._position_min = dict(
+            zip(self.motor_ids, cast(tuple[float, ...], config.position_min))
+        )
+        self._position_max = dict(
+            zip(self.motor_ids, cast(tuple[float, ...], config.position_max))
+        )
+        self._position_tolerance = dict(
+            zip(
+                self.motor_ids,
+                cast(tuple[float, ...], config.position_tolerance),
+            )
+        )
+        self._position_revolution: dict[int, int] = {}
+        self._last_position: dict[int, float] = {}
+        self._last_position_ts: dict[int, int] = {}
         self.inter_frame_delay_s = config.inter_frame_delay_s
         self.read_timeout_ms = config.read_timeout_ms
-        self._feedback_stale_after_s = config.feedback_stale_after_s
         self._wait_timeout_s = config.wait_timeout_s
 
         self._last_feedback: dict[int, MyActuatorFeedback] = {}
-        self._last_feedback_ts: dict[int, float] = {}
-        self._fb_lock = threading.Lock()
-        # A fault latched by the RX thread; guarded by ``_fb_lock``.
+        self._last_feedback_ts: dict[int, int] = {}
+        self._synchronization_lock = threading.RLock()
+        self._fb_condition = threading.Condition(self._synchronization_lock)
+        self._fault_lock = threading.Lock()
         self._fault: str | None = None
         self._rx_stop = threading.Event()
         self._closed = False
+        self._mode_generation = 0
         # canlib raises CanNoMsg on a read timeout (the normal "no frame
         # available" signal). A missing attribute (mocked module) degrades
         # to never matching, so real errors are never misread as timeouts.
@@ -200,14 +236,20 @@ class ActuatorMyActuator(Actuator):
         )
         self._bus_lock = CanBusLock(config.channel, "run")
         self._ch = self._open_locked_channel(config.channel, bitrate)
-        self._summary_logger.info("MyActuator CAN channel opened.")
-
-        self._rx_thread = threading.Thread(
-            target=self._rx_loop,
-            name=f"myactuator-rx-{config.name}",
-            daemon=True,
-        )
-        self._rx_thread.start()
+        try:
+            self._summary_logger.info("MyActuator CAN channel opened.")
+            self._rx_thread = threading.Thread(
+                target=self._rx_loop,
+                name=f"myactuator-rx-{config.name}",
+                daemon=True,
+            )
+            self._rx_thread.start()
+        except BaseException:
+            self._closed = True
+            self._rx_stop.set()
+            self._close_scan_channel(self._ch)
+            self._bus_lock.release()
+            raise
 
     def _open_locked_channel(self, channel: int, bitrate: int) -> Any:
         """Takes the run lock, then opens the channel and goes bus-on.
@@ -240,7 +282,7 @@ class ActuatorMyActuator(Actuator):
     # ------------------------------------------------------------------ #
     # Background RX
     # ------------------------------------------------------------------ #
-    def _rx_loop(self) -> None:
+    def _rx_loop(self) -> None:  # noqa: PLR0912
         """Continuously drain CAN replies into timestamped feedback state.
 
         Runs on a dedicated daemon thread. Only ``CanNoMsg`` (the read
@@ -254,8 +296,18 @@ class ActuatorMyActuator(Actuator):
 
         while not self._rx_stop.is_set():
             try:
-                frame = self._ch.read(timeout=_RX_READ_TIMEOUT_MS)
+                if not self._synchronization_lock.acquire(
+                    timeout=_RX_READ_TIMEOUT_MS / 1000.0
+                ):
+                    continue
+                try:
+                    if self._rx_stop.is_set():
+                        return
+                    frame = self._ch.read(timeout=0)
+                finally:
+                    self._synchronization_lock.release()
             except self._CanNoMsg:
+                self._rx_stop.wait(_RX_READ_TIMEOUT_MS / 1000.0)
                 continue
             except Exception as exc:  # real bus/hardware error
                 consecutive_errors += 1
@@ -280,26 +332,60 @@ class ActuatorMyActuator(Actuator):
             motor_id = rx_to_motor.get(frame.id)
             if (
                 motor_id is None
+                or frame.flags & ERROR_FRAME_FLAG
                 or frame.dlc != 8
                 or len(frame.data) < 8
-                or frame.data[0] != MyActuatorFeedback.REPLY_COMMAND_BYTE
+                or frame.data[0]
+                not in (*MyActuatorFeedback.REPLY_COMMAND_BYTES, 0x92)
             ):
                 continue
 
             try:
-                feedback = MyActuatorFeedback.from_bytes(
-                    motor_id=motor_id, data=bytes(frame.data)
+                decoder = (
+                    MyActuatorPositionFeedback
+                    if frame.data[0] == 0x92
+                    else MyActuatorFeedback
                 )
+                feedback = decoder.from_bytes(motor_id, bytes(frame.data))
             except ValueError as exc:
                 self._episodic_logger.warning(
-                    f"Failed to decode A2 reply from motor {motor_id}: {exc}"
+                    f"Failed to decode status reply from motor "
+                    f"{motor_id}: {exc}"
                 )
                 continue
 
-            now = time.perf_counter()
-            with self._fb_lock:
-                self._last_feedback[motor_id] = feedback
-                self._last_feedback_ts[motor_id] = now
+            received_at = frame.timestamp
+            # close() joins RX while holding the shared lock. Use bounded
+            # acquisition so shutdown cannot strand RX waiting for that lock.
+            while not self._rx_stop.is_set():
+                if not self._synchronization_lock.acquire(
+                    timeout=_RX_READ_TIMEOUT_MS / 1000.0
+                ):
+                    continue
+                try:
+                    self._record_feedback(feedback, received_at)
+                finally:
+                    self._synchronization_lock.release()
+                break
+
+    def _record_feedback(
+        self,
+        feedback: MyActuatorFeedback | MyActuatorPositionFeedback,
+        received_at: int,
+    ) -> None:
+        """Cache feedback while holding the feedback condition lock.
+
+        Args:
+            feedback: Decoded status or accurate multi-turn position sample.
+            received_at: Arrival timestamp on the CANlib channel clock.
+        """
+        if isinstance(feedback, MyActuatorPositionFeedback):
+            self._last_position[feedback.motor_id] = feedback.angle_deg
+            self._last_position_ts[feedback.motor_id] = received_at
+        else:
+            self._last_feedback[feedback.motor_id] = feedback
+            self._last_feedback_ts[feedback.motor_id] = received_at
+        self._fb_condition.notify_all()
 
     def _on_another_senders_command(
         self, arb_id: int, motor_id: int | None, data: bytes
@@ -321,12 +407,19 @@ class ActuatorMyActuator(Actuator):
             f"Another sender sent {command} {where}. Close any other tool "
             "on the bus during a run."
         )
-        with self._fb_lock:
+        with self._fault_lock:
             first = self._fault is None
             if first:
                 self._fault = fault
         if first:
             self._summary_logger.error(f"MyActuator fault: {fault}")
+
+    def _raise_if_faulted(self) -> None:
+        """Reject motion after another sender has interfered with the motors."""
+        with self._fault_lock:
+            fault = self._fault
+        if fault is not None:
+            raise RuntimeError(f"MyActuator fault: {fault}")
 
     # ------------------------------------------------------------------ #
     # Command path
@@ -336,8 +429,9 @@ class ActuatorMyActuator(Actuator):
 
         Disambiguation rule (intentionally fixed, not guessed per-call):
         a command is treated as **motor-ID-keyed** iff *every* key is a
-        configured motor ID; otherwise it is treated as **positional** and
-        remapped through ``self.motor_ids``.
+        configured motor ID; otherwise all keys must be valid **positional**
+        indices and are remapped through ``self.motor_ids``. Invalid keys
+        raise before any frame is sent.
 
         This is unambiguous for full commands. It is *inherently*
         ambiguous for a strict subset whose keys also happen to be valid
@@ -349,73 +443,132 @@ class ActuatorMyActuator(Actuator):
         """
         if not command:
             return command
+        if any(type(key) is not int or key < 0 for key in command):
+            raise ValueError("Motor keys must be non-negative integers.")
         if all(k in self.motor_ids for k in command):
             return command
-        return {
-            self.motor_ids[k]: v
-            for k, v in command.items()
-            if k < len(self.motor_ids)
-        }
+        if not all(k < len(self.motor_ids) for k in command):
+            raise ValueError(
+                "Command keys must all be configured CAN IDs or valid "
+                "positional indices; unknown or mixed keys are invalid."
+            )
+        return {self.motor_ids[k]: v for k, v in command.items()}
 
     @synchronized
     def _apply_command(
         self, command: ActuationCommand, wait: bool = False
     ) -> dict:
-        """Send A2 speed commands to motors (write-only, non-blocking).
+        """Send normalized speed, current or position commands.
 
-        Converts normalized commands (RPM domain) to the wire unit
-        (deg/s) and writes one frame per addressed motor. Replies are
-        consumed asynchronously by the RX thread, so this method does not
-        block on motor latency -- enabling high-frequency control.
+        Converts normalized RPM/mA/turn references to CAN units and writes
+        one frame per addressed motor. Replies are
+        consumed asynchronously by the RX thread. The first position command
+        after a mode change requests accurate feedback before choosing a target.
 
         Args:
-            command: Motor key -> normalized speed in [-1, 1]. Accepts
+            command: Motor key -> normalized reference in [-1, 1]. Accepts
                 CAN motor ID keys or 0-based positional indices.
-            wait: If True, block (bounded by ``config.wait_timeout_s``)
-                until every addressed motor's measured speed is within
-                tolerance of its setpoint.
+            wait: If True, poll for up to ``config.wait_timeout_s``
+                until every addressed motor's measured state is within
+                tolerance of its setpoint or the deadline expires. A missed
+                setpoint deadline logs a warning in every mode.
 
         Returns:
-            An empty dict: hardware publishes nothing.
+            Empty publish data.
 
         Raises:
-            RuntimeError: If a fault was latched; every later call raises
-                too, so the controller ends the run with ``fatal()``.
+            ValueError: If an encoded target is invalid.
+            RuntimeError: If the channel is closed, a bus fault is latched,
+                or the mode is unsupported.
+            FeedbackTimeoutError: If the initial position reference is missing.
+            TimeoutError: If a blocking initial position reference times out.
         """
-        with self._fb_lock:
-            fault = self._fault
-        if fault is not None:
-            raise RuntimeError(f"MyActuator fault: {fault}")
-
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
+        self._raise_if_faulted()
         command = self._remap_command(command)
         motors = [
             (mid, command[mid]) for mid in self.motor_ids if mid in command
         ]
-        self._send_speeds(motors)
+
+        # Establish a fixed revolution from fresh feedback for each addressed
+        # motor. Cached RX samples never initialize a position trajectory.
+        if self.mode == "position" and any(
+            mid not in self._position_revolution for mid, _ in motors
+        ):
+            self._last_position_ts.clear()
+            try:
+                self._get_feedback()
+            except FeedbackTimeoutError as exc:
+                if wait:
+                    raise TimeoutError(
+                        "MyActuator position reference timed out (wait=True)."
+                    ) from exc
+                raise
+            self._position_revolution.update(
+                {
+                    mid: math.floor(self._last_position[mid] / 360.0)
+                    for mid, _ in motors
+                    if mid not in self._position_revolution
+                }
+            )
+
+        self._raise_if_faulted()
+        targets = self._send_commands(motors)
 
         if wait and motors:
-            self._wait_until_reached(dict(motors))
+            self._wait_until_reached(targets)
 
         return {}
 
-    def _send_speeds(self, motors: list[tuple[int, float]]) -> None:
-        """Writes one A2 speed frame per motor.
+    def _send_commands(
+        self, motors: list[tuple[int, float]]
+    ) -> dict[int, float]:
+        """Encode and write a batch while the caller holds the command lock.
 
         Args:
-            motors: (motor ID, normalized speed in [-1, 1]) pairs.
+            motors: Motor IDs and normalized mode-specific references.
+
+        Returns:
+            Targets in the public units used by the feedback wait.
         """
-        for motor_id, speed_normalized in motors:
-            speed_rpm = speed_normalized * self._max_speed[motor_id]
-            speed_dps = speed_rpm * DEG_S_PER_RPM
-            cmd_msg = MyActuatorSpeedCommand(
-                motor_id=motor_id, speed_dps=speed_dps
-            )
-            self._ch.write(
-                _Frame(id_=tx_id(motor_id), data=cmd_msg.to_bytes(), dlc=8)
-            )
+        # Encode the whole batch before writing so invalid limits never leave
+        # a partially submitted command batch.
+        messages = []
+        targets: dict[int, float] = {}
+        for motor_id, normalized in motors:
+            targets[motor_id] = self._command_target(motor_id, normalized)
+            if self.mode == "speed":
+                cmd_msg = MyActuatorSpeedCommand(
+                    motor_id,
+                    targets[motor_id] * DEG_S_PER_RPM,
+                )
+            elif self.mode == "current":
+                # A1 resolves 10 mA. Quantize the cap down so rounding cannot
+                # exceed a configured physical current limit.
+                cap = math.floor(self._max_current[motor_id] / 10.0)
+                raw = max(
+                    -cap,
+                    min(
+                        cap,
+                        round(targets[motor_id] / 10.0),
+                    ),
+                )
+                cmd_msg = MyActuatorCurrentCommand(motor_id, raw / 100.0)
+            elif self.mode == "position":
+                cmd_msg = self._position_command(motor_id, targets[motor_id])
+                targets[motor_id] = cmd_msg.angle_deg / 360.0
+            else:
+                raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
+            messages.append((motor_id, cmd_msg.to_bytes()))
+
+        for motor_id, payload in messages:
+            self._ch.write(_Frame(id_=tx_id(motor_id), data=payload, dlc=8))
             self._flush_tx()
             if self.inter_frame_delay_s > 0:
                 time.sleep(self.inter_frame_delay_s)
+
+        return targets
 
     def _flush_tx(self, timeout_ms: int = 20) -> None:
         """Flush queued TX frames if the backend supports writeSync."""
@@ -423,36 +576,109 @@ class ActuatorMyActuator(Actuator):
         if callable(write_sync):
             write_sync(timeout_ms)
 
-    def _wait_until_reached(
-        self, motors: dict[int, float], tolerance: float = 0.05
-    ) -> None:
-        """Block until measured speed reaches setpoint, or timeout.
-
-        Implements the base ``apply(wait=True)`` contract ("block until
-        the actuator reaches the commanded state") rather than a fixed
-        sleep. Bounded by ``config.wait_timeout_s``; a timeout is logged,
-        not raised, so a single sluggish motor cannot wedge the control
-        loop.
+    def _position_command(
+        self, motor_id: int, target: float
+    ) -> MyActuatorPositionCommand:
+        """Encode a target within the established revolution in centidegrees.
 
         Args:
-            motors: Motor ID -> normalized setpoint in [-1, 1].
+            motor_id: Configured CAN motor ID with accurate position feedback.
+            target: Target in revolutions within the reference revolution.
+
+        Returns:
+            Position command with a quantized angle and speed cap in deg/s.
+
+        Raises:
+            ValueError: If the target exceeds the signed CAN range.
+        """
+        revolution = self._position_revolution[motor_id]
+        low = math.ceil((revolution + self._position_min[motor_id]) * 36000)
+        high = math.floor((revolution + self._position_max[motor_id]) * 36000)
+        raw = max(low, min(high, round((revolution + target) * 36000)))
+        if not -(2**31) <= raw <= 2**31 - 1:
+            raise ValueError("Position target exceeds the CAN range.")
+        return MyActuatorPositionCommand(
+            motor_id, raw / 100.0, self._max_speed[motor_id] * DEG_S_PER_RPM
+        )
+
+    def _command_target(self, motor_id: int, normalized: float) -> float:
+        """Convert a normalized reference to public mode units.
+
+        Args:
+            motor_id: Configured CAN motor ID.
+            normalized: Reference in [-1, 1].
+
+        Returns:
+            Target in RPM, mA, or revolutions from encoder zero.
+
+        Raises:
+            RuntimeError: If the active mode is unsupported.
+        """
+        if self.mode == "speed":
+            return normalized * self._max_speed[motor_id]
+        if self.mode == "current":
+            return normalized * self._max_current[motor_id]
+        if self.mode == "position":
+            low = self._position_min[motor_id]
+            return low + (normalized + 1) / 2 * (
+                self._position_max[motor_id] - low
+            )
+        raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
+
+    def _wait_until_reached(
+        self, targets: dict[int, float], tolerance: float = 0.05
+    ) -> None:
+        """Wait for fresh mode-specific measurements within tolerance.
+
+        Polls until all addressed motors reach their targets or
+        ``config.wait_timeout_s`` expires. Each feedback read uses its full
+        ``config.read_timeout_ms`` timeout. Expiry logs a warning in every mode.
+
+        Args:
+            targets: Motor ID -> target in RPM, mA, or turns from encoder zero.
+                Position targets include CAN rounding and limit clamping.
             tolerance: Fraction of each motor's max speed used as the
                 "reached" band.
-        """
-        targets = {
-            mid: norm * self._max_speed[mid] for mid, norm in motors.items()
-        }
-        deadline = time.perf_counter() + self._wait_timeout_s
 
-        while time.perf_counter() < deadline:
-            feedback = self._get_feedback()
+        Raises:
+            RuntimeError: If the mode changes during the wait.
+        """
+        deadline = time.perf_counter() + self._wait_timeout_s
+        generation = self._mode_generation
+
+        while True:
+            self._raise_if_faulted()
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                break
+            if generation != self._mode_generation:
+                raise RuntimeError(
+                    "Actuation mode changed while waiting for target."
+                )
+            try:
+                feedback = self._get_feedback()
+            except FeedbackTimeoutError:
+                # Preserve wait=True's warning-only setpoint timeout.
+                time.sleep(_WAIT_POLL_S)
+                continue
+            if generation != self._mode_generation:
+                raise RuntimeError(
+                    "Actuation mode changed while waiting for target."
+                )
+            self._raise_if_faulted()
             reached = True
             for idx, mid in enumerate(self.motor_ids):
                 if mid not in targets:
                     continue
                 measured = feedback[idx]
-                band = tolerance * max(self._max_speed[mid], 1.0)
-                if math.isnan(measured) or abs(measured - targets[mid]) > band:
+                if self.mode == "position":
+                    measured = self._last_position[mid] / 360.0
+                    band = self._position_tolerance[mid]
+                elif self.mode == "current":
+                    band = max(10.0, 0.01 * self._max_current[mid])
+                else:
+                    band = tolerance * max(self._max_speed[mid], 1.0)
+                if abs(measured - targets[mid]) > band:
                     reached = False
                     break
             if reached:
@@ -468,62 +694,180 @@ class ActuatorMyActuator(Actuator):
     # Feedback
     # ------------------------------------------------------------------ #
     @synchronized
-    def _get_feedback(self) -> np.ndarray:
-        """Return latest per-motor speed in RPM, NaN if stale.
+    def get_feedback(self) -> np.ndarray:
+        """Return a complete sample, failing startup until all motors reply.
 
-        A motor that has never replied, or whose last reply is older than
-        ``config.feedback_stale_after_s``, is reported as ``NaN`` so a
-        disconnected / silent motor is not mistaken for one that is
-        commanded to (and actually at) zero speed.
+        After the first successful read, return the last complete sample
+        on communication failures.
 
         Returns:
-            Speed in RPM for each configured motor, shape (n_motors,).
+            Feedback in configured motor order and public mode units.
+
+        Raises:
+            FeedbackTimeoutError: If no complete sample has been acquired.
         """
-        now = time.perf_counter()
-        speeds: list[float] = []
-        with self._fb_lock:
-            for mid in self.motor_ids:
-                ts = self._last_feedback_ts.get(mid)
-                if ts is None or (now - ts) > self._feedback_stale_after_s:
-                    speeds.append(float("nan"))
-                else:
-                    speeds.append(
-                        float(self._last_feedback[mid].speed_dps)
-                        / DEG_S_PER_RPM
-                    )
-        return np.array(speeds, dtype=float)
+        feedback = super().get_feedback()
+        if feedback.shape != (len(self.motor_ids),):
+            raise FeedbackTimeoutError(
+                "MyActuator has no complete feedback sample; "
+                "all configured motors must reply before startup."
+            )
+        return feedback
+
+    @synchronized
+    def _get_feedback(self) -> np.ndarray:
+        """Read fresh RPM, mA or turns from encoder zero, according to mode.
+
+        Condition.wait_for releases the shared RLock while waiting, including
+        when called from apply(wait=True).
+
+        Returns:
+            Feedback in RPM, mA, or revolutions from encoder zero, modulo
+            one turn.
+
+        Raises:
+            RuntimeError: If the CAN channel is closed.
+            FeedbackTimeoutError: If any motor does not reply within
+                read_timeout_ms, or the mode changes.
+        """
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
+        mode = self.mode
+        generation = self._mode_generation
+        timestamps = (
+            self._last_position_ts
+            if mode == "position"
+            else self._last_feedback_ts
+        )
+        requested_at: dict[int, int] = {}
+        for mid in self.motor_ids:
+            try:
+                request = (
+                    MyActuatorReadPositionCommand(mid)
+                    if mode == "position"
+                    else MyActuatorReadStatusCommand(mid)
+                )
+                frame = _Frame(id_=tx_id(mid), data=request.to_bytes(), dlc=8)
+                # Same channel clock and timer scale as Frame.timestamp.
+                requested_at[mid] = self._ch.readTimer()
+                self._ch.write(frame)
+            except Exception as exc:
+                self._episodic_logger.warning(
+                    f"Status request failed for motor {mid}: {exc}"
+                )
+
+        def is_fresh(mid: int) -> bool:
+            """Return whether the motor replied since its request."""
+            if mid not in timestamps or mid not in requested_at:
+                return False
+            # CANlib timestamps wrap at 32 bits; readTimer() may be signed.
+            # Modular ordering assumes replies are less than half a timer
+            # cycle apart. Equal ticks are indistinguishable at this scale.
+            elapsed = (timestamps[mid] - requested_at[mid]) & 0xFFFFFFFF
+            return elapsed < 0x80000000
+
+        with self._fb_condition:
+            complete = self._fb_condition.wait_for(
+                lambda: (
+                    generation != self._mode_generation
+                    or all(is_fresh(mid) for mid in self.motor_ids)
+                ),
+                timeout=self.read_timeout_ms / 1000.0,
+            )
+            if not complete:
+                missing = [mid for mid in self.motor_ids if not is_fresh(mid)]
+                raise FeedbackTimeoutError(
+                    "MyActuator feedback timed out after "
+                    f"{self.read_timeout_ms}ms "
+                    f"waiting for motors {missing}."
+                )
+            if generation != self._mode_generation:
+                raise FeedbackTimeoutError(
+                    "Actuation mode changed during feedback read."
+                )
+            if mode == "position":
+                values = [
+                    (self._last_position[mid] / 360.0) % 1.0
+                    for mid in self.motor_ids
+                ]
+            elif mode == "current":
+                values = [
+                    self._last_feedback[mid].iq_a * 1000.0
+                    for mid in self.motor_ids
+                ]
+            else:
+                values = [
+                    float(self._last_feedback[mid].speed_dps) / DEG_S_PER_RPM
+                    for mid in self.motor_ids
+                ]
+        return np.array(values, dtype=float)
 
     # ------------------------------------------------------------------ #
     # Mode / lifecycle
     # ------------------------------------------------------------------ #
+    @synchronized
     def set_mode(self, mode: str) -> None:
-        """Set the actuation mode.
+        """Select subsequent command/feedback units without issuing a target.
+
+        Stop the old loop before changing units. The next apply() selects
+        the physical loop through its CAN opcode.
 
         Args:
-            mode: Actuation mode to set.
+            mode: One of "speed", "current", or "position".
 
         Raises:
-            ValueError: If mode is not 'speed'.
+            ValueError: If the mode is invalid.
+            RuntimeError: If the channel is closed or a motor cannot stop.
         """
-        if mode != "speed":
+        if mode not in ("speed", "current", "position"):
             raise ValueError(
-                f"Unsupported actuation mode '{mode}' for MyActuator. "
-                "Only 'speed' mode is supported."
+                f"Unsupported actuation mode '{mode}' for MyActuator."
             )
-        self._summary_logger.info("MyActuator mode: speed")
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
+        if mode != self.mode:
+            # Propagate failures: changing units is unsafe if the old command
+            # could still be running. Attempt every motor before failing.
+            self._send_emergency_stop(raise_errors=True)
+            self.mode = mode
+            self._mode_generation += 1
+            self._fb_condition.notify_all()
+            self._feedback = np.zeros(0)
+            self._last_feedback_ts.clear()
+            self._last_position_ts.clear()
+            self._last_position.clear()
+            self._position_revolution.clear()
+        self._summary_logger.info(f"MyActuator mode: {mode}")
 
     @synchronized
     def stop(self) -> None:
-        """Send zero-speed command to all motors, even after a fault."""
-        self._summary_logger.info("Stopping MyActuator motors...")
-        self._send_speeds([(mid, 0.0) for mid in self.motor_ids])
+        """Zero speed or current; halt without a target in position mode.
 
-    def _send_emergency_stop(self) -> None:
+        This remains available after a bus fault.
+
+        Raises:
+            RuntimeError: If the channel is closed or a motor cannot stop.
+        """
+        self._summary_logger.info("Stopping MyActuator motors...")
+        if self._closed:
+            raise RuntimeError("MyActuator CAN channel is closed.")
+        if self.mode in ("speed", "current"):
+            self._send_commands([(mid, 0.0) for mid in self.motor_ids])
+        else:
+            self._send_emergency_stop(raise_errors=True)
+
+    def _send_emergency_stop(self, *, raise_errors: bool = False) -> None:
         """Send 0x81 emergency stop to all motors.
 
-        Aborts (with a single warning) on the first write failure rather
-        than hammering a dead channel handle once per motor.
+        Attempts every motor even when a previous write or flush failed.
+
+        Args:
+            raise_errors: Raise after attempting all motors if a write fails.
+
+        Raises:
+            RuntimeError: If a stop fails and raise_errors is True.
         """
+        first_error = None
         for motor_id in self.motor_ids:
             try:
                 cmd = MyActuatorStopCommand(motor_id=motor_id)
@@ -534,20 +878,28 @@ class ActuatorMyActuator(Actuator):
                 if self.inter_frame_delay_s > 0:
                     time.sleep(self.inter_frame_delay_s)
             except Exception as exc:
+                if first_error is None:
+                    first_error = exc
                 self._summary_logger.warning(
                     f"Emergency-stop write failed on motor {motor_id}; "
-                    f"aborting remaining stop frames: {exc}"
+                    f"continuing with remaining motors: {exc}"
                 )
-                return
+
+        if first_error is not None and raise_errors:
+            raise RuntimeError(
+                "Could not stop every MyActuator motor."
+            ) from first_error
 
     @synchronized
     def close(self) -> None:
         """Stop the RX thread, emergency-stop motors, release the channel.
 
-        Synchronized (shares the command lock) so it cannot run
-        concurrently with ``_apply_command`` / ``_get_feedback``. The run
-        lock is released last, once nothing more is sent. Idempotent: safe
-        to call more than once and from a context manager.
+        Shares the command lock with command and status-request writes so
+        the channel cannot close during transmission. Feedback waiting does
+        not hold that lock and remains bounded by ``read_timeout_ms``.
+        Idempotent: safe to call more than once and from a context
+        manager.
+        The run lock is released only after the channel closes.
         """
         if self._closed:
             return
@@ -583,6 +935,57 @@ class ActuatorMyActuator(Actuator):
     # ------------------------------------------------------------------ #
     # Discovery
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def diagnose_missing_channels(
+        sysfs_usb_root: str = "/sys/bus/usb/devices",
+    ) -> str | None:
+        """Explain why canlib sees no physical channels despite hardware.
+
+        Inspects sysfs for Kvaser USB interfaces (vendor id 0bfd) and the
+        driver each one is bound to. Returns an actionable message when an
+        adapter is present but unusable by canlib -- most commonly because
+        the in-kernel socketcan driver (``kvaser_usb``) claimed it before
+        Kvaser's linuxcan driver (``mhydra``) could -- and ``None`` when
+        there is nothing to explain (no adapter attached, in which case
+        "no channels" is simply the truth). Never raises: a diagnosis
+        failure must not break discovery.
+
+        Args:
+            sysfs_usb_root: USB sysfs directory (overridable for tests).
+
+        Returns:
+            Human-readable problem + fix message, or ``None``.
+        """
+        return diagnose_missing_channels(_canlib_module, sysfs_usb_root)
+
+    @classmethod
+    def _log_missing_channels(cls) -> None:
+        """ERROR-log the no-channel diagnosis, once per process.
+
+        Virtual channels do not prove that a physical adapter is available.
+        A failure to open an existing physical channel (busy, permissions)
+        is a different problem and must not imply a driver conflict.
+        """
+        if _no_channel_diagnosis_logged.is_set():
+            return
+        if _canlib_module is not None:
+            try:
+                if any(
+                    not cls._is_virtual_channel(i)
+                    for i in range(_canlib_module.getNumberOfChannels())
+                ):
+                    return
+            except Exception:  # canlib itself broken: diagnose anyway
+                pass
+        msg = cls.diagnose_missing_channels()
+        if msg is None:
+            return
+        _no_channel_diagnosis_logged.set()
+        gg.get_logger(
+            "flowgames.actuation.hw.myactuator",
+            scope="flowgames.actuation.hw.myactuator",
+        ).error(msg)
+
     @classmethod
     def detect_port(cls) -> list[str]:
         """Return no ports: this controller is addressed by CAN channel.
@@ -592,17 +995,53 @@ class ActuatorMyActuator(Actuator):
         """
         return []
 
+    @staticmethod
+    def _is_virtual_channel(channel: int) -> bool:
+        """Return whether CANlib positively identifies a virtual channel."""
+        try:
+            cap = int(_canlib_module.ChannelData(channel).channel_cap)
+            return bool(cap & _CHANNEL_CAP_VIRTUAL)
+        except Exception:
+            # Missing metadata must not falsely diagnose a driver conflict.
+            return False
+
     @classmethod
     def detect_channel(cls) -> list[str]:
-        """Detect Kvaser CAN channel indices, physical channels first.
+        """Detect physical Kvaser CAN channel indices.
 
-        See :func:`flowgames.can.detect_channels`, run on this driver's
-        canlib.
+        Virtual channels cannot reach motors and are excluded. When no
+        physical channel is found but a Kvaser adapter is attached, an ERROR
+        log explains why and what to run (see
+        :meth:`diagnose_missing_channels`).
 
         Returns:
             List of channel index strings (e.g., ["0", "1"]).
         """
-        return detect_channels(_canlib_module)
+        try:
+            n = _canlib_module.getNumberOfChannels()
+        except Exception:
+            cls._log_missing_channels()
+            return []
+        if n == 0:
+            cls._log_missing_channels()
+            return []
+
+        physical: list[str] = []
+        virtual: list[str] = []
+        for i in range(n):
+            is_virtual = cls._is_virtual_channel(i)
+            (virtual if is_virtual else physical).append(str(i))
+        if not physical:
+            gg.get_logger(
+                "flowgames.actuation.hw.myactuator",
+                scope="flowgames.actuation.hw.myactuator",
+            ).warning(
+                "Only virtual Kvaser CAN channels detected: "
+                + ", ".join(virtual)
+                + "; these cannot communicate with physical motors."
+            )
+            cls._log_missing_channels()
+        return physical
 
     @staticmethod
     def _drain_channel(ch: Any, duration_ms: int = 50, log: Any = None) -> None:
@@ -722,6 +1161,14 @@ class ActuatorMyActuator(Actuator):
         Returns:
             The bus-on channel handle, or ``None`` when setup fails.
         """
+        if cls._is_virtual_channel(channel):
+            log.warning(
+                f"scan_bus: CAN channel {channel} is virtual and cannot "
+                "communicate with physical motors; select a physical "
+                "channel using `flowgames-myactuator channels`."
+            )
+            cls._log_missing_channels()
+            return None
         handle = None
         try:
             handle = _canlib_module.openChannel(channel)
@@ -733,7 +1180,7 @@ class ActuatorMyActuator(Actuator):
                 f"scan_bus could not open CAN channel {channel} "
                 f"(returning no motors): {error}"
             )
-            log_missing_channels(_canlib_module)
+            cls._log_missing_channels()
             if handle is not None:
                 cls._close_scan_channel(handle)
             return None
@@ -874,7 +1321,7 @@ class ActuatorMyActuator(Actuator):
                 motor_id is not None
                 and frame.dlc == 8
                 and len(frame.data) >= 8
-                and frame.data[0] == MyActuatorFeedback.REPLY_COMMAND_BYTE
+                and frame.data[0] in MyActuatorFeedback.REPLY_COMMAND_BYTES
             ):
                 present.add(motor_id)
 
@@ -947,10 +1394,11 @@ class ActuatorMyActuator(Actuator):
     ) -> list[int]:
         """Probe the CAN bus for responsive MyActuator motor IDs.
 
-        Each round blasts a harmless zero-speed A2 command at every id not
+        Each round sends a zero-speed A2 command at every id not
         yet heard from, then collects matching A2 replies for a short
         window. Replies are tagged by their rx arbitration id, so the
-        back-to-back probes never cross-talk.
+        back-to-back probes never cross-talk. This changes motor setpoints:
+        use an idle bus with no other controller commanding the motors.
 
         Multiple rounds are deliberate: a single command is unreliable on
         some firmware/bus combinations (the motor ignores the very first
@@ -997,6 +1445,32 @@ class ActuatorMyActuator(Actuator):
         """
         bitrate = bitrate if bitrate is not None else CanBitrate.RATE_1M
         candidates = list(ids if ids is not None else range(1, 33))
+        if (
+            isinstance(channel, bool)
+            or not isinstance(channel, int)
+            or channel < 0
+        ):
+            raise ValueError("channel must be a non-negative integer")
+        if not candidates or any(
+            isinstance(mid, bool)
+            or not isinstance(mid, int)
+            or not 1 <= mid <= 32
+            for mid in candidates
+        ):
+            raise ValueError("scan IDs must be non-empty integers in 1..32")
+        candidates = list(dict.fromkeys(candidates))
+        if (
+            isinstance(rounds, bool)
+            or not isinstance(rounds, int)
+            or rounds < 1
+        ):
+            raise ValueError("rounds must be a positive integer")
+        if not math.isfinite(inter_frame_delay_s) or inter_frame_delay_s < 0:
+            raise ValueError(
+                "inter_frame_delay_s must be finite and non-negative"
+            )
+        if not math.isfinite(reply_window_ms) or reply_window_ms <= 0:
+            raise ValueError("reply_window_ms must be finite and positive")
         log = gg.get_logger(
             "flowgames.actuation.hw.myactuator",
             scope="flowgames.actuation.hw.myactuator",

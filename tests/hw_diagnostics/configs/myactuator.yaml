@@ -1,10 +1,14 @@
 name: flowgames.actuation
 actuator_model: MyActuator
-actuation_mode: speed
+actuation_mode: speed  # diagnostic --mode selects speed/current/position
 channel: 0
 bitrate: "1M"
 motor_ids: [1]          # overridden at runtime by--motor CLI arguments
-max_actuation_speed: 1000.0  # RPM
+max_actuation_speed: 1000.0  # RPM; also the position movement speed cap
+max_actuation_current: 50.0  # mA
+position_min: 0.0           # revolutions from encoder zero
+position_max: 1.0
+position_tolerance: 0.01    # revolutions
 inter_frame_delay_s: 0.002
 read_timeout_ms: 10
 max_attempts: 10

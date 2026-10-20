@@ -1,8 +1,7 @@
 """CAN protocol types and constants for MyActuator L-series motors.
 
-Defines the message structures for the A2 closed-loop speed command and its
-reply, plus the 0x81 emergency stop command, following the MyActuator
-L-series CAN protocol specification.
+Implements V4.2 A1 current, A2 speed, A4 absolute position, 0x92
+multi-turn angle reads, 0x9C status, and stop/shutdown commands.
 
 TX arbitration IDs: 0x140 + motor_id
 RX arbitration IDs: 0x240 + motor_id
@@ -11,6 +10,7 @@ Speed encoding in A2 commands: signed int32, little-endian, 0.01 deg/s per LSB.
 The public actuator interface uses RPM; conversion factor is 6 deg/s per RPM.
 """
 
+import math
 import struct
 from dataclasses import dataclass
 
@@ -79,6 +79,122 @@ class MyActuatorSpeedCommand:
 
 
 @dataclass(frozen=True)
+class MyActuatorCurrentCommand:
+    """V4.2 §2.19: signed torque current in A, 0.01 A/LSB."""
+
+    motor_id: int
+    current_a: float
+    COMMAND_BYTE = 0xA1
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the current command to an eight-byte CAN payload.
+
+        Returns:
+            Payload containing signed current in 0.01 A increments.
+        """
+        payload = bytearray(8)
+        payload[0] = self.COMMAND_BYTE
+        current_control = round(self.current_a * 100.0)
+        current_control = max(-(2**15), min(2**15 - 1, current_control))
+        payload[4:6] = struct.pack("<h", current_control)
+        return payload
+
+
+@dataclass(frozen=True)
+class MyActuatorPositionCommand:
+    """V4.2 §2.21: absolute multi-turn degrees with a deg/s speed limit."""
+
+    motor_id: int
+    angle_deg: float
+    max_speed_dps: float
+    COMMAND_BYTE = 0xA4
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the position command to an eight-byte CAN payload.
+
+        Returns:
+            Payload with integer deg/s speed and signed centidegree position.
+
+        Raises:
+            ValueError: If the speed limit encodes outside 1..65535 deg/s.
+        """
+        payload = bytearray(8)
+        payload[0] = self.COMMAND_BYTE
+        angle_control = round(self.angle_deg * 100.0)
+        angle_control = max(-(2**31), min(2**31 - 1, angle_control))
+        # Round down to respect the cap; zero disables it in position mode.
+        speed_limit = math.floor(self.max_speed_dps)
+        if not 1 <= speed_limit <= 65535:
+            raise ValueError(
+                "Position speed limit must encode in 1..65535 deg/s."
+            )
+        payload[2:4] = struct.pack("<H", speed_limit)
+        payload[4:8] = struct.pack("<i", angle_control)
+        return payload
+
+
+@dataclass(frozen=True)
+class MyActuatorReadPositionCommand:
+    """V4.2 §2.12: read accurate multi-turn angle without moving."""
+
+    motor_id: int
+    COMMAND_BYTE = 0x92
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the read-only position request.
+
+        Returns:
+            Eight-byte 0x92 CAN payload.
+        """
+        return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
+
+
+@dataclass(frozen=True)
+class MyActuatorPositionFeedback:
+    """Signed multi-turn position from 0x92, in degrees (0.01°/LSB)."""
+
+    motor_id: int
+    angle_deg: float
+
+    @classmethod
+    def from_bytes(
+        cls, motor_id: int, data: bytes
+    ) -> "MyActuatorPositionFeedback":
+        """Decode a complete 0x92 reply.
+
+        Args:
+            motor_id: CAN ID of the responding motor.
+            data: Eight-byte CAN payload.
+
+        Returns:
+            Accurate multi-turn position in degrees.
+
+        Raises:
+            ValueError: If the payload is not an eight-byte 0x92 reply.
+        """
+        if len(data) != 8 or data[0] != 0x92:
+            raise ValueError("Not an eight-byte 0x92 position reply")
+        return cls(motor_id, struct.unpack("<i", data[4:8])[0] / 100.0)
+
+
+@dataclass(frozen=True)
+class MyActuatorReadStatusCommand:
+    """Read measured motor status without changing its speed setpoint (0x9C)."""
+
+    motor_id: int
+
+    COMMAND_BYTE = 0x9C
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the read-only status request.
+
+        Returns:
+            Eight-byte 0x9C CAN payload.
+        """
+        return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
+
+
+@dataclass(frozen=True)
 class MyActuatorStopCommand:
     """Emergency stop command (0x81) for a MyActuator L-series motor.
 
@@ -95,6 +211,22 @@ class MyActuatorStopCommand:
 
         Returns:
             8-byte bytearray encoding the 0x81 stop command.
+        """
+        return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
+
+
+@dataclass(frozen=True)
+class MyActuatorShutdownCommand:
+    """V4.2 §2.17: disable output and clear the running state (0x80)."""
+
+    motor_id: int
+    COMMAND_BYTE = 0x80
+
+    def to_bytes(self) -> bytearray:
+        """Serialize the shutdown command.
+
+        Returns:
+            Eight-byte 0x80 CAN payload.
         """
         return bytearray([self.COMMAND_BYTE, 0, 0, 0, 0, 0, 0, 0])
 
@@ -176,7 +308,7 @@ def decode_can_id_reply(data: bytes) -> tuple[int, int]:
 
 @dataclass(frozen=True)
 class MyActuatorFeedback:
-    """Decoded A2 reply from a MyActuator L-series motor.
+    """Decoded A1/A2/A4 or 0x9C reply from a MyActuator L-series motor.
 
     Reply layout: [cmd, temp, iq_lo, iq_hi, speed_lo, speed_hi, angle_lo,
     angle_hi]
@@ -195,7 +327,7 @@ class MyActuatorFeedback:
     speed_dps: int
     angle_deg: int
 
-    REPLY_COMMAND_BYTE = 0xA2
+    REPLY_COMMAND_BYTES = (0xA1, 0xA2, 0xA4, 0x9C)
 
     @classmethod
     def from_bytes(cls, motor_id: int, data: bytes) -> "MyActuatorFeedback":
@@ -210,25 +342,27 @@ class MyActuatorFeedback:
 
         Raises:
             ValueError: If ``data`` is shorter than 8 bytes or does not
-                start with the A2 reply command byte. This is a public
+                start with an implemented motor-status reply command byte.
+                This is a public
                 protocol-decoding API, so it is defensive against
                 malformed input rather than raising a bare ``IndexError``.
         """
         if len(data) < 8:
             raise ValueError(
-                f"A2 reply must be at least 8 bytes, got {len(data)}"
+                f"Motor status reply must be at least 8 bytes, got {len(data)}"
             )
-        if data[0] != cls.REPLY_COMMAND_BYTE:
+        if data[0] not in cls.REPLY_COMMAND_BYTES:
             raise ValueError(
-                f"Not an A2 reply: command byte 0x{data[0]:02X} != "
-                f"0x{cls.REPLY_COMMAND_BYTE:02X}"
+                "Not an A2 or 0x9C reply (or A1/A4 status): "
+                f"command byte 0x{data[0]:02X}"
             )
         temp_c = struct.unpack("b", bytes([data[1]]))[0]
         iq_a = struct.unpack("<h", bytes(data[2:4]))[0] / 100.0
         speed_dps = struct.unpack("<h", bytes(data[4:6]))[0]
-        # Encoder position is an unsigned 16-bit field on L-series motors;
-        # decoding as signed would sign-flip the upper half of the range.
-        angle_deg = struct.unpack("<H", bytes(data[6:8]))[0]
+        # A2/0x9C angles decode as unsigned; A1/A4 angles decode as signed
+        # shaft degrees. Accurate multi-turn position comes from 0x92.
+        angle_format = "<h" if data[0] in (0xA1, 0xA4) else "<H"
+        angle_deg = struct.unpack(angle_format, bytes(data[6:8]))[0]
         return cls(
             motor_id=motor_id,
             temp_c=temp_c,

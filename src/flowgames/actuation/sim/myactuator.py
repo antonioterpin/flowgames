@@ -1,5 +1,7 @@
 """Simulated MyActuator CAN motor implementation."""
 
+from typing import cast
+
 import numpy as np
 
 from flowgames.actuation.actuator import ActuationCommand
@@ -10,8 +12,7 @@ from flowgames.actuation.sim.ideal import ActuatorSim
 class ActuatorSimMyActuator(ActuatorSim):
     """Simulated actuator implementation for MyActuator CAN motors.
 
-    Inherits from ActuatorSim and stores feedback as a dict keyed by motor_id,
-    following the same pattern as the hardware implementation.
+    Stores per-motor command state keyed by CAN motor ID.
     """
 
     def __init__(self, config: ActuatorConfigMyActuator) -> None:
@@ -26,13 +27,11 @@ class ActuatorSimMyActuator(ActuatorSim):
         self.motor_ids: list[int] = list(
             config.motor_ids  # pyright: ignore[reportArgumentType]
         )
-        # Speed per motor_id, kept separate from the base ``_feedback``
-        # numpy array cache (which ``Actuator.get_feedback`` overwrites via
-        # ``_get_feedback``); sharing one attribute made ``_apply_command``
-        # index that array by CAN id and crash.
         self._speed_by_id: dict[int, float] = {
             mid: 0.0 for mid in self.motor_ids
         }
+        self._current_by_id = {mid: 0.0 for mid in self.motor_ids}
+        self._position_by_id = {mid: 0.0 for mid in self.motor_ids}
         self._summary_logger.info(
             "Initialized simulated MyActuator with motors on CAN IDs:"
             f" {self.motor_ids}."
@@ -67,12 +66,9 @@ class ActuatorSimMyActuator(ActuatorSim):
     def _channel_payload(self, command: ActuationCommand) -> dict[str, float]:
         """Full physical output pushed to the simulated water channel.
 
-        Speed in RPM per configured motor, keyed by the CAN id as a string
-        (RPC-serialisable). Teams command disjoint id subsets of this one
-        node and the channel replaces the actuator's entry wholesale on
-        every push, so the payload is the complete post-command state: a
-        subset push cannot erase the other teams' motors, and the channel
-        law can attribute every motor's trajectory.
+        Publish the complete motor-speed state in RPM, keyed by CAN ID,
+        because each push replaces the channel entry and must preserve
+        motors omitted from a subset command.
 
         Args:
             command: The applied command (already folded into the state).
@@ -80,6 +76,10 @@ class ActuatorSimMyActuator(ActuatorSim):
         Returns:
             Mapping of CAN id (string) to the motor's speed in RPM.
         """
+        if self.mode != "speed":
+            raise ValueError(
+                "The simulated water channel requires speed mode (RPM)."
+            )
         del command  # the stored state already reflects the applied subset
         return {
             str(motor_id): float(rpm)
@@ -87,17 +87,29 @@ class ActuatorSimMyActuator(ActuatorSim):
         }
 
     def _get_feedback(self) -> np.ndarray:
-        """Get feedback in RPM for all motors in motor_ids order.
+        """Return ideal RPM, mA or revolutions from encoder zero.
 
-        The sim is an ideal tracker, so feedback is the applied normalized
-        command scaled by ``max_actuation_speed`` -- i.e. RPM, the same unit
-        the hardware backend reports. Keeping the unit consistent across sim
-        and hardware lets downstream consumers (and the viewer) behave
-        identically on both backends.
+        Tracks commanded targets without motor dynamics or quantization.
 
         Returns:
-            np.ndarray: Speed feedback in RPM per motor, shape (n_motors,).
+            Physical feedback in configured motor order.
         """
+        if self.mode == "position":
+            return np.array(
+                [self._position_by_id[mid] for mid in self.motor_ids]
+            )
+        if self.mode == "current":
+            return np.array(
+                [
+                    self._current_by_id[mid] * cap
+                    for mid, cap in zip(
+                        self.motor_ids,
+                        cast(
+                            tuple[float, ...], self.config.max_actuation_current
+                        ),
+                    )
+                ]
+            )
         max_speed = self.config.max_actuation_speed
         if isinstance(max_speed, (int, float)):
             maxes = [float(max_speed)] * len(self.motor_ids)
@@ -124,34 +136,56 @@ class ActuatorSimMyActuator(ActuatorSim):
                 returning. In simulation, this has no effect.
 
         Returns:
-            An empty dict, matching the base actuator contract.
+            An empty dict.
         """
-        # Remap positional indices to motor IDs if needed
         remapped_command = self._remap_command(command)
-        # Store feedback for each commanded motor
         for motor_id, value in remapped_command.items():
-            if motor_id in self.motor_ids:
+            if self.mode == "position":
+                index = self.motor_ids.index(motor_id)
+                low = cast(tuple[float, ...], self.config.position_min)[index]
+                high = cast(tuple[float, ...], self.config.position_max)[index]
+                self._position_by_id[motor_id] = low + (value + 1) / 2 * (
+                    high - low
+                )
+            elif self.mode == "current":
+                self._current_by_id[motor_id] = value
+            else:
                 self._speed_by_id[motor_id] = value
+        command_state = {
+            "speed": self._speed_by_id,
+            "current": self._current_by_id,
+            "position": self._position_by_id,
+        }[self.mode]
         self._episodic_logger.debug(
-            f"Set simulated MyActuator to: {self._speed_by_id}"
+            f"Set simulated MyActuator to: {command_state}"
         )
         return {}
 
     def set_mode(self, mode: str) -> None:
-        """Set the actuation mode.
-
-        Note:
-            In simulation, this is just for logging purposes.
-            MyActuator only supports "speed" mode.
+        """Select speed (RPM), current (mA), or position (revolutions) control.
 
         Args:
-            mode: The actuation mode to set (e.g., "speed").
+            mode: One of "speed", "current", or "position".
+
+        Raises:
+            ValueError: If the mode is unsupported.
         """
-        if mode != "speed":
+        if mode not in ("speed", "current", "position"):
             raise ValueError(
-                f"Unsupported actuation mode '{mode}' for MyActuator. "
-                "Only 'speed' mode is supported."
+                f"Unsupported actuation mode '{mode}' for MyActuator."
             )
+        if mode != self.mode:
+            self.stop()
+            self.mode = mode
+            self._feedback = np.zeros(0)
         self._summary_logger.info(
             f"Setting simulated MyActuator mode to: {mode}"
         )
+
+    def stop(self) -> None:
+        """Halt speed/current and retain position; never command a midpoint."""
+        self._speed_by_id.update(dict.fromkeys(self.motor_ids, 0.0))
+        self._current_by_id.update(dict.fromkeys(self.motor_ids, 0.0))
+        if self._channel_client is not None:
+            self._channel_client.close()
+            self._channel_client = None
