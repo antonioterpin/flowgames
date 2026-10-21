@@ -1,7 +1,8 @@
 r"""Bench run of the multielementwing actuator driver on the setup.
 
-Builds ``ActuatorMultielementwing`` from ``configs/multielementwing.yaml``
-and runs these blocks in order, each printing PASS, FAIL or SKIP:
+Builds ``ActuatorMultielementwing`` from
+``configs/multielementwing_bench.yaml`` and runs these blocks in order, each
+printing PASS, FAIL or SKIP:
 
 1. Connect, then record the telemetry for a few seconds.
 2. Check one feasible and one infeasible target with ``check_target``.
@@ -862,14 +863,14 @@ def main() -> None:
 
     attach_console()
     try:
-        loaded = load_local_config("multielementwing", path=args.config)
+        loaded = load_local_config("multielementwing_bench", path=args.config)
         actuator_section = dict(loaded["actuator"])
         if args.port:
             actuator_section["port"] = args.port
         if not actuator_section.get("port"):
             parser.error(
-                "no port: pass --port or set multielementwing.actuator.port "
-                "in local.yaml"
+                "no port: pass --port or set "
+                "multielementwing_bench.actuator.port in local.yaml"
             )
         config = ActuatorConfigMultielementwing(**actuator_section)
         bench = bench_settings(loaded["bench"])

@@ -28,6 +28,14 @@ def test_defaults_are_valid() -> None:
     ), "The setup takes absolute poses only, so the default mode is position"
 
 
+def test_the_default_model_is_the_multielementwing() -> None:
+    """A config built without ``actuator_model`` names the multielementwing."""
+    cfg = ActuatorConfigMultielementwing()
+    assert (
+        cfg.actuator_model == "Multielementwing"
+    ), f"The default model must be Multielementwing, got {cfg.actuator_model}"
+
+
 def test_limits_from_the_protocol_are_accepted() -> None:
     """Every firmware limit itself is a valid value (the ranges are closed)."""
     for period_us in (MIN_PERIOD_US, MAX_PERIOD_US):

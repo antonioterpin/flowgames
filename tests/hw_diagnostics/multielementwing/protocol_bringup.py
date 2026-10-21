@@ -6,9 +6,9 @@ and checks HELLO_ACK, the telemetry stream, one infeasible and one feasible
 SET_TARGET, and a TARE. Each check prints PASS, FAIL or SKIP with what it
 measured.
 
-The values the checks use come from ``configs/multielementwing.yaml``: the
-port and the stream arguments from its ``actuator`` section, everything else
-from its ``bringup`` section.
+The values the checks use come from ``configs/multielementwing_bench.yaml``:
+the port and the stream arguments from its ``actuator`` section, everything
+else from its ``bringup`` section.
 
 Usage:
 
@@ -86,7 +86,7 @@ INFEASIBLE = (Status.INFEASIBLE_TARGET, Status.INFEASIBLE_PATH)
 
 @dataclass(frozen=True)
 class BringupSettings:
-    """Values the checks use, from ``configs/multielementwing.yaml``.
+    """Values the checks use, from ``configs/multielementwing_bench.yaml``.
 
     Attributes:
         period_us: Control-tick period sent with START_STREAM.
@@ -124,7 +124,7 @@ def bringup_settings(config: Mapping[str, Any]) -> BringupSettings:
     """Build the settings from the loaded multielementwing config.
 
     Args:
-        config: ``load_local_config("multielementwing")``.
+        config: ``load_local_config("multielementwing_bench")``.
 
     Returns:
         The stream arguments of the ``actuator`` section and the values of
@@ -1098,12 +1098,12 @@ def main() -> None:
         if args.list_ports:
             list_ports()
             return
-        loaded = load_local_config("multielementwing", path=args.config)
+        loaded = load_local_config("multielementwing_bench", path=args.config)
         port = args.port or loaded["actuator"].get("port")
         if not port:
             parser.error(
                 "no port: pass --port (find it with --list-ports) or set "
-                "multielementwing.actuator.port in local.yaml"
+                "multielementwing_bench.actuator.port in local.yaml"
             )
         settings = bringup_settings(loaded)
         if args.duration is not None:

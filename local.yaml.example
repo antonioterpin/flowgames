@@ -67,7 +67,11 @@ apisqueen:
   # it by USB identity.
   port: /dev/ttyACM0
 
-multielementwing:
+# The multielementwing node finds its data port by USB identity
+# (detect_port in src/experiments/shared/configs/multielementwing.yaml). To
+# fix the port instead, add a `multielementwing:` section with
+# `detect_port: false` and `port:`.
+multielementwing_bench:
   actuator:
     # Data port of the setup's Teensy (the second of its two USB serial
     # ports). List both with:

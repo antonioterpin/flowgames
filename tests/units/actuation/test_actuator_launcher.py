@@ -9,7 +9,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from flowgames.actuation import actuator_launcher
-from flowgames.actuation.hw import ActuatorKstx06Plus
+from flowgames.actuation.hw import (
+    ActuatorKstx06Plus,
+    ActuatorMultielementwing,
+)
 
 
 def test_port_detection_rejects_non_string_actuator_model(
@@ -45,6 +48,50 @@ def test_channel_detection_resolves_a_kstx06plus_channel(
     assert (
         config.get("channel") == 2
     ), f"The detected channel must be used, got {config.get('channel')}"
+
+
+def test_port_detection_resolves_the_multielementwing_data_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """detect_port fills ``port`` with the data port of the Teensy.
+
+    A model missing from the launcher's table is skipped silently, which
+    would leave the driver on its default port.
+    """
+    monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(
+        ActuatorMultielementwing,
+        "detect_port",
+        classmethod(lambda cls: ["/dev/cu.usbmodem199914503"]),
+    )
+    config: dict[str, Any] = {
+        "detect_port": True,
+        "actuator_model": "Multielementwing",
+        "port": "/dev/ttyACM1",
+    }
+
+    actuator_launcher._resolve_actuator_port(config)
+
+    assert (
+        config.get("port") == "/dev/cu.usbmodem199914503"
+    ), f"The detected data port must be used, got {config.get('port')}"
+
+
+def test_port_detection_fails_when_no_multielementwing_is_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no Teensy connected, the launch stops with a clear error."""
+    monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(
+        ActuatorMultielementwing, "detect_port", classmethod(lambda cls: [])
+    )
+    config: dict[str, Any] = {
+        "detect_port": True,
+        "actuator_model": "Multielementwing",
+    }
+
+    with pytest.raises(RuntimeError, match="no Multielementwing controller"):
+        actuator_launcher._resolve_actuator_port(config)
 
 
 def _settings(**overrides: Any) -> actuator_launcher._FeedbackSettings:

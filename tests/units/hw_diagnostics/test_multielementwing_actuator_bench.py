@@ -47,7 +47,7 @@ NO_OPTIONS = argparse.Namespace(
     aoa_period=None,
     aoa_cycles=None,
 )
-LOADED = load_local_config("multielementwing")
+LOADED = load_local_config("multielementwing_bench")
 # The committed settings, shortened so a whole run takes about a second.
 BENCH = replace(bench_settings(LOADED["bench"]), feedback_s=0.2, settle_s=0.05)
 SWEEP = replace(
@@ -163,7 +163,7 @@ def test_parse_elements_rejects_bad_input(text: str) -> None:
 
 
 def test_settings_come_from_the_committed_yaml() -> None:
-    """Every bench and sweep value is set in configs/multielementwing.yaml."""
+    """Every bench and sweep value is set in multielementwing_bench.yaml."""
     bench = bench_settings(LOADED["bench"])
     sweep = sweep_settings(LOADED["aoa"], NO_OPTIONS)
     assert bench.first_frame_timeout_s > 0, "The first frame needs a wait"
