@@ -1,7 +1,6 @@
 """Tests for the multielementwing binary serial protocol.
 
-The Teensy firmware (``wing_protocol.h`` / ``rl_server.cpp``) is the
-reference for every byte. These tests pin the Python mirror to it with
+These tests pin every byte of the protocol the Teensy firmware speaks with
 hand-built bytes, so they need no hardware and no serial port.
 """
 
@@ -48,7 +47,7 @@ from flowgames.actuation.hw.multielementwing.protocol import (
 
 # ─── Constants and enums ────────────────────────────────────────────────────
 
-# Every value below is copied from wing_protocol.h.
+# Every value below is the one the firmware uses.
 FIRMWARE_MSG_TYPES = {
     "HELLO": 0x01,
     "START_STREAM": 0x02,
@@ -109,10 +108,10 @@ def test_enum_matches_firmware(
     enum: type[Enum], firmware: dict[str, int]
 ) -> None:
     """Each enum has exactly the firmware's names, with the same numbers."""
-    mirrored = {member.name: member.value for member in enum}
+    ported = {member.name: member.value for member in enum}
     assert (
-        mirrored == firmware
-    ), f"{enum.__name__} must mirror wing_protocol.h one to one"
+        ported == firmware
+    ), f"{enum.__name__} must equal the firmware's values one to one"
 
 
 # ─── CRC ────────────────────────────────────────────────────────────────────
@@ -273,8 +272,8 @@ def test_parser_drops_an_oversized_length() -> None:
 POSE = [i / 11 for i in range(12)]  # 12 distinct values in [0, 1]
 
 
-def test_firmware_limits_match_rl_server() -> None:
-    """The host-side limits equal the constants in rl_server.cpp."""
+def test_limits_match_the_firmware() -> None:
+    """The host-side limits equal the limits the firmware enforces."""
     assert (MIN_PERIOD_US, MAX_PERIOD_US) == (
         12_000,
         1_000_000,
@@ -322,7 +321,7 @@ def test_start_stream_packs_period_step_watchdog() -> None:
         20_000,
         3.0,
         500,
-    ), "The fields must be in the order and types rl_server.cpp reads"
+    ), "The fields must be in the order and types the firmware reads"
 
 
 @pytest.mark.parametrize("builder", [set_target, check_target])
@@ -444,7 +443,7 @@ FORCES = [-1.5, 2.25, math.nan, 0.0, 3.5, -4.0, 5.0, math.nan]
 def _telemetry_payload(flags: int = 0, forces: list[float] = FORCES) -> bytes:
     # u32 t_us | u32 tick | u16 flags | u16 last_cmd_seq | u8 last_status |
     # u8 last_detail | u16 rejected | f32 applied[12] | f32 target[12] |
-    # f32 LD[8] -- the order of send_telemetry() in rl_server.cpp.
+    # f32 LD[8] -- the order in which the firmware sends them.
     return struct.pack(
         "<IIHHBBH12f12f8f",
         123_456_789,
@@ -489,7 +488,7 @@ def test_ack_rejects_an_unknown_status() -> None:
 
 
 def test_telemetry_is_144_bytes() -> None:
-    """The telemetry layout is the 144 bytes rl_server.cpp sends."""
+    """The telemetry layout is the 144 bytes the firmware sends."""
     assert TELEMETRY_SIZE == 144, "Telemetry must be 16 + 48 + 48 + 32 bytes"
 
 

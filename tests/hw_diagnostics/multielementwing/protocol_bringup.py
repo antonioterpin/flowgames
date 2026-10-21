@@ -2,9 +2,13 @@ r"""Bench bring-up of the multielementwing serial protocol.
 
 Talks to the setup's Teensy over its data port (the second USB CDC port) with
 the raw protocol from ``flowgames.actuation.hw.multielementwing.protocol``
-and checks every point of the issue's "Done when": HELLO_ACK, 50 Hz
-telemetry, one infeasible and one feasible SET_TARGET, and a TARE. Each
-check prints PASS, FAIL or SKIP with what it measured.
+and checks HELLO_ACK, the telemetry stream, one infeasible and one feasible
+SET_TARGET, and a TARE. Each check prints PASS, FAIL or SKIP with what it
+measured.
+
+The values the checks use come from ``configs/multielementwing.yaml``: the
+port and the stream arguments from its ``actuator`` section, everything else
+from its ``bringup`` section.
 
 Usage:
 
@@ -21,17 +25,17 @@ Usage:
        tests.hw_diagnostics.multielementwing.protocol_bringup --port PORT \
        --tare
 
-Without ``--allow-motion`` the setup never moves: the infeasible target is
-refused by the firmware before anything happens.
+Without ``--allow-motion`` the setup stays where it is: the firmware refuses
+the infeasible target before anything moves.
 """
 
 import argparse
 import sys
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from itertools import pairwise
-from typing import Protocol
+from typing import Any, Protocol
 
 import goggles as gg
 import serial
@@ -57,40 +61,82 @@ from flowgames.actuation.hw.multielementwing.protocol import (
     tare,
 )
 from flowgames.logging import attach_console
-from tests.hw_diagnostics._harness import PACING_SLEEP_S
+from tests.hw_diagnostics._harness import PACING_SLEEP_S, load_local_config
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.multielementwing",
     scope="flowgames.hw_diagnostics",
 )
 
-# START_STREAM arguments: the firmware defaults (rl_server.cpp).
-PERIOD_US = 20_000
-MAX_STEP_DEG = 3.0
-WATCHDOG_MS = 500
-
-RATE_TOLERANCE = 0.05  # telemetry rate must be within 5 % of 1 / period
-REPLY_TIMEOUT_S = 1.0  # non-blocking commands answer within one tick
-MOVE_TIMEOUT_S = 5.0  # time for a small SET_TARGET to be reached
-POSE_TOLERANCE = 1e-3  # applied vs. commanded coordinate when reached
-FEASIBLE_STEP = 0.05  # change of one coordinate in the feasible check
-SETTLE_S = 0.5  # telemetry watched after a refused target
-TARE_SAMPLES = 500  # ~1 s at 500 SPS: longer than the watchdog
-TARE_TIMEOUT_S = 15.0
 # pyserial raises a bare SerialException with this text when select()
-# reports the port readable but read() returns no bytes. On macOS it happens
-# on a live Teensy link (bench run 2026-10-16), so it is logged and
-# tolerated; only empty reads going on this long mean the device is gone.
+# reports the port readable but read() returns no bytes. On macOS this
+# happens on a live Teensy link, so it is logged and tolerated; only empty
+# reads lasting longer than ``empty_read_grace_s`` mean the device is gone.
 EMPTY_READ_MESSAGE = "returned no data"
-EMPTY_READ_GRACE_S = 1.0
-# Bytes asked for per read. On macOS (IOSerialFamily, macOS 26) received
-# bytes left waiting in the driver after a short read were discarded when
-# the host wrote to the port, and now and then without a write (bench raw
-# logs, 2026-10-16). Asking for far more than a frame makes pyserial drain
+# Bytes asked for per read. On macOS (IOSerialFamily), received bytes left
+# waiting in the driver after a short read are discarded when the host
+# writes to the port. Asking for far more than a frame makes pyserial drain
 # every packet the moment it arrives, until the port timeout.
 READ_CHUNK = 4096
+# Read timeout of the data port; it paces ``Link.poll``.
+PORT_READ_TIMEOUT_S = 0.01
 
 INFEASIBLE = (Status.INFEASIBLE_TARGET, Status.INFEASIBLE_PATH)
+
+
+@dataclass(frozen=True)
+class BringupSettings:
+    """Values the checks use, from ``configs/multielementwing.yaml``.
+
+    Attributes:
+        period_us: Control-tick period sent with START_STREAM.
+        max_step_deg: Step limit per tick sent with START_STREAM.
+        watchdog_ms: Watchdog sent with START_STREAM.
+        stream_s: Seconds of telemetry the stream check records.
+        rate_tolerance: Allowed relative deviation of the tick rate.
+        reply_timeout_s: Longest wait for the reply to a non-blocking
+            command.
+        move_timeout_s: Time for the small SET_TARGET to be reached.
+        pose_tolerance: Applied vs. commanded coordinate when reached.
+        feasible_step: Change of one coordinate in the feasible check.
+        settle_s: Telemetry watched after the refused target.
+        tare_samples: Samples per channel averaged by TARE.
+        tare_timeout_s: Longest wait for the TARE reply.
+        empty_read_grace_s: How long zero-byte reads may go on.
+    """
+
+    period_us: int
+    max_step_deg: float
+    watchdog_ms: int
+    stream_s: float
+    rate_tolerance: float
+    reply_timeout_s: float
+    move_timeout_s: float
+    pose_tolerance: float
+    feasible_step: float
+    settle_s: float
+    tare_samples: int
+    tare_timeout_s: float
+    empty_read_grace_s: float
+
+
+def bringup_settings(config: Mapping[str, Any]) -> BringupSettings:
+    """Build the settings from the loaded multielementwing config.
+
+    Args:
+        config: ``load_local_config("multielementwing")``.
+
+    Returns:
+        The stream arguments of the ``actuator`` section and the values of
+        the ``bringup`` section.
+    """
+    actuator = config["actuator"]
+    return BringupSettings(
+        period_us=int(actuator["period_us"]),
+        max_step_deg=float(actuator["max_step_deg"]),
+        watchdog_ms=int(actuator["watchdog_ms"]),
+        **dict(config["bringup"]),
+    )
 
 
 class SerialPort(Protocol):
@@ -132,6 +178,9 @@ class Link:
         watchdog_ms: int,
         clock: Callable[[], float] = time.monotonic,
         raw_log: list[tuple[float, str, bytes]] | None = None,
+        *,
+        reply_timeout_s: float,
+        empty_read_grace_s: float,
     ) -> None:
         """Wrap an open port.
 
@@ -142,7 +191,12 @@ class Link:
             clock: Monotonic clock in seconds (injectable for tests).
             raw_log: If given, every sent frame and every received chunk is
                 appended as ``(time, "tx" or "rx", bytes)``.
+            reply_timeout_s: Default wait for a reply in ``request``.
+            empty_read_grace_s: How long zero-byte reads may go on before
+                ``poll`` raises.
         """
+        self._reply_timeout_s = reply_timeout_s
+        self._empty_read_grace_s = empty_read_grace_s
         self.telemetry: list[Telemetry] = []
         self.arrivals: list[float] = []
         self.ping_times: list[float] = []
@@ -196,7 +250,7 @@ class Link:
         Raises:
             serial.SerialException: On any serial error other than a
                 zero-byte read, or when zero-byte reads go on for longer
-                than ``EMPTY_READ_GRACE_S``.
+                than ``empty_read_grace_s``.
         """
         try:
             data = self._port.read(max(self._port.in_waiting, READ_CHUNK))
@@ -207,7 +261,7 @@ class Link:
             self.empty_reads.append(now)
             if self._empty_since is None:
                 self._empty_since = now
-            elif now - self._empty_since > EMPTY_READ_GRACE_S:
+            elif now - self._empty_since > self._empty_read_grace_s:
                 raise
             logger.warning(f"Zero-byte read at t={now:.3f} s; reading on")
             # The read returned at once: pace the retry instead of spinning.
@@ -266,7 +320,7 @@ class Link:
         self,
         msg_type: MsgType,
         payload: bytes = b"",
-        timeout_s: float = REPLY_TIMEOUT_S,
+        timeout_s: float | None = None,
         *,
         keepalive: bool = True,
     ) -> Ack | HelloAck:
@@ -275,14 +329,16 @@ class Link:
         Args:
             msg_type: Command type.
             payload: Command payload.
-            timeout_s: Longest time to wait for the reply.
+            timeout_s: Longest time to wait for the reply; defaults to
+                ``reply_timeout_s``.
             keepalive: Passed to ``wait_ack``.
 
         Returns:
             The decoded reply.
         """
         seq = self.send(msg_type, payload)
-        return self.wait_ack(seq, timeout_s, keepalive=keepalive)
+        timeout = self._reply_timeout_s if timeout_s is None else timeout_s
+        return self.wait_ack(seq, timeout, keepalive=keepalive)
 
     def collect(self, duration_s: float) -> list[Telemetry]:
         """Keep polling for ``duration_s`` and return the telemetry received.
@@ -329,7 +385,7 @@ class Link:
             The newest sample.
         """
         if not self.telemetry:
-            return self.next_telemetry(REPLY_TIMEOUT_S)
+            return self.next_telemetry(self._reply_timeout_s)
         return self.telemetry[-1]
 
     def _dispatch(self, frame: Frame) -> None:
@@ -520,21 +576,21 @@ class CheckResult:
 
     Attributes:
         name: Short check name.
-        done_when: The issue's "Done when" item the check covers.
+        checks: What the check verifies.
         status: ``PASS``, ``FAIL`` or ``SKIP``.
         detail: What was measured, or why it failed or was skipped.
     """
 
     name: str
-    done_when: str
+    checks: str
     status: str
     detail: str
 
 
-# The issue's "Done when" item each check covers.
-DONE_WHEN = {
+# What each check verifies.
+CHECKS = {
     "hello": "connect, receive HELLO_ACK (v1, 12, 8)",
-    "stream": "stream telemetry at 50 Hz",
+    "stream": "stream telemetry at the tick rate",
     "infeasible": "infeasible SET_TARGET answered with INFEASIBLE_*",
     "feasible": "feasible SET_TARGET answered with OK",
     "tare": "complete a TARE",
@@ -542,9 +598,7 @@ DONE_WHEN = {
 
 
 def _result(name: str, ok: bool, detail: str) -> CheckResult:
-    result = CheckResult(
-        name, DONE_WHEN[name], "PASS" if ok else "FAIL", detail
-    )
+    result = CheckResult(name, CHECKS[name], "PASS" if ok else "FAIL", detail)
     log = logger.info if ok else logger.error
     log(f"{result.status} {name}: {detail}")
     return result
@@ -569,26 +623,30 @@ def check_hello(link: Link) -> CheckResult:
 
 
 def check_stream(
-    link: Link, duration_s: float, watchdog_ms: int = WATCHDOG_MS
+    link: Link, settings: BringupSettings, watchdog_ms: int | None = None
 ) -> CheckResult:
-    """START_STREAM must be accepted and every 20 ms tick must arrive.
+    """START_STREAM must be accepted and every tick must arrive.
 
-    Passes when the Teensy ticks at 50 Hz within 5 %, no frame is lost and
-    the parser dropped nothing. The diagnostics around it locate a loss:
-    which ticks are missing, the parser's silent drops, whether gaps line up
-    with keepalive PINGs, and the longest wait between frames on the host.
+    Passes when the Teensy ticks at 1 / ``period_us`` within
+    ``rate_tolerance``, no frame is lost and the parser dropped nothing. The
+    diagnostics around it locate a loss: which ticks are missing, the
+    parser's silent drops, whether gaps line up with keepalive PINGs, and
+    the longest wait between frames on the host.
 
     Args:
         link: Link to the setup.
-        duration_s: How long to record telemetry.
-        watchdog_ms: Watchdog for START_STREAM; 0 turns it and the keepalive
-            PINGs off.
+        settings: The bring-up settings.
+        watchdog_ms: Watchdog for START_STREAM, ``settings.watchdog_ms`` by
+            default; 0 turns it and the keepalive PINGs off.
 
     Returns:
         The check result.
     """
+    if watchdog_ms is None:
+        watchdog_ms = settings.watchdog_ms
     ack = link.request(
-        MsgType.START_STREAM, start_stream(PERIOD_US, MAX_STEP_DEG, watchdog_ms)
+        MsgType.START_STREAM,
+        start_stream(settings.period_us, settings.max_step_deg, watchdog_ms),
     )
     if not isinstance(ack, Ack) or ack.status != Status.OK:
         return _result("stream", False, f"START_STREAM -> {ack}")
@@ -603,7 +661,7 @@ def check_stream(
     pings_before, acks_before = len(link.ping_times), link.ping_acks
     link_error = None
     try:
-        link.collect(duration_s)
+        link.collect(settings.stream_s)
     except (TimeoutError, serial.SerialException) as e:
         link_error = e
     samples = link.telemetry[start:]
@@ -673,8 +731,11 @@ def check_stream(
         f" all intervals {base:.0%}); longest host wait between frames"
         f" {host_wait_ms:.1f} ms"
     )
-    target_hz = 1e6 / PERIOD_US
-    rate_ok = abs(stats.tick_rate_hz - target_hz) <= RATE_TOLERANCE * target_hz
+    target_hz = 1e6 / settings.period_us
+    rate_ok = (
+        abs(stats.tick_rate_hz - target_hz)
+        <= settings.rate_tolerance * target_hz
+    )
     ok = (
         link_error is None
         and rate_ok
@@ -691,7 +752,7 @@ def check_stream(
     )
 
 
-def check_infeasible(link: Link) -> CheckResult:
+def check_infeasible(link: Link, settings: BringupSettings) -> CheckResult:
     """An infeasible SET_TARGET must be refused without moving the setup.
 
     Searches ``candidate_poses`` with CHECK_TARGET (no motion) for one the
@@ -699,6 +760,7 @@ def check_infeasible(link: Link) -> CheckResult:
 
     Args:
         link: Link to the setup.
+        settings: The bring-up settings.
 
     Returns:
         The check result.
@@ -713,7 +775,7 @@ def check_infeasible(link: Link) -> CheckResult:
         return _result("infeasible", False, "no candidate pose was infeasible")
     before = link.latest()
     ack = link.request(MsgType.SET_TARGET, set_target(found))
-    after = link.collect(SETTLE_S)
+    after = link.collect(settings.settle_s)
     refused = isinstance(ack, Ack) and ack.status in INFEASIBLE
     moved = max(
         (_max_diff(t.applied, before.applied) for t in after), default=0.0
@@ -729,12 +791,17 @@ def check_infeasible(link: Link) -> CheckResult:
 
 
 def check_feasible(
-    link: Link, *, allowed: bool, confirm: Callable[[str], bool] = ask_yes_no
+    link: Link,
+    settings: BringupSettings,
+    *,
+    allowed: bool,
+    confirm: Callable[[str], bool] = ask_yes_no,
 ) -> CheckResult:
     """A small feasible SET_TARGET must be accepted and reached.
 
     Args:
         link: Link to the setup.
+        settings: The bring-up settings.
         allowed: Whether ``--allow-motion`` was given.
         confirm: Asks the operator a yes/no question.
 
@@ -743,34 +810,31 @@ def check_feasible(
     """
     name = "feasible"
     if not allowed:
-        return CheckResult(
-            name, DONE_WHEN[name], "SKIP", "needs --allow-motion"
-        )
-    if not confirm(
-        f"The setup will move one coordinate by +{FEASIBLE_STEP}. Go?"
-    ):
-        return CheckResult(name, DONE_WHEN[name], "SKIP", "not confirmed")
+        return CheckResult(name, CHECKS[name], "SKIP", "needs --allow-motion")
+    step = settings.feasible_step
+    if not confirm(f"The setup will move one coordinate by +{step}. Go?"):
+        return CheckResult(name, CHECKS[name], "SKIP", "not confirmed")
     start = list(link.latest().applied)
     target = None
     for i in range(N_COORDS):
-        if start[i] + FEASIBLE_STEP > 1.0:
+        if start[i] + step > 1.0:
             continue
         candidate = list(start)
-        candidate[i] += FEASIBLE_STEP
+        candidate[i] += step
         ack = link.request(MsgType.CHECK_TARGET, check_target(candidate))
         if isinstance(ack, Ack) and ack.status == Status.OK:
             target = candidate
             break
     if target is None:
-        return _result(name, False, "no +0.05 step was feasible")
+        return _result(name, False, f"no +{step} step was feasible")
 
     ack = link.request(MsgType.SET_TARGET, set_target(target))
     if not isinstance(ack, Ack) or ack.status != Status.OK:
         return _result(name, False, f"SET_TARGET -> {ack}")
-    reached, moving_seen, error = _track(link, target)
+    reached, moving_seen, error = _track(link, target, settings)
     # Put the setup back so the next run starts from the same pose.
     back = link.request(MsgType.SET_TARGET, set_target(start))
-    returned = _track(link, start)[0]
+    returned = _track(link, start, settings)[0]
     logger.info(f"Moved back to the start pose: {back}, reached={returned}")
     return _result(
         name,
@@ -780,35 +844,42 @@ def check_feasible(
     )
 
 
-def _track(link: Link, target: Sequence[float]) -> tuple[bool, bool, float]:
+def _track(
+    link: Link, target: Sequence[float], settings: BringupSettings
+) -> tuple[bool, bool, float]:
     """Follow telemetry until the applied pose reaches ``target``."""
     moving_seen = False
     error = float("inf")
     start = len(link.telemetry)
-    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    deadline = time.monotonic() + settings.move_timeout_s
     while time.monotonic() < deadline:
         link.poll()
         for t in link.telemetry[start:]:
             moving_seen |= Flag.MOVING in t.flags
             error = _max_diff(t.applied, target)
-            if error <= POSE_TOLERANCE:
+            if error <= settings.pose_tolerance:
                 return True, moving_seen, error
         start = len(link.telemetry)
     return False, moving_seen, error
 
 
 def check_tare(
-    link: Link, *, allowed: bool, confirm: Callable[[str], bool] = ask_yes_no
+    link: Link,
+    settings: BringupSettings,
+    *,
+    allowed: bool,
+    confirm: Callable[[str], bool] = ask_yes_no,
 ) -> CheckResult:
     """TARE must succeed and must not trip the watchdog afterwards.
 
     The host sends nothing while the firmware tares (keepalive off), like a
-    host that simply waits for the ACK. Without the firmware fix that
-    restarts the watchdog timer before the ACK, the next telemetry frame
-    would carry ``Flag.WATCHDOG``.
+    host that simply waits for the ACK. The firmware restarts its watchdog
+    timer before the ACK, so the next telemetry frame must be free of
+    ``Flag.WATCHDOG``.
 
     Args:
         link: Link to the setup.
+        settings: The bring-up settings.
         allowed: Whether ``--tare`` was given.
         confirm: Asks the operator a yes/no question.
 
@@ -817,21 +888,25 @@ def check_tare(
     """
     name = "tare"
     if not allowed:
-        return CheckResult(name, DONE_WHEN[name], "SKIP", "needs --tare")
+        return CheckResult(name, CHECKS[name], "SKIP", "needs --tare")
     if not confirm("Is the flow off and is nothing touching the elements?"):
-        return CheckResult(name, DONE_WHEN[name], "SKIP", "not confirmed")
+        return CheckResult(name, CHECKS[name], "SKIP", "not confirmed")
     started = time.monotonic()
     ack = link.request(
-        MsgType.TARE, tare(TARE_SAMPLES), TARE_TIMEOUT_S, keepalive=False
+        MsgType.TARE,
+        tare(settings.tare_samples),
+        settings.tare_timeout_s,
+        keepalive=False,
     )
     took_ms = (time.monotonic() - started) * 1000
-    after = link.next_telemetry(REPLY_TIMEOUT_S, keepalive=False)
+    after = link.next_telemetry(settings.reply_timeout_s, keepalive=False)
     acked = isinstance(ack, Ack) and ack.status == Status.OK
     tared = Flag.TARED in after.flags
     watchdog = Flag.WATCHDOG in after.flags
-    if took_ms <= WATCHDOG_MS:
+    if took_ms <= settings.watchdog_ms:
         logger.warning(
-            f"TARE took only {took_ms:.0f} ms <= watchdog {WATCHDOG_MS} ms:"
+            f"TARE took only {took_ms:.0f} ms <= watchdog"
+            f" {settings.watchdog_ms} ms:"
             " this run cannot tell whether the watchdog fix works."
         )
     return _result(
@@ -871,11 +946,11 @@ def _shutdown(link: Link) -> None:
 
 def run_checks(
     link: Link,
+    settings: BringupSettings,
     *,
-    duration_s: float,
     allow_motion: bool,
     tare: bool,
-    watchdog_ms: int = WATCHDOG_MS,
+    watchdog_ms: int | None = None,
 ) -> list[CheckResult]:
     """Run the checks in order, stopping when the setup stops answering.
 
@@ -884,20 +959,24 @@ def run_checks(
 
     Args:
         link: Link to the setup.
-        duration_s: Seconds of telemetry for the stream check.
+        settings: The bring-up settings.
         allow_motion: Run the feasible check (moves the setup).
         tare: Run the tare check.
-        watchdog_ms: Watchdog for START_STREAM; 0 turns it off.
+        watchdog_ms: Watchdog for START_STREAM, ``settings.watchdog_ms`` by
+            default; 0 turns it off.
 
     Returns:
         One result per check that ran.
     """
     checks: list[tuple[str, Callable[[], CheckResult]]] = [
         ("hello", lambda: check_hello(link)),
-        ("stream", lambda: check_stream(link, duration_s, watchdog_ms)),
-        ("infeasible", lambda: check_infeasible(link)),
-        ("feasible", lambda: check_feasible(link, allowed=allow_motion)),
-        ("tare", lambda: check_tare(link, allowed=tare)),
+        ("stream", lambda: check_stream(link, settings, watchdog_ms)),
+        ("infeasible", lambda: check_infeasible(link, settings)),
+        (
+            "feasible",
+            lambda: check_feasible(link, settings, allowed=allow_motion),
+        ),
+        ("tare", lambda: check_tare(link, settings, allowed=tare)),
     ]
     results: list[CheckResult] = []
     for name, check in checks:
@@ -909,7 +988,7 @@ def run_checks(
                     name,
                     False,
                     f"{e}; is this the data port (2nd CDC port) and is the"
-                    " firmware running in Mode::RL_SERVER?",
+                    " RL server firmware running?",
                 )
             )
             break
@@ -923,25 +1002,34 @@ def run_checks(
     return results
 
 
-def run(port_name: str, args: argparse.Namespace) -> list[CheckResult]:
+def run(
+    port_name: str, settings: BringupSettings, args: argparse.Namespace
+) -> list[CheckResult]:
     """Open the data port, run the checks and leave the setup safe.
 
     Args:
         port_name: Serial device of the Teensy's data port.
+        settings: The bring-up settings.
         args: Parsed command line.
 
     Returns:
         One result per check that ran.
     """
-    watchdog_ms = 0 if args.no_keepalive else WATCHDOG_MS
+    watchdog_ms = 0 if args.no_keepalive else settings.watchdog_ms
     raw: list[tuple[float, str, bytes]] | None = [] if args.raw_log else None
-    with serial.Serial(port_name, timeout=0.01) as port:
+    with serial.Serial(port_name, timeout=PORT_READ_TIMEOUT_S) as port:
         port.reset_input_buffer()
-        link = Link(port, watchdog_ms, raw_log=raw)
+        link = Link(
+            port,
+            watchdog_ms,
+            raw_log=raw,
+            reply_timeout_s=settings.reply_timeout_s,
+            empty_read_grace_s=settings.empty_read_grace_s,
+        )
         try:
             return run_checks(
                 link,
-                duration_s=args.duration,
+                settings,
                 allow_motion=args.allow_motion,
                 tare=args.tare,
                 watchdog_ms=watchdog_ms,
@@ -971,12 +1059,12 @@ def main() -> None:
         action="store_true",
         help="List serial ports with VID/PID, serial and interface, then exit.",
     )
+    parser.add_argument("--config", help="Base YAML (default: configs/).")
     parser.add_argument("--port", help="The Teensy's data port (2nd CDC port).")
     parser.add_argument(
         "--duration",
         type=float,
-        default=5.0,
-        help="Seconds of telemetry to record (default: 5).",
+        help="Seconds of telemetry to record (default: bringup.stream_s).",
     )
     parser.add_argument(
         "--allow-motion",
@@ -1010,12 +1098,20 @@ def main() -> None:
         if args.list_ports:
             list_ports()
             return
-        if not args.port:
-            parser.error("--port is required (find it with --list-ports)")
-        results = run(args.port, args)
-        logger.info("=== Summary (issue 'Done when') ===")
+        loaded = load_local_config("multielementwing", path=args.config)
+        port = args.port or loaded["actuator"].get("port")
+        if not port:
+            parser.error(
+                "no port: pass --port (find it with --list-ports) or set "
+                "multielementwing.actuator.port in local.yaml"
+            )
+        settings = bringup_settings(loaded)
+        if args.duration is not None:
+            settings = replace(settings, stream_s=args.duration)
+        results = run(port, settings, args)
+        logger.info("=== Summary ===")
         for r in results:
-            logger.info(f"{r.status:4} {r.name:10} {r.done_when}")
+            logger.info(f"{r.status:4} {r.name:10} {r.checks}")
         if any(r.status == "FAIL" for r in results):
             raise SystemExit(1)
     except serial.SerialException as e:

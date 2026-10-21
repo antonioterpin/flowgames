@@ -41,7 +41,8 @@ Machine-local values (serials, calibration, ports) come from a git-ignored
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator` | MyActuator CAN motors via the production driver ([docs](../hw_diagnostics/myactuator.md)) |
 | `python -m tests.hw_diagnostics.myactuator.actuation_myactuator_benchmark` | Per-motor CAN command/feedback latency benchmark |
 | `python -m tests.hw_diagnostics.vision` | Basler camera + laser PIV diagnostic: image pairs, live flow dashboard, laser stop ([docs](../hw_diagnostics/vision.md)) |
-| `python -m tests.hw_diagnostics.multielementwing.protocol_bringup` | Multielementwing setup: raw serial-protocol bring-up on the Teensy data port (HELLO_ACK, 50 Hz telemetry, infeasible and feasible `SET_TARGET`, `TARE`); `--list-ports` finds the data port ([tests](units/hw-diagnostics.md)) |
+| `python -m tests.hw_diagnostics.multielementwing.protocol_bringup` | Multielementwing setup: raw serial-protocol bring-up on the Teensy data port. It checks `HELLO_ACK`, the telemetry stream, an infeasible and a feasible `SET_TARGET` and a `TARE`, with its values from `configs/multielementwing.yaml`; `--list-ports` finds the data port ([tests](units/hw-diagnostics.md)) |
+| `python -m tests.hw_diagnostics.multielementwing.actuator_bench` | Multielementwing setup: runs the actuator driver on the setup. It records the telemetry, checks a feasible and an infeasible target, moves to the feasible one and back, and streams a sinusoidal angle-of-attack sweep between two `MOVE_TO`s. Each block that moves the setup asks first, and `--no-motion` runs only the checks ([tests](units/hw-diagnostics.md)) |
 | `tests/hw_diagnostics/detect_port/` | Port auto-detection helpers (laser, torque sensor) backing the `--detect-port` flags; each module is also runnable standalone |
 
 The following entry points are shipped applications rather than

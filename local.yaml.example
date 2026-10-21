@@ -66,3 +66,10 @@ apisqueen:
   # /dev/ttyACM*). Check `ls /dev/ttyACM*`, or leave detection to resolve
   # it by USB identity.
   port: /dev/ttyACM0
+
+multielementwing:
+  actuator:
+    # Data port of the setup's Teensy (the second of its two USB serial
+    # ports). List both with:
+    #   uv run python -m tests.hw_diagnostics.multielementwing.protocol_bringup --list-ports
+    port: /dev/ttyACM1

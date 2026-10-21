@@ -1,0 +1,56 @@
+# Multielementwing bench scripts in tests/hw_diagnostics/multielementwing/:
+# actuator_bench.py (actuator, bench, aoa) and protocol_bringup.py (actuator,
+# bringup).
+
+# ActuatorConfigMultielementwing, as the driver gets it.
+actuator:
+  name: flowgames.actuation
+  actuation_mode: position
+  port: null # data port of the Teensy: --port, or local.yaml
+  period_us: 20000 # control tick, 50 Hz
+  max_step_deg: 3.0 # largest servo-angle step per tick
+  watchdog_ms: 500
+  move_to_step_deg: 1.0 # MOVE_TO interpolation step
+  move_to_step_delay_ms: 20 # pause after each MOVE_TO step
+  reply_timeout_s: 0.04 # two ticks; a reply normally takes a few ms
+  wait_timeout_s: 30.0 # longest MOVE_TO
+  feedback_stale_after_s: 0.1
+  tare_on_start: false # TARE needs the flow off
+  tare_samples: 500
+
+# Feedback, single targets and the MOVE_TO back to the start pose.
+bench:
+  feedback_s: 5.0 # telemetry recorded after connecting
+  rate_tolerance: 0.05 # tick rate within 5 % of 1 / period
+  nudge_index: 1 # y1: the coordinate the feasible target changes
+  nudge_step: 0.05 # by this much
+  infeasible_pose: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  reach_timeout_s: 5.0 # time for the feasible target to be reached
+  reach_tolerance: 0.001 # applied vs. target coordinate when reached
+  settle_s: 0.5 # telemetry watched after the infeasible target
+  first_frame_timeout_s: 1.0 # wait for the first frame after connecting
+
+# Sinusoidal angle-of-attack sweep: t = center + amplitude sin(2 pi t / T).
+aoa:
+  elements: [1] # elements 1 to 4
+  center: 0.3
+  amplitude: 0.1
+  period_s: 4.0
+  cycles: 2
+  check_samples: 24 # sine poses checked with CHECK_TARGET first
+  max_tracking_error: 0.02 # largest |t_applied - t_target| that passes
+  max_lag_ticks: 10 # largest lag the tracking analysis tries
+  trailing_ticks: 3 # ticks recorded after the last SET_TARGET
+
+# Raw-protocol bring-up; its port and stream arguments come from `actuator`.
+bringup:
+  stream_s: 5.0 # telemetry recorded by the stream check (--duration)
+  rate_tolerance: 0.05 # tick rate within 5 % of 1 / period
+  reply_timeout_s: 1.0 # a non-blocking command answers within a tick
+  move_timeout_s: 5.0 # time for the small SET_TARGET to be reached
+  pose_tolerance: 0.001 # applied vs. commanded coordinate when reached
+  feasible_step: 0.05 # change of one coordinate in the feasible check
+  settle_s: 0.5 # telemetry watched after the refused target
+  tare_samples: 500 # about 4 s at 500 SPS, longer than the watchdog
+  tare_timeout_s: 15.0
+  empty_read_grace_s: 1.0 # zero-byte reads tolerated for this long
