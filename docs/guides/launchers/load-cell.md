@@ -25,8 +25,8 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `first_episode_number` (int): First episode index for the episodic logger.
 
 #### Optional
-- `publish_forces` (bool): Whether to publish `[lift, drag]`.
-- `log_forces` (bool): Whether to log `[lift, drag]`.
+- `publish_forces` (bool, default true): One switch for both forces. When true, the node publishes `[lift, drag]` in mN, in that order, as one 2-element array on its data topic. Lift and drag cannot be published separately.
+- `log_forces` (bool, default true): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
 - `tare_at_startup` (bool, default true): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
 - `filter_configs` (list[dict], default none): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
 - `max_hold_s` (float, default 1.0): How long the node may go without a good reading, outside a tare, before the run ends.
