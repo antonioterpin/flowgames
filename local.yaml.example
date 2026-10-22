@@ -67,13 +67,10 @@ apisqueen:
   # it by USB identity.
   port: /dev/ttyACM0
 
-# The multielementwing node finds its data port by USB identity
-# (detect_port in src/experiments/shared/configs/multielementwing.yaml). To
-# fix the port instead, add a `multielementwing:` section with
-# `detect_port: false` and `port:`.
-multielementwing_bench:
-  actuator:
-    # Data port of the setup's Teensy (the second of its two USB serial
-    # ports). List both with:
-    #   uv run python -m tests.hw_diagnostics.multielementwing.protocol_bringup --list-ports
-    port: /dev/ttyACM1
+multielementwing:
+  # Data port of the setup's Teensy (the second of its two USB serial
+  # ports), used by the bench scripts. The multielementwing node uses it
+  # only with detect_port: false; with detect_port: true it finds the port
+  # by USB identity. List both ports with:
+  #   uv run python -m tests.hw_diagnostics.multielementwing.protocol_bringup --list-ports
+  port: /dev/ttyACM1

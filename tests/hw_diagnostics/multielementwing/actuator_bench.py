@@ -1,8 +1,7 @@
 r"""Bench run of the multielementwing actuator driver on the setup.
 
-Builds ``ActuatorMultielementwing`` from
-``configs/multielementwing_bench.yaml`` and runs these blocks in order, each
-printing PASS, FAIL or SKIP:
+Builds ``ActuatorMultielementwing`` from ``configs/multielementwing.yaml``
+and runs these blocks in order, each printing PASS, FAIL or SKIP:
 
 1. Connect, then record the telemetry for a few seconds.
 2. Check one feasible and one infeasible target with ``check_target``.
@@ -63,6 +62,7 @@ from tests.hw_diagnostics._harness import (
     load_local_config,
 )
 from tests.hw_diagnostics.multielementwing.protocol_bringup import (
+    actuator_values,
     ask_yes_no,
     stream_stats,
 )
@@ -863,16 +863,16 @@ def main() -> None:
 
     attach_console()
     try:
-        loaded = load_local_config("multielementwing_bench", path=args.config)
-        actuator_section = dict(loaded["actuator"])
+        loaded = load_local_config("multielementwing", path=args.config)
+        actuator = actuator_values(loaded)
         if args.port:
-            actuator_section["port"] = args.port
-        if not actuator_section.get("port"):
+            actuator["port"] = args.port
+        if not actuator.get("port"):
             parser.error(
-                "no port: pass --port or set "
-                "multielementwing_bench.actuator.port in local.yaml"
+                "no port: pass --port or set multielementwing.port in "
+                "local.yaml"
             )
-        config = ActuatorConfigMultielementwing(**actuator_section)
+        config = ActuatorConfigMultielementwing(**actuator)
         bench = bench_settings(loaded["bench"])
         sweep = sweep_settings(loaded["aoa"], args)
         results = run(config, bench, sweep, motion=not args.no_motion)

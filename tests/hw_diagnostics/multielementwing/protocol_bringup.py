@@ -6,9 +6,9 @@ and checks HELLO_ACK, the telemetry stream, one infeasible and one feasible
 SET_TARGET, and a TARE. Each check prints PASS, FAIL or SKIP with what it
 measured.
 
-The values the checks use come from ``configs/multielementwing_bench.yaml``:
-the port and the stream arguments from its ``actuator`` section, everything
-else from its ``bringup`` section.
+The values the checks use come from ``configs/multielementwing.yaml``: the
+port and the stream arguments from its top-level keys, everything else from
+its ``bringup`` section.
 
 Usage:
 
@@ -83,10 +83,26 @@ PORT_READ_TIMEOUT_S = 0.01
 
 INFEASIBLE = (Status.INFEASIBLE_TARGET, Status.INFEASIBLE_PATH)
 
+# Sections of configs/multielementwing.yaml that hold the bench scripts'
+# values; every other top-level key is a value of the driver config.
+TEST_SECTIONS = frozenset({"bench", "aoa", "bringup"})
+
+
+def actuator_values(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the driver's values from the loaded multielementwing config.
+
+    Args:
+        config: ``load_local_config("multielementwing")``.
+
+    Returns:
+        Every top-level key except the test sections.
+    """
+    return {k: v for k, v in config.items() if k not in TEST_SECTIONS}
+
 
 @dataclass(frozen=True)
 class BringupSettings:
-    """Values the checks use, from ``configs/multielementwing_bench.yaml``.
+    """Values the checks use, from ``configs/multielementwing.yaml``.
 
     Attributes:
         period_us: Control-tick period sent with START_STREAM.
@@ -124,13 +140,13 @@ def bringup_settings(config: Mapping[str, Any]) -> BringupSettings:
     """Build the settings from the loaded multielementwing config.
 
     Args:
-        config: ``load_local_config("multielementwing_bench")``.
+        config: ``load_local_config("multielementwing")``.
 
     Returns:
-        The stream arguments of the ``actuator`` section and the values of
-        the ``bringup`` section.
+        The driver's stream arguments and the values of the ``bringup``
+        section.
     """
-    actuator = config["actuator"]
+    actuator = actuator_values(config)
     return BringupSettings(
         period_us=int(actuator["period_us"]),
         max_step_deg=float(actuator["max_step_deg"]),
@@ -1098,12 +1114,12 @@ def main() -> None:
         if args.list_ports:
             list_ports()
             return
-        loaded = load_local_config("multielementwing_bench", path=args.config)
-        port = args.port or loaded["actuator"].get("port")
+        loaded = load_local_config("multielementwing", path=args.config)
+        port = args.port or loaded.get("port")
         if not port:
             parser.error(
                 "no port: pass --port (find it with --list-ports) or set "
-                "multielementwing_bench.actuator.port in local.yaml"
+                "multielementwing.port in local.yaml"
             )
         settings = bringup_settings(loaded)
         if args.duration is not None:

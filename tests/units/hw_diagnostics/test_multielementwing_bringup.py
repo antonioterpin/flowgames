@@ -4,7 +4,7 @@
 a fake clock, so the reply matching, the timeout and the keepalive pings are
 tested without a Teensy. ``stream_stats`` and ``candidate_poses`` need
 neither. Every value the checks use comes from the committed
-``configs/multielementwing_bench.yaml``.
+``configs/multielementwing.yaml``.
 """
 
 import io
@@ -43,7 +43,7 @@ from tests.hw_diagnostics.multielementwing.protocol_bringup import (
     stream_stats,
 )
 
-SETTINGS = bringup_settings(load_local_config("multielementwing_bench"))
+SETTINGS = bringup_settings(load_local_config("multielementwing"))
 
 
 def _link(port: Any, **kwargs: Any) -> Link:
@@ -58,7 +58,7 @@ def _link(port: Any, **kwargs: Any) -> Link:
 
 def test_settings_come_from_the_committed_yaml() -> None:
     """The bring-up streams with the actuator's arguments from the YAML."""
-    actuator = load_local_config("multielementwing_bench")["actuator"]
+    actuator = load_local_config("multielementwing")
     assert (
         SETTINGS.period_us,
         SETTINGS.max_step_deg,
@@ -67,7 +67,7 @@ def test_settings_come_from_the_committed_yaml() -> None:
         actuator["period_us"],
         actuator["max_step_deg"],
         actuator["watchdog_ms"],
-    ), "START_STREAM must use the actuator section's stream arguments"
+    ), "START_STREAM must use the driver's stream arguments"
     assert SETTINGS.stream_s > 0, "The stream check needs a duration"
 
 

@@ -472,8 +472,8 @@ def test_the_shared_multielementwing_yaml_loads_without_warnings(
 ) -> None:
     """The shared YAML loads the typed config and warns about no key.
 
-    The example ``local.yaml`` holds the bench scripts' section too, so a
-    setup filled in from it must leave the shared config untouched.
+    The bench scripts read the same ``local.yaml`` section, so a setup
+    filled in from the example must load without an unknown key.
     """
     monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", overlay)
     log = MagicMock()
@@ -496,3 +496,22 @@ def test_the_shared_multielementwing_yaml_loads_without_warnings(
         "Feedback must be sampled once per tick, got "
         f"{loaded.get('sampling_hz')}"
     )
+
+
+def test_the_example_local_yaml_sets_the_node_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node takes ``port`` from the flat ``multielementwing`` section."""
+    example = dict(gg.load_configuration(str(LOCAL_EXAMPLE)))
+    section = example.get("multielementwing") or {}
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(LOCAL_EXAMPLE))
+
+    loaded = load_shared_config("multielementwing")
+
+    assert "port" in section, (
+        "local.yaml.example must set multielementwing.port, got "
+        f"{sorted(section)}"
+    )
+    assert (
+        loaded.get("port") == section["port"]
+    ), f"The node must get the example's port, got {loaded.get('port')}"
