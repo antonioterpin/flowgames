@@ -10,9 +10,7 @@ flip mask unlike the foil's mounting is refused, since a wrong sign would
 otherwise go unseen. The push: once per 10 ms tick while the joints move,
 and only then, the twin pushes the joint angles and the foil's shape at
 those angles to a real in-process channel server, starting with the
-neutral foil. FlowGames' angles are the negative of the hydrofoil
-repository's, in whose frame the geometry stays, so the shape pushed is
-the geometry's at the negated angles. ``shape_payload`` gives that push
+neutral foil. ``shape_payload`` gives that push
 for any pose without a twin or a channel, and every push is exactly it,
 so a pose scored offline is scored as in a run.
 """
@@ -361,30 +359,30 @@ def test_each_push_is_the_foil_at_its_joint_angles(
         ), "A pushed profile must be the foil's at the joint angles"
 
 
-def test_the_shape_payload_is_the_foil_at_the_negated_angles() -> None:
+def test_the_shape_payload_is_the_foil_at_the_joint_angles() -> None:
     """What the twin pushes for a pose, without a twin or a channel.
 
-    The joint angles stay FlowGames'; the shape is the geometry's at the
-    negated angles, in plain lists the channel's RPC can carry.
+    The shape is the geometry's at those angles, in plain lists the
+    channel's RPC can carry.
     """
     angles = [1.0, 2.0, 0.0, -1.0, 0.0, 1.0, 0.0]
 
     payload = shape_payload(angles)
 
-    shape = foil_shape([-angle for angle in angles])
+    shape = foil_shape(angles)
     assert (
         set(payload) == _PAYLOAD_KEYS
     ), f"The payload must carry exactly {_PAYLOAD_KEYS}, got {set(payload)}"
     assert (
         payload["joint_angles_deg"] == angles
-    ), "The payload carries FlowGames' own angles"
+    ), "The payload carries the angles as given"
     assert (
         payload["chord_m"] == shape.chord_m
-    ), "The chord must be the foil's at the negated angles"
+    ), "The chord must be the foil's at the joint angles"
     assert payload["span_m"] == shape.span_m, "The span must be the foil's"
     assert (
         payload["coordinates"] == shape.coordinates.tolist()
-    ), "The profile must be the foil's at the negated angles, as a list"
+    ), "The profile must be the foil's at the joint angles, as a list"
 
 
 def test_each_push_is_the_shape_payload_at_its_joint_angles(

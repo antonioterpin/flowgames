@@ -33,8 +33,7 @@ from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS
 from flowgames.sim_water_channel.foil_force import shape_forces
 
 JOINT_LIMIT_DEG = JOINT_ANGLE_LIMIT_DEG
-# The physical setup's water at 300 RPM, as the hydrofoil repository
-# calibrates it.
+# The physical setup's water at 300 RPM, as calibrated.
 WATER_SPEED_M_S = 0.21312
 DRAG_FLOOR_MN = 1.0
 MAXITER = 150  # generations; seeds 0 and 1 agree on the best pose by then
@@ -45,7 +44,7 @@ class FoilPose:
     """A pose and its forces.
 
     Attributes:
-        joint_angles_deg: The 7 joint angles, FlowGames' geometric degrees.
+        joint_angles_deg: The 7 joint angles, geometric degrees.
         lift_mn: Lift, mN.
         drag_mn: Drag, mN.
         confidence: The model's confidence in these forces, 0 to 1.
@@ -83,7 +82,7 @@ def evaluate(
 
     Args:
         sim_params: The ``foil_force`` law's settings.
-        joint_angles_deg: The 7 joint angles, FlowGames' geometric degrees.
+        joint_angles_deg: The 7 joint angles, geometric degrees.
 
     Returns:
         The pose, with its lift, drag and the model's confidence.

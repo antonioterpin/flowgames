@@ -16,9 +16,8 @@ reset_settle_s: 0.5
 # pushes its shape under its name (actuator_key); the law turns it into
 # lift and drag with NeuralFoil (the sim-foil extra) and writes them where
 # the load cell reads them. The water speed is the physical setup's at
-# 300 RPM, as the hydrofoil repository calibrates it, and the one the
-# offline optimum was found at. Ignored on hardware. See
-# flowgames.sim_water_channel.
+# 300 RPM, as calibrated, and the one the offline optimum was found at.
+# Ignored on hardware. See flowgames.sim_water_channel.
 simulation:
   law: foil_force
   sensor_topics: [loadcell]

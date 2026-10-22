@@ -14,7 +14,7 @@ forces with the law's very numbers, plus the model's confidence, and
 raises rather than logs, for an offline search that must stop on a bad
 setting. And with NeuralFoil installed (the ``sim-foil`` extra), they pin
 its answers on the foil's own shapes: bending every joint the positive way
-in FlowGames' frame gives positive lift.
+gives positive lift.
 """
 
 from __future__ import annotations

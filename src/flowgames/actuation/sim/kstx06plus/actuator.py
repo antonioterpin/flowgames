@@ -310,12 +310,12 @@ class ActuatorSimKstx06Plus(ActuatorSim):
 def shape_payload(joint_angles_deg: Sequence[float]) -> dict[str, Any]:
     """What the twin pushes to the water channel for one pose.
 
-    The shape is the foil geometry's at the negated angles, in the hydrofoil
-    repository's frame, in plain lists the channel's RPC can carry.
+    The shape is the foil geometry's at those angles, in plain lists the
+    channel's RPC can carry.
 
     Args:
         joint_angles_deg: The seven joint angles, joint 1 first, in
-            FlowGames' geometric degrees.
+            geometric degrees.
 
     Returns:
         ``{joint_angles_deg, chord_m, span_m, coordinates}``: the angles
@@ -324,12 +324,7 @@ def shape_payload(joint_angles_deg: Sequence[float]) -> dict[str, Any]:
     Raises:
         ValueError: If the angles are not 7 finite numbers.
     """
-    shape = foil_shape(
-        [
-            foil_geometry.HYDROFOIL_FRAME_SIGN * angle
-            for angle in joint_angles_deg
-        ]
-    )
+    shape = foil_shape(joint_angles_deg)
     return {
         "joint_angles_deg": list(joint_angles_deg),
         "chord_m": shape.chord_m,
