@@ -34,7 +34,7 @@ Usage:
 import argparse
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -400,7 +400,7 @@ def _skip(name: str, why: str) -> CheckResult:
     return CheckResult(name, "SKIP", why)
 
 
-def _fmt(pose: Sequence[float]) -> str:
+def _fmt(pose: Iterable[float]) -> str:
     return "[" + " ".join(f"{c:.3f}" for c in pose) + "]"
 
 

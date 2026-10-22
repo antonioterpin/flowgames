@@ -18,7 +18,7 @@ frequency-, and random-action baselines.
 Requires the optional ``stable-baselines3`` extra (stable-baselines3 + torch),
 which is *not* installed by CI's ``uv sync --extra dev``. Install it with
 ``uv sync --extra dev --extra stable-baselines3``; the module-level
-``importorskip`` guards below skip the whole module when it is absent. The
+shared collection guard skips the whole module when it is absent. The
 module carries the ``rl`` marker so these tests can be selected (or excluded)
 with ``-m rl``.
 """
@@ -30,10 +30,11 @@ from typing import Any
 import numpy as np
 import pytest
 
+from tests.support.optional_dependencies import require_stable_baselines3
+
 pytestmark = pytest.mark.rl
 
-pytest.importorskip("stable_baselines3")
-pytest.importorskip("torch")
+require_stable_baselines3()
 
 import gymnasium as gym
 import torch

@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 from pupil_apriltags import Detector
 
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
@@ -175,11 +176,9 @@ def compute_rectification_transform(
     return H
 
 
-if __name__ == "__main__":
-    # Only the CLI attaches the console handler: importing this module for its
-    # detection helpers must not mutate global logging state.
-    attach_console()
-
+# Preserve the existing linear capture, fit, save, and visualize workflow.
+def main() -> None:  # noqa: PLR0915
+    """Capture the calibration target and save the fitted camera geometry."""
     args = argparse.ArgumentParser()
     args.add_argument(
         "--visualize", action="store_true", help="Visualize the calibration."
@@ -189,6 +188,10 @@ if __name__ == "__main__":
     )
     args = args.parse_args()
 
+    # Only the CLI attaches logging and registers for process recovery.
+    attach_console()
+    track_current_process("vision_calibration")
+
     # Load a calibration image
     config = gg.load_configuration(
         "src/flowgames/vision/hw/calibration/vision.yaml"
@@ -196,9 +199,8 @@ if __name__ == "__main__":
 
     # Start receiving images
     camera_config = get_camera_config_from_dict(config["camera_config"])
-    assert isinstance(
-        camera_config, TriggeredCameraConfig
-    ), "OptolutionCamera requires a TriggeredCameraConfig."
+    expected_config = "OptolutionCamera requires a TriggeredCameraConfig."
+    assert isinstance(camera_config, TriggeredCameraConfig), expected_config
     camera = OptolutionCamera(config=camera_config)
 
     # Capture an image
@@ -257,13 +259,6 @@ if __name__ == "__main__":
     )
 
     # Color the corners with thick red dots in the image
-    colors = {
-        "top-left": (0, 0, 255),  # Red
-        "top-right": (0, 255, 0),  # Green
-        "bottom-left": (255, 0, 0),  # Blue
-        "bottom-right": (0, 255, 255),  # Yellow
-    }
-
     for corner in corners_cropped_roi:
         cv2.circle(image, tuple(map(int, corner)), 10, (0, 0, 255), -1)
 
@@ -272,7 +267,7 @@ if __name__ == "__main__":
     adjusted_corners = np.round(
         corners_cropped_roi - np.asarray([offset_x, offset_y])
     ).astype(np.float32)
-    H_cropped = compute_rectification_transform(
+    h_cropped = compute_rectification_transform(
         adjusted_corners, (width, height)
     )
 
@@ -284,7 +279,7 @@ if __name__ == "__main__":
         offset_y : offset_y + height, offset_x : offset_x + width
     ]
     rectified_cropped_image = rectify_image(
-        cropped_image, H_cropped, (width, height)
+        cropped_image, h_cropped, (width, height)
     )
 
     # Log the calibration
@@ -292,7 +287,7 @@ if __name__ == "__main__":
         f"""Calibration successful.
                 Image size: {width}x{height}
                 Offset: ({offset_x}, {offset_y})
-                Homography matrix: {H_cropped}"""
+                Homography matrix: {h_cropped}"""
     )
 
     # Load as a plain dict (gg.load_configuration returns a PrettyConfig;
@@ -308,14 +303,14 @@ if __name__ == "__main__":
     data["image_height"] = height
 
     # Update HOMOGRAPHY as a 3x3 matrix
-    data["homography"] = H_cropped.tolist()
+    data["homography"] = h_cropped.tolist()
 
     # Save changes back as plain YAML (safe_dump rejects non-basic objects).
     with open("src/flowgames/vision/hw/calibration/vision.yaml", "w") as file:
         yaml.safe_dump(data, file)
 
     if args.visualize or args.store_viz:
-        fig, axes = plt.subplots(5, 1, figsize=(8, 12))
+        _, axes = plt.subplots(5, 1, figsize=(8, 12))
 
         # Original image
         axes[0].imshow(cv2.cvtColor(orig_image, cv2.COLOR_BGR2RGB))
@@ -352,3 +347,7 @@ if __name__ == "__main__":
             logger.info(f"Calibration visualization saved to: {filename}")
         else:
             plt.show()
+
+
+if __name__ == "__main__":
+    main()

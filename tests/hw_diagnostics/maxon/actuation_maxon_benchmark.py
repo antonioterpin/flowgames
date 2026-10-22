@@ -16,6 +16,7 @@ from flowgames.actuation.actuator import (
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from tests.hw_diagnostics._harness import (
     PacedLoop,
     attach_wandb,
@@ -27,7 +28,17 @@ from tests.hw_diagnostics._harness import (
     validate_ranges,
 )
 
-DEFAULT_CONFIG = default_config_path(__file__, "..", "configs", "maxon.yaml")
+DEFAULT_CONFIG = default_config_path(
+    __file__,
+    "..",
+    "..",
+    "..",
+    "src",
+    "experiments",
+    "shared",
+    "configs",
+    "maxon.yaml",
+)
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.actuation_maxon_benchmark",
@@ -501,6 +512,9 @@ def main() -> None:
     """Parse arguments, build the actuator, and run the selected mode."""
     args = parse_args()
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`);
+    # the atexit hook removes the record on every clean exit.
+    track_current_process("diag:maxon_benchmark")
     attach_wandb(
         "actuation_maxon_benchmark",
         {

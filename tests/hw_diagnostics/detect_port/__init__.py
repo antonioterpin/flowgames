@@ -1,1 +1,1 @@
-"""Port-detection diagnostics for FlowGames hardware."""
+"""Hardware port and amplifier discovery commands."""

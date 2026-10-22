@@ -36,6 +36,7 @@ from flask import Flask, Response, jsonify, render_template, request
 from flowgames.dashboard import wiring
 from flowgames.dashboard.state import DashboardState
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.rates import DEFAULT_UI_HZ
 
 app = Flask(__name__)
@@ -515,10 +516,12 @@ def main() -> None:
     # Surface node lifecycle + failure logs in the terminal -- by default
     # they only go to the goggles sinks.
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`); the
+    # atexit hook removes the record on every clean exit.
+    track_current_process("dashboard")
     _attach_session_storage()
 
-    # Checkout-only config layering; imported lazily -- see the package
-    # docstring. Deliberately trips PLC0415.
+    # Defer diagnostic configuration loading until the server is started.
     from tests.hw_diagnostics._harness import (  # noqa: PLC0415
         load_local_config,
     )

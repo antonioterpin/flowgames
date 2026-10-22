@@ -9,7 +9,12 @@ from collections.abc import Callable
 from typing import Any
 
 from flowgames.actuation.hw.myactuator.protocol import tx_id
-from flowgames.can import ERROR_FRAME_FLAG, CanBusLock
+from flowgames.can import (
+    ERROR_FRAME_FLAG,
+    CanBitrate,
+    CanBusLock,
+    to_canlib_bitrate,
+)
 
 # ERROR_FRAME_FLAG is re-exported (see __all__) so the CLI's parser and pure
 # helpers read the flag without importing a module that loads the native
@@ -59,11 +64,11 @@ class MyActuatorBus:
     during a FlowGames run, and keeps a run from starting meanwhile.
     """
 
-    def __init__(self, channel: int, bitrate: int):
-        """Initialize with Kvaser channel index and CAN bitrate constant."""
+    def __init__(self, channel: int, bitrate: CanBitrate):
+        """Initialize with a Kvaser channel index and CAN bitrate."""
         self._frame_type, self._canlib = _load_canlib_backend()
         self.channel = channel
-        self.bitrate = bitrate
+        self.bitrate = to_canlib_bitrate(bitrate)
         self.ch = None
         self._lock = CanBusLock(channel, "operator")
 

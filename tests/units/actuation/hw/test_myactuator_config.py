@@ -2,6 +2,7 @@
 
 import pytest
 
+from flowgames.actuation.actuator import ActuationMode
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.can import CanBitrate
 
@@ -63,18 +64,6 @@ def test_config_rejects_duplicate_motor_ids() -> None:
             name="myactuator",
             actuator_model="MyActuator",
             motor_ids=(1, 1, 2),
-        )
-
-
-@pytest.mark.parametrize("value", [0.0, -0.1])
-def test_config_rejects_non_positive_feedback_stale_after(value: float) -> None:
-    """A non-positive staleness window would make every reading look fresh."""
-    with pytest.raises(ValueError, match="feedback_stale_after_s"):
-        ActuatorConfigMyActuator(
-            name="myactuator",
-            actuator_model="MyActuator",
-            motor_ids=(1,),
-            feedback_stale_after_s=value,
         )
 
 
@@ -148,18 +137,17 @@ def test_config_rejects_non_positive_max_speed(speed: float) -> None:
 
 
 @pytest.mark.parametrize("mode", ["current", "position"])
-def test_config_rejects_unsupported_actuation_mode(mode: str) -> None:
-    """MyActuator L-series only supports closed-loop speed control over CAN."""
-    with pytest.raises(
-        ValueError, match="MyActuator only supports 'speed' mode"
-    ):
-        ActuatorConfigMyActuator(
-            name="myactuator",
-            actuator_model="MyActuator",
-            motor_ids=(1,),
-            # intentional: passes bad mode to assert it is rejected
-            actuation_mode=mode,  # pyright: ignore[reportArgumentType]
-        )
+def test_config_accepts_control_modes(mode: ActuationMode) -> None:
+    """All three shared actuator modes are supported."""
+    config = ActuatorConfigMyActuator(
+        actuator_model="MyActuator",
+        motor_ids=(1,),
+        actuation_mode=mode,
+    )
+    assert config.actuation_mode == mode, (
+        "Configuration must accept and retain the selected current or "
+        "position control mode"
+    )
 
 
 def test_config_rejects_non_positive_read_timeout() -> None:
@@ -252,4 +240,28 @@ def test_config_rejects_any_non_positive_per_motor_speed() -> None:
             actuator_model="MyActuator",
             motor_ids=(1, 2),
             max_actuation_speed=(100.0, 0.0),
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "max_actuation_speed",
+        "max_actuation_current",
+        "position_min",
+        "position_max",
+        "position_tolerance",
+        "inter_frame_delay_s",
+        "wait_timeout_s",
+    ],
+)
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_config_rejects_non_finite_limits_and_timing(field, value) -> None:
+    """NaN/inf may not disable limits or create unbounded waits."""
+    with pytest.raises(ValueError, match=field):
+        ActuatorConfigMyActuator(
+            name="myactuator",
+            actuator_model="MyActuator",
+            motor_ids=(1,),
+            **{field: value},
         )

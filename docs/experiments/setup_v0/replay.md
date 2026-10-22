@@ -111,6 +111,18 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 - Torque (filtered)
 - W&B run config records `has_prop`, `has_motor`, and the per-agent ids
 
+## Interruption and cleanup
+
+The entry point is a thin dispatcher: the run itself executes in an
+isolated child process
+([`run_one.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/setup_v0/run_one.py)) reaped as one process
+group by the shared isolated dispatcher. Ctrl-C or `kill` on the
+dispatcher SIGTERMs the child's group -- its ordered teardown (motors
+stopped, logs flushed, W&B synced) gets a 180 s grace before the
+SIGKILL escalation -- so an interrupted replay cannot orphan its
+component tree. See [resource management and
+cleanup](../../guides/manual-testing.md#resource-management-and-cleanup).
+
 ## Related
 
 - [shared replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/launcher.py)--shared FlowGames lifecycle

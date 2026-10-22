@@ -13,6 +13,8 @@ backend when it loads.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -44,34 +46,86 @@ MYACTUATOR_ACTION_TOPIC = "/myactuator/action"
 VISION = "vision"
 MYACTUATOR = "myactuator"
 AGENT_ID = "sine"
+ENV_PORT_ENV = "FLOWGAMES_VIEWER_V1_ENV_PORT"
+MYACTUATOR_PORT_ENV = "FLOWGAMES_VIEWER_V1_MYACTUATOR_PORT"
+VISION_PORT_ENV = "FLOWGAMES_VIEWER_V1_VISION_PORT"
+AGENT_RPC_PORT_ENV = "FLOWGAMES_VIEWER_V1_AGENT_RPC_PORT"
 
 
-def _load_motors(cylinders: int | None) -> dict[str, Any]:
+def _load_motors(
+    cylinders: int | None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
+    motor_config: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Motor layout from ``configs/motors.yaml``.
 
     Args:
         cylinders: Override the configured active cylinder count, or None
-            to keep the file's value.
+            to keep the file's value (all the given ids when
+            ``cylinder_ids`` is set).
+        cylinder_ids: Replace the file's cylinder CAN ids; the sinusoid
+            frequencies are assigned to them by position from the file's
+            table. None keeps the file's ids.
+        propeller_ids: Replace the file's propeller CAN ids. None keeps
+            the file's ids.
+        motor_config: Resolved Hydra motor table; None loads the bench file.
 
     Returns:
         The layout with the cylinder tables sliced to the active count.
 
     Raises:
-        ValueError: If the active count is outside the installed table.
+        ValueError: If the active count is outside the cylinder table,
+            more cylinder ids are given than the table has frequencies,
+            or the driven CAN ids are not unique.
     """
-    layout = dict(gg.load_configuration(str(_CFG_DIR / "motors.yaml")))
-    ids = [int(i) for i in layout["cylinder_ids"]]
+    layout = dict(
+        gg.load_configuration(str(_CFG_DIR / "motors.yaml"))
+        if motor_config is None
+        else motor_config
+    )
     freqs = [float(f) for f in layout["cylinder_freqs_hz"]]
-    count = int(cylinders if cylinders is not None else layout["cylinders"])
+    if cylinder_ids is None:
+        ids = [int(i) for i in layout["cylinder_ids"]]
+        default_count = layout["cylinders"]
+    else:
+        ids = [int(i) for i in cylinder_ids]
+        default_count = len(ids)
+    if len(ids) > len(freqs):
+        raise ValueError(
+            f"got {len(ids)} cylinder ids but configs/motors.yaml has "
+            f"only {len(freqs)} frequencies to assign them"
+        )
+    amplitudes = layout["cylinder_sine_rpm"]
+    if isinstance(amplitudes, (int, float)):
+        amplitudes = [float(amplitudes)] * len(ids)
+    else:
+        amplitudes = [float(rpm) for rpm in amplitudes]
+    if len(amplitudes) < len(ids):
+        raise ValueError(
+            "cylinder_sine_rpm must have one amplitude per cylinder"
+        )
+    count = int(cylinders if cylinders is not None else default_count)
     if not 1 <= count <= len(ids):
         raise ValueError(f"cylinders must be within 1..{len(ids)}, got {count}")
+    props = [
+        int(i)
+        for i in (
+            propeller_ids
+            if propeller_ids is not None
+            else layout["propeller_ids"]
+        )
+    ]
+    driven = ids[:count] + props
+    if len(set(driven)) != len(driven):
+        raise ValueError(f"motor CAN ids must be unique, got {driven}")
     return {
         "cylinder_ids": ids[:count],
         "cylinder_freqs_hz": freqs[:count],
-        "propeller_ids": [int(i) for i in layout["propeller_ids"]],
+        "propeller_ids": props,
         "max_rpm": float(layout["max_rpm"]),
-        "cylinder_sine_rpm": float(layout["cylinder_sine_rpm"]),
-        "propeller_bias_rpm": float(layout["propeller_bias_rpm"]),
+        "cylinder_sine_rpm": amplitudes[:count],
+        "propeller_bias_rpms": layout["propeller_bias_rpms"],
     }
 
 
@@ -110,6 +164,9 @@ def build_components(
     topic_hz: float | None = None,
     ground_truth_flow: bool = False,
     log_full_s: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
+    motor_config: Mapping[str, Any] | None = None,
 ) -> list[ComponentSpec]:
     """v1 components: camera + laser, and the MyActuator node.
 
@@ -125,11 +182,21 @@ def build_components(
         log_full_s: Optional period (seconds) for the camera node's
             full-payload capture of the PIV pair and the flow estimate;
             ``None``/``0`` disables it.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
+        motor_config: Resolved Hydra motor table; None loads the bench file.
 
     Returns:
         The component specs, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders,
+        cylinder_ids=cylinder_ids,
+        propeller_ids=propeller_ids,
+        motor_config=motor_config,
+    )
     rates = component_rates(topic_hz, _RATE_COMPONENTS)
     vision_config = load_vision_config(
         {
@@ -149,7 +216,7 @@ def build_components(
             type="vision",
             launch_fn_name="launch_camera",
             config=vision_config,
-            port=2003,
+            port=int(os.environ.get(VISION_PORT_ENV, "2003")),
             data_topics={"images": IMAGES_TOPIC, "flow": FLOW_TOPIC},
         ),
         ComponentSpec(
@@ -157,7 +224,7 @@ def build_components(
             type="actuator",
             launch_fn_name="launch_actuator",
             config=_myactuator_config(motors, rates["myactuator"]),
-            port=2002,
+            port=int(os.environ.get(MYACTUATOR_PORT_ENV, "2002")),
             data_topics={"feedback": MYACTUATOR_FEEDBACK_TOPIC},
             action_topic=MYACTUATOR_ACTION_TOPIC,
         ),
@@ -167,6 +234,9 @@ def build_components(
 def build_agents(
     cylinders: int | None = None,
     topic_hz: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
+    motor_config: Mapping[str, Any] | None = None,
 ) -> list[AgentSpec]:
     """One sine agent driving every motor with per-motor parameters.
 
@@ -175,22 +245,39 @@ def build_agents(
             None keeps the configured value.
         topic_hz: Override the pipeline rate for the agent's command loop
             (see :func:`build_components`); None keeps the config value.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
+        motor_config: Resolved Hydra motor table; None loads the bench file.
 
     Returns:
         The agent specs, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders,
+        cylinder_ids=cylinder_ids,
+        propeller_ids=propeller_ids,
+        motor_config=motor_config,
+    )
     rate_hz = component_rates(topic_hz, _RATE_COMPONENTS)["myactuator"]
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
     motor_ids = motors["cylinder_ids"] + motors["propeller_ids"]
-    amp = [motors["cylinder_sine_rpm"] / motors["max_rpm"]] * n_cyl + [
+    amp = [rpm / motors["max_rpm"] for rpm in motors["cylinder_sine_rpm"]] + [
         0.0
     ] * n_prop
     freq_hz = [*motors["cylinder_freqs_hz"], *([0.0] * n_prop)]
+    propeller_rpms = motors["propeller_bias_rpms"]
+    if isinstance(propeller_rpms, (int, float)):
+        propeller_rpms = [propeller_rpms] * n_prop
+    if len(propeller_rpms) != n_prop:
+        raise ValueError(
+            "propeller_bias_rpms must have one speed per propeller"
+        )
     bias = [0.0] * n_cyl + [
-        motors["propeller_bias_rpm"] / motors["max_rpm"]
-    ] * n_prop
+        float(rpm) / motors["max_rpm"] for rpm in propeller_rpms
+    ]
     return [
         AgentSpec(
             agent_id=AGENT_ID,
@@ -233,6 +320,9 @@ def expected_timing(topic_hz: float | None = None) -> dict[str, float]:
 def build_viewer_config(
     cylinders: int | None = None,
     topic_hz: float | None = None,
+    cylinder_ids: list[int] | None = None,
+    propeller_ids: list[int] | None = None,
+    motor_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """v1 viewer config with one panel per active motor.
 
@@ -248,11 +338,21 @@ def build_viewer_config(
         topic_hz: The rate every publisher runs at (see
             :func:`build_components`); the viewer pull rate is raised to
             ``PULL_HEADROOM`` times it. None keeps the configured pull rate.
+        cylinder_ids: Cylinder CAN ids to drive instead of the configured
+            table (see :func:`_load_motors`); None keeps the file's ids.
+        propeller_ids: Propeller CAN ids to drive instead of the
+            configured ones; None keeps the file's ids.
+        motor_config: Resolved Hydra motor table; None loads the bench file.
 
     Returns:
         The viewer config dict, ready for :func:`run_demo`.
     """
-    motors = _load_motors(cylinders)
+    motors = _load_motors(
+        cylinders,
+        cylinder_ids=cylinder_ids,
+        propeller_ids=propeller_ids,
+        motor_config=motor_config,
+    )
     config = dict(gg.load_configuration(str(_CFG_DIR / "viewer.yaml")))
     config["pull_hz"] = pull_hz_for(
         max(component_rates(topic_hz, _RATE_COMPONENTS).values())

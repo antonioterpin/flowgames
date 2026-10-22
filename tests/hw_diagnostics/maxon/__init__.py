@@ -1,1 +1,1 @@
-"""Maxon EPOS motor diagnostics (sinusoidal actuation + latency benchmark)."""
+"""Manual Maxon actuation and timing diagnostics."""

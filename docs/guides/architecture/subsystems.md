@@ -62,7 +62,7 @@ Controls motors, propellers, and cylinder drives.
 |---|---|---|---|
 | `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
 | `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
-| `myactuator/` | CAN bus (Kvaser `canlib`) | Speed | CAN-bus actuators for cylinder control |
+| `myactuator/` | CAN bus (Kvaser `canlib`) | Speed, current, position | CAN-bus actuators for cylinder control |
 | `multielementwing/` | Binary serial protocol to a Teensy over USB | Position | The multielementwing setup: 12 servos set the position and angle of four elements, and 8 load cells measure their lift and drag |
 
 The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `hw/multielementwing/actuator.py`:

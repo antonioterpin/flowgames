@@ -41,6 +41,7 @@ import numpy as np
 from tinyros import TinyNetworkConfig
 
 from flowgames.logging import attach_console
+from flowgames.pids import track_current_process
 from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
@@ -131,38 +132,43 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
         camera_config, TriggeredCameraConfig
     ), "OptolutionCamera requires a TriggeredCameraConfig."
     camera = OptolutionCamera(config=camera_config)
-    camera.start()
 
-    if args.store_viz > 0:
-        os.makedirs(GRAB_STORE_DIR, exist_ok=True)
+    # close() is what disarms the laser, so it must run on every exit path:
+    # grab_image raises on a pylon timeout (and when the camera stops
+    # grabbing), and that must not leave the laser on.
+    try:
+        camera.start()
 
-    frame_count = 0
-    n_viz = 0
-    start = time.perf_counter()
-    with gg.GracefulShutdown() as g:
-        while not g.stop:
-            img, img2 = camera.grab_image(), camera.grab_image()
-            if img is None or img2 is None:
-                logger.warning(
-                    "Received None image -- the camera could not deliver a "
-                    "frame in time (USB3 cable bandwidth or the loop is too "
-                    "slow). This should not happen."
-                )
-                continue
+        if args.store_viz > 0:
+            os.makedirs(GRAB_STORE_DIR, exist_ok=True)
 
-            frame_count += 1
-            if time.perf_counter() - start > 1:
-                logger.info(f"FPS: {frame_count}")
-                start = time.perf_counter()
-                frame_count = 0
+        frame_count = 0
+        n_viz = 0
+        start = time.perf_counter()
+        with gg.GracefulShutdown() as g:
+            while not g.stop:
+                img, img2 = camera.grab_image(), camera.grab_image()
+                if img is None or img2 is None:
+                    logger.warning(
+                        "Received None image -- the camera could not deliver "
+                        "a frame in time (USB3 cable bandwidth or the loop is "
+                        "too slow). This should not happen."
+                    )
+                    continue
 
-            if n_viz < args.store_viz:
-                save_gray(f"{GRAB_STORE_DIR}/{n_viz}_1.png", img)
-                save_gray(f"{GRAB_STORE_DIR}/{n_viz}_2.png", img2)
-                n_viz += 1
+                frame_count += 1
+                if time.perf_counter() - start > 1:
+                    logger.info(f"FPS: {frame_count}")
+                    start = time.perf_counter()
+                    frame_count = 0
 
-    logger.info("Shutting down PIV system.")
-    camera.close()
+                if n_viz < args.store_viz:
+                    save_gray(f"{GRAB_STORE_DIR}/{n_viz}_1.png", img)
+                    save_gray(f"{GRAB_STORE_DIR}/{n_viz}_2.png", img2)
+                    n_viz += 1
+    finally:
+        logger.info("Shutting down PIV system.")
+        camera.close()
 
 
 def _build_network_config():
@@ -335,6 +341,9 @@ def main() -> None:
     args = parser.parse_args()
 
     attach_console()
+    # Register for post-crash recovery (`python -m flowgames.pids`);
+    # the atexit hook removes the record on every clean exit.
+    track_current_process("diag:vision")
     # Each mode only needs the local keys it actually consumes: the laser port
     # is resolvable at runtime with --detect-port, and only --flow (a PIV
     # measurement) depends on the calibration homography.

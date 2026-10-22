@@ -36,8 +36,6 @@ logger = gg.get_logger(
     with_metrics=True,
 )
 
-attach_console()
-
 
 def main() -> int:
     """Detect the laser port and optionally patch a config file."""
@@ -52,6 +50,7 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    attach_console()
 
     port = detect_first_port(Laser)
     logger.info(f"Detected laser port: {port}")

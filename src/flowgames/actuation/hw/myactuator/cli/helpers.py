@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 
 import goggles as gg
 
@@ -10,7 +11,7 @@ from flowgames.actuation.hw.myactuator.protocol import (
     DEG_S_PER_RPM,
     MyActuatorFeedback,
 )
-from flowgames.can import CanBitrate, to_canlib_bitrate
+from flowgames.can import CanBitrate
 
 # The CLI's single logger, shared by every module of the package; the CLI
 # entry attaches the console handler so it reaches the terminal too.
@@ -19,8 +20,8 @@ logger = gg.get_logger(
 )
 
 
-def parse_bitrate(value: str) -> int:
-    """Parse a CAN bitrate string to its canlib integer constant."""
+def parse_bitrate(value: str) -> CanBitrate:
+    """Parse a bitrate without requiring the native CAN driver."""
     try:
         bitrate = CanBitrate(value.strip().upper())
     except ValueError:
@@ -28,7 +29,7 @@ def parse_bitrate(value: str) -> int:
         raise argparse.ArgumentTypeError(
             f"Unsupported bitrate '{value}'. Valid: {valid}"
         )
-    return to_canlib_bitrate(bitrate)
+    return bitrate
 
 
 def parse_motor_speed(item: str) -> tuple[int, float]:
@@ -49,6 +50,8 @@ def parse_motor_speed(item: str) -> tuple[int, float]:
         raise argparse.ArgumentTypeError(
             f"motor id must be in range 1..32, got {motor_id}"
         )
+    if not math.isfinite(speed):
+        raise argparse.ArgumentTypeError("Motor speed must be finite.")
     return motor_id, speed
 
 

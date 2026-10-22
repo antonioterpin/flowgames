@@ -15,6 +15,11 @@
 #   sudo scripts/fix-kvaser-driver.sh --persist  rebind now AND blacklist
 #                                                kvaser_usb so the fix
 #                                                survives reboots/replugs
+#
+# With --persist the blacklist is written even when no adapter is plugged
+# in (exit 0): a machine provisioned before the hardware arrives is
+# covered from the very first plug-in. install-kvaser-driver.sh runs this
+# with --persist as its final step.
 set -euo pipefail
 
 PERSIST=false
@@ -31,6 +36,20 @@ modprobe mhydra 2>/dev/null || {
   echo "installed for this kernel? (dkms status | grep linuxcan)" >&2
   exit 1
 }
+
+# Write the blacklist first: it must land even when no adapter is
+# plugged in right now (e.g. a machine provisioned before the hardware
+# arrives), so linuxcan wins from the very first plug-in.
+if $PERSIST; then
+  conf=/etc/modprobe.d/flowgames-kvaser.conf
+  cat > "$conf" <<'CONF'
+# Installed by flowgames scripts/fix-kvaser-driver.sh --persist
+# Keep the in-kernel socketcan driver away from Kvaser USB adapters so
+# Kvaser's linuxcan driver (mhydra, used by canlib) always claims them.
+blacklist kvaser_usb
+CONF
+  echo "Wrote $conf (kvaser_usb blacklisted; mhydra wins from now on)."
+fi
 
 found=0
 rebound=0
@@ -63,19 +82,13 @@ for dev in /sys/bus/usb/devices/*; do
 done
 
 if [ "$found" -eq 0 ]; then
+  if $PERSIST; then
+    echo "No Kvaser USB adapter present right now (vendor 0bfd); the"
+    echo "blacklist applies from the next plug-in or reboot."
+    exit 0
+  fi
   echo "No Kvaser USB adapter found (vendor 0bfd) -- is it plugged in?" >&2
   exit 1
-fi
-
-if $PERSIST; then
-  conf=/etc/modprobe.d/flowgames-kvaser.conf
-  cat > "$conf" <<'CONF'
-# Installed by flowgames scripts/fix-kvaser-driver.sh --persist
-# Keep the in-kernel socketcan driver away from Kvaser USB adapters so
-# Kvaser's linuxcan driver (mhydra, used by canlib) always claims them.
-blacklist kvaser_usb
-CONF
-  echo "Wrote $conf (kvaser_usb blacklisted; mhydra wins from now on)."
 fi
 
 echo "Done: $found adapter interface(s) checked, $rebound rebound."

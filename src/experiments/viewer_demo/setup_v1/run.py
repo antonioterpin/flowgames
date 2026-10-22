@@ -1,135 +1,176 @@
-"""Run the setup-v1 viewer demo on sim or hardware.
+"""Hydra dispatcher for the setup-v1 viewer demo.
 
-Every component node runs on the bus under a ``FlowGamesEnvironment`` while one
-sine agent commands the MyActuator motors laid out by ``configs/motors.yaml``
-(active cylinders + propellers; ``--cylinders N`` selects the count);
-``--viewer`` taps the bus into the browser viewer. ``FLOWGAMES_SIM`` selects
-the backend -- the command is identical:
-
-    # sim (no hardware touched)
-    FLOWGAMES_SIM=true uv run python -m \
-        experiments.viewer_demo.setup_v1.run --viewer
-
-    # hardware
-    uv run python -m experiments.viewer_demo.setup_v1.run --viewer
+The committed motor table supplies the defaults. Override its values with
+``motors.cylinder_sine_rpm=[100,150]`` and other Hydra expressions. Existing
+flags such as ``--viewer`` and ``--cylinder-ids`` remain accepted. Sweeps
+require a positive timing-test duration or finite episode and step counts.
 """
 
 from __future__ import annotations
 
 import os
 
-# JAX (pulled in by the camera + flow estimator) must not pre-allocate the GPU;
-# set before anything imports jax. Each component process also sets this.
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import json
+import math
 import sys
+from pathlib import Path
+from typing import Any
 
+import hydra
+from hydra.core.config_store import ConfigStore
+from hydra.core.hydra_config import HydraConfig
+from hydra.types import RunMode
+from omegaconf import DictConfig, OmegaConf
+
+from experiments.shared.isolated_run import run_resolved_config
 from experiments.viewer_demo.setup_v1.components import (
-    build_agents,
-    build_components,
-    build_viewer_config,
-    expected_timing,
+    AGENT_RPC_PORT_ENV,
+    ENV_PORT_ENV,
+    MYACTUATOR_PORT_ENV,
+    VISION_PORT_ENV,
 )
-from experiments.viewer_demo.shared import run_demo
-from experiments.viewer_demo.shared.timing_check import (
-    check_timing,
-    format_report,
+
+_RUN_ONE_MODULE = "experiments.viewer_demo.setup_v1.run_one"
+_PORT_ENV_VARS = (
+    ENV_PORT_ENV,
+    MYACTUATOR_PORT_ENV,
+    VISION_PORT_ENV,
+    AGENT_RPC_PORT_ENV,
 )
 
 
-def parse_args() -> argparse.Namespace:
-    """Parse command-line arguments."""
-    parser = argparse.ArgumentParser(
-        description="FlowGames setup-v1 viewer demo."
+def register_config() -> None:
+    """Register Hydra defaults using the existing, unchanged bench files."""
+    ConfigStore.instance().store(
+        name="viewer_demo_v1",
+        node={
+            "defaults": ["motors@motors", "_self_"],
+            "viewer": False,
+            "viewer_port": None,
+            "cylinders": None,
+            "cylinder_ids": None,
+            "propeller_ids": None,
+            "topic_hz": None,
+            "ground_truth_flow": False,
+            "log_full_s": None,
+            "timing_test": None,
+            "n_episodes": None,
+            "max_steps_per_episode": None,
+            "hydra": {
+                "job": {"name": "viewer_demo_v1"},
+                "run": {
+                    "dir": (
+                        "results/experiments/${hydra.job.name}/"
+                        "${now:%Y-%m-%d_%H-%M-%S}"
+                    )
+                },
+                "sweep": {
+                    "dir": (
+                        "results/experiments/${hydra.job.name}/"
+                        "multirun_${now:%Y-%m-%d_%H-%M-%S}"
+                    ),
+                    "subdir": "${hydra.job.num}",
+                },
+            },
+        },
     )
-    parser.add_argument(
-        "--viewer",
-        action="store_true",
-        help="Tap the bus into the browser viewer (auto-wires the node).",
+
+
+def _ids(text: str) -> list[int]:
+    """Parse a comma-separated CAN ID list for a legacy CLI option."""
+    try:
+        return [int(part) for part in text.split(",")]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"expected comma-separated integer ids, got {text!r}"
+        ) from exc
+
+
+def legacy_overrides(argv: list[str]) -> list[str]:
+    """Translate existing flags, leaving native Hydra arguments intact.
+
+    Args:
+        argv: Arguments after the module name.
+
+    Returns:
+        Hydra overrides followed by its remaining options and overrides.
+    """
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    for name in ("viewer", "ground-truth-flow"):
+        parser.add_argument(f"--{name}", action="store_const", const=True)
+    parser.add_argument("--cylinders", type=int)
+    for name in ("cylinder-ids", "propeller-ids"):
+        parser.add_argument(f"--{name}", type=_ids)
+    for name in ("topic-hz", "log-full-s", "timing-test"):
+        parser.add_argument(f"--{name}", type=float)
+    args, remaining = parser.parse_known_args(argv)
+    return [
+        f"{name}={json.dumps(value)}"
+        for name, value in vars(args).items()
+        if value is not None
+    ] + remaining
+
+
+def _is_multirun() -> bool:
+    """Whether Hydra is executing a parameter sweep job."""
+    return (
+        HydraConfig.initialized() and HydraConfig.get().mode is RunMode.MULTIRUN
     )
-    parser.add_argument(
-        "--cylinders",
-        type=int,
-        default=None,
-        help=(
-            "Active cylinder count (first N of the table in "
-            "configs/motors.yaml); default: the configured value."
-        ),
+
+
+def _positive_finite(value: Any) -> bool:
+    """Whether a duration or count provides a positive finite bound."""
+    return (
+        value is not None and math.isfinite(float(value)) and float(value) > 0
     )
-    parser.add_argument(
-        "--topic-hz",
-        type=float,
-        default=None,
-        help=(
-            "Run every publisher and the agent loop at this rate (sim "
-            "rate-stress, e.g. 100) instead of the pipeline rate in "
-            "configs/rates.yaml; the viewer pull rate is raised to match."
-        ),
+
+
+@hydra.main(
+    version_base=None, config_path="configs", config_name="viewer_demo_v1"
+)
+def dispatch(cfg: DictConfig) -> None:
+    """Resolve and isolate one demo job, refusing unbounded sweeps."""
+    multirun = _is_multirun()
+    bounded = _positive_finite(cfg.get("timing_test")) or (
+        _positive_finite(cfg.get("n_episodes"))
+        and _positive_finite(cfg.get("max_steps_per_episode"))
     )
-    parser.add_argument(
-        "--ground-truth-flow",
-        action="store_true",
-        help=(
-            "Publish the sim camera's known flow instead of estimating it "
-            "(zero latency), so a rate-stress run measures the pipeline "
-            "rather than estimation compute. Sim only."
-        ),
+    if multirun and not bounded:
+        raise ValueError(
+            "viewer-demo multiruns require a positive finite timing_test "
+            "or finite n_episodes and max_steps_per_episode."
+        )
+    resolved = OmegaConf.to_container(cfg, resolve=True)
+    if not isinstance(resolved, dict):
+        raise TypeError("Resolved viewer-demo config must be a dictionary.")
+    child_cfg = DictConfig(resolved)
+    child_cfg["_hydra_multirun"] = multirun
+    if HydraConfig.initialized():
+        output = Path(HydraConfig.get().runtime.output_dir)
+        child_cfg["_run_name"] = (
+            f"{output.parent.name}_{output.name}" if multirun else output.name
+        )
+    if not multirun:
+        print("[viewer-demo] starting setup-v1", flush=True)
+        if not bounded:
+            print("[viewer-demo] press Ctrl-C to stop", flush=True)
+    run_resolved_config(
+        child_cfg,
+        run_one_module=_RUN_ONE_MODULE,
+        port_env_vars=_PORT_ENV_VARS,
+        temp_prefix="viewer_demo_v1_",
+        grace_s=60.0,
     )
-    parser.add_argument(
-        "--log-full-s",
-        type=float,
-        default=None,
-        help=(
-            "Capture period (seconds) for the PIV pair and the flow "
-            "estimate: the camera node periodically emits the raw payloads "
-            "through goggles, so they land in the run's local log (and, "
-            "with FLOWGAMES_USE_WANDB, in W&B). 0 disables."
-        ),
-    )
-    parser.add_argument(
-        "--timing-test",
-        type=float,
-        default=None,
-        metavar="SECONDS",
-        help=(
-            "Run for this many seconds, then check every publisher's "
-            "measured cadence (timing/*/dt_pub_* medians) against the "
-            "configured rates and exit non-zero on a mismatch."
-        ),
-    )
-    return parser.parse_args()
 
 
 def main() -> None:
-    """Build the v1 component list and run the demo until interrupted."""
-    args = parse_args()
-    results_dir = run_demo(
-        build_components(
-            cylinders=args.cylinders,
-            topic_hz=args.topic_hz,
-            ground_truth_flow=args.ground_truth_flow,
-            log_full_s=args.log_full_s,
-        ),
-        build_agents(cylinders=args.cylinders, topic_hz=args.topic_hz),
-        viewer_config=(
-            build_viewer_config(
-                cylinders=args.cylinders, topic_hz=args.topic_hz
-            )
-            if args.viewer
-            else None
-        ),
-        experiment="viewer_demo_v1",
-        run_seconds=args.timing_test,
-    )
-    if args.timing_test is not None:
-        verdicts = check_timing(
-            results_dir,
-            expected_timing(topic_hz=args.topic_hz),
-            run_seconds=args.timing_test,
-        )
-        print(format_report(verdicts))
-        sys.exit(0 if all(v.ok for v in verdicts) else 1)
+    """Run Hydra with both native overrides and the established CLI flags."""
+    register_config()
+    sys.argv[1:] = legacy_overrides(sys.argv[1:])
+    dispatch()
 
 
 if __name__ == "__main__":
