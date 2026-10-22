@@ -153,12 +153,17 @@ viewer pull rate with additional freshness headroom:
 
 ```bash
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
-    --viewer --cylinders 6 --topic-hz 100
+    --viewer --cylinders 6 --topic-hz 100 \
+    'motors.cylinder_ids=[1,2,3,4,5,6]' \
+    'motors.cylinder_freqs_hz=[0.5,0.6,0.7,0.8,0.9,1.0]' \
+    'motors.cylinder_sine_rpm=[150,150,150,150,150,150]'
 
 # A bus whose motors are not flashed as the table expects (two cylinders
 # on ids 4 and 6, propellers on 21 and 22):
 FLOWGAMES_SIM=true uv run python -m experiments.viewer_demo.setup_v1.run \
-    --viewer --cylinder-ids 4,6 --propeller-ids 21,22
+    --viewer --cylinders 2 --cylinder-ids 4,6 --propeller-ids 21,22 \
+    'motors.cylinder_freqs_hz=[0.5,1.0]' \
+    'motors.cylinder_sine_rpm=[150,150]'
 ```
 
 ## How it is wired
