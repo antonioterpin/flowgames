@@ -13,14 +13,12 @@ Payloads start with an ASCII tag. A frame is exactly its tag plus any value,
 at most 8 bytes, and is never padded: the firmware answers a padded frame
 with ``_E1_``. Angles are little-endian float32, in degrees.
 
-Only the messages FlowGames uses are defined here: the driver's
-(setpoints, the mode changes, angle telemetry and the replies) and the
-operator tool's (the parameter dump, a new node address or bitrate, and
-the raw ADC telemetry of a joint that is uncalibrated or in assembly
-mode). Calibration, tuning and bench diagnostics are left to the
-hydrofoil's own tools. The motor test, ``_MT_``, is never defined: it
-drives a joint's motor at full duty for 100 ms each way, too aggressive
-for the foil.
+The messages defined here are the driver's (setpoints, the mode changes,
+angle telemetry and the replies) and the operator tool's (the parameter
+dump, a new node address or bitrate, and the raw ADC telemetry of a joint
+that is uncalibrated or in assembly mode). The motor test, ``_MT_``, is
+never defined: it drives a joint's motor at full duty for 100 ms each
+way, too aggressive for the foil.
 """
 
 from __future__ import annotations

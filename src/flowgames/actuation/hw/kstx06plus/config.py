@@ -27,11 +27,10 @@ FOIL_JOINT_NODES: tuple[int, ...] = (101, 102, 103, 104, 105, 106, 107)
 
 # How each joint is mounted, joint 1 first: its angle in the foil's frame is
 # sign * the servo's own angle. Odd joints turn positive their own way, even
-# joints the other, as chosen at the setup on 2026-10-18: the negative of the
-# hydrofoil repository's JOINT_DIRECTION_SIGN. Every config uses it, as
-# its default and its only accepted signs: a wrong sign mirrors its joint
-# without any error, since the driver applies it to command and feedback
-# alike.
+# joints the other, as chosen at the setup on 2026-10-18. Every config uses
+# it, as its default and its only accepted signs: a wrong sign mirrors its
+# joint without any error, since the driver applies it to command and
+# feedback alike.
 JOINT_MOUNTING_SIGNS: tuple[int, ...] = (1, -1, 1, -1, 1, -1, 1)
 
 _MAX_NODE = 0xFF

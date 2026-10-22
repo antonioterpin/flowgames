@@ -34,9 +34,9 @@ Watchdog
 --------
 The adapter never hands this handle its own frames, so a command on one of
 the joints' command IDs, or on the broadcast address's, which every joint
-obeys, was sent by another process or machine, such as the hydrofoil's
-``can_ui``. The RX thread latches it as a fault naming the command and
-where it went, which stops the run, or fails startup.
+obeys, was sent by another process or machine, such as another CAN
+tool. The RX thread latches it as a fault naming the command and where
+it went, which stops the run, or fails startup.
 """
 
 import contextlib
@@ -512,7 +512,7 @@ class ActuatorKstx06Plus(Actuator):
         command = match.group().decode() if match else repr(data)
         fault = (
             f"Another sender sent {command} to {recipient}. Close any other "
-            "tool on the bus, such as the hydrofoil's can_ui, during a run."
+            "tool on the bus during a run."
         )
         with self._state:
             first = self._fault is None

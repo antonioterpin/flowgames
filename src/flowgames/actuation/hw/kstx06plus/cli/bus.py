@@ -402,8 +402,7 @@ class JointBus:
             return
         raise RuntimeError(
             f"Another sender sent {tag_of(frame.data)} to {recipient}. "
-            "Close any other tool on the bus, such as the hydrofoil's "
-            "can_ui, and try again."
+            "Close any other tool on the bus and try again."
         )
 
     def _write(self, node: int, payload: bytes) -> None:
