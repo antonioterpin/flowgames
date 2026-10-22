@@ -198,7 +198,7 @@ class FakeLoadCellBus(FakeChannel):
             self.push(frame)
 
     def command_from_another_sender(self, payload: bytes) -> None:
-        """Another sender on the bus commands the node, as ``can_ui`` might.
+        """Another sender, such as a CAN tool, commands the node on the bus.
 
         Every handle on a channel hears the others' frames, so the driver
         reads the command itself; a tare is then answered as the driver's

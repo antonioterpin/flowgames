@@ -121,7 +121,7 @@ class FakeKstx06PlusBus(FakeChannel):
         )
 
     def command_from_another_sender(self, node: int, payload: bytes) -> None:
-        """Another sender on the bus commands ``node``, as ``can_ui`` might.
+        """Another sender, such as a CAN tool, commands ``node`` on the bus.
 
         Every handle on a channel hears the others' frames, so the driver
         reads the command itself; then the joint acts on it and answers, as

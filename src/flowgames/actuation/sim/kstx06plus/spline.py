@@ -1,9 +1,8 @@
 """The closed natural cubic spline the foil outline is fitted with.
 
-A port of ``hydrofoil.geometry.spline`` from the hydrofoil repository: x
-and y are each a natural cubic spline (zero curvature at both ends) of the
-cumulative distance between consecutive points, solved with the Thomas
-algorithm. Plain NumPy, as there, so it gives the same curve.
+x and y are each a natural cubic spline (zero curvature at both ends) of
+the cumulative distance between consecutive points, solved with the
+Thomas algorithm, in plain NumPy.
 """
 
 import numpy as np

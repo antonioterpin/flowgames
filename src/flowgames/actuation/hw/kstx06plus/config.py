@@ -17,8 +17,8 @@ JOINT_ANGLE_LIMIT_DEG = 5.0
 # Hard ceilings on how fast every joint's setpoint may move (deg/s) and
 # change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
 # max_acceleration_deg_s2 may narrow them but never widen them. Until the
-# servos' own limits are measured, they are the hydrofoil scripts' limits,
-# 0.6 rad/s and 0.8 rad/s^2, which are also the defaults.
+# servos' own limits are measured, they are 0.6 rad/s and 0.8 rad/s^2,
+# which are also the defaults.
 JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(0.6)
 JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(0.8)
 

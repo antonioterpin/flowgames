@@ -28,8 +28,8 @@ Watchdog
 --------
 The adapter never hands this handle its own frames, so a command on one of
 the joints' command IDs was sent by another process or machine, such as
-the hydrofoil's ``can_ui``. The RX thread latches it as a fault naming the
-command and the joint, which stops the run, or fails startup.
+another CAN tool. The RX thread latches it as a fault naming the command
+and the joint, which stops the run, or fails startup.
 """
 
 import contextlib
@@ -464,8 +464,7 @@ class ActuatorKstx06Plus(Actuator):
         command = match.group().decode() if match else repr(data)
         fault = (
             f"Another sender sent {command} to joint node {node}. Close any "
-            "other tool on the bus, such as the hydrofoil's can_ui, during a "
-            "run."
+            "other tool on the bus during a run."
         )
         with self._state:
             first = self._fault is None

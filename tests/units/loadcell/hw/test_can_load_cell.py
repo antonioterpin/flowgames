@@ -830,8 +830,8 @@ def test_another_senders_command_latches_a_fault(
     """A command to node 108 that the driver did not send stops the run.
 
     The adapter never hands the driver its own frames (confirmed on the
-    setup), so such a frame comes from another sender, such as the
-    hydrofoil's can_ui. A tare from it would move the zero under the run,
+    setup), so such a frame comes from another sender, such as another
+    CAN tool. A tare from it would move the zero under the run,
     a calibration would lock out the run's own tares. Even a read-only
     dump means another tool is on the bus during a run.
     """

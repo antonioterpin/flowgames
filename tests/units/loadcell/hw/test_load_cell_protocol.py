@@ -1,8 +1,8 @@
 """Tests for the load cell's CAN protocol: IDs, telemetry and commands.
 
 The load cell's firmware parses frames exactly, so these tests pin the
-layout the FlowGames driver and operator tool rely on, from the firmware
-source and the hydrofoil repository's protocol: the joints' 29-bit ID
+layout the driver and operator tool rely on, from the firmware
+source: the joints' 29-bit ID
 scheme on node 108; converted telemetry, lift then drag as little-endian
 float32 in mN, NaN for a stale channel; every command FlowGames sends, at
 exactly its length (tare, the guided calibration, the sign flips, the
@@ -320,11 +320,11 @@ def test_every_stage_and_reason_has_its_operator_text() -> None:
     ],
     ids=["prompt-lift", "done", "aborted"],
 )
-def test_the_texts_are_the_hydrofoil_tools_word_for_word(
+def test_the_operator_texts_are_pinned_word_for_word(
     text: str, expected: str
 ) -> None:
-    """Both tools tell the operator the same thing at the same step."""
-    assert text == expected, f"Expected the can_ui's {expected!r}, got {text!r}"
+    """The operator sees the procedure's own words at each step."""
+    assert text == expected, f"Expected {expected!r}, got {text!r}"
 
 
 # --- The parameter dump ----------------------------------------------------

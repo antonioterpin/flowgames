@@ -1,6 +1,6 @@
 # Load cell (lift and drag, CAN node 108)
 
-Operator tool for the lift/drag load cell under the KSTX06plus foil, a node on the joints' CAN bus (1 Mbit/s). Use it to check the node, read its settings, tare it, watch its readings, run the guided calibration, set the channels' signs, and commission a new node. It is the FlowGames counterpart of the hydrofoil `can_ui`'s load cell page, with the same calibration prompts word for word.
+Operator tool for the lift/drag load cell under the KSTX06plus foil, a node on the joints' CAN bus (1 Mbit/s). Use it to check the node, read its settings, tare it, watch its readings, run the guided calibration, set the channels' signs, and commission a new node.
 
 It lives in `src/flowgames/loadcell/hw/cli/` and runs as `python -m flowgames.loadcell.hw.cli`.
 
@@ -17,7 +17,7 @@ Every command, with complete commands to copy, is in the [load cell operator too
 
 - **Kvaser drivers.** The tool uses the same Kvaser adapter and `canlib` setup as the MyActuator motors: follow [MyActuator's driver setup](myactuator.md#driver-setup), and its [troubleshooting](myactuator.md#troubleshooting-linux) if `canlib` sees no channel.
 - **No run on the bus.** The tool takes the bus lock for itself. While a FlowGames run uses the channel, the tool is refused (*"A FlowGames run is using CAN channel 0"*), and a run refuses to start while the tool is open.
-- **No other tool on the node.** Close the hydrofoil `can_ui`. If another sender commands node 108 while the tool runs, the tool stops with *"Another sender sent ... to load cell node 108"*.
+- **No other tool on the node.** Close any other CAN tool on the bus. If another sender commands node 108 while the tool runs, the tool stops with *"Another sender sent ... to load cell node 108"*.
 - **The flow off and settled** (wait 60 s after the thrusters stop) before a tare or a calibration: a tare under flow zeroes the flow's own drag.
 
 ## Basic usage
@@ -193,7 +193,7 @@ The node sent nothing within 2 s. Check that it is powered, that the address is 
 
 ### "Another sender sent ... to load cell node 108"
 
-Another program, such as the hydrofoil `can_ui`, commanded the node while the tool ran. Close it and run the command again.
+Another program commanded the node while the tool ran. Close it and run the command again.
 
 ### "did not send a complete parameter dump in 3 tries" or "did not answer the tare in 3 tries"
 

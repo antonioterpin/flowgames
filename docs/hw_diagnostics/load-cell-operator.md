@@ -2,7 +2,7 @@
 
 The command reference for the operator at the setup: every command of the load cell's operator tool, with complete commands to copy. For what to check before starting, a first test session and troubleshooting, see [the load cell diagnostics](load-cell.md).
 
-Use the tool only when no FlowGames run is going: it takes the bus for itself, so it is refused during a run, and a run refuses to start while it is open. Close the hydrofoil `can_ui` too.
+Use the tool only when no FlowGames run is going: it takes the bus for itself, so it is refused during a run, and a run refuses to start while it is open. Close any other CAN tool on the bus too.
 
 ## The command line
 
@@ -10,7 +10,7 @@ Use the tool only when no FlowGames run is going: it takes the bus for itself, s
 uv run python -m flowgames.loadcell.hw.cli [--channel N] [--bitrate RATE] [--node N] COMMAND [COMMAND OPTIONS]
 ```
 
-Run it from the FlowGames repository. The bus options come **before** the command; the command's own options come after it.
+Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
 
 | Bus option | Default | Meaning |
 |---|---|---|
@@ -309,7 +309,7 @@ Check the signs with a known mass, as in [signs](#signs-show-or-set-the-signs).
 | *A FlowGames run is using CAN channel 0* | Stop the run first |
 | *An operator tool is using CAN channel 0* | Close the other tool (this one, or MyActuator's) |
 | *No telemetry from load cell node 108* | Check the power, the address (`--node 1` for a new node) and `--bitrate` |
-| *Another sender sent ... to load cell node 108* | Close the hydrofoil `can_ui` or any other program on the bus |
+| *Another sender sent ... to load cell node 108* | Close any other program on the bus |
 | *refused the tare (Nack)* or *(_E1_)* | A calibration is still running on the node: wait 300 s or power-cycle it |
 | *A calibration is already in progress* | The same: wait 300 s or power-cycle the node |
 | *did not send a complete parameter dump in 3 tries* | The load cell's replies are being lost on a busy bus (its firmware does not resend them): run the command again, or power the joints down |

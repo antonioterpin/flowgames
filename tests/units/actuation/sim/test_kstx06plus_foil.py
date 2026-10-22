@@ -2,13 +2,11 @@
 
 The simulated KSTX06plus turns its joint angles into the foil's shape -- the
 chord, the span and 101 profile points at unit chord -- which the water
-channel's force law reads. The geometry is a faithful port of the hydrofoil
-repository's ``assemble_foil_profile``, so these tests pin it to that
-function's own outputs, pose by pose, from
-``tests/support/kstx06plus_foil_reference.py``. They then pin what the rest
-of the chain relies on: the setup's 125 mm neutral chord, the skin's 86 mm
-span, and 101 points closing at the trailing edge. Anything but seven
-finite angles is refused.
+channel's force law reads. These tests pin it to reference shapes, pose
+by pose, from ``tests/support/kstx06plus_foil_reference.py``. They then
+pin what the rest of the chain relies on: the setup's 125 mm neutral
+chord, the skin's 86 mm span, and 101 points closing at the trailing
+edge. Anything but seven finite angles is refused.
 """
 
 import math
@@ -29,19 +27,19 @@ _S_SHAPE = [2.0, 2.0, 2.0, 1.0, -1.0, -2.0, -3.0]
 
 
 @pytest.mark.parametrize("pose", POSES, ids=_POSE_NAMES)
-def test_shape_matches_the_hydrofoil_repo(pose: ReferencePose) -> None:
-    """Each reference pose gives the hydrofoil repo's chord and profile."""
+def test_shape_matches_the_reference(pose: ReferencePose) -> None:
+    """Each reference pose gives its reference chord and profile."""
     shape = foil_shape(pose.joint_angles_deg)
 
     assert shape.chord_m == pytest.approx(
         pose.chord_m, abs=1e-12
-    ), "The chord must match the hydrofoil repo's for the same pose"
+    ), "The chord must match the reference for the same pose"
     np.testing.assert_allclose(
         shape.coordinates,
         np.array(pose.coordinates),
         rtol=0.0,
         atol=1e-9,
-        err_msg="The profile must match the hydrofoil repo's for the same pose",
+        err_msg="The profile must match the reference for the same pose",
     )
 
 

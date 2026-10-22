@@ -13,9 +13,7 @@ Payloads start with an ASCII tag. A frame is exactly its tag plus any value,
 at most 8 bytes, and is never padded: the firmware answers a padded frame
 with ``_E1_``. Angles are little-endian float32, in degrees.
 
-Only the messages the FlowGames driver needs are defined here. Provisioning
-and bench diagnostics (``_CANID_``, ``_CSP_``, ``_PROBE_``, ``_PARAM_``) are
-left to the hydrofoil's own tools.
+Only the messages the driver needs are defined here.
 """
 
 from __future__ import annotations
@@ -209,7 +207,7 @@ class Kstx06PlusAngleTelemetry:
 
 
 class Kstx06PlusReply(Enum):
-    """The reply codes the FlowGames driver recognises.
+    """The reply codes the driver recognises.
 
     Whether a code counts as a fault is the driver's decision, not the
     protocol's.

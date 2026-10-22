@@ -429,8 +429,7 @@ CALIBRATION_STAGE_TEXT: dict[CalibrationStage, str] = {
 }
 """What to tell the operator at each stage.
 
-Word for word the hydrofoil ``can_ui``'s (``LOADCELL_CAL_STAGE_TEXT``),
-kept beside the stages as there: the wording belongs to the procedure, and
+Kept beside the stages, word for word: the wording belongs to the procedure, and
 a tool that worded a prompt differently would be telling the operator to
 do something subtly different at the same physical step."""
 
@@ -454,8 +453,7 @@ CALIBRATION_ERROR_TEXT: dict[CalibrationError, str] = {
         "Timed out waiting for confirmation; the sequence was abandoned."
     ),
 }
-"""What to tell the operator for each failure, word for word the hydrofoil
-``can_ui``'s (``LOADCELL_CAL_ERROR_TEXT``)."""
+"""What to tell the operator for each failure, word for word."""
 
 
 def decode_calibration_status(

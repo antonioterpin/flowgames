@@ -337,7 +337,7 @@ def _summarize(console: Console, name: str, values: np.ndarray) -> None:
 def cmd_calibrate(args: argparse.Namespace, session: Session) -> int:
     """Run the guided calibration, prompting at each step that needs you.
 
-    Each stage is shown in the hydrofoil ``can_ui``'s words. At the three
+    Each stage is shown in its operator text. At the three
     prompts the live reading is shown, and Enter confirms, ``r`` shows the
     reading again, and ``a`` or Ctrl+C abandons the sequence (``_LDX_``),
     which leaves the saved calibration as it was.
