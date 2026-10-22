@@ -81,6 +81,7 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
         ActuatorApisqueen,
         ActuatorKstx06Plus,
         ActuatorMaxon,
+        ActuatorMultiElementWing,
         ActuatorMyActuator,
     )
 
@@ -88,6 +89,7 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
         "Apisqueen": ActuatorApisqueen,
         "KSTX06plus": ActuatorKstx06Plus,
         "Maxon": ActuatorMaxon,
+        "MultiElementWing": ActuatorMultiElementWing,
         "MyActuator": ActuatorMyActuator,
     }
     actuator_model = config.get("actuator_model")

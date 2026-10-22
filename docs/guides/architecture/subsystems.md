@@ -63,8 +63,23 @@ Controls motors, propellers, and cylinder drives.
 | `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
 | `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
 | `myactuator/` | CAN bus (Kvaser `canlib`) | Speed | CAN-bus actuators for cylinder control |
+| `multielementwing/` | Binary serial protocol to a Teensy over USB | Position | The multielementwing setup: 12 servos set the position and angle of four elements, and 8 load cells measure their lift and drag |
 
-**In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior.
+The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `hw/multielementwing/actuator.py`:
+
+| Index | Name | Content |
+|---|---|---|
+| 0-11 | `x1 y1 t1` ... `x4 y4 t4` | Applied pose, normalized to `[0, 1]` |
+| 12-19 | `L1 D1` ... `L4 D4` | Lift and drag of each element in the firmware's force units; NaN when `adc_error` is 1 |
+| 20 | `target_refused` | 1 when the firmware refused the last target the driver sent, else 0 |
+| 21 | `moving` | 1 while the pose has not reached the target |
+| 22 | `path_blocked` | 1 when this tick's step was infeasible |
+| 23 | `adc_error` | 1 when this tick's forces are invalid |
+| 24 | `last_status` | Status code of the last command |
+
+`src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
+
+**In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 
 The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It refuses a `joint_signs` that differs from how the foil's joints are mounted, since a wrong sign would not show in its feedback.
 

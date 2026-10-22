@@ -10,12 +10,14 @@ import math
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+import goggles as gg
 import pytest
 
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.hw.multielementwing.protocol import (
     N_COORDS,
@@ -24,8 +26,12 @@ from flowgames.actuation.hw.multielementwing.protocol import (
     Status,
     Telemetry,
 )
+from tests.hw_diagnostics import _harness
 from tests.hw_diagnostics._harness import load_local_config
 from tests.hw_diagnostics.multielementwing import actuator_bench
+from tests.hw_diagnostics.multielementwing import (
+    protocol_bringup as bringup,
+)
 from tests.hw_diagnostics.multielementwing.actuator_bench import (
     bench_settings,
     force_ranges,
@@ -47,6 +53,7 @@ NO_OPTIONS = argparse.Namespace(
     aoa_period=None,
     aoa_cycles=None,
 )
+LOCAL_EXAMPLE = Path(__file__).resolve().parents[3] / "local.yaml.example"
 LOADED = load_local_config("multielementwing")
 # The committed settings, shortened so a whole run takes about a second.
 BENCH = replace(bench_settings(LOADED["bench"]), feedback_s=0.2, settle_s=0.05)
@@ -241,8 +248,8 @@ def answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
     return _set
 
 
-def _config(**overrides: Any) -> ActuatorConfigMultielementwing:
-    return ActuatorConfigMultielementwing(port="fake-port", **overrides)
+def _config(**overrides: Any) -> ActuatorConfigMultiElementWing:
+    return ActuatorConfigMultiElementWing(port="fake-port", **overrides)
 
 
 def _statuses(results: list[actuator_bench.CheckResult]) -> dict[str, str]:
@@ -305,3 +312,38 @@ def test_refused_sweep_pose_stops_before_moving(
     statuses = _statuses(results)
     assert statuses["sweep_check"] == "FAIL", "The refused pose must fail"
     assert not _moving(fake), "Nothing may move"
+
+
+def test_the_bench_config_builds_the_driver_config_without_unknown_keys() -> (
+    None
+):
+    """The top-level values build the driver config as the scripts do.
+
+    The dataclass rejects an unknown key, so building it checks every key.
+    """
+    values = bringup.actuator_values(LOADED)
+
+    config = ActuatorConfigMultiElementWing(**{**values, "port": "/dev/X"})
+
+    assert (
+        config.period_us == LOADED["period_us"]
+    ), f"The driver must get the YAML's tick period, got {config.period_us}"
+    assert not set(values) & {
+        "bench",
+        "aoa",
+        "bringup",
+    }, f"The test sections must stay out of the driver values: {sorted(values)}"
+
+
+def test_the_example_local_yaml_sets_the_bench_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bench scripts take ``port`` from the flat example section."""
+    example = dict(gg.load_configuration(str(LOCAL_EXAMPLE)))
+    monkeypatch.setattr(_harness, "LOCAL_CONFIG_PATH", str(LOCAL_EXAMPLE))
+
+    values = bringup.actuator_values(load_local_config("multielementwing"))
+
+    assert (
+        values.get("port") == example["multielementwing"]["port"]
+    ), f"The bench scripts must get the example's port, got {values}"

@@ -11,6 +11,9 @@ import pytest
 from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.hw.multielementwing.config import (
+    ActuatorConfigMultiElementWing,
+)
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 
 
@@ -31,6 +34,7 @@ def _kwargs(model: str) -> dict:
         (ActuatorConfigMaxon, "Maxon"),
         (ActuatorConfigMyActuator, "MyActuator"),
         (ActuatorConfigKstx06Plus, "KSTX06plus"),
+        (ActuatorConfigMultiElementWing, "MultiElementWing"),
     ],
 )
 def test_subclass_config_runs_base_validation(cls: type, model: str) -> None:
@@ -50,6 +54,7 @@ def test_subclass_config_runs_base_validation(cls: type, model: str) -> None:
         (ActuatorConfigMaxon, "Maxon"),
         (ActuatorConfigMyActuator, "MyActuator"),
         (ActuatorConfigKstx06Plus, "KSTX06plus"),
+        (ActuatorConfigMultiElementWing, "MultiElementWing"),
     ],
 )
 def test_subclass_config_rejects_unknown_actuator_model(

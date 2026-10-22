@@ -6,6 +6,7 @@ public re-exports, and that every registered model resolves to exported
 classes.
 """
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,6 +17,7 @@ import pytest
 import flowgames.actuation as fa
 import flowgames.actuation.actuator as actuator_module
 import flowgames.actuation.sim as sim_module
+from experiments.shared.composition import load_shared_config
 from flowgames.actuation.actuator import (
     ActuatorConfig,
     ActuatorModelName,
@@ -23,8 +25,13 @@ from flowgames.actuation.actuator import (
     get_actuator_config_from_dict,
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.actuation.hw.multielementwing.config import (
+    ActuatorConfigMultiElementWing,
+)
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.environment.types import INJECTED_KEYS_KEY
+
+LOCAL_EXAMPLE = Path(__file__).resolve().parents[3] / "local.yaml.example"
 
 
 @pytest.fixture
@@ -299,6 +306,7 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
         "ActuatorConfigApisqueen",
         "ActuatorConfigKstx06Plus",
         "ActuatorConfigMaxon",
+        "ActuatorConfigMultiElementWing",
         "ActuatorConfigMyActuator",
         "ActuationCommand",
         "ActuationMode",
@@ -381,3 +389,129 @@ def test_kstx06plus_config_loads_from_a_yaml_dict() -> None:
         102,
         103,
     ), f"The joint nodes must load as given, got {config.joint_nodes}"
+
+
+def test_multielementwing_config_loads_from_a_yaml_dict() -> None:
+    """A YAML block naming the multielementwing loads its typed config."""
+    config = get_actuator_config_from_dict(
+        {
+            "name": "multielementwing",
+            "actuator_model": "MultiElementWing",
+            "port": "/dev/ttyACM3",
+            "period_us": 40_000,
+        }
+    )
+
+    assert isinstance(config, ActuatorConfigMultiElementWing), (
+        "The multielementwing must load its own config class, got "
+        f"{type(config)}"
+    )
+    assert (
+        config.port == "/dev/ttyACM3"
+    ), f"The port must load as given, got {config.port}"
+    assert (
+        config.period_us == 40_000
+    ), f"The tick period must load as given, got {config.period_us}"
+
+
+def test_multielementwing_on_hardware_builds_its_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On hardware, get_actuator builds ActuatorMultiElementWing.
+
+    The driver is replaced by a stand-in, so no serial port is opened.
+    """
+    config = ActuatorConfigMultiElementWing(
+        name="multielementwing", actuator_model="MultiElementWing"
+    )
+    built = MagicMock()
+    driver = MagicMock(return_value=built)
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
+    monkeypatch.setattr(fa.hw, "ActuatorMultiElementWing", driver)
+
+    actuator = get_actuator(config)
+
+    assert (
+        actuator is built
+    ), "On hardware the multielementwing must be built by its driver class"
+    driver.assert_called_once_with(config)
+
+
+def test_multielementwing_in_simulation_is_the_generic_actuator_sim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In simulation the multielementwing is the generic ActuatorSim.
+
+    ActuatorSim echoes the commands, which is enough to check the wiring.
+    """
+    config = ActuatorConfigMultiElementWing(
+        name="multielementwing", actuator_model="MultiElementWing"
+    )
+    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(
+        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+    )
+
+    actuator = get_actuator(config)
+
+    assert (
+        type(actuator) is ActuatorSim
+    ), f"The simulation must use the generic ActuatorSim, got {type(actuator)}"
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    ["/nonexistent/local.yaml", str(LOCAL_EXAMPLE)],
+    ids=["without-local-yaml", "with-the-example-local-yaml"],
+)
+def test_the_shared_multielementwing_yaml_loads_without_warnings(
+    monkeypatch: pytest.MonkeyPatch, overlay: str
+) -> None:
+    """The shared YAML loads the typed config and warns about no key.
+
+    The bench scripts read the same ``local.yaml`` section, so a setup
+    filled in from the example must load without an unknown key.
+    """
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", overlay)
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    loaded = load_shared_config("multielementwing")
+
+    config = get_actuator_config_from_dict(loaded)
+
+    assert isinstance(config, ActuatorConfigMultiElementWing), (
+        "The shared YAML must load the multielementwing config, got "
+        f"{type(config)}"
+    )
+    assert (
+        not log.warning.called
+    ), f"No key may be unknown, got {log.warning.call_args_list}"
+    assert (
+        loaded.get("detect_port") is True
+    ), "The shared YAML must detect the Teensy's data port"
+    assert loaded.get("sampling_hz") == 50, (
+        "Feedback must be sampled once per tick, got "
+        f"{loaded.get('sampling_hz')}"
+    )
+
+
+def test_the_example_local_yaml_sets_the_node_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node takes ``port`` from the flat ``multielementwing`` section."""
+    example = dict(gg.load_configuration(str(LOCAL_EXAMPLE)))
+    section = example.get("multielementwing") or {}
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(LOCAL_EXAMPLE))
+
+    loaded = load_shared_config("multielementwing")
+
+    assert "port" in section, (
+        "local.yaml.example must set multielementwing.port, got "
+        f"{sorted(section)}"
+    )
+    assert (
+        loaded.get("port") == section["port"]
+    ), f"The node must get the example's port, got {loaded.get('port')}"

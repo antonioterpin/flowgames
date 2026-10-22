@@ -76,7 +76,9 @@ from flowgames.logging import (
 from flowgames.settings import RUN_ON_HARDWARE
 
 ActuationMode = Literal["speed", "current", "position"]
-ActuatorModelName = Literal["Apisqueen", "KSTX06plus", "Maxon", "MyActuator"]
+ActuatorModelName = Literal[
+    "Apisqueen", "KSTX06plus", "Maxon", "MultiElementWing", "MyActuator"
+]
 
 # Command sent to an actuator: motor ID -> normalized value in [-1, 1].
 # How motor IDs are interpreted is actuator-specific (CAN ID, position index,
@@ -104,6 +106,10 @@ ACTUATOR_MODELS: dict[ActuatorModelName, ActuatorModel] = {
     "Maxon": ActuatorModel(
         class_name="ActuatorMaxon",
         config_class_name="ActuatorConfigMaxon",
+    ),
+    "MultiElementWing": ActuatorModel(
+        class_name="ActuatorMultiElementWing",
+        config_class_name="ActuatorConfigMultiElementWing",
     ),
     "MyActuator": ActuatorModel(
         class_name="ActuatorMyActuator",

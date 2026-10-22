@@ -1,0 +1,21 @@
+# Multielementwing setup: 12 servos and 8 load cells behind one Teensy,
+# commanded with absolute poses.
+actuator_model: MultiElementWing
+actuation_mode: position
+# The Teensy's data port is found by its USB identity, so it follows the
+# setup across replugs. To fix it, set detect_port: false and port in
+# local.yaml.
+detect_port: true
+period_us: 20000 # control tick, 50 Hz
+max_step_deg: 3.0 # largest servo-angle step per tick
+watchdog_ms: 500
+move_to_step_deg: 1.0 # MOVE_TO interpolation step
+move_to_step_delay_ms: 20 # pause after each MOVE_TO step
+reply_timeout_s: 0.04 # two ticks; a reply normally takes a few ms
+wait_timeout_s: 30.0 # longest MOVE_TO
+feedback_stale_after_s: 0.1
+tare_on_start: false # TARE needs the flow off
+tare_samples: 500
+
+publish_feedback: true
+sampling_hz: 50 # one feedback sample per control tick

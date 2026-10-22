@@ -58,7 +58,7 @@ def _link(port: Any, **kwargs: Any) -> Link:
 
 def test_settings_come_from_the_committed_yaml() -> None:
     """The bring-up streams with the actuator's arguments from the YAML."""
-    actuator = load_local_config("multielementwing")["actuator"]
+    actuator = load_local_config("multielementwing")
     assert (
         SETTINGS.period_us,
         SETTINGS.max_step_deg,
@@ -67,7 +67,7 @@ def test_settings_come_from_the_committed_yaml() -> None:
         actuator["period_us"],
         actuator["max_step_deg"],
         actuator["watchdog_ms"],
-    ), "START_STREAM must use the actuator section's stream arguments"
+    ), "START_STREAM must use the driver's stream arguments"
     assert SETTINGS.stream_s > 0, "The stream check needs a duration"
 
 

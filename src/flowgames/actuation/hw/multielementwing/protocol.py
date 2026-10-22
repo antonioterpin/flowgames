@@ -162,7 +162,7 @@ class Frame:
 
 
 class FrameParser:
-    """Incremental frame parser, ported from the Teensy's frame parser.
+    """Incremental frame parser.
 
     Feed it bytes as they arrive from the port, in chunks of any size; it
     returns every complete frame whose CRC checks out. Garbage, an

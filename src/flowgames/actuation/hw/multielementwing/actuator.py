@@ -2,7 +2,7 @@
 
 Threading model
 ---------------
-A daemon RX thread (:meth:`ActuatorMultielementwing._rx_loop`) owns every
+A daemon RX thread (:meth:`ActuatorMultiElementWing._rx_loop`) owns every
 read from the data port. It feeds the bytes to a ``FrameParser``, keeps the
 newest telemetry frame (with its arrival time) under its own lock, and
 hands each ACK to the command that waits for it (matched by seq). The
@@ -38,7 +38,7 @@ import serial
 from flowgames.actuation.actuator import ActuationCommand, Actuator
 from flowgames.usb import UsbSerialPort, group_by_device, list_usb_serial_ports
 
-from .config import ActuatorConfigMultielementwing
+from .config import ActuatorConfigMultiElementWing
 from .protocol import (
     N_COORDS,
     N_FORCES,
@@ -213,7 +213,7 @@ def aoa_sine_pose(
     return pose
 
 
-class ActuatorMultielementwing(Actuator):
+class ActuatorMultiElementWing(Actuator):
     """The multielementwing setup (12 servos, 8 load cells) as one actuator.
 
     Commands are absolute poses: 12 coordinates ``x1 y1 t1 ... t4``. The
@@ -223,7 +223,7 @@ class ActuatorMultielementwing(Actuator):
 
     hw: bool = True
 
-    def __init__(self, config: ActuatorConfigMultielementwing) -> None:
+    def __init__(self, config: ActuatorConfigMultiElementWing) -> None:
         """Connect to the Teensy and start its control tick.
 
         Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then
@@ -242,7 +242,7 @@ class ActuatorMultielementwing(Actuator):
                 ``TARE``.
         """
         super().__init__(config)
-        self.config: ActuatorConfigMultielementwing = config
+        self.config: ActuatorConfigMultiElementWing = config
         self._reply_timeout_s = config.reply_timeout_s
 
         # _cond guards the reply bookkeeping; _tx_lock keeps seq order and
@@ -930,7 +930,7 @@ class ActuatorMultielementwing(Actuator):
                 f"{msg_type.name} during close failed: {exc}"
             )
 
-    def __enter__(self) -> "ActuatorMultielementwing":
+    def __enter__(self) -> "ActuatorMultiElementWing":
         """Enter the runtime context.
 
         Returns:

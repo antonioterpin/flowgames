@@ -3,7 +3,11 @@
 import math
 from dataclasses import dataclass
 
-from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
+from flowgames.actuation.actuator import (
+    ActuationMode,
+    ActuatorConfig,
+    ActuatorModelName,
+)
 from flowgames.actuation.hw.multielementwing.protocol import (
     MAX_PERIOD_US,
     MAX_STEP_DEG,
@@ -66,13 +70,11 @@ def _require_positive_number(
 
 
 @dataclass(frozen=True)
-class ActuatorConfigMultielementwing(ActuatorConfig):
+class ActuatorConfigMultiElementWing(ActuatorConfig):
     """Configuration for the multielementwing setup (12 servos, 8 load cells).
 
-    ``actuator_model`` keeps the inherited default; YAML sets it
-    explicitly.
-
     Attributes:
+        actuator_model: The registry name of the setup.
         actuation_mode: Always ``"position"``: commands are absolute poses.
         port: Data port of the Teensy (its second USB CDC port). The
             default is its usual Linux name.
@@ -95,6 +97,7 @@ class ActuatorConfigMultielementwing(ActuatorConfig):
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
     """
 
+    actuator_model: ActuatorModelName = "MultiElementWing"
     actuation_mode: ActuationMode = "position"
     port: str = "/dev/ttyACM1"
     period_us: int = 20_000
