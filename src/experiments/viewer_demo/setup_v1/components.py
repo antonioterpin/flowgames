@@ -83,6 +83,17 @@ def _load_motors(
             f"got {len(ids)} cylinder ids but configs/motors.yaml has "
             f"only {len(freqs)} frequencies to assign them"
         )
+    # Keep legacy scalar configurations usable; new layouts list amplitudes
+    # in the same order as their cylinder IDs and frequencies.
+    amplitudes = layout.get("cylinder_sine_rpms")
+    if amplitudes is None:
+        amplitudes = [float(layout["cylinder_sine_rpm"])] * len(freqs)
+    else:
+        amplitudes = [float(value) for value in amplitudes]
+        if len(amplitudes) != len(freqs):
+            raise ValueError(
+                "cylinder_sine_rpms must have one amplitude per frequency"
+            )
     count = int(cylinders if cylinders is not None else default_count)
     if not 1 <= count <= len(ids):
         raise ValueError(f"cylinders must be within 1..{len(ids)}, got {count}")
@@ -102,7 +113,7 @@ def _load_motors(
         "cylinder_freqs_hz": freqs[:count],
         "propeller_ids": props,
         "max_rpm": float(layout["max_rpm"]),
-        "cylinder_sine_rpm": float(layout["cylinder_sine_rpm"]),
+        "cylinder_sine_rpms": amplitudes[:count],
         "propeller_bias_rpms": layout["propeller_bias_rpms"],
     }
 
@@ -173,6 +184,11 @@ def build_components(
     rates = _component_rates(topic_hz)
     vision_config = load_vision_config(
         {
+            # Resize estimator input to 512x512 and publish a 16x16 flow grid.
+            "flow_input_height": 512,
+            "flow_input_width": 512,
+            "flow_height": 16,
+            "flow_width": 16,
             "sampling_hz": {"image": rates["image"], "flow": rates["flow"]},
             # Small acquisition jitter, like a real camera, so the pipeline
             # is sensor-paced rather than metronomic.
@@ -232,9 +248,9 @@ def build_agents(
     n_cyl = len(motors["cylinder_ids"])
     n_prop = len(motors["propeller_ids"])
     motor_ids = motors["cylinder_ids"] + motors["propeller_ids"]
-    amp = [motors["cylinder_sine_rpm"] / motors["max_rpm"]] * n_cyl + [
-        0.0
-    ] * n_prop
+    amp = [
+        rpm / motors["max_rpm"] for rpm in motors["cylinder_sine_rpms"]
+    ] + [0.0] * n_prop
     freq_hz = [*motors["cylinder_freqs_hz"], *([0.0] * n_prop)]
     propeller_rpms = motors["propeller_bias_rpms"]
     if isinstance(propeller_rpms, (int, float)):

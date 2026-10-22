@@ -3,11 +3,11 @@
 # `--cylinders N` overrides `cylinders` below (the demo drives the first N
 # rows of the cylinder table); `--cylinder-ids` / `--propeller-ids` replace
 # the id tables themselves for a bus whose ids differ from this file.
-max_rpm: 350.0 # normalizer: commands are rpm / max_rpm, in [-1, 1]
-cylinder_sine_rpm: 150.0 # cylinder sinusoid amplitude
-propeller_bias_rpms: [300.0, -300.0] # per-ID RPM, in propeller_ids order
+max_rpm: 1000.0 # normalizer: commands are rpm / max_rpm, in [-1, 1]
+cylinder_sine_rpms: [500.0, 500.0] # per-ID amplitudes, in cylinder_ids order
+propeller_bias_rpms: [-150.0, 150.0] # per-ID RPM, in propeller_ids order
 # One entry per installed cylinder: CAN id and sinusoid frequency.
-cylinder_ids: [2]
-cylinder_freqs_hz: [0.5]
-cylinders: 1 # active cylinder count (1 to len(cylinder_ids))
+cylinder_ids: [2, 6]
+cylinder_freqs_hz: [1.0, 0.0]
+cylinders: 2 # active cylinder count (1 to len(cylinder_ids))
 propeller_ids: [8, 20]

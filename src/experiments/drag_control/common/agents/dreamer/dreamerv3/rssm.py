@@ -176,6 +176,21 @@ class RSSM(nj.Module):
     return out
 
 
+def _cnn_depths(obs_space, depth, mults, outer):
+  # Preserve configured stages; extend float spatial CNNs that exceed the
+  # existing 16-pixel bottleneck limit, repeating the last channel width.
+  mults = tuple(mults)
+  resolutions = [max(s.shape[:2]) for s in obs_space.values()
+                 if len(s.shape) == 3 and s.dtype == np.float32]
+  if resolutions:
+    resolution = max(resolutions)
+    factor = 2 ** (len(mults) - int(bool(outer)))
+    while resolution > 16 * factor:
+      mults += (mults[-1],)
+      factor *= 2
+  return tuple(depth * mult for mult in mults)
+
+
 class Encoder(nj.Module):
 
   units: int = 1024
@@ -194,7 +209,7 @@ class Encoder(nj.Module):
     self.obs_space = obs_space
     self.veckeys = [k for k, s in obs_space.items() if len(s.shape) <= 2]
     self.imgkeys = [k for k, s in obs_space.items() if len(s.shape) == 3]
-    self.depths = tuple(self.depth * mult for mult in self.mults)
+    self.depths = _cnn_depths(obs_space, self.depth, self.mults, self.outer)
     self.kw = kw
 
   @property
@@ -227,11 +242,14 @@ class Encoder(nj.Module):
       K = self.kernel
       imgs = [obs[k] for k in sorted(self.imgkeys)]
       assert all(x.dtype == jnp.uint8 or x.dtype == jnp.float32 for x in imgs)
+      # Float spatial inputs use the vector symlog convention.
       imgs = [
-        nn.cast(x, force=True) / (255 if x.dtype == jnp.uint8 else 1.0) 
-        for x in imgs
+        nn.cast(nn.symlog(x) if self.symlog else x, force=True)
+        if self.obs_space[k].dtype == np.float32 else
+        nn.cast(x, force=True) / 255 - 0.5
+        for k, x in zip(sorted(self.imgkeys), imgs)
       ]
-      x = jnp.concatenate(imgs, -1) - 0.5
+      x = jnp.concatenate(imgs, -1)
       x = x.reshape((-1, *x.shape[bdims:]))
       for i, depth in enumerate(self.depths):
         if self.outer and i == 0:
@@ -273,7 +291,7 @@ class Decoder(nj.Module):
     self.obs_space = obs_space
     self.veckeys = [k for k, s in obs_space.items() if len(s.shape) <= 2]
     self.imgkeys = [k for k, s in obs_space.items() if len(s.shape) == 3]
-    self.depths = tuple(self.depth * mult for mult in self.mults)
+    self.depths = _cnn_depths(obs_space, self.depth, self.mults, self.outer)
     self.imgdep = sum(obs_space[k].shape[-1] for k in self.imgkeys)
     self.imgres = self.imgkeys and obs_space[self.imgkeys[0]].shape[:-1]
     self.kw = kw
@@ -349,12 +367,15 @@ class Decoder(nj.Module):
         x = x.repeat(2, -2).repeat(2, -3)
         kw = dict(**self.kw, outscale=self.outscale)
         x = self.sub('imgout', nn.Conv2D, self.imgdep, K, **kw)(x)
-      x = jax.nn.sigmoid(x)
       x = x.reshape((*bshape, *x.shape[1:]))
       split = np.cumsum(
           [self.obs_space[k].shape[-1] for k in self.imgkeys][:-1])
       for k, out in zip(self.imgkeys, jnp.split(x, split, -1)):
-        out = embodied.jax.outs.MSE(out)
+        if self.obs_space[k].dtype == np.float32:
+          squash = nn.symlog if self.symlog else None
+          out = embodied.jax.outs.MSE(out, squash)
+        else:
+          out = embodied.jax.outs.MSE(jax.nn.sigmoid(out))
         out = embodied.jax.outs.Agg(out, 3, jnp.sum)
         recons[k] = out
 
