@@ -606,7 +606,7 @@ def test_ctrl_c_aborts_too(node: FakeLoadCellBus) -> None:
 
 
 def test_a_failed_calibration_says_why(node: FakeLoadCellBus) -> None:
-    """The node's reason, in the hydrofoil tool's words."""
+    """The node's reason, in its operator text."""
     node.calibration_failure = (
         CalibrationStage.SAMPLE_LIFT,
         CalibrationError.SINGULAR_MATRIX,

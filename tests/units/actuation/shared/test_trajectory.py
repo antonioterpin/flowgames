@@ -21,7 +21,7 @@ from flowgames.actuation.shared.trajectory import (
     step,
 )
 
-# The hydrofoil scripts' limits, 0.6 rad/s and 0.8 rad/s^2, in degrees.
+# The joints' limits, 0.6 rad/s and 0.8 rad/s^2, in degrees.
 LIMITS = MotionLimits(
     max_velocity=math.degrees(0.6), max_acceleration=math.degrees(0.8)
 )

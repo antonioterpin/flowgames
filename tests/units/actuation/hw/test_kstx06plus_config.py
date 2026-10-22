@@ -129,11 +129,10 @@ def test_joint_travel_ceiling_is_five_degrees() -> None:
     )
 
 
-def test_joint_dynamic_ceilings_are_the_hydrofoil_script_limits() -> None:
+def test_joint_dynamic_ceilings_are_0_6_rad_s_and_0_8_rad_s2() -> None:
     """The velocity and acceleration ceilings are 0.6 rad/s, 0.8 rad/s^2.
 
-    These are the hydrofoil scripts' limits, in degrees, until the servos'
-    own limits are measured.
+    In degrees, until the servos' own limits are measured.
     """
     assert JOINT_VELOCITY_LIMIT_DEG_S == pytest.approx(math.degrees(0.6)), (
         "The velocity ceiling is a safety limit; changing it must be a "

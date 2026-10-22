@@ -23,8 +23,8 @@ the driver, then opens the channel and waits for a first reading.
 Watchdog
 --------
 The adapter never hands this handle its own frames, so a command on the
-node's command ID was sent by another process or machine, such as the
-hydrofoil's ``can_ui``: a tare from it would move the zero under the run.
+node's command ID was sent by another process or machine, such as
+another CAN tool: a tare from it would move the zero under the run.
 The RX thread latches it as a fault naming the command, and every later
 ``read()`` and ``tare()`` raises.
 """
@@ -387,8 +387,7 @@ class CanLoadCell(LoadCell):
         command = match.group().decode() if match else repr(data)
         fault = (
             f"Another sender sent {command} to load cell node {self.node}. "
-            "Close any other tool on the bus, such as the hydrofoil's "
-            "can_ui, during a run."
+            "Close any other tool on the bus during a run."
         )
         with self._state:
             first = self._fault is None

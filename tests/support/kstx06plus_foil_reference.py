@@ -1,20 +1,15 @@
-"""Reference outputs of the hydrofoil repository's foil geometry.
+"""Reference shapes of the KSTX06plus foil geometry, one per pose.
 
-The KSTX06plus foil geometry in FlowGames is a faithful port of
-``hydrofoil.geometry.foil_assembly.assemble_foil_profile``. These are that
-function's outputs at hydrofoil_software commit a42972b, one per pose:
-the joint angles (geometric degrees) went in; the chord came out in mm and
-is stored here in metres; the 101 unit-chord coordinates are stored
-unchanged. The span is ``hydrofoil.boundary_discovery.hardware_objective.
-HYDROFOIL_SPAN_M``. To regenerate, call that function for each pose's
-angles with the hydrofoil repository's Python, at the recorded commit.
+Each pose's joint angles (geometric degrees) and the shape the geometry
+gives for them: the chord in metres and the 101 unit-chord coordinates.
+They pin the geometry: it must reproduce every one to rounding.
 """
 
 from typing import NamedTuple
 
 
 class ReferencePose(NamedTuple):
-    """One pose and the hydrofoil repository's shape for it."""
+    """One pose and its reference shape."""
 
     name: str
     joint_angles_deg: tuple[float, ...]
@@ -22,7 +17,6 @@ class ReferencePose(NamedTuple):
     coordinates: tuple[tuple[float, float], ...]
 
 
-SOURCE_COMMIT = "a42972b"
 SPAN_M = 0.086
 
 POSES: tuple[ReferencePose, ...] = (

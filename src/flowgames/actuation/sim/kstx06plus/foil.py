@@ -1,10 +1,6 @@
 """The KSTX06plus foil's shape, from its seven joint angles.
 
-A faithful port of the hydrofoil repository's geometry
-(``hydrofoil.geometry.foil_assembly.assemble_foil_profile`` and
-``hydrofoil.kinematics.forward``, at the commit in
-:data:`foil_geometry.SOURCE_COMMIT`): for the same angles it gives the same
-chord and the same profile coordinates, to rounding. In order:
+Built from the foil's measured geometry (:mod:`.foil_geometry`), in order:
 
 1. **The chain.** Each joint angle adds to the one before it, so link i
    points along the sum of joints 1 to i. Walking the links gives every
@@ -12,9 +8,8 @@ chord and the same profile coordinates, to rounding. In order:
 2. **The outline.** Each link's drawn outline is scaled, turned with its
    link and moved onto its joint, then one closed natural cubic spline
    through all 8 links is sampled at 100 points. This happens in the
-   hydrofoil viewer's pixel space, quirks kept: each joint is projected
-   with the scale of the link before it, and the y of joints 2 to 7 is
-   mirrored.
+   drawings' pixel space: each joint is projected with the scale of the
+   link before it, and the y of joints 2 to 7 is mirrored.
 3. **The profile.** The outline is scaled to unit chord in the order XFOIL
    and NeuralFoil read, adding the closing point (1, 0). It is not
    rotated, so the foil's tilt, its incidence, stays in the coordinates.
@@ -116,11 +111,10 @@ def _joint_positions_mm(angles: np.ndarray) -> np.ndarray:
 
 
 def _link_pivots_px(angles: np.ndarray) -> np.ndarray:
-    """Where each link is pinned, in the hydrofoil viewer's pixel space.
+    """Where each link is pinned, in the drawings' pixel space.
 
     Links 0 and 1 both pivot on joint 1, and link i on joint i. Joint i is
-    projected with link i - 1's scale, and joints 2 to 7 are mirrored in y,
-    as the viewer does.
+    projected with link i - 1's scale, and joints 2 to 7 are mirrored in y.
 
     Args:
         angles: The seven joint angles, degrees.
