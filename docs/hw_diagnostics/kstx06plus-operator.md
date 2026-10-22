@@ -8,7 +8,7 @@ Most commands never activate a joint. Only `move`, `neutral` and `test` do: they
 
 - **Kvaser drivers.** The tool uses the same Kvaser adapter and `canlib` setup as the MyActuator motors: follow [MyActuator's driver setup](myactuator.md#driver-setup), and its [troubleshooting](myactuator.md#troubleshooting-linux) if `canlib` sees no channel.
 - **No run on the bus.** The tool takes the bus for itself: while a FlowGames run uses the channel it is refused (*"A FlowGames run is using CAN channel 0"*), and a run refuses to start while the tool is open.
-- **No other tool on the joints.** Close the hydrofoil `can_ui`. If another program commands a joint while the tool talks to it, the tool stops with *"Another sender sent ... to joint node N"*.
+- **No other tool on the joints.** Close any other CAN tool on the bus. If another program commands a joint while the tool talks to it, the tool stops with *"Another sender sent ... to joint node N"*.
 - **Before `move`, `neutral` or `test`:** the foil must be free to move, with hands and tools clear of it. Every joint is activated, and keep the joints' power within reach.
 
 ## The command line
@@ -17,7 +17,7 @@ Most commands never activate a joint. Only `move`, `neutral` and `test` do: they
 uv run python -m flowgames.actuation.hw.kstx06plus.cli [--channel N] [--bitrate RATE] COMMAND [COMMAND OPTIONS]
 ```
 
-Run it from the FlowGames repository. The bus options come **before** the command; the command's own options come after it.
+Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
 
 | Bus option | Default | Meaning |
 |---|---|---|
@@ -45,7 +45,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --help
 
 **Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a joint missing, silent or refusing, a joint that did not settle, a cancelled command); `2` a mistake on the command line, found before the bus is opened. Ctrl+C ends any command with one line and releases the bus; a command that moves joints first returns every joint to 0° and brakes it (a second Ctrl+C brakes them at once), and `watch` gives the numbers so far.
 
-**Degrees:** every angle the tool takes or shows is in the foil's frame, as a run's: a positive angle turns each joint the way the foil counts positive. The joints are mounted alternately, so the tool sends the odd joints (101, 103, 105, 107) the angle asked for and the even joints (102, 104, 106) its negative: `move --node 102 --angle 2` sends −2° to joint 102's own sensor. This table (+1, −1, +1, −1, +1, −1, +1) is the negative of the hydrofoil repository's, so the hydrofoil control panel's +2° is the tool's −2° until that repository's table is changed too. `params` shows the firmware's settings as the joint sends them.
+**Degrees:** every angle the tool takes or shows is in the foil's frame, as a run's: a positive angle turns each joint the way the foil counts positive. The joints are mounted alternately, so the tool sends the odd joints (101, 103, 105, 107) the angle asked for and the even joints (102, 104, 106) its negative: `move --node 102 --angle 2` sends −2° to joint 102's own sensor. `params` shows the firmware's settings as the joint sends them.
 
 **Several tools at once:** if another FlowGames tool that logs through goggles runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9683.sock` in front of the command, to keep their logs apart.
 
@@ -277,7 +277,7 @@ Joint 103 is no longer heard at 1M. Reach it with --bitrate 500K.
 
 ### A first session on the setup
 
-With the joints and the load cell powered, no run, and the hydrofoil `can_ui` closed:
+With the joints and the load cell powered, no run, and no other CAN tool on the bus:
 
 ```bash
 uv run python -m flowgames.actuation.hw.kstx06plus.cli scan
@@ -315,7 +315,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli set-node --node 1 104
 uv run python -m flowgames.actuation.hw.kstx06plus.cli test --node 104 --angle 1
 ```
 
-`scan` shows the new joint at 1; if it sends `_TP_` rather than `_AA_`, it has no calibration yet, which the hydrofoil's own tools do.
+`scan` shows the new joint at 1; if it sends `_TP_` rather than `_AA_`, it has no calibration yet.
 
 ## When it says no
 
@@ -326,7 +326,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --node 104 --angle 1
 | *Joint node N did not answer _DIAG_ within 1.0 s* | Check the joint's power, its address (`--node 1` for a new joint) and `--bitrate` |
 | *No _AA_ telemetry from joint node(s) [N]* | The same: `move`, `neutral` and `test` need an angle from every joint before they activate any. A joint `scan` shows sending `_TP_` is there but uncalibrated, so it sends no angle |
 | *Joints not heard: N.* | Check the joint's power, its address and `--bitrate` |
-| *Another sender sent ... to joint node N* | Close the hydrofoil `can_ui` or any other program on the bus |
+| *Another sender sent ... to joint node N* | Close any other program on the bus |
 | *Joint node N reported an over-current trip (_OC_)* | The joint stalled or is blocked: check it moves freely, then `release` |
 | *Joint N did not settle within ...* | Check the joint moves freely, and its settings with `params` |
 | *Node N is already on the bus* | Pick another address, or take the other node off the bus |

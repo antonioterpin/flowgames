@@ -6,7 +6,7 @@ through the run's own driver,
 all seven joints, holding each where it stands, and streams every
 joint's setpoint through its trajectory generator, within the joint's
 velocity and acceleration limits. Angles are in the foil's frame, as a
-run's: the tool opens the driver with FlowGames' mounting table, so an
+run's: the tool opens the driver with the foil's mounting table, so an
 even joint is sent the negative of the angle asked for.
 
 Whatever happens, Ctrl+C included, every joint ends braked: returned to
