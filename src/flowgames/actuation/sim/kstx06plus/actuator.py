@@ -12,10 +12,6 @@ it never applies the joints' direction signs; its config, shared with the
 hardware, refuses any signs unlike the foil's mounting. It needs the
 foil's 7 joints, 101 to 107 in order, since the geometry takes the angles
 in joint order.
-FlowGames' angles are the negative of the hydrofoil repository's, whose
-frame the foil geometry keeps, so the twin negates them
-(:data:`foil_geometry.HYDROFOIL_FRAME_SIGN`) before building the shape:
-the same command bends the simulated foil the way it bends the real one.
 
 When the water channel is coupled, the twin tells it what shape the foil is:
 the neutral foil as soon as it is built, then the foil at the new angles on
@@ -42,7 +38,6 @@ from flowgames.actuation.shared import trajectory
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
-from . import foil_geometry
 from .foil import N_JOINTS, foil_shape
 
 # Upper bound on joining the tick thread when the twin stops.
@@ -250,11 +245,10 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     def _push(self, angles: tuple[float, ...]) -> None:
         """Pushes the joint angles and the foil's shape to the channel.
 
-        The shape is the geometry's at the negated angles, in the hydrofoil
-        repository's frame. Does nothing when no channel is configured.
+        Does nothing when no channel is configured.
 
         Args:
-            angles: The joint angles, FlowGames' geometric degrees.
+            angles: The joint angles, geometric degrees.
         """
         if settings.CHANNEL_RPC is None:
             return
@@ -262,9 +256,7 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             self._channel_client = ChannelStateClient(
                 settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
             )
-        shape = foil_shape(
-            [foil_geometry.HYDROFOIL_FRAME_SIGN * angle for angle in angles]
-        )
+        shape = foil_shape(angles)
         self._channel_client.set_actuators(
             {
                 self.config.name: {
