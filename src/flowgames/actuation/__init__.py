@@ -17,7 +17,7 @@ from .hw import (
     ActuatorConfigApisqueen,
     ActuatorConfigKstx06Plus,
     ActuatorConfigMaxon,
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
     ActuatorConfigMyActuator,
 )
 
@@ -30,7 +30,7 @@ __all__ = [
     "ActuatorConfigApisqueen",
     "ActuatorConfigKstx06Plus",
     "ActuatorConfigMaxon",
-    "ActuatorConfigMultielementwing",
+    "ActuatorConfigMultiElementWing",
     "ActuatorConfigMyActuator",
     "get_actuator",
     "get_actuator_config_from_dict",

@@ -1,6 +1,6 @@
 # Multielementwing bench scripts in tests/hw_diagnostics/multielementwing/:
 # actuator_bench.py (bench, aoa) and protocol_bringup.py (bringup). The
-# top-level keys are ActuatorConfigMultielementwing, as the driver gets it.
+# top-level keys are ActuatorConfigMultiElementWing, as the driver gets it.
 name: flowgames.actuation
 actuation_mode: position
 port: null # data port of the Teensy: --port, or local.yaml

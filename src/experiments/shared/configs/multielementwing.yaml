@@ -1,6 +1,6 @@
 # Multielementwing setup: 12 servos and 8 load cells behind one Teensy,
 # commanded with absolute poses.
-actuator_model: Multielementwing
+actuator_model: MultiElementWing
 actuation_mode: position
 # The Teensy's data port is found by its USB identity, so it follows the
 # setup across replugs. To fix it, set detect_port: false and port in

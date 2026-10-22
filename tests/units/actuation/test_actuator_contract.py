@@ -26,7 +26,7 @@ from flowgames.actuation.actuator import (
 )
 from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.environment.types import INJECTED_KEYS_KEY
@@ -306,7 +306,7 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
         "ActuatorConfigApisqueen",
         "ActuatorConfigKstx06Plus",
         "ActuatorConfigMaxon",
-        "ActuatorConfigMultielementwing",
+        "ActuatorConfigMultiElementWing",
         "ActuatorConfigMyActuator",
         "ActuationCommand",
         "ActuationMode",
@@ -396,13 +396,13 @@ def test_multielementwing_config_loads_from_a_yaml_dict() -> None:
     config = get_actuator_config_from_dict(
         {
             "name": "multielementwing",
-            "actuator_model": "Multielementwing",
+            "actuator_model": "MultiElementWing",
             "port": "/dev/ttyACM3",
             "period_us": 40_000,
         }
     )
 
-    assert isinstance(config, ActuatorConfigMultielementwing), (
+    assert isinstance(config, ActuatorConfigMultiElementWing), (
         "The multielementwing must load its own config class, got "
         f"{type(config)}"
     )
@@ -417,12 +417,12 @@ def test_multielementwing_config_loads_from_a_yaml_dict() -> None:
 def test_multielementwing_on_hardware_builds_its_driver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On hardware, get_actuator builds ActuatorMultielementwing.
+    """On hardware, get_actuator builds ActuatorMultiElementWing.
 
     The driver is replaced by a stand-in, so no serial port is opened.
     """
-    config = ActuatorConfigMultielementwing(
-        name="multielementwing", actuator_model="Multielementwing"
+    config = ActuatorConfigMultiElementWing(
+        name="multielementwing", actuator_model="MultiElementWing"
     )
     built = MagicMock()
     driver = MagicMock(return_value=built)
@@ -430,7 +430,7 @@ def test_multielementwing_on_hardware_builds_its_driver(
     monkeypatch.setattr(
         actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
-    monkeypatch.setattr(fa.hw, "ActuatorMultielementwing", driver)
+    monkeypatch.setattr(fa.hw, "ActuatorMultiElementWing", driver)
 
     actuator = get_actuator(config)
 
@@ -447,8 +447,8 @@ def test_multielementwing_in_simulation_is_the_generic_actuator_sim(
 
     ActuatorSim echoes the commands, which is enough to check the wiring.
     """
-    config = ActuatorConfigMultielementwing(
-        name="multielementwing", actuator_model="Multielementwing"
+    config = ActuatorConfigMultiElementWing(
+        name="multielementwing", actuator_model="MultiElementWing"
     )
     monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(
@@ -482,7 +482,7 @@ def test_the_shared_multielementwing_yaml_loads_without_warnings(
 
     config = get_actuator_config_from_dict(loaded)
 
-    assert isinstance(config, ActuatorConfigMultielementwing), (
+    assert isinstance(config, ActuatorConfigMultiElementWing), (
         "The shared YAML must load the multielementwing config, got "
         f"{type(config)}"
     )

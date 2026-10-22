@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.hw.multielementwing.protocol import (
     MAX_PERIOD_US,
@@ -22,7 +22,7 @@ from flowgames.actuation.hw.multielementwing.protocol import (
 
 def test_defaults_are_valid() -> None:
     """The defaults build a config in position mode."""
-    cfg = ActuatorConfigMultielementwing()
+    cfg = ActuatorConfigMultiElementWing()
     assert (
         cfg.actuation_mode == "position"
     ), "The setup takes absolute poses only, so the default mode is position"
@@ -30,22 +30,22 @@ def test_defaults_are_valid() -> None:
 
 def test_the_default_model_is_the_multielementwing() -> None:
     """A config built without ``actuator_model`` names the multielementwing."""
-    cfg = ActuatorConfigMultielementwing()
+    cfg = ActuatorConfigMultiElementWing()
     assert (
-        cfg.actuator_model == "Multielementwing"
-    ), f"The default model must be Multielementwing, got {cfg.actuator_model}"
+        cfg.actuator_model == "MultiElementWing"
+    ), f"The default model must be MultiElementWing, got {cfg.actuator_model}"
 
 
 def test_limits_from_the_protocol_are_accepted() -> None:
     """Every firmware limit itself is a valid value (the ranges are closed)."""
     for period_us in (MIN_PERIOD_US, MAX_PERIOD_US):
-        cfg = ActuatorConfigMultielementwing(
+        cfg = ActuatorConfigMultiElementWing(
             period_us=period_us, feedback_stale_after_s=5.0
         )
         assert (
             cfg.period_us == period_us
         ), "A period at the firmware's limit must be accepted"
-    cfg = ActuatorConfigMultielementwing(
+    cfg = ActuatorConfigMultiElementWing(
         max_step_deg=MAX_STEP_DEG,
         move_to_step_deg=MAX_STEP_DEG,
         tare_samples=MAX_TARE_SAMPLES,
@@ -86,14 +86,14 @@ def test_limits_from_the_protocol_are_accepted() -> None:
 def test_rejects_invalid_value(field: str, value: Any, match: str) -> None:
     """Each field rejects a value the driver or firmware cannot use."""
     with pytest.raises(ValueError, match=match):
-        ActuatorConfigMultielementwing(**{field: value})
+        ActuatorConfigMultiElementWing(**{field: value})
 
 
 @pytest.mark.parametrize("mode", ["speed", "current"])
 def test_rejects_non_position_mode(mode: str) -> None:
     """The setup takes poses only: speed and current mode fail at load."""
     with pytest.raises(ValueError, match="position"):
-        ActuatorConfigMultielementwing(
+        ActuatorConfigMultiElementWing(
             actuation_mode=mode  # type: ignore[arg-type]
         )
 
@@ -101,7 +101,7 @@ def test_rejects_non_position_mode(mode: str) -> None:
 def test_base_validation_still_runs() -> None:
     """The fields of ``ActuatorConfig`` are still checked."""
     with pytest.raises(ValueError, match="max_attempts"):
-        ActuatorConfigMultielementwing(max_attempts=0)
+        ActuatorConfigMultiElementWing(max_attempts=0)
 
 
 def test_tare_timeout_scales_with_samples() -> None:
@@ -110,8 +110,8 @@ def test_tare_timeout_scales_with_samples() -> None:
     The firmware reads 4 channels per sample at 500 SPS, so 500 samples
     take about 4 s; the timeout must be longer than that for any count.
     """
-    short = ActuatorConfigMultielementwing(tare_samples=500)
-    long = ActuatorConfigMultielementwing(tare_samples=5000)
+    short = ActuatorConfigMultiElementWing(tare_samples=500)
+    long = ActuatorConfigMultiElementWing(tare_samples=5000)
     assert (
         short.tare_timeout_s > 500 * 4 / 500
     ), "The TARE timeout must leave a margin over the measured 4 s"

@@ -70,7 +70,7 @@ def _require_positive_number(
 
 
 @dataclass(frozen=True)
-class ActuatorConfigMultielementwing(ActuatorConfig):
+class ActuatorConfigMultiElementWing(ActuatorConfig):
     """Configuration for the multielementwing setup (12 servos, 8 load cells).
 
     Attributes:
@@ -97,7 +97,7 @@ class ActuatorConfigMultielementwing(ActuatorConfig):
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
     """
 
-    actuator_model: ActuatorModelName = "Multielementwing"
+    actuator_model: ActuatorModelName = "MultiElementWing"
     actuation_mode: ActuationMode = "position"
     port: str = "/dev/ttyACM1"
     period_us: int = 20_000

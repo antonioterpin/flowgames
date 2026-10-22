@@ -17,7 +17,7 @@ import goggles as gg
 import pytest
 
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.hw.multielementwing.protocol import (
     N_COORDS,
@@ -248,8 +248,8 @@ def answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
     return _set
 
 
-def _config(**overrides: Any) -> ActuatorConfigMultielementwing:
-    return ActuatorConfigMultielementwing(port="fake-port", **overrides)
+def _config(**overrides: Any) -> ActuatorConfigMultiElementWing:
+    return ActuatorConfigMultiElementWing(port="fake-port", **overrides)
 
 
 def _statuses(results: list[actuator_bench.CheckResult]) -> dict[str, str]:
@@ -323,7 +323,7 @@ def test_the_bench_config_builds_the_driver_config_without_unknown_keys() -> (
     """
     values = bringup.actuator_values(LOADED)
 
-    config = ActuatorConfigMultielementwing(**{**values, "port": "/dev/X"})
+    config = ActuatorConfigMultiElementWing(**{**values, "port": "/dev/X"})
 
     assert (
         config.period_us == LOADED["period_us"]

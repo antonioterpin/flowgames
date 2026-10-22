@@ -9,8 +9,8 @@ from .apisqueen import ActuatorApisqueen, ActuatorConfigApisqueen
 from .kstx06plus import ActuatorConfigKstx06Plus, ActuatorKstx06Plus
 from .maxon import ActuatorConfigMaxon, ActuatorMaxon
 from .multielementwing import (
-    ActuatorConfigMultielementwing,
-    ActuatorMultielementwing,
+    ActuatorConfigMultiElementWing,
+    ActuatorMultiElementWing,
 )
 from .myactuator import ActuatorConfigMyActuator, ActuatorMyActuator
 
@@ -19,10 +19,10 @@ __all__ = [
     "ActuatorConfigApisqueen",
     "ActuatorConfigKstx06Plus",
     "ActuatorConfigMaxon",
-    "ActuatorConfigMultielementwing",
+    "ActuatorConfigMultiElementWing",
     "ActuatorConfigMyActuator",
     "ActuatorKstx06Plus",
     "ActuatorMaxon",
-    "ActuatorMultielementwing",
+    "ActuatorMultiElementWing",
     "ActuatorMyActuator",
 ]

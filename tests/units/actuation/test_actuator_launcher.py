@@ -11,7 +11,7 @@ import pytest
 from flowgames.actuation import actuator_launcher
 from flowgames.actuation.hw import (
     ActuatorKstx06Plus,
-    ActuatorMultielementwing,
+    ActuatorMultiElementWing,
 )
 
 
@@ -60,13 +60,13 @@ def test_port_detection_resolves_the_multielementwing_data_port(
     """
     monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        ActuatorMultielementwing,
+        ActuatorMultiElementWing,
         "detect_port",
         classmethod(lambda cls: ["/dev/cu.usbmodem199914503"]),
     )
     config: dict[str, Any] = {
         "detect_port": True,
-        "actuator_model": "Multielementwing",
+        "actuator_model": "MultiElementWing",
         "port": "/dev/ttyACM1",
     }
 
@@ -83,14 +83,14 @@ def test_port_detection_fails_when_no_multielementwing_is_connected(
     """With no Teensy connected, the launch stops with a clear error."""
     monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        ActuatorMultielementwing, "detect_port", classmethod(lambda cls: [])
+        ActuatorMultiElementWing, "detect_port", classmethod(lambda cls: [])
     )
     config: dict[str, Any] = {
         "detect_port": True,
-        "actuator_model": "Multielementwing",
+        "actuator_model": "MultiElementWing",
     }
 
-    with pytest.raises(RuntimeError, match="no Multielementwing controller"):
+    with pytest.raises(RuntimeError, match="no MultiElementWing controller"):
         actuator_launcher._resolve_actuator_port(config)
 
 

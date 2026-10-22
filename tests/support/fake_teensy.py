@@ -1,4 +1,4 @@
-"""A fake multielementwing Teensy for ActuatorMultielementwing tests.
+"""A fake multielementwing Teensy for ActuatorMultiElementWing tests.
 
 The driver talks to the setup through the Teensy's data port: it writes
 command frames and reads ACKs and telemetry (``protocol.py``). This stands

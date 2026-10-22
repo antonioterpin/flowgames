@@ -1,6 +1,6 @@
 r"""Bench run of the multielementwing actuator driver on the setup.
 
-Builds ``ActuatorMultielementwing`` from ``configs/multielementwing.yaml``
+Builds ``ActuatorMultiElementWing`` from ``configs/multielementwing.yaml``
 and runs these blocks in order, each printing PASS, FAIL or SKIP:
 
 1. Connect, then record the telemetry for a few seconds.
@@ -42,12 +42,12 @@ import goggles as gg
 import serial
 
 from flowgames.actuation.hw.multielementwing.actuator import (
-    ActuatorMultielementwing,
+    ActuatorMultiElementWing,
     aoa_sine_pose,
     coords_to_command,
 )
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.hw.multielementwing.protocol import (
     N_COORDS,
@@ -408,7 +408,7 @@ def _fmt(pose: Sequence[float]) -> str:
 
 
 def watch(
-    actuator: ActuatorMultielementwing,
+    actuator: ActuatorMultiElementWing,
     seconds: float,
     samples: list[Telemetry],
 ) -> None:
@@ -426,7 +426,7 @@ def watch(
 
 
 def first_frame(
-    actuator: ActuatorMultielementwing, timeout_s: float
+    actuator: ActuatorMultiElementWing, timeout_s: float
 ) -> Telemetry:
     """Wait for the first telemetry frame after connecting.
 
@@ -450,8 +450,8 @@ def first_frame(
 
 
 def check_feedback(
-    actuator: ActuatorMultielementwing,
-    config: ActuatorConfigMultielementwing,
+    actuator: ActuatorMultiElementWing,
+    config: ActuatorConfigMultiElementWing,
     bench: BenchSettings,
 ) -> CheckResult:
     """Record the telemetry and compare its tick rate with the period.
@@ -487,7 +487,7 @@ def check_feedback(
 
 
 def check_targets(
-    actuator: ActuatorMultielementwing,
+    actuator: ActuatorMultiElementWing,
     start: Sequence[float],
     bench: BenchSettings,
 ) -> list[CheckResult]:
@@ -533,7 +533,7 @@ class MoveResult:
 
 
 def timed_move_to(
-    actuator: ActuatorMultielementwing, pose: Sequence[float]
+    actuator: ActuatorMultiElementWing, pose: Sequence[float]
 ) -> MoveResult:
     """Move with a blocking ``MOVE_TO`` and time it.
 
@@ -558,7 +558,7 @@ def timed_move_to(
 
 
 def wait_reached(
-    actuator: ActuatorMultielementwing,
+    actuator: ActuatorMultiElementWing,
     target: Sequence[float],
     bench: BenchSettings,
 ) -> tuple[bool, float]:
@@ -589,7 +589,7 @@ def wait_reached(
 
 
 def run_single_moves(
-    actuator: ActuatorMultielementwing,
+    actuator: ActuatorMultiElementWing,
     start: Sequence[float],
     bench: BenchSettings,
 ) -> list[CheckResult]:
@@ -640,7 +640,7 @@ def run_single_moves(
 
 
 def check_sweep_poses(
-    actuator: ActuatorMultielementwing,
+    actuator: ActuatorMultiElementWing,
     start: Sequence[float],
     sweep: SweepSettings,
 ) -> CheckResult:
@@ -676,8 +676,8 @@ def check_sweep_poses(
 
 
 def run_sweep(
-    actuator: ActuatorMultielementwing,
-    config: ActuatorConfigMultielementwing,
+    actuator: ActuatorMultiElementWing,
+    config: ActuatorConfigMultiElementWing,
     start: Sequence[float],
     sweep: SweepSettings,
 ) -> list[CheckResult]:
@@ -785,7 +785,7 @@ def _sweep_report(
 
 
 def run(
-    config: ActuatorConfigMultielementwing,
+    config: ActuatorConfigMultiElementWing,
     bench: BenchSettings,
     sweep: SweepSettings,
     *,
@@ -803,7 +803,7 @@ def run(
         Every result, in order.
     """
     results: list[CheckResult] = []
-    with ActuatorMultielementwing(config) as actuator:
+    with ActuatorMultiElementWing(config) as actuator:
         results.append(
             _result("connect", True, f"HELLO and START_STREAM on {config.port}")
         )
@@ -872,7 +872,7 @@ def main() -> None:
                 "no port: pass --port or set multielementwing.port in "
                 "local.yaml"
             )
-        config = ActuatorConfigMultielementwing(**actuator)
+        config = ActuatorConfigMultiElementWing(**actuator)
         bench = bench_settings(loaded["bench"])
         sweep = sweep_settings(loaded["aoa"], args)
         results = run(config, bench, sweep, motion=not args.no_motion)

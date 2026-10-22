@@ -1,4 +1,4 @@
-"""ActuatorMultielementwing against the fake Teensy, no hardware.
+"""ActuatorMultiElementWing against the fake Teensy, no hardware.
 
 The driver opens its port through ``_open_port``, which
 ``tests/support/fake_teensy.patch_teensy`` points at a ``FakeTeensy``. The
@@ -22,12 +22,12 @@ from flowgames.actuation.hw.multielementwing import config as config_module
 from flowgames.actuation.hw.multielementwing.actuator import (
     FEEDBACK_NAMES,
     FEEDBACK_SIZE,
-    ActuatorMultielementwing,
+    ActuatorMultiElementWing,
     aoa_sine_pose,
     coords_to_command,
 )
 from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultielementwing,
+    ActuatorConfigMultiElementWing,
 )
 from flowgames.actuation.hw.multielementwing.protocol import (
     N_COORDS,
@@ -93,17 +93,17 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeTeensy:
 
 
 @pytest.fixture
-def make_config() -> Callable[..., ActuatorConfigMultielementwing]:
+def make_config() -> Callable[..., ActuatorConfigMultiElementWing]:
     """Config factory with short timeouts, so failure paths stay fast."""
 
-    def _make(**overrides: Any) -> ActuatorConfigMultielementwing:
+    def _make(**overrides: Any) -> ActuatorConfigMultiElementWing:
         values: dict[str, Any] = {
             "port": "fake-port",
             "reply_timeout_s": 0.02,
             "wait_timeout_s": 0.2,
         }
         values.update(overrides)
-        return ActuatorConfigMultielementwing(**values)
+        return ActuatorConfigMultiElementWing(**values)
 
     return _make
 
@@ -111,16 +111,16 @@ def make_config() -> Callable[..., ActuatorConfigMultielementwing]:
 @pytest.fixture
 def make_actuator(
     fake: FakeTeensy,
-    make_config: Callable[..., ActuatorConfigMultielementwing],
-) -> Iterator[Callable[..., ActuatorMultielementwing]]:
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
+) -> Iterator[Callable[..., ActuatorMultiElementWing]]:
     """Build drivers on the fake's port; close them all at teardown.
 
     Depends on ``fake`` so no driver built here can open a real port.
     """
-    built: list[ActuatorMultielementwing] = []
+    built: list[ActuatorMultiElementWing] = []
 
-    def _make(**overrides: Any) -> ActuatorMultielementwing:
-        actuator = ActuatorMultielementwing(make_config(**overrides))
+    def _make(**overrides: Any) -> ActuatorMultiElementWing:
+        actuator = ActuatorMultiElementWing(make_config(**overrides))
         built.append(actuator)
         return actuator
 
@@ -131,11 +131,11 @@ def make_actuator(
 
 @pytest.fixture
 def make_ready(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
-) -> Callable[..., ActuatorMultielementwing]:
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> Callable[..., ActuatorMultiElementWing]:
     """Build a driver that has received its first telemetry frame."""
 
-    def _make(**overrides: Any) -> ActuatorMultielementwing:
+    def _make(**overrides: Any) -> ActuatorMultiElementWing:
         actuator = make_actuator(**overrides)
         fake.tick()
         _wait_until(lambda: actuator.latest_telemetry() is not None)
@@ -148,7 +148,7 @@ def make_ready(
 # 3.1 Construction
 # --------------------------------------------------------------------- #
 def test_construction_says_hello_then_starts_stream(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """The driver opens config.port, sends HELLO, then START_STREAM."""
     actuator = make_actuator()
@@ -165,7 +165,7 @@ def test_construction_says_hello_then_starts_stream(
 
 
 def test_construction_moves_nothing(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """After construction the setup holds its pose while the ticks run."""
     make_actuator()
@@ -186,14 +186,14 @@ def test_construction_moves_nothing(
 )
 def test_wrong_hello_is_refused(
     monkeypatch: pytest.MonkeyPatch,
-    make_config: Callable[..., ActuatorConfigMultielementwing],
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
     hello: dict[str, Any],
     match: str,
 ) -> None:
     """A firmware with another version or counts is refused; port closed."""
     fake = patch_teensy(monkeypatch, FakeTeensy(**hello))
     with pytest.raises(ConnectionError, match=match):
-        ActuatorMultielementwing(make_config())
+        ActuatorMultiElementWing(make_config())
     assert _types(fake) == [
         MsgType.HELLO
     ], "Nothing may be sent to a firmware that speaks another protocol"
@@ -201,7 +201,7 @@ def test_wrong_hello_is_refused(
 
 
 def test_lost_hello_ack_is_resent_once(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """One lost HELLO_ACK is survived by resending HELLO once."""
     fake.drop(MsgType.HELLO_ACK)
@@ -215,17 +215,17 @@ def test_lost_hello_ack_is_resent_once(
 
 def test_silent_teensy_times_out(
     fake: FakeTeensy,
-    make_config: Callable[..., ActuatorConfigMultielementwing],
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
 ) -> None:
     """Two lost replies in a row raise TimeoutError and close the port."""
     fake.drop(MsgType.HELLO_ACK, count=2)
     with pytest.raises(TimeoutError, match="HELLO"):
-        ActuatorMultielementwing(make_config())
+        ActuatorMultiElementWing(make_config())
     assert not fake.is_open, "A failed construction must close the port"
 
 
 def test_no_tare_by_default(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Without tare_on_start the load cells are not zeroed."""
     make_actuator()
@@ -233,7 +233,7 @@ def test_no_tare_by_default(
 
 
 def test_tare_on_start(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """tare_on_start sends TARE with tare_samples after START_STREAM."""
     make_actuator(tare_on_start=True, tare_samples=100)
@@ -250,7 +250,7 @@ def test_tare_on_start(
 
 def test_tare_that_never_answers_times_out(
     monkeypatch: pytest.MonkeyPatch,
-    make_config: Callable[..., ActuatorConfigMultielementwing],
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
 ) -> None:
     """A TARE without ACK raises after tare_timeout_s, without a resend."""
     monkeypatch.setattr(config_module, "_TARE_MARGIN_S", 0.0)
@@ -258,7 +258,7 @@ def test_tare_that_never_answers_times_out(
         monkeypatch, FakeTeensy(initial_pose=START_POSE, tare_ticks=None)
     )
     with pytest.raises(TimeoutError, match="TARE"):
-        ActuatorMultielementwing(
+        ActuatorMultiElementWing(
             make_config(tare_on_start=True, tare_samples=5)
         )
     assert (
@@ -268,7 +268,7 @@ def test_tare_that_never_answers_times_out(
 
 
 def test_close_stops_rx_and_closes_port(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """close() stops the RX thread and closes the port; twice is fine."""
     actuator = make_actuator()
@@ -282,7 +282,7 @@ def test_close_stops_rx_and_closes_port(
 # 3.2 RX thread
 # --------------------------------------------------------------------- #
 def test_telemetry_reaches_the_driver(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """A tick's telemetry frame becomes the driver's latest sample."""
     actuator = make_actuator()
@@ -299,7 +299,7 @@ def test_telemetry_reaches_the_driver(
 
 
 def test_latest_telemetry_is_the_newest(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Frames that arrive in one read all count; the newest one wins."""
     actuator = make_actuator()
@@ -315,7 +315,7 @@ def test_latest_telemetry_is_the_newest(
 def test_bad_frames_are_skipped(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_actuator: Callable[..., ActuatorMultielementwing],
+    make_actuator: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Garbage and undecodable frames are skipped; the next frame counts."""
     actuator = make_actuator()
@@ -330,7 +330,7 @@ def test_bad_frames_are_skipped(
 
 
 def test_keepalive_ping_when_idle(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Without commands the RX thread pings to feed the watchdog."""
     make_actuator(watchdog_ms=40)
@@ -338,7 +338,7 @@ def test_keepalive_ping_when_idle(
 
 
 def test_keepalive_waits_a_quarter_watchdog(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """No PING is sent before a quarter of the watchdog has passed."""
     make_actuator(watchdog_ms=2000)
@@ -349,7 +349,7 @@ def test_keepalive_waits_a_quarter_watchdog(
 
 
 def test_keepalive_acks_do_not_disturb_requests(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """The RX thread drops PING ACKs; replies to commands stay apart."""
     actuator = make_actuator(watchdog_ms=40)
@@ -363,7 +363,7 @@ def test_keepalive_acks_do_not_disturb_requests(
 def test_empty_read_is_not_an_error(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_actuator: Callable[..., ActuatorMultielementwing],
+    make_actuator: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Pyserial's zero-byte read on macOS is retried without a warning."""
     actuator = make_actuator()
@@ -384,7 +384,7 @@ def test_empty_read_is_not_an_error(
 def test_read_errors_are_survived_and_rate_limited(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_actuator: Callable[..., ActuatorMultielementwing],
+    make_actuator: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Real read errors are logged (at most 3 in a row) and survived."""
     actuator = make_actuator()
@@ -400,7 +400,7 @@ def test_read_errors_are_survived_and_rate_limited(
 # 3.3 apply(cmd): SET_TARGET
 # --------------------------------------------------------------------- #
 def test_apply_maps_commands_to_coordinates(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """A full command in [-1, 1] is sent as the target (v + 1) / 2."""
     actuator = make_ready()
@@ -417,7 +417,7 @@ def test_apply_maps_commands_to_coordinates(
 
 
 def test_partial_command_keeps_other_coordinates(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Unnamed coordinates keep their commanded value across commands."""
     actuator = make_ready()
@@ -430,7 +430,7 @@ def test_partial_command_keeps_other_coordinates(
 
 
 def test_empty_command_sends_nothing(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """An empty command is valid and sends no frame."""
     actuator = make_ready()
@@ -439,7 +439,7 @@ def test_empty_command_sends_nothing(
 
 
 def test_apply_waits_for_the_ack_not_the_motion(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """apply() returns on the ACK; the setup moves with the next ticks."""
     actuator = make_ready()
@@ -450,7 +450,7 @@ def test_apply_waits_for_the_ack_not_the_motion(
 
 
 def test_first_apply_needs_telemetry(
-    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Without telemetry the commanded pose is unknown: apply() raises."""
     actuator = make_actuator(feedback_stale_after_s=0.05)
@@ -462,7 +462,7 @@ def test_first_apply_needs_telemetry(
 def test_refused_target_warns_and_does_not_raise(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """An infeasible target is a warning and a flag, never an exception."""
     fake.infeasible = lambda coords: coords[0] > 0.9
@@ -478,7 +478,7 @@ def test_refused_target_warns_and_does_not_raise(
 
 
 def test_refused_value_is_not_carried_into_the_next_command(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """After a refusal, the next command builds on the last accepted pose."""
     fake.infeasible = lambda coords: coords[0] > 0.9
@@ -492,7 +492,7 @@ def test_refused_value_is_not_carried_into_the_next_command(
 
 
 def test_lost_ack_is_resent_once(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """One lost SET_TARGET ACK is survived by resending the same target."""
     actuator = make_ready()
@@ -504,7 +504,7 @@ def test_lost_ack_is_resent_once(
 
 
 def test_resends_are_counted(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Every resend after a lost reply increases ``resends`` by one."""
     actuator = make_ready()
@@ -516,7 +516,7 @@ def test_resends_are_counted(
 
 
 def test_ack_lost_twice_raises(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Two lost ACKs in a row are a transport failure: apply() raises."""
     actuator = make_ready()
@@ -528,7 +528,7 @@ def test_ack_lost_twice_raises(
 @pytest.mark.parametrize("key", [-1, N_COORDS])
 def test_key_outside_the_coordinates_raises(
     fake: FakeTeensy,
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
     key: int,
 ) -> None:
     """A key that names no coordinate raises ValueError; nothing is sent."""
@@ -539,7 +539,7 @@ def test_key_outside_the_coordinates_raises(
 
 
 def test_other_refusal_raises(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """A status that is no target refusal (WRONG_STATE) raises."""
     actuator = make_ready()
@@ -552,7 +552,7 @@ def test_other_refusal_raises(
 # 3.4 apply(cmd, wait=True): MOVE_TO
 # --------------------------------------------------------------------- #
 def _apply_in_thread(
-    actuator: ActuatorMultielementwing, command: dict[int, float]
+    actuator: ActuatorMultiElementWing, command: dict[int, float]
 ) -> tuple[threading.Thread, list[BaseException]]:
     """Run apply(command, wait=True) in a thread; collect what it raises."""
     errors: list[BaseException] = []
@@ -569,7 +569,7 @@ def _apply_in_thread(
 
 
 def test_wait_sends_one_move_to(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """apply(wait=True) is one MOVE_TO with the configured speed."""
     actuator = make_ready()
@@ -589,7 +589,7 @@ def test_wait_sends_one_move_to(
 
 
 def test_move_to_blocks_until_its_ack(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """apply(wait=True) returns only after the ACK; busy meanwhile."""
     fake.move_to_ticks = 3
@@ -605,7 +605,7 @@ def test_move_to_blocks_until_its_ack(
 
 
 def test_no_keepalive_while_move_to_blocks(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """No PING is queued at a Teensy that cannot read during MOVE_TO."""
     fake.move_to_ticks = None
@@ -622,7 +622,7 @@ def test_no_keepalive_while_move_to_blocks(
 
 
 def test_move_to_timeout_raises_without_resend(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """A MOVE_TO without ACK raises after wait_timeout_s; never resent."""
     fake.move_to_ticks = None
@@ -636,7 +636,7 @@ def test_move_to_timeout_raises_without_resend(
 
 
 def test_move_to_sets_the_commanded_pose(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """After a MOVE_TO, partial commands build on its goal."""
     actuator = make_ready()
@@ -650,7 +650,7 @@ def test_move_to_sets_the_commanded_pose(
 def test_refused_move_to_warns_and_does_not_raise(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """An infeasible MOVE_TO goal is handled like a refused target."""
     fake.infeasible = lambda coords: coords[0] > 0.9
@@ -668,7 +668,7 @@ def test_refused_move_to_warns_and_does_not_raise(
 
 
 def test_move_to_detail_is_kept(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """The MOVE_TO ACK (detail 1: no hysteresis compensation) is kept."""
     fake.move_to_detail = 1
@@ -684,7 +684,7 @@ def test_move_to_detail_is_kept(
 
 
 def test_failed_move_to_raises_and_resyncs_the_pose(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """MOTION_FAILED raises; the pose is re-read from fresh telemetry."""
     fake.move_to_status = Status.MOTION_FAILED
@@ -794,7 +794,7 @@ def test_coords_to_command_inverts_the_mapping() -> None:
 
 
 def test_check_target_moves_nothing(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """check_target answers OK or refused; nothing moves, no flag changes."""
     fake.infeasible = lambda coords: coords[0] > 0.9
@@ -811,7 +811,7 @@ def test_check_target_moves_nothing(
 
 
 def test_aoa_sweep_against_the_fake(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """MOVE_TO the safe pose, stream one sine period, MOVE_TO back.
 
@@ -891,7 +891,7 @@ def test_aoa_sweep_against_the_fake(
 # 3.6 get_feedback()
 # --------------------------------------------------------------------- #
 def _fresh_feedback(
-    actuator: ActuatorMultielementwing, fake: FakeTeensy
+    actuator: ActuatorMultiElementWing, fake: FakeTeensy
 ) -> np.ndarray:
     """Tick once and return the feedback built from that frame."""
     fake.tick()
@@ -920,7 +920,7 @@ def test_feedback_layout() -> None:
 
 
 def test_feedback_carries_pose_and_forces(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """0-11 are the applied pose, 12-19 the forces; all flags zero."""
     fake.forces = [float(i) for i in range(1, 9)]
@@ -937,7 +937,7 @@ def test_feedback_carries_pose_and_forces(
 
 
 def test_feedback_flags_follow_the_telemetry(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """MOVING, PATH_BLOCKED (status 5) and ADC_ERROR (NaN forces)."""
     actuator = make_ready()
@@ -959,7 +959,7 @@ def test_feedback_flags_follow_the_telemetry(
 
 
 def test_feedback_reports_a_refused_target(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Index 20 is the driver's refusal flag; 24 the firmware's status."""
     fake.infeasible = lambda coords: coords[0] > 0.9
@@ -976,7 +976,7 @@ def test_feedback_reports_a_refused_target(
 
 
 def test_feedback_before_any_telemetry_raises(
-    make_actuator: Callable[..., ActuatorMultielementwing],
+    make_actuator: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Without telemetry there is nothing to report: _get_feedback raises."""
     actuator = make_actuator()
@@ -987,7 +987,7 @@ def test_feedback_before_any_telemetry_raises(
 def test_stale_feedback_raises_and_the_base_keeps_the_last_sample(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Old telemetry raises; get_feedback() then repeats the last sample."""
     actuator = make_ready(feedback_stale_after_s=0.05)
@@ -1004,7 +1004,7 @@ def test_stale_feedback_raises_and_the_base_keeps_the_last_sample(
 
 
 def test_feedback_repeats_during_move_to(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """While MOVE_TO blocks the Teensy, the last sample is repeated."""
     actuator = make_ready(feedback_stale_after_s=0.05, wait_timeout_s=1.0)
@@ -1022,7 +1022,7 @@ def test_feedback_repeats_during_move_to(
 
 
 def test_no_stale_feedback_right_after_move_to(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """The stale window restarts when the Teensy is no longer busy."""
     actuator = make_ready(feedback_stale_after_s=0.05, wait_timeout_s=1.0)
@@ -1043,7 +1043,7 @@ def test_no_stale_feedback_right_after_move_to(
 # 3.7 set_mode, stop, close, context manager
 # --------------------------------------------------------------------- #
 def test_set_mode_accepts_only_position(
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Position is the only mode; speed or current raise."""
     actuator = make_ready()
@@ -1054,7 +1054,7 @@ def test_set_mode_accepts_only_position(
 
 
 def test_stop_holds_the_rig_where_it_is(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """stop() sends HOLD; later commands start from the held pose."""
     actuator = make_ready()
@@ -1076,7 +1076,7 @@ def test_stop_holds_the_rig_where_it_is(
 
 
 def test_close_holds_then_stops_the_stream(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """close() sends HOLD, then STOP_STREAM, then closes the port."""
     actuator = make_ready()
@@ -1091,7 +1091,7 @@ def test_close_holds_then_stops_the_stream(
 
 
 def test_close_twice_sends_nothing_more(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """A second close() is a no-op."""
     actuator = make_ready()
@@ -1104,7 +1104,7 @@ def test_close_twice_sends_nothing_more(
 def test_close_survives_a_silent_teensy(
     spy_logger: MagicMock,
     fake: FakeTeensy,
-    make_ready: Callable[..., ActuatorMultielementwing],
+    make_ready: Callable[..., ActuatorMultiElementWing],
 ) -> None:
     """Lost HOLD / STOP_STREAM ACKs are warned; the port still closes."""
     actuator = make_ready()
@@ -1117,7 +1117,7 @@ def test_close_survives_a_silent_teensy(
 
 
 def test_close_survives_a_dead_port(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """close() on a port that died (unplugged) does not raise."""
     actuator = make_ready()
@@ -1127,7 +1127,7 @@ def test_close_survives_a_dead_port(
 
 
 def test_commands_after_close_raise(
-    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultielementwing]
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
 ) -> None:
     """Apply and check_target on a closed driver raise; stop() is a no-op."""
     actuator = make_ready()
@@ -1143,13 +1143,13 @@ def test_commands_after_close_raise(
 
 def test_context_manager_closes_even_on_error(
     fake: FakeTeensy,
-    make_config: Callable[..., ActuatorConfigMultielementwing],
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
 ) -> None:
     """Leaving a with-block closes the driver, also when it raised."""
     entered: list[object] = []
 
     def _use_and_fail() -> None:
-        with ActuatorMultielementwing(make_config()) as actuator:
+        with ActuatorMultiElementWing(make_config()) as actuator:
             entered.append(actuator)
             raise KeyError("inside")
 
@@ -1157,7 +1157,7 @@ def test_context_manager_closes_even_on_error(
         _use_and_fail()
     assert len(entered) == 1, "The with-block must have been entered"
     assert isinstance(
-        entered[0], ActuatorMultielementwing
+        entered[0], ActuatorMultiElementWing
     ), "__enter__ must return the driver"
     assert _types(fake)[-1] == MsgType.STOP_STREAM, "The stream must stop"
     assert not fake.is_open, "The port must be closed"
@@ -1252,7 +1252,7 @@ def test_detect_port_picks_the_data_port(
     """Per Teensy, the port with the higher USB interface is the data port."""
     calls = _fake_ports(monkeypatch, ports)
     assert (
-        ActuatorMultielementwing.detect_port() == expected
+        ActuatorMultiElementWing.detect_port() == expected
     ), "detect_port must return one data port per setup"
     assert calls == [
         {"vid": TEENSY_VID, "pid": TEENSY_DUAL_SERIAL_PID}
@@ -1265,7 +1265,7 @@ def test_detect_port_skips_a_teensy_without_two_ports(
     """A Teensy with one port (USB type Serial) is skipped and warned."""
     _fake_ports(monkeypatch, [_teensy("/dev/ttyACM0", "19991450", "1-1:1.0")])
     assert (
-        ActuatorMultielementwing.detect_port() == []
+        ActuatorMultiElementWing.detect_port() == []
     ), "A single-port Teensy cannot run the RL server firmware"
     assert any(
         "Dual Serial" in w for w in _warnings(spy_logger)

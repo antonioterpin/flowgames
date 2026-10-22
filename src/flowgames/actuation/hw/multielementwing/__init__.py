@@ -1,6 +1,6 @@
 """Access point for the multi-element wing setup."""
 
-from .actuator import ActuatorMultielementwing
-from .config import ActuatorConfigMultielementwing
+from .actuator import ActuatorMultiElementWing
+from .config import ActuatorConfigMultiElementWing
 
-__all__ = ["ActuatorConfigMultielementwing", "ActuatorMultielementwing"]
+__all__ = ["ActuatorConfigMultiElementWing", "ActuatorMultiElementWing"]
