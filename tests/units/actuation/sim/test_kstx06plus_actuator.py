@@ -10,9 +10,7 @@ flip mask unlike the foil's mounting is refused, since a wrong sign would
 otherwise go unseen. The push: once per 10 ms tick while the joints move,
 and only then, the twin pushes the joint angles and the foil's shape at
 those angles to a real in-process channel server, starting with the
-neutral foil. FlowGames' angles are the negative of the hydrofoil
-repository's, in whose frame the geometry stays, so the shape pushed is
-the geometry's at the negated angles.
+neutral foil.
 """
 
 import time
@@ -266,7 +264,7 @@ def test_wait_is_bounded_by_wait_timeout(
         ((1,) * 7, 102),
         ((-1, 1, -1, 1, -1, 1, -1), 101),
     ],
-    ids=["one-joint-flipped", "all-positive", "hydrofoil-repos-table"],
+    ids=["one-joint-flipped", "all-positive", "odd-joints-inverted"],
 )
 def test_a_flip_mask_unlike_the_foils_mounting_is_refused(
     make_twin: Callable[..., ActuatorSimKstx06Plus],
@@ -334,11 +332,7 @@ def test_each_push_is_the_foil_at_its_joint_angles(
     pushes: list[dict[str, Any]],
     make_twin: Callable[..., ActuatorSimKstx06Plus],
 ) -> None:
-    """The pushed shape is exactly the foil geometry at the negated angles.
-
-    The geometry is in the hydrofoil repository's frame, the negative of
-    FlowGames'.
-    """
+    """The pushed shape is exactly the foil geometry at the joint angles."""
     twin = make_twin()
 
     twin.apply({0: 0.3, 3: -0.6, 6: 0.2}, wait=True)
@@ -348,44 +342,16 @@ def test_each_push_is_the_foil_at_its_joint_angles(
         last["joint_angles_deg"] == twin.get_feedback().tolist()
     ), "The last push must carry the angles the joints settled on"
     for push in (pushes[len(pushes) // 2], last):
-        shape = foil_shape([-angle for angle in push["joint_angles_deg"]])
+        shape = foil_shape(push["joint_angles_deg"])
         assert (
             push["chord_m"] == shape.chord_m
-        ), "A pushed chord must be the foil's chord at the negated angles"
+        ), "A pushed chord must be the foil's chord at the joint angles"
         assert (
             push["span_m"] == shape.span_m
         ), "A pushed span must be the foil's span"
         assert np.array_equal(
             np.array(push["coordinates"]), shape.coordinates
-        ), "A pushed profile must be the foil's at the negated angles"
-
-
-def test_a_positive_angle_bends_the_foil_the_hydrofoil_models_other_way(
-    pushes: list[dict[str, Any]],
-    make_twin: Callable[..., ActuatorSimKstx06Plus],
-) -> None:
-    """Joint 1 at +3 deg is the hydrofoil model's joint 1 at -3 deg.
-
-    FlowGames' angles are the negative of the hydrofoil repository's, in
-    whose frame the geometry stays; so the same command bends the
-    simulated foil the way it bends the real one.
-    """
-    twin = make_twin()
-
-    twin.apply({0: 0.6}, wait=True)
-
-    last = pushes[-1]
-    assert last["joint_angles_deg"][0] == pytest.approx(
-        3.0
-    ), "The push carries FlowGames' own angle, +3 deg"
-    negated = foil_shape([-3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    as_sent = foil_shape([3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    assert np.array_equal(
-        np.array(last["coordinates"]), negated.coordinates
-    ), "The profile must be the hydrofoil model's at -3 deg"
-    assert not np.array_equal(
-        np.array(last["coordinates"]), as_sent.coordinates
-    ), "Not the model's at +3 deg, which bends the other way"
+        ), "A pushed profile must be the foil's at the joint angles"
 
 
 def test_nothing_is_pushed_while_the_joints_are_still(

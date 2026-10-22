@@ -24,7 +24,6 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.sim.kstx06plus import foil_geometry
 from flowgames.can import CanBitrate
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
@@ -69,8 +68,8 @@ def test_config_requires_its_nodes() -> None:
 def test_the_foils_joints_and_their_mounting_are_fixed() -> None:
     """Joint N is node 100+N; odd joints are +1, even joints -1.
 
-    Chosen at the setup on 2026-10-18; the simulated foil uses this same
-    table, not a copy.
+    Chosen at the setup on 2026-10-18; the simulated twin shares this
+    config, so it gets the same table.
     """
     assert FOIL_JOINT_NODES == tuple(range(101, 108)), FOIL_JOINT_NODES
     assert JOINT_MOUNTING_SIGNS == (
@@ -82,9 +81,6 @@ def test_the_foils_joints_and_their_mounting_are_fixed() -> None:
         -1,
         1,
     ), JOINT_MOUNTING_SIGNS
-    assert (
-        foil_geometry.MOUNTING_SIGNS is JOINT_MOUNTING_SIGNS
-    ), "The simulated foil must use the same table"
 
 
 @pytest.mark.parametrize(
@@ -118,7 +114,7 @@ def test_signs_default_to_how_each_joint_is_mounted(
         ((1, -1, 1, 1, 1, -1, 1), 104),
         ((1,) * 7, 102),
     ],
-    ids=["hydrofoil-repos-table", "one-joint-flipped", "all-positive"],
+    ids=["odd-joints-inverted", "one-joint-flipped", "all-positive"],
 )
 def test_signs_unlike_the_foils_mounting_are_refused(
     signs: tuple[int, ...], node: int
