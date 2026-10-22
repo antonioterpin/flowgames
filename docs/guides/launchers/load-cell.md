@@ -87,7 +87,7 @@ simulation:
 | `aero_model` | `neuralfoil` | `neuralfoil`, or `constant` for fixed coefficients `cl` and `cd` |
 | `lift_sign` | `+1` | `-1` turns lift the other way, if the setup's load cell disagrees |
 | `lift_gain`, `drag_gain` | `1.0` | Scale each force, to match the setup: NeuralFoil is 2D |
-| `n_crit`, `model_size` | `9`, `xxxlarge` | NeuralFoil's settings, as in the hydrofoil repository |
+| `n_crit`, `model_size` | `9`, `xxxlarge` | NeuralFoil's settings |
 | `topic` | `loadcell` | The topic the forces go under; the load cell's `sim_topic` |
 
 With these settings, positive joint angles lift. Before the simulated KSTX06plus first pushes, the law uses the neutral foil, so the load cell's startup never waits on the actuator. NeuralFoil only runs when the shape changes. Its confidence below 0.5 is logged at most once a second, since its answer is doubtful for some poses.

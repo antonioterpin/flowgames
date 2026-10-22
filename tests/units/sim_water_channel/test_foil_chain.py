@@ -8,9 +8,9 @@ through the simulated load cell. Only the node's runtime is bypassed.
 
 With fixed coefficients the forces are exact: the neutral foil's, from
 the startup, then scaled by the chord as the joints bend. With NeuralFoil
-(the ``sim-foil`` extra), bending every joint +3 deg in FlowGames' frame
-lifts and -3 deg pushes down: the twin's frame, the law and the load cell
-agree on which way is positive.
+(the ``sim-foil`` extra), bending every joint +3 deg lifts and -3 deg
+pushes down: the twin, the law and the load cell agree on which way is
+positive.
 """
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def test_the_forces_follow_the_joints(
     With fixed coefficients the force goes with the area, span x chord.
     """
     twin, node = make_chain(aero_model="constant", cl=0.5, cd=0.05)
-    ratio = foil_shape([-3.0] * 7).chord_m / 0.125
+    ratio = foil_shape([3.0] * 7).chord_m / 0.125
 
     twin.apply({joint: 0.6 for joint in range(7)}, wait=True)
 
@@ -156,9 +156,8 @@ def test_positive_joint_angles_lift_through_the_whole_chain(
 ) -> None:
     """With NeuralFoil: +3 deg on every joint lifts, -3 deg pushes down.
 
-    The twin builds the shape from the negated angles, in the hydrofoil
-    repository's frame; the law and the load cell must still read a
-    positive command as positive lift.
+    The law and the load cell must read a positive command as positive
+    lift.
     """
     pytest.importorskip("neuralfoil")
     twin, node = make_chain()

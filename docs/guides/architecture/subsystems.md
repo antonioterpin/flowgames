@@ -137,7 +137,7 @@ Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus fo
 
 **In simulation** (`loadcell/sim/sim_load_cell.py`): `SimLoadCell` reads the simulated water channel's `loadcell` topic at 100 Hz and hands each `[lift, drag]`, plus optional noise, to the node; a tare does nothing. The channel's `foil_force` law turns the simulated KSTX06plus's shape into those forces with NeuralFoil, the optional `sim-foil` extra.
 
-**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the hydrofoil `can_ui`'s words, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
+**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
 
 ---
 

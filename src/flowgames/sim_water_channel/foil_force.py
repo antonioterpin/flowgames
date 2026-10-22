@@ -2,9 +2,8 @@
 
 The simulated KSTX06plus pushes the foil's shape to the channel under its
 name: ``{joint_angles_deg, chord_m, span_m, coordinates}``, the coordinates
-at unit chord in the hydrofoil repository's frame. On every tick this law
-turns the latest shape into the load cell's reading, ``[lift, drag]`` in
-mN, as the hydrofoil repository computes its coefficients:
+at unit chord. On every tick this law turns the latest shape into the load
+cell's reading, ``[lift, drag]`` in mN:
 
 - Re = U x chord / nu, with water's nu = 1.004e-6 m^2/s;
 - the coefficients CL and CD from a model: NeuralFoil (the ``sim-foil``
@@ -95,7 +94,7 @@ def _constant_model(sim_params: dict[str, Any]) -> CoefficientModel:
 
 
 def _neuralfoil_model(sim_params: dict[str, Any]) -> CoefficientModel:
-    """NeuralFoil at alpha 0, as the hydrofoil repository runs it.
+    """NeuralFoil at alpha 0.
 
     Raises:
         ImportError: If NeuralFoil, the ``sim-foil`` extra, is not

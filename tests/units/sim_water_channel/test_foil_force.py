@@ -11,7 +11,7 @@ or a missing NeuralFoil, is logged once and gives no forces; a model that
 raises keeps the last forces, since a law that raises would kill the
 channel's tick. And with NeuralFoil installed (the ``sim-foil`` extra),
 they pin its answers on the foil's own shapes: bending every joint the
-positive way in FlowGames' frame gives positive lift.
+positive way gives positive lift.
 """
 
 from __future__ import annotations
@@ -40,12 +40,8 @@ _DRAG_MN = 0.05 * 19.964 * 0.01075 * 1000.0
 
 
 def _payload(angles_deg: Sequence[float] = (0.0,) * 7) -> dict[str, Any]:
-    """What the twin pushes for joint angles in FlowGames' frame.
-
-    The twin builds the shape from the negated angles, in the hydrofoil
-    repository's frame, as it does on every push.
-    """
-    shape = foil_shape([-angle for angle in angles_deg])
+    """What the twin pushes for these joint angles."""
+    shape = foil_shape(angles_deg)
     return {
         "joint_angles_deg": list(angles_deg),
         "chord_m": shape.chord_m,
@@ -352,10 +348,9 @@ def test_low_confidence_is_logged_at_most_once_a_second(
 def test_neuralfoil_on_the_foils_own_shapes() -> None:
     """Bending every joint the positive way gives positive lift.
 
-    FlowGames' angles, at 0.2 m/s with NeuralFoil's defaults (the
-    hydrofoil repository's: alpha 0, n_crit 9, xxxlarge): the neutral
-    foil gives almost no lift and a few mN of drag; every joint at +3 deg
-    lifts, every joint at -3 deg pushes down.
+    At 0.2 m/s with NeuralFoil's defaults (alpha 0, n_crit 9, xxxlarge):
+    the neutral foil gives almost no lift and a few mN of drag; every joint
+    at +3 deg lifts, every joint at -3 deg pushes down.
     """
     pytest.importorskip("neuralfoil")
     params = _params(aero_model=None, cl=None, cd=None)
