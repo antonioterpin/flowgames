@@ -135,6 +135,8 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
             stands.
         tare_on_start: Send ``TARE`` during construction, at the home pose
             if one is set. The flow must be off.
+        tare_settle_s: Wait before ``TARE`` with ``tare_on_start``, so the
+            setup and the water come to rest after the home move.
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
     """
 
@@ -153,6 +155,7 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
     coord_max: tuple[float, ...] = (1.0,) * N_COORDS
     home_pose: tuple[float, ...] | None = None
     tare_on_start: bool = False
+    tare_settle_s: float = 0.0
     tare_samples: int = 500
 
     def __post_init__(self) -> None:
@@ -212,6 +215,15 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
             object.__setattr__(self, "home_pose", home)
         if not isinstance(self.tare_on_start, bool):
             raise ValueError("tare_on_start must be a boolean.")
+        if (
+            not isinstance(self.tare_settle_s, (int, float))
+            or isinstance(self.tare_settle_s, bool)
+            or not 0.0 <= self.tare_settle_s < math.inf
+        ):
+            raise ValueError(
+                "tare_settle_s must be a finite number >= 0, got "
+                f"{self.tare_settle_s!r}."
+            )
         _require_int_in(self.tare_samples, "tare_samples", 1, MAX_TARE_SAMPLES)
 
     @property

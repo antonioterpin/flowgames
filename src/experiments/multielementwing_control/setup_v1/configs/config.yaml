@@ -22,6 +22,7 @@ multielementwing:
   coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
   tare_on_start: true # once, at the home pose; the flow must be off
+  tare_settle_s: 2.0 # rest at the home pose before the tare
 
 # Lift-to-drag reward of elements 1 and 2.
 reward:
