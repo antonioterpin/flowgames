@@ -16,12 +16,12 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesAction
 from flowgames.sim_water_channel.quieting import TAU, Solver
 from flowgames.utils import flag_to_bool
+from flowgames.vision.estimators import PairEstimator, make_pair_estimator
 
 from .components import ACTION, OBSERVATIONS
 from .config import Study, from_config
 from .controller import PID
 from .episode import FIXED
-from .imaging import PairEstimator, make_pair_estimator
 from .recording import record_episode
 from .training import load_selector
 
@@ -33,7 +33,8 @@ class QuietingActor:
         """Construct the estimator library and environment client binding."""
         self.study, self.client, self.agent_id = study, client, agent_id
         self.estimators = tuple(
-            make_pair_estimator(c, study.camera.size) for c in study.estimators
+            make_pair_estimator(c, (study.camera.size, study.camera.size))
+            for c in study.estimators
         )
         self.scale = study.camera.size / TAU
         self.errors = jax.jit(

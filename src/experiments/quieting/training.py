@@ -15,9 +15,10 @@ from flowgym.make import load_model, make_manager
 from flowgym.types import CachePayload, SupervisedExperience
 from numpy.typing import NDArray
 
+from flowgames.vision.estimators import PairEstimator
+
 from .artifacts import completed, digest, file_digest
 from .config import Study
-from .imaging import PairEstimator
 from .recording import read_trajectory
 from .storage import read_artifact, read_events
 

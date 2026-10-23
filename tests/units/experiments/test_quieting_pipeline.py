@@ -206,30 +206,6 @@ def test_original_cohort(
     np.testing.assert_array_equal(data["commands"], 0)
 
 
-def test_confirmation_cohort(
-    completed_run: tuple[Study, Path], tmp_path: Path
-) -> None:
-    """Confirmation evaluates every declared baseline on separate seeds."""
-    study, _ = completed_run
-    suite = {
-        "confirmation_seeds": [70],
-        "max_divergence": 1e-4,
-        "max_enstrophy_tail": 1.0,
-    }
-    result = run_cases(study, suite, tmp_path, "confirmation")["nominal"]
-    assert (
-        result["status"] == "complete"
-    ), "Confirmation must finish and resolve"
-    assert result["seeds"] == [70], "Keep confirmation separate from test data"
-    assert set(result["methods"]) == {
-        "ideal_pair",
-        "specialist0",
-        "specialist1",
-        "reference",
-        "whole_frame_oracle",
-    }, "Confirmation evaluates all baseline feedback policies"
-
-
 def test_partial_collection_retry(
     completed_run: tuple[Study, Path], tmp_path: Path
 ) -> None:

@@ -1,7 +1,6 @@
 screen_seeds: [28002, 28005, 28008]
 max_divergence: 0.0001
 max_enstrophy_tail: 0.001
-confirmation_seeds: [28101, 28104, 28107, 28110, 28113, 28116, 28119, 28122, 28125, 28128, 28131, 28134]
 screen:
   task.coupling: [0.0, 0.15, 0.45]
   task.fine_mode: [8, 24]
@@ -30,11 +29,6 @@ screen:
   task.horizon: [57.6]
   task.pulse_start_fraction: [0.3333333333333333, 0.6666666666666666]
   task.window_width: [0.39269908169872414, 1.5707963267948966, 0.2945243112740431]
-confirmation:
-  task.coupling: [0.45]
-  controller.kp: [0.25]
-  task.cadence: [0.24]
-  camera.size: [256]
 rescore:
   tolerance: [0.02, 0.03, 0.04, 0.06, 0.08]
   hold: [0.36, 0.72, 1.44, 2.88]

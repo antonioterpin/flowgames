@@ -21,7 +21,6 @@ HERE = Path(__file__).resolve().parent
 METHODS = {
     "original": (*BASELINES, "window_oracle", "uncontrolled"),
     "screen": ("reference", "whole_frame_oracle"),
-    "confirmation": BASELINES,
 }
 
 
@@ -96,7 +95,7 @@ def run_cases(
         study: Nominal physical task and fixed estimator library.
         suite: Sensitivity YAML contents.
         root: Output directory for the phase.
-        phase: original, screen or confirmation.
+        phase: original or screen.
         shard: Zero-based case partition.
         shards: Number of workers partitioning cases.
 
@@ -106,10 +105,7 @@ def run_cases(
     Raises:
         ValueError: If the phase or worker partition is invalid.
     """
-    if (
-        phase not in ("original", "screen", "confirmation")
-        or not 0 <= shard < shards
-    ):
+    if phase not in METHODS or not 0 <= shard < shards:
         raise ValueError("Invalid sensitivity phase or worker partition")
     _record_suite(study, suite, root)
     seeds = tuple(suite[f"{phase}_seeds"])
@@ -254,9 +250,7 @@ def rescore(
 def main() -> None:
     """Run a sensitivity phase or rescore completed trajectories."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "phase", choices=("original", "screen", "confirmation", "rescore")
-    )
+    parser.add_argument("phase", choices=(*METHODS, "rescore"))
     parser.add_argument(
         "--config", type=Path, default=HERE / "configs/nominal.yaml"
     )

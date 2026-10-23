@@ -10,9 +10,27 @@ from typing import Any
 import goggles as gg
 
 from flowgames.sim_water_channel.quieting_config import QuietingConfig
-from flowgames.vision.sim.particles import ParticleCameraConfig
 
 ESTIMATOR_NAMES = ("specialist0", "specialist1", "reference")
+
+
+@dataclass(frozen=True)
+class Imaging:
+    """Tracer seeding and camera calibration for the quieting study.
+
+    Attributes:
+        size: Square image side in pixels.
+        density: Particle count per pixel.
+        diameter: Gaussian particle diameter in pixels.
+        intensity: Peak intensity before eight-bit clipping.
+        pad: Discarded image halo in pixels.
+    """
+
+    size: int
+    density: float
+    diameter: float
+    intensity: float
+    pad: int
 
 
 @dataclass(frozen=True)
@@ -88,7 +106,7 @@ class Study:
 
     task: QuietingConfig
     controller: Controller
-    camera: ParticleCameraConfig
+    camera: Imaging
     objective: Objective
     training: Training
     estimators: tuple[dict[str, Any], ...]
@@ -112,7 +130,7 @@ def from_config(raw: dict[str, Any]) -> Study:
     return Study(
         task=QuietingConfig(**task),
         controller=Controller(**controller),
-        camera=ParticleCameraConfig(**raw["camera"]),
+        camera=Imaging(**raw["camera"]),
         objective=Objective(**raw["objective"]),
         training=Training(**training),
         estimators=tuple(raw["estimators"]),

@@ -17,7 +17,7 @@ Collection, evaluation and sensitivity episodes run inside
 | Process | Responsibility |
 | --- | --- |
 | `quieting_channel` | A `ChannelPublisher` backed by `SimWaterChannel` and the quieting physics law. It integrates the fluid and material tracers under bounded broad/fine force commands. |
-| `quieting_camera` | A `ComponentNode` using the core `ParticleCamera` simulation backend. It exposes the channel's tracer positions and publishes image pairs with aligned flow labels and physical diagnostics. |
+| `quieting_camera` | A `ComponentNode` using the core `CameraSim` simulation backend. It exposes the channel's tracer positions and publishes image pairs with aligned flow labels and physical diagnostics. |
 | `quieting_actor` | Reads observations through the environment RPC, selects feedback, applies PID, and submits `FlowGamesAction` commands to the environment. It records completed pairs with Goggles. |
 
 ```{mermaid}
@@ -40,7 +40,9 @@ the end of the episode.
 The reusable backends are in
 [`flowgames/sim_water_channel/quieting.py`](../../src/flowgames/sim_water_channel/quieting.py)
 and
-[`flowgames/vision/sim/particles.py`](../../src/flowgames/vision/sim/particles.py).
+[`flowgames/vision/sim/synthpix.py`](../../src/flowgames/vision/sim/synthpix.py).
+Flow estimators share the core vision setup in
+[`flowgames/vision/estimators.py`](../../src/flowgames/vision/estimators.py).
 Experiment wiring, policies and recording live in `experiments/quieting`.
 
 ## Run the campaign
@@ -101,15 +103,14 @@ the same shard. `all` and `report` require one worker.
 
 ## Sensitivity and rescoring
 
-The `original`, `screen` and `confirmation` cohorts use separate seeds.
-Screening compares the fixed reference and whole-frame oracle; confirmation
-adds the specialists and ideal feedback. The `original` cohort also includes
-the window oracle and uncontrolled baseline. These studies do not retrain ART.
+The `original` cohort evaluates all baseline controllers, including the
+window oracle and uncontrolled baseline. The `screen` cohort uses separate
+seeds to compare the fixed reference and whole-frame oracle across parameter
+changes. These studies do not retrain ART.
 
 ```bash
 PYTHONPATH=src uv run python -m experiments.quieting.sensitivity original
 PYTHONPATH=src uv run python -m experiments.quieting.sensitivity screen
-PYTHONPATH=src uv run python -m experiments.quieting.sensitivity confirmation
 PYTHONPATH=src uv run python -m experiments.quieting.sensitivity rescore --original
 ```
 
@@ -205,7 +206,7 @@ rescoring.
 ```bash
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run pytest \
   tests/units/sim_water_channel/test_quieting.py \
-  tests/units/vision/test_particle_camera.py \
+  tests/units/vision/test_camera_sim_particles.py \
   tests/units/experiments/test_quieting_physics.py \
   tests/units/experiments/test_quieting_collection.py \
   tests/units/experiments/test_quieting_pipeline.py

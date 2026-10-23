@@ -16,8 +16,9 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import create_component_loggers, set_loggers
 from flowgames.sim_water_channel.channel import ChannelConfig
 from flowgames.sim_water_channel.publisher import ChannelPublisher
-from flowgames.sim_water_channel.quieting import quieting_law
-from flowgames.vision.sim.particles import ParticleCamera, ParticleCameraConfig
+from flowgames.sim_water_channel.quieting import TAU, quieting_law
+from flowgames.vision.camera import CameraConfig
+from flowgames.vision.sim.synthpix import CameraSim
 
 ACTION = "quieting.force"
 SCENE = "quieting.scene"
@@ -95,7 +96,19 @@ class QuietingCamera(ComponentNode):
         self.episode_number = config["first_episode_number"]
         self.is_stopping = False
         self.pending: Queue[Any] = Queue(maxsize=1)
-        self.camera = ParticleCamera(ParticleCameraConfig(**config["camera"]))
+        self.imaging = config["camera"]
+        size, pad = self.imaging["size"], self.imaging["pad"]
+        self.camera = CameraSim(
+            CameraConfig(
+                image_width=size,
+                image_height=size,
+                sim_config={
+                    "image_shape": [size, size],
+                    "position_bounds": [size + 2 * pad, size + 2 * pad],
+                    "img_offset": [pad, pad],
+                },
+            )
+        )
         self.set_loggers()
         super().__init__(
             name=config["name"],
@@ -120,7 +133,15 @@ class QuietingCamera(ComponentNode):
         """Render and deliver a complete observation to the environment."""
         frames = []
         for key in ("particles0", "particles1"):
-            self.camera.set_particles(jnp.asarray(scene[key]))
+            positions = (jnp.asarray(scene[key]) % TAU) * (
+                self.imaging["size"] / TAU
+            )
+            self.camera.set_particles(
+                positions,
+                diameter=self.imaging["diameter"],
+                intensity=self.imaging["intensity"],
+                periodic=True,
+            )
             frames.append(self.camera.grab_image())
         values = {**scene, "images": np.stack(frames)}
         for name, topic in OBSERVATIONS.items():
