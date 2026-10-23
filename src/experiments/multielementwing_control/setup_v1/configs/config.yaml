@@ -1,0 +1,45 @@
+defaults:
+  - agent: dreamer
+  - propellers: two
+  - _self_
+
+# Rate of the environment step, the observation and the feedback of both
+# actuator nodes.
+control_hz: 30
+# One episode is 60 s at the control rate.
+max_steps_per_episode: 1800
+# Seconds the reset waits for the flow to settle after the propellers
+# reach their speed.
+reset_settle_s: 60.0
+
+# Values over shared/configs/multielementwing.yaml. Coordinates are
+# x1 y1 t1 x2 y2 t2 x3 y3 t3 x4 y4 t4 in [0, 1]; the firmware parks
+# elements 3 and 4 and reports their coordinates as 0.
+multielementwing:
+  # Pose of every start and reset; the load cells are tared here.
+  home_pose: [0, 0, 0.3, 0, 0, 0.3, 0, 0, 0, 0, 0, 0]
+  # Band of each coordinate: the agent's -1 and 1 map to its ends.
+  coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  tare_on_start: true # once, at the home pose; the flow must be off
+
+# Lift-to-drag reward of elements 1 and 2.
+reward:
+  # Window the lift and drag means are taken over.
+  window_s: 0.5
+  # Lower bound on the drag mean, in the firmware's force units.
+  min_drag: 0.01
+  # Factors on the measured lift and drag; -1 turns a load cell's sign.
+  lift_sign: 1.0
+  drag_sign: 1.0
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: multielementwing_control
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}
