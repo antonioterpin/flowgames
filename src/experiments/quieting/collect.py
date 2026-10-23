@@ -2,17 +2,14 @@
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
 import goggles as gg
-import numpy as np
 
 from flowgames.logging import attach_console
 
 from .config import Study
-from .episode import Experiment, sample_episode
-
-SCOPE = "flowgames.experiments.quieting"
+from .recording import SCOPE
+from .runtime import run_jobs
 
 
 def collect(
@@ -52,96 +49,31 @@ def collect(
             format="json",
             async_mode=False,
         )
-        experiment = Experiment(study)
-        for split in splits:
-            for seed in study.splits[split]:
-                for method in study.teachers:
-                    _collect_episode(experiment, split, seed, method)
+        jobs = [
+            {
+                "seed": seed,
+                "method": method,
+                "split": split,
+                "prefix": f"{split}/{seed}-{method}",
+                "output": str(output.resolve()),
+                "scope": f"{SCOPE}.{split}.{seed}.{method}",
+            }
+            for split in splits
+            for seed in study.splits[split]
+            for method in study.teachers
+        ]
+        run_jobs(study, jobs)
     finally:
         # Goggles drains the client and waits for its host to finalize files.
         gg.finish()
-
-
-def _collect_episode(
-    experiment: Experiment, split: str, seed: int, method: str
-) -> None:
-    prefix = f"{split}/{seed}-{method}"
-    logger = gg.get_logger(
-        __name__,
-        scope=f"{SCOPE}.{split}.{seed}.{method}",
-        with_metrics=True,
-        split=split,
-        seed=seed,
-        method=method,
-    )
-    study = experiment.study
-    logger.artifact(
-        asdict(sample_episode(study.task, seed)),
-        step=0,
-        name=f"{prefix}/episode",
-        format="json",
-        async_mode=False,
-    )
-    for step, pair in enumerate(experiment.rollout(method, seed), start=1):
-        log_pair(logger, pair, step, prefix, study.task.cadence)
-    logger.artifact(
-        {"pairs": study.task.intervals},
-        step=study.task.intervals,
-        name=f"{prefix}/complete",
-        format="json",
-        async_mode=False,
-    )
-
-
-def log_pair(
-    logger: gg.GogglesLogger,
-    pair: dict[str, Any],
-    step: int,
-    prefix: str,
-    cadence: float,
-    *,
-    save_images: bool = True,
-    save_truth: bool = True,
-) -> None:
-    """Record a completed pair through the standard Goggles media API."""
-    prefix = f"{prefix}/" if prefix else ""
-    if save_images:
-        if step == 1:
-            logger.image(
-                pair["previous"],
-                step=0,
-                name=f"{prefix}frame",
-                async_mode=False,
-            )
-        logger.image(
-            pair["current"], step=step, name=f"{prefix}frame", async_mode=False
+    for job in jobs:
+        marker = (
+            output
+            / "artifacts"
+            / job["prefix"]
+            / f"complete_{study.task.intervals}.json"
         )
-    if save_truth:
-        logger.vector_field(
-            pair["truth"], step=step, name=f"{prefix}truth", async_mode=False
-        )
-    logger.push(
-        {
-            name: (
-                np.asarray(pair[name]).reshape(-1)
-                if name == "modal_estimates"
-                else pair[name]
+        if not marker.is_file():
+            raise RuntimeError(
+                f"Quieting episode did not finish: {job['prefix']}"
             )
-            for name in RECORDS
-        },
-        step=step,
-        time=(step - 1) * cadence,
-        async_mode=False,
-    )
-
-
-RECORDS = (
-    "rms",
-    "commands",
-    "choice",
-    "epe",
-    "window_epe",
-    "observed",
-    "ideal_observed",
-    "modal_estimates",
-)

@@ -27,3 +27,9 @@ multi-process TinyROS pipeline).
 | `test_scheduler.py` | Physics and sensor clocks are independent under incommensurate publication rates, and missed physics ticks are dropped without catch-up bursts. |
 | `test_full_pipeline.py` | End-to-end multi-process pipeline: gating on actuator readiness, per-topic publish rates, payload routing, stop-signal termination. |
 | `test_resonant_pipeline.py` | The resonant law driven through the real `launch_sim_water_channel` + TinyROS path, pinning the law's time base (one clock advance per channel tick); marked `run_explicitly`. |
+
+## Quieting
+
+| File | What it tests |
+|---|---|
+| `test_quieting.py` | A seeded channel advances exactly one held-command interval, resets deterministically, rejects stale or invalid actions, and exports continuous material trajectories. |

@@ -32,3 +32,9 @@ Located under `tests/units/vision/`.
 - The estimator's **real-time budget** is a timing
   assertion, not a unit test, and lives in
   [`tests/benchmarks/`](../benchmarks.md).
+
+## Material particle camera
+
+| File | What it tests |
+|---|---|
+| `test_particle_camera.py` | The core camera interface exposes seeded persistent tracers as lossless grayscale frames, changes with material positions, and releases exposures on close. |

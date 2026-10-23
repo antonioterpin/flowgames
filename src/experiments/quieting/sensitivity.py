@@ -13,7 +13,7 @@ import numpy as np
 from .artifacts import completed, digest, prepare_run, write_json
 from .campaign import run_episode
 from .config import Study, load_study
-from .episode import BASELINES, Experiment
+from .episode import BASELINES
 from .metrics import score, summarize
 
 HERE = Path(__file__).resolve().parent
@@ -130,7 +130,6 @@ def run_cases(
             configuration, splits={**configuration.splits, "test": seeds}
         )
         identity = prepare_run(case, directory)
-        experiment = Experiment(case)
         records: dict[str, list[dict[str, Any]]] = {
             method: [] for method in methods
         }
@@ -144,7 +143,7 @@ def run_cases(
             for seed in seeds:
                 for method in methods:
                     record = run_episode(
-                        experiment,
+                        case,
                         method,
                         seed,
                         directory / f"{seed}-{method}",
@@ -167,7 +166,6 @@ def run_cases(
         write_json(directory / "results.json", result)
         results[name] = result
         print(f"{phase}/{name}: {result['status']}", flush=True)
-        del experiment
         jax.clear_caches()
     return results
 

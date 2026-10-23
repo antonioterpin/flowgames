@@ -1,13 +1,13 @@
 """Dealiased incompressible Navier-Stokes, material tracers and causal PID."""
 
 from functools import partial
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from numpy.typing import NDArray
 
-from .config import Controller, Task
+from .quieting_config import QuietingConfig, sample_episode
 
 TAU = 2 * np.pi
 
@@ -17,7 +17,7 @@ def sample_periodic(field: jax.Array, xy: jax.Array) -> jax.Array:
     """Bilinearly sample a periodic field at unwrapped positions.
 
     Args:
-        field: Values in (y, x, component) order on [0, 2π)².
+        field: Values in (y, x, component) order on [0, 2*pi)^2.
         xy: Physical positions in (x, y) order.
 
     Returns:
@@ -59,7 +59,10 @@ class Solver:
     """Fourier vorticity solver with two fixed distributed body forces."""
 
     def __init__(
-        self, task: Task, center: tuple[float, float], image_size: int = 512
+        self,
+        task: QuietingConfig,
+        center: tuple[float, float],
+        image_size: int = 512,
     ) -> None:
         """Build physical force patterns and local feedback projections.
 
@@ -332,49 +335,109 @@ class Solver:
         return *final, trace
 
 
-class PID:
-    """Independent PID channels with derivative filtering and anti-windup."""
+def quieting_law(
+    sim_params: dict[str, Any],
+    actuator_values: dict[str, Any],
+    sensor_values: dict[str, Any],
+    state_values: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Advance one completed-pair interval of a quieting water channel.
 
-    def __init__(
-        self,
-        config: Controller,
-        cadence: float,
-        measurement: NDArray[np.floating],
-    ) -> None:
-        """Initialize derivative memory from the first completed pair.
+    Args:
+        sim_params: Task, seed, camera resolution, tracer count, force bounds
+            and action/scene topic names.
+        actuator_values: A three-value action: pair index and two forces.
+        sensor_values: Last published physical scene.
+        state_values: Fluid, material tracers and deterministic episode state.
 
-        Args:
-            config: Gains and acceleration limits.
-            cadence: Command update period.
-            measurement: First observed coefficient errors.
-        """
-        self.config, self.cadence = config, cadence
-        self.previous = np.asarray(measurement, dtype=float)
-        self.integral = np.zeros(2)
-        self.derivative = np.zeros(2)
+    Returns:
+        Physical scene and the updated channel state. The first call advances
+        an unforced exposure interval; subsequent calls require a new action.
 
-    def command(self, measurement: NDArray[np.floating]) -> NDArray[np.float64]:
-        """Compute the next bounded command from completed-pair feedback.
-
-        Args:
-            measurement: Broad/fine coefficient errors.
-
-        Returns:
-            Two physical acceleration commands.
-        """
-        c, h = self.config, self.cadence
-        self.derivative += (
-            h
-            / (c.derivative_tau + h)
-            * ((measurement - self.previous) / h - self.derivative)
+    Raises:
+        ValueError: If a command is out of order, nonfinite or out of bounds.
+        FloatingPointError: If the fluid integration becomes nonfinite.
+    """
+    del sensor_values
+    if not state_values:
+        raw = dict(sim_params["task"])
+        raw["centers"] = tuple(tuple(c) for c in raw["centers"])
+        task = QuietingConfig(**raw)
+        seed = int(sim_params["seed"])
+        episode = sample_episode(task, seed)
+        size = int(sim_params["image_size"])
+        solver = Solver(task, task.centers[seed % len(task.centers)], size)
+        y, x = jnp.meshgrid(
+            jnp.arange(size) * TAU / size,
+            jnp.arange(size) * TAU / size,
+            indexing="ij",
         )
-        self.previous = np.asarray(measurement, dtype=float)
-        candidate = self.integral - c.ki * h * measurement
-        raw = -c.kp * measurement + candidate - c.kd * self.derivative
-        output = np.clip(raw, -np.asarray(c.bounds), c.bounds)
-        self.integral = np.where(
-            (raw == output) | ((raw - output) * measurement >= 0),
-            candidate,
-            self.integral,
+        grid = jnp.stack([x, y], -1)
+        particles = jax.random.uniform(
+            jax.random.PRNGKey(episode.image_seed),
+            (int(sim_params["particle_count"]), 2),
+            maxval=TAU,
         )
-        return output
+        state_values = {
+            "solver": solver,
+            "episode": episode,
+            "grid": grid,
+            "fluid": solver.initial(episode.broad, episode.fine),
+            "particles": particles,
+            "step": -1,
+        }
+        command, pulse = jnp.zeros(2), 0.0
+    else:
+        solver = state_values["solver"]
+        task, episode = solver.task, state_values["episode"]
+        action = np.asarray(
+            actuator_values.get(sim_params["action_topic"]), dtype=float
+        )
+        if (
+            action.shape != (3,)
+            or not np.isfinite(action).all()
+            or action[0] != state_values["step"]
+            or state_values["step"] >= task.intervals
+            or np.any(np.abs(action[1:]) > np.asarray(sim_params["bounds"]))
+        ):
+            raise ValueError(
+                "Invalid quieting command: expected next pair index "
+                "and bounded forces"
+            )
+        command = jnp.asarray(action[1:])
+        pulse = episode.disturbance(
+            state_values["step"] * task.cadence,
+            task.cadence,
+            sim_params["bounds"][0],
+        )
+    grid, particles = state_values["grid"], state_values["particles"]
+    positions = jnp.concatenate([grid.reshape(-1, 2), particles])
+    following, moved, trace = solver.interval(
+        state_values["fluid"], positions, command, episode.nu, pulse
+    )
+    if not np.isfinite(np.asarray(trace)).all():
+        raise FloatingPointError(f"Nonfinite flow at seed {episode.seed}")
+    step = state_values["step"] + 1
+    next_particles = moved[grid.size // 2 :] % TAU
+    truth = (moved[: grid.size // 2].reshape(grid.shape) - grid) * (
+        grid.shape[0] / TAU
+    )
+    scene = {
+        "step": step,
+        "particles0": np.asarray(particles),
+        "particles1": np.asarray(next_particles),
+        "truth": np.asarray(truth),
+        "velocity": np.asarray(solver.velocity(following)),
+        "rms": np.asarray(trace),
+        "numerics": (
+            np.asarray(list(solver.diagnostics(following).values()))
+            if step == task.intervals
+            else np.zeros(3)
+        ),
+    }
+    return {sim_params["scene_topic"]: scene}, {
+        **state_values,
+        "fluid": following,
+        "particles": next_particles,
+        "step": step,
+    }

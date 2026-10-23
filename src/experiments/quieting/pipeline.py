@@ -12,7 +12,7 @@ from typing import Any
 from .artifacts import completed, prepare_run, write_json
 from .campaign import run_episode
 from .config import Study, load_study
-from .episode import BASELINES, Experiment
+from .episode import BASELINES
 from .metrics import summarize
 from .training import (
     Dataset,
@@ -107,13 +107,12 @@ def run(
     root = root.resolve()
     identity = prepare_run(study, root)
     if stage in ("collect", "all"):
-        experiment = Experiment(study)
         for split in ("train", "validation"):
             for seed in study.splits[split][shard::shards]:
                 for method in study.teachers:
                     path = root / "data" / split / f"{seed}-{method}"
                     run_episode(
-                        experiment,
+                        study,
                         method,
                         seed,
                         path,
@@ -143,17 +142,17 @@ def run(
     if stage in ("evaluate", "all"):
         selected = f"art{select_seed(study, root)}"
         selectors = {
-            f"art{seed}": load_selector(
-                study, root / "training" / f"seed{seed}"
+            f"art{seed}": (
+                root / "training" / f"seed{seed}",
+                load_selector(study, root / "training" / f"seed{seed}")[1],
             )
             for seed in study.training.seeds
         }
-        experiment = Experiment(study)
         for seed in study.splits["test"][shard::shards]:
             for method in [*BASELINES, *selectors]:
                 selector, checkpoint = selectors.get(method, (None, None))
                 run_episode(
-                    experiment,
+                    study,
                     method,
                     seed,
                     root / "evaluation" / f"{seed}-{method}",

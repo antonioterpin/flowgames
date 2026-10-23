@@ -9,10 +9,11 @@ import numpy as np
 import pytest
 
 from experiments.quieting.config import load_study
-from experiments.quieting.episode import sample_episode
+from experiments.quieting.controller import PID
 from experiments.quieting.metrics import score, summarize
-from experiments.quieting.physics import PID, Solver, sample_periodic
 from experiments.quieting.sensitivity import configure
+from flowgames.sim_water_channel.quieting import Solver, sample_periodic
+from flowgames.sim_water_channel.quieting_config import sample_episode
 
 CONFIG = Path("src/experiments/quieting/configs/nominal.yaml")
 

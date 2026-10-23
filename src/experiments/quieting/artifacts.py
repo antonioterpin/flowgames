@@ -92,6 +92,7 @@ def prepare_run(study: Study, root: Path) -> str:
     files = sorted(
         [
             *Path(__file__).parent.glob("*.py"),
+            *(repo / "src/flowgames").rglob("*.py"),
             repo / "uv.lock",
         ]
     )

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import asdict, replace
@@ -9,12 +10,12 @@ from pathlib import Path
 
 import goggles as gg
 import numpy as np
+import psutil
 import pytest
 from PIL import Image
 
 from experiments.quieting.collect import collect
 from experiments.quieting.config import Study, load_study
-from experiments.quieting.episode import Experiment
 
 CONFIG = Path("src/experiments/quieting/configs/nominal.yaml")
 
@@ -66,7 +67,7 @@ def test_collection_round_trip(study: Study, tmp_path: Path) -> None:
         "collect_splits": ["train", "validation"],
     }
     gg.save_configuration(gg.PrettyConfig(raw), str(tmp_path / "mini.yaml"))
-    subprocess.run(
+    execution = subprocess.run(
         [
             sys.executable,
             "-m",
@@ -86,6 +87,18 @@ def test_collection_round_trip(study: Study, tmp_path: Path) -> None:
         text=True,
         timeout=90,
     )
+    pids = re.findall(
+        r"Started process '(quieting_\w+)'.*pid=(\d+)",
+        execution.stdout + execution.stderr,
+    )
+    assert {name for name, _ in pids} == {
+        "quieting_channel",
+        "quieting_camera",
+        "quieting_actor",
+    }, "The environment must launch the physical, camera and actor processes"
+    assert all(
+        not psutil.pid_exists(int(pid)) for _, pid in pids
+    ), "Environment shutdown must reap every component and actor"
     events = [
         json.loads(row)
         for row in (output / "log.jsonl").read_text().splitlines()
@@ -171,17 +184,28 @@ def test_collection_round_trip(study: Study, tmp_path: Path) -> None:
         collect(study, output)
 
 
-def test_deterministic_material_pairs(study: Study) -> None:
-    """Replaying a seed preserves images, exact labels and held commands."""
-    experiment = Experiment(study)
-    first = list(experiment.rollout("ideal_pair", 10))
-    second = list(experiment.rollout("ideal_pair", 10))
-    for actual, expected in zip(first, second, strict=True):
-        for key in ("previous", "current", "truth", "commands", "rms"):
-            np.testing.assert_array_equal(actual[key], expected[key])
+def test_deterministic_material_pairs(study: Study, tmp_path: Path) -> None:
+    """Replaying an environment run preserves pixels, labels and commands."""
+    study = replace(study, teachers=("ideal_pair",))
+    first, second = tmp_path / "first", tmp_path / "second"
+    for output in (first, second):
+        collect(study, output, splits=("train",))
+    for directory in ("images", "vector_fields"):
+        for path in (first / directory).rglob("*"):
+            if path.is_file():
+                assert (
+                    path.read_bytes()
+                    == (second / path.relative_to(first)).read_bytes()
+                ), "Seeded camera and truth must reproduce across runs"
+    frames = [
+        np.asarray(
+            Image.open(first / "images/train/10-ideal_pair" / f"frame_{i}.png")
+        )
+        for i in (0, 1)
+    ]
     assert not np.array_equal(
-        first[0]["previous"], first[0]["current"]
-    ), "Particles move between exposures"
+        frames[0], frames[1]
+    ), "Material particles move between exposures"
 
 
 def test_invalid_selection_does_not_create_output(
@@ -194,3 +218,20 @@ def test_invalid_selection_does_not_create_output(
     assert not (
         tmp_path / "invalid"
     ).exists(), "Invalid requests leave no partial run"
+
+
+def test_nonfinite_channel_stops_collection(
+    study: Study, tmp_path: Path
+) -> None:
+    """Physical failures stop the environment without marking completion."""
+    study = replace(
+        study,
+        task=replace(study.task, initial_broad=1e20),
+        teachers=("ideal_pair",),
+    )
+    output = tmp_path / "failed"
+    with pytest.raises(FloatingPointError, match="Nonfinite flow"):
+        collect(study, output, splits=("train",))
+    assert not list(
+        (output / "artifacts").rglob("complete_*.json")
+    ), "Failed physics cannot produce a completed dataset"

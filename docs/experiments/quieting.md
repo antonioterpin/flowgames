@@ -8,6 +8,41 @@ The experiment combines persistent SynthPix particles, a fixed DIS library,
 paired seeds and PID feedback. Goggles handles images and logging; FlowGym
 provides training and checkpointing.
 
+## Environment and components
+
+Collection, evaluation and sensitivity episodes run inside
+`FlowGamesEnvironment`. The experiment uses the core `ComponentSpec` and
+`AgentSpec` builders to configure three processes:
+
+| Process | Responsibility |
+| --- | --- |
+| `quieting_channel` | A `ChannelPublisher` backed by `SimWaterChannel` and the quieting physics law. It integrates the fluid and material tracers under bounded broad/fine force commands. |
+| `quieting_camera` | A `ComponentNode` using the core `ParticleCamera` simulation backend. It exposes the channel's tracer positions and publishes image pairs with aligned flow labels and physical diagnostics. |
+| `quieting_actor` | Reads observations through the environment RPC, selects feedback, applies PID, and submits `FlowGamesAction` commands to the environment. It records completed pairs with Goggles. |
+
+```{mermaid}
+flowchart LR
+    Actor[Quieting actor] -->|FlowGamesAction| Env[FlowGamesEnvironment]
+    Env -->|Force command| Channel[Simulated water channel]
+    Channel -->|Material scene| Camera[Simulated camera]
+    Camera -->|Images and measurements| Env
+    Env -->|Observation RPC| Actor
+    Actor -->|Pairs and metrics| Goggles[Goggles storage]
+```
+
+The channel advances one fixed simulation interval per accepted action.
+Rendering and inference time do not change the physical duration of a
+command. The environment manages process startup, observation freshness,
+episode resets and shutdown. Each episode begins with an unforced exposure
+pair; the actor consumes the final command's response before acknowledging
+the end of the episode.
+
+The reusable backends are in
+[`flowgames/sim_water_channel/quieting.py`](../../src/flowgames/sim_water_channel/quieting.py)
+and
+[`flowgames/vision/sim/particles.py`](../../src/flowgames/vision/sim/particles.py).
+Experiment wiring, policies and recording live in `experiments/quieting`.
+
 ## Full campaign runtime
 
 The full campaign requires FlowGym with ART of PIV and
@@ -36,6 +71,9 @@ uv sync --extra dev --extra cuda13
 export CUDA_VISIBLE_DEVICES=0
 export XLA_FLAGS='--xla_gpu_deterministic_ops=true --xla_gpu_exclude_nondeterministic_ops=true --xla_gpu_enable_scatter_determinism_expander=true'
 ```
+
+The channel, camera and actor share the selected GPU. The experiment defaults
+`XLA_PYTHON_CLIENT_PREALLOCATE` to `false` so they allocate memory on demand.
 
 Use `cuda12` instead if that is the supported toolkit. CPU runs need no
 XLA flags. The full nominal campaign is a substantial simulation/training
@@ -161,7 +199,7 @@ need about **67 GiB for labels alone**, plus PNGs and logs. This standalone
 layout is for general downstream consumers; use `pipeline --stage collect`
 for resumable ART campaign inputs.
 
-Both recorders share the same rollout and Goggles pair writer. Goggles owns
+Both collection paths use the same environment, actor and Goggles pair writer. Goggles owns
 image/vector-field encoding, metric serialization and shutdown draining.
 Compact trajectory arrays and atomic completion metadata support campaign
 resuming and rescoring.
@@ -171,6 +209,8 @@ resuming and rescoring.
 ```bash
 # Public runtime: physics, scoring and standalone Goggles collection.
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run pytest \
+  tests/units/sim_water_channel/test_quieting.py \
+  tests/units/vision/test_particle_camera.py \
   tests/units/experiments/test_quieting_physics.py \
   tests/units/experiments/test_quieting_collection.py
 
@@ -182,4 +222,5 @@ PYTHONPATH=src JAX_PLATFORMS=cpu uv run --with "$QUIETING_FLOWGYM" pytest \
 
 Campaign tests skip explicitly when ART of PIV is absent. They use small
 grids and short horizons to validate collection, training, resuming and
-reporting.
+reporting. Collection tests exercise real component processes, environment
+resets, deterministic data, process teardown and nonfinite physics failures.
