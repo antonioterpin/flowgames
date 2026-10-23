@@ -1,8 +1,8 @@
 """Tests for the load cell's CAN protocol: IDs, telemetry and commands.
 
 The load cell's firmware parses frames exactly, so these tests pin the
-layout the FlowGames driver and operator tool rely on, from the firmware
-source and the hydrofoil repository's protocol: the joints' 29-bit ID
+layout the driver and operator tool rely on, from the firmware
+source: the joints' 29-bit ID
 scheme on node 108; converted telemetry, lift then drag as little-endian
 float32 in mN, NaN for a stale channel; every command FlowGames sends, at
 exactly its length (tare, the guided calibration, the sign flips, the
@@ -18,6 +18,9 @@ import pytest
 
 from flowgames.can import CanBitrate
 from flowgames.loadcell.hw.protocol import (
+    CALIBRATION_ERROR_TEXT,
+    CALIBRATION_STAGE_TEXT,
+    PARAMETER_KEYS,
     CalibrationError,
     CalibrationStage,
     LoadCellAbortCommand,
@@ -290,6 +293,40 @@ def test_only_the_three_prompts_wait_for_the_operator() -> None:
     }, "Only DONE and ERROR may end the sequence"
 
 
+def test_every_stage_and_reason_has_its_operator_text() -> None:
+    """Whatever the node pushes, the operator is told what it means."""
+    stages = set(CalibrationStage) - set(CALIBRATION_STAGE_TEXT)
+    reasons = set(CalibrationError) - set(CALIBRATION_ERROR_TEXT)
+
+    assert not stages, f"Stages without a text: {stages}"
+    assert not reasons, f"Reasons without a text: {reasons}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            CALIBRATION_STAGE_TEXT[CalibrationStage.PROMPT_LIFT],
+            "Hang the proof mass on the LIFT pulley, then confirm.",
+        ),
+        (
+            CALIBRATION_STAGE_TEXT[CalibrationStage.DONE],
+            "Calibration complete -- S^-1 is live.",
+        ),
+        (
+            CALIBRATION_ERROR_TEXT[CalibrationError.ABORTED_BY_HOST],
+            "Aborted. Nothing was written.",
+        ),
+    ],
+    ids=["prompt-lift", "done", "aborted"],
+)
+def test_the_operator_texts_are_pinned_word_for_word(
+    text: str, expected: str
+) -> None:
+    """The operator sees the procedure's own words at each step."""
+    assert text == expected, f"Expected {expected!r}, got {text!r}"
+
+
 # --- The parameter dump ----------------------------------------------------
 
 _DUMP_TEXT = (
@@ -338,6 +375,45 @@ def test_parameter_dump_is_reassembled_from_its_frames() -> None:
         "cal_mass_milli": "112340",
         "raw_mode": "0",
     }, f"The dump must parse to every key and value, got {parameters}"
+
+
+def test_the_dump_keys_are_the_firmwares() -> None:
+    """A complete dump has every setting the firmware's _PARAM_ prints."""
+    assert PARAMETER_KEYS == {
+        "can_addr",
+        "can_bitrate",
+        "gain_idx",
+        "rate_idx",
+        "inv_ll_milli",
+        "inv_ld_milli",
+        "inv_dl_milli",
+        "inv_dd_milli",
+        "negate_rows",
+        "cal_mass_milli",
+        "raw_mode",
+    }, f"Got {PARAMETER_KEYS}"
+
+
+def test_a_dump_with_lost_frames_parses_what_is_left() -> None:
+    """Frames lost on the bus garble lines; the dump never raises.
+
+    The node's firmware never resends a frame that lost arbitration, so a
+    dump can arrive with whole frames missing (on the setup, 2026-10-18).
+    Raising here would stop the driver's read thread; instead a line with
+    no ``=`` is skipped, and the missing keys show the dump is incomplete.
+    """
+    assembler = ParameterDumpAssembler()
+
+    parameters = assembler.add(
+        b"_P_BEG_can_addr=0x6C\r\nbroken line\r\nraw_mode=0\r\n_P_END"
+    )
+
+    assert parameters is not None, "The dump ended, so it must parse"
+    assert parameters == {
+        "can_addr": "0x6C",
+        "raw_mode": "0",
+    }, f"Only the well-formed lines, got {parameters}"
+    assert not PARAMETER_KEYS <= parameters.keys(), "Keys must be missing"
 
 
 def test_frames_before_a_dump_begins_are_ignored() -> None:

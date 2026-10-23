@@ -32,7 +32,7 @@ from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
-SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+SIGNS = (1, -1, 1, -1, 1, -1, 1)
 _NAME = "foil"
 # Long enough for several ticks, to show that nothing was pushed.
 _QUIET_WINDOW_S = 5 * SETPOINT_PERIOD_S
@@ -259,8 +259,12 @@ def test_wait_is_bounded_by_wait_timeout(
 
 @pytest.mark.parametrize(
     ("signs", "node"),
-    [((-1, 1, -1, -1, -1, 1, -1), 104), ((1,) * 7, 101)],
-    ids=["one-joint-flipped", "all-positive"],
+    [
+        ((1, -1, 1, 1, 1, -1, 1), 104),
+        ((1,) * 7, 102),
+        ((-1, 1, -1, 1, -1, 1, -1), 101),
+    ],
+    ids=["one-joint-flipped", "all-positive", "odd-joints-inverted"],
 )
 def test_a_flip_mask_unlike_the_foils_mounting_is_refused(
     make_twin: Callable[..., ActuatorSimKstx06Plus],
@@ -283,7 +287,7 @@ def test_a_joint_count_other_than_the_foils_is_refused(
 ) -> None:
     """The foil has seven joints; its geometry needs all seven angles."""
     with pytest.raises(ValueError, match="7 joints"):
-        make_twin(joint_nodes=(101, 102, 103), joint_signs=(-1, 1, -1))
+        make_twin(joint_nodes=(101, 102, 103), joint_signs=None)
 
 
 def test_set_mode_accepts_only_position(
@@ -328,7 +332,7 @@ def test_each_push_is_the_foil_at_its_joint_angles(
     pushes: list[dict[str, Any]],
     make_twin: Callable[..., ActuatorSimKstx06Plus],
 ) -> None:
-    """The pushed shape is exactly the foil geometry at the pushed angles."""
+    """The pushed shape is exactly the foil geometry at the joint angles."""
     twin = make_twin()
 
     twin.apply({0: 0.3, 3: -0.6, 6: 0.2}, wait=True)
@@ -341,13 +345,13 @@ def test_each_push_is_the_foil_at_its_joint_angles(
         shape = foil_shape(push["joint_angles_deg"])
         assert (
             push["chord_m"] == shape.chord_m
-        ), "A pushed chord must be the foil's chord at its pushed angles"
+        ), "A pushed chord must be the foil's chord at the joint angles"
         assert (
             push["span_m"] == shape.span_m
         ), "A pushed span must be the foil's span"
         assert np.array_equal(
             np.array(push["coordinates"]), shape.coordinates
-        ), "A pushed profile must be the foil's profile at its pushed angles"
+        ), "A pushed profile must be the foil's at the joint angles"
 
 
 def test_nothing_is_pushed_while_the_joints_are_still(

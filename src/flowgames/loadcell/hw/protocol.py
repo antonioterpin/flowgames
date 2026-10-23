@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import ClassVar
 
+from flowgames import can
 from flowgames.can import CanBitrate
 
 FRAME_LENGTH = 8
@@ -36,8 +37,29 @@ MIN_PROOF_MASS_G = 0.1
 BROADCAST_ADDRESS = 0xFF
 
 CALIBRATION_TAG = b"_CAL_"
-PARAMETERS_BEGIN = b"_P_BEG_"
-PARAMETERS_END = b"_P_END"
+
+# The parameter dump's reassembler and markers live in flowgames.can,
+# shared with the joints; the load cell keeps its names for them.
+PARAMETERS_BEGIN = can.PARAMETERS_BEGIN
+PARAMETERS_END = can.PARAMETERS_END
+ParameterDumpAssembler = can.ParameterDumpAssembler
+
+# The settings a complete ``_PARAM_`` dump has, as the firmware prints them.
+PARAMETER_KEYS = frozenset(
+    {
+        "can_addr",
+        "can_bitrate",
+        "gain_idx",
+        "rate_idx",
+        "inv_ll_milli",
+        "inv_ld_milli",
+        "inv_dl_milli",
+        "inv_dd_milli",
+        "negate_rows",
+        "cal_mass_milli",
+        "raw_mode",
+    }
+)
 
 _READING_FORMAT = "<ff"
 _MASS_FORMAT = "<f"
@@ -391,6 +413,54 @@ class CalibrationError(IntEnum):
     STAGE_TIMEOUT = 0x05
 
 
+CALIBRATION_STAGE_TEXT: dict[CalibrationStage, str] = {
+    CalibrationStage.TARE_LIFT: "Taring both channels for the lift axis...",
+    CalibrationStage.PROMPT_LIFT: (
+        "Hang the proof mass on the LIFT pulley, then confirm."
+    ),
+    CalibrationStage.SAMPLE_LIFT: "Sampling the lift axis...",
+    CalibrationStage.PROMPT_UNLOAD_DRAG: (
+        "Remove the mass from the LIFT pulley, then confirm."
+    ),
+    CalibrationStage.TARE_DRAG: "Re-taring both channels for the drag axis...",
+    CalibrationStage.PROMPT_DRAG: (
+        "Hang the proof mass on the DRAG pulley, then confirm."
+    ),
+    CalibrationStage.SAMPLE_DRAG: "Sampling the drag axis...",
+    CalibrationStage.COMPUTE: "Inverting the interaction matrix...",
+    CalibrationStage.SAVE: "Saving to non-volatile memory...",
+    CalibrationStage.DONE: "Calibration complete -- S^-1 is live.",
+    CalibrationStage.ERROR: "Calibration failed.",
+}
+"""What to tell the operator at each stage.
+
+Kept beside the stages, word for word: the wording belongs to the procedure, and
+a tool that worded a prompt differently would be telling the operator to
+do something subtly different at the same physical step."""
+
+
+CALIBRATION_ERROR_TEXT: dict[CalibrationError, str] = {
+    CalibrationError.SAMPLE_TIMEOUT: (
+        "ADC sample timed out during a tare or sample burst."
+    ),
+    CalibrationError.INVALID_MASS: "The node rejected the proof mass value.",
+    CalibrationError.SINGULAR_MATRIX: (
+        "Interaction matrix is singular -- a cell barely responded to "
+        "loading. Check that both cells are wired and that the mass "
+        "actually hung on the pulley."
+    ),
+    CalibrationError.NV_SAVE_FAILED: (
+        "Saving to non-volatile memory failed; the stored calibration "
+        "may be in an undefined state."
+    ),
+    CalibrationError.ABORTED_BY_HOST: "Aborted. Nothing was written.",
+    CalibrationError.STAGE_TIMEOUT: (
+        "Timed out waiting for confirmation; the sequence was abandoned."
+    ),
+}
+"""What to tell the operator for each failure, word for word."""
+
+
 def decode_calibration_status(
     data: bytes,
 ) -> tuple[CalibrationStage, CalibrationError | None] | None:
@@ -429,40 +499,3 @@ def decode_calibration_status(
         return stage, CalibrationError(body[1])
     except ValueError:
         raise ValueError(f"Unknown _CAL_ error reason in {data!r}.") from None
-
-
-class ParameterDumpAssembler:
-    """Reassembles a ``_PARAM_`` dump from its 8-byte reply frames.
-
-    The node answers ``_PARAM_`` with one text, ``_P_BEG_``, then one
-    ``key=value`` line per setting, each ending in CR LF, then ``_P_END``,
-    sent as consecutive frames of up to 8 bytes. Frames before a dump
-    begins are ignored, and a new ``_P_BEG_`` restarts the dump.
-    """
-
-    def __init__(self) -> None:
-        """Starts with no dump in progress."""
-        self._text: bytearray | None = None
-
-    def add(self, frame: bytes) -> dict[str, str] | None:
-        """Takes the next reply frame.
-
-        Args:
-            frame: A received CAN payload from the reply ID.
-
-        Returns:
-            The parameters, keys to their text values, once the frame that
-            ends the dump arrives; otherwise None.
-        """
-        frame = bytes(frame)
-        if frame.startswith(PARAMETERS_BEGIN):
-            self._text = bytearray()
-        if self._text is None:
-            return None
-        self._text += frame
-        if not self._text.endswith(PARAMETERS_END):
-            return None
-        text = bytes(self._text[len(PARAMETERS_BEGIN) : -len(PARAMETERS_END)])
-        self._text = None
-        lines = text.decode("ascii").split("\r\n")
-        return dict(line.split("=", 1) for line in lines if line)

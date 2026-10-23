@@ -81,7 +81,7 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 
-The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It refuses a `joint_signs` that differs from how the foil's joints are mounted, since a wrong sign would not show in its feedback.
+The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.
 
 **Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps.
 
@@ -125,7 +125,17 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus foil: a node (108) on the joints' CAN bus.
 
+**Interface** (`load_cell.py`): `read()` → `[lift, drag]` in mN, `tare()`, `close()`; `LoadCellConfig` holds the node's fields, the driver's arguments, the filter chain (none by default) and `tare_at_startup`. **Factory** (`factory.py`): `get_load_cell` builds the CAN driver on hardware; there is no simulated load cell yet, so a simulated run is refused.
+
+**Node** (`publisher.py`): `LoadCellPublisher` turns the driver's readings into the latest good filtered `[lift, drag]`, never NaN: a reading with a NaN is skipped and the last good value held. Its health check ends the run on a driver fault or on no good reading for `max_hold_s`. A `tare` command pauses publishing, tares, resets the filter and publishes the first post-tare value before `ready()`, so the next episode starts on the new zero.
+
+**Launcher** (`load_cell_launcher.py`): `launch_load_cell` runs the node for a whole run, publishing and logging `[lift, drag]` every `1/sampling_hz` after a startup tare; every failure, from a busy bus to a node gone silent, ends in `fatal` with its reason. See the [load cell launcher guide](../launchers/load-cell.md).
+
 **Hardware** (`loadcell/hw/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
+
+**Driver** (`loadcell/hw/can_load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
+
+**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
 
 ---
 

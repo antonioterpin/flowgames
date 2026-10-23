@@ -1,32 +1,11 @@
-"""The KSTX06plus foil's measured geometry, from the hydrofoil repository.
+"""The KSTX06plus foil's measured geometry.
 
-Copied from hydrofoil_software at commit a42972b: ``hydrofoil.config`` for
-the chain, the scales and the joints' mounting signs, the per-link outline
-points that ``hydrofoil.geometry.foil_assembly`` loads from
-``assets/svgs``, and
-``hydrofoil.boundary_discovery.hardware_objective.HYDROFOIL_SPAN_M``.
-The values are copied exactly, so the foil built from them matches that
-repository's; change them there first, then copy them again.
+The joint chain, the links' drawing scales and outline points, and the
+skin's span.
 """
-
-SOURCE_COMMIT = "a42972b"
-"""The hydrofoil_software commit these values were copied from."""
 
 SPAN_M = 0.086
 """The skin's spanwise width, m: 86 mm since 2026-10-04 (88 mm before)."""
-
-MOUNTING_SIGNS: tuple[int, ...] = (
-    -1,
-    1,
-    -1,
-    1,
-    -1,
-    1,
-    -1,
-)
-"""How each joint is mounted, joint 1 first: geometric angle = sign *
-the servo's own angle. Joints 1, 3, 5 and 7 are mounted inverted; the
-hydrofoil repository verified this against the physical build."""
 
 CHAIN_LENGTH_MM = 101.71
 """Joint 1 to the kinematic tip of link 7, mm."""
@@ -53,8 +32,8 @@ NEUTRAL_CHORD_MM = 125.0
 """Leading edge to trailing edge with every joint at 0 deg, mm, measured."""
 
 PROFILE_PIXEL_SCALE = 2.0
-"""The hydrofoil viewer's on-screen scale, kept because the outline is
-built in its pixel space; normalizing to unit chord removes it."""
+"""The drawings' pixel scale: the outline is built in pixel space, and
+normalizing to unit chord removes it."""
 
 LINK_SVG_SCALES: tuple[tuple[float, float], ...] = (
     (3.531843831149042, 3.4973116615668887),

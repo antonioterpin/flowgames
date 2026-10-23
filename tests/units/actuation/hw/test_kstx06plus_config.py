@@ -2,10 +2,13 @@
 
 The config decides which CAN nodes receive setpoints, which way each joint
 turns, how far it may move and how fast, so these tests pin that the joint
-nodes and direction signs must be given explicitly (an omission once
-flipped half the joints silently), that YAML lists and strings load, that
-every angle, velocity and acceleration limit stays under its hard ceiling,
-and that every malformed value is refused before any frame can be sent.
+nodes must be given explicitly; that each joint's direction sign comes from
+how the foil's joints are mounted (joint N is node 100+N: odd joints +1,
+even joints -1), as the default and as the only signs accepted, since a
+wrong sign silently mirrors a joint; that YAML lists and strings load,
+that every angle, velocity and acceleration limit stays under its hard
+ceiling, and that every malformed value is refused before any frame can be
+sent.
 """
 
 import math
@@ -14,15 +17,17 @@ from typing import Any
 import pytest
 
 from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_ANGLE_LIMIT_DEG,
+    JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
 from flowgames.can import CanBitrate
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
-SIGNS = (-1, 1, -1, 1, -1, 1, -1)
+SIGNS = (1, -1, 1, -1, 1, -1, 1)
 
 # Each per-joint limit, with the hard ceiling no config may raise it past.
 JOINT_LIMITS = [
@@ -51,34 +56,95 @@ def test_config_defaults_to_position_mode() -> None:
     ), "The joints are position-controlled, so that must be the default"
 
 
-@pytest.mark.parametrize(
-    ("field", "match"),
-    [
-        ("joint_nodes", "joint_nodes is required"),
-        ("joint_signs", "joint_signs is required"),
-    ],
-)
-def test_config_requires_nodes_and_signs(field: str, match: str) -> None:
-    """Nodes and signs have no default: a missing one raises loudly.
+def test_config_requires_its_nodes() -> None:
+    """The nodes have no default: a missing list raises loudly.
 
-    A silent default would command nodes that may not exist, or turn half
-    the joints the wrong way, without any error.
+    A silent default would command nodes that may not exist.
     """
-    with pytest.raises(ValueError, match=match):
-        _config(**{field: None})
+    with pytest.raises(ValueError, match="joint_nodes is required"):
+        _config(joint_nodes=None)
+
+
+def test_the_foils_joints_and_their_mounting_are_fixed() -> None:
+    """Joint N is node 100+N; odd joints are +1, even joints -1.
+
+    Chosen at the setup on 2026-10-18; the simulated twin shares this
+    config, so it gets the same table.
+    """
+    assert FOIL_JOINT_NODES == tuple(range(101, 108)), FOIL_JOINT_NODES
+    assert JOINT_MOUNTING_SIGNS == (
+        1,
+        -1,
+        1,
+        -1,
+        1,
+        -1,
+        1,
+    ), JOINT_MOUNTING_SIGNS
+
+
+@pytest.mark.parametrize(
+    ("nodes", "signs"),
+    [
+        (NODES, (1, -1, 1, -1, 1, -1, 1)),
+        ((102, 103), (-1, 1)),
+        ((103, 101, 102), (1, 1, -1)),
+    ],
+    ids=["the-foil", "a-subset", "any-order"],
+)
+def test_signs_default_to_how_each_joint_is_mounted(
+    nodes: tuple[int, ...], signs: tuple[int, ...]
+) -> None:
+    """A run need not set joint_signs, and then cannot set them wrong.
+
+    Each node's sign is its joint's, whatever subset or order is listed:
+    joint 2 then 3 is -1 then +1, not the table's first two.
+    """
+    config = _config(joint_nodes=nodes, joint_signs=None)
+
+    assert (
+        config.joint_signs == signs
+    ), f"Nodes {nodes} must get {signs}, got {config.joint_signs}"
+
+
+@pytest.mark.parametrize(
+    ("signs", "node"),
+    [
+        ((-1, 1, -1, 1, -1, 1, -1), 101),
+        ((1, -1, 1, 1, 1, -1, 1), 104),
+        ((1,) * 7, 102),
+    ],
+    ids=["odd-joints-inverted", "one-joint-flipped", "all-positive"],
+)
+def test_signs_unlike_the_foils_mounting_are_refused(
+    signs: tuple[int, ...], node: int
+) -> None:
+    """A wrong sign mirrors its joint without any error: refused, named.
+
+    The driver applies a sign to the command and to the feedback alike,
+    so the feedback would look right while the joint turned the wrong way.
+    """
+    with pytest.raises(ValueError, match=rf"joint node {node}"):
+        _config(joint_signs=signs)
+
+
+def test_a_node_that_is_not_one_of_the_foils_joints_is_refused() -> None:
+    """Its sign would be unknown: the foil's joints are nodes 101 to 107."""
+    with pytest.raises(ValueError, match="joint node 110"):
+        _config(joint_nodes=(101, 110), joint_signs=None)
 
 
 def test_config_yaml_lists_are_coerced_to_tuples() -> None:
     """YAML loads sequences as lists; the frozen config stores tuples."""
     config = _config(
         joint_nodes=[101, 102],
-        joint_signs=[-1, 1],
+        joint_signs=[1, -1],
         max_angle_deg=[5, 3],
         max_velocity_deg_s=[30, 20],
         max_acceleration_deg_s2=[40, 10],
     )
     assert config.joint_nodes == (101, 102), "Nodes must load from a list"
-    assert config.joint_signs == (-1, 1), "Signs must load from a list"
+    assert config.joint_signs == (1, -1), "Signs must load from a list"
     assert config.max_angle_deg == (
         5.0,
         3.0,
@@ -129,11 +195,10 @@ def test_joint_travel_ceiling_is_five_degrees() -> None:
     )
 
 
-def test_joint_dynamic_ceilings_are_the_hydrofoil_script_limits() -> None:
+def test_joint_dynamic_ceilings_are_0_6_rad_s_and_0_8_rad_s2() -> None:
     """The velocity and acceleration ceilings are 0.6 rad/s, 0.8 rad/s^2.
 
-    These are the hydrofoil scripts' limits, in degrees, until the servos'
-    own limits are measured.
+    In degrees, until the servos' own limits are measured.
     """
     assert JOINT_VELOCITY_LIMIT_DEG_S == pytest.approx(math.degrees(0.6)), (
         "The velocity ceiling is a safety limit; changing it must be a "

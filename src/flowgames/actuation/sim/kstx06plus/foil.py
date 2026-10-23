@@ -1,20 +1,17 @@
 """The KSTX06plus foil's shape, from its seven joint angles.
 
-A faithful port of the hydrofoil repository's geometry
-(``hydrofoil.geometry.foil_assembly.assemble_foil_profile`` and
-``hydrofoil.kinematics.forward``, at the commit in
-:data:`foil_geometry.SOURCE_COMMIT`): for the same angles it gives the same
-chord and the same profile coordinates, to rounding. In order:
+Built from the foil's measured geometry (:mod:`.foil_geometry`), in order:
 
 1. **The chain.** Each joint angle adds to the one before it, so link i
    points along the sum of joints 1 to i. Walking the links gives every
-   joint's position, joint 1 at the origin.
+   joint's position, joint 1 at the origin. A positive angle turns its
+   links clockwise in the chain's frame: every joint at +5 deg lifts
+   the leading edge above the trailing edge.
 2. **The outline.** Each link's drawn outline is scaled, turned with its
    link and moved onto its joint, then one closed natural cubic spline
    through all 8 links is sampled at 100 points. This happens in the
-   hydrofoil viewer's pixel space, quirks kept: each joint is projected
-   with the scale of the link before it, and the y of joints 2 to 7 is
-   mirrored.
+   drawings' pixel space: each joint is projected with the scale of the
+   link before it, and the y of joints 2 to 7 is mirrored.
 3. **The profile.** The outline is scaled to unit chord in the order XFOIL
    and NeuralFoil read, adding the closing point (1, 0). It is not
    rotated, so the foil's tilt, its incidence, stays in the coordinates.
@@ -99,6 +96,22 @@ def foil_shape(joint_angles_deg: Sequence[float] | np.ndarray) -> FoilShape:
     )
 
 
+def _link_turns_deg(angles: np.ndarray) -> np.ndarray:
+    """How far each joint turns its link, counter-clockwise, degrees.
+
+    A positive joint angle turns its link clockwise in the chain's frame,
+    so that every joint at +5 deg lifts the leading edge above the
+    trailing edge.
+
+    Args:
+        angles: The seven joint angles, degrees.
+
+    Returns:
+        The turns, shape ``(7,)``.
+    """
+    return -angles
+
+
 def _joint_positions_mm(angles: np.ndarray) -> np.ndarray:
     """Joint 1 at the origin, then joints 2 to 7 and link 7's tip, mm.
 
@@ -108,7 +121,7 @@ def _joint_positions_mm(angles: np.ndarray) -> np.ndarray:
     Returns:
         Positions, shape ``(8, 2)``.
     """
-    theta = np.cumsum(np.deg2rad(angles))
+    theta = np.cumsum(np.deg2rad(_link_turns_deg(angles)))
     steps = np.column_stack(
         [np.cos(theta) * _LINK_LENGTHS_MM, np.sin(theta) * _LINK_LENGTHS_MM]
     )
@@ -116,11 +129,10 @@ def _joint_positions_mm(angles: np.ndarray) -> np.ndarray:
 
 
 def _link_pivots_px(angles: np.ndarray) -> np.ndarray:
-    """Where each link is pinned, in the hydrofoil viewer's pixel space.
+    """Where each link is pinned, in the drawings' pixel space.
 
     Links 0 and 1 both pivot on joint 1, and link i on joint i. Joint i is
-    projected with link i - 1's scale, and joints 2 to 7 are mirrored in y,
-    as the viewer does.
+    projected with link i - 1's scale, and joints 2 to 7 are mirrored in y.
 
     Args:
         angles: The seven joint angles, degrees.
@@ -152,7 +164,7 @@ def _outline_px(angles: np.ndarray) -> np.ndarray:
     Returns:
         100 points along the closed spline, shape ``(100, 2)``.
     """
-    theta_deg = np.cumsum(angles)
+    theta_deg = np.cumsum(_link_turns_deg(angles))
     pivots = _link_pivots_px(angles)
     s = geometry.PROFILE_PIXEL_SCALE
     uppers, lowers = [], []
@@ -230,10 +242,10 @@ def _chord_mm(angles: np.ndarray) -> float:
     Returns:
         The chord, mm.
     """
-    theta = np.cumsum(np.deg2rad(angles))
+    theta = np.cumsum(np.deg2rad(_link_turns_deg(angles)))
     tip_x = (np.cos(theta) * _LINK_LENGTHS_MM).sum()
     tip_y = (np.sin(theta) * _LINK_LENGTHS_MM).sum()
-    last = np.deg2rad(angles.sum())
+    last = np.deg2rad(_link_turns_deg(angles).sum())
     trailing_x = tip_x + _TRAILING_EDGE_CLOSURE_MM * np.cos(last)
     trailing_y = tip_y + _TRAILING_EDGE_CLOSURE_MM * np.sin(last)
     return float(np.hypot(trailing_x + _LEADING_EDGE_OFFSET_MM, trailing_y))
