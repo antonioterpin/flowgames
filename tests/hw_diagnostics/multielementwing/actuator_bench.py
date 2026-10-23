@@ -510,6 +510,28 @@ def watch(
         time.sleep(PACING_SLEEP_S)
 
 
+def record_fresh(
+    actuator: ActuatorMultiElementWing, seconds: float
+) -> list[Telemetry]:
+    """Record the frames that arrive during the next ``seconds``.
+
+    The frame that is newest when recording starts is left out: right
+    after a blocking ``MOVE_TO`` or ``TARE`` it is still the one from
+    before the command.
+
+    Args:
+        actuator: The connected driver.
+        seconds: How long to record.
+
+    Returns:
+        The new frames, oldest first.
+    """
+    before = actuator.latest_telemetry()
+    samples: list[Telemetry] = [] if before is None else [before]
+    watch(actuator, seconds, samples)
+    return samples if before is None else samples[1:]
+
+
 def first_frame(
     actuator: ActuatorMultiElementWing, timeout_s: float
 ) -> Telemetry:
@@ -889,8 +911,7 @@ def run_bands(
     with ActuatorMultiElementWing(config) as actuator:
         first_frame(actuator, bench.first_frame_timeout_s)
         reached, diff = wait_reached(actuator, home, bench)
-        samples: list[Telemetry] = []
-        watch(actuator, bench.settle_s, samples)
+        samples = record_fresh(actuator, bench.settle_s)
         forces = [force_ranges(samples, element) for element in (1, 2)]
         logger.info(
             "after the tare: "
