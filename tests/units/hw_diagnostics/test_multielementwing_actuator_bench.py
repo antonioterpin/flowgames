@@ -189,6 +189,36 @@ def test_settings_come_from_the_committed_yaml() -> None:
     assert sweep.trailing_ticks > 0, "The last frames must be recorded"
 
 
+class _FrameSource:
+    """Hands out one frame per call, then repeats the last one."""
+
+    def __init__(self, frames: list[Telemetry]) -> None:
+        self.frames = frames
+        self.calls = 0
+
+    def latest_telemetry(self) -> Telemetry:
+        frame = self.frames[min(self.calls, len(self.frames) - 1)]
+        self.calls += 1
+        return frame
+
+
+def test_record_fresh_leaves_out_the_frame_from_before() -> None:
+    """The frame that was newest when recording starts is not recorded."""
+    stale = _frame(5, 0.3, 0.3, forces=(-18.0,) * 8)
+    fresh = [_frame(tick, 0.3, 0.3) for tick in (6, 7, 8)]
+    source = _FrameSource([stale, stale, *fresh])
+    samples = actuator_bench.record_fresh(
+        source, 0.05  # type: ignore[arg-type]
+    )
+    assert [s.tick for s in samples] == [
+        6,
+        7,
+        8,
+    ], "Only frames that arrive after the start may be recorded"
+    lift, _ = force_ranges(samples, 1)
+    assert lift == (0.0, 0.0), "The untared frame must not reach the ranges"
+
+
 def test_band_settings_build_a_valid_driver_config() -> None:
     """The bands section of the YAML gives a driver config that loads."""
     config = band_config(_config(), BANDS)
