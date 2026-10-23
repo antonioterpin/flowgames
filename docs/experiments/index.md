@@ -88,6 +88,7 @@ Agent-driven (closed-loop) experiments follow the same file structure
 The base YAML for every hardware device lives in `src/experiments/shared/configs/`,
 regardless of which setup currently drives it: `maxon.yaml` and `apisqueen.yaml`
 (serial, used by `setup_v0` today), `myactuator.yaml` (CAN, `setup_v1`),
+`kstx06plus.yaml` and `load_cell.yaml` (CAN, the morphing foil),
 `torque_sensor.yaml`, and the `cylinders/` and `propellers/` Hydra groups.
 Agent-driven experiments pick them up through the `pkg://experiments.shared.configs`
 Hydra searchpath; grid experiments load them by path.

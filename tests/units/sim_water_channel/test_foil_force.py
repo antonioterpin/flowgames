@@ -9,9 +9,12 @@ chord; the neutral foil before the twin's first push; no new computation
 while the foil is still. They pin how it fails: a missing or bad setting,
 or a missing NeuralFoil, is logged once and gives no forces; a model that
 raises keeps the last forces, since a law that raises would kill the
-channel's tick. And with NeuralFoil installed (the ``sim-foil`` extra),
-they pin its answers on the foil's own shapes: bending every joint the
-positive way gives positive lift.
+channel's tick. Outside the channel, ``shape_forces`` gives one shape's
+forces with the law's very numbers, plus the model's confidence, and
+raises rather than logs, for an offline search that must stop on a bad
+setting. And with NeuralFoil installed (the ``sim-foil`` extra), they pin
+its answers on the foil's own shapes: bending every joint the positive way
+gives positive lift.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ import pytest
 
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
 from flowgames.sim_water_channel import foil_force
-from flowgames.sim_water_channel.foil_force import foil_force_law
+from flowgames.sim_water_channel.foil_force import foil_force_law, shape_forces
 
 _KEY = "foil"
 _TOPIC = "loadcell"
@@ -340,6 +343,75 @@ def test_low_confidence_is_logged_at_most_once_a_second(
     assert "confidence 0.20" in _logged(logger, "warning"), _logged(
         logger, "warning"
     )
+
+
+# --------------------------------------------------------------------- #
+# One shape's forces, outside the channel
+# --------------------------------------------------------------------- #
+@pytest.mark.usefixtures("logger")  # the law warns of the low confidence
+def test_shape_forces_are_the_laws_with_the_models_confidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An offline search scores a shape exactly as a run's channel does.
+
+    The same settings and shape give the same lift and drag as a tick of
+    the law, sign and gains included, and the model's confidence besides.
+    """
+    model = _RecordingModel(confidence=0.7)
+    monkeypatch.setitem(foil_force.AERO_MODELS, "unsure", lambda _p: model)
+    params = _params(
+        aero_model="unsure", lift_sign=-1, lift_gain=2.0, drag_gain=3.0
+    )
+    payload = _payload((1.0, 2.0, 0.0, -1.0, 0.0, 1.0, 0.0))
+
+    forces = shape_forces(params, payload)
+    from_law, _ = _tick(params, {_KEY: payload})
+
+    assert [forces.lift_mn, forces.drag_mn] == from_law, (
+        f"The law's very numbers, {from_law}, got"
+        f" {[forces.lift_mn, forces.drag_mn]}"
+    )
+    assert (
+        forces.confidence == 0.7
+    ), f"The model's confidence must come with them, got {forces.confidence}"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "payload", "named"),
+    [
+        ({"water_speed_m_s": None}, _payload(), "water_speed_m_s"),
+        ({"aero_model": "xfoil"}, _payload(), "xfoil"),
+        ({}, {"chord_m": 0.1}, "foil shape"),
+    ],
+    ids=["no-speed", "unknown-model", "not-a-shape"],
+)
+def test_shape_forces_raise_rather_than_log(
+    logger: MagicMock,
+    overrides: dict[str, Any],
+    payload: dict[str, Any],
+    named: str,
+) -> None:
+    """Outside the channel a bad setting or shape is an error to stop on."""
+    with pytest.raises(ValueError, match=named):
+        shape_forces(_params(**overrides), payload)
+
+    assert (
+        not logger.error.called
+    ), "The caller handles the error; nothing is logged"
+
+
+def test_shape_forces_raise_on_a_non_finite_coefficient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model answering NaN must not score a shape."""
+
+    def model(_coordinates: np.ndarray, _reynolds: float) -> Any:
+        return float("nan"), _CD, 1.0
+
+    monkeypatch.setitem(foil_force.AERO_MODELS, "broken", lambda _p: model)
+
+    with pytest.raises(ValueError, match="CL nan"):
+        shape_forces(_params(aero_model="broken"), _payload())
 
 
 # --------------------------------------------------------------------- #

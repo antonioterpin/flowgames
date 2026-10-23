@@ -19,6 +19,10 @@ kills the channel's tick thread, so a bad setting or a missing NeuralFoil
 is logged once and gives no forces, and a model that fails keeps the last
 forces.
 
+Outside the channel, :func:`shape_forces` gives one shape's forces with
+the law's very numbers, and the model's confidence, for an offline search
+over poses; it raises where the law logs.
+
 Settings (``sim_params``): ``actuator_key`` (the twin's name) and
 ``water_speed_m_s`` are required; ``aero_model`` (``"neuralfoil"`` by
 default, or ``"constant"`` with ``cl`` and ``cd``), ``topic``
@@ -247,6 +251,45 @@ def _forces(settings: _Settings, shape: _Shape) -> tuple[list[float], float]:
     lift = settings.lift_gain * settings.lift_sign * cl * force_n * 1000.0
     drag = settings.drag_gain * cd * force_n * 1000.0
     return [lift, drag], confidence
+
+
+@dataclass(frozen=True)
+class ShapeForces:
+    """One shape's forces, and how sure the model is of them.
+
+    Attributes:
+        lift_mn: Lift, mN, with lift's sign and gain applied.
+        drag_mn: Drag, mN, with drag's gain applied.
+        confidence: The model's confidence, 0 to 1: NeuralFoil's analysis
+            confidence, or 1 for fixed coefficients.
+    """
+
+    lift_mn: float
+    drag_mn: float
+    confidence: float
+
+
+def shape_forces(
+    sim_params: dict[str, Any], shape: dict[str, Any]
+) -> ShapeForces:
+    """One shape's forces, as the law computes them, outside the channel.
+
+    Args:
+        sim_params: The law's settings; see the module's docstring.
+        shape: A shape as the simulated KSTX06plus pushes it, such as its
+            ``shape_payload`` for a pose.
+
+    Returns:
+        The lift and drag a tick of the law gives for this shape, and the
+        model's confidence.
+
+    Raises:
+        ValueError: If a setting is missing or wrong, the shape is not a
+            foil shape, or the model gives a non-finite coefficient.
+        ImportError: If the model's package is not installed.
+    """
+    (lift, drag), confidence = _forces(_settings(sim_params), _shape(shape))
+    return ShapeForces(lift_mn=lift, drag_mn=drag, confidence=confidence)
 
 
 def _log_once(memory: dict[str, Any], message: str) -> None:
