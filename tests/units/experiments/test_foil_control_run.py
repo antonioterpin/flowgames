@@ -109,6 +109,49 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
     ), f"The oracle runs 2 episodes, got {run.env_config}"
 
 
+@pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
+def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
+    tmp_path: Path, preset: str
+) -> None:
+    """agent=dreamer: 50 episodes, its logs and model next to the run."""
+    config = _composed(f"agent={preset}")
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_dreamer_agent"
+    ), f"agent={preset} must run Dreamer, got {agent}"
+    expected = {
+        "total_timesteps": 50 * 300,
+        "logdir": str(tmp_path / "logs"),
+        "model_save_path": str(tmp_path / "model"),
+        "dreamer_configs": config["agent"]["dreamer_configs"],
+        "dreamer_overrides": config["agent"]["dreamer_overrides"],
+        "model_load_path": None,
+    }
+    got = {key: agent["config"].get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+    assert (
+        run.env_config["max_episodes"] == 50
+    ), f"The environment runs Dreamer's 50 episodes, got {run.env_config}"
+    assert run.training_run_name.startswith(
+        "dreamer_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
+    """agent.load_model reaches Dreamer as the checkpoint to resume from."""
+    config = _composed("agent=dreamer", "agent.load_model=/old/run/ckpt")
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    loaded = run.process_configs[Agents.AGENT_0]["config"]["model_load_path"]
+    assert (
+        loaded == "/old/run/ckpt"
+    ), f"Dreamer must resume from the given checkpoint, got {loaded}"
+
+
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
     run = build_run(_composed("agent=oracle"), output_dir="out")
