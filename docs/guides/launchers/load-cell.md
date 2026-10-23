@@ -76,7 +76,7 @@ simulation:
   sensor_topics: [loadcell]
   sim_params:
     actuator_key: foil        # the simulated KSTX06plus's name
-    water_speed_m_s: 0.21     # required: about the setup's speed at 300 RPM
+    water_speed_m_s: 0.21312  # required: the setup's speed at 300 RPM
     update_hz: 100            # the twin and the load cell both run at 100 Hz
 ```
 

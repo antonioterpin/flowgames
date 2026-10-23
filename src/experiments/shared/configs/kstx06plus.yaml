@@ -1,0 +1,15 @@
+# The KSTX06plus morphing foil's 7 joints: CAN nodes 101-107, joint N is
+# node 100+N. They share their Kvaser channel and bitrate with the load
+# cell (node 108, load_cell.yaml).
+# joint_signs is left out: the config gives each joint its mounting sign
+# and refuses any other, since a wrong sign mirrors a joint silently.
+# The limits are left out too: their defaults are the hard ceilings
+# (+/-5 deg, so an action of +/-1 is +/-5 deg, as in the offline search),
+# which a value here could only narrow.
+actuator_model: KSTX06plus
+actuation_mode: position
+channel: 0
+bitrate: "1M"
+joint_nodes: [101, 102, 103, 104, 105, 106, 107]
+publish_feedback: true
+sampling_hz: 30

@@ -1,0 +1,38 @@
+defaults:
+  - agent: ppo
+  - _self_
+
+# Reward mode: lift_to_drag
+mode: lift_to_drag
+
+# One episode is 10 s at the 30 Hz env rate.
+max_steps_per_episode: 300
+# Seconds the reset waits, once every joint is home, for the forces to
+# follow. The simulated chain needs under 0.1 s; raise it on the physical
+# setup, where the water takes longer to settle.
+reset_settle_s: 0.5
+
+# Sim-only: host a water channel running the foil_force law. The foil node
+# pushes its shape under its name (actuator_key); the law turns it into
+# lift and drag with NeuralFoil (the sim-foil extra) and writes them where
+# the load cell reads them. The water speed is the physical setup's at
+# 300 RPM, as calibrated, and the one the offline optimum was found at.
+# Ignored on hardware. See flowgames.sim_water_channel.
+simulation:
+  law: foil_force
+  sensor_topics: [loadcell]
+  sim_params:
+    actuator_key: foil
+    water_speed_m_s: 0.21312
+    update_hz: 100
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: foil_control
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}
