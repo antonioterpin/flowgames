@@ -68,6 +68,15 @@ Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAW
   quadratic inflow drag. Every cylinder has a dominant strategy, so
   team-vs-team games have a closed-form equilibrium value (see
   `flowgames.sim_water_channel.wake_coupled`).
+- **`foil_force`** -- the KSTX06plus foil's lift and drag, `[lift, drag]`
+  in mN under the topic `loadcell`, which the simulated load cell reads,
+  from the shape the simulated KSTX06plus pushes: NeuralFoil at alpha 0
+  gives CL and CD for the pose's Reynolds number, then force = C x 1/2 rho
+  U^2 x span x chord. Requires `actuator_key` (the twin's name) and
+  `water_speed_m_s`; `aero_model` is `neuralfoil` (the `sim-foil` extra:
+  `uv sync --extra sim-foil`) or `constant` with `cl` and `cd`. A bad
+  setting or a missing NeuralFoil is logged and gives no forces; the law
+  never raises. See the [load cell launcher guide](launchers/load-cell.md#simulation).
 
 ---
 

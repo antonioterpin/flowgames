@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from flowgames.sim_water_channel.foil_force import foil_force_law
 from flowgames.sim_water_channel.laws import (
     LAWS,
     factored_drag_law,
@@ -23,6 +24,7 @@ _EXPECTED = {
     "resonant_drag": resonant_drag_law,
     "factored_drag": factored_drag_law,
     "wake_coupled_drag": wake_coupled_drag_law,
+    "foil_force": foil_force_law,
 }
 
 

@@ -15,7 +15,7 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - If a sampling cycle is late, the node samples once, drops missed slots, and resumes one period after that work completes.
 - Publishing and logging are controlled independently by `publish_forces` and `log_forces` (both default to True). At least one must be enabled.
 - If publishing is enabled, the node must have exactly ONE data publisher topic in addition to the info topic for `config["name"]`.
-- There is no simulated load cell yet: in a simulated run the node refuses to start.
+- In a simulated run the node reads the simulated load cell, which takes its forces from the simulated water channel: see [Simulation](#simulation).
 
 ### Config keys
 
@@ -32,6 +32,7 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `max_hold_s` (float, default 1.0): How long the node may go without a good reading, outside a tare, before the run ends.
 - `channel` (int, default 0), `bitrate` (str, default `"1M"`; one of 125K, 250K, 500K, 1M), `node` (int, default 108): Where the load cell is on the bus.
 - `startup_timeout_s` (2.0), `stale_after_s` (0.1), `reply_timeout_s` (1.0), `tare_settle_s` (2.0): The driver's times, in seconds.
+- `sim_topic` (str, default `"loadcell"`), `sim_rate_hz` (float, default 100), `sim_noise_mn` (two floats, default `[0, 0]`): In simulation only: the channel topic the load cell reads, how often it reads it, and the standard deviation of the noise added to lift and drag, in mN. The setup at rest measured about `[0.7, 1.2]`.
 
 ```{note}
 Key names must match the fields of `LoadCellConfig` or the launcher-level
@@ -56,6 +57,40 @@ config = {
     "info_topic": "system.info",
 }
 ```
+
+## Simulation
+
+In a simulated run (`FLOWGAMES_SIM=true`) the factory builds `SimLoadCell` instead of the CAN driver. A thread reads the simulated water channel's `sim_topic` at `sim_rate_hz` and hands each `[lift, drag]`, plus any noise, to the node, as the CAN driver's read thread does. A tare does nothing: the simulated cell has no zero drift, and on the setup a tare happens with the flow off. Without a channel the load cell reads zeros.
+
+The forces come from the channel's `foil_force` law, which turns the shape the simulated KSTX06plus pushes into lift and drag with NeuralFoil. NeuralFoil is an optional extra, about 600 MB, so install it first:
+
+```bash
+uv sync --extra dev --extra sim-foil
+```
+
+The experiment's config then runs the law in the channel, under the topic the load cell reads:
+
+```yaml
+simulation:
+  law: foil_force
+  sensor_topics: [loadcell]
+  sim_params:
+    actuator_key: foil        # the simulated KSTX06plus's name
+    water_speed_m_s: 0.21     # required: about the setup's speed at 300 RPM
+    update_hz: 100            # the twin and the load cell both run at 100 Hz
+```
+
+| `sim_params` key | Default | Meaning |
+|---|---|---|
+| `actuator_key` | required | The name the simulated KSTX06plus pushes its shape under |
+| `water_speed_m_s` | required | The water speed, in m/s |
+| `aero_model` | `neuralfoil` | `neuralfoil`, or `constant` for fixed coefficients `cl` and `cd` |
+| `lift_sign` | `+1` | `-1` turns lift the other way, if the setup's load cell disagrees |
+| `lift_gain`, `drag_gain` | `1.0` | Scale each force, to match the setup: NeuralFoil is 2D |
+| `n_crit`, `model_size` | `9`, `xxxlarge` | NeuralFoil's settings |
+| `topic` | `loadcell` | The topic the forces go under; the load cell's `sim_topic` |
+
+With these settings, positive joint angles lift. Before the simulated KSTX06plus first pushes, the law uses the neutral foil, so the load cell's startup never waits on the actuator. NeuralFoil only runs when the shape changes. Its confidence below 0.5 is logged at most once a second, since its answer is doubtful for some poses.
 
 ## Source
 

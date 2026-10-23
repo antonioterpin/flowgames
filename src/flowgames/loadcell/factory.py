@@ -6,6 +6,7 @@ from flowgames.loadcell.load_cell import (
     LoadCellConfig,
     ReadingCallback,
 )
+from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 from flowgames.settings import RUN_ON_HARDWARE
 
 
@@ -14,10 +15,9 @@ def get_load_cell(
 ) -> LoadCell:
     """Construct the load cell for the current environment.
 
-    Returns the CAN driver on hardware. There is no simulated load cell
-    until ``feat/sim-loadcell``, so a simulated run is refused rather than
-    given a placeholder that would hide a missing force law. A fresh
-    instance is created on every call.
+    Returns the CAN driver on hardware, and in simulation the simulated
+    load cell, which reads the forces the simulated channel's law gives. A
+    fresh instance is created on every call.
 
     Args:
         config: The configuration for the load cell.
@@ -25,9 +25,6 @@ def get_load_cell(
 
     Returns:
         The load cell.
-
-    Raises:
-        RuntimeError: In a simulated run.
     """
     if RUN_ON_HARDWARE:
         return CanLoadCell(
@@ -40,7 +37,4 @@ def get_load_cell(
             tare_settle_s=config.tare_settle_s,
             on_reading=on_reading,
         )
-    raise RuntimeError(
-        "There is no simulated load cell yet: it comes with feat/sim-loadcell. "
-        "Leave the load cell node out of simulated runs until then."
-    )
+    return SimLoadCell(config, on_reading=on_reading)

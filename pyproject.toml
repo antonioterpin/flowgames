@@ -182,6 +182,9 @@ cuda12 = [
 cuda13 = [
     "jax[cuda13]>=0.10.1",
 ]
+sim-foil = [
+    "neuralfoil>=0.3.3",
+]
 # Pytest configuration
 [tool.pytest.ini_options]
 minversion = "7.0"
