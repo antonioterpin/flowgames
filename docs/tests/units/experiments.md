@@ -7,6 +7,7 @@
 |------|--------|
 | `test_quieting_physics.py` | Quieting shear decay, incompressibility, material displacement, actuator coupling, PID feedback, paired random seeds and split isolation. |
 | `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, rescoring and corruption checks. |
+| `test_quieting_logging.py` | Caller-owned logging: metadata reaches the supplied handler without configuring or shutting down logging, and an unattached logger creates no files. |
 | `test_quieting_collection.py` | Real FlowGames environments with simulated channel, camera and actor processes: lossless Goggles frames, aligned displacement labels, causal controls, deterministic episodes, reset, process teardown and nonfinite channel failures. |
 | `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
 | `test_open_loop_evaluator_return.py` | The subprocess evaluator returns when the trial process exits, not at pipe EOF: trials that leave behind a pipe-holding child (mimicking the detached goggles host mid-W&B-sync) still hand back their marker scores promptly, single and back-to-back. Trial ports are drawn from below the kernel's ephemeral range, distinct within a trial and skipping ports something else holds, so outbound-connection churn cannot steal them in the allocation-to-bind window. |

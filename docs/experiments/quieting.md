@@ -148,6 +148,12 @@ records frames and errors; standalone collection also records dense labels.
 The paper repository's parser converts the Goggles logs into figure and table
 inputs. FlowGym/Orbax owns checkpoint storage.
 
+Campaign drivers configure local handlers at recording boundaries and drain
+Goggles before reading a completed stage. Run metadata, reports, training and
+episode recording receive caller-configured loggers. These producers only
+emit events; callers choose the handlers and own their lifetime.
+`storage.py` provides readers for the local Goggles event stream and artifacts.
+
 ## Pair timing and units
 
 Pair `j` (one-based) uses frames `j-1` and `j`. Pair 1 spans `[-cadence, 0]`
@@ -209,6 +215,7 @@ PYTHONPATH=src JAX_PLATFORMS=cpu uv run pytest \
   tests/units/vision/test_camera_sim_particles.py \
   tests/units/experiments/test_quieting_physics.py \
   tests/units/experiments/test_quieting_collection.py \
+  tests/units/experiments/test_quieting_logging.py \
   tests/units/experiments/test_quieting_pipeline.py
 ```
 

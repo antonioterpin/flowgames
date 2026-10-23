@@ -203,7 +203,15 @@ def launch_actor(
         study = from_config(config["study"])
         actor = QuietingActor(study, client, config["agent_id"])
         for job in config["jobs"]:
-            record_episode(study, job, actor.rollout(job))
+            logger = gg.get_logger(
+                __name__,
+                scope=job["scope"],
+                with_metrics=True,
+                seed=job["seed"],
+                method=job["method"],
+                split=job.get("split", "evaluation"),
+            )
+            record_episode(study, job, actor.rollout(job), logger=logger)
         while True:
             feedback = client.get_obs(config["agent_id"]).result(timeout=30)
             if feedback is None:

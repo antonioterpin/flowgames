@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import flowgym
+import goggles as gg
 import jax
 
 from .config import Study
-from .storage import log_artifact, read_artifact, read_events
+from .storage import read_artifact, read_events
 
 GPU_FLAGS = (
     "--xla_gpu_deterministic_ops=true",
@@ -50,12 +51,13 @@ def digest(value: Any) -> str:
     ).hexdigest()
 
 
-def prepare_run(study: Study, root: Path) -> str:
+def prepare_run(study: Study, root: Path, *, logger: gg.GogglesLogger) -> str:
     """Record the resolved study and reject incompatible output reuse.
 
     Args:
         study: Resolved experiment settings.
         root: Run directory, shared by collection, training and evaluation.
+        logger: Caller-configured destination for new run metadata.
 
     Returns:
         Content identity used by every episode and checkpoint.
@@ -127,15 +129,17 @@ def prepare_run(study: Study, root: Path) -> str:
             text=True,
             check=False,
         ).stdout.strip()
-        log_artifact(
-            root,
-            "run",
+        logger.artifact(
             {
                 "identity": signature,
                 "git_commit": commit,
                 "git_dirty": bool(dirty),
                 **identity,
             },
+            step=0,
+            name="run",
+            format="json",
+            async_mode=False,
         )
     return signature
 

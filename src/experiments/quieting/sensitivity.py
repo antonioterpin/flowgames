@@ -10,12 +10,12 @@ import jax
 import numpy as np
 
 from .artifacts import completed, digest, prepare_run
-from .campaign import run_episode
+from .campaign import local_logging, run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import score, summarize
-from .recording import read_trajectory
-from .storage import log_artifact, read_artifact
+from .recording import SCOPE, read_trajectory
+from .storage import read_artifact
 
 HERE = Path(__file__).resolve().parent
 METHODS = {
@@ -24,12 +24,20 @@ METHODS = {
 }
 
 
-def _record_suite(study: Study, suite: dict[str, Any], root: Path) -> None:
+def _record_suite(
+    study: Study,
+    suite: dict[str, Any],
+    root: Path,
+    *,
+    logger: gg.GogglesLogger,
+) -> None:
     payload = {"study": asdict(study), "suite": suite}
     try:
         existing = read_artifact(root, "suite")
     except FileNotFoundError:
-        log_artifact(root, "suite", payload)
+        logger.artifact(
+            payload, step=0, name="suite", format="json", async_mode=False
+        )
         return
     if digest(existing) != digest(payload):
         raise ValueError(f"Sensitivity settings changed: {root}")
@@ -107,7 +115,8 @@ def run_cases(
     """
     if phase not in METHODS or not 0 <= shard < shards:
         raise ValueError("Invalid sensitivity phase or worker partition")
-    _record_suite(study, suite, root)
+    with local_logging(root, f"{SCOPE}.metadata") as logger:
+        _record_suite(study, suite, root, logger=logger)
     seeds = tuple(suite[f"{phase}_seeds"])
     cases = [("nominal", study, None, None)]
     methods = METHODS[phase]
@@ -127,7 +136,8 @@ def run_cases(
         case = replace(
             configuration, splits={**configuration.splits, "test": seeds}
         )
-        identity = prepare_run(case, directory)
+        with local_logging(directory, f"{SCOPE}.metadata") as logger:
+            identity = prepare_run(case, directory, logger=logger)
         records: dict[str, list[dict[str, Any]]] = {
             method: [] for method in methods
         }
@@ -161,7 +171,10 @@ def run_cases(
             result["status"] = "complete" if resolved else "unresolved"
         except FloatingPointError as error:
             result.update(status="nonfinite", error=str(error))
-        log_artifact(directory, "results", result)
+        with local_logging(directory, f"{SCOPE}.metadata") as logger:
+            logger.artifact(
+                result, step=0, name="results", format="json", async_mode=False
+            )
         results[name] = result
         print(f"{phase}/{name}: {result['status']}", flush=True)
         jax.clear_caches()
@@ -191,13 +204,15 @@ def rescore(
     Raises:
         ValueError: If a rescoring horizon exceeds the recorded trajectory.
     """
-    _record_suite(study, suite, output)
+    with local_logging(output, f"{SCOPE}.metadata") as logger:
+        _record_suite(study, suite, output, logger=logger)
     if original:
         study = replace(
             study,
             splits={**study.splits, "test": tuple(suite["original_seeds"])},
         )
-    prepare_run(study, source)
+    with local_logging(source, f"{SCOPE}.metadata") as logger:
+        prepare_run(study, source, logger=logger)
     methods = METHODS["screen"]
     trajectories = {}
     for method in methods:
@@ -243,7 +258,10 @@ def rescore(
                     )
                     records[method].append(result)
             results[f"{parameter}-{value}"] = summarize(records)
-    log_artifact(output, "rescored", results)
+    with local_logging(output, f"{SCOPE}.metadata") as logger:
+        logger.artifact(
+            results, step=0, name="rescored", format="json", async_mode=False
+        )
     return results
 
 

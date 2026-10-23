@@ -1,5 +1,7 @@
 """Verified campaign episodes using the shared rollout and Goggles recorder."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,31 @@ from .episode import BASELINES
 from .metrics import score
 from .recording import SCOPE, read_trajectory
 from .runtime import run_jobs
-from .storage import log_artifact, read_artifact, read_events
+from .storage import read_artifact, read_events
+
+
+@contextmanager
+def local_logging(root: Path, scope: str) -> Iterator[gg.GogglesLogger]:
+    """Configure a local recording boundary owned by a campaign driver.
+
+    Args:
+        root: Destination selected by the driver.
+        scope: Event tree to record.
+
+    Yields:
+        Logger for the configured scope. Leaving the boundary drains Goggles
+        before the next stage reads its output. Producers receive this logger
+        and do not configure or shut down handlers themselves.
+    """
+    try:
+        attach_console()
+        gg.attach(
+            gg.LocalStorageHandler(root, name=f"quieting:{root.resolve()}"),
+            scopes=[scope],
+        )
+        yield gg.get_logger(__name__, scope=scope, with_metrics=True)
+    finally:
+        gg.finish()
 
 
 def run_episode(
@@ -54,9 +80,7 @@ def run_episode(
     (output / "log.jsonl").unlink(missing_ok=True)
     (output / "artifacts/summary_0.json").unlink(missing_ok=True)
     scope = f"{SCOPE}.episode.{seed}.{method}"
-    try:
-        attach_console()
-        gg.attach(gg.LocalStorageHandler(output), scopes=[scope])
+    with local_logging(output, scope):
         run_jobs(
             study,
             [
@@ -73,8 +97,6 @@ def run_episode(
                 }
             ],
         )
-    finally:
-        gg.finish()
     recording = read_artifact(output, "complete")
     if recording["pairs"] != study.task.intervals:
         raise ValueError(f"Incomplete quieting episode: {output}")
@@ -101,5 +123,8 @@ def run_episode(
             if path.is_file() and path.name != "log.jsonl"
         },
     }
-    log_artifact(output, "summary", result)
+    with local_logging(output, f"{SCOPE}.metadata") as logger:
+        logger.artifact(
+            result, step=0, name="summary", format="json", async_mode=False
+        )
     return result

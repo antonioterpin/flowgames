@@ -134,12 +134,14 @@ def build_router(study: Study, directory: Path) -> Any:
     )
 
 
-def _train(
+def train(
     study: Study,
     training: Dataset,
     validation: Dataset,
     seed: int,
     directory: Path,
+    *,
+    logger: gg.GogglesLogger,
 ) -> dict[str, Any]:
     """Train or resume one router, selecting checkpoints by validation EPE.
 
@@ -149,6 +151,7 @@ def _train(
         validation: Disjoint validation teacher trajectories.
         seed: Initialization and batch-sampling seed.
         directory: Checkpoint and learning-curve directory.
+        logger: Caller-configured destination for metrics and artifacts.
 
     Returns:
         Best checkpoint step, validation EPE and completion step.
@@ -185,11 +188,6 @@ def _train(
         lambda st, pairs: jnp.argmax(
             model.q_estimate(pairs[:, 0], pairs[:, 1], st), -1
         )
-    )
-    logger = gg.get_logger(
-        __name__,
-        scope=f"flowgames.experiments.quieting.training.seed{seed}",
-        with_metrics=True,
     )
     logger.artifact(
         {"step": start},
@@ -298,22 +296,6 @@ def load_selector(study: Study, directory: Path) -> tuple[PairEstimator, str]:
         )
     )
     return selector, signature
-
-
-def train(
-    study: Study,
-    training: Dataset,
-    validation: Dataset,
-    seed: int,
-    directory: Path,
-) -> dict[str, Any]:
-    """Train/resume with FlowGym checkpoints and Goggles learning metrics."""
-    scope = f"flowgames.experiments.quieting.training.seed{seed}"
-    try:
-        gg.attach(gg.LocalStorageHandler(directory), scopes=[scope])
-        return _train(study, training, validation, seed, directory)
-    finally:
-        gg.finish()
 
 
 def _read_frame(path: Path) -> NDArray[np.uint8]:

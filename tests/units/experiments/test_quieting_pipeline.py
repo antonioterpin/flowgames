@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from experiments.quieting.campaign import local_logging
 from experiments.quieting.config import Study, load_study
 from experiments.quieting.pipeline import run
 from experiments.quieting.recording import read_trajectory
@@ -140,8 +141,13 @@ def test_checkpoint_resume(
         for split, seed in (("train", 10), ("validation", 20))
     )
     shortened = replace(study, training=replace(study.training, steps=1))
-    train(shortened, training, validation, 0, tmp_path)
-    train(study, training, validation, 0, tmp_path)
+    for configuration in (shortened, study):
+        with local_logging(
+            tmp_path, "flowgames.experiments.quieting.training.seed0"
+        ) as logger:
+            train(
+                configuration, training, validation, 0, tmp_path, logger=logger
+            )
     expected = read_history(root / "training/seed0")
     actual = read_history(tmp_path)
     assert (

@@ -8,12 +8,15 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+import goggles as gg
+
 from .artifacts import completed, prepare_run
-from .campaign import run_episode
+from .campaign import local_logging, run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import summarize
-from .storage import log_artifact, read_artifact
+from .recording import SCOPE
+from .storage import read_artifact
 from .training import (
     Dataset,
     load_selector,
@@ -24,12 +27,15 @@ from .training import (
 HERE = Path(__file__).resolve().parent
 
 
-def report(study: Study, root: Path) -> dict[str, Any]:
+def report(
+    study: Study, root: Path, *, logger: gg.GogglesLogger
+) -> dict[str, Any]:
     """Export paired closed-loop results and ART of PIV seed intervals.
 
     Args:
         study: Expected episode and training seeds.
         root: Completed run directory.
+        logger: Caller-configured destination for the report artifact.
 
     Returns:
         Machine-readable results with signed percentage-point differences.
@@ -74,7 +80,9 @@ def report(study: Study, root: Path) -> dict[str, Any]:
             for i, bound in enumerate(("min", "max"))
         },
     }
-    log_artifact(root, "results", result)
+    logger.artifact(
+        result, step=0, name="results", format="json", async_mode=False
+    )
     return result
 
 
@@ -103,7 +111,8 @@ def run(
             "Use separate stages for sharded work; report with one worker"
         )
     root = root.resolve()
-    identity = prepare_run(study, root)
+    with local_logging(root, f"{SCOPE}.metadata") as logger:
+        identity = prepare_run(study, root, logger=logger)
     if stage in ("collect", "all"):
         for split in ("train", "validation"):
             for seed in study.splits[split][shard::shards]:
@@ -130,13 +139,13 @@ def run(
             for split in ("train", "validation")
         )
         for seed in study.training.seeds[shard::shards]:
-            train(
-                study,
-                training,
-                validation,
-                seed,
-                root / "training" / f"seed{seed}",
-            )
+            directory = root / "training" / f"seed{seed}"
+            with local_logging(
+                directory, f"{SCOPE}.training.seed{seed}"
+            ) as logger:
+                train(
+                    study, training, validation, seed, directory, logger=logger
+                )
     if stage in ("evaluate", "all"):
         selected = f"art{select_seed(study, root)}"
         selectors = {
@@ -161,7 +170,10 @@ def run(
                     and method == selected,
                 )
                 print(f"Evaluated {seed}-{method}", flush=True)
-    return report(study, root) if stage in ("report", "all") else {}
+    if stage in ("report", "all"):
+        with local_logging(root, f"{SCOPE}.metadata") as logger:
+            return report(study, root, logger=logger)
+    return {}
 
 
 def main() -> None:

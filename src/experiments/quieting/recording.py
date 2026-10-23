@@ -88,18 +88,14 @@ def read_trajectory(root: Path) -> dict[str, Any]:
 
 
 def record_episode(
-    study: Study, job: dict[str, Any], pairs: Iterator[dict[str, Any]]
+    study: Study,
+    job: dict[str, Any],
+    pairs: Iterator[dict[str, Any]],
+    *,
+    logger: gg.GogglesLogger,
 ) -> None:
     """Persist causal pairs and mark completion after the horizon."""
     prefix = job.get("prefix", "")
-    logger = gg.get_logger(
-        __name__,
-        scope=job["scope"],
-        with_metrics=True,
-        seed=job["seed"],
-        method=job["method"],
-        split=job.get("split", "evaluation"),
-    )
     name = f"{prefix}/" if prefix else ""
     logger.artifact(
         asdict(sample_episode(study.task, job["seed"])),
