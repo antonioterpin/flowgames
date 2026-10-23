@@ -7,6 +7,7 @@ ticks, with the operator's answers replaced by a fixed reply.
 
 import argparse
 import math
+import struct
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -33,12 +34,16 @@ from tests.hw_diagnostics.multielementwing import (
     protocol_bringup as bringup,
 )
 from tests.hw_diagnostics.multielementwing.actuator_bench import (
+    band_config,
+    band_settings,
     bench_settings,
     force_ranges,
+    narrowed,
     nudged,
     parse_elements,
     record_new,
     run,
+    run_bands,
     sweep_check_poses,
     sweep_settings,
     tracking_stats,
@@ -63,6 +68,7 @@ SWEEP = replace(
     cycles=1,
     check_samples=8,
 )
+BANDS = band_settings(LOADED["bands"])
 
 
 def _frame(
@@ -183,6 +189,25 @@ def test_settings_come_from_the_committed_yaml() -> None:
     assert sweep.trailing_ticks > 0, "The last frames must be recorded"
 
 
+def test_band_settings_build_a_valid_driver_config() -> None:
+    """The bands section of the YAML gives a driver config that loads."""
+    config = band_config(_config(), BANDS)
+    assert config.home_pose == tuple(
+        BANDS.home_pose
+    ), "The driver must move to the bench's home pose"
+    assert config.tare_on_start, "The bands block tares at the home pose"
+    assert narrowed(config), "The committed bands must narrow a coordinate"
+
+
+def test_narrowed_lists_the_coordinates_with_a_narrower_band() -> None:
+    """Only coordinates whose band is narrower than [0, 1] are listed."""
+    coord_min = [0.0] * N_COORDS
+    coord_max = [1.0] * N_COORDS
+    coord_min[2], coord_max[7] = 0.2, 0.4
+    config = _config(coord_min=coord_min, coord_max=coord_max)
+    assert narrowed(config) == [2, 7], "Coordinates 2 and 7 are narrowed"
+
+
 def test_command_line_overrides_the_yaml() -> None:
     """An --aoa option replaces the YAML value; unset options keep it."""
     section = {
@@ -266,15 +291,15 @@ def test_full_run_passes_on_the_fake(
 ) -> None:
     """Every block passes, and the setup ends at the start pose."""
     answer(True)
-    results = run(_config(), BENCH, SWEEP, motion=True)
+    results = run(_config(), BENCH, SWEEP, BANDS, motion=True)
     failed = [r for r in results if r.status != "PASS"]
     assert not failed, f"Every block must pass on the fake: {failed}"
     assert [r.name for r in results][-1] == (
-        "move_back_after_sweep"
-    ), "The run ends with the MOVE_TO back"
+        "move_home"
+    ), "The run ends with the MOVE_TO home of the bands block"
     assert fake.applied == pytest.approx(
-        START, abs=1e-6
-    ), "The setup must end at the start pose"
+        BANDS.home_pose, abs=1e-6
+    ), "The setup must end at the home pose"
     assert not fake.streaming, "The stream must be stopped at the end"
 
 
@@ -283,12 +308,13 @@ def test_no_motion_moves_nothing(
 ) -> None:
     """--no-motion skips both moving blocks and sends no target."""
     answer(True)
-    statuses = _statuses(run(_config(), BENCH, SWEEP, motion=False))
+    statuses = _statuses(run(_config(), BENCH, SWEEP, BANDS, motion=False))
     assert (statuses["single_moves"], statuses["sweep"]) == (
         "SKIP",
         "SKIP",
     ), "Both moving blocks must be skipped"
     assert statuses["sweep_check"] == "PASS", "The checks still run"
+    assert statuses["bands"] == "SKIP", "The bands block moves the setup"
     assert not _moving(fake), "No SET_TARGET or MOVE_TO may be sent"
 
 
@@ -297,7 +323,7 @@ def test_declined_question_moves_nothing(
 ) -> None:
     """Answering no to both questions leaves the setup where it is."""
     answer(False)
-    statuses = _statuses(run(_config(), BENCH, SWEEP, motion=True))
+    statuses = _statuses(run(_config(), BENCH, SWEEP, BANDS, motion=True))
     assert statuses["sweep"] == "SKIP", "A declined sweep is skipped"
     assert not _moving(fake), "No SET_TARGET or MOVE_TO may be sent"
 
@@ -308,10 +334,49 @@ def test_refused_sweep_pose_stops_before_moving(
     """A sine pose the firmware refuses stops the sweep before any move."""
     answer(True)
     fake.infeasible = lambda coords: coords[2] > 0.35
-    results = run(_config(), BENCH, SWEEP, motion=False)
+    results = run(_config(), BENCH, SWEEP, BANDS, motion=False)
     statuses = _statuses(results)
     assert statuses["sweep_check"] == "FAIL", "The refused pose must fail"
     assert not _moving(fake), "Nothing may move"
+
+
+def test_bands_block_reaches_every_band_end(fake: FakeTeensy) -> None:
+    """Home, tare, then every narrowed coordinate at both band ends."""
+    config = band_config(_config(), BANDS)
+    results = run_bands(config, BENCH)
+    failed = [r for r in results if r.status != "PASS"]
+    assert not failed, f"Every band check must pass on the fake: {failed}"
+    assert len(results) == 2 + 2 * len(
+        narrowed(config)
+    ), "One home check, two ends per narrowed coordinate, one move home"
+    assert fake.received[2].msg_type == MsgType.MOVE_TO, "Home comes first"
+    assert fake.received[3].msg_type == MsgType.TARE, "Then the tare"
+    assert fake.applied == pytest.approx(
+        BANDS.home_pose, abs=1e-6
+    ), "The block must end at the home pose"
+
+
+def test_refused_band_end_is_not_sent(fake: FakeTeensy) -> None:
+    """A band end the firmware refuses fails without a SET_TARGET to it."""
+    config = band_config(_config(), BANDS)
+    index = narrowed(config)[0]
+    high = config.coord_max[index]
+    fake.infeasible = lambda coords: coords[index] > high - 1e-6
+    statuses = _statuses(run_bands(config, BENCH))
+    name = f"band_{actuator_bench.FEEDBACK_NAMES[index]}_max"
+    assert statuses[name] == "FAIL", "A refused band end must fail"
+    sent_high = [
+        f
+        for f in fake.received
+        if f.msg_type == MsgType.SET_TARGET
+        and abs(_target_coord(f.payload, index) - high) < 1e-6
+    ]
+    assert not sent_high, "A refused band end must not be sent"
+
+
+def _target_coord(payload: bytes, index: int) -> float:
+    """One coordinate of a SET_TARGET payload."""
+    return struct.unpack_from("<f", payload, 4 * index)[0]
 
 
 def test_the_bench_config_builds_the_driver_config_without_unknown_keys() -> (
@@ -332,6 +397,7 @@ def test_the_bench_config_builds_the_driver_config_without_unknown_keys() -> (
         "bench",
         "aoa",
         "bringup",
+        "bands",
     }, f"The test sections must stay out of the driver values: {sorted(values)}"
 
 

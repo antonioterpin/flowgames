@@ -12,8 +12,12 @@ and runs these blocks in order, each printing PASS, FAIL or SKIP:
 5. Move: ``MOVE_TO`` the safe pose, stream the sine with one
    ``SET_TARGET`` per control tick while recording the telemetry, then
    ``MOVE_TO`` back to the start pose.
+6. Connect again with the ``bands`` section: the driver moves to the home
+   pose and tares the load cells, then every coordinate with a band
+   narrower than [0, 1] is sent to both band ends with commands -1 and 1,
+   and the setup moves home.
 
-Blocks 3 and 5 move the setup and ask for confirmation first;
+Blocks 3, 5 and 6 move the setup and ask for confirmation first;
 ``--no-motion`` runs blocks 1, 2 and 4 only. On Ctrl-C or an error the
 driver holds the setup and stops the stream before the script exits.
 
@@ -35,13 +39,14 @@ import argparse
 import math
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import goggles as gg
 import serial
 
 from flowgames.actuation.hw.multielementwing.actuator import (
+    FEEDBACK_NAMES,
     ActuatorMultiElementWing,
     aoa_sine_pose,
     coords_to_command,
@@ -137,6 +142,62 @@ class SweepSettings:
     max_tracking_error: float
     max_lag_ticks: int
     trailing_ticks: int
+
+
+@dataclass(frozen=True)
+class BandSettings:
+    """The ``bands`` section of the config.
+
+    Attributes:
+        home_pose: Pose the driver moves to before the tare, 12
+            coordinates inside the bands.
+        coord_min: Lower band end of each coordinate.
+        coord_max: Upper band end of each coordinate.
+        tare: Tare the load cells at the home pose. The flow must be off.
+    """
+
+    home_pose: tuple[float, ...]
+    coord_min: tuple[float, ...]
+    coord_max: tuple[float, ...]
+    tare: bool
+
+
+def band_settings(section: dict[str, Any]) -> BandSettings:
+    """Read the ``bands`` section.
+
+    Args:
+        section: The section as loaded from YAML.
+
+    Returns:
+        The settings; the driver config checks the values.
+    """
+    return BandSettings(
+        home_pose=tuple(float(c) for c in section["home_pose"]),
+        coord_min=tuple(float(c) for c in section["coord_min"]),
+        coord_max=tuple(float(c) for c in section["coord_max"]),
+        tare=bool(section["tare"]),
+    )
+
+
+def band_config(
+    config: ActuatorConfigMultiElementWing, bands: BandSettings
+) -> ActuatorConfigMultiElementWing:
+    """The driver config of block 6: ``config`` with home, bands and tare.
+
+    Args:
+        config: The driver config of blocks 1 to 5.
+        bands: The band settings.
+
+    Returns:
+        The new config, validated like any driver config.
+    """
+    return replace(
+        config,
+        home_pose=bands.home_pose,
+        coord_min=bands.coord_min,
+        coord_max=bands.coord_max,
+        tare_on_start=bands.tare,
+    )
 
 
 def bench_settings(section: dict[str, Any]) -> BenchSettings:
@@ -241,6 +302,22 @@ def nudged(pose: Sequence[float], index: int, step: float) -> list[float]:
     up = target[index] + step
     target[index] = up if up <= 1.0 else target[index] - step
     return target
+
+
+def narrowed(config: ActuatorConfigMultiElementWing) -> list[int]:
+    """Coordinates whose band is narrower than the whole range [0, 1].
+
+    Args:
+        config: The driver config.
+
+    Returns:
+        Their indices, in order.
+    """
+    return [
+        i
+        for i, (low, high) in enumerate(zip(config.coord_min, config.coord_max))
+        if low > 0.0 or high < 1.0
+    ]
 
 
 def sweep_check_poses(
@@ -404,6 +481,14 @@ def _fmt(pose: Iterable[float]) -> str:
     return "[" + " ".join(f"{c:.3f}" for c in pose) + "]"
 
 
+def _command(
+    actuator: ActuatorMultiElementWing, pose: Sequence[float]
+) -> dict[int, float]:
+    """The command that sends ``pose`` through the driver's bands."""
+    cfg = actuator.config
+    return coords_to_command(pose, cfg.coord_min, cfg.coord_max)
+
+
 # ─── Steps on the setup ─────────────────────────────────────────────────────
 
 
@@ -545,7 +630,7 @@ def timed_move_to(
         Whether it was answered ``OK``, with status, detail and duration.
     """
     started = time.perf_counter()
-    actuator.apply(coords_to_command(pose), wait=True)
+    actuator.apply(_command(actuator, pose), wait=True)
     duration = time.perf_counter() - started
     ack = actuator.last_ack
     if ack is None:
@@ -604,7 +689,7 @@ def run_single_moves(
         One result per move.
     """
     target = nudged(start, bench.nudge_index, bench.nudge_step)
-    actuator.apply(coords_to_command(target))
+    actuator.apply(_command(actuator, target))
     reached, diff = wait_reached(actuator, target, bench)
     results = [
         _result(
@@ -615,7 +700,7 @@ def run_single_moves(
     ]
 
     before = actuator.latest_telemetry()
-    actuator.apply(coords_to_command(bench.infeasible_pose))
+    actuator.apply(_command(actuator, bench.infeasible_pose))
     refused = actuator.target_refused
     samples: list[Telemetry] = []
     watch(actuator, bench.settle_s, samples)
@@ -719,7 +804,7 @@ def run_sweep(
                 sweep.period_s,
                 k * tick_s,
             )
-            actuator.apply(coords_to_command(pose))
+            actuator.apply(_command(actuator, pose))
             if actuator.target_refused:
                 n_refused += 1
             else:
@@ -781,6 +866,82 @@ def _sweep_report(
     ]
 
 
+def run_bands(
+    config: ActuatorConfigMultiElementWing, bench: BenchSettings
+) -> list[CheckResult]:
+    """Connect with home and tare, visit every band end, move home.
+
+    Each band end is the home pose with one coordinate at ``coord_min``
+    or ``coord_max``. It is checked with ``check_target`` first, and only
+    if the firmware accepts it sent as the home command with that
+    coordinate at -1 or 1.
+
+    Args:
+        config: The driver config with home pose, bands and tare.
+        bench: The bench settings (reach timeout and tolerance).
+
+    Returns:
+        The home check, one result per band end, and the move home.
+    """
+    assert config.home_pose is not None, "run_bands needs a home pose"
+    home = list(config.home_pose)
+    results: list[CheckResult] = []
+    with ActuatorMultiElementWing(config) as actuator:
+        first_frame(actuator, bench.first_frame_timeout_s)
+        reached, diff = wait_reached(actuator, home, bench)
+        samples: list[Telemetry] = []
+        watch(actuator, bench.settle_s, samples)
+        forces = [force_ranges(samples, element) for element in (1, 2)]
+        logger.info(
+            "after the tare: "
+            + ", ".join(
+                f"element {element}: L in [{lift[0]:.4g}, {lift[1]:.4g}], "
+                f"D in [{drag[0]:.4g}, {drag[1]:.4g}]"
+                for element, (lift, drag) in zip((1, 2), forces)
+            )
+            + " (firmware units)"
+        )
+        tared = "tared" if config.tare_on_start else "not tared"
+        results.append(
+            _result(
+                "home_tare",
+                reached,
+                f"home {_fmt(home)}, largest difference {diff:.4f}, {tared}",
+            )
+        )
+        for i in narrowed(config):
+            ends = ((-1.0, "min", config.coord_min[i]),)
+            ends += ((1.0, "max", config.coord_max[i]),)
+            for value, side, coord in ends:
+                name = f"band_{FEEDBACK_NAMES[i]}_{side}"
+                pose = list(home)
+                pose[i] = coord
+                ack = actuator.check_target(pose)
+                if ack.status != Status.OK:
+                    results.append(
+                        _result(
+                            name,
+                            False,
+                            f"{_fmt(pose)}: {ack.status.name} "
+                            f"(detail {ack.detail})",
+                        )
+                    )
+                    continue
+                actuator.apply({**_command(actuator, home), i: value})
+                reached, diff = wait_reached(actuator, pose, bench)
+                results.append(
+                    _result(
+                        name,
+                        reached and not actuator.target_refused,
+                        f"command {value:+.0f} -> {FEEDBACK_NAMES[i]} = "
+                        f"{coord:.3f}, largest difference {diff:.4f}",
+                    )
+                )
+        back = timed_move_to(actuator, home)
+        results.append(_result("move_home", back.ok, back.detail))
+    return results
+
+
 # ─── Main ───────────────────────────────────────────────────────────────────
 
 
@@ -788,6 +949,7 @@ def run(
     config: ActuatorConfigMultiElementWing,
     bench: BenchSettings,
     sweep: SweepSettings,
+    bands: BandSettings,
     *,
     motion: bool,
 ) -> list[CheckResult]:
@@ -797,6 +959,7 @@ def run(
         config: The driver's config.
         bench: The bench settings.
         sweep: The sweep settings.
+        bands: The settings of block 6.
         motion: Run the blocks that move the setup (after confirmation).
 
     Returns:
@@ -835,6 +998,17 @@ def run(
             results.extend(run_sweep(actuator, config, start, sweep))
         else:
             results.append(_skip("sweep", "not confirmed"))
+
+    if not motion:
+        results.append(_skip("bands", "--no-motion"))
+    elif ask_yes_no(
+        "Connect again: move to the home pose, tare the load cells (the "
+        "flow must be off), then send every narrowed coordinate to both "
+        "band ends?"
+    ):
+        results.extend(run_bands(band_config(config, bands), bench))
+    else:
+        results.append(_skip("bands", "not confirmed"))
     return results
 
 
@@ -875,7 +1049,8 @@ def main() -> None:
         config = ActuatorConfigMultiElementWing(**actuator)
         bench = bench_settings(loaded["bench"])
         sweep = sweep_settings(loaded["aoa"], args)
-        results = run(config, bench, sweep, motion=not args.no_motion)
+        bands = band_settings(loaded["bands"])
+        results = run(config, bench, sweep, bands, motion=not args.no_motion)
         logger.info("=== Summary ===")
         for r in results:
             logger.info(f"{r.status:4} {r.name:22} {r.detail}")

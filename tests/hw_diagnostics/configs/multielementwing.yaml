@@ -39,6 +39,15 @@ aoa:
   max_lag_ticks: 10 # largest lag the tracking analysis tries
   trailing_ticks: 3 # ticks recorded after the last SET_TARGET
 
+# Block 6 of the bench: the driver connects again with this home pose and
+# these bands, tares at the home pose, and visits both ends of every band
+# narrower than [0, 1]. Coordinates are x1 y1 t1 ... x4 y4 t4.
+bands:
+  home_pose: [0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  coord_min: [0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  coord_max: [1, 0.05, 0.4, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  tare: true # the flow must be off
+
 # Raw-protocol bring-up; its port and stream arguments are the top-level keys.
 bringup:
   stream_s: 5.0 # telemetry recorded by the stream check (--duration)
