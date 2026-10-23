@@ -17,7 +17,6 @@ from .metrics import summarize
 from .training import (
     Dataset,
     load_selector,
-    require_runtime,
     select_seed,
     train,
 )
@@ -103,7 +102,6 @@ def run(
         raise ValueError(
             "Use separate stages for sharded work; report with one worker"
         )
-    require_runtime()
     root = root.resolve()
     identity = prepare_run(study, root)
     if stage in ("collect", "all"):

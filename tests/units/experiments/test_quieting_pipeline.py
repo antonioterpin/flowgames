@@ -14,15 +14,6 @@ from experiments.quieting.sensitivity import rescore, run_cases
 from experiments.quieting.training import Dataset, train
 
 
-@pytest.fixture(scope="module", autouse=True)
-def campaign_runtime() -> None:
-    """Require the documented opt-in FlowGym version for training tests."""
-    pytest.importorskip(
-        "flowgym.flow.art_of_piv.estimator",
-        reason="Full campaign requires the pinned FlowGym runtime",
-    )
-
-
 @pytest.fixture(scope="module")
 def completed_run(
     tmp_path_factory: pytest.TempPathFactory,

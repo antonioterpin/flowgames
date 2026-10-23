@@ -1,6 +1,5 @@
 """Train the FlowGym ART of PIV classifier on cached teacher trajectories."""
 
-import importlib
 import json
 from pathlib import Path
 from typing import Any, cast
@@ -12,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 from flowgym.checkpointing import CheckpointConfig, Checkpointer
 from flowgym.common.base.trainable_state import NNEstimatorTrainableState
+from flowgym.flow.art_of_piv.estimator import ArtOfPIVEstimator
 from flowgym.make import load_model, make_manager
 from flowgym.types import CachePayload, SupervisedExperience
 from numpy.typing import NDArray
@@ -110,13 +110,12 @@ def build_router(study: Study, directory: Path) -> Any:
     Returns:
         FlowGym ART of PIV estimator using cached classification errors.
     """
-    module = require_runtime()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "estimators.yaml"
     gg.save_configuration(
         gg.PrettyConfig(estimators=list(study.estimators[:2])), str(path)
     )
-    return module.ArtOfPIVEstimator(
+    return ArtOfPIVEstimator(
         router_config=study.training.router,
         estimators_list_path=str(path),
         initialize_estimators=False,
@@ -310,14 +309,3 @@ def _read_frame(path: Path) -> NDArray[np.uint8]:
     if image is None:
         raise ValueError(f"Cannot decode collected frame: {path}")
     return np.asarray(image, dtype=np.uint8)
-
-
-def require_runtime() -> Any:
-    """Require ART of PIV before starting a full campaign or training run."""
-    try:
-        return importlib.import_module("flowgym.flow.art_of_piv.estimator")
-    except ModuleNotFoundError as error:
-        raise RuntimeError(
-            "The full campaign requires the pinned FlowGym runtime; see "
-            "docs/experiments/quieting.md#full-campaign-runtime"
-        ) from error

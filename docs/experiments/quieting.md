@@ -43,28 +43,17 @@ and
 [`flowgames/vision/sim/particles.py`](../../src/flowgames/vision/sim/particles.py).
 Experiment wiring, policies and recording live in `experiments/quieting`.
 
-## Full campaign runtime
+## Run the campaign
 
-The full campaign requires FlowGym with ART of PIV and
-`encoder.first_conv_stride`. Use the pinned runtime below for campaign
-commands:
+Install the project dependencies and run all stages:
 
 ```bash
 uv sync --extra dev
-export QUIETING_FLOWGYM='flow-gym-suite @ git+ssh://git@github.com/fbanelli/flowgym.git@fea74270969056867f1f8119bca5941dae811650'
-PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" \
-  python -m experiments.quieting.pipeline --stage all
+PYTHONPATH=src uv run python -m experiments.quieting.pipeline --stage all
 ```
 
-The prerequisite repository is private: this command requires GitHub SSH
-access to `fbanelli/flowgym`. `uv --with` installs the campaign runtime in an
-overlay environment.
-Use the **same runtime for all stages**, including campaign collection;
-recorded library/source/device identities reject mixed environments.
-Missing ART of PIV is reported before a campaign creates its output.
-
-For GPU execution, first provision the matching CUDA extra, select a free
-GPU and enable deterministic scatter operations before JAX starts:
+For GPU execution, install the CUDA extra and set the device and deterministic
+operations before launching the campaign:
 
 ```bash
 uv sync --extra dev --extra cuda13
@@ -118,10 +107,10 @@ adds the specialists and ideal feedback. The `original` cohort also includes
 the window oracle and uncontrolled baseline. These studies do not retrain ART.
 
 ```bash
-PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity original
-PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity screen
-PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity confirmation
-PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity rescore --original
+PYTHONPATH=src uv run python -m experiments.quieting.sensitivity original
+PYTHONPATH=src uv run python -m experiments.quieting.sensitivity screen
+PYTHONPATH=src uv run python -m experiments.quieting.sensitivity confirmation
+PYTHONPATH=src uv run python -m experiments.quieting.sensitivity rescore --original
 ```
 
 The suite is in
@@ -174,8 +163,7 @@ normalized squared actuator effort; negative cost differences mean improvement.
 
 ## Standalone labeled collection
 
-For collecting dense supervised image/flow pairs without training, the
-Hydra runner works with the existing public dependencies:
+Use the Hydra runner to collect dense supervised image/flow pairs:
 
 ```bash
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run python -m experiments.quieting.run \
@@ -207,20 +195,15 @@ resuming and rescoring.
 ## Validation
 
 ```bash
-# Public runtime: physics, scoring and standalone Goggles collection.
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run pytest \
   tests/units/sim_water_channel/test_quieting.py \
   tests/units/vision/test_particle_camera.py \
   tests/units/experiments/test_quieting_physics.py \
-  tests/units/experiments/test_quieting_collection.py
-
-# Opt-in runtime: real collection, training, checkpoint resume, evaluation,
-# original/screen/confirmation cohorts, rescoring and corrupted artifacts.
-PYTHONPATH=src JAX_PLATFORMS=cpu uv run --with "$QUIETING_FLOWGYM" pytest \
+  tests/units/experiments/test_quieting_collection.py \
   tests/units/experiments/test_quieting_pipeline.py
 ```
 
-Campaign tests skip explicitly when ART of PIV is absent. They use small
-grids and short horizons to validate collection, training, resuming and
-reporting. Collection tests exercise real component processes, environment
-resets, deterministic data, process teardown and nonfinite physics failures.
+Campaign tests use small grids and short horizons to validate collection,
+training, resuming and reporting. Collection tests exercise real component
+processes, environment resets, deterministic data, process teardown and
+nonfinite physics failures.
