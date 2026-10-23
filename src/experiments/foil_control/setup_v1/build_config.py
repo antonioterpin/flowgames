@@ -14,70 +14,12 @@ cell is not tared again: it keeps its zero.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
+from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.environment.types import FlowGamesCmd
-
-
-@dataclass(frozen=True)
-class Propellers:
-    """The propellers that drive the flow, and the speeds they hold.
-
-    Attributes:
-        ids: Their CAN IDs.
-        max_rpm: Each one's speed in RPM, unsigned: its full scale.
-        baseline: Each one's command in [-1, 1], the sign of its speed:
-            times its full scale, its signed speed.
-    """
-
-    ids: tuple[int, ...]
-    max_rpm: tuple[float, ...]
-    baseline: tuple[float, ...]
-
-
-def build_propellers(
-    prop_ids: Sequence[int], prop_speeds_rpm: Sequence[float]
-) -> Propellers:
-    """Split each propeller's signed speed into full scale and command.
-
-    Args:
-        prop_ids: The propellers' CAN IDs.
-        prop_speeds_rpm: Each one's signed speed in RPM, in ``prop_ids``'
-            order: positive is forward, negative reverse.
-
-    Returns:
-        The propellers, with the command the reset sends each.
-
-    Raises:
-        ValueError: If there is no propeller, the two lists differ in
-            length, an ID repeats, or a speed is zero or not finite.
-    """
-    ids = tuple(int(prop_id) for prop_id in prop_ids)
-    speeds = tuple(float(speed) for speed in prop_speeds_rpm)
-    if not ids:
-        raise ValueError("The flow needs at least one propeller ID.")
-    if len(speeds) != len(ids):
-        raise ValueError(
-            f"Give one speed per propeller: {len(ids)} IDs {list(ids)}, "
-            f"{len(speeds)} speeds {list(speeds)}."
-        )
-    if len(set(ids)) != len(ids):
-        raise ValueError(f"Propeller IDs must not repeat, got {list(ids)}.")
-    if not all(math.isfinite(speed) and speed != 0.0 for speed in speeds):
-        raise ValueError(
-            "Every propeller needs a finite, non-zero speed in RPM, got "
-            f"{list(speeds)}."
-        )
-    return Propellers(
-        ids=ids,
-        max_rpm=tuple(abs(speed) for speed in speeds),
-        baseline=tuple(math.copysign(1.0, speed) for speed in speeds),
-    )
 
 
 def build_env_config(
@@ -87,7 +29,7 @@ def build_env_config(
     max_steps_per_episode: int,
     reset_settle_s: float,
     experiment_name: str,
-    propellers: Propellers,
+    propellers: MotorLayout,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -99,7 +41,8 @@ def build_env_config(
             and the propellers have their speeds, for the flow and the
             forces to settle.
         experiment_name: Name of the experiment.
-        propellers: The propellers that drive the flow.
+        propellers: The propellers that drive the flow, as drag_control's
+            ``build_motor_layout`` lays them out with no cylinders.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -131,7 +74,7 @@ def build_env_config(
                         command="set_actuators",
                         data={
                             "actuation_mode": "speed",
-                            "values": list(propellers.baseline),
+                            "values": list(propellers.reset_baseline),
                             "wait": False,
                         },
                     ),

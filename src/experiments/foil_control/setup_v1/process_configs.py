@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from experiments.foil_control.setup_v1.build_config import Propellers
+from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.shared.composition import load_shared_config
@@ -26,7 +26,7 @@ _AGENT_LAUNCHERS: dict[str, str] = {
 }
 
 
-def _propellers_config(propellers: Propellers) -> dict[str, Any]:
+def _propellers_config(propellers: MotorLayout) -> dict[str, Any]:
     """The shared MyActuator config, with the propellers' IDs and speeds.
 
     Args:
@@ -38,8 +38,8 @@ def _propellers_config(propellers: Propellers) -> dict[str, Any]:
         the propellers' speeds.
     """
     config = load_shared_config("myactuator")
-    config["motor_ids"] = list(propellers.ids)
-    config["max_actuation_speed"] = list(propellers.max_rpm)
+    config["motor_ids"] = list(propellers.motor_ids)
+    config["max_actuation_speed"] = list(propellers.max_actuation_speed)
     config["publish_feedback"] = False
     return config
 
@@ -48,14 +48,15 @@ def build_process_configs(
     *,
     agent_type: str,
     agent_config: dict[str, Any],
-    propellers: Propellers,
+    propellers: MotorLayout,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
     Args:
         agent_type: The agent's type, such as ``"ppo"``.
         agent_config: The agent's process config.
-        propellers: The propellers that drive the flow.
+        propellers: The propellers that drive the flow, as drag_control's
+            ``build_motor_layout`` lays them out with no cylinders.
 
     Returns:
         Mapping from process name to its process config: the foil, the

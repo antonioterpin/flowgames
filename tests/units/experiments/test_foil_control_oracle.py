@@ -23,8 +23,8 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
+from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
-from experiments.foil_control.setup_v1.build_config import build_propellers
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -206,7 +206,12 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
     process = build_process_configs(
         agent_type="oracle",
         agent_config=config,
-        propellers=build_propellers([19, 22], [-300.0, 300.0]),
+        propellers=build_motor_layout(
+            prop_ids=[19, 22],
+            prop_speeds_rpm=[-300.0, 300.0],
+            cylinder_ids=[],
+            cylinder_max_rpm=0.0,
+        ),
     )[Agents.AGENT_0]
 
     assert (

@@ -13,19 +13,15 @@ node's name, at the offline search's water speed.
 
 from __future__ import annotations
 
-import math
 from typing import Any, cast
 
 import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
+from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
-from experiments.foil_control.setup_v1.build_config import (
-    Propellers,
-    build_env_config,
-    build_propellers,
-)
+from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
     Nodes,
@@ -47,7 +43,12 @@ from flowgames.sim_water_channel.laws import get_law
 
 # Two propellers turning opposite ways, at different speeds, so a swapped
 # ID, speed or sign shows.
-_PROPELLERS = build_propellers([19, 22], [-300.0, 250.0])
+_PROPELLERS = build_motor_layout(
+    prop_ids=[19, 22],
+    prop_speeds_rpm=[-300.0, 250.0],
+    cylinder_ids=[],
+    cylinder_max_rpm=0.0,
+)
 
 
 def _env_config(**overrides: Any) -> dict[str, Any]:
@@ -281,37 +282,6 @@ def test_the_episode_settings_reach_the_environment() -> None:
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
-
-
-# --------------------------------------------------------------------- #
-# The propellers
-# --------------------------------------------------------------------- #
-def test_each_propeller_runs_at_its_speed_through_a_signed_command() -> None:
-    """Full scale is the speed's size; the reset's command is its sign."""
-    propellers = build_propellers([19, 22], [-300.0, 250.0])
-
-    assert propellers == Propellers(
-        ids=(19, 22), max_rpm=(300.0, 250.0), baseline=(-1.0, 1.0)
-    ), f"Speeds must split into full scale and sign, got {propellers}"
-
-
-@pytest.mark.parametrize(
-    ("ids", "speeds", "match"),
-    [
-        ([], [], "at least one"),
-        ([19, 22], [-300.0], "one speed per"),
-        ([19, 19], [-300.0, 300.0], "repeat"),
-        ([19, 22], [0.0, 300.0], "non-zero"),
-        ([19, 22], [math.nan, 300.0], "finite"),
-    ],
-    ids=["none", "lengths-differ", "repeated-id", "zero", "nan"],
-)
-def test_propellers_that_cannot_drive_a_flow_are_refused(
-    ids: list[int], speeds: list[float], match: str
-) -> None:
-    """A run never starts with a flow it could not have meant."""
-    with pytest.raises(ValueError, match=match):
-        build_propellers(ids, speeds)
 
 
 # --------------------------------------------------------------------- #
