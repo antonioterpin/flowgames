@@ -13,6 +13,7 @@ from flowgames.actuation.hw.multielementwing.protocol import (
     MAX_STEP_DEG,
     MAX_TARE_SAMPLES,
     MIN_PERIOD_US,
+    N_COORDS,
 )
 
 # TARE reads every load-cell channel pair 4 times per sample at the ADS1256
@@ -69,6 +70,37 @@ def _require_positive_number(
         )
 
 
+def _coerce_pose(value: object, name: str) -> tuple[float, ...]:
+    """Check a pose of ``N_COORDS`` coordinates in [0, 1]; return a tuple.
+
+    Args:
+        value: Configuration value to validate, a list or tuple.
+        name: Field name included in the validation error.
+
+    Returns:
+        The pose as a tuple of floats.
+
+    Raises:
+        ValueError: If ``value`` is not a sequence of ``N_COORDS`` finite
+            numbers in [0, 1].
+    """
+    if not isinstance(value, (list, tuple)) or len(value) != N_COORDS:
+        raise ValueError(
+            f"{name} must be a list of {N_COORDS} coordinates, got {value!r}."
+        )
+    for coord in value:
+        if (
+            not isinstance(coord, (int, float))
+            or isinstance(coord, bool)
+            or not 0.0 <= coord <= 1.0
+        ):
+            raise ValueError(
+                f"{name} coordinates must be numbers in [0, 1], got "
+                f"{coord!r}."
+            )
+    return tuple(float(coord) for coord in value)
+
+
 @dataclass(frozen=True)
 class ActuatorConfigMultiElementWing(ActuatorConfig):
     """Configuration for the multielementwing setup (12 servos, 8 load cells).
@@ -92,8 +124,17 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
         feedback_stale_after_s: Telemetry older than this makes
             ``get_feedback`` fail (outside ``MOVE_TO``); longer than one
             tick.
-        tare_on_start: Send ``TARE`` during construction. The flow must be
-            off.
+        coord_min: Lower end of each coordinate's band, 12 values in
+            [0, 1]. A command of -1 sets the coordinate here.
+        coord_max: Upper end of each coordinate's band, 12 values in
+            [0, 1], each at least its ``coord_min``. A command of 1 sets
+            the coordinate here; equal ends hold the coordinate.
+        home_pose: Pose the setup moves to with ``MOVE_TO`` during
+            construction, before ``TARE``: 12 coordinates inside the
+            bands, ``x1 y1 t1 ... t4``. None leaves the setup where it
+            stands.
+        tare_on_start: Send ``TARE`` during construction, at the home pose
+            if one is set. The flow must be off.
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
     """
 
@@ -108,6 +149,9 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
     reply_timeout_s: float = 0.04
     wait_timeout_s: float = 30.0
     feedback_stale_after_s: float = 0.1
+    coord_min: tuple[float, ...] = (0.0,) * N_COORDS
+    coord_max: tuple[float, ...] = (1.0,) * N_COORDS
+    home_pose: tuple[float, ...] | None = None
     tare_on_start: bool = False
     tare_samples: int = 500
 
@@ -145,6 +189,27 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
                 f"({self.period_us / 1e6} s), got "
                 f"{self.feedback_stale_after_s}."
             )
+        # Frozen dataclass: YAML gives lists, the config keeps tuples.
+        for name in ("coord_min", "coord_max"):
+            object.__setattr__(
+                self, name, _coerce_pose(getattr(self, name), name)
+            )
+        bands = list(zip(self.coord_min, self.coord_max))
+        for i, (low, high) in enumerate(bands):
+            if low > high:
+                raise ValueError(
+                    f"coord_min must not exceed coord_max, but coordinate {i} "
+                    f"has [{low}, {high}]."
+                )
+        if self.home_pose is not None:
+            home = _coerce_pose(self.home_pose, "home_pose")
+            for i, (coord, (low, high)) in enumerate(zip(home, bands)):
+                if not low <= coord <= high:
+                    raise ValueError(
+                        f"home_pose coordinate {i} = {coord} is outside its "
+                        f"band [{low}, {high}]."
+                    )
+            object.__setattr__(self, "home_pose", home)
         if not isinstance(self.tare_on_start, bool):
             raise ValueError("tare_on_start must be a boolean.")
         _require_int_in(self.tare_samples, "tare_samples", 1, MAX_TARE_SAMPLES)
