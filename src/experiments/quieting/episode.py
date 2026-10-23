@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .config import Study, Task
-from .imaging import Renderer, make_pair_estimator
+from .imaging import PairEstimator, Renderer, make_pair_estimator
 from .physics import PID, TAU, Solver
 
 BASELINES = (
@@ -134,7 +134,14 @@ class Experiment:
             )
         )
 
-    def rollout(self, method: str, seed: int) -> Iterator[dict[str, Any]]:
+    def rollout(
+        self,
+        method: str,
+        seed: int,
+        *,
+        selector: PairEstimator | None = None,
+        save_fields: bool = False,
+    ) -> Iterator[dict[str, Any]]:
         """Yield completed pairs and the commands they cause, in causal order.
 
         Pair zero spans [-cadence, 0] under zero actuation. Each label is
@@ -142,7 +149,10 @@ class Experiment:
         applied only to the following interval. RMS samples describe that
         following interval, including both endpoints.
         """
-        if method not in BASELINES:
+        if (
+            method not in (*BASELINES, "window_oracle", "uncontrolled")
+            and selector is None
+        ):
             raise ValueError(f"Unknown collection teacher: {method}")
         task = self.study.task
         spec = sample_episode(task, seed)
@@ -173,11 +183,17 @@ class Experiment:
         current = self.renderer.render(particles)
         controller: PID | None = None
         for step in range(task.intervals):
-            feedback = self._feedback(solver, method, previous, current, truth)
+            feedback = self._feedback(
+                solver, method, previous, current, truth, selector=selector
+            )
             observed = feedback["observed"]
             if controller is None:
                 controller = PID(self.study.controller, task.cadence, observed)
-            command = controller.command(observed)
+            command = (
+                np.zeros(2, dtype=np.float32)
+                if method == "uncontrolled"
+                else controller.command(observed)
+            )
             following, moved, next_truth, trace = advance(
                 jnp.asarray(command),
                 spec.disturbance(
@@ -186,12 +202,29 @@ class Experiment:
                     self.study.controller.bounds[0],
                 ),
             )
+            snapshot = {}
+            if save_fields and step % self.study.snapshot_stride == 0:
+                flows = feedback.pop("_flows")
+                snapshot = {
+                    "snapshot_step": step,
+                    "images": np.asarray(jnp.stack([previous, current])),
+                    "truth": np.asarray(truth),
+                    "estimates": np.asarray(flows),
+                    "velocity": np.asarray(solver.velocity(state)),
+                }
+            feedback.pop("_flows", None)
             yield {
                 "previous": np.asarray(previous, dtype=np.uint8),
                 "current": np.asarray(current, dtype=np.uint8),
                 "truth": np.asarray(truth),
                 "commands": command,
                 "rms": np.asarray(trace),
+                "_snapshot": snapshot,
+                "_numerics": (
+                    solver.diagnostics(following)
+                    if step == task.intervals - 1
+                    else {}
+                ),
                 **feedback,
             }
             state, particles, truth = following, moved, next_truth
@@ -204,6 +237,8 @@ class Experiment:
         previous: jax.Array,
         current: jax.Array,
         truth: jax.Array,
+        *,
+        selector: PairEstimator | None,
     ) -> dict[str, Any]:
         flows = jnp.stack(
             [estimate(previous, current) for estimate in self.estimators]
@@ -214,8 +249,15 @@ class Experiment:
         ideal = solver.feedback(truth / scale)
         modal = jax.vmap(solver.feedback)(flows / scale)
         choice = FIXED.get(method, -1)
-        if method == "whole_frame_oracle":
-            choice = int(np.argmin(epe[:2]))
+        if method in ("whole_frame_oracle", "window_oracle"):
+            errors = epe if method == "whole_frame_oracle" else window_epe
+            choice = int(np.argmin(errors[:2]))
+        elif selector is not None and method not in FIXED:
+            choice = int(selector(previous, current))
+            if choice not in (0, 1):
+                raise ValueError(
+                    "ART of PIV must select one of two specialists"
+                )
         observed = np.asarray(
             ideal if choice < 0 else solver.feedback(flows[choice] / scale)
         )
@@ -229,5 +271,6 @@ class Experiment:
             "window_epe": window_epe,
             "observed": observed,
             "ideal_observed": np.asarray(ideal),
-            "modal_estimates": np.asarray(modal).reshape(-1),
+            "modal_estimates": np.asarray(modal),
+            "_flows": flows,
         }

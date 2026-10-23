@@ -6,6 +6,7 @@
 | File | Covers |
 |------|--------|
 | `test_quieting_physics.py` | Quieting shear decay, incompressibility, material displacement, actuator coupling, PID feedback, paired random seeds and split isolation. |
+| `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, rescoring and corruption checks. |
 | `test_quieting_collection.py` | Real SynthPix/DIS rollouts through Goggles local storage: lossless frames, aligned displacement labels and causal controls, deterministic episodes, split isolation and output protection. |
 | `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
 | `test_open_loop_evaluator_return.py` | The subprocess evaluator returns when the trial process exits, not at pipe EOF: trials that leave behind a pipe-holding child (mimicking the detached goggles host mid-W&B-sync) still hand back their marker scores promptly, single and back-to-back. Trial ports are drawn from below the kernel's ephemeral range, distinct within a trial and skipping ports something else holds, so outbound-connection churn cannot steal them in the allocation-to-bind window. |

@@ -36,6 +36,10 @@ camera:
   diameter: 2.5
   intensity: 65.0
   pad: 16
+objective:
+  tolerance: 0.04
+  hold: 0.72
+  effort_weight: 0.01
 estimators:
   - name: specialist0
     estimator: dis_jax
@@ -70,13 +74,29 @@ estimators:
       output_full_res: true
       var_refine_iters: 0
       use_temporal_propagation: false
+training:
+  seeds: [0, 1, 2]
+  steps: 5000
+  batch_size: 16
+  validation_interval: 250
+  learning_rate: 0.001
+  router:
+    encoder:
+      features_list: [16, 32]
+      output_dim: 32
+      first_conv_stride: 4
+      norm_fn: none
+      use_residual: false
+    head:
+      hidden_dims: [64]
+      activation: relu
 splits:
   train: [41000, 41001, 41002, 41003, 41004, 41005, 41006, 41007, 41008, 41009, 41010, 41011]
   validation: [42000, 42001, 42002, 42003, 42004, 42005]
   test: [43000, 43001, 43002, 43003, 43004, 43005, 43006, 43007, 43008, 43009, 43010, 43011, 43012, 43013, 43014, 43015, 43016, 43017, 43018, 43019, 43020, 43021, 43022, 43023, 43024, 43025, 43026, 43027, 43028, 43029]
 teachers: [whole_frame_oracle, specialist0, specialist1, reference, ideal_pair]
+snapshot_stride: 6
 
-# Test episodes are held out unless explicitly requested.
 collect_splits: [train, validation]
 output: ${hydra:runtime.output_dir}/data
 hydra:

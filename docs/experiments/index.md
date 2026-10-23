@@ -103,10 +103,11 @@ tree and only grows more confusing as devices and setups multiply. Each experime
 still keeps its *own* configs -- network, agents, config groups, per-trial
 overrides -- under its `configs/` directory.
 
-### Simulation data collection
+### Quieting simulation campaign
 
-[Quieting](quieting.md) collects persistent particle image pairs, exact
-material-displacement labels and control diagnostics through Goggles.
+[Quieting](quieting.md) collects particle image pairs through Goggles, trains
+ART of PIV, evaluates closed-loop policies, and runs sensitivity/rescoring
+studies. A standalone dense-label collector is also available.
 
 ### Available experiments (setup v0)
 

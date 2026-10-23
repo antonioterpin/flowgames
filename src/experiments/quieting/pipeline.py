@@ -1,0 +1,197 @@
+"""Collect, train, evaluate and export the quieting experiment.
+
+Run from the repository root with:
+    uv run python -m experiments.quieting.pipeline --stage all
+"""
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from .artifacts import completed, prepare_run, write_json
+from .campaign import run_episode
+from .config import Study, load_study
+from .episode import BASELINES, Experiment
+from .metrics import summarize
+from .training import (
+    Dataset,
+    load_selector,
+    require_runtime,
+    select_seed,
+    train,
+)
+
+HERE = Path(__file__).resolve().parent
+
+
+def report(study: Study, root: Path) -> dict[str, Any]:
+    """Export paired closed-loop results and ART of PIV seed intervals.
+
+    Args:
+        study: Expected episode and training seeds.
+        root: Completed run directory.
+
+    Returns:
+        Machine-readable results with signed percentage-point differences.
+    """
+    names = [*BASELINES, *(f"art{seed}" for seed in study.training.seeds)]
+    records = {}
+    for name in names:
+        records[name] = []
+        for seed in study.splits["test"]:
+            path = root / "evaluation" / f"{seed}-{name}"
+            summary = json.loads((path / "summary.json").read_text())
+            completed(path, summary["identity"])
+            records[name].append(summary["metrics"])
+    per_method = summarize(records)
+    art = [per_method[f"art{seed}"] for seed in study.training.seeds]
+    interval_keys = (
+        "cost_delta_pp",
+        "usable_delta_pp",
+        "settled",
+        "lower_cost_episodes",
+    )
+    methods = {name: per_method[name] for name in BASELINES}
+    methods["art_of_piv"] = {
+        key: [min(row[key] for row in art), max(row[key] for row in art)]
+        for key in interval_keys
+    }
+    result = {
+        "schema_version": 1,
+        "key": "quieting",
+        "episode_seeds": list(study.splits["test"]),
+        "router_seeds": list(study.training.seeds),
+        "methods": methods,
+        "per_router_seed": {
+            str(seed): per_method[f"art{seed}"] for seed in study.training.seeds
+        },
+        "numbers": {
+            f"art_{key}_{bound}": {
+                "value": methods["art_of_piv"][key][i],
+                "format": "pp2",
+            }
+            for key in ("cost_delta_pp", "usable_delta_pp")
+            for i, bound in enumerate(("min", "max"))
+        },
+    }
+    write_json(root / "results.json", result)
+    return result
+
+
+def run(
+    study: Study, root: Path, stage: str, shard: int = 0, shards: int = 1
+) -> dict[str, Any]:
+    """Execute a restartable stage using the same resolved study throughout.
+
+    Args:
+        study: Experiment configuration.
+        root: Persistent output directory.
+        stage: collect, train, evaluate, report or all.
+        shard: Zero-based episode/training-seed partition.
+        shards: Number of nonoverlapping worker partitions.
+
+    Returns:
+        Results when reporting, otherwise an empty mapping.
+
+    Raises:
+        ValueError: If the stage or worker partition is invalid.
+    """
+    if stage not in ("collect", "train", "evaluate", "report", "all"):
+        raise ValueError(f"Unknown pipeline stage: {stage}")
+    if not 0 <= shard < shards or (shards != 1 and stage in ("all", "report")):
+        raise ValueError(
+            "Use separate stages for sharded work; report with one worker"
+        )
+    require_runtime()
+    root = root.resolve()
+    identity = prepare_run(study, root)
+    if stage in ("collect", "all"):
+        experiment = Experiment(study)
+        for split in ("train", "validation"):
+            for seed in study.splits[split][shard::shards]:
+                for method in study.teachers:
+                    path = root / "data" / split / f"{seed}-{method}"
+                    run_episode(
+                        experiment,
+                        method,
+                        seed,
+                        path,
+                        identity,
+                        save_images=True,
+                    )
+                    print(f"Collected {split}/{seed}-{method}", flush=True)
+    if stage in ("train", "all"):
+        training, validation = (
+            Dataset(
+                [
+                    root / "data" / split / f"{seed}-{method}"
+                    for seed in study.splits[split]
+                    for method in study.teachers
+                ]
+            )
+            for split in ("train", "validation")
+        )
+        for seed in study.training.seeds[shard::shards]:
+            train(
+                study,
+                training,
+                validation,
+                seed,
+                root / "training" / f"seed{seed}",
+            )
+    if stage in ("evaluate", "all"):
+        selected = f"art{select_seed(study, root)}"
+        selectors = {
+            f"art{seed}": load_selector(
+                study, root / "training" / f"seed{seed}"
+            )
+            for seed in study.training.seeds
+        }
+        experiment = Experiment(study)
+        for seed in study.splits["test"][shard::shards]:
+            for method in [*BASELINES, *selectors]:
+                selector, checkpoint = selectors.get(method, (None, None))
+                run_episode(
+                    experiment,
+                    method,
+                    seed,
+                    root / "evaluation" / f"{seed}-{method}",
+                    identity,
+                    selector=selector,
+                    checkpoint=checkpoint,
+                    save_fields=seed == study.splits["test"][0]
+                    and method == selected,
+                )
+                print(f"Evaluated {seed}-{method}", flush=True)
+    return report(study, root) if stage in ("report", "all") else {}
+
+
+def main() -> None:
+    """Run one stage or the full quieting pipeline."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config", type=Path, default=HERE / "configs/nominal.yaml"
+    )
+    parser.add_argument(
+        "--output", type=Path, default=Path("results/quieting/nominal")
+    )
+    parser.add_argument(
+        "--stage",
+        choices=("collect", "train", "evaluate", "report", "all"),
+        default="all",
+    )
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
+    args = parser.parse_args()
+    run(
+        load_study(args.config),
+        args.output,
+        args.stage,
+        args.shard,
+        args.shards,
+    )
+
+
+if __name__ == "__main__":
+    main()

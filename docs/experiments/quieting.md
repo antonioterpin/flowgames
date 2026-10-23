@@ -1,36 +1,152 @@
-# Quieting simulation data collection
+# Quieting with ART of PIV
 
-Collect the two-actuator periodic Navier–Stokes quieting task from
-[FlowGym PR #27](https://github.com/fbanelli/flowgym/pull/27). The physical
-solver, persistent SynthPix particles, fixed DIS library, seeded physical
-variation, and completed-pair PID feedback come from that experiment.
-FlowGames owns simulation and collection; FlowGym owns estimators and CNNs.
-Training, policy evaluation, sensitivity campaigns and paper exports are
-outside this collection command.
+Run the complete quieting campaign from
+[FlowGym PR #27](https://github.com/fbanelli/flowgym/pull/27): simulate a
+periodic incompressible fluid, collect image pairs, train an ART of PIV
+router, evaluate each policy in its own closed loop, and run sensitivity
+and rescoring studies. FlowGym retains the reusable CNN/router feature;
+FlowGames owns the experiment. Paper figure rendering remains in the paper
+repository, as in the original campaign.
 
-## Run
+The solver, persistent SynthPix particles, fixed DIS library, paired seeds,
+PID feedback and campaign settings are transferred from
+[the original experiment](https://github.com/fbanelli/flowgym/tree/b11ff62b4a0d113a04533ce79d95575852bf82b8/experiments/quieting).
+Images and logging use Goggles' existing handlers. Training and checkpointing
+use FlowGym's existing APIs; no new model or optimizer is implemented here.
 
-From a source checkout:
+## Full campaign runtime
+
+The full campaign needs ART of PIV and `encoder.first_conv_stride`, which
+are not in FlowGames' current public FlowGym pin. Until that functionality
+is released, run campaign commands with this exact prerequisite commit:
 
 ```bash
 uv sync --extra dev
-PYTHONPATH=src uv run python -m experiments.quieting.run
+export QUIETING_FLOWGYM='flow-gym-suite @ git+ssh://git@github.com/fbanelli/flowgym.git@fea74270969056867f1f8119bca5941dae811650'
+PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" \
+  python -m experiments.quieting.pipeline --stage all
 ```
 
-For CUDA, provision the appropriate extra first (`--extra cuda13` or
-`--extra cuda12`). Follow the project's GPU selection guidance.
+The prerequisite repository is private: this command requires GitHub SSH
+access to `fbanelli/flowgym`. The opt-in `uv --with` runtime preserves the
+public dependency and lockfile used by existing FlowGames experiments.
+Use the **same runtime for all stages**, including campaign collection;
+recorded library/source/device identities reject mixed environments.
+Missing ART of PIV is reported before a campaign creates its output.
 
-The Hydra preset is
-[`nominal.yaml`](../../src/experiments/quieting/configs/nominal.yaml).
-The default run collects 12 training and six validation seeds under five
-teacher policies (90 episodes, 380 pairs each). Dense float32 flow labels
-alone occupy about 67 GiB at the nominal 512×512 resolution, plus PNGs and
-logs. Start with the smoke configuration to check the pipeline.
-The 30 test seeds remain
-held out. Each teacher runs its own closed loop; a given seed shares the
-same initial flow, viscosity and initial particle realization across teachers.
+For GPU execution, first provision the matching CUDA extra, select a free
+GPU and enable the original deterministic-scatter settings before JAX starts:
 
-An inexpensive CPU smoke run using real SynthPix and DIS:
+```bash
+uv sync --extra dev --extra cuda13
+export CUDA_VISIBLE_DEVICES=0
+export XLA_FLAGS='--xla_gpu_deterministic_ops=true --xla_gpu_exclude_nondeterministic_ops=true --xla_gpu_enable_scatter_determinism_expander=true'
+```
+
+Use `cuda12` instead if that is the supported toolkit. CPU runs need no
+XLA flags. The full nominal campaign is a substantial simulation/training
+workload; validate with the small tests below before launching it.
+
+## Stages and resuming
+
+[`configs/nominal.yaml`](../../src/experiments/quieting/configs/nominal.yaml)
+contains the task, DIS library, disjoint splits, five teachers, objective,
+and three router initialization seeds. The default output directory is
+`results/quieting/nominal`; override it with `--output`.
+
+Replace `all` with `collect`, `train`, `evaluate` or `report` to run stages
+separately using the same command above. The stages retain the original
+protocol:
+
+1. **Collect:** 12 training and six validation seeds under five teachers
+   (90 episodes, 380 pairs each). Test seeds remain held out.
+2. **Train:** classification from the two specialists' cached whole-frame
+   EPE; select checkpoints on validation EPE. The reference is not selectable.
+3. **Evaluate:** all five baselines and each trained router run independent
+   closed-loop trajectories from the same 30 test realizations.
+4. **Report:** paired cost and usable-time differences from the fixed
+   reference, and min–max ranges across router seeds (not confidence intervals).
+
+Completed episodes are reused only after identity and file-hash validation.
+Training resumes from the latest Orbax checkpoint, including optimizer state
+and the same seeded batch sequence. Configuration, source, dependency or
+device changes require a new output root. Partial episode attempts are
+recomputed; their deterministic media filenames replace the partial frames.
+Atomic `summary.json` is published only after storage is finalized.
+
+`collect`, `train`, and `evaluate` accept `--shard i --shards n`. Complete all
+workers of a stage before proceeding. Use distinct GPUs and short, unique
+`GOGGLES_SOCKET` paths for simultaneous workers, and never run two workers on
+the same shard. `all` and `report` require one worker.
+
+## Sensitivity and rescoring
+
+The original, screen and confirmation cohorts remain separate. Screening
+compares the fixed reference and whole-frame oracle; confirmation adds the
+specialists and ideal feedback. The original cohort also includes the
+window oracle and uncontrolled baseline. These studies do not retrain ART.
+
+```bash
+PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity original
+PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity screen
+PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity confirmation
+PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity rescore --original
+```
+
+The suite is in
+[`configs/sensitivity.yaml`](../../src/experiments/quieting/configs/sensitivity.yaml).
+`--config`, `--suite`, `--output`, `--shard`, and `--shards` customize runs.
+Rescoring uses stored trajectories; `--source` selects the source run, and
+omitting `--original` selects nominal ART evaluation. It varies tolerance,
+effort weight, hold time and whole-interval horizon without changing feedback.
+The resolved suite is stored and checked on later invocations. Nonfinite or
+numerically unresolved cases retain explicit status in the results.
+
+## Campaign outputs
+
+| Path | Contents |
+| --- | --- |
+| `run.json` | Resolved study, source hashes (including installed FlowGym), dependency versions, device and numerical settings |
+| `data/{train,validation}/<seed>-<teacher>/images/frame_*.png` | Lossless grayscale frames saved by Goggles |
+| Each episode's `log.jsonl`, `artifacts/episode_0.json` | Goggles metric stream and sampled physical realization |
+| Each episode's `trajectory.npz`, `summary.json` | Compact trajectory arrays, numerical diagnostics, scores, verified file hashes and completion marker |
+| `training/seed*/` | Orbax checkpoints, selected result, resumable training history and Goggles learning logs |
+| `evaluation/` | Paired own-loop test episodes; spatial snapshots only for the selected router's first test episode |
+| `results.json` | Paired episode differences and aggregate comparisons |
+
+The trainer reads Goggles PNGs lazily and reuses cached EPE from the compact
+trajectory arrays. Campaign collection does not save every dense truth field;
+training needs frames and cached errors. Evaluation snapshot keys and
+trajectory/report arrays retain the original campaign's contracts for paper
+exports. The original `images.npy` collection layout is replaced by PNGs,
+and episode schema version is now 3. Do not mix archived and new output roots.
+
+## Pair timing and units
+
+Pair `j` (one-based) uses frames `j-1` and `j`. Pair 1 spans `[-cadence, 0]`
+under zero actuation. The metric event at step `j` has command time
+`(j-1) * cadence`; its command acts on the **following** interval. The last
+command's response is retained in RMS samples; its subsequent image pair is
+outside the training dataset.
+
+Trajectory arrays contain `commands`, `choice` (`-1` for ideal or uncontrolled
+feedback), `epe`, `window_epe`, `observed`, `ideal_observed`, `modal_estimates`
+and `rms`. Library order is specialist0, specialist1, reference. Modal
+estimates have shape `(intervals, 3, 2)` in the trajectory and are flattened
+to six values per Goggles metric event. RMS includes both endpoints and every
+PDE substep of each held-command interval; neighboring rows share an endpoint.
+
+The state begins with the manuscript's two parallel-shear modes. The solver
+uses dealiased Fourier derivatives/RK4 and midpoint tracer integration.
+Feedback uses integrated material displacement divided by pair duration,
+not instantaneous endpoint velocity. The local PID has filtered derivative
+feedback, bounds and anti-windup. Cost combines unavailable-time fraction and
+normalized squared actuator effort; negative cost differences mean improvement.
+
+## Standalone labeled collection
+
+For collecting dense supervised image/flow pairs without training, the
+Hydra runner works with the existing public dependencies:
 
 ```bash
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run python -m experiments.quieting.run \
@@ -40,84 +156,39 @@ PYTHONPATH=src JAX_PLATFORMS=cpu uv run python -m experiments.quieting.run \
   output=/tmp/quieting-smoke
 ```
 
-Use a fresh output directory. Existing paths are rejected, including partial
-runs, so collected data cannot be silently overwritten or mixed. Hydra saves
-its resolved command/configuration alongside its run directory; Goggles also
-stores the typed collection configuration inside the dataset. To shard a
-campaign, override seed lists and use a separate output path for each worker.
-For concurrent commands, give each process a unique `GOGGLES_SOCKET` (short
-Unix socket path) so their logging lifecycles are independent.
+This runner requires a fresh output path and uses a single Goggles manifest.
+Prefix `<split>/<seed>-<teacher>` is used under `images/` and `vector_fields/`.
+For pair `j`, `images/<prefix>/frame_{j-1}.png` and `frame_j.png` are labeled
+by `vector_fields/<prefix>/truth_j.npy`, an `(H, W, 2)` float32 array of pixel
+`(x, y)` displacement. Configuration, episode and completion artifacts are
+in `artifacts/`; `log.jsonl` records their relative paths and pair diagnostics.
 
-`collect_splits=[test]` explicitly collects the held-out cohort. Do not add
-those episodes to training or validation. Teacher choices are
-`whole_frame_oracle`, `specialist0`, `specialist1`, `reference`, and
-`ideal_pair`. The oracle chooses between the first two library entries by
-whole-frame endpoint error; the independent reference is entry two.
+The default collects train/validation; `collect_splits=[test]` opts into the
+held-out cohort. Never train on those seeds. Unlike campaign collection,
+standalone collection stores every dense label: the nominal 90 × 380 pairs
+need about **67 GiB for labels alone**, plus PNGs and logs. This standalone
+layout is for general downstream consumers; use `pipeline --stage collect`
+for resumable ART campaign inputs.
 
-## Data contract
-
-Goggles' `LocalStorageHandler` writes all artifacts and the `log.jsonl`
-manifest. No experiment-specific serializer, cache, dataset class or logger
-handler is introduced. Emissions use synchronous handoff for backpressure;
-collection calls `gg.finish()` to drain the transport and finalize storage.
-
-For prefix `<split>/<seed>-<teacher>` and `N` command intervals:
-
-| Path | Contents |
-| --- | --- |
-| `artifacts/config_0.json` | Schema version 1, resolved study and collected splits |
-| `artifacts/<prefix>/episode_0.json` | Physical/image seeds, initial amplitudes, viscosity and pulse realization |
-| `images/<prefix>/frame_0.png` … `frame_N.png` | Lossless uint8 grayscale particle images |
-| `vector_fields/<prefix>/truth_1.npy` … `truth_N.npy` | Dense `(H, W, 2)` material displacements in pixel `(x, y)` units |
-| `log.jsonl` | Goggles events with split, seed, teacher, step and relative artifact paths |
-| `artifacts/<prefix>/complete_N.json` | Number of successfully simulated pairs |
-
-Pair `j` (one-based) consists of frames `j-1` and `j`, labelled by
-`truth_j.npy`. Pair 1 is the initial unforced exposure interval
-`[-cadence, 0]`. A metric event at step `j` has command time
-`(j-1) * cadence`. Its `commands` apply to the **next** interval, never to the
-pair used to compute them. The last command's response is recorded in RMS
-samples, but its subsequent image pair is outside this training dataset.
-
-Metric payloads contain `commands`, `choice` (`-1` for ideal feedback),
-`epe`, `window_epe`, `observed`, `ideal_observed`, `modal_estimates` and `rms`.
-The three-entry EPE arrays follow the configured specialist0, specialist1,
-reference order. Modal estimates flatten the `(3, 2)` coefficient array in
-that same order. RMS contains both endpoints and all PDE substeps of the
-following held-command interval; neighboring rows share an endpoint.
-Ground-truth flow is the integrated material displacement, not instantaneous
-endpoint velocity. PNGs retain the renderer's original pixel values.
-
-Read the generated files using standard tools, for example:
-
-```python
-from pathlib import Path
-
-import cv2
-import numpy as np
-
-root = Path("/tmp/quieting-smoke")
-prefix = "train/41000-ideal_pair"
-previous = cv2.imread(str(root / "images" / prefix / "frame_0.png"), 0)
-current = cv2.imread(str(root / "images" / prefix / "frame_1.png"), 0)
-truth = np.load(root / "vector_fields" / prefix / "truth_1.npy")
-```
-
-These images and labels are inputs for downstream estimator training.
-The old PR #27 `images.npy`/`trajectory.npz` campaign layout is not the output
-format here; its training and paper scripts need an adapter to consume this
-Goggles dataset. Existing archived campaigns remain valid at their original
-FlowGym commit.
+Both recorders share the same rollout and Goggles pair writer. Goggles owns
+image/vector-field encoding, metric serialization and shutdown draining.
+Only compact campaign arrays and atomic resumption metadata retain the
+original experiment's specialized persistence.
 
 ## Validation
 
 ```bash
+# Public runtime: physics, scoring and standalone Goggles collection.
 PYTHONPATH=src JAX_PLATFORMS=cpu uv run pytest \
   tests/units/experiments/test_quieting_physics.py \
   tests/units/experiments/test_quieting_collection.py
+
+# Opt-in runtime: real collection, training, checkpoint resume, evaluation,
+# original/screen/confirmation cohorts, rescoring and corrupted artifacts.
+PYTHONPATH=src JAX_PLATFORMS=cpu uv run --with "$QUIETING_FLOWGYM" pytest \
+  tests/units/experiments/test_quieting_pipeline.py
 ```
 
-Tests check analytic shear decay, periodic sampling, incompressibility,
-forcing and PID signs, original seeded realizations, disjoint cohorts, and
-real collection through a separate Goggles host. The collection test reads
-back the PNG/NumPy files and event stream after process shutdown.
+Campaign tests skip explicitly when ART of PIV is absent. Reduced tests
+validate execution and contracts; they do not claim a new full-resolution
+paper reproduction. Paper-side figure/table/TeX generation remains external.

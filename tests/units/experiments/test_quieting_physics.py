@@ -1,15 +1,18 @@
-"""Quieting physics, causal feedback and paired seed invariants."""
+"""Physical and reporting invariants of the quieting experiment."""
 
 from dataclasses import replace
 from pathlib import Path
 
+import goggles as gg
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from experiments.quieting.config import load_study
 from experiments.quieting.episode import sample_episode
+from experiments.quieting.metrics import score, summarize
 from experiments.quieting.physics import PID, Solver, sample_periodic
+from experiments.quieting.sensitivity import configure
 
 CONFIG = Path("src/experiments/quieting/configs/nominal.yaml")
 
@@ -58,6 +61,35 @@ def test_periodic_sampling() -> None:
     )
 
 
+def test_capture_cost_and_paired_units() -> None:
+    """Time fractions include actuator effort and use paired pp differences."""
+    objective = replace(
+        load_study(CONFIG).objective, tolerance=0.5, hold=1.0, effort_weight=0.1
+    )
+    result = score(
+        np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+        np.ones((2, 2)),
+        1.0,
+        np.ones(2),
+        objective,
+    )
+    assert result["cost"] == pytest.approx(0.325), "Normalize by horizon"
+    assert result["usable"] == pytest.approx(0.875), "Use true substep RMS"
+    assert result["settled"], "Final in-band run exceeds the hold requirement"
+    summary = summarize(
+        {
+            "reference": [result],
+            "specialist0": [{**result, "cost": 0.2, "usable": 1.0}],
+        }
+    )
+    assert summary["specialist0"]["cost_delta_pp"] == pytest.approx(
+        -12.5
+    ), "Cost improvement must be signed percentage points"
+    assert summary["specialist0"]["usable_delta_pp"] == pytest.approx(
+        12.5
+    ), "Usable-time improvement must be signed percentage points"
+
+
 def test_nonintegral_timing_rejected() -> None:
     """A requested cadence must not be silently rounded to PDE steps."""
     with pytest.raises(ValueError, match="cadence"):
@@ -71,6 +103,20 @@ def test_disjoint_splits_required(tmp_path: Path) -> None:
     path.write_text(text)
     with pytest.raises(ValueError, match="disjoint"):
         load_study(path)
+
+
+def test_work_area_ablation_keeps_forcing_and_feedback_fixed() -> None:
+    """Changing the scored area must not change the physical actuator forces."""
+    study = load_study(CONFIG)
+    study = replace(study, task=replace(study.task, grid=64, fine_mode=8))
+    changed = configure(study, "task.window_width", study.task.window_width / 2)
+    original = Solver(study.task, study.task.centers[0])
+    variant = Solver(changed.task, changed.task.centers[0])
+    np.testing.assert_array_equal(original.forces, variant.forces)
+    np.testing.assert_array_equal(original.templates, variant.templates)
+    assert (
+        variant.window.shape[0] == original.window.shape[0] // 2
+    ), "Only the charged work area should shrink"
 
 
 def test_ideal_pair_is_material_displacement() -> None:
@@ -165,6 +211,16 @@ def test_filtered_derivative_and_command_hold() -> None:
         -study.controller.kp * measured - study.controller.kd * derivative
     )
     np.testing.assert_allclose(controller.command(measured), expected)
+
+
+def test_nonparallel_configuration_rejected(tmp_path: Path) -> None:
+    """Reject obsolete nonparallel experiment configurations."""
+    raw = dict(gg.load_configuration(str(CONFIG)))
+    raw["task"]["perturbation"] = 0.0001
+    path = tmp_path / "nonparallel.yaml"
+    gg.save_configuration(gg.PrettyConfig(raw), str(path))
+    with pytest.raises(TypeError, match="perturbation"):
+        load_study(path)
 
 
 def test_initial_flow_is_parallel_shear() -> None:

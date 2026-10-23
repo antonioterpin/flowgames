@@ -2,8 +2,10 @@
 
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 import goggles as gg
+import numpy as np
 
 from flowgames.logging import attach_console
 
@@ -81,35 +83,7 @@ def _collect_episode(
         async_mode=False,
     )
     for step, pair in enumerate(experiment.rollout(method, seed), start=1):
-        if step == 1:
-            logger.image(
-                pair["previous"],
-                step=0,
-                name=f"{prefix}/frame",
-                async_mode=False,
-            )
-        logger.image(
-            pair["current"],
-            step=step,
-            name=f"{prefix}/frame",
-            async_mode=False,
-        )
-        logger.vector_field(
-            pair["truth"],
-            step=step,
-            name=f"{prefix}/truth",
-            async_mode=False,
-        )
-        logger.push(
-            {
-                k: v
-                for k, v in pair.items()
-                if k not in {"previous", "current", "truth"}
-            },
-            step=step,
-            time=(step - 1) * study.task.cadence,
-            async_mode=False,
-        )
+        log_pair(logger, pair, step, prefix, study.task.cadence)
     logger.artifact(
         {"pairs": study.task.intervals},
         step=study.task.intervals,
@@ -117,3 +91,57 @@ def _collect_episode(
         format="json",
         async_mode=False,
     )
+
+
+def log_pair(
+    logger: gg.GogglesLogger,
+    pair: dict[str, Any],
+    step: int,
+    prefix: str,
+    cadence: float,
+    *,
+    save_images: bool = True,
+    save_truth: bool = True,
+) -> None:
+    """Record a completed pair through the standard Goggles media API."""
+    prefix = f"{prefix}/" if prefix else ""
+    if save_images:
+        if step == 1:
+            logger.image(
+                pair["previous"],
+                step=0,
+                name=f"{prefix}frame",
+                async_mode=False,
+            )
+        logger.image(
+            pair["current"], step=step, name=f"{prefix}frame", async_mode=False
+        )
+    if save_truth:
+        logger.vector_field(
+            pair["truth"], step=step, name=f"{prefix}truth", async_mode=False
+        )
+    logger.push(
+        {
+            name: (
+                np.asarray(pair[name]).reshape(-1)
+                if name == "modal_estimates"
+                else pair[name]
+            )
+            for name in RECORDS
+        },
+        step=step,
+        time=(step - 1) * cadence,
+        async_mode=False,
+    )
+
+
+RECORDS = (
+    "rms",
+    "commands",
+    "choice",
+    "epe",
+    "window_epe",
+    "observed",
+    "ideal_observed",
+    "modal_estimates",
+)
