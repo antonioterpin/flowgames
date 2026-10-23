@@ -6,9 +6,8 @@ targets, each in [-1, 1]: +/-1 is the joints' +/-5 deg. It does not see
 its previous action: the measured angles already show where the joints
 are going. The run's ``mode`` names the reward it is scored by.
 
-``agent0`` is PPO or Dreamer, which learn its pose, or the pose oracle,
-which holds a given one: the offline optimum, to check the whole chain
-against its known lift over drag.
+Each builder below makes ``agent0``'s process config for one agent type,
+and every type sees and commands the same.
 """
 
 from __future__ import annotations
@@ -140,8 +139,8 @@ def build_dreamer_agent_config(
 ) -> dict[str, Any]:
     """Build the Dreamer agent config dict for foil_control.
 
-    Dreamer sees and commands what PPO does, through the shared Dreamer
-    agent (``experiments.shared.agents.dreamer``).
+    Dreamer runs through the shared Dreamer agent
+    (``experiments.shared.agents.dreamer``).
 
     Args:
         max_episodes: Number of training episodes; with

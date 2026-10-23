@@ -5,9 +5,8 @@ episode, and the run's identity and length.
 
 The reset brings every joint home, to 0 deg in position mode, and waits
 until each has landed; then the environment waits ``reset_settle_s`` for
-the forces to follow the neutral foil. Nothing else: the foil_force law
-keeps no state over time, so there is no simulation to reset, and a tare
-is only right with the flow off, so the load cell keeps its zero.
+the forces to follow the neutral foil. Nothing else is reset, and the
+load cell is not tared: it keeps its zero.
 """
 
 from __future__ import annotations

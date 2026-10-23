@@ -1,7 +1,6 @@
-# Dreamer on a machine without NVIDIA GPUs: JAX on the CPU, one device for
-# both the policy and training, and the fork's smallest model, the size it
-# uses for observations that are numbers rather than images. For checking
-# the wiring; real training belongs on GPUs (``agent=dreamer``).
+# Dreamer on the CPU: JAX on one CPU device for both the policy and
+# training, with the fork's smallest model, the size it uses for
+# observations that are numbers rather than images.
 defaults:
   - dreamer
   - _self_

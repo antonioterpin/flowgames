@@ -1,8 +1,8 @@
 """Reward function registry for foil_control (setup_v1).
 
 ``lift_to_drag`` scores a step by the load cell's lift over its drag, drag
-floored at 1 mN, through the very function the offline optimum scores
-poses with: the reward and the known answer agree on what lift over drag
+floored at 1 mN, through ``optimum.lift_to_drag``, the function the
+offline search scores poses with, so the two agree on what lift over drag
 is. A step without finite forces raises rather than scores, so a broken
 chain stops the run instead of training on NaN.
 """

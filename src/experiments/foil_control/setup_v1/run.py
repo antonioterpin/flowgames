@@ -1,18 +1,13 @@
 r"""Hydra entry point for the foil_control experiment (setup_v1).
 
-The agent is selected with the ``agent=`` group: ``ppo`` and ``dreamer``
-learn, the pose oracle (``agent=oracle``) holds the offline optimum to
-check the chain. Dreamer runs on two NVIDIA GPUs by default;
-``agent=dreamer_cpu`` runs it on the CPU. In simulation
-(``FLOWGAMES_SIM=true``) the run hosts the water channel, whose
-``foil_force`` law needs NeuralFoil, the ``sim-foil`` extra.
+The agent is selected with the ``agent=`` group: each preset in
+``configs/agent/`` names its agent's type and settings.
 
 Usage:
 
 .. code-block:: console
 
-    $ FLOWGAMES_SIM=true uv run python -m \
-        experiments.foil_control.setup_v1.run agent=oracle
+    $ uv run python -m experiments.foil_control.setup_v1.run agent=oracle
 """
 
 from __future__ import annotations

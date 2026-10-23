@@ -1,10 +1,10 @@
 """Pose oracle for foil_control: one pose, held every step.
 
-The foil's counterpart of drag_control's scripted-sine oracle: a known
+The foil's counterpart of drag_control's scripted-sine oracle: a fixed
 policy driven through the unchanged environment, reset and reward, so the
-whole chain, from the joints through NeuralFoil and the load cell to the
-reward, can be checked with no learning in the loop. Holding the offline
-optimum, every settled step's reward should read its lift over drag.
+whole chain, from the joints through the load cell to the reward, can be
+checked with no learning in the loop. Once the joints have arrived, every
+step's reward is the held pose's lift over drag.
 
 Each episode is summed up at its end, in the log and, when the config
 names a ``summary_path``, as one JSON line in that file: its steps, its

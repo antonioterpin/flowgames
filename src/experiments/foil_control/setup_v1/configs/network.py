@@ -3,9 +3,7 @@
 Three nodes: the environment, the KSTX06plus foil's 7 joints and the load
 cell under it. The environment sends the foil its joint targets and both
 devices their commands; the foil sends back its joint angles, the load
-cell its lift and drag. In simulation the two devices meet only in the
-water channel: the foil pushes its shape under its node name, the law
-turns it into forces, and the load cell reads them.
+cell its lift and drag.
 """
 
 import os
