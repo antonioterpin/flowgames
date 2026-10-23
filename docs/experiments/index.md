@@ -10,6 +10,7 @@ This document describes the experiment structure, how to run experiments, and co
 configs/agents
 configs/network
 configs/environment
+quieting
 setup_v0/viewer_demo
 setup_v0/drag_control
 setup_v0/open_loop_optimization
@@ -101,6 +102,11 @@ per-experiment config folders would scatter a single device's config across the
 tree and only grows more confusing as devices and setups multiply. Each experiment
 still keeps its *own* configs -- network, agents, config groups, per-trial
 overrides -- under its `configs/` directory.
+
+### Simulation data collection
+
+[Quieting](quieting.md) collects persistent particle image pairs, exact
+material-displacement labels and control diagnostics through Goggles.
 
 ### Available experiments (setup v0)
 
