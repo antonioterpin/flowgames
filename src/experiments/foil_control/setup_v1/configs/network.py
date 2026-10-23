@@ -1,9 +1,10 @@
 """Network configuration for foil_control (setup_v1).
 
-Three nodes: the environment, the KSTX06plus foil's 7 joints and the load
-cell under it. The environment sends the foil its joint targets and both
-devices their commands; the foil sends back its joint angles, the load
-cell its lift and drag.
+Four nodes: the environment, the KSTX06plus foil's 7 joints, the load
+cell under it and the propellers that drive the flow. The environment
+sends the foil its joint targets and every device its commands; the foil
+sends back its joint angles, the load cell its lift and drag. The
+propellers publish only their info: no one observes their speeds.
 """
 
 import os
@@ -21,6 +22,7 @@ class Nodes:
     ENV = "environment"
     FOIL = "foil"
     LOADCELL = "loadcell"
+    PROPELLERS = "propellers"
 
 
 class Topics:
@@ -28,6 +30,7 @@ class Topics:
 
     FOIL_CMD = "foil.command"
     LOADCELL_CMD = "loadcell.command"
+    PROPELLERS_CMD = "propellers.command"
 
     FOIL_TARGET_ANGLES = "foil.target_angles"
 
@@ -51,6 +54,10 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             "port": int(os.getenv("FLOWGAMES_LOADCELL_PORT", "6002")),
             "host": "localhost",
         },
+        Nodes.PROPELLERS: {
+            "port": int(os.getenv("FLOWGAMES_PROPELLERS_PORT", "6003")),
+            "host": "localhost",
+        },
     },
     "connections": {
         Nodes.ENV: {
@@ -59,6 +66,9 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             ],
             Topics.LOADCELL_CMD: [
                 {"actor": Nodes.LOADCELL, "cb_name": "on_cmd"},
+            ],
+            Topics.PROPELLERS_CMD: [
+                {"actor": Nodes.PROPELLERS, "cb_name": "on_cmd"},
             ],
             Topics.FOIL_TARGET_ANGLES: [
                 {"actor": Nodes.FOIL, "cb_name": "on_actuation_command"},
@@ -76,6 +86,11 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             Topics.LOADCELL_FORCES: [
                 {"actor": Nodes.ENV, "cb_name": "on_loadcell_forces"},
             ],
+            Topics.INFO: [
+                {"actor": Nodes.ENV, "cb_name": "on_info"},
+            ],
+        },
+        Nodes.PROPELLERS: {
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},
             ],
