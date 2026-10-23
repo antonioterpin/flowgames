@@ -17,6 +17,7 @@ setup_v0/open_loop_optimization
 setup_v0/replay
 setup_v1/drag_control
 setup_v1/rl_quieting
+setup_v1/multielementwing_control
 setup_v1/open_loop_optimization
 setup_v1/replay
 ```
@@ -44,7 +45,8 @@ src/experiments/
 │   ├── rewards.py                # reusable reward implementations
 │   └── experiment_lifecycle.py   # env setup + shutdown coordination
 └── <experiment>/                 # open_loop_optimization · drag_control ·
-                                  # replay · viewer_demo
+                                  # multielementwing_control · replay ·
+                                  # viewer_demo
     ├── shared/                   # shared across this experiment's setups
     ├── setup_v0/                 # serial-setup wiring
     └── setup_v1/                 # CAN-setup wiring
@@ -126,12 +128,13 @@ Setup v0 runs on the serial setup: a single Maxon EPOS2 cylinder motor and an Ap
 
 ### Available experiments (setup v1)
 
-Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
+Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers), and the multielementwing for multielementwing control.
 
 | Experiment | Description |
 |---|---|
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
+| [Multielementwing control](setup_v1/multielementwing_control.md) | Closed-loop lift-to-drag control of two airfoils of the multielementwing with Dreamer, in steady flow from the propellers. |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 

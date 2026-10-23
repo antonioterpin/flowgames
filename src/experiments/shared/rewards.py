@@ -5,7 +5,9 @@ This module provides reusable reward functions commonly used across experiments.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import math
+from collections import deque
+from collections.abc import Callable, Sequence
 
 import numpy as np
 
@@ -96,6 +98,92 @@ def reward_drag_increase(
         torque_topic=torque_topic,
         reference_key=reference_key,
     )
+
+
+def make_lift_to_drag_reward(
+    *,
+    feedback_topic: str,
+    agent_id: str,
+    lift_indices: Sequence[int],
+    drag_indices: Sequence[int],
+    error_index: int,
+    window_steps: int,
+    min_drag: float,
+    lift_sign: float = 1.0,
+    drag_sign: float = 1.0,
+) -> Callable[[FlowGamesEnvironmentState], float]:
+    """Reward the lift-to-drag ratio over the last ``window_steps`` steps.
+
+    Each call reads the latest feedback sample, adds the sum of its lift
+    and the sum of its drag to the window, and returns
+    ``mean(lift) / max(mean(drag), min_drag)``. A sample whose error flag
+    is set, or with a NaN force, is left out; forces the sample does not
+    hold count as 0. The window empties when the agent's step count drops,
+    which happens when a new episode starts. Before any valid sample the
+    reward is 0.
+
+    Args:
+        feedback_topic: Topic key of the feedback in the latest
+            measurements.
+        agent_id: Agent whose ``n_steps`` marks the episode.
+        lift_indices: Feedback indices of the lift forces.
+        drag_indices: Feedback indices of the drag forces.
+        error_index: Feedback index of the flag marking invalid forces.
+        window_steps: Number of steps the means are taken over.
+        min_drag: Lower bound on the drag mean, so the ratio stays finite.
+        lift_sign: Factor on the measured lift, 1 or -1.
+        drag_sign: Factor on the measured drag, 1 or -1.
+
+    Returns:
+        A reward callable mapping an environment state to the ratio.
+
+    Raises:
+        ValueError: If ``window_steps`` is below 1 or ``min_drag`` is not
+            positive.
+    """
+    if window_steps < 1:
+        raise ValueError(
+            f"window_steps must be at least 1, got {window_steps}."
+        )
+    if not min_drag > 0:
+        raise ValueError(f"min_drag must be positive, got {min_drag}.")
+    window: deque[tuple[float, float]] = deque(maxlen=window_steps)
+    last_step = -1
+
+    def _force_sum(sample: np.ndarray, indices: Sequence[int]) -> float:
+        return float(sum(sample[i] for i in indices if i < sample.size))
+
+    def reward(state: FlowGamesEnvironmentState) -> float:
+        """Add the latest sample to the window and return the ratio.
+
+        Args:
+            state: Environment state with the agent's step count and the
+                latest feedback.
+
+        Returns:
+            The windowed lift-to-drag ratio, or 0 for an empty window.
+        """
+        nonlocal last_step
+        agent = state.agents.get(agent_id)
+        step = int(agent.n_steps) if agent is not None else 0
+        if step < last_step:
+            window.clear()
+        last_step = step
+        sample = np.asarray(
+            state.latest_measurements.get(feedback_topic, []), dtype=float
+        ).ravel()
+        flagged = error_index < sample.size and sample[error_index] >= 0.5
+        lift = lift_sign * _force_sum(sample, lift_indices)
+        drag = drag_sign * _force_sum(sample, drag_indices)
+        if not flagged and math.isfinite(lift) and math.isfinite(drag):
+            window.append((lift, drag))
+        if not window:
+            return 0.0
+        mean_lift = sum(w[0] for w in window) / len(window)
+        mean_drag = sum(w[1] for w in window) / len(window)
+        return mean_lift / max(mean_drag, min_drag)
+
+    return reward
 
 
 def make_replay_tracking_reward(
