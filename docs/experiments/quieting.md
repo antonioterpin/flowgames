@@ -87,12 +87,12 @@ separately using the same command above:
 4. **Report:** paired cost and usable-time differences from the fixed
    reference, and min–max ranges across router seeds (not confidence intervals).
 
-Completed episodes are reused only after identity and file-hash validation.
+Completed episodes are reused only after identity, event-stream and media-hash validation.
 Training resumes from the latest Orbax checkpoint, including optimizer state
 and the same seeded batch sequence. Configuration, source, dependency or
 device changes require a new output root. Partial episode attempts are
 recomputed; their deterministic media filenames replace the partial frames.
-Atomic `summary.json` is published only after storage is finalized.
+A Goggles `summary` artifact marks completion after the episode logger has drained.
 
 `collect`, `train`, and `evaluate` accept `--shard i --shards n`. Complete all
 workers of a stage before proceeding. Use distinct GPUs and short, unique
@@ -126,18 +126,26 @@ numerically unresolved cases retain explicit status in the results.
 
 | Path | Contents |
 | --- | --- |
-| `run.json` | Resolved study, source hashes (including installed FlowGym), dependency versions, device and numerical settings |
+| Root `log.jsonl` and its `run` artifact | Resolved study, source hashes, dependency versions, device and numerical settings |
 | `data/{train,validation}/<seed>-<teacher>/images/frame_*.png` | Lossless grayscale frames saved by Goggles |
-| Each episode's `log.jsonl`, `artifacts/episode_0.json` | Goggles metric stream and sampled physical realization |
-| Each episode's `trajectory.npz`, `summary.json` | Compact trajectory arrays, numerical diagnostics, scores, verified file hashes and completion marker |
-| `training/seed*/` | Orbax checkpoints, selected result, resumable training history and Goggles learning logs |
-| `evaluation/` | Paired own-loop test episodes; spatial snapshots only for the selected router's first test episode |
-| `results.json` | Paired episode differences and aggregate comparisons |
+| Each episode's `log.jsonl` | Per-pair commands, errors, feedback, specialist choices and the full RMS trace |
+| Each episode's `episode`, `complete` and `summary` artifacts | Physical realization, numerical diagnostics, scores and verified completion metadata |
+| `evaluation/<seed>-<method>/images/snapshot/` and `vector_fields/snapshot/` | Diagnostic image pairs and flow fields for the selected router's first test episode |
+| `training/seed*/log.jsonl` | Training metrics, resume events and the selected-checkpoint artifact |
+| `training/seed*/checkpoints/` | FlowGym/Orbax model and optimizer checkpoints |
+| Root `results` artifact | Paired episode differences and aggregate comparisons |
 
-The trainer reads Goggles PNGs lazily and reuses cached EPE from the compact
-trajectory arrays. Campaign collection does not save every dense truth field;
-training needs frames and cached errors. Evaluation snapshots, trajectory
-arrays and JSON reports are available for downstream analysis.
+Goggles owns event serialization, images, vector fields and JSON artifacts.
+The `payload` of each media or artifact event gives its path relative to the
+log directory. Per-pair metric events retain arrays directly; readers rebuild
+trajectories from events ordered by `step`. Training resume events discard
+metrics beyond the restored checkpoint before appending new measurements.
+
+The trainer reads Goggles PNGs lazily and takes cached specialist errors from
+the same metric events used for evaluation and rescoring. Campaign collection
+records frames and errors; standalone collection also records dense labels.
+The paper repository's parser converts the Goggles logs into figure and table
+inputs. FlowGym/Orbax owns checkpoint storage.
 
 ## Pair timing and units
 
@@ -147,11 +155,11 @@ under zero actuation. The metric event at step `j` has command time
 command's response is retained in RMS samples; its subsequent image pair is
 outside the training dataset.
 
-Trajectory arrays contain `commands`, `choice` (`-1` for ideal or uncontrolled
+Per-pair metric events contain `commands`, `choice` (`-1` for ideal or uncontrolled
 feedback), `epe`, `window_epe`, `observed`, `ideal_observed`, `modal_estimates`
 and `rms`. Library order is specialist0, specialist1, reference. Modal
-estimates have shape `(intervals, 3, 2)` in the trajectory and are flattened
-to six values per Goggles metric event. RMS includes both endpoints and every
+estimates are logged as six values per pair, in library order with two
+feedback coefficients per estimator. RMS includes both endpoints and every
 PDE substep of each held-command interval; neighboring rows share an endpoint.
 
 The state begins with broad and fine parallel-shear modes. The solver
@@ -189,8 +197,8 @@ for resumable ART campaign inputs.
 
 Both collection paths use the same environment, actor and Goggles pair writer. Goggles owns
 image/vector-field encoding, metric serialization and shutdown draining.
-Compact trajectory arrays and atomic completion metadata support campaign
-resuming and rescoring.
+The same event stream and completion artifacts support campaign resuming and
+rescoring.
 
 ## Validation
 

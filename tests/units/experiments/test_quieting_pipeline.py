@@ -10,8 +10,10 @@ import pytest
 
 from experiments.quieting.config import Study, load_study
 from experiments.quieting.pipeline import run
+from experiments.quieting.recording import read_trajectory
 from experiments.quieting.sensitivity import rescore, run_cases
-from experiments.quieting.training import Dataset, train
+from experiments.quieting.storage import read_artifact, read_events
+from experiments.quieting.training import Dataset, read_history, train
 
 
 @pytest.fixture(scope="module")
@@ -67,7 +69,7 @@ def completed_run(
 def test_complete_quieting_pipeline(completed_run: tuple[Study, Path]) -> None:
     """Real SynthPix, DIS and ART of PIV stages reuse completed results."""
     study, tmp_path = completed_run
-    first = json.loads((tmp_path / "results.json").read_text())
+    first = read_artifact(tmp_path, "results")
     second = run(study, tmp_path, "all")
     assert first == second, "Completed episodes and checkpoints must be reused"
     assert (
@@ -76,18 +78,18 @@ def test_complete_quieting_pipeline(completed_run: tuple[Study, Path]) -> None:
     assert (
         "art_of_piv" in first["methods"]
     ), "Export one ART of PIV interval row"
-    with np.load(tmp_path / "evaluation/30-reference/trajectory.npz") as data:
-        np.testing.assert_allclose(
-            data["rms"][1:, 0], data["rms"][:-1, -1], atol=1e-6
-        )
-        assert data["modal_estimates"].shape == (
-            study.task.intervals,
-            3,
-            2,
-        ), "Keep both feedback coefficients for every estimator and pair"
-        np.testing.assert_allclose(
-            data["observed"], data["modal_estimates"][:, 2], atol=1e-6
-        )
+    data = read_trajectory(tmp_path / "evaluation/30-reference")
+    np.testing.assert_allclose(
+        data["rms"][1:, 0], data["rms"][:-1, -1], atol=1e-6
+    )
+    assert data["modal_estimates"].shape == (
+        study.task.intervals,
+        3,
+        2,
+    ), "Keep both feedback coefficients for every estimator and pair"
+    np.testing.assert_allclose(
+        data["observed"], data["modal_estimates"][:, 2], atol=1e-6
+    )
     assert not list(
         tmp_path.glob("*.pdf")
     ), "Reports do not generate PDF figures"
@@ -97,12 +99,22 @@ def test_complete_quieting_pipeline(completed_run: tuple[Study, Path]) -> None:
     assert not (
         tmp_path / "evaluation/30-window_oracle"
     ).exists(), "The window oracle is evaluated in the sensitivity campaign"
-    for trajectory in (tmp_path / "evaluation").glob("*/trajectory.npz"):
-        with np.load(trajectory) as data:
-            assert ("images" in data) == (
-                trajectory.parent.name == "30-art0"
-            ), "Only the displayed ART of PIV trajectory needs spatial fields"
-    history = json.loads((tmp_path / "training/seed0/history.json").read_text())
+    for episode in (tmp_path / "evaluation").iterdir():
+        snapshots = [
+            e
+            for e in read_events(episode)
+            if e.get("extra.name", "").startswith("snapshot/")
+        ]
+        assert bool(snapshots) == (
+            episode.name == "30-art0"
+        ), "Only the selected router retains spatial fields"
+    assert not list(
+        tmp_path.rglob("trajectory.npz")
+    ), "Goggles events are the trajectory source"
+    assert not list(
+        tmp_path.rglob("history.json")
+    ), "Training metrics have one source"
+    history = read_history(tmp_path / "training/seed0")
     assert set(history[0]) == {
         "step",
         "loss",
@@ -130,8 +142,8 @@ def test_checkpoint_resume(
     shortened = replace(study, training=replace(study.training, steps=1))
     train(shortened, training, validation, 0, tmp_path)
     train(study, training, validation, 0, tmp_path)
-    expected = json.loads((root / "training/seed0/history.json").read_text())
-    actual = json.loads((tmp_path / "history.json").read_text())
+    expected = read_history(root / "training/seed0")
+    actual = read_history(tmp_path)
     assert (
         actual == expected
     ), "Resumed losses and validation results must match"
@@ -155,7 +167,7 @@ def test_sensitivity_and_rescoring(
         "reference",
         "whole_frame_oracle",
     }, "Screen only the comparison reported in the sensitivity tables"
-    scores = rescore(study, suite, root, tmp_path / "rescored.json")
+    scores = rescore(study, suite, root, tmp_path / "rescored")
     assert len(scores) == 2, "Rescore without recollecting trajectories"
 
 
@@ -165,8 +177,10 @@ def test_corrupted_episode_rejected(
     """A report cannot silently use an incomplete or corrupted trajectory."""
     study, root = completed_run
     shutil.copytree(root, tmp_path, dirs_exist_ok=True)
-    trajectory = tmp_path / "evaluation/30-reference/trajectory.npz"
-    trajectory.write_bytes(b"corrupt")
+    trajectory = tmp_path / "evaluation/30-reference/log.jsonl"
+    trajectory.write_text(
+        trajectory.read_text().replace('"rms": [', '"rms": [999,', 1)
+    )
     with pytest.raises(ValueError, match="mismatch"):
         run(study, tmp_path, "report")
 
@@ -188,10 +202,8 @@ def test_original_cohort(
     assert (
         "window_oracle" in results["nominal"]["methods"]
     ), "Sensitivity baselines include the window oracle"
-    with np.load(
-        tmp_path / "original/nominal/60-uncontrolled/trajectory.npz"
-    ) as data:
-        np.testing.assert_array_equal(data["commands"], 0)
+    data = read_trajectory(tmp_path / "original/nominal/60-uncontrolled")
+    np.testing.assert_array_equal(data["commands"], 0)
 
 
 def test_confirmation_cohort(
@@ -225,7 +237,7 @@ def test_partial_collection_retry(
     study, root = completed_run
     shutil.copytree(root, tmp_path, dirs_exist_ok=True)
     episode = tmp_path / "data/train/10-ideal_pair"
-    (episode / "summary.json").unlink()
+    (episode / "artifacts/summary_0.json").unlink()
     frame = episode / "images/frame_0.png"
     original = frame.read_bytes()
     frame.write_bytes(b"partial")

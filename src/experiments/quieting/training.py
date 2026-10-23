@@ -1,6 +1,5 @@
 """Train the FlowGym ART of PIV classifier on cached teacher trajectories."""
 
-import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,9 +15,11 @@ from flowgym.make import load_model, make_manager
 from flowgym.types import CachePayload, SupervisedExperience
 from numpy.typing import NDArray
 
-from .artifacts import completed, digest, file_digest, write_json
+from .artifacts import completed, digest, file_digest
 from .config import Study
 from .imaging import PairEstimator
+from .recording import read_trajectory
+from .storage import read_artifact, read_events
 
 
 def select_seed(study: Study, root: Path) -> int:
@@ -33,8 +34,8 @@ def select_seed(study: Study, root: Path) -> int:
     """
     return min(
         study.training.seeds,
-        key=lambda seed: json.loads(
-            (root / "training" / f"seed{seed}" / "result.json").read_text()
+        key=lambda seed: read_artifact(
+            root / "training" / f"seed{seed}", "result"
         )["validation_epe"],
     )
 
@@ -55,15 +56,14 @@ class Dataset:
         errors = []
         self.seeds: set[int] = set()
         for path in paths:
-            summary = json.loads((path / "summary.json").read_text())
+            summary = read_artifact(path, "summary")
             completed(path, summary["identity"])
             self.seeds.add(summary["episode"]["seed"])
             frames = sorted(
                 (path / "images").glob("frame_*.png"),
                 key=lambda p: int(p.stem.rsplit("_", 1)[1]),
             )
-            with np.load(path / "trajectory.npz") as data:
-                epe = data["epe"][:, :2]
+            epe = read_trajectory(path)["epe"][:, :2]
             if len(frames) != len(epe) + 1:
                 raise ValueError(f"Image/label length mismatch: {path}")
             self.frames.append(frames)
@@ -185,11 +185,18 @@ def _train(
             model.q_estimate(pairs[:, 0], pairs[:, 1], st), -1
         )
     )
-    history_path = directory / "history.json"
-    history = (
-        json.loads(history_path.read_text()) if history_path.exists() else []
+    logger = gg.get_logger(
+        __name__,
+        scope=f"flowgames.experiments.quieting.training.seed{seed}",
+        with_metrics=True,
     )
-    history = [entry for entry in history if entry["step"] <= start]
+    logger.artifact(
+        {"step": start},
+        step=start,
+        name="resume",
+        format="json",
+        async_mode=False,
+    )
     keys = jax.random.split(jax.random.PRNGKey(seed + 100), config.batch_size)
     with Checkpointer(
         directory, model, config=CheckpointConfig(metric_key="mean_epe")
@@ -231,13 +238,11 @@ def _train(
                 metrics = {"mean_epe": mean_epe}
                 checkpointer.on_validation(state, step, metrics)
                 checkpointer.save_periodic(state, step)
-                history.append({"step": step, "loss": float(loss), **metrics})
-                write_json(history_path, history)
-                gg.get_logger(
-                    __name__,
-                    scope=f"flowgames.experiments.quieting.training.seed{seed}",
-                    with_metrics=True,
-                ).push(history[-1], step=step, async_mode=False)
+                logger.push(
+                    {"loss": float(loss), **metrics},
+                    step=step,
+                    async_mode=False,
+                )
         best = checkpointer.best_step
         result = {
             "step": config.steps,
@@ -246,7 +251,13 @@ def _train(
         }
     if best is None:
         raise RuntimeError("No validation-selected checkpoint was saved")
-    write_json(directory / "result.json", result)
+    logger.artifact(
+        result,
+        step=config.steps,
+        name="result",
+        format="json",
+        async_mode=False,
+    )
     return result
 
 
@@ -263,7 +274,7 @@ def load_selector(study: Study, directory: Path) -> tuple[PairEstimator, str]:
     Raises:
         ValueError: If training has not reached the configured final step.
     """
-    result = json.loads((directory / "result.json").read_text())
+    result = read_artifact(directory, "result")
     if result["step"] != study.training.steps:
         raise ValueError(f"Training is incomplete: {directory}")
     model = build_router(study, directory)
@@ -298,7 +309,7 @@ def train(
     """Train/resume with FlowGym checkpoints and Goggles learning metrics."""
     scope = f"flowgames.experiments.quieting.training.seed{seed}"
     try:
-        gg.attach(gg.LocalStorageHandler(directory / "logs"), scopes=[scope])
+        gg.attach(gg.LocalStorageHandler(directory), scopes=[scope])
         return _train(study, training, validation, seed, directory)
     finally:
         gg.finish()
@@ -309,3 +320,14 @@ def _read_frame(path: Path) -> NDArray[np.uint8]:
     if image is None:
         raise ValueError(f"Cannot decode collected frame: {path}")
     return np.asarray(image, dtype=np.uint8)
+
+
+def read_history(directory: Path) -> list[dict[str, Any]]:
+    """Read training metrics, discarding events rolled back by a resume."""
+    history = []
+    for event in read_events(directory):
+        if event["kind"] == "artifact" and event.get("extra.name") == "resume":
+            history = [row for row in history if row["step"] <= event["step"]]
+        elif event["kind"] == "metric" and "mean_epe" in event["payload"]:
+            history.append({"step": event["step"], **event["payload"]})
+    return history

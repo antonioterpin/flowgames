@@ -1,4 +1,4 @@
-"""Goggles media and compact trajectory recording for quieting actors."""
+"""Goggles image pairs, physical diagnostics and actor measurements."""
 
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -10,8 +10,8 @@ import numpy as np
 
 from flowgames.sim_water_channel.quieting_config import sample_episode
 
-from .artifacts import write_json
 from .config import Study
+from .storage import read_events
 
 SCOPE = "flowgames.experiments.quieting"
 
@@ -70,6 +70,23 @@ RECORDS = (
 )
 
 
+def read_trajectory(root: Path) -> dict[str, Any]:
+    """Reconstruct per-pair arrays from the Goggles metric events."""
+    events = [
+        event
+        for event in read_events(root)
+        if event["kind"] == "metric" and "rms" in event["payload"]
+    ]
+    if [event["step"] for event in events] != list(range(1, len(events) + 1)):
+        raise ValueError(f"Missing or duplicated quieting pairs: {root}")
+    data = {
+        key: np.asarray([event["payload"][key] for event in events])
+        for key in RECORDS
+    }
+    data["modal_estimates"] = data["modal_estimates"].reshape(-1, 3, 2)
+    return data
+
+
 def record_episode(
     study: Study, job: dict[str, Any], pairs: Iterator[dict[str, Any]]
 ) -> None:
@@ -91,8 +108,6 @@ def record_episode(
         format="json",
         async_mode=False,
     )
-    records: dict[str, list[Any]] = {key: [] for key in RECORDS}
-    snapshots: dict[str, list[Any]] = {}
     numerics: dict[str, float] = {}
     count = 0
     for count, pair in enumerate(pairs, start=1):
@@ -105,24 +120,34 @@ def record_episode(
             save_images=job.get("save_images", True),
             save_truth=job.get("save_truth", True),
         )
-        if job.get("trajectory", False):
-            for key in RECORDS:
-                records[key].append(pair[key])
-            for key, value in pair["_snapshot"].items():
-                snapshots.setdefault(key, []).append(value)
-            numerics = pair["_numerics"] or numerics
+        snapshot = pair["_snapshot"]
+        if snapshot:
+            for image in ("previous", "current"):
+                logger.image(
+                    pair[image],
+                    step=count,
+                    name=f"snapshot/{image}",
+                    async_mode=False,
+                )
+            for field in ("truth", "velocity"):
+                logger.vector_field(
+                    snapshot[field],
+                    step=count,
+                    name=f"snapshot/{field}",
+                    async_mode=False,
+                )
+            for index, estimate in enumerate(snapshot["estimates"]):
+                logger.vector_field(
+                    estimate,
+                    step=count,
+                    name=f"snapshot/estimate{index}",
+                    async_mode=False,
+                )
+        numerics = pair["_numerics"] or numerics
     if count != study.task.intervals:
         raise RuntimeError(f"Incomplete quieting episode: {count} pairs")
-    if job.get("trajectory", False):
-        output = Path(job["output"])
-        np.savez_compressed(
-            output / "trajectory.npz",
-            allow_pickle=False,
-            **{k: np.asarray(v) for k, v in (records | snapshots).items()},
-        )
-        write_json(output / "recording.json", {"numerics": numerics})
     logger.artifact(
-        {"pairs": count},
+        {"pairs": count, "numerics": numerics},
         step=count,
         name=f"{name}complete",
         format="json",

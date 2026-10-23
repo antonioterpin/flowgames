@@ -1,6 +1,5 @@
 """Verified campaign episodes using the shared rollout and Goggles recorder."""
 
-import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -11,12 +10,13 @@ import numpy as np
 from flowgames.logging import attach_console
 from flowgames.sim_water_channel.quieting_config import sample_episode
 
-from .artifacts import completed, digest, file_digest, write_json
+from .artifacts import completed, digest, file_digest
 from .config import Study
 from .episode import BASELINES
 from .metrics import score
-from .recording import SCOPE
+from .recording import SCOPE, read_trajectory
 from .runtime import run_jobs
+from .storage import log_artifact, read_artifact, read_events
 
 
 def run_episode(
@@ -33,8 +33,8 @@ def run_episode(
 ) -> dict[str, Any]:
     """Run or verify a complete episode and save campaign report artifacts.
 
-    Goggles stores lossless images, metrics and metadata. Compact trajectory
-    arrays support rescoring, and completion hashes validate episode reuse.
+    Goggles stores images, metrics, fields and metadata. Completion hashes
+    validate the event stream and its referenced media before episode reuse.
     Partial attempts are overwritten under the run identity already verified
     by the stage runner.
     """
@@ -52,7 +52,7 @@ def run_episode(
     # A retry replaces this episode's manifest; deterministic media names
     # overwrite the partial attempt's frames without duplicating events.
     (output / "log.jsonl").unlink(missing_ok=True)
-    (output / "recording.json").unlink(missing_ok=True)
+    (output / "artifacts/summary_0.json").unlink(missing_ok=True)
     scope = f"{SCOPE}.episode.{seed}.{method}"
     try:
         attach_console()
@@ -65,7 +65,6 @@ def run_episode(
                     "method": method,
                     "output": str(output.resolve()),
                     "scope": scope,
-                    "trajectory": True,
                     "save_images": save_images,
                     "save_truth": False,
                     "save_fields": save_fields,
@@ -76,19 +75,18 @@ def run_episode(
         )
     finally:
         gg.finish()
-    recording = output / "recording.json"
-    numerics = json.loads(recording.read_text())["numerics"]
-    recording.unlink()
-    with np.load(output / "trajectory.npz") as data:
-        arrays = {key: data[key] for key in ("rms", "commands")}
+    recording = read_artifact(output, "complete")
+    if recording["pairs"] != study.task.intervals:
+        raise ValueError(f"Incomplete quieting episode: {output}")
+    arrays = read_trajectory(output)
     result = {
-        "schema_version": 3,
+        "schema_version": 4,
         "identity": identity,
         "run_identity": run_identity,
         "checkpoint": checkpoint,
         "method": method,
         "episode": asdict(sample_episode(study.task, seed)),
-        "numerics": numerics,
+        "numerics": recording["numerics"],
         "metrics": score(
             arrays["rms"],
             arrays["commands"],
@@ -96,11 +94,12 @@ def run_episode(
             np.asarray(study.controller.bounds),
             study.objective,
         ),
+        "events": digest(read_events(output)),
         "files": {
             str(path.relative_to(output)): file_digest(path)
             for path in sorted(output.rglob("*"))
-            if path.is_file() and path.name != "summary.json"
+            if path.is_file() and path.name != "log.jsonl"
         },
     }
-    write_json(output / "summary.json", result)
+    log_artifact(output, "summary", result)
     return result

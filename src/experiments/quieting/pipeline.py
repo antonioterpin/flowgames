@@ -5,15 +5,15 @@ Run from the repository root with:
 """
 
 import argparse
-import json
 from pathlib import Path
 from typing import Any
 
-from .artifacts import completed, prepare_run, write_json
+from .artifacts import completed, prepare_run
 from .campaign import run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import summarize
+from .storage import log_artifact, read_artifact
 from .training import (
     Dataset,
     load_selector,
@@ -40,7 +40,7 @@ def report(study: Study, root: Path) -> dict[str, Any]:
         records[name] = []
         for seed in study.splits["test"]:
             path = root / "evaluation" / f"{seed}-{name}"
-            summary = json.loads((path / "summary.json").read_text())
+            summary = read_artifact(path, "summary")
             completed(path, summary["identity"])
             records[name].append(summary["metrics"])
     per_method = summarize(records)
@@ -74,7 +74,7 @@ def report(study: Study, root: Path) -> dict[str, Any]:
             for i, bound in enumerate(("min", "max"))
         },
     }
-    write_json(root / "results.json", result)
+    log_artifact(root, "results", result)
     return result
 
 

@@ -117,8 +117,6 @@ class QuietingActor:
                 and step % study.snapshot_stride == 0
             ):
                 snapshot = {
-                    "snapshot_step": step,
-                    "images": np.asarray(jnp.stack([previous, current])),
                     "truth": np.asarray(truth),
                     "estimates": np.asarray(flows),
                     "velocity": observation["velocity"],

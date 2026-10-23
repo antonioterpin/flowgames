@@ -1,7 +1,6 @@
 """One-factor task sensitivity and rescoring of unchanged trajectories."""
 
 import argparse
-import json
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -10,11 +9,13 @@ import goggles as gg
 import jax
 import numpy as np
 
-from .artifacts import completed, digest, prepare_run, write_json
+from .artifacts import completed, digest, prepare_run
 from .campaign import run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import score, summarize
+from .recording import read_trajectory
+from .storage import log_artifact, read_artifact
 
 HERE = Path(__file__).resolve().parent
 METHODS = {
@@ -25,13 +26,14 @@ METHODS = {
 
 
 def _record_suite(study: Study, suite: dict[str, Any], root: Path) -> None:
-    path = root / "suite.json"
     payload = {"study": asdict(study), "suite": suite}
-    if path.exists() and digest(json.loads(path.read_text())) != digest(
-        payload
-    ):
+    try:
+        existing = read_artifact(root, "suite")
+    except FileNotFoundError:
+        log_artifact(root, "suite", payload)
+        return
+    if digest(existing) != digest(payload):
         raise ValueError(f"Sensitivity settings changed: {root}")
-    write_json(path, payload)
 
 
 def configure(study: Study, parameter: str, value: float | int) -> Study:
@@ -163,7 +165,7 @@ def run_cases(
             result["status"] = "complete" if resolved else "unresolved"
         except FloatingPointError as error:
             result.update(status="nonfinite", error=str(error))
-        write_json(directory / "results.json", result)
+        log_artifact(directory, "results", result)
         results[name] = result
         print(f"{phase}/{name}: {result['status']}", flush=True)
         jax.clear_caches()
@@ -184,7 +186,7 @@ def rescore(
         study: Configuration that generated the source trajectories.
         suite: Declared scoring ranges.
         source: Completed nominal run directory.
-        output: Destination JSON file.
+        output: Destination Goggles log directory.
         original: Rescore sensitivity baselines instead of ART evaluation.
 
     Returns:
@@ -193,7 +195,7 @@ def rescore(
     Raises:
         ValueError: If a rescoring horizon exceeds the recorded trajectory.
     """
-    _record_suite(study, suite, output.parent)
+    _record_suite(study, suite, output)
     if original:
         study = replace(
             study,
@@ -207,10 +209,10 @@ def rescore(
         for seed in study.splits["test"]:
             parent = source if original else source / "evaluation"
             directory = parent / f"{seed}-{method}"
-            summary = json.loads((directory / "summary.json").read_text())
+            summary = read_artifact(directory, "summary")
             completed(directory, summary["identity"])
-            with np.load(directory / "trajectory.npz") as data:
-                trajectories[method].append((data["rms"], data["commands"]))
+            data = read_trajectory(directory)
+            trajectories[method].append((data["rms"], data["commands"]))
     results = {}
     for parameter, values in suite["rescore"].items():
         for value in values:
@@ -245,7 +247,7 @@ def rescore(
                     )
                     records[method].append(result)
             results[f"{parameter}-{value}"] = summarize(records)
-    write_json(output, results)
+    log_artifact(output, "rescored", results)
     return results
 
 
@@ -281,7 +283,7 @@ def main() -> None:
             study,
             suite,
             source,
-            args.output / "rescored.json",
+            args.output,
             original=args.original,
         )
     else:
