@@ -6,15 +6,14 @@ targets, each in [-1, 1]: +/-1 is the joints' +/-5 deg. It does not see
 its previous action: the measured angles already show where the joints
 are going. The run's ``mode`` names the reward it is scored by.
 
-``agent0`` is PPO, which learns its pose, or the pose oracle, which holds
-a given one: the offline optimum, to check the whole chain against its
-known lift over drag.
+Each builder below makes ``agent0``'s process config for one agent type,
+and every type sees and commands the same.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
@@ -125,6 +124,54 @@ def build_ppo_agent_config(
         "model_save_path": model_save_path,
         "model_load_path": model_load_path,
         "eval_only": eval_only,
+    }
+
+
+def build_dreamer_agent_config(
+    *,
+    max_episodes: int,
+    max_steps_per_episode: int,
+    model_save_path: str,
+    logdir: str,
+    dreamer_configs: Sequence[str],
+    dreamer_overrides: Mapping[str, Any] | None = None,
+    model_load_path: str | None = None,
+) -> dict[str, Any]:
+    """Build the Dreamer agent config dict for foil_control.
+
+    Dreamer runs through the shared Dreamer agent
+    (``experiments.shared.agents.dreamer``).
+
+    Args:
+        max_episodes: Number of training episodes; with
+            ``max_steps_per_episode`` sets the run's steps.
+        max_steps_per_episode: Number of steps per episode.
+        model_save_path: Path where the trained model is saved.
+        logdir: Directory for Dreamer's logs and checkpoints.
+        dreamer_configs: Dreamer config blocks merged in order, from the
+            fork's ``configs.yaml`` (model sizes) and the shared overlay
+            (``flowgames``).
+        dreamer_overrides: Dreamer config keys applied after the blocks.
+        model_load_path: Optional checkpoint of a previous run to resume
+            from.
+
+    Returns:
+        The Dreamer agent config dict consumed by the agent process.
+    """
+    total_timesteps = max_episodes * max_steps_per_episode
+    return {
+        "env_wrapper_config": _env_wrapper_config(),
+        "total_timesteps": total_timesteps,
+        "steps": total_timesteps,
+        "verbose": 1,
+        "model_save_path": model_save_path,
+        "logdir": logdir,
+        "dreamer_configs": list(dreamer_configs),
+        "dreamer_overrides": dict(dreamer_overrides or {}),
+        # The wall-clock checkpoint timer stays off: the shared agent saves
+        # its checkpoints at episode boundaries.
+        "save_every": 0,
+        "model_load_path": model_load_path,
     }
 
 

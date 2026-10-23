@@ -2,15 +2,19 @@
 
 The agent sees the foil's measured joint angles and the load cell's lift
 and drag, and commands the 7 joint targets; PPO trains on whole episodes
-for the run's length. The reward is lift over drag by the very function
-the offline optimum scores poses with, and refuses a step it has no finite
-forces for. The agent's process launches through its registered launcher,
-and the shipped config trains PPO on a mode the reward registry knows.
+for the run's length, and so does Dreamer, through the shared Dreamer
+agent. The reward is lift over drag by the very function the offline
+optimum scores poses with, and refuses a step it has no finite forces for.
+The agent's process launches through its registered launcher, and the
+shipped config trains PPO on a mode the reward registry knows; Dreamer's
+presets run on two GPUs, or on the CPU.
 """
 
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 from typing import Any, cast
 
 import numpy as np
@@ -22,6 +26,7 @@ from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
+    build_dreamer_agent_config,
     build_ppo_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
@@ -45,6 +50,18 @@ def _ppo(**overrides: Any) -> dict[str, Any]:
     return build_ppo_agent_config(**{**settings, **overrides})
 
 
+def _dreamer(**overrides: Any) -> dict[str, Any]:
+    """Dreamer's config, with test settings unless overridden."""
+    settings: dict[str, Any] = {
+        "max_episodes": 4,
+        "max_steps_per_episode": 300,
+        "model_save_path": "run/model",
+        "logdir": "run/logs",
+        "dreamer_configs": ["flowgames", "size25m"],
+    }
+    return build_dreamer_agent_config(**{**settings, **overrides})
+
+
 def _state(forces: Any) -> FlowGamesEnvironmentState:
     """An environment state whose latest forces are ``forces``."""
     measurements = {} if forces is None else {Topics.LOADCELL_FORCES: forces}
@@ -53,14 +70,29 @@ def _state(forces: Any) -> FlowGamesEnvironmentState:
     )
 
 
-def _composed() -> dict[str, Any]:
+def _composed(*overrides: str) -> dict[str, Any]:
     """The run's shipped config, composed and resolved to a plain dict."""
     with initialize_config_module(
         config_module="experiments.foil_control.setup_v1.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config")
+        cfg = compose(config_name="config", overrides=list(overrides))
     return cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
+
+
+def _resolved_dreamer(agent: dict[str, Any]) -> Any:
+    """The Dreamer config the shared agent resolves from a preset."""
+    from experiments.shared.agents.dreamer import (  # noqa: PLC0415 - imports the DreamerV3 fork
+        runner,
+    )
+
+    return runner.build_config(
+        {
+            "dreamer_configs": agent["dreamer_configs"],
+            "dreamer_overrides": agent["dreamer_overrides"],
+            "logdir": "run/logs",
+        }
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -126,6 +158,47 @@ def test_ppo_trains_on_whole_episodes_for_the_runs_length() -> None:
     assert got == expected, f"Expected {expected}, got {got}"
 
 
+def test_dreamer_sees_and_commands_what_ppo_does() -> None:
+    """One bridge for every learner: same observation, same action."""
+    assert (
+        _dreamer()["env_wrapper_config"] == _ppo()["env_wrapper_config"]
+    ), "Dreamer must see and command exactly what PPO does"
+
+
+def test_dreamer_trains_on_whole_episodes_for_the_runs_length() -> None:
+    """Steps are episodes x steps; checkpoints only at episode boundaries."""
+    config = _dreamer(
+        max_episodes=5,
+        dreamer_configs=["flowgames", "size1m"],
+        dreamer_overrides={"jax": {"platform": "cpu"}},
+        model_load_path="old/ckpt",
+    )
+
+    expected = {
+        "total_timesteps": 5 * 300,
+        "steps": 5 * 300,
+        "save_every": 0,
+        "verbose": 1,
+        "model_save_path": "run/model",
+        "logdir": "run/logs",
+        "dreamer_configs": ["flowgames", "size1m"],
+        "dreamer_overrides": {"jax": {"platform": "cpu"}},
+        "model_load_path": "old/ckpt",
+    }
+    got = {key: config.get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+
+
+def test_dreamers_config_passes_the_shared_agents_checks() -> None:
+    """The shared Dreamer launcher accepts the foil's config as built."""
+    from experiments.shared.agents.dreamer.utils import (  # noqa: PLC0415 - imports the DreamerV3 fork
+        input_checks,
+    )
+
+    input_checks(_dreamer())
+    input_checks(_dreamer(dreamer_overrides={"jax": {"platform": "cpu"}}))
+
+
 # --------------------------------------------------------------------- #
 # The reward
 # --------------------------------------------------------------------- #
@@ -166,22 +239,46 @@ def test_the_reward_refuses_a_step_without_finite_forces(forces: Any) -> None:
 # --------------------------------------------------------------------- #
 # The agent's process
 # --------------------------------------------------------------------- #
-def test_the_agent_launches_through_its_registered_launcher() -> None:
-    """agent0 runs PPO with the config it is given."""
-    config = _ppo()
+@pytest.mark.parametrize(
+    ("agent_type", "launcher"),
+    [("ppo", "launch_ppo_agent"), ("dreamer", "launch_dreamer_agent")],
+)
+def test_the_agent_launches_through_its_registered_launcher(
+    agent_type: str, launcher: str
+) -> None:
+    """agent0 runs its type's learner with the config it is given."""
+    config = _dreamer() if agent_type == "dreamer" else _ppo()
 
-    process = build_process_configs(agent_type="ppo", agent_config=config)[
+    process = build_process_configs(agent_type=agent_type, agent_config=config)[
         Agents.AGENT_0
     ]
 
     assert process == {
         "type": "agent",
-        "launch_fn_name": "launch_ppo_agent",
+        "launch_fn_name": launcher,
         "config": config,
-    }, f"agent0 must launch PPO on its config, got {process}"
+    }, f"agent0 must launch {agent_type} on its config, got {process}"
     assert callable(
-        launcher_fns.get("launch_ppo_agent")
-    ), "PPO's launcher must be registered"
+        launcher_fns.get(launcher)
+    ), f"{agent_type}'s launcher must be registered"
+
+
+def test_dreamer_is_imported_only_when_launched() -> None:
+    """Building a run's launchers must not load the DreamerV3 fork."""
+    probe = (
+        "import sys\n"
+        "import experiments.foil_control.setup_v1.launcher_fns\n"
+        "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
+    )
+
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
 
 
 def test_an_unknown_agent_type_is_refused() -> None:
@@ -211,3 +308,55 @@ def test_the_shipped_config_trains_ppo_on_a_known_mode() -> None:
     assert (
         config["agent"] == expected
     ), f"The PPO preset must be {expected}, got {config['agent']}"
+
+
+def test_the_dreamer_preset_runs_the_shared_defaults() -> None:
+    """agent=dreamer: 50 episodes, policy on GPU 0, training on GPU 1."""
+    agent = _composed("agent=dreamer")["agent"]
+
+    expected = {
+        "type": "dreamer",
+        "max_episodes": 50,
+        "dreamer_configs": ["flowgames", "size25m"],
+        "dreamer_overrides": {},
+        "load_model": None,
+    }
+    assert agent == expected, f"The preset must be {expected}, got {agent}"
+    jax = _resolved_dreamer(agent).jax
+    assert (
+        jax.platform,
+        list(jax.policy_devices),
+        list(jax.train_devices),
+    ) == (
+        "cuda",
+        [0],
+        [1],
+    ), f"Dreamer must run on two GPUs by default, got {jax}"
+
+
+def test_the_dreamer_cpu_preset_runs_on_the_cpu() -> None:
+    """agent=dreamer_cpu: the same run, on one CPU device, a small model."""
+    agent = _composed("agent=dreamer_cpu")["agent"]
+
+    assert (agent["type"], agent["max_episodes"], agent["load_model"]) == (
+        "dreamer",
+        50,
+        None,
+    ), f"The CPU preset must be Dreamer's preset otherwise, got {agent}"
+    assert agent["dreamer_configs"] == [
+        "flowgames",
+        "size1m",
+    ], f"The CPU preset must use the smallest model, got {agent}"
+    config = _resolved_dreamer(agent)
+    assert (
+        config.jax.platform,
+        list(config.jax.policy_devices),
+        list(config.jax.train_devices),
+    ) == (
+        "cpu",
+        [0],
+        [0],
+    ), f"The CPU preset must put everything on the CPU, got {config.jax}"
+    assert (
+        config.agent.dyn.rssm.deter == 512
+    ), "The CPU preset must resolve to the fork's size1m model"

@@ -1,15 +1,14 @@
 """The foil's best pose for lift over drag, found offline.
 
-NeuralFoil has no dynamics, so at a fixed water speed the foil's lift over
-drag depends on its pose alone, and the best pose can be searched for
-directly: the known answer the first foil experiment checks its agent
-against. Each pose is scored as in a run: the simulated KSTX06plus's push
-for it, through the channel's ``foil_force`` law, as lift over drag with
-drag floored at 1 mN, as the reward computes it.
+The ``foil_force`` law has no dynamics, so at a fixed water speed its
+lift over drag depends on the pose alone, and the best pose can be
+searched for directly. Each pose is scored with the law's own numbers:
+the pose's shape (``shape_payload``) through ``shape_forces``, as lift
+over drag with drag floored at 1 mN, as the reward computes it.
 
 The search is SciPy's differential evolution over the 7 joint angles,
 each within ±5 deg, run for its whole budget of generations, then
-polished. It takes about 50 s with NeuralFoil (the ``sim-foil`` extra):
+polished. The law's default model, NeuralFoil, is the ``sim-foil`` extra:
 
 .. code-block:: console
 
@@ -33,7 +32,7 @@ from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS
 from flowgames.sim_water_channel.foil_force import shape_forces
 
 JOINT_LIMIT_DEG = JOINT_ANGLE_LIMIT_DEG
-# The physical setup's water at 300 RPM, as calibrated.
+# The water speed at 300 RPM, as calibrated.
 WATER_SPEED_M_S = 0.21312
 DRAG_FLOOR_MN = 1.0
 MAXITER = 150  # generations; seeds 0 and 1 agree on the best pose by then
@@ -175,8 +174,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         type=float,
         default=WATER_SPEED_M_S,
         help=(
-            "The water speed, m/s (default: %(default)s, the physical "
-            "setup's)."
+            "The water speed, m/s (default: %(default)s, the speed at "
+            "300 RPM)."
         ),
     )
     parser.add_argument(
