@@ -17,11 +17,22 @@ def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
     launch_ppo_agent(*args, **kwargs)
 
 
-# The agent's launcher is wrapped so stable_baselines3 is imported only when
-# the agent is launched, not when a run's configs are built.
+def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
+    """Resolve and call the Dreamer launcher lazily (imports the fork)."""
+    from experiments.shared.agents.dreamer import (  # noqa: PLC0415 - the DreamerV3 submodule (JAX) is imported at launch
+        launch_dreamer_agent,
+    )
+
+    launch_dreamer_agent(*args, **kwargs)
+
+
+# The learners' launchers are wrapped so stable_baselines3 and the DreamerV3
+# fork are imported only when their agent is launched, not when a run's
+# configs are built.
 launcher_fns: dict[str, Callable[..., None]] = {
     "launch_actuator": launch_actuator,
     "launch_load_cell": launch_load_cell,
     "launch_ppo_agent": _launch_ppo_agent,
+    "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_pose_oracle": launch_pose_oracle,
 }

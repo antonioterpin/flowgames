@@ -1,8 +1,10 @@
 r"""Hydra entry point for the foil_control experiment (setup_v1).
 
-The agent is selected with the ``agent=`` group: ``ppo`` learns, the pose
-oracle (``agent=oracle``) holds the offline optimum to check the chain. In
-simulation (``FLOWGAMES_SIM=true``) the run hosts the water channel, whose
+The agent is selected with the ``agent=`` group: ``ppo`` and ``dreamer``
+learn, the pose oracle (``agent=oracle``) holds the offline optimum to
+check the chain. Dreamer runs on two NVIDIA GPUs by default;
+``agent=dreamer_cpu`` runs it on the CPU. In simulation
+(``FLOWGAMES_SIM=true``) the run hosts the water channel, whose
 ``foil_force`` law needs NeuralFoil, the ``sim-foil`` extra.
 
 Usage:
@@ -30,6 +32,7 @@ from omegaconf import DictConfig, OmegaConf
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
+    build_dreamer_agent_config,
     build_pose_oracle_config,
     build_ppo_agent_config,
 )
@@ -98,14 +101,25 @@ def _agent_config(
             model_load_path=None if load_model is None else str(load_model),
             eval_only=bool(agent.get("eval", False)),
         )
+    if agent_type == "dreamer":
+        load_model = agent.get("load_model")
+        return build_dreamer_agent_config(
+            max_episodes=int(agent["max_episodes"]),
+            max_steps_per_episode=max_steps_per_episode,
+            model_save_path=os.path.join(output_dir, "model"),
+            logdir=os.path.join(output_dir, "logs"),
+            dreamer_configs=[str(name) for name in agent["dreamer_configs"]],
+            dreamer_overrides=dict(agent.get("dreamer_overrides") or {}),
+            model_load_path=None if load_model is None else str(load_model),
+        )
     if agent_type == "oracle":
         return build_pose_oracle_config(
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
     raise ValueError(
-        f"Unknown agent type {agent_type!r}; foil_control builds 'ppo' and "
-        "'oracle'."
+        f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
+        "'dreamer' and 'oracle'."
     )
 
 

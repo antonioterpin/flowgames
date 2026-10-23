@@ -1,0 +1,13 @@
+# Dreamer agent (DreamerV3, through the shared Dreamer agent)
+type: dreamer
+max_episodes: 50
+# Dreamer config blocks merged in order: model sizes come from the fork's
+# ``dreamerv3/configs.yaml`` (third_party/dreamerv3), ``flowgames`` from
+# ``shared/agents/dreamer/dreamer.yaml``, which runs the policy on GPU 0
+# and training on GPU 1. Without NVIDIA GPUs, use ``agent=dreamer_cpu``.
+dreamer_configs: [flowgames, size25m]
+# Dotted Dreamer config keys applied last, e.g. for a single GPU:
+# ``+agent.dreamer_overrides.jax.train_devices=[0]``.
+dreamer_overrides: {}
+# Optional checkpoint of a previous run to resume from (absolute path).
+load_model: null
