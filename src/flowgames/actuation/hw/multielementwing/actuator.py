@@ -143,19 +143,31 @@ def _open_port(port: str) -> SerialPort:
     return serial.Serial(port, timeout=_READ_TIMEOUT_S)
 
 
-def coords_to_command(pose: Sequence[float]) -> ActuationCommand:
+def coords_to_command(
+    pose: Sequence[float],
+    coord_min: Sequence[float] | None = None,
+    coord_max: Sequence[float] | None = None,
+) -> ActuationCommand:
     """Turn a pose in firmware coordinates into an actuation command.
 
-    The inverse of the driver's ``(v + 1) / 2``, so a pose can be sent
-    with ``apply``.
+    The inverse of the driver's mapping onto the bands, so a pose can be
+    sent with ``apply``. A coordinate with a zero-width band gets 0, since
+    every command holds it at its band.
 
     Args:
-        pose: 12 coordinates in [0, 1], ``x1 y1 t1 ... t4``.
+        pose: 12 coordinates inside the bands, ``x1 y1 t1 ... t4``.
+        coord_min: Lower band ends, as in the driver config; 0 if None.
+        coord_max: Upper band ends, as in the driver config; 1 if None.
 
     Returns:
-        Coordinate index -> normalized value ``2 c - 1`` in [-1, 1].
+        Coordinate index -> normalized value in [-1, 1].
     """
-    return {i: 2.0 * c - 1.0 for i, c in enumerate(pose)}
+    lows = [0.0] * len(pose) if coord_min is None else coord_min
+    highs = [1.0] * len(pose) if coord_max is None else coord_max
+    return {
+        i: 2.0 * (c - low) / (high - low) - 1.0 if high > low else 0.0
+        for i, (c, low, high) in enumerate(zip(pose, lows, highs))
+    }
 
 
 def aoa_sine_pose(
@@ -226,9 +238,10 @@ class ActuatorMultiElementWing(Actuator):
     def __init__(self, config: ActuatorConfigMultiElementWing) -> None:
         """Connect to the Teensy and start its control tick.
 
-        Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then
-        ``TARE`` if ``config.tare_on_start``. Nothing moves: ``HELLO``
-        resets the firmware's target to the current pose.
+        Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then a
+        blocking ``MOVE_TO`` to ``config.home_pose`` if one is set, then
+        ``TARE`` if ``config.tare_on_start``. Without a home pose nothing
+        moves: ``HELLO`` resets the firmware's target to the current pose.
 
         Args:
             config: Configuration for the multielementwing.
@@ -236,10 +249,11 @@ class ActuatorMultiElementWing(Actuator):
         Raises:
             ConnectionError: If the firmware speaks another protocol
                 version or reports other coordinate or force counts.
-            TimeoutError: If a reply is lost twice, or ``TARE`` is not
-                answered within ``config.tare_timeout_s``.
-            RuntimeError: If the firmware refuses ``START_STREAM`` or
-                ``TARE``.
+            TimeoutError: If a reply is lost twice, the home ``MOVE_TO`` is
+                not answered within ``config.wait_timeout_s``, or ``TARE``
+                is not answered within ``config.tare_timeout_s``.
+            RuntimeError: If the firmware refuses ``START_STREAM``, the
+                home pose or ``TARE``.
         """
         super().__init__(config)
         self.config: ActuatorConfigMultiElementWing = config
@@ -303,7 +317,7 @@ class ActuatorMultiElementWing(Actuator):
             raise
 
     def _connect(self) -> None:
-        """Run the HELLO / START_STREAM / TARE handshake."""
+        """Run the HELLO / START_STREAM / MOVE_TO home / TARE handshake."""
         cfg = self.config
         reply = self._request(MsgType.HELLO, hello())
         if reply.msg_type != MsgType.HELLO_ACK:
@@ -340,6 +354,23 @@ class ActuatorMultiElementWing(Actuator):
             "START_STREAM",
         )
         self._streaming = True
+        if cfg.home_pose is not None:
+            home = list(cfg.home_pose)
+            self._summary_logger.info(
+                f"Moving the multielementwing home: {home}"
+            )
+            self._require_ok(
+                self._request(
+                    MsgType.MOVE_TO,
+                    move_to(
+                        home, cfg.move_to_step_deg, cfg.move_to_step_delay_ms
+                    ),
+                    timeout_s=cfg.wait_timeout_s,
+                    blocking=True,
+                ),
+                "MOVE_TO home",
+            )
+            self._commanded = home
         if cfg.tare_on_start:
             self._summary_logger.info(
                 f"Taring the load cells ({cfg.tare_samples} samples); the "
@@ -606,9 +637,10 @@ class ActuatorMultiElementWing(Actuator):
     ) -> dict:
         """Send a new target: the commanded pose with ``command`` applied.
 
-        Keys are coordinate indices ``0..11`` (``x1 y1 t1 ... t4``); values
-        in [-1, 1] are mapped to ``(v + 1) / 2``. Unnamed coordinates keep
-        their commanded value.
+        Keys are coordinate indices ``0..11`` (``x1 y1 t1 ... t4``); a value
+        ``v`` in [-1, 1] is mapped linearly onto the coordinate's band,
+        ``coord_min + (v + 1) / 2 * (coord_max - coord_min)``. Unnamed
+        coordinates keep their commanded value.
 
         Without ``wait`` the target is sent with ``SET_TARGET`` and the call
         waits for its ACK only; the firmware then moves rate-limited, tick
@@ -646,7 +678,9 @@ class ActuatorMultiElementWing(Actuator):
             self._require_open()
             pose = self._commanded_pose()
             for key, value in command.items():
-                pose[key] = normalized_to_coord(value)
+                low = self.config.coord_min[key]
+                high = self.config.coord_max[key]
+                pose[key] = low + normalized_to_coord(value) * (high - low)
             self._send_target(pose, wait=wait)
         return {}
 

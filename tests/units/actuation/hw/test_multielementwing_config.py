@@ -17,6 +17,7 @@ from flowgames.actuation.hw.multielementwing.protocol import (
     MAX_STEP_DEG,
     MAX_TARE_SAMPLES,
     MIN_PERIOD_US,
+    N_COORDS,
 )
 
 
@@ -81,12 +82,69 @@ def test_limits_from_the_protocol_are_accepted() -> None:
         ("tare_on_start", 1, "tare_on_start"),
         ("tare_samples", 0, "tare_samples"),
         ("tare_samples", MAX_TARE_SAMPLES + 1, "tare_samples"),
+        ("home_pose", [0.5] * 11, "home_pose"),
+        ("home_pose", [0.5] * 11 + [1.1], "home_pose"),
+        ("home_pose", [-0.1] + [0.5] * 11, "home_pose"),
+        ("home_pose", [float("nan")] + [0.5] * 11, "home_pose"),
+        ("home_pose", [True] + [0.5] * 11, "home_pose"),
+        ("home_pose", 0.5, "home_pose"),
+        ("coord_min", [0.0] * 11, "coord_min"),
+        ("coord_min", [-0.1] + [0.0] * 11, "coord_min"),
+        ("coord_min", [float("nan")] + [0.0] * 11, "coord_min"),
+        ("coord_max", [1.0] * 11 + [1.1], "coord_max"),
+        ("coord_max", [False] + [1.0] * 11, "coord_max"),
     ],
 )
 def test_rejects_invalid_value(field: str, value: Any, match: str) -> None:
     """Each field rejects a value the driver or firmware cannot use."""
     with pytest.raises(ValueError, match=match):
         ActuatorConfigMultiElementWing(**{field: value})
+
+
+def test_home_pose_from_a_yaml_list_is_accepted() -> None:
+    """A home pose given as a YAML list loads as an immutable tuple."""
+    pose = [0.0] * 6 + [1.0] * 6
+    cfg = ActuatorConfigMultiElementWing(
+        home_pose=pose  # type: ignore[arg-type]
+    )
+    assert cfg.home_pose == tuple(
+        pose
+    ), "A list of 12 coordinates in [0, 1] must load as the home pose"
+
+
+def test_default_bands_are_the_whole_range() -> None:
+    """Without bands every coordinate spans the firmware's [0, 1]."""
+    cfg = ActuatorConfigMultiElementWing()
+    assert (
+        cfg.coord_min == (0.0,) * N_COORDS
+    ), "The default lower band ends must be 0"
+    assert (
+        cfg.coord_max == (1.0,) * N_COORDS
+    ), "The default upper band ends must be 1"
+
+
+def test_band_with_min_above_max_is_rejected() -> None:
+    """coord_min above coord_max names the coordinate and fails at load."""
+    coord_min = [0.0] * N_COORDS
+    coord_min[4] = 0.7
+    coord_max = [1.0] * N_COORDS
+    coord_max[4] = 0.6
+    with pytest.raises(ValueError, match="coordinate 4"):
+        ActuatorConfigMultiElementWing(
+            coord_min=coord_min,  # type: ignore[arg-type]
+            coord_max=coord_max,  # type: ignore[arg-type]
+        )
+
+
+def test_home_pose_outside_its_band_is_rejected() -> None:
+    """A home pose must lie inside the band of every coordinate."""
+    coord_max = [1.0] * N_COORDS
+    coord_max[1] = 0.4
+    with pytest.raises(ValueError, match="home_pose"):
+        ActuatorConfigMultiElementWing(
+            home_pose=[0.5] * N_COORDS,  # type: ignore[arg-type]
+            coord_max=coord_max,  # type: ignore[arg-type]
+        )
 
 
 @pytest.mark.parametrize("mode", ["speed", "current"])
