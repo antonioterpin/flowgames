@@ -120,6 +120,9 @@ def test_multielementwing_node_loads_the_experiment_values(
         cfg.multielementwing.coord_max
     ), "The node must map commands into the experiment's bands"
     assert config.tare_on_start, "The node tares once at start"
+    assert (
+        config.tare_settle_s == cfg.multielementwing.tare_settle_s > 0
+    ), "The node lets the setup settle at home before the tare"
     assert node["sampling_hz"] == 30, "Feedback is published at 30 Hz"
 
 

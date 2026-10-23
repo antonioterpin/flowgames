@@ -93,6 +93,9 @@ def test_limits_from_the_protocol_are_accepted() -> None:
         ("coord_min", [float("nan")] + [0.0] * 11, "coord_min"),
         ("coord_max", [1.0] * 11 + [1.1], "coord_max"),
         ("coord_max", [False] + [1.0] * 11, "coord_max"),
+        ("tare_settle_s", -0.1, "tare_settle_s"),
+        ("tare_settle_s", float("nan"), "tare_settle_s"),
+        ("tare_settle_s", True, "tare_settle_s"),
     ],
 )
 def test_rejects_invalid_value(field: str, value: Any, match: str) -> None:

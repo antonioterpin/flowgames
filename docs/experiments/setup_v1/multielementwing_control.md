@@ -37,7 +37,8 @@ reports their coordinates as 0. No cylinder is mounted.
 ## Run sequence
 
 1. **Start**: the multielementwing node moves to `home_pose` with a
-   blocking `MOVE_TO` and tares the load cells there. The flow must be off.
+   blocking `MOVE_TO`, waits `tare_settle_s` for the setup and the water to
+   come to rest, and tares the load cells there. The flow must be off.
 2. **Reset**, before every episode: the multielementwing moves to the home
    pose and waits until it is there, the propellers stop and start again
    at their preset speed, and the environment waits `reset_settle_s` for
@@ -63,6 +64,7 @@ multielementwing:           # over shared/configs/multielementwing.yaml
   coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
   tare_on_start: true
+  tare_settle_s: 2.0
 
 reward:
   window_s: 0.5             # 15 steps at 30 Hz

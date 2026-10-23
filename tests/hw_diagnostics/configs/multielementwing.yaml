@@ -13,6 +13,7 @@ reply_timeout_s: 0.04 # two ticks; a reply normally takes a few ms
 wait_timeout_s: 30.0 # longest MOVE_TO
 feedback_stale_after_s: 0.1
 tare_on_start: false # TARE needs the flow off
+tare_settle_s: 2.0 # rest at the home pose before TARE (block 6)
 tare_samples: 500
 
 # Feedback, single targets and the MOVE_TO back to the start pose.

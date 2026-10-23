@@ -143,6 +143,15 @@ def _open_port(port: str) -> SerialPort:
     return serial.Serial(port, timeout=_READ_TIMEOUT_S)
 
 
+def _settle(seconds: float) -> None:
+    """Wait while the setup comes to rest (tests replace this).
+
+    Args:
+        seconds: How long to wait.
+    """
+    time.sleep(seconds)
+
+
 def coords_to_command(
     pose: Sequence[float],
     coord_min: Sequence[float] | None = None,
@@ -239,8 +248,9 @@ class ActuatorMultiElementWing(Actuator):
         """Connect to the Teensy and start its control tick.
 
         Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then a
-        blocking ``MOVE_TO`` to ``config.home_pose`` if one is set, then
-        ``TARE`` if ``config.tare_on_start``. Without a home pose nothing
+        blocking ``MOVE_TO`` to ``config.home_pose`` if one is set, then,
+        if ``config.tare_on_start``, a wait of ``config.tare_settle_s`` and
+        ``TARE``. Without a home pose nothing
         moves: ``HELLO`` resets the firmware's target to the current pose.
 
         Args:
@@ -372,6 +382,12 @@ class ActuatorMultiElementWing(Actuator):
             )
             self._commanded = home
         if cfg.tare_on_start:
+            if cfg.tare_settle_s > 0:
+                self._summary_logger.info(
+                    f"Waiting {cfg.tare_settle_s} s for the setup to settle "
+                    "before the tare."
+                )
+                _settle(cfg.tare_settle_s)
             self._summary_logger.info(
                 f"Taring the load cells ({cfg.tare_samples} samples); the "
                 "flow must be off."

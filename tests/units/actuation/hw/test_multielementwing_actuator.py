@@ -303,6 +303,36 @@ def test_home_pose_moves_home_before_the_tare(
     ), "The setup must stand at the home pose after construction"
 
 
+def test_settle_time_comes_between_the_home_move_and_the_tare(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """With a tare, the driver waits tare_settle_s after homing, then tares."""
+    waits: list[tuple[float, list[int]]] = []
+    monkeypatch.setattr(
+        actuator_module,
+        "_settle",
+        lambda seconds: waits.append((seconds, _types(fake))),
+    )
+    make_actuator(home_pose=HOME_POSE, tare_on_start=True, tare_settle_s=1.5)
+    assert waits == [
+        (1.5, [MsgType.HELLO, MsgType.START_STREAM, MsgType.MOVE_TO])
+    ], "The setup must settle at home for tare_settle_s before TARE"
+    assert _types(fake)[-1] == MsgType.TARE, "TARE follows the settle time"
+
+
+def test_no_settle_time_without_a_tare(
+    monkeypatch: pytest.MonkeyPatch,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """Without tare_on_start the driver does not wait after homing."""
+    waits: list[float] = []
+    monkeypatch.setattr(actuator_module, "_settle", waits.append)
+    make_actuator(home_pose=HOME_POSE, tare_settle_s=1.5)
+    assert not waits, "The settle time only precedes a tare"
+
+
 def test_commands_after_homing_build_on_the_home_pose(
     fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
