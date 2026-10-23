@@ -28,12 +28,12 @@ def run_episode(
     save_images: bool = False,
     save_fields: bool = False,
 ) -> dict[str, Any]:
-    """Run or verify a complete episode, retaining campaign report artifacts.
+    """Run or verify a complete episode and save campaign report artifacts.
 
     Goggles stores lossless images, metrics and metadata. Compact trajectory
-    arrays and atomic completion hashes retain the original campaign's
-    rescoring, checkpoint and paper-export contracts. Partial attempts are
-    overwritten under the run identity already verified by the stage runner.
+    arrays support rescoring, and completion hashes validate episode reuse.
+    Partial attempts are overwritten under the run identity already verified
+    by the stage runner.
     """
     if method not in (*BASELINES, "window_oracle", "uncontrolled") and (
         selector is None or checkpoint is None

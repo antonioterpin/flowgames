@@ -97,13 +97,15 @@ def test_complete_quieting_pipeline(completed_run: tuple[Study, Path]) -> None:
         np.testing.assert_allclose(
             data["observed"], data["modal_estimates"][:, 2], atol=1e-6
         )
-    assert not list(tmp_path.glob("*.pdf")), "Plotting belongs to the paper"
-    assert not (tmp_path / "numbers.tex").exists(), "Export TeX in the paper"
+    assert not list(
+        tmp_path.glob("*.pdf")
+    ), "Reports do not generate PDF figures"
+    assert not (
+        tmp_path / "numbers.tex"
+    ).exists(), "Reports do not generate TeX"
     assert not (
         tmp_path / "evaluation/30-window_oracle"
-    ).exists(), (
-        "The window oracle is reported only on the original appendix cohort"
-    )
+    ).exists(), "The window oracle is evaluated in the sensitivity campaign"
     for trajectory in (tmp_path / "evaluation").glob("*/trajectory.npz"):
         with np.load(trajectory) as data:
             assert ("images" in data) == (
@@ -181,7 +183,7 @@ def test_corrupted_episode_rejected(
 def test_original_cohort(
     completed_run: tuple[Study, Path], tmp_path: Path
 ) -> None:
-    """Keep the original sensitivity cohort separate from ART test episodes."""
+    """Sensitivity baselines use separate seeds from ART test episodes."""
     study, _ = completed_run
     suite = {
         "original_seeds": [60],
@@ -191,10 +193,10 @@ def test_original_cohort(
     results = run_cases(study, suite, tmp_path, "original")
     assert results["nominal"]["seeds"] == [
         60
-    ], "Use the declared original cohort"
+    ], "Use the declared sensitivity seeds"
     assert (
         "window_oracle" in results["nominal"]["methods"]
-    ), "The appendix compares the local oracle on the original cohort"
+    ), "Sensitivity baselines include the window oracle"
     with np.load(
         tmp_path / "original/nominal/60-uncontrolled/trajectory.npz"
     ) as data:

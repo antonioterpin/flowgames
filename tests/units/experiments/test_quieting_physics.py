@@ -167,7 +167,7 @@ def test_episode_variation_uses_configuration() -> None:
 
 
 def test_disturbance_has_prescribed_amplitude() -> None:
-    """The appendix specifies a fixed pulse amplitude, with timing jitter."""
+    """Pulse amplitude is fixed while its onset varies across episodes."""
     study = load_study(CONFIG)
     task = replace(study.task, pulse_start_fraction=1 / 3)
     for seed in (0, 41, 43000):
@@ -214,7 +214,7 @@ def test_filtered_derivative_and_command_hold() -> None:
 
 
 def test_nonparallel_configuration_rejected(tmp_path: Path) -> None:
-    """Reject obsolete nonparallel experiment configurations."""
+    """Reject unsupported nonparallel perturbations."""
     raw = dict(gg.load_configuration(str(CONFIG)))
     raw["task"]["perturbation"] = 0.0001
     path = tmp_path / "nonparallel.yaml"
@@ -224,7 +224,7 @@ def test_nonparallel_configuration_rejected(tmp_path: Path) -> None:
 
 
 def test_initial_flow_is_parallel_shear() -> None:
-    """Initialize only the two shear modes used by the manuscript."""
+    """Initialize broad and fine shear without transverse velocity."""
     task = replace(load_study(CONFIG).task, grid=64, fine_mode=8)
     solver = Solver(task, task.centers[0])
     state = solver.initial(task.initial_broad, task.initial_fine)
@@ -272,10 +272,10 @@ def test_initial_flow_is_parallel_shear() -> None:
         ),
     ],
 )
-def test_retained_episode_realizations(
+def test_seeded_episode_realizations(
     seed: int, expected: tuple[float, float, float, float]
 ) -> None:
-    """Cleanup preserves seeded amplitudes, viscosity, and pulse onset."""
+    """Episode seeds determine amplitudes, viscosity and pulse onset."""
     task = replace(load_study(CONFIG).task, pulse_start_fraction=1 / 3)
     episode = sample_episode(task, seed)
     np.testing.assert_allclose(

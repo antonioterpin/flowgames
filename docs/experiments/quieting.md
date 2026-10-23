@@ -1,24 +1,18 @@
 # Quieting with ART of PIV
 
-Run the complete quieting campaign from
-[FlowGym PR #27](https://github.com/fbanelli/flowgym/pull/27): simulate a
-periodic incompressible fluid, collect image pairs, train an ART of PIV
-router, evaluate each policy in its own closed loop, and run sensitivity
-and rescoring studies. FlowGym retains the reusable CNN/router feature;
-FlowGames owns the experiment. Paper figure rendering remains in the paper
-repository, as in the original campaign.
+Simulate a periodic incompressible fluid, collect image pairs, train an ART
+of PIV router, evaluate each policy in its own closed loop, and run
+sensitivity and rescoring studies.
 
-The solver, persistent SynthPix particles, fixed DIS library, paired seeds,
-PID feedback and campaign settings are transferred from
-[the original experiment](https://github.com/fbanelli/flowgym/tree/b11ff62b4a0d113a04533ce79d95575852bf82b8/experiments/quieting).
-Images and logging use Goggles' existing handlers. Training and checkpointing
-use FlowGym's existing APIs; no new model or optimizer is implemented here.
+The experiment combines persistent SynthPix particles, a fixed DIS library,
+paired seeds and PID feedback. Goggles handles images and logging; FlowGym
+provides training and checkpointing.
 
 ## Full campaign runtime
 
-The full campaign needs ART of PIV and `encoder.first_conv_stride`, which
-are not in FlowGames' current public FlowGym pin. Until that functionality
-is released, run campaign commands with this exact prerequisite commit:
+The full campaign requires FlowGym with ART of PIV and
+`encoder.first_conv_stride`. Use the pinned runtime below for campaign
+commands:
 
 ```bash
 uv sync --extra dev
@@ -28,14 +22,14 @@ PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" \
 ```
 
 The prerequisite repository is private: this command requires GitHub SSH
-access to `fbanelli/flowgym`. The opt-in `uv --with` runtime preserves the
-public dependency and lockfile used by existing FlowGames experiments.
+access to `fbanelli/flowgym`. `uv --with` installs the campaign runtime in an
+overlay environment.
 Use the **same runtime for all stages**, including campaign collection;
 recorded library/source/device identities reject mixed environments.
 Missing ART of PIV is reported before a campaign creates its output.
 
 For GPU execution, first provision the matching CUDA extra, select a free
-GPU and enable the original deterministic-scatter settings before JAX starts:
+GPU and enable deterministic scatter operations before JAX starts:
 
 ```bash
 uv sync --extra dev --extra cuda13
@@ -55,8 +49,7 @@ and three router initialization seeds. The default output directory is
 `results/quieting/nominal`; override it with `--output`.
 
 Replace `all` with `collect`, `train`, `evaluate` or `report` to run stages
-separately using the same command above. The stages retain the original
-protocol:
+separately using the same command above:
 
 1. **Collect:** 12 training and six validation seeds under five teachers
    (90 episodes, 380 pairs each). Test seeds remain held out.
@@ -81,10 +74,10 @@ the same shard. `all` and `report` require one worker.
 
 ## Sensitivity and rescoring
 
-The original, screen and confirmation cohorts remain separate. Screening
-compares the fixed reference and whole-frame oracle; confirmation adds the
-specialists and ideal feedback. The original cohort also includes the
-window oracle and uncontrolled baseline. These studies do not retrain ART.
+The `original`, `screen` and `confirmation` cohorts use separate seeds.
+Screening compares the fixed reference and whole-frame oracle; confirmation
+adds the specialists and ideal feedback. The `original` cohort also includes
+the window oracle and uncontrolled baseline. These studies do not retrain ART.
 
 ```bash
 PYTHONPATH=src uv run --with "$QUIETING_FLOWGYM" python -m experiments.quieting.sensitivity original
@@ -116,10 +109,8 @@ numerically unresolved cases retain explicit status in the results.
 
 The trainer reads Goggles PNGs lazily and reuses cached EPE from the compact
 trajectory arrays. Campaign collection does not save every dense truth field;
-training needs frames and cached errors. Evaluation snapshot keys and
-trajectory/report arrays retain the original campaign's contracts for paper
-exports. The original `images.npy` collection layout is replaced by PNGs,
-and episode schema version is now 3. Do not mix archived and new output roots.
+training needs frames and cached errors. Evaluation snapshots, trajectory
+arrays and JSON reports are available for downstream analysis.
 
 ## Pair timing and units
 
@@ -136,7 +127,7 @@ estimates have shape `(intervals, 3, 2)` in the trajectory and are flattened
 to six values per Goggles metric event. RMS includes both endpoints and every
 PDE substep of each held-command interval; neighboring rows share an endpoint.
 
-The state begins with the manuscript's two parallel-shear modes. The solver
+The state begins with broad and fine parallel-shear modes. The solver
 uses dealiased Fourier derivatives/RK4 and midpoint tracer integration.
 Feedback uses integrated material displacement divided by pair duration,
 not instantaneous endpoint velocity. The local PID has filtered derivative
@@ -172,8 +163,8 @@ for resumable ART campaign inputs.
 
 Both recorders share the same rollout and Goggles pair writer. Goggles owns
 image/vector-field encoding, metric serialization and shutdown draining.
-Only compact campaign arrays and atomic resumption metadata retain the
-original experiment's specialized persistence.
+Compact trajectory arrays and atomic completion metadata support campaign
+resuming and rescoring.
 
 ## Validation
 
@@ -189,6 +180,6 @@ PYTHONPATH=src JAX_PLATFORMS=cpu uv run --with "$QUIETING_FLOWGYM" pytest \
   tests/units/experiments/test_quieting_pipeline.py
 ```
 
-Campaign tests skip explicitly when ART of PIV is absent. Reduced tests
-validate execution and contracts; they do not claim a new full-resolution
-paper reproduction. Paper-side figure/table/TeX generation remains external.
+Campaign tests skip explicitly when ART of PIV is absent. They use small
+grids and short horizons to validate collection, training, resuming and
+reporting.

@@ -22,7 +22,7 @@ from .imaging import PairEstimator
 
 
 def select_seed(study: Study, root: Path) -> int:
-    """Choose the training seed displayed in the qualitative figures.
+    """Choose the training seed whose evaluation saves spatial snapshots.
 
     Args:
         study: Declared training initializations in tie-breaking order.

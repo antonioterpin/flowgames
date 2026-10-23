@@ -71,9 +71,8 @@ class Episode:
 def sample_episode(task: Task, seed: int) -> Episode:
     """Sample physical variation independently of particle positions.
 
-    Fixed draw positions preserve the published episode seeds, including
-    the pulse onset and fine-mode amplitude. Unused positions are retained
-    so removing an experiment does not change the remaining realizations.
+    Fixed draw positions keep each parameter's realization independent of
+    which variations are enabled.
 
     Args:
         task: Nominal physical settings and variation multiplier.

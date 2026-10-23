@@ -187,7 +187,7 @@ def rescore(
         suite: Declared scoring ranges.
         source: Completed nominal run directory.
         output: Destination JSON file.
-        original: Use the original sensitivity cohort instead of ART evaluation.
+        original: Rescore sensitivity baselines instead of ART evaluation.
 
     Returns:
         Paired outcomes for each scoring intervention.
