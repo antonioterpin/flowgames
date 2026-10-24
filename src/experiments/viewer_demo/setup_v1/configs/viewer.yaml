@@ -20,6 +20,16 @@ streams:
     kind: image
     node: vision
     transform: image_pair
+  - name: Resized images (512x512)
+    topic: /vision/images
+    kind: image
+    node: vision
+    transform: estimator_resize
+  - name: Intensity capped images (n=1.1)
+    topic: /vision/images
+    kind: image
+    node: vision
+    transform: estimator_capping
   - name: Flow
     topic: /vision/flow
     kind: flow

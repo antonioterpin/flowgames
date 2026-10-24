@@ -11,6 +11,7 @@ stream with no ``transform`` is served as-is.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 
 import cv2
 import matplotlib
@@ -22,9 +23,8 @@ import numpy as np
 
 from flowgames.utils import EPS, figure_to_numpy
 
-# Vorticity is clipped to this symmetric range before colour-mapping so a few
-# high-shear pixels don't wash out the rest of the field.
-VORTICITY_CLIP = 0.7
+# None uses each frame's full symmetric vorticity range without clipping.
+VORTICITY_CLIP: float | None = None
 
 # RdBu colour table sampled once at import; the live renderer maps vorticity
 # through this LUT instead of building a matplotlib figure per frame.
@@ -108,7 +108,7 @@ def visualize_flow(
 
 def visualize_flow_live(
     flow_field: np.ndarray,
-    step: int = 8,
+    step: int = 2,
     vorticity_clip: float | None = VORTICITY_CLIP,
 ) -> np.ndarray:
     """Render a flow field as a vorticity heatmap with arrows, figure-free.
@@ -223,6 +223,22 @@ def flow_magnitude_heatmap(
     return (rgb * 255).astype(np.uint8)
 
 
+def estimator_image_pair(msg: np.ndarray, *, cap: bool = True) -> np.ndarray:
+    """Preview the resize and optional intensity capping.
+
+    Reproduces intensity_capping(n=1.1) with NumPy for display, without
+    running the estimator. Each stage is peak-normalized by image_pair.
+    """
+    pair = cv2.resize(msg, (512, 512), interpolation=cv2.INTER_LINEAR)
+    pair = pair.astype(np.float32)
+    if cap:
+        limit = np.median(pair, axis=(0, 1), keepdims=True) + 1.1 * np.std(
+            pair, axis=(0, 1), keepdims=True
+        )
+        pair = np.minimum(pair, limit)
+    return image_pair(pair)
+
+
 def image_pair(msg: np.ndarray) -> np.ndarray:
     """Lay a PIV image pair (H, W, 2) side by side as one grayscale frame.
 
@@ -256,6 +272,8 @@ def image_pair(msg: np.ndarray) -> np.ndarray:
 # live serving path, where a matplotlib render would starve the pull loop.
 TRANSFORMS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "image_pair": image_pair,
+    "estimator_resize": partial(estimator_image_pair, cap=False),
+    "estimator_capping": estimator_image_pair,
     "flow_viz": visualize_flow_live,
     "flow_magnitude": flow_magnitude_heatmap,
 }

@@ -158,7 +158,7 @@ def build_env_config(
     }
 
 
-def build_viewer_config() -> dict[str, Any]:
+def build_viewer_config(*, flow_field: bool = False) -> dict[str, Any]:
     """Viewer config for a v0 run: torque plus the cylinder overlay.
 
     The static parts (ports, rates, the torque panel) come from
@@ -173,6 +173,16 @@ def build_viewer_config() -> dict[str, Any]:
         The viewer config dict, ready to serve.
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    if flow_field:
+        config["streams"] = [
+            {
+                "name": "Flow",
+                "topic": Topics.VISION_FLOW,
+                "kind": "flow",
+                "node": Nodes.VISION,
+                "transform": "flow_viz",
+            }
+        ]
     panels: list[dict[str, Any]] = list(config.get("panels", []))
     max_rpm = float(load_shared_config("maxon")["max_actuation_speed"])
     cmd_scale, fb_scale = overlay_scales(max_rpm)

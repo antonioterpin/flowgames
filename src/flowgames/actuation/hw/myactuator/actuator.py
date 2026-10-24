@@ -697,8 +697,9 @@ class ActuatorMyActuator(Actuator):
     def get_feedback(self) -> np.ndarray:
         """Return a complete sample, failing startup until all motors reply.
 
-        After the first successful read, return the last complete sample
-        on communication failures.
+        Retry startup timeouts up to ``config.max_attempts`` times, each
+        using ``read_timeout_ms``. After the first successful read, return
+        the last complete sample on communication failures.
 
         Returns:
             Feedback in configured motor order and public mode units.
@@ -706,7 +707,21 @@ class ActuatorMyActuator(Actuator):
         Raises:
             FeedbackTimeoutError: If no complete sample has been acquired.
         """
-        feedback = super().get_feedback()
+        if self._feedback.size == 0:
+            for attempt in range(1, self.config.max_attempts + 1):
+                try:
+                    self._feedback = self._get_feedback()
+                    break
+                except FeedbackTimeoutError as exc:
+                    if attempt == self.config.max_attempts:
+                        raise FeedbackTimeoutError(
+                            "MyActuator has no complete feedback sample "
+                            f"after {attempt} attempts; all configured motors "
+                            f"must reply before startup. Last error: {exc}"
+                        ) from exc
+            feedback = self._feedback.copy()
+        else:
+            feedback = super().get_feedback()
         if feedback.shape != (len(self.motor_ids),):
             raise FeedbackTimeoutError(
                 "MyActuator has no complete feedback sample; "

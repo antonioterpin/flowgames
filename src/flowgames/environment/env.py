@@ -1444,8 +1444,16 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _wait_for_episode_readiness(self) -> None:
-        """Wait until every configured agent polls after done delivery."""
-        required = set(self.agents_config.agents)
+        """Wait for managed agents to poll after done delivery.
+
+        In-process observers (such as the dashboard) have no managed agent
+        process and may begin polling only after setup returns.
+        """
+        required = {
+            agent_id
+            for agent_id in self.agents_config.agents
+            if agent_id in self.process_configs
+        }
         logger = loggers[self.name].summary
         last_log_time = float("-inf")
         with self._episode_ready_condition:

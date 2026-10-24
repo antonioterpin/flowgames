@@ -135,7 +135,10 @@ def test_composite_renders_when_flow_is_fresh(
     monkeypatch.setattr(
         poller_mod,
         "compose_jpeg",
-        lambda image, flow, target_h: rendered.append((image, flow)) or b"jpeg",
+        lambda image, flow, target_h, magnitude_cap: rendered.append(
+            (image, flow)
+        )
+        or b"jpeg",
     )
     poller = _poller(dashboard_state)
     pair = np.dstack([np.zeros((4, 4)), np.ones((4, 4))])
@@ -161,7 +164,9 @@ def test_composite_render_is_capped_without_dropping_ingest(
     monkeypatch.setattr(
         poller_mod,
         "compose_jpeg",
-        lambda image, flow, target_h: rendered.append(float(flow[0, 0, 0]))
+        lambda image, flow, target_h, magnitude_cap: rendered.append(
+            float(flow[0, 0, 0])
+        )
         or b"jpeg",
     )
     poller = DashboardPoller(
@@ -379,8 +384,8 @@ def test_compose_jpeg_lays_out_three_panels_at_the_target_height() -> None:
     decoded = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     assert decoded is not None, "the composite must decode back to an image"
     assert (
-        decoded.shape[0] == 16
-    ), f"each panel scales to target_h, got {decoded.shape}"
+        decoded.shape[0] == 16 + 100
+    ), f"each panel includes its scale footer, got {decoded.shape}"
     assert (
         decoded.shape[1] == 3 * 16
     ), f"three panels must sit side by side, got {decoded.shape}"
@@ -395,3 +400,35 @@ def test_compose_jpeg_survives_a_flat_flow_field() -> None:
     )
 
     assert data[:2] == b"\xff\xd8", "a flat flow field must still encode"
+
+
+def test_magnitude_cap_keeps_colors_fixed_and_clips_outliers() -> None:
+    """A fixed magnitude cap preserves colors and saturates outliers."""
+    image = np.zeros((8, 8), dtype=np.uint8)
+
+    def render(magnitude: float) -> np.ndarray:
+        flow = np.zeros((8, 8, 2), dtype=np.float32)
+        flow[..., 0] = magnitude
+        decoded = cv2.imdecode(
+            np.frombuffer(
+                compose_jpeg(image, flow, target_h=64, magnitude_cap=2.0),
+                np.uint8,
+            ),
+            cv2.IMREAD_COLOR,
+        )
+        assert decoded is not None, "the composite must decode back to an image"
+        return decoded
+
+    # At a fixed cap, 1 is mid-scale and both 2 and 4 saturate at red.
+    assert not np.array_equal(
+        render(1)[20, 90], render(2)[20, 90]
+    ), "A flow below the magnitude cap must have "
+    "a different color from a saturated flow."
+    np.testing.assert_array_equal(render(2)[20, 90], render(4)[20, 90])
+
+
+@pytest.mark.parametrize("cap", [0, -1, float("nan"), float("inf")])
+def test_magnitude_cap_rejects_invalid_ranges(cap: float) -> None:
+    """The magnitude cap must be finite and strictly positive."""
+    with pytest.raises(ValueError, match="magnitude_cap"):
+        compose_jpeg(np.zeros((8, 8)), np.zeros((8, 8, 2)), magnitude_cap=cap)

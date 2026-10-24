@@ -63,6 +63,7 @@ class DashboardPoller(threading.Thread):
         plan: DashboardPlan,
         display_height: int = 360,
         render_hz: float = 10.0,
+        magnitude_cap: float | None = None,
     ) -> None:
         """Wire the poller to the in-process env and the shared UI state.
 
@@ -73,6 +74,7 @@ class DashboardPoller(threading.Thread):
                 states.
             state: Shared dashboard state the web routes read.
             plan: The wiring plan (topics, motor scales, poll rate).
+            magnitude_cap: Fixed magnitude color maximum; None auto-scales.
             display_height: Per-panel height of the composite JPEG.
             render_hz: Maximum camera-composite rate. Observation ingestion
                 and rate accounting remain at ``plan.pull_hz``.
@@ -82,6 +84,7 @@ class DashboardPoller(threading.Thread):
         self._component_status = component_status
         self._state = state
         self._plan = plan
+        self._magnitude_cap = magnitude_cap
         self._display_height = display_height
         self._render_period = 1.0 / render_hz if render_hz > 0.0 else 0.0
         self._next_render_at: float | None = None
@@ -231,20 +234,33 @@ class DashboardPoller(threading.Thread):
                     self._latest_pair[..., -1],
                     self._latest_flow,
                     target_h=self._display_height,
+                    magnitude_cap=self._magnitude_cap,
                 )
             )
             self._next_render_at = now + self._render_period
 
 
-def compose_jpeg(image: Any, flow: Any, target_h: int = 360) -> bytes:
+def compose_jpeg(
+    image: Any,
+    flow: Any,
+    target_h: int = 360,
+    magnitude_cap: float | None = None,
+) -> bytes:
     """Build a [grayscale | flow magnitude | vorticity] side-by-side JPEG.
 
-    ``target_h`` sets the per-panel display height (smaller = lighter render +
+    A 100-pixel footer adds dimensions and numeric color scales.
+    ``target_h`` sets the per-panel image height (smaller = lighter render +
     less data to the browser).
     """
     # cv2 is heavy; it loads on the first render only.
     import cv2  # noqa: PLC0415
 
+    if magnitude_cap is not None and (
+        not np.isfinite(magnitude_cap) or magnitude_cap <= 0
+    ):
+        raise ValueError("magnitude_cap must be finite and positive, or None")
+
+    image_h, image_w = image.shape[:2]
     gray = np.clip(image, 0, 255).astype(np.uint8)
 
     def _fit(bgr: Any) -> Any:
@@ -255,17 +271,106 @@ def compose_jpeg(image: Any, flow: Any, target_h: int = 360) -> bytes:
 
     # flow magnitude -> sequential JET (0 = blue, fast = red).
     mag = np.linalg.norm(flow, axis=-1)
-    mag_n = np.clip(mag / (float(mag.max()) or 1.0), 0, 1)
+    mag_max = (
+        float(mag.max()) if magnitude_cap is None else float(magnitude_cap)
+    )
+    mag_n = np.clip(mag / (mag_max or 1.0), 0, 1)
     mag_u8 = (mag_n * 255).astype(np.uint8)
     heat = _fit(cv2.applyColorMap(mag_u8, cv2.COLORMAP_JET))
 
     # vorticity (dv/dx - du/dy) -> symmetric map (zero = mid, CW/CCW = ends).
     u, v = flow[..., 0], flow[..., 1]
     vort = np.gradient(v, axis=1) - np.gradient(u, axis=0)
-    vort_n = np.clip(vort / (float(np.abs(vort).max()) or 1.0), -1, 1)
+    vort_max = float(np.abs(vort).max())
+    vort_n = np.clip(vort / (vort_max or 1.0), -1, 1)
     vort_u8 = (vort_n * 127.5 + 127.5).astype(np.uint8)
     swirl = _fit(cv2.applyColorMap(vort_u8, cv2.COLORMAP_JET))
 
+    def _legend(
+        panel: Any,
+        title: str,
+        units: str,
+        low: float,
+        high: float,
+        *,
+        midpoint: bool = False,
+        fixed: bool = False,
+    ) -> Any:
+        width = panel.shape[1]
+        footer = np.full((100, width, 3), 248, dtype=np.uint8)
+
+        def text(label: str, x: int, y: int) -> None:
+            cv2.putText(
+                footer,
+                label,
+                (x, y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                (65, 55, 40),
+                1,
+                cv2.LINE_AA,
+            )
+
+        text(title, 10, 18)
+        text(units, 10, 37)
+        if width > 24:
+            ramp = np.linspace(0, 255, width - 20).astype(np.uint8)[None, :]
+            bar = cv2.applyColorMap(
+                np.repeat(ramp, 12, axis=0), cv2.COLORMAP_JET
+            )
+            footer[46:58, 10 : width - 10] = bar
+            text(f"{low if low else 0.0:.3g}", 10, 76)
+            label = f"{high:.3g}"
+            label_w = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)[
+                0
+            ][0]
+            text(label, max(10, width - 10 - label_w), 76)
+            if midpoint:
+                text("0", width // 2 - 4, 76)
+        text(
+            (
+                "Fixed scale (higher values clipped)"
+                if fixed
+                else "Auto-scaled each frame"
+            ),
+            10,
+            94,
+        )
+        return cv2.vconcat([panel, footer])
+
+    camera_footer = np.full((100, gray.shape[1], 3), 248, dtype=np.uint8)
+    for y, label in (
+        (20, f"Camera: {image_w} x {image_h} px"),
+        (42, "Grayscale intensity: 0 - 255"),
+        (64, f"Flow grid: {flow.shape[1]} x {flow.shape[0]}"),
+    ):
+        cv2.putText(
+            camera_footer,
+            label,
+            (10, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.42,
+            (65, 55, 40),
+            1,
+            cv2.LINE_AA,
+        )
+    gray = cv2.vconcat([gray, camera_footer])
+    heat = _legend(
+        heat,
+        "Flow magnitude",
+        "Estimator displacement units / pair",
+        0.0,
+        mag_max,
+        fixed=magnitude_cap is not None,
+    )
+    swirl = _legend(
+        swirl,
+        "Vorticity (dv/dx - du/dy)",
+        "Flow units / grid cell",
+        -vort_max,
+        vort_max,
+        midpoint=True,
+    )
     composite = cv2.hconcat([gray, heat, swirl])
     ok, buf = cv2.imencode(".jpg", composite, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return buf.tobytes() if ok else b""

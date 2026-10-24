@@ -226,6 +226,63 @@ def test_feedback_fails_before_first_complete_reply(
     ), "Startup failures must leave the public feedback cache empty."
 
 
+@pytest.mark.parametrize("mode", ["speed", "current", "position"])
+def test_startup_feedback_retries_transient_timeout(
+    make_actuator, fake_ch, monkeypatch, mode
+) -> None:
+    """A missing first reply is retried before publishing a full sample."""
+    act = make_actuator(motor_ids=(2, 6), max_attempts=3, actuation_mode=mode)
+    original_write = fake_ch.write
+    polls = 0
+
+    def reply_after_first_poll(frame):
+        nonlocal polls
+        original_write(frame)
+        mid = frame.id - 0x140
+        if mid == 2:
+            polls += 1
+        if mid == 2 or polls > 1:
+            if mode == "position":
+                payload = bytes([0x92, 0, 0, 0]) + struct.pack("<i", 81000)
+                fake_ch.push(FakeFrame(id_=rx_id(mid), data=payload, dlc=8))
+            else:
+                _feed(fake_ch, mid, mid * 60, iq_raw=12)
+
+    monkeypatch.setattr(fake_ch, "write", reply_after_first_poll)
+    expected = {
+        "speed": [20, 60],
+        "current": [120, 120],
+        "position": [0.25, 0.25],
+    }[mode]
+    np.testing.assert_allclose(act.get_feedback(), expected)
+    assert polls == 2, "Startup must retry once and stop on a complete sample."
+
+
+@pytest.mark.parametrize("max_attempts", [1, 3])
+def test_startup_feedback_retry_limit_identifies_missing_motor(
+    make_actuator, fake_ch, monkeypatch, max_attempts
+) -> None:
+    """Persistent partial replies exhaust the configured attempt budget."""
+    act = make_actuator(motor_ids=(2, 6), max_attempts=max_attempts)
+    original_write = fake_ch.write
+
+    def reply_only_motor_two(frame):
+        original_write(frame)
+        if frame.id == tx_id(2):
+            _feed(fake_ch, 2, 120)
+
+    monkeypatch.setattr(fake_ch, "write", reply_only_motor_two)
+    with pytest.raises(
+        FeedbackTimeoutError,
+        match=rf"after {max_attempts} attempts;.*motors \[6\]",
+    ):
+        act.get_feedback()
+    assert (
+        len(fake_ch.writes) == 2 * max_attempts
+    ), "Startup must poll all motors exactly max_attempts times."
+    assert act._feedback.size == 0, "Partial samples must never be published."
+
+
 def test_feedback_reported_in_rpm_via_rx_thread(
     make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:
@@ -261,7 +318,11 @@ def test_feedback_timeout_preserves_last_complete_public_sample(
     monkeypatch.setattr(fake_ch, "write", original_write)
     with pytest.raises(FeedbackTimeoutError, match="motors "):
         act._get_feedback()
+    writes_before = len(fake_ch.writes)
     np.testing.assert_allclose(act.get_feedback(), [expected, expected])
+    assert (
+        len(fake_ch.writes) - writes_before == 2
+    ), "Runtime timeouts must retain a single poll without startup retries."
 
 
 @pytest.mark.parametrize(

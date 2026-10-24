@@ -17,6 +17,7 @@ setup_v0/replay
 setup_v1/drag_control
 setup_v1/open_loop_optimization
 setup_v1/replay
+setup_v1/image_collection
 ```
 
 ---
@@ -122,6 +123,7 @@ Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
+| [Image collection](setup_v1/image_collection.md) | Records camera image pairs and motor commands during a generated open-loop trajectory. |
 
 Each experiment has dedicated documentation with the setup-specific hardware table, Hydra config schema, and example commands.
 

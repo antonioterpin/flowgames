@@ -60,8 +60,8 @@ APISQUEEN_PORT_ENV = "FLOWGAMES_PROPULSION_CONTROLLER_PORT"
 # Maxon cylinder: 150 RPM amplitude sinusoid at 1 Hz, normalized by the
 # configured max_actuation_speed.
 _MAXON_SINE_RPM = 150.0
-# Apisqueen propellers: constant -0.25 (the agreed safety cap, |v| <= 0.25).
-_PROP_THROTTLE = -0.25
+# Apisqueen propellers: constant +0.23 normalized throttle.
+_PROP_THROTTLE = 0.23
 
 
 def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
@@ -220,7 +220,8 @@ def build_agents(config: dict[str, Any]) -> list[AgentSpec]:
                 "action_topic": MAXON_ACTION_TOPIC,
                 "n_actuators": 1,
                 "motor_ids": [1],
-                "amp": _MAXON_SINE_RPM / _maxon_max_rpm(config),
+                "amp": float(config.get("cylinder_sine_rpm", _MAXON_SINE_RPM))
+                / _maxon_max_rpm(config),
                 "freq_hz": 1.0,
                 "bias": 0.0,
                 "command_hz": rate_hz,
@@ -233,7 +234,7 @@ def build_agents(config: dict[str, Any]) -> list[AgentSpec]:
                 "action_topic": APISQUEEN_ACTION_TOPIC,
                 "n_actuators": 3,
                 "motor_ids": [0, 1, 2],
-                # Constant -0.25 throttle on all three props (freq 0 => static).
+                # Constant +0.23 throttle on all three props (freq 0 => static).
                 "amp": 0.0,
                 "freq_hz": 0.0,
                 "bias": _PROP_THROTTLE,

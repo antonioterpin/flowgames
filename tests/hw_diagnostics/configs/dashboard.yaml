@@ -97,6 +97,7 @@ camera:
   # the FLOWGAMES_USE_WANDB opt-in, rendered in the session run. The
   # --log-full-s CLI flag sets both streams for one session (0 disables).
   # log_full_s: {image: 10.0, flow: 10.0}
+  magnitude_cap: 2.0     # fixed magnitude color maximum; null = auto-scale
   display_height: 360     # per-panel height of the composite (lower = lighter)
   sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
     image_shape: [256, 256]

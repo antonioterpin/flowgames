@@ -200,6 +200,11 @@ def build_components(
     rates = component_rates(topic_hz, _RATE_COMPONENTS)
     vision_config = load_vision_config(
         {
+            # Resize estimator input to 512x512 and publish a 16x16 flow grid.
+            "flow_input_height": 512,
+            "flow_input_width": 512,
+            "flow_height": 16,
+            "flow_width": 16,
             "sampling_hz": {"image": rates["image"], "flow": rates["flow"]},
             # Small acquisition jitter, like a real camera, so the pipeline
             # is sensor-paced rather than metronomic.

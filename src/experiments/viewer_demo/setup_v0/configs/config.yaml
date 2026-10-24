@@ -7,12 +7,12 @@ vision:
   publish:
     image: true
     flow: true
-  # Every shape below is the component's own key; null keeps the shared
-  # config's value. The published image pair follows the camera's frame.
-  flow_input_height: null # estimator input
-  flow_input_width: null
-  flow_height: null # published flow grid
-  flow_width: null
+  # Match v1: 512x512 estimator input and a 16x16 published flow grid.
+  # The published image pair follows the camera's frame.
+  flow_input_height: 512
+  flow_input_width: 512
+  flow_height: 16
+  flow_width: 16
   gpu: null
   camera_config:
     sim_config:

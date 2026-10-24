@@ -1,0 +1,51 @@
+defaults:
+  - override hydra/job_logging: disabled
+  - _self_
+
+trajectory:
+  name: alternating_ramps_600s_300rpm_1p1hz_0p9hz
+  parameters:
+    block_seconds: 150.0
+    rate_hz: 30.0
+    prop_max_rpm: 300.0
+    amplitudes_rpm: [300.0, 300.0]
+    frequencies_hz: [1.1, 0.9]
+    low_fraction: 0.16666666666666666 # 50 RPM / 300 RPM
+    high_fraction: 0.7
+    effective_a: ${motors.2.id}
+    effective_b: ${motors.3.id}
+    prop_sign_a: -1
+motors:
+  - {id: 8, name: prop_8, max_rpm: 350.0, role: propeller}
+  - {id: 20, name: prop_20, max_rpm: 350.0, role: propeller}
+  - {id: 2, name: cyl_2, max_rpm: 300.0, role: cylinder}
+  - {id: 6, name: cyl_6, max_rpm: 300.0, role: cylinder}
+execution:
+  n_episodes: 1
+  command_hz: ${trajectory.parameters.rate_hz}
+# Camera/laser settings reuse viewer demo; estimator streams are always disabled.
+recording:
+  image_hz: 30.0
+vision:
+  image_height: 512
+  image_width: 512
+actuator: {inter_frame_delay_s: 0.0}
+logging:
+  results_root: results/image_collection
+  wandb: true
+  wandb_mode: null # Inherit WANDB_MODE / the standard W&B default.
+viewer:
+  enabled: false
+  port: 9925
+network:
+  env_port: 6000
+  motors_port: 6001
+  vision_port: 6002
+  agent_rpc_port: 2500
+hydra:
+  job:
+    name: image_collection
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .

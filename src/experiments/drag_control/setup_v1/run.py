@@ -166,7 +166,11 @@ def main(cfg: DictConfig) -> None:
             viewer_obs_spec,
             viewer_reward_key,
         ) = maybe_add_viewer(
-            build_viewer_config(layout) if viewer_enabled else None,
+            (
+                build_viewer_config(layout, flow_field=flow_field)
+                if viewer_enabled
+                else None
+            ),
             process_configs=process_configs,
             launcher_fns=launcher_fns,
             reward_fns=reward_fns,

@@ -21,6 +21,7 @@ def _stub_env(*agents: str) -> Any:
     env.agents_config = SimpleNamespace(
         agents={agent: None for agent in agents}
     )
+    env.process_configs = {agent: {"type": "agent"} for agent in agents}
     env.state = SimpleNamespace(
         processes={agent: SimpleNamespace(running=True) for agent in agents}
     )
@@ -96,11 +97,19 @@ def _configure_setup(
     reset_complete = threading.Event()
     start_dispatched = threading.Event()
     env.current_episode_number = 0
-    env.process_configs = {}
     env._t0_episode = None
     env._log_lifecycle_banner = lambda *_args, **_kwargs: None
     env._wait_for_initial_components = lambda: 0.0
-    env.reset = reset_complete.set
+    # Processes are already running in this stub; restore their declarations
+    # at reset so setup need not spawn real workers.
+    process_configs = env.process_configs
+    env.process_configs = {}
+
+    def reset() -> None:
+        env.process_configs = process_configs
+        reset_complete.set()
+
+    env.reset = reset
     env._dispatch_component_command = (
         lambda *, cmd, wait_for_ready: start_dispatched.set()
     )
@@ -302,3 +311,20 @@ def test_shutdown_releases_readiness_wait() -> None:
         env._episode_ready_condition.notify_all()
     assert complete.wait(1.0), "Shutdown must release the readiness wait."
     thread.join(1.0)
+
+
+def test_in_process_observer_does_not_block_startup() -> None:
+    """Observers started after setup need no subprocess readiness record."""
+    env = _stub_env("dashboard")
+    env.process_configs = {}
+    env.state.processes = {}
+    reset_complete, start_dispatched = _configure_setup(env)
+
+    FlowGamesEnvironment.setup(env)
+
+    assert (
+        reset_complete.is_set()
+    ), "An in-process observer must allow setup to complete reset."
+    assert (
+        start_dispatched.is_set()
+    ), "An in-process observer must allow setup to dispatch start."

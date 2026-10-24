@@ -567,6 +567,7 @@ def main() -> None:
         plan=plan,
         display_height=int(config.get("camera", {}).get("display_height", 360)),
         render_hz=float(config.get("ui_hz", DEFAULT_UI_HZ)),
+        magnitude_cap=config.get("camera", {}).get("magnitude_cap"),
     )
     threading.Thread(
         target=_bootstrap_env, name="dashboard-env-setup", daemon=True

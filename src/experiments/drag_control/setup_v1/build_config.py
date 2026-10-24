@@ -315,7 +315,9 @@ def fill_simulation_defaults(
     return config
 
 
-def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
+def build_viewer_config(
+    layout: MotorLayout, *, flow_field: bool = False
+) -> dict[str, Any]:
     """Viewer config for a v1 run: torque plus one panel per motor.
 
     The static parts (ports, rates, the torque panel) come from
@@ -330,11 +332,22 @@ def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
 
     Args:
         layout: Resolved motor layout whose motors each get a panel.
+        flow_field: Include the flow stream when flow feedback is enabled.
 
     Returns:
         The viewer config dict, ready to serve.
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    if flow_field:
+        config["streams"] = [
+            {
+                "name": "Flow",
+                "topic": Topics.VISION_FLOW,
+                "kind": "flow",
+                "node": Nodes.VISION,
+                "transform": "flow_viz",
+            }
+        ]
     panels: list[dict[str, Any]] = list(config.get("panels", []))
     for position, motor_id in enumerate(layout.motor_ids):
         is_cylinder = position < layout.n_cylinders

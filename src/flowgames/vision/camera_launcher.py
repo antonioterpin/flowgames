@@ -47,6 +47,9 @@ Config keys used by this launcher:
             interval after completion. Missed payloads are not replayed.
 
             Use ``null`` / ``None`` to disable full payload logging.
+    - image_height / image_width (int, optional):
+            Output size shared by published and recorded image pairs. Defaults
+            to the acquired frame size; camera acquisition is unchanged.
     - image_topic / flow_topic / seeding_density_topic:
             Output topics for published streams.
     - first_image_pair_timeout_s (float, optional):
@@ -430,10 +433,8 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     #                             "seeding_density": 1.0}
     sampling_hz: dict[str, float] = dict(config["sampling_hz"])
 
-    # Optional: downsize the PUBLISHED image pair (as (H, W)). The flow
-    # estimator keeps using the full-resolution frames; a smaller published
-    # message stays under the bus large-message throughput limit, so
-    # subscribers keep up at the full sampling rate. None = full resolution.
+    # Output shape shared by publication and logging.
+    # Estimator inputs continue to use the acquired frames independently.
     image_display_shape: tuple[int, int] | None = None
     _disp = config.get("image_display_shape")
     if _disp is not None:
@@ -580,13 +581,27 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         image2 is not None
                     ), "image2 is None when trying to publish images"
                     image_pair = np.stack([image1, image2], axis=-1)
+                    image_pair = ensure_shape(
+                        image_pair,
+                        target_height=(
+                            image_display_shape[0]
+                            if image_display_shape is not None
+                            else int(
+                                config.get("image_height") or image1.shape[0]
+                            )
+                        ),
+                        target_width=(
+                            image_display_shape[1]
+                            if image_display_shape is not None
+                            else int(
+                                config.get("image_width") or image1.shape[1]
+                            )
+                        ),
+                    )
 
                     if publish_enabled["image"]:
                         summary_logger.debug("Publishing images.")
                         start_publish_images = time.perf_counter()
-                        # target_shape downsizes the published pair (flow uses
-                        # the full-resolution image1/image2 above); None
-                        # publishes at full resolution.
                         image_publisher.publish_images(
                             topic=image_topic,
                             image_pair=image_pair,
@@ -743,6 +758,18 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         prefix=f"timing/{name}/flow_compute_time_s",
                         logger_type="episodic",
                     )
+                    if (
+                        image_publisher.config["ff_estimator_config"].get(
+                            "estimator"
+                        )
+                        == "art_of_piv"
+                    ):
+                        choices = image_publisher.ff_estimator_state["choices"]
+                        log_value(
+                            value=int(jax.device_get(choices[0])),
+                            prefix="vision/art_of_piv/selected_estimator",
+                            logger_type="episodic",
+                        )
                     start_moving_flow_to_cpu = time.perf_counter()
                     flow = np.asarray(jax.device_get(flow_jax))
                     log_value(

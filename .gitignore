@@ -212,6 +212,7 @@ __marimo__/
 
 # wandb folders
 wandb*/
+new_runs*/
 
 # png
 *.png
@@ -235,3 +236,6 @@ multirun/
 
 # Per-task local helper scripts (shared via PR comments, never committed).
 /cmd-*.sh
+
+# Local Art of PIV trained checkpoint
+/src/experiments/drag_control/common/configs/flow_estimators/art_of_piv/checkpoint/
