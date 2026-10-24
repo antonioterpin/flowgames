@@ -10,17 +10,16 @@ from typing import Any
 
 import goggles as gg
 
-from .artifacts import completed, prepare_run
+from .artifacts import prepare_run, read_episode
 from .campaign import local_logging, run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import summarize
 from .recording import SCOPE
-from .storage import read_artifact
 from .training import (
     Dataset,
-    load_selector,
     select_seed,
+    selected_checkpoint,
     train,
 )
 
@@ -28,26 +27,45 @@ HERE = Path(__file__).resolve().parent
 
 
 def report(
-    study: Study, root: Path, *, logger: gg.GogglesLogger
+    study: Study,
+    root: Path,
+    *,
+    run_identity: str,
+    logger: gg.GogglesLogger,
 ) -> dict[str, Any]:
     """Export paired closed-loop results and ART of PIV seed intervals.
 
     Args:
         study: Expected episode and training seeds.
         root: Completed run directory.
+        run_identity: Expected campaign identity.
         logger: Caller-configured destination for the report artifact.
 
     Returns:
         Machine-readable results with signed percentage-point differences.
     """
     names = [*BASELINES, *(f"art{seed}" for seed in study.training.seeds)]
+    selected = f"art{select_seed(study, root)}"
+    checkpoints = {
+        f"art{seed}": selected_checkpoint(
+            study, root / "training" / f"seed{seed}"
+        )[1]
+        for seed in study.training.seeds
+    }
     records = {}
     for name in names:
         records[name] = []
         for seed in study.splits["test"]:
             path = root / "evaluation" / f"{seed}-{name}"
-            summary = read_artifact(path, "summary")
-            completed(path, summary["identity"])
+            summary = read_episode(
+                path,
+                run_identity,
+                seed,
+                name,
+                checkpoint=checkpoints.get(name),
+                save_fields=seed == study.splits["test"][0]
+                and name == selected,
+            )
             records[name].append(summary["metrics"])
     per_method = summarize(records)
     art = [per_method[f"art{seed}"] for seed in study.training.seeds]
@@ -129,13 +147,7 @@ def run(
                     print(f"Collected {split}/{seed}-{method}", flush=True)
     if stage in ("train", "all"):
         training, validation = (
-            Dataset(
-                [
-                    root / "data" / split / f"{seed}-{method}"
-                    for seed in study.splits[split]
-                    for method in study.teachers
-                ]
-            )
+            Dataset(study, root, split, identity)
             for split in ("train", "validation")
         )
         for seed in study.training.seeds[shard::shards]:
@@ -151,7 +163,9 @@ def run(
         selectors = {
             f"art{seed}": (
                 root / "training" / f"seed{seed}",
-                load_selector(study, root / "training" / f"seed{seed}")[1],
+                selected_checkpoint(study, root / "training" / f"seed{seed}")[
+                    1
+                ],
             )
             for seed in study.training.seeds
         }
@@ -172,7 +186,7 @@ def run(
                 print(f"Evaluated {seed}-{method}", flush=True)
     if stage in ("report", "all"):
         with local_logging(root, f"{SCOPE}.metadata") as logger:
-            return report(study, root, logger=logger)
+            return report(study, root, run_identity=identity, logger=logger)
     return {}
 
 

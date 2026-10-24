@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 
 from flowgames.vision.estimators import PairEstimator
 
-from .artifacts import completed, digest, file_digest
+from .artifacts import digest, file_digest, read_episode
 from .config import Study
 from .recording import read_trajectory
 from .storage import read_artifact, read_events
@@ -44,22 +44,33 @@ def select_seed(study: Study, root: Path) -> int:
 class Dataset:
     """Goggles PNG frames and cached per-specialist whole-frame EPE."""
 
-    def __init__(self, paths: list[Path]) -> None:
-        """Open completed teacher episodes without loading their images.
+    def __init__(
+        self, study: Study, root: Path, split: str, run_identity: str
+    ) -> None:
+        """Open the campaign's declared teacher episodes without their images.
 
         Args:
-            paths: Episode directories from one split.
+            study: Declared episode seeds and teacher policies.
+            root: Campaign directory containing the collected data.
+            split: Dataset split to read.
+            run_identity: Expected campaign identity.
 
         Raises:
-            ValueError: If episodes are absent or images and labels disagree.
+            FileNotFoundError: If a declared episode is absent or incomplete.
+            ValueError: If episode identities, images or labels disagree.
         """
         self.frames: list[list[Path]] = []
         errors = []
         self.seeds: set[int] = set()
-        for path in paths:
-            summary = read_artifact(path, "summary")
-            completed(path, summary["identity"])
-            self.seeds.add(summary["episode"]["seed"])
+        episodes = (
+            (seed, method)
+            for seed in study.splits[split]
+            for method in study.teachers
+        )
+        for seed, method in episodes:
+            path = root / "data" / split / f"{seed}-{method}"
+            read_episode(path, run_identity, seed, method, save_images=True)
+            self.seeds.add(seed)
             frames = sorted(
                 (path / "images").glob("frame_*.png"),
                 key=lambda p: int(p.stem.rsplit("_", 1)[1]),
@@ -260,6 +271,34 @@ def train(
     return result
 
 
+def selected_checkpoint(study: Study, directory: Path) -> tuple[Path, str]:
+    """Locate and hash the validation-selected checkpoint without loading it.
+
+    Args:
+        study: Model and image configuration.
+        directory: Completed training directory.
+
+    Returns:
+        Selected checkpoint directory and content digest.
+
+    Raises:
+        ValueError: If training has not reached the configured final step.
+        FileNotFoundError: If the selected checkpoint has no saved state.
+    """
+    result = read_artifact(directory, "result")
+    if result["step"] != study.training.steps:
+        raise ValueError(f"Training is incomplete: {directory}")
+    checkpoint = directory / "checkpoints" / str(result["best_step"])
+    files = {
+        str(p.relative_to(checkpoint)): file_digest(p)
+        for p in sorted(checkpoint.rglob("*"))
+        if p.is_file()
+    }
+    if not files:
+        raise FileNotFoundError(f"Missing selected checkpoint: {checkpoint}")
+    return checkpoint, digest(files)
+
+
 def load_selector(study: Study, directory: Path) -> tuple[PairEstimator, str]:
     """Restore the validation-selected router for image-only inference.
 
@@ -272,24 +311,15 @@ def load_selector(study: Study, directory: Path) -> tuple[PairEstimator, str]:
 
     Raises:
         ValueError: If training has not reached the configured final step.
+        FileNotFoundError: If the selected checkpoint has no saved state.
     """
-    result = read_artifact(directory, "result")
-    if result["step"] != study.training.steps:
-        raise ValueError(f"Training is incomplete: {directory}")
+    checkpoint, signature = selected_checkpoint(study, directory)
     model = build_router(study, directory)
     template = model.create_trainable_state(
         jnp.zeros((1, study.camera.size, study.camera.size)),
         jax.random.PRNGKey(0),
     )
-    checkpoint = directory / "checkpoints" / str(result["best_step"])
     state = cast(NNEstimatorTrainableState, load_model(checkpoint, template))
-    signature = digest(
-        {
-            str(p.relative_to(checkpoint)): file_digest(p)
-            for p in sorted(checkpoint.rglob("*"))
-            if p.is_file()
-        }
-    )
     selector = jax.jit(
         lambda previous, current: jnp.argmax(
             model.q_estimate(previous[None], current[None], state)[0]

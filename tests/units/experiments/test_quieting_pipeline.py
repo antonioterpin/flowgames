@@ -8,8 +8,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from experiments.quieting.campaign import local_logging
+from experiments.quieting.artifacts import completed, prepare_run
+from experiments.quieting.campaign import local_logging, run_episode
 from experiments.quieting.config import Study, load_study
+from experiments.quieting.episode import BASELINES
+from experiments.quieting.metrics import score
 from experiments.quieting.pipeline import run
 from experiments.quieting.recording import read_trajectory
 from experiments.quieting.sensitivity import rescore, run_cases
@@ -65,6 +68,16 @@ def completed_run(
     root = tmp_path_factory.mktemp("quieting")
     run(study, root, "all")
     return study, root
+
+
+def _consume(study: Study, root: Path, stage: str) -> None:
+    """Exercise a campaign consumer without recollecting trajectories."""
+    if stage == "rescore":
+        rescore(
+            study, {"rescore": {"tolerance": [0.08]}}, root, root / "rescored"
+        )
+    else:
+        run(study, root, stage)
 
 
 def test_complete_quieting_pipeline(completed_run: tuple[Study, Path]) -> None:
@@ -131,14 +144,10 @@ def test_checkpoint_resume(
 ) -> None:
     """Resume preserves the optimizer and subsequent sampled batches."""
     study, root = completed_run
+    identity = read_artifact(root, "run")["identity"]
     training, validation = (
-        Dataset(
-            [
-                root / "data" / split / f"{seed}-{method}"
-                for method in study.teachers
-            ]
-        )
-        for split, seed in (("train", 10), ("validation", 20))
+        Dataset(study, root, split, identity)
+        for split in ("train", "validation")
     )
     shortened = replace(study, training=replace(study.training, steps=1))
     for configuration in (shortened, study):
@@ -175,6 +184,125 @@ def test_sensitivity_and_rescoring(
     }, "Screen only the comparison reported in the sensitivity tables"
     scores = rescore(study, suite, root, tmp_path / "rescored")
     assert len(scores) == 2, "Rescore without recollecting trajectories"
+    expected_methods = {*BASELINES, *(f"art{s}" for s in study.training.seeds)}
+    for result in scores.values():
+        assert set(result) == expected_methods, "Rescore every evaluated router"
+    art = read_trajectory(root / "evaluation/30-art0")
+    reference = read_trajectory(root / "evaluation/30-reference")
+    objective = replace(study.objective, tolerance=0.08)
+    expected = [
+        score(
+            data["rms"],
+            data["commands"],
+            study.task.dt,
+            np.asarray(study.controller.bounds),
+            objective,
+        )
+        for data in (art, reference)
+    ]
+    assert scores["tolerance-0.08"]["art0"]["cost_delta_pp"] == pytest.approx(
+        100 * (expected[0]["cost"] - expected[1]["cost"])
+    ), "ART rescoring must use its own closed-loop trajectory"
+
+
+@pytest.mark.parametrize("stage", ["report", "rescore", "train"])
+@pytest.mark.parametrize("source", ["campaign", "seed", "method"])
+def test_mixed_episode_rejected(
+    completed_run: tuple[Study, Path],
+    tmp_path: Path,
+    stage: str,
+    source: str,
+) -> None:
+    """Consumers reject intact episodes outside the expected campaign slot."""
+    study, root = completed_run
+    target = tmp_path / "target"
+    shutil.copytree(root, target)
+    parent = "data/train" if stage == "train" else "evaluation"
+    seed = study.splits["train" if stage == "train" else "test"][0]
+    destination = target / parent / f"{seed}-reference"
+    shutil.rmtree(destination)
+    if source == "campaign":
+        changed = replace(study, task=replace(study.task, coupling=0.1))
+        with local_logging(
+            tmp_path / "foreign", "flowgames.experiments.quieting.metadata"
+        ) as logger:
+            identity = prepare_run(changed, tmp_path / "foreign", logger=logger)
+        summary = run_episode(
+            changed,
+            "reference",
+            seed,
+            destination,
+            identity,
+            save_images=stage == "train",
+        )
+    else:
+        sibling = (
+            root / "data/validation/20-reference"
+            if source == "seed"
+            else root / parent / f"{seed}-ideal_pair"
+        )
+        shutil.copytree(sibling, destination)
+        summary = read_artifact(destination, "summary")
+    assert (
+        completed(destination, summary["identity"]) == summary
+    ), "The copied episode must be intact; campaign membership must reject it"
+    with pytest.raises(ValueError, match=r"Episode.*mismatch"):
+        _consume(study, target, stage)
+
+
+@pytest.mark.parametrize("stage", ["report", "rescore"])
+def test_evaluation_checkpoint_mismatch_rejected(
+    completed_run: tuple[Study, Path], tmp_path: Path, stage: str
+) -> None:
+    """Evaluation consumers bind ART episodes to the selected checkpoint."""
+    study, root = completed_run
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+    training = tmp_path / "training/seed0"
+    selected = read_artifact(training, "result")["best_step"]
+    checkpoint = training / "checkpoints" / str(selected)
+    (checkpoint / "extra-state").write_bytes(b"different checkpoint contents")
+    with pytest.raises(ValueError, match=r"Episode.*mismatch"):
+        _consume(study, tmp_path, stage)
+
+
+@pytest.mark.parametrize(
+    "field", ["run_identity", "seed", "method", "checkpoint"]
+)
+def test_inconsistent_episode_metadata_rejected(
+    completed_run: tuple[Study, Path], tmp_path: Path, field: str
+) -> None:
+    """A valid content digest does not excuse contradictory episode metadata."""
+    study, root = completed_run
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+    episode = tmp_path / "evaluation/30-reference"
+    summary = read_artifact(episode, "summary")
+    if field == "seed":
+        summary["episode"]["seed"] = 999
+    else:
+        summary[field] = "another-episode"
+    (episode / "artifacts/summary_0.json").write_text(json.dumps(summary))
+    assert (
+        completed(episode, summary["identity"]) is not None
+    ), "The event and media integrity checks must still pass"
+    with pytest.raises(ValueError, match="Episode metadata mismatch"):
+        run(study, tmp_path, "report")
+
+
+@pytest.mark.parametrize("stage", ["report", "rescore", "train"])
+def test_missing_campaign_episode_rejected(
+    completed_run: tuple[Study, Path], tmp_path: Path, stage: str
+) -> None:
+    """Consumers require every declared episode before producing results."""
+    study, root = completed_run
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+    name = (
+        "data/train/10-reference"
+        if stage == "train"
+        else "evaluation/30-reference"
+    )
+    shutil.rmtree(tmp_path / name)
+    with pytest.raises(FileNotFoundError, match="Missing completed episode"):
+        _consume(study, tmp_path, stage)
 
 
 def test_corrupted_episode_rejected(
@@ -200,6 +328,7 @@ def test_original_cohort(
         "original_seeds": [60],
         "max_divergence": 1e-4,
         "max_enstrophy_tail": 1.0,
+        "rescore": {"tolerance": [0.08]},
     }
     results = run_cases(study, suite, tmp_path, "original")
     assert results["nominal"]["seeds"] == [
@@ -210,6 +339,13 @@ def test_original_cohort(
     ), "Sensitivity baselines include the window oracle"
     data = read_trajectory(tmp_path / "original/nominal/60-uncontrolled")
     np.testing.assert_array_equal(data["commands"], 0)
+    scores = rescore(
+        study, suite, tmp_path / "original/nominal", tmp_path, original=True
+    )
+    assert set(scores["tolerance-0.08"]) == {
+        "reference",
+        "whole_frame_oracle",
+    }, "The original cohort retains the paper's oracle/reference comparison"
 
 
 def test_partial_collection_retry(
@@ -233,7 +369,9 @@ def test_partial_collection_retry(
     assert (
         sum(e["kind"] == "metric" for e in events) == study.task.intervals
     ), "A retry must replace the manifest rather than append duplicate pairs"
-    dataset = Dataset([episode])
-    assert (
-        len(dataset.errors) == study.task.intervals
+    dataset = Dataset(
+        study, tmp_path, "train", read_artifact(tmp_path, "run")["identity"]
+    )
+    assert len(dataset.errors) == study.task.intervals * len(
+        study.teachers
     ), "The retried data is trainable"

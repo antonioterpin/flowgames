@@ -6,7 +6,7 @@
 | File | Covers |
 |------|--------|
 | `test_quieting_physics.py` | Quieting shear decay, incompressibility, material displacement, actuator coupling, PID feedback, paired random seeds and split isolation. |
-| `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, rescoring and corruption checks. |
+| `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, ART and baseline rescoring, and rejection of corrupted or mismatched campaign episodes and checkpoints. |
 | `test_quieting_logging.py` | Caller-owned logging: metadata reaches the supplied handler without configuring or shutting down logging, and an unattached logger creates no files. |
 | `test_quieting_collection.py` | Real FlowGames environments with simulated channel, camera and actor processes: lossless Goggles frames, aligned displacement labels, causal controls, deterministic episodes, reset, process teardown and nonfinite channel failures. |
 | `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |

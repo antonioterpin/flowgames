@@ -179,3 +179,47 @@ def completed(path: Path, identity: str) -> dict[str, Any] | None:
     ):
         raise ValueError(f"Episode identity or data mismatch: {path}")
     return result
+
+
+def read_episode(
+    path: Path,
+    run_identity: str,
+    seed: int,
+    method: str,
+    *,
+    checkpoint: str | None = None,
+    save_images: bool = False,
+    save_fields: bool = False,
+) -> dict[str, Any]:
+    """Read an intact episode belonging to the caller's campaign and slot.
+
+    Args:
+        path: Completed episode directory.
+        run_identity: Expected campaign identity.
+        seed: Expected episode seed.
+        method: Expected feedback policy.
+        checkpoint: Expected selected ART checkpoint digest, if applicable.
+        save_images: Whether collection requested image pairs.
+        save_fields: Whether evaluation requested spatial snapshots.
+
+    Returns:
+        Verified episode summary.
+
+    Raises:
+        FileNotFoundError: If the episode is incomplete or absent.
+        ValueError: If its identity, metadata or recorded data disagree.
+    """
+    identity = digest(
+        [run_identity, seed, method, checkpoint, save_images, save_fields]
+    )
+    result = completed(path, identity)
+    if result is None:
+        raise FileNotFoundError(f"Missing completed episode: {path}")
+    if (
+        result["run_identity"] != run_identity
+        or result["episode"]["seed"] != seed
+        or result["method"] != method
+        or result["checkpoint"] != checkpoint
+    ):
+        raise ValueError(f"Episode metadata mismatch: {path}")
+    return result

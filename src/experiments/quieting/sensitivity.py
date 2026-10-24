@@ -9,13 +9,14 @@ import goggles as gg
 import jax
 import numpy as np
 
-from .artifacts import completed, digest, prepare_run
+from .artifacts import digest, prepare_run, read_episode
 from .campaign import local_logging, run_episode
 from .config import Study, load_study
 from .episode import BASELINES
 from .metrics import score, summarize
 from .recording import SCOPE, read_trajectory
 from .storage import read_artifact
+from .training import select_seed, selected_checkpoint
 
 HERE = Path(__file__).resolve().parent
 METHODS = {
@@ -212,16 +213,34 @@ def rescore(
             splits={**study.splits, "test": tuple(suite["original_seeds"])},
         )
     with local_logging(source, f"{SCOPE}.metadata") as logger:
-        prepare_run(study, source, logger=logger)
-    methods = METHODS["screen"]
+        identity = prepare_run(study, source, logger=logger)
+    checkpoints = (
+        {}
+        if original
+        else {
+            f"art{seed}": selected_checkpoint(
+                study, source / "training" / f"seed{seed}"
+            )[1]
+            for seed in study.training.seeds
+        }
+    )
+    methods = METHODS["screen"] if original else (*BASELINES, *checkpoints)
+    selected = None if original else f"art{select_seed(study, source)}"
     trajectories = {}
     for method in methods:
         trajectories[method] = []
         for seed in study.splits["test"]:
             parent = source if original else source / "evaluation"
             directory = parent / f"{seed}-{method}"
-            summary = read_artifact(directory, "summary")
-            completed(directory, summary["identity"])
+            read_episode(
+                directory,
+                identity,
+                seed,
+                method,
+                checkpoint=checkpoints.get(method),
+                save_fields=seed == study.splits["test"][0]
+                and method == selected,
+            )
             data = read_trajectory(directory)
             trajectories[method].append((data["rms"], data["commands"]))
     results = {}

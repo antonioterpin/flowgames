@@ -90,6 +90,8 @@ separately using the same command above:
    reference, and min–max ranges across router seeds (not confidence intervals).
 
 Completed episodes are reused only after identity, event-stream and media-hash validation.
+Training-data loading, reporting and rescoring also check the expected campaign,
+episode seed, feedback policy and selected ART checkpoint.
 Training resumes from the latest Orbax checkpoint, including optimizer state
 and the same seeded batch sequence. Configuration, source, dependency or
 device changes require a new output root. Partial episode attempts are
@@ -118,7 +120,9 @@ The suite is in
 [`configs/sensitivity.yaml`](../../src/experiments/quieting/configs/sensitivity.yaml).
 `--config`, `--suite`, `--output`, `--shard`, and `--shards` customize runs.
 Rescoring uses stored trajectories; `--source` selects the source run, and
-omitting `--original` selects nominal ART evaluation. It varies tolerance,
+omitting `--original` rescores every nominal baseline and trained ART initialization.
+`--original` rescores the reference and whole-frame oracle on their separate cohort.
+Rescoring varies tolerance,
 effort weight, hold time and whole-interval horizon without changing feedback.
 The resolved suite is stored and checked on later invocations. Nonfinite or
 numerically unresolved cases retain explicit status in the results.
