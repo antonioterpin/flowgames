@@ -288,7 +288,6 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
 ) -> None:
     """Tare, flow, then each pose held and averaged; then the boundary."""
     pytest.importorskip("neuralfoil")
-    pytest.importorskip("gpytorch")
 
     run_dir = _run_in_simulation(
         tmp_path,

@@ -19,8 +19,6 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-pytest.importorskip("gpytorch", reason="Requires the beacon extra")
-
 from experiments.open_loop_optimization.foil_v1 import session
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 

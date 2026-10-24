@@ -16,8 +16,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("gpytorch", reason="Requires the beacon extra")
-
 from experiments.foil_control.setup_v1 import optimum
 from experiments.open_loop_optimization.foil_v1 import (
     campaign,

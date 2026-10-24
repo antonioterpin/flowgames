@@ -13,19 +13,23 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-
-pytest.importorskip("gpytorch", reason="Requires the beacon extra")
-
 from scipy.spatial import ConvexHull
 
+from experiments.open_loop_optimization.shared.solvers import beacon
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
     BeaconSolverConfig,
+    _denoised,
+    _Fit,
+    _fit,
+    _thompson_sample,
     novelty_score,
 )
 
@@ -224,6 +228,138 @@ def test_every_trial_is_written_to_trials_jsonl(tmp_path: Path) -> None:
         result.artifacts_dir == tmp_path
     ), f"The result must name its artifacts folder, got {result.artifacts_dir}"
     assert result.objective_value is None, "BEACON fills; it has no optimum"
+
+
+# --------------------------------------------------------------------- #
+# The model
+# --------------------------------------------------------------------- #
+def _smooth(x: np.ndarray) -> np.ndarray:
+    """Two smooth outputs over the unit square, in units like mN."""
+    return np.column_stack(
+        [
+            10.0 * np.sin(3.0 * x[:, 0]) + 5.0 * x[:, 1],
+            20.0 + 8.0 * np.cos(2.0 * x[:, 1]) - 4.0 * x[:, 0],
+        ]
+    )
+
+
+def _fit_in_one_corner() -> tuple[_Fit, np.ndarray]:
+    """The model fitted on 20 points in the square's lower-left quarter."""
+    x = np.random.default_rng(1).uniform(high=0.5, size=(20, 2))
+    return _fit(x, _smooth(x), n_iter=100, lr=0.1, seed=0), x
+
+
+def test_the_models_mean_at_the_measured_points_smooths_their_noise() -> None:
+    """Denoised, the measured outcomes lie closer to the truth."""
+    rng = np.random.default_rng(0)
+    x = rng.uniform(size=(40, 2))
+    truth = _smooth(x)
+    measured = truth + rng.normal(scale=1.0, size=truth.shape)
+
+    denoised = _denoised(_fit(x, measured, n_iter=100, lr=0.1, seed=0), x)
+
+    noisy_error = float(np.sqrt(np.mean((measured - truth) ** 2)))
+    denoised_error = float(np.sqrt(np.mean((denoised - truth) ** 2)))
+    assert denoised_error < 0.6 * noisy_error, (
+        f"The model's mean must remove most of the noise: error "
+        f"{denoised_error:.3f}, against {noisy_error:.3f} measured"
+    )
+
+
+def test_a_thompson_draw_is_joint_so_nearby_points_agree() -> None:
+    """Points 0.001 apart draw nearly the same outcome, whatever the seed.
+
+    Drawn one at a time, they would differ by about the model's spread
+    there, far from every measurement.
+    """
+    fit, _ = _fit_in_one_corner()
+    pair = np.array([[0.9, 0.9], [0.901, 0.9]])
+
+    draws = np.array([_thompson_sample(fit, pair, seed=s) for s in range(40)])
+
+    gap = np.abs(draws[:, 0] - draws[:, 1]).max(axis=0)
+    spread = draws[:, 0].std(axis=0)
+    assert np.all(
+        gap < 0.05 * spread
+    ), f"Nearby points must draw together: gap {gap}, spread {spread}"
+
+
+def test_draws_vary_little_where_measured_and_more_far_from_it() -> None:
+    """The draw's spread follows the model's uncertainty."""
+    fit, x = _fit_in_one_corner()
+    points = np.vstack([x[:3], [[0.95, 0.95]]])
+
+    draws = np.array([_thompson_sample(fit, points, seed=s) for s in range(40)])
+
+    spread = draws.std(axis=0)
+    assert np.all(spread[:3] < 0.2 * spread[3]), (
+        f"Draws at measured points must vary less than far from them, "
+        f"got spreads {spread.tolist()}"
+    )
+
+
+def test_the_model_is_fitted_and_drawn_in_double_precision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Float64 throughout: the fit's factor and each draw, before scaling."""
+    drawn: list[np.dtype[Any]] = []
+    draw = beacon._draw
+
+    def spy(*args: Any) -> Any:
+        values, factored = draw(*args)
+        drawn.append(values.dtype)
+        return values, factored
+
+    monkeypatch.setattr(beacon, "_draw", spy)
+    fit, x = _fit_in_one_corner()
+
+    _thompson_sample(fit, x, seed=0)
+
+    assert fit.chol.dtype == np.float64, f"Got {fit.chol.dtype}"
+    assert drawn == [np.float64], f"Every draw is float64, got {drawn}"
+
+
+def test_beacon_leaves_the_process_jax_precision_as_it_was() -> None:
+    """A fit and a draw in a fresh process leave JAX at its default."""
+    probe = (
+        "import jax\n"
+        "import numpy as np\n"
+        "from experiments.open_loop_optimization.shared.solvers import beacon\n"
+        "x = np.random.default_rng(0).uniform(size=(6, 2))\n"
+        "y = np.column_stack([x.sum(axis=1), x[:, 0] - x[:, 1]])\n"
+        "fit = beacon._fit(x, y, n_iter=5, lr=0.1, seed=0)\n"
+        "beacon._thompson_sample(fit, x, seed=0)\n"
+        "print(jax.config.read('jax_enable_x64'))\n"
+    )
+
+    enabled = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert (
+        enabled == "False"
+    ), "BEACON must not switch the whole process's JAX to float64"
+
+
+def test_beacon_loads_neither_torch_nor_gpytorch() -> None:
+    """Importing the solver loads neither: JAX is its model library."""
+    probe = (
+        "import sys\n"
+        "import experiments.open_loop_optimization.shared.solvers.beacon\n"
+        "print(sorted({'torch', 'gpytorch'} & set(sys.modules)))\n"
+    )
+
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert loaded == "[]", f"BEACON must load neither, got {loaded}"
 
 
 # --------------------------------------------------------------------- #
