@@ -7,8 +7,9 @@ how the foil's joints are mounted (joint N is node 100+N: odd joints +1,
 even joints -1), as the default and as the only signs accepted, since a
 wrong sign silently mirrors a joint; that YAML lists and strings load,
 that every angle, velocity and acceleration limit stays under its hard
-ceiling, and that every malformed value is refused before any frame can be
-sent.
+ceiling, that an over-current trip stops the run unless the config says to
+carry on, and that every malformed value is refused before any frame can
+be sent.
 """
 
 import math
@@ -310,6 +311,9 @@ def test_limits_may_narrow_but_not_widen_the_ceiling(
             "position_tolerance_deg must be a positive",
         ),
         ({"startup_timeout_s": -1.0}, "startup_timeout_s must be a positive"),
+        ({"on_overcurrent": "ignore"}, "on_overcurrent must be 'stop' or"),
+        ({"max_overcurrent_trips": 0}, "max_overcurrent_trips must be an"),
+        ({"max_overcurrent_trips": True}, "max_overcurrent_trips must be an"),
     ],
     ids=[
         "speed-mode",
@@ -343,6 +347,9 @@ def test_limits_may_narrow_but_not_widen_the_ceiling(
         "zero-wait-timeout",
         "zero-tolerance",
         "negative-startup-timeout",
+        "unknown-overcurrent-routine",
+        "zero-trips",
+        "boolean-trips",
     ],
 )
 def test_config_rejects_unsafe_or_malformed_values(
@@ -351,3 +358,18 @@ def test_config_rejects_unsafe_or_malformed_values(
     """Values that could address the wrong node or move unsafely fail."""
     with pytest.raises(ValueError, match=match):
         _config(**overrides)
+
+
+def test_an_over_current_trip_stops_the_run_unless_told_to_carry_on() -> None:
+    """Stop by default; continue allows each joint 3 trips per run."""
+    config = _config()
+
+    assert (
+        config.on_overcurrent,
+        config.max_overcurrent_trips,
+    ) == ("stop", 3), f"Unexpected defaults {config}"
+    carrying_on = _config(on_overcurrent="continue", max_overcurrent_trips=5)
+    assert (
+        carrying_on.on_overcurrent,
+        carrying_on.max_overcurrent_trips,
+    ) == ("continue", 5), f"continue must load as given, got {carrying_on}"

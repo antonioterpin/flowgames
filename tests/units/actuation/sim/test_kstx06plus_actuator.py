@@ -151,9 +151,10 @@ def test_twin_starts_at_rest_on_neutral(
     feedback = make_twin().get_feedback()
 
     assert feedback.shape == (
-        len(NODES),
-    ), f"Feedback must have one angle per joint, got {feedback.shape}"
+        len(NODES) + 1,
+    ), f"Feedback must be one angle per joint, then the trips, got {feedback}"
     assert np.all(feedback == 0.0), "Every joint must start at 0 deg"
+    assert feedback[-1] == 0.0, "The twin's joints never trip over current"
 
 
 @pytest.mark.parametrize(
@@ -189,7 +190,7 @@ def test_command_settles_on_the_scaled_target(
 
     expected = np.zeros(len(NODES))
     expected[joint] = angle_deg
-    feedback = twin.get_feedback()
+    feedback = twin.get_feedback()[: len(NODES)]
     assert np.array_equal(
         feedback, expected
     ), f"Joint {joint} must settle exactly on {angle_deg} deg, got {feedback}"
@@ -363,7 +364,7 @@ def test_each_push_is_the_foil_at_its_joint_angles(
 
     last = pushes[-1]
     assert (
-        last["joint_angles_deg"] == twin.get_feedback().tolist()
+        last["joint_angles_deg"] == twin.get_feedback()[: len(NODES)].tolist()
     ), "The last push must carry the angles the joints settled on"
     for push in (pushes[len(pushes) // 2], last):
         shape = foil_shape(push["joint_angles_deg"])

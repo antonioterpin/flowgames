@@ -77,7 +77,8 @@ def _feedback(reward: float = 0.0, **flags: Any) -> dict[str, Any]:
         "ready": True,
         "complete": True,
         "observation": {
-            Topics.FOIL_JOINT_ANGLES: np.zeros(7, dtype=np.float32),
+            # 7 angles, then the run's over-current trips.
+            Topics.FOIL_JOINT_ANGLES: np.zeros(8, dtype=np.float32),
             Topics.LOADCELL_FORCES: np.zeros(2, dtype=np.float32),
         },
         "reward": reward,

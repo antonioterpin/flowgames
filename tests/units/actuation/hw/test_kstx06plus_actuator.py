@@ -8,7 +8,9 @@ the setpoint stream (the hold until the first command, then scaled and
 signed per joint, streamed every tick, ramped from the measured angle
 within each joint's own velocity and acceleration limits, refused for a
 joint that does not exist), the feedback (geometric degrees, NaN once
-stale, untouched by other nodes' frames), the fault latch that turns an
+stale, untouched by other nodes' frames, then the run's over-current
+trips), carrying on through an over-current trip when the config says
+so, up to each joint's cap, the fault latch that turns an
 over-current trip or a refused setpoint into ``fatal()`` and sends every
 joint home and brakes it at once, the bus guard
 (the run lock on the channel, or the operator lock when the operator tool
@@ -609,7 +611,7 @@ def test_wait_returns_once_joints_reach_their_targets(
 
     actuator.apply({i: 0.5 for i in range(len(NODES))}, wait=True)
 
-    assert actuator.get_feedback() == pytest.approx(
+    assert actuator.get_feedback()[: len(NODES)] == pytest.approx(
         np.full(len(NODES), 2.5), abs=0.25
     ), "After wait=True every joint must be at its target"
     assert "timed out" not in _warnings(
@@ -650,8 +652,9 @@ def test_feedback_is_geometric_degrees_per_joint(
     feedback = actuator.get_feedback()
 
     assert feedback.shape == (
-        len(NODES),
-    ), f"Feedback must have one entry per joint, got {feedback.shape}"
+        len(NODES) + 1,
+    ), f"Feedback must be one angle per joint, then the trips, got {feedback}"
+    assert feedback[-1] == 0.0, "No joint has tripped over current yet"
     assert feedback[0] == pytest.approx(
         3.0
     ), "An odd joint's angle must be reported as it is"
@@ -677,12 +680,12 @@ def test_feedback_goes_stale_to_nan(
     firmware.tick()
     firmware.wait_all_handled()
     assert not np.any(
-        np.isnan(actuator.get_feedback())
+        np.isnan(actuator.get_feedback()[: len(NODES)])
     ), "Fresh telemetry must be reported before it can go stale"
 
     clock[0] += _PAST_STALE_JUMP_S
     assert np.all(
-        np.isnan(actuator.get_feedback())
+        np.isnan(actuator.get_feedback()[: len(NODES)])
     ), "Telemetry older than the staleness window must be reported as NaN"
 
 
@@ -927,6 +930,86 @@ def test_after_a_fault_stop_a_later_stop_or_close_sends_nothing(
     assert (
         len(firmware.writes) == written
     ), f"Nothing more may be sent, got {_commands(firmware, written)}"
+
+
+def test_feedback_ends_with_the_runs_over_current_trips(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The trip that stops the run is still counted for the reward."""
+    actuator = make_actuator()
+
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.wait_all_handled()
+
+    assert (
+        actuator.get_feedback()[-1] == 1.0
+    ), "The feedback's last value must count the trip"
+
+
+def test_carrying_on_logs_and_counts_an_over_current_trip(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    spy_logger: MagicMock,
+) -> None:
+    """on_overcurrent continue: commands keep working, the joints active.
+
+    The joint's firmware brakes it until it cools, then it servos again by
+    itself, so the run needs nothing from the driver but the count.
+    """
+    actuator = make_actuator(on_overcurrent="continue")
+
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.wait_all_handled()
+
+    actuator.apply({0: 0.5})
+    assert not _all_inactive(firmware), "Carrying on must not brake the foil"
+    assert (
+        actuator.get_feedback()[-1] == 2.0
+    ), "Both trips must be counted in the feedback"
+    logged = _warnings(spy_logger)
+    assert "joint node 103" in logged, f"The trip must name its joint: {logged}"
+    assert (
+        "2 of 3" in logged
+    ), f"The trip must be logged with its count: {logged}"
+
+
+def test_a_joint_tripping_more_than_allowed_is_a_fault(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The trip past the cap stops the run: home, brake, every apply raises."""
+    actuator = make_actuator(on_overcurrent="continue", max_overcurrent_trips=2)
+
+    for _ in range(3):
+        firmware.reply(103, Kstx06PlusReply.OC)
+    _wait_until(lambda: _all_inactive(firmware), "the fault to brake the foil")
+
+    with pytest.raises(
+        RuntimeError, match="103 tripped over current 3 times, more than the 2"
+    ):
+        actuator.apply({0: 0.0})
+    assert all(
+        firmware.setpoints[n][-1] == 0.0 for n in NODES
+    ), "Every joint must go home before it is braked"
+
+
+def test_the_trip_cap_is_counted_per_joint(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """One trip each on two joints, with one allowed each, is no fault."""
+    actuator = make_actuator(on_overcurrent="continue", max_overcurrent_trips=1)
+
+    firmware.reply(103, Kstx06PlusReply.OC)
+    firmware.reply(104, Kstx06PlusReply.OC)
+    firmware.wait_all_handled()
+
+    actuator.apply({0: 0.5})
+    assert (
+        actuator.get_feedback()[-1] == 2.0
+    ), "The feedback must count every joint's trips"
 
 
 # --------------------------------------------------------------------- #

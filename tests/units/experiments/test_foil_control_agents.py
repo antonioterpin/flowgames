@@ -137,7 +137,7 @@ def test_the_agent_sees_the_joint_angles_and_the_forces() -> None:
 
 
 def test_the_agent_commands_the_7_joint_targets() -> None:
-    """7 angles and 2 forces in; 7 targets in [-1, 1] out, on the foil's."""
+    """7 angles, the trips so far and 2 forces in; 7 targets out."""
     wrapper = _ppo()["env_wrapper_config"]
 
     assert (wrapper["agent_id"], wrapper["env_node_name"]) == (
@@ -145,9 +145,9 @@ def test_the_agent_commands_the_7_joint_targets() -> None:
         Nodes.ENV,
     ), f"The wrapper must speak for agent0 to the environment, got {wrapper}"
     assert wrapper["obs_shapes"] == {
-        Topics.FOIL_JOINT_ANGLES: (7,),
+        Topics.FOIL_JOINT_ANGLES: (8,),
         Topics.LOADCELL_FORCES: (2,),
-    }, f"The observation is 7 angles and 2 forces, got {wrapper['obs_shapes']}"
+    }, f"Unexpected observation {wrapper['obs_shapes']}"
     assert list(wrapper["obs_shapes"]) == (
         build_agents_config("lift_to_drag").agents[Agents.AGENT_0].obs_spec
     ), "The agent and the environment must agree on the observed topics"
