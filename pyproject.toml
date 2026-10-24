@@ -123,10 +123,7 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# Temporary: pin flow-gym-suite to its dev branch until a release with jax 0.10
-# / cuda13 support is published to PyPI, then drop this. synthpix resolves from
-# its public PyPI release.
-flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", branch = "dev" }
+flow-gym-suite = { git = "https://github.com/fbanelli/flowgym.git", rev = "fea74270969056867f1f8119bca5941dae811650" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]

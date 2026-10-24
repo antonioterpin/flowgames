@@ -32,3 +32,10 @@ Located under `tests/units/vision/`.
 - The estimator's **real-time budget** is a timing
   assertion, not a unit test, and lives in
   [`tests/benchmarks/`](../benchmarks.md).
+
+## Material particle exposures
+
+| File | What it tests |
+|---|---|
+| `test_camera_sim_particles.py` | `CameraSim` exposes externally advected particles as grayscale frames, wraps periodic boundaries, preserves image geometry, switches between particle and flow input, and releases exposures on close. |
+| `test_flow_estimators.py` | Shared FlowGym setup respects preprocessing and output geometry; independent pairs do not inherit previous estimates. |

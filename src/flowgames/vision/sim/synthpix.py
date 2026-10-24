@@ -1,4 +1,4 @@
-"""Simulated camera implementation driven by externally-provided flow fields."""
+"""Simulated camera driven by flow fields or material particle positions."""
 
 from __future__ import annotations
 
@@ -6,12 +6,14 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 
 import goggles as gg
 import jax
 import jax.numpy as jnp
 import numpy as np
 from synthpix.data_generate import generate_images_from_flow
+from synthpix.generate import img_gen_from_data
 from synthpix.types import ImageGenerationSpecification
 
 from flowgames.utils import advance_periodic_deadline
@@ -49,11 +51,9 @@ def _make_initial_flow(kind: str, shift: float, h: int, w: int) -> np.ndarray:
 
 
 class CameraSim(Camera):
-    """Camera that produces images from a provided flow field.
+    """Render flow-generated pairs or externally advected particle exposures.
 
-    Contract:
-      - flow_field starts as None
-      - grab_image blocks until flow_field is set at least once
+    Acquisition waits until a flow field or particle exposure is available.
     """
 
     hw: bool = False
@@ -133,6 +133,7 @@ class CameraSim(Camera):
         # identity, so it must not be rebuilt per call.
         self._flow_field_np: np.ndarray | None = None
         self._pending_second: np.ndarray | None = None
+        self._particle_image: np.ndarray | None = None
         self._closed = False
 
         # Self-pacing: emit image pairs at ``frame_rate`` Hz (with optional
@@ -226,6 +227,7 @@ class CameraSim(Camera):
                 raise RuntimeError("CameraSim is closed.")
             self._flow_field = jax.device_put(flow_field)
             self._flow_field_np = np.array(flow_field[0])
+            self._particle_image = None
             if self._pregen_pairs is not None:
                 # Pool no longer matches the flow; fall back to live frames.
                 self._pregen_pairs = None
@@ -233,6 +235,97 @@ class CameraSim(Camera):
                     "Flow field updated: dropping the pre-generated pair "
                     "pool, switching to live generation."
                 )
+
+    def set_particles(
+        self,
+        positions: jax.Array | np.ndarray,
+        *,
+        diameter: float,
+        intensity: float,
+        periodic: bool = False,
+    ) -> None:
+        """Expose material particles supplied by a simulator.
+
+        Args:
+            positions: Pixel x/y coordinates, shape (N, 2), relative to the
+                image window. The simulator owns seeding and advection.
+            diameter: Gaussian particle diameter in pixels.
+            intensity: Peak intensity before eight-bit clipping.
+            periodic: Wrap positions and render copies across frame edges.
+
+        Raises:
+            ValueError: If positions, appearance or periodic halo are invalid.
+            RuntimeError: If the camera has been closed.
+        """
+        positions = jnp.asarray(positions)
+        if positions.ndim != 2 or positions.shape[1] != 2:
+            raise ValueError("Particle positions must have shape (N, 2)")
+        if not all(np.isfinite(v) and v > 0 for v in (diameter, intensity)):
+            raise ValueError("Particle diameter and intensity must be positive")
+        if periodic:
+            margins = [
+                margin
+                for bound, size, offset in zip(
+                    self._position_bounds,
+                    (self._image_h, self._image_w),
+                    self._cfg["img_offset"],
+                    strict=True,
+                )
+                for margin in (offset, bound - size - offset)
+            ]
+            if min(margins) <= 2 * int(3 * diameter / 2):
+                raise ValueError("Periodic particle halo is too small")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("CameraSim is closed.")
+            self._particle_image = np.asarray(
+                self._render_particles(
+                    positions,
+                    diameter=diameter,
+                    intensity=intensity,
+                    periodic=periodic,
+                ),
+                dtype=np.uint8,
+            )
+            self._pending_second = None
+            self._flow_field = None
+            self._flow_field_np = None
+            self._pregen_pairs = None
+
+    @partial(
+        jax.jit, static_argnums=0, static_argnames=("diameter", "periodic")
+    )
+    def _render_particles(
+        self,
+        positions: jax.Array,
+        *,
+        diameter: float,
+        intensity: float,
+        periodic: bool,
+    ) -> jax.Array:
+        if periodic:
+            positions = positions % jnp.array([self._image_w, self._image_h])
+            shifts = jnp.array(
+                [
+                    (x * self._image_w, y * self._image_h)
+                    for x in (-1, 0, 1)
+                    for y in (-1, 0, 1)
+                ]
+            )
+            positions = (positions[None] + shifts[:, None]).reshape(-1, 2)
+        y, x = self._cfg["img_offset"]
+        image = img_gen_from_data(
+            positions[:, ::-1] + jnp.array([y, x]),
+            self._position_bounds,
+            max_diameter=diameter,
+            intensities=jnp.full((len(positions),), intensity),
+            clip=False,
+        )
+        return jnp.round(
+            jnp.clip(
+                image[y : y + self._image_h, x : x + self._image_w], 0, 255
+            )
+        )
 
     def ground_truth_flow(self) -> np.ndarray:
         """The flow field the camera generates its frames from (H, W, 2).
@@ -271,11 +364,13 @@ class CameraSim(Camera):
                 self._pending_second = None
                 return img2
 
-        # Wait for first flow field
+        # Wait for a flow field or externally supplied particle exposure.
         while True:
             with self._lock:
                 if self._closed:
                     raise RuntimeError("CameraSim is closed.")
+                if self._particle_image is not None:
+                    return self._particle_image
                 if self._flow_field is not None:
                     ff = self._flow_field
                     break
@@ -351,6 +446,7 @@ class CameraSim(Camera):
             self._flow_field = None
             self._flow_field_np = None
             self._pending_second = None
+            self._particle_image = None
 
     def _build_generation_spec(
         self,

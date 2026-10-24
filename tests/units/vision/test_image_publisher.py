@@ -109,6 +109,10 @@ def patch_image_publisher_deps(monkeypatch: pytest.MonkeyPatch) -> None:
         "flowgames.vision.publisher.make_estimator",
         dummy_make_estimator,
     )
+    monkeypatch.setattr(
+        "flowgames.vision.estimators.make_estimator",
+        dummy_make_estimator,
+    )
 
     monkeypatch.setattr(
         "flowgames.vision.publisher.gg.load_configuration",

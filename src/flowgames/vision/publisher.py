@@ -21,6 +21,7 @@ from flowgames.logging import (
     get_loggers,
 )
 from flowgames.vision.camera import get_camera, get_camera_config_from_dict
+from flowgames.vision.estimators import make_flow_estimator
 from flowgames.vision.utils import ensure_shape
 
 VALID_CMDS = [
@@ -296,42 +297,10 @@ class ImagePublisher(ComponentNode):
         ]
         image_shape = jax_example_img.shape
 
-        # Compute the flow shape (if in the postprocess or preprocess steps
-        # there is a resize, use that shape for the flow estimator output)
-        # NOTE: this works if the process produce a flow field of the same shape
-        # as the input image and the resize of the flow is applied as first
-        # postprocess step, otherwise this can break for e.g. temporal smoothing
-        # because it would combine flow fields of different shapes.
         cfg = ff_estimator_config.get("config", {})
-        flow_shape = (1, image_shape[1], image_shape[2], 2)
-        postprocess_steps = cfg.get("postprocess", [])
-        preprocess_steps = cfg.get("preprocess", [])
-        for step in preprocess_steps:
-            if step["name"] == "resize_image":
-                flow_shape = (
-                    1,
-                    step["target_height"],
-                    step["target_width"],
-                    2,
-                )
-                break
-        for step in postprocess_steps:
-            if step["name"] == "resize_flow":
-                flow_shape = (
-                    1,
-                    step["target_height"],
-                    step["target_width"],
-                    2,
-                )
-                break
-
         # Create the flow field estimator
         trained_state, create_state_fn, compute_estimate_fn, model = (
-            make_estimator(
-                estimator_config=ff_estimator_config,
-                image_shape=image_shape,
-                estimate_shape=flow_shape,
-            )
+            make_flow_estimator(ff_estimator_config, image_shape)
         )
 
         self.ff_estimator_trained_state = trained_state
