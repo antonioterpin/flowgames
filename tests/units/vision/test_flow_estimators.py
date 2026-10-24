@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from flowgames.vision.estimators import make_pair_estimator
+from flowgames.vision.estimators import make_flow_estimator, make_pair_estimator
 
 
 @pytest.mark.parametrize("resize", ["none", "input", "output"])
@@ -54,3 +54,26 @@ def test_pair_estimator_geometry_and_independence(resize: str) -> None:
     estimate(current, previous).block_until_ready()
     np.testing.assert_array_equal(flow, estimate(previous, current))
     np.testing.assert_allclose(estimate(previous, previous), 0, atol=1e-5)
+
+
+@pytest.mark.parametrize("load_from", [None, "/runs/art/checkpoints/120"])
+def test_estimator_config_load_from_reaches_flowgym(
+    monkeypatch: pytest.MonkeyPatch, load_from: str | None
+) -> None:
+    """A trained estimator's top-level ``load_from`` restores its weights."""
+    seen: dict[str, object] = {}
+
+    def fake_make_estimator(**kwargs: object) -> tuple[None, None, None, None]:
+        seen.update(kwargs)
+        return None, None, None, None
+
+    monkeypatch.setattr(
+        "flowgames.vision.estimators.make_estimator", fake_make_estimator
+    )
+    config: dict = {"estimator": "art_of_piv", "config": {}}
+    if load_from is not None:
+        config["load_from"] = load_from
+    make_flow_estimator(config, (1, 32, 32))
+    assert (
+        seen["load_from"] == load_from
+    ), "The checkpoint path must be handed to FlowGym's estimator factory"

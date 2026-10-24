@@ -22,6 +22,12 @@ def make_flow_estimator(
 ]:
     """Build a FlowGym estimator with its configured output geometry.
 
+    A trained estimator (e.g. an ART of PIV router) names its checkpoint
+    in the config's top-level ``load_from`` -- a directory or a
+    ``wandb://`` URI, restored by FlowGym (``load_mode`` picks
+    ``params_only`` or ``resume``). The trained input shape must match
+    ``image_shape``.
+
     Args:
         config: Estimator configuration accepted by FlowGym.
         image_shape: Batched image shape (B, H, W).
@@ -50,6 +56,7 @@ def make_flow_estimator(
         estimator_config=config,
         image_shape=image_shape,
         estimate_shape=flow_shape,
+        load_from=config.get("load_from"),
     )
 
 
