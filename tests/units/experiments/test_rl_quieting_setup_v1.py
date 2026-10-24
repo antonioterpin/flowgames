@@ -73,13 +73,13 @@ def _reset_collection(run: dict[str, Any]) -> dict[str, Any] | None:
 
 def test_reward_scores_the_observation_flow() -> None:
     """The reward and its baseline read the flow the agent observes."""
-    run = _run()
+    run = _run("reward.reference=baseline")
     reward = run["reward_fns"][REWARD_FN_NAME]
     assert (
         reward.flow_topic == Topics.VISION_FLOW
     ), "The reward must read the observation flow"
     collection = _reset_collection(run)
-    assert collection is not None, "The quieting preset is baseline-relative"
+    assert collection is not None, "A baseline reward collects at reset"
     assert (
         collection["topic"] == Topics.VISION_FLOW
     ), "The baseline must be collected on the flow the reward reads"
@@ -166,12 +166,21 @@ def test_estimator_feeds_observation_and_reward() -> None:
     ), "The named estimator resolves through the shared variants"
 
 
-def test_reward_without_reference_collects_no_baseline() -> None:
-    """``reward.reference=none`` drops the reset's collection step."""
-    run = _run("reward.reference=none", "reward.normalize=false")
+def test_default_reward_is_the_raw_flow_magnitude() -> None:
+    """``reward=quieting`` scores -(mean |u|), with no reset baseline."""
+    run = _run()
     assert (
         _reset_collection(run) is None
     ), "A reference-free reward needs no baseline"
+    flow = np.zeros((16, 16, 2), dtype=np.float32)
+    flow[..., 0], flow[..., 1] = 3.0, 4.0
+    state = FlowGamesEnvironmentState(
+        agents={Agents.AGENT_0: AgentState()},
+        latest_measurements={Topics.VISION_FLOW: flow},
+    )
+    assert run["reward_fns"][REWARD_FN_NAME](state) == pytest.approx(
+        -5.0
+    ), "The default reward must be minus the mean flow magnitude"
 
 
 @pytest.mark.parametrize("reward", _REWARDS)
@@ -278,9 +287,14 @@ def test_spawned_vision_config_passes_the_launcher_checks(
 
 def test_reset_baseline_feeds_the_reward() -> None:
     """The reset's collection writes the reference the reward scores by."""
-    run = _run("baseline.skip_samples=0", "baseline.n_samples=2")
+    run = _run(
+        "reward.reference=baseline",
+        "reward.normalize=true",
+        "baseline.skip_samples=0",
+        "baseline.n_samples=2",
+    )
     collect = _reset_collection(run)
-    assert collect is not None, "The quieting preset is baseline-relative"
+    assert collect is not None, "A baseline reward collects at reset"
     state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
     baseline = np.zeros((16, 16, 2), dtype=np.float32)
     baseline[..., 0] = 2.0

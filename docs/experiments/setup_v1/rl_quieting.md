@@ -50,9 +50,11 @@ flow (H, W, 2) -> quantity -> region mask -> reduce -> sense / reference / scale
 | `reward.fluctuation_alpha` | weight of the newest field in the running mean that `fluctuation` / `turbulent_kinetic_energy` are measured against (about `1/alpha` steps); it restarts each episode |
 | `region.boxes` | normalized `[x0, y0, x1, y1]` boxes (x along columns, y along rows, origin top-left); their union is scored, `[]` is the whole image |
 
-Presets: `reward=quieting` (mean speed, the default), `fluctuation`
-(unsteadiness about the running mean), `enstrophy` (rotation), `mixing`
-(maximize unsteadiness); `region=full` (default), `center`,
+Presets: `reward=quieting` (the default: the raw mean flow magnitude,
+reward = -(mean |u| over the region) in px/frame, no baseline),
+`fluctuation` (unsteadiness about the running mean), `enstrophy`
+(rotation), `mixing` (maximize unsteadiness) -- the last three relative
+to the reset baseline; `region=full` (default), `center`,
 `downstream_half`. A new quantity or reduction is one entry in
 `QUANTITIES` / `REDUCTIONS`.
 
@@ -60,7 +62,8 @@ Presets: `reward=quieting` (mean speed, the default), `fluctuation`
 > Flow values are displacements in pixels per frame **at the estimator's
 > input resolution**; resizing the grid does not rescale them. Change
 > `vision.flow_input_*` or the estimator and the metric's scale changes
-> too -- the normalized baseline reference keeps rewards comparable.
+> too -- a normalized baseline reference (`reward.reference=baseline
+> reward.normalize=true`) keeps rewards comparable across them.
 
 ### Which flow the reward scores
 
@@ -79,7 +82,10 @@ uv run python -m experiments.rl_quieting.setup_v1.run \
 
 With `reward.reference=baseline` the reset, after `reset_settle_s`,
 scores `baseline.skip_samples` flow fields to prime the metric and
-averages the next `baseline.n_samples` into the reference.
+averages the next `baseline.n_samples` into the reference; the reward is
+then `reference - metric` (divided by the reference with
+`reward.normalize=true`). The baseline is re-measured before every
+episode, so it drifts with the channel.
 
 ## Configuration (Hydra)
 

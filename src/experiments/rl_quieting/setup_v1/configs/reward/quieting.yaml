@@ -1,11 +1,14 @@
-# Quiet the flow: minimize the mean speed in the region, scored as the
-# fraction below the reset baseline (+0.2 = 20 % slower than baseline).
+# Quiet the flow: minimize the mean flow magnitude in the region, scored
+# raw -- reward = -(mean |u| over the region), in px/frame -- so a slower
+# flow scores higher and no reset baseline is collected. For a reward
+# relative to the still-cylinder flow at reset, add
+# `reward.reference=baseline reward.normalize=true` (+0.2 = 20 % slower).
 # Every key is a FlowRewardSpec field
 # (experiments/rl_quieting/shared/flow_rewards.py); the region comes from
 # the `region` group.
 quantity: magnitude
 reduce: mean
 sense: minimize
-reference: baseline
-normalize: true
+reference: none
+normalize: false
 scale: 1.0
