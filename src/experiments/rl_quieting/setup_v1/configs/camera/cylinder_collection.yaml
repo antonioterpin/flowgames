@@ -1,0 +1,17 @@
+# @package _global_
+# The camera as the cylinder collection was recorded (that rig's local.yaml):
+# its 976x808 crop and homography, fed to the flow estimator without a
+# resize, for estimators trained on the collection (agent.estimator=
+# art_of_piv_cylinder_rpm crops it to 512x512 itself).
+vision:
+  camera_config:
+    image_height: 808
+    image_width: 976
+    offset_x: 616
+    offset_y: 152
+    homography:
+      - [1.0480472540220747, 0.027965682762977843, -22.400511893145257]
+      - [0.016663551611874137, 0.9914813209065112, -14.230673076540514]
+      - [2.3413625704462453e-05, -4.185309724434445e-05, 1.0]
+  flow_input_height: 808
+  flow_input_width: 976

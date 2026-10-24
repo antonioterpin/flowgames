@@ -5,6 +5,9 @@ defaults:
   - reward: quieting
   - region: full
   - _self_
+  # Optional camera crop over the shared one (camera=cylinder_collection);
+  # after _self_ so it also sets the estimator's input shape.
+  - camera: null
 
 # Serve the browser viewer (configs/viewer.yaml: the camera pair, the flow
 # and one panel per motor) at http://<host>:9925.

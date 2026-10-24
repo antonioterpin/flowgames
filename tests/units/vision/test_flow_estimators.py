@@ -7,7 +7,7 @@ import pytest
 from flowgames.vision.estimators import make_flow_estimator, make_pair_estimator
 
 
-@pytest.mark.parametrize("resize", ["none", "input", "output"])
+@pytest.mark.parametrize("resize", ["none", "input", "crop", "output"])
 def test_pair_estimator_geometry_and_independence(resize: str) -> None:
     """Preprocessing applies to both frames and calls carry no pair history."""
     config = {
@@ -25,7 +25,12 @@ def test_pair_estimator_geometry_and_independence(resize: str) -> None:
     }
     shape = (32, 48)
     expected_shape = shape
-    if resize != "none":
+    if resize == "crop":
+        config["config"]["preprocess"] = [
+            {"name": "crop_special", "target_height": 16, "target_width": 24}
+        ]
+        expected_shape = (16, 24)
+    elif resize != "none":
         config["config"]["preprocess"] = [
             {"name": "resize_image", "target_height": 16, "target_width": 24}
         ]

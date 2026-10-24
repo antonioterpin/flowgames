@@ -762,6 +762,14 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             ),
                             channel_names=("x", "y"),
                         )
+                        # A routing estimator's (ART of PIV) member per flow.
+                        choice = image_publisher.flow_choice()
+                        if choice is not None:
+                            log_value(
+                                value=float(choice),
+                                prefix=f"{name}/flow/choice",
+                                logger_type="episodic",
+                            )
                     _log_full_payloads_if_due(
                         stream="flow",
                         payloads=((flow, f"{name}/flow", "vector_field"),),

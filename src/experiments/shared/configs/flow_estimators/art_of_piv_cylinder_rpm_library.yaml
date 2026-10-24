@@ -1,0 +1,12 @@
+# Members of art_of_piv_cylinder_rpm.yaml, in the router's order (flowgym
+# experiments/art_of_piv/libraries/cylinder_rpm.yaml). They run on the
+# router's preprocessed 512x512 frames.
+estimators:
+  - name: ps19_st3_gd16_lv3  # +150 rpm, high displacement
+    estimator: dis_jax
+    estimate_type: flow
+    config: {jit: true, preset: 1, patch_size: 19, patch_stride: 3, grad_desc_iters: 16, var_refine_iters: 0, use_mean_normalization: false, use_spatial_propagation: false, use_temporal_propagation: false, start_level: 0, levels: 3, level_steps: 1, output_full_res: true, sequential_batch: true}
+  - name: ps19_st3_gd4_lv3_sl1  # -150 rpm, low displacement
+    estimator: dis_jax
+    estimate_type: flow
+    config: {jit: true, preset: 1, patch_size: 19, patch_stride: 3, grad_desc_iters: 4, var_refine_iters: 0, use_mean_normalization: false, use_spatial_propagation: false, use_temporal_propagation: false, start_level: 1, levels: 3, level_steps: 1, output_full_res: true, sequential_batch: true}
