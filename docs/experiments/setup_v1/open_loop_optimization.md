@@ -411,9 +411,9 @@ it measured.
 
 - **The campaign:** a 40-pose Latin-hypercube start, then one pose at a
   time:
-  1. a Gaussian process is fitted to lift and drag (gpytorch, the
-     `beacon` extra);
-  2. one Thompson sample is drawn over 5,000 random grid poses;
+  1. a Gaussian process is fitted to lift and drag, in JAX;
+  2. one Thompson sample, exact and joint, is drawn over 5,000 random
+     grid poses: about 4 s and 3 GB of memory on a CPU;
   3. the pose whose sampled outcome lies farthest from its 5 nearest
      measured outcomes is measured next.
 - **The box:** each joint within its 5 deg ceiling, on a 0.2 deg grid.
