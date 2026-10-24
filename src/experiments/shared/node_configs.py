@@ -29,13 +29,23 @@ from flowgames.local_config import prune_nulls
 _FLOW_ESTIMATORS_DIR = SHARED_CONFIG_DIR / "flow_estimators"
 
 
-def load_filter_bank_config() -> dict[str, Any]:
+def load_filter_bank_config(
+    *, previous_action_dim: int | None = None
+) -> dict[str, Any]:
     """The filter-bank node config (the agent's previous-action relay).
+
+    Args:
+        previous_action_dim: The relayed action's width; the rig's
+            filter-bank launcher bootstraps each episode with that many
+            zeros (:func:`experiments.shared.filters.identity_filter_factory`).
 
     Returns:
         The filter-bank config dict.
     """
-    return load_shared_config("filter_bank")
+    config = load_shared_config("filter_bank")
+    if previous_action_dim is not None:
+        config["previous_action_dim"] = int(previous_action_dim)
+    return config
 
 
 def load_estimator_config(name: str) -> dict[str, Any]:

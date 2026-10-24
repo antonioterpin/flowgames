@@ -5,6 +5,7 @@ bank that relays the previous action, the RL agents, and the scripted-sine
 oracle baseline.
 """
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -28,16 +29,22 @@ def launch_filter_bank(
 ) -> None:
     """Filter bank launcher with the identity filter pre-bound.
 
+    The config's ``previous_action_dim`` (see
+    :func:`experiments.shared.node_configs.load_filter_bank_config`) sets
+    the width of the zero the relay bootstraps each episode with.
+
     Args:
         config: Filter-bank node configuration dict.
         agents_config: Agent wiring config passed through to the node.
         network_config: TinyROS network configuration for the node.
     """
+    node_config = dict(config)
+    width = node_config.pop("previous_action_dim", None)
     _launch_filter_bank_base(
-        config,
+        node_config,
         agents_config,
         network_config,
-        filter_fn_factory=identity_filter_factory,
+        filter_fn_factory=functools.partial(identity_filter_factory, width),
     )
 
 

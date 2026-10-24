@@ -540,9 +540,9 @@ def test_v1_process_configs_inject_the_layout() -> None:
     assert (
         filter_bank["output_topic"] == "agent.previous_action"
     ), "The filter bank must load the shared drag_control config."
-    assert (
-        filter_bank == load_filter_bank_config()
-    ), "Both setups must share one filter-bank config."
+    assert filter_bank == load_filter_bank_config(
+        previous_action_dim=layout.n_cylinders
+    ), "Both setups share one filter-bank config, sized to the action."
 
 
 def test_env_configs_take_the_reset_values_from_the_config() -> None:

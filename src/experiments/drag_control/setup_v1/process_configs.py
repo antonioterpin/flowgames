@@ -210,7 +210,9 @@ def build_process_configs(
         Nodes.FILTER: {
             "type": "filter_bank",
             "launch_fn_name": "launch_filter_bank",
-            "config": load_filter_bank_config(),
+            "config": load_filter_bank_config(
+                previous_action_dim=layout.n_cylinders
+            ),
         },
         Agents.AGENT_0: {
             "type": "agent",

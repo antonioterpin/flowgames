@@ -186,7 +186,8 @@ def build_process_configs(
         Nodes.FILTER: {
             "type": "filter_bank",
             "launch_fn_name": "launch_filter_bank",
-            "config": load_filter_bank_config(),
+            # Setup v0 commands its one Maxon cylinder.
+            "config": load_filter_bank_config(previous_action_dim=1),
         },
         Agents.AGENT_0: {
             "type": "agent",

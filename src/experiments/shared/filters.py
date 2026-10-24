@@ -28,13 +28,24 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 
-def identity_filter_factory() -> Any:
+
+def identity_filter_factory(width: int | None = None) -> Any:
     """Create an identity filter that passes values through unchanged.
 
+    A ``None`` input -- the filter bank's episode-start bootstrap, before
+    any value has arrived -- maps to a zero of the relayed value's shape:
+    ``width`` zeros for an action of that width (the agents check the
+    previous action's shape, and only a width-1 action accepts a scalar),
+    else the scalar ``0.0``.
+
+    Args:
+        width: Width of the relayed vector, or ``None`` for a scalar.
+
     Returns:
-        A callable that accepts any value and returns it unchanged, except that
-        a ``None`` input is mapped to ``0.0`` to provide a valid bootstrap
-        value.
+        A callable returning its input unchanged, or the bootstrap zero for
+        ``None``.
     """
-    return lambda x: x if x is not None else 0.0
+    bootstrap: Any = 0.0 if width is None else np.zeros(width, np.float32)
+    return lambda x: x if x is not None else bootstrap
