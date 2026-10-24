@@ -175,7 +175,8 @@ def _return_to_neutral(
         Whether every joint ended within ``tolerance_deg`` of 0 deg.
     """
     driver.apply({node: 0.0 for node in driver.joint_nodes}, wait=True)
-    angles = driver.get_feedback()
+    # The feedback ends with the trip count, after one angle per joint.
+    angles = driver.get_feedback()[: len(driver.joint_nodes)]
     off = 0
     for node, angle in zip(driver.joint_nodes, angles, strict=True):
         there = abs(angle) <= tolerance_deg

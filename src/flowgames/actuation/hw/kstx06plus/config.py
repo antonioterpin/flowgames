@@ -203,6 +203,10 @@ def _coerce_joint_limit(
     object.__setattr__(config, field, per_joint)
 
 
+# What an over-current trip may do: end the run, or be counted and ridden.
+_OVERCURRENT_ROUTINES = ("stop", "continue")
+
+
 @dataclass(frozen=True)
 class ActuatorConfigKstx06Plus(ActuatorConfig):
     """Configuration for the KSTX06plus position-controlled joints.
@@ -242,6 +246,13 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         wall_limit_mm: Maximum lateral displacement of the final link tip
             for a requested pose. ``None`` disables this constraint.
             Requires all foil joints so the full pose can be checked.
+        on_overcurrent: What a joint's over-current trip (``_OC_``) does.
+            ``"stop"``: it is a fault, which ends the run with every joint
+            sent home and braked. ``"continue"``: it is logged and counted,
+            and the run carries on; the joint's firmware brakes it until it
+            cools, then it servos again by itself.
+        max_overcurrent_trips: Under ``"continue"``, how many trips each
+            joint may have in a run; the next one is a fault.
     """
 
     actuation_mode: ActuationMode = "position"
@@ -259,6 +270,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     position_tolerance_deg: float = 0.25
     startup_timeout_s: float = 2.0
     wall_limit_mm: float | None = None
+    on_overcurrent: str = "stop"
+    max_overcurrent_trips: int = 3
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters.
@@ -313,3 +326,14 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             "startup_timeout_s",
         ):
             _require_positive_finite(getattr(self, name), name)
+        if self.on_overcurrent not in _OVERCURRENT_ROUTINES:
+            raise ValueError(
+                "on_overcurrent must be 'stop' or 'continue', got "
+                f"{self.on_overcurrent!r}."
+            )
+        trips = self.max_overcurrent_trips
+        if isinstance(trips, bool) or not isinstance(trips, int) or trips < 1:
+            raise ValueError(
+                "max_overcurrent_trips must be an integer of at least 1, got "
+                f"{trips!r}."
+            )

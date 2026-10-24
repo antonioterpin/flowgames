@@ -1,7 +1,8 @@
 """Agents config for foil_control (setup_v1).
 
 One agent, ``agent0``, sees the foil's measured joint angles (7, degrees)
-and the load cell's lift and drag (2, mN), and commands the 7 joint
+followed by the run's over-current trips so far (1), and the load cell's
+lift and drag (2, mN), and commands the 7 joint
 targets, each in [-1, 1]: +/-1 is the joints' +/-5 deg. It does not see
 its previous action: the measured angles already show where the joints
 are going. The run's ``mode`` names the reward it is scored by.
@@ -35,9 +36,10 @@ ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
 _N_JOINTS: int = len(FOIL_JOINT_NODES)
 
-# What the agent sees, in this order: the joint angles, then [lift, drag].
+# What the agent sees, in this order: the joint angles followed by the
+# run's over-current trips so far, then [lift, drag].
 _OBS_SHAPES: dict[str, tuple[int, ...]] = {
-    Topics.FOIL_JOINT_ANGLES: (_N_JOINTS,),
+    Topics.FOIL_JOINT_ANGLES: (_N_JOINTS + 1,),
     Topics.LOADCELL_FORCES: (2,),
 }
 
