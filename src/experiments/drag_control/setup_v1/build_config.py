@@ -48,7 +48,7 @@ import goggles as gg
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.data_collection import collect_torque_reference
 from experiments.shared.motor_layout import MotorLayout
-from flowgames.actuation.units import overlay_scales
+from experiments.shared.viewer import motor_layout_panels
 from flowgames.environment.types import FlowGamesCmd
 
 TORQUE_REFERENCE_KEY: str = "torque_reference"
@@ -231,36 +231,12 @@ def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
     panels: list[dict[str, Any]] = list(config.get("panels", []))
-    for position, motor_id in enumerate(layout.motor_ids):
-        is_cylinder = position < layout.n_cylinders
-        cmd_scale, fb_scale = overlay_scales(
-            layout.max_actuation_speed[position]
-        )
-        series: list[dict[str, Any]] = []
-        if is_cylinder:
-            series.append(
-                {
-                    "label": "commanded",
-                    "topic": Topics.MOTOR_ACTION,
-                    "kind": "feedback",
-                    "index": position,
-                    "scale": cmd_scale,
-                    "node": Nodes.ENV,
-                }
-            )
-        series.append(
-            {
-                "label": "measured",
-                "topic": Topics.MOTOR_SPEED,
-                "kind": "feedback",
-                "index": position,
-                "scale": fb_scale,
-                "node": Nodes.MOTORS,
-            }
-        )
-        kind = "cylinder" if is_cylinder else "propeller"
-        panels.append(
-            {"name": f"{kind} {motor_id}", "unit": "rpm", "series": series}
-        )
+    panels += motor_layout_panels(
+        layout,
+        action_topic=Topics.MOTOR_ACTION,
+        speed_topic=Topics.MOTOR_SPEED,
+        env_node=Nodes.ENV,
+        motors_node=Nodes.MOTORS,
+    )
     config["panels"] = panels
     return config

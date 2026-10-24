@@ -18,6 +18,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import DictConfig
 
+from experiments.rl_quieting.setup_v1 import run as run_module
 from experiments.rl_quieting.setup_v1.build_config import (
     REWARD_FN_NAME,
     REWARD_REFERENCE_KEY,
@@ -295,3 +296,103 @@ def test_reset_baseline_feeds_the_reward() -> None:
     assert reward == pytest.approx(
         0.5
     ), "Half the baseline speed scores +0.5 with the normalized preset"
+
+
+def test_storage_captures_images_and_flow_periodically() -> None:
+    """Storage arms the vision node's periodic full-payload capture."""
+    run = _run("storage.image_period_s=3.0", "storage.flow_period_s=0.25")
+    vision = run["process_configs"][Nodes.VISION]["config"]
+    assert vision["log_full_s"] == {
+        "image": 3.0,
+        "flow": 0.25,
+    }, "The capture periods must reach the vision node"
+
+
+def test_storage_off_captures_nothing() -> None:
+    """Without storage the vision node captures no payload."""
+    vision = _run("storage.enabled=false")["process_configs"][Nodes.VISION][
+        "config"
+    ]
+    assert not any(
+        (vision.get("log_full_s") or {}).values()
+    ), "Storage off must not capture images or flow"
+
+
+def test_storage_attaches_to_the_run_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run folder's handler stores every FlowGames event."""
+    attached: list[tuple[Any, list[str]]] = []
+    monkeypatch.setattr(
+        run_module.gg,
+        "attach",
+        lambda handler, scopes: attached.append((handler, scopes)),
+    )
+    run_module.attach_run_storage("/tmp/rlq-run")
+    [(handler, scopes)] = attached
+    assert isinstance(
+        handler, run_module.gg.LocalStorageHandler
+    ), "The run must store its events locally"
+    assert scopes == ["flowgames"], "Every FlowGames event must be stored"
+    assert (
+        "/tmp/rlq-run" in handler.name
+    ), "Each run folder needs its own handler name"
+
+
+def test_viewer_off_adds_nothing() -> None:
+    """The default run has no viewer and publishes no image pair."""
+    run = _run()
+    assert "viewer" not in run["process_configs"], "No viewer by default"
+    vision = run["process_configs"][Nodes.VISION]["config"]
+    assert not vision["publish"]["image"], "No viewer, no published pair"
+
+
+def test_viewer_shows_the_pair_the_flow_and_every_motor() -> None:
+    """viewer=true serves the camera pair, the flow and one panel a motor."""
+    run = _run("viewer=true", "cylinders=three", "viewer_image_shape=[100,120]")
+    process = run["process_configs"]["viewer"]
+    assert (
+        process["launch_fn_name"] in run["launcher_fns"]
+    ), "The viewer's launcher must be registered for the run"
+    config = process["config"]["viewer_config"]
+    assert {s["topic"] for s in config["streams"]} == {
+        Topics.VISION_IMAGES,
+        Topics.VISION_FLOW,
+    }, "The viewer must stream the camera pair and the flow"
+    names = [panel["name"] for panel in config["panels"]]
+    assert (
+        sum(n.startswith("cylinder") for n in names) == 3
+    ), "Every cylinder gets a panel"
+    assert (
+        sum(n.startswith("propeller") for n in names) == 2
+    ), "Every propeller gets a panel"
+    vision = run["process_configs"][Nodes.VISION]["config"]
+    assert vision["publish"]["image"], "The viewer needs the pair published"
+    assert vision["image_display_shape"] == [
+        100,
+        120,
+    ], "The published pair must be downscaled for the bus"
+    viewer_obs = run["agents_config"].agents["viewer"].obs_spec
+    assert Topics.VISION_IMAGES in viewer_obs, "The viewer pulls the pair"
+
+
+def test_viewer_shows_the_torque_only_when_observed() -> None:
+    """The torque panel follows the torque node, which runs when observed."""
+    without = _run("viewer=true")["process_configs"]["viewer"]["config"]
+    with_torque = _run("viewer=true", "agent.observations=[flow,torque]")[
+        "process_configs"
+    ]["viewer"]["config"]
+    assert "Torque" not in [
+        p["name"] for p in without["viewer_config"]["panels"]
+    ], "No torque node, no torque panel"
+    assert "Torque" in [
+        p["name"] for p in with_torque["viewer_config"]["panels"]
+    ], "An observed torque gets a panel"
+
+
+def test_environment_relays_the_image_pair() -> None:
+    """The env subscribes to the pair, so the viewer can show it."""
+    subs = NETWORK_CONFIG.get_subscribers_for_node(Nodes.ENV)
+    assert (
+        Topics.VISION_IMAGES in subs
+    ), "The env must hold the pair the viewer pulls"

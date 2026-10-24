@@ -129,10 +129,50 @@ uv run python -m experiments.rl_quieting.setup_v1.run agent=static \
 Run a baseline with the same `reward=` / `region=` as the agent it is
 compared to.
 
+## What a run stores
+
+With `storage.enabled` (default), the run folder
+`results/experiments/rl_quieting/<timestamp>/` gets, beside the Hydra
+config:
+
+- `log.jsonl`: every metric -- the reward each step
+  (`agent0/reward`, `cumulative_reward`, `running_avg_reward`), the reset
+  baseline (`data_collection/flow_reward_reference`), flow statistics,
+  timings -- one JSON event per line;
+- `images/vision/image{1,2}_<step>.png`: the full-resolution camera pair
+  every `storage.image_period_s` seconds (default 2; a pair is ~2 MB);
+- `vector_fields/vision/flow_<step>.npy`: the flow field every
+  `storage.flow_period_s` seconds (default 0.5).
+
+The log is large (~0.5 MB per second of run, mostly debug lines and
+timings). The same metrics also stream to W&B unless
+`FLOWGAMES_USE_WANDB=false`.
+
+## Plots
+
+```bash
+uv run python -m experiments.rl_quieting.setup_v1.plot \
+    results/experiments/rl_quieting/<timestamp>
+```
+
+writes into the run's `plots/`: `rewards.png` (each step's reward and
+its running mean, per episode, with the reset baselines) and
+`flow_episode<N>.png` (`--snapshots` flow fields across the episode, the
+speed as a colour map and the direction as arrows over the nearest camera
+frame, the reward region in red).
+
+## Live viewer
+
+`viewer=true` serves the browser viewer at `http://<host>:9925`: the
+camera pair, the flow field, one panel per motor (cylinders commanded vs
+measured, propellers measured) and the torque when observed. The pair is
+published downscaled to `viewer_image_shape` (default 226x289) to stay
+under the bus' throughput; the stored images keep full resolution. The
+reward is not in the viewer; W&B shows it live.
+
 ## Limitations
 
 - Dreamer and the oracle baselines only; PPO/SAC would need their config
   builders wired the same way.
 - No simulation coupling: the simulated camera renders a flow that does
   not respond to the cylinders, so a sim run only smoke-tests the wiring.
-- No viewer panel yet.

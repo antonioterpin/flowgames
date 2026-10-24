@@ -6,17 +6,20 @@ function of the flow field (``reward=`` and ``region=`` groups) the agent
 also observes, estimated by ``agent.estimator``.
 
 :func:`build_run` turns the config into the arguments of
-:func:`run_flowgames_experiment`; :func:`main` runs them.
+:func:`run_flowgames_experiment`; :func:`main` attaches the run folder's
+storage (:func:`attach_run_storage`) and runs them.
 """
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, cast
 
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
+import goggles as gg
 import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -26,6 +29,7 @@ from experiments.rl_quieting.setup_v1.build_config import (
     MotorLayout,
     build_env_config,
     build_motor_layout,
+    build_viewer_config,
 )
 from experiments.rl_quieting.setup_v1.configs.agents import (
     build_agents_config,
@@ -43,6 +47,7 @@ from experiments.rl_quieting.setup_v1.reward_fns import build_reward_fns
 from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sine import parse_sine
+from experiments.shared.viewer import maybe_add_viewer
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "rl_quieting"
@@ -99,6 +104,53 @@ def observations_from_config(cfg: DictConfig) -> frozenset[str]:
     return frozenset(OBSERVATIONS[name] for name in names)
 
 
+def vision_overrides_from_config(cfg: DictConfig) -> dict[str, Any]:
+    """The ``vision`` section plus what storage and the viewer need.
+
+    Storage arms the vision node's periodic full-payload capture of the
+    camera pair and the flow field (``log_full_s``), which the run folder's
+    storage then writes as files. The viewer needs the pair published,
+    downscaled to ``viewer_image_shape`` (the capture keeps full size).
+
+    Args:
+        cfg: The run config.
+
+    Returns:
+        The vision-node edits.
+    """
+    vision = _container(cfg.vision)
+    if cfg.storage.enabled:
+        vision["log_full_s"] = {
+            "image": cfg.storage.image_period_s,
+            "flow": cfg.storage.flow_period_s,
+        }
+    if cfg.viewer:
+        vision["publish"] = {**vision.get("publish", {}), "image": True}
+        vision["image_display_shape"] = [int(v) for v in cfg.viewer_image_shape]
+    return vision
+
+
+def attach_run_storage(output_dir: str) -> None:
+    """Store every FlowGames event of the run in its output folder.
+
+    ``log.jsonl`` holds the metrics (the reward each step, the reset
+    baseline, flow statistics) and the paths of the captured payloads,
+    the camera pairs under ``images/`` and the flow fields under
+    ``vector_fields/`` (see :mod:`experiments.rl_quieting.setup_v1.plot`).
+
+    Args:
+        output_dir: The run's output folder.
+    """
+    gg.attach(
+        # goggles keeps one handler per name, so each run folder gets its
+        # own: a multirun's jobs share the process.
+        gg.LocalStorageHandler(
+            path=Path(output_dir), name=f"rl_quieting:{output_dir}"
+        ),
+        scopes=["flowgames"],
+    )
+
+
 def build_run(
     cfg: DictConfig, *, output_dir: str, timestamp: str
 ) -> dict[str, Any]:
@@ -151,7 +203,7 @@ def build_run(
         layout=layout,
         observations=observations,
         estimator=estimator,
-        vision_overrides=_container(cfg.vision),
+        vision_overrides=vision_overrides_from_config(cfg),
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
         model_save_path=os.path.join(output_dir, "model"),
@@ -160,6 +212,21 @@ def build_run(
         dreamer_configs=dreamer_configs,
         dreamer_overrides=dreamer_overrides,
         sine=sine,
+    )
+    (
+        launcher_registry,
+        reward_registry,
+        viewer_obs_spec,
+        viewer_reward_key,
+    ) = maybe_add_viewer(
+        (
+            build_viewer_config(layout, observations=observations)
+            if cfg.viewer
+            else None
+        ),
+        process_configs=process_configs,
+        launcher_fns=launcher_fns,
+        reward_fns=build_reward_fns(reward_spec, flow_topic=Topics.VISION_FLOW),
     )
     env_config = build_env_config(
         training_run_name=training_run_name,
@@ -179,12 +246,13 @@ def build_run(
         "network_config": NETWORK_CONFIG,
         "process_configs": process_configs,
         "env_config": env_config,
-        "launcher_fns": dict(launcher_fns),
-        "reward_fns": build_reward_fns(
-            reward_spec, flow_topic=Topics.VISION_FLOW
-        ),
+        "launcher_fns": launcher_registry,
+        "reward_fns": reward_registry,
         "agents_config": build_agents_config(
-            observations=observations, reward_fn=REWARD_FN_NAME
+            observations=observations,
+            reward_fn=REWARD_FN_NAME,
+            viewer_obs_spec=viewer_obs_spec,
+            viewer_reward_key=viewer_reward_key,
         ),
         "wandb_extras": {
             "agent": agent_type,
@@ -194,6 +262,7 @@ def build_run(
             "region": _container(cfg.region),
             "n_cylinders": layout.n_cylinders,
             "n_props": layout.n_props,
+            "viewer": bool(cfg.viewer),
         },
         "log_tag": _LOG_TAG,
     }
@@ -206,11 +275,14 @@ def main(cfg: DictConfig) -> None:
     Args:
         cfg: Hydra config selecting the agent, reward, region and layout.
     """
+    output_dir = HydraConfig.get().runtime.output_dir
     run = build_run(
         cfg,
-        output_dir=HydraConfig.get().runtime.output_dir,
+        output_dir=output_dir,
         timestamp=main_process_timestamp(fmt="%Y%m%d_%H%M%S"),
     )
+    if cfg.storage.enabled:
+        attach_run_storage(output_dir)
     print(
         f"[{_LOG_TAG}] agent={cfg.agent.type} reward={dict(cfg.reward)} "
         f"region={list(cfg.region.boxes)} "

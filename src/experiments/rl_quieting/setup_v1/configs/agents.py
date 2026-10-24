@@ -24,17 +24,28 @@ def build_agents_config(
     *,
     observations: Collection[str],
     reward_fn: str,
+    viewer_obs_spec: list[str] | None = None,
+    viewer_reward_key: str | None = None,
 ) -> AgentsConfig:
     """Build the :class:`AgentsConfig` for the single rl_quieting agent.
 
     Args:
         observations: The agent's optional observation topics.
         reward_fn: The agent's key into the run's reward registry.
+        viewer_obs_spec: The viewer agent's observation spec, or ``None``
+            when the run has no viewer.
+        viewer_reward_key: The viewer's reward key; set exactly with
+            ``viewer_obs_spec``.
 
     Returns:
         The agents config, the agent scored by ``reward_fn``.
     """
-    config = build_single_agent_config(topics=Topics, observations=observations)
+    config = build_single_agent_config(
+        topics=Topics,
+        observations=observations,
+        viewer_obs_spec=viewer_obs_spec,
+        viewer_reward_key=viewer_reward_key,
+    )
     return config.update(
         agents={
             **config.agents,

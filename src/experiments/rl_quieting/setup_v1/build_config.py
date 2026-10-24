@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Collection
+from pathlib import Path
 from typing import Any
+
+import goggles as gg
 
 from experiments.rl_quieting.setup_v1.configs.network import Nodes, Topics
 from experiments.rl_quieting.shared.flow_rewards import (
@@ -20,6 +23,7 @@ from experiments.rl_quieting.shared.flow_rewards import (
     collect_flow_reference,
 )
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
+from experiments.shared.viewer import motor_layout_panels
 from flowgames.environment.types import FlowGamesCmd
 
 __all__ = [
@@ -28,12 +32,15 @@ __all__ = [
     "MotorLayout",
     "build_env_config",
     "build_motor_layout",
+    "build_viewer_config",
 ]
 
 # Name the agent's reward function is registered under.
 REWARD_FN_NAME: str = "flow_reward"
 # ``state.extra`` key of the reset-time reward baseline.
 REWARD_REFERENCE_KEY: str = "flow_reward_reference"
+
+_VIEWER_CFG: Path = Path(__file__).resolve().parent / "configs" / "viewer.yaml"
 
 _COMMAND_TOPICS: dict[str, str] = {
     Nodes.MOTORS: Topics.MOTORS_CMD,
@@ -157,3 +164,48 @@ def build_env_config(
         "max_episodes": max_episodes,
         "max_steps_per_episode": max_steps_per_episode,
     }
+
+
+def build_viewer_config(
+    layout: MotorLayout, *, observations: Collection[str]
+) -> dict[str, Any]:
+    """Viewer config: the camera pair, the flow, and one panel per motor.
+
+    The static parts (ports, rates, the image and flow streams) come from
+    ``configs/viewer.yaml``; the motor panels follow the resolved layout
+    (see :func:`motor_layout_panels`), and the filtered torque gets a
+    panel when the agent observes it -- otherwise its node does not run.
+
+    Args:
+        layout: Resolved motor layout whose motors each get a panel.
+        observations: The agent's optional observation topics.
+
+    Returns:
+        The viewer config dict, ready to serve.
+    """
+    config = dict(gg.load_configuration(str(_VIEWER_CFG)))
+    panels: list[dict[str, Any]] = list(config.get("panels") or [])
+    if Topics.TORQUE_FILTERED in observations:
+        panels.append(
+            {
+                "name": "Torque",
+                "unit": "N·m",
+                "series": [
+                    {
+                        "label": "filtered",
+                        "topic": Topics.TORQUE_FILTERED,
+                        "kind": "scalar",
+                        "node": Nodes.TORQUE,
+                    }
+                ],
+            }
+        )
+    panels += motor_layout_panels(
+        layout,
+        action_topic=Topics.MOTOR_ACTION,
+        speed_topic=Topics.MOTOR_SPEED,
+        env_node=Nodes.ENV,
+        motors_node=Nodes.MOTORS,
+    )
+    config["panels"] = panels
+    return config

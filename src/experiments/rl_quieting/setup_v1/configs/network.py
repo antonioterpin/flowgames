@@ -109,11 +109,11 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             ],
         },
         Nodes.VISION: {
-            # No in-graph consumer, but the vision node validates every
-            # configured stream topic against its publisher list, and
-            # enabling vision.publish.image must not require a network
-            # change.
-            Topics.VISION_IMAGES: [],
+            # The viewer shows the pair through the environment; the
+            # vision node only publishes it when the viewer is on.
+            Topics.VISION_IMAGES: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_images"},
+            ],
             Topics.VISION_FLOW: [
                 {"actor": Nodes.ENV, "cb_name": "on_vision_flow"},
             ],
