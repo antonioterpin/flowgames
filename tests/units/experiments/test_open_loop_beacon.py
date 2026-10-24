@@ -273,3 +273,28 @@ def test_a_config_beacon_cannot_run_is_refused(
     """Refused before any point is measured."""
     with pytest.raises(ValueError, match=match):
         _config(tmp_path, **overrides)
+
+
+def test_every_value_is_the_grids_own_number(tmp_path: Path) -> None:
+    """0.2, not 0.20000000000000018: what is commanded and logged is exact.
+
+    Grid values built as low + k * step carry float error; each value
+    handed to the evaluator is the grid value rounded to 10 decimals.
+    """
+    config = _config(
+        tmp_path,
+        params={
+            "a": {"low": -5.0, "high": 5.0},
+            "b": {"low": -5.0, "high": 5.0},
+        },
+        grid_step=0.2,
+        budget=12,
+        init_size=6,
+    )
+
+    trials = BeaconSolver(config).run(_square).trials
+
+    values = [v for t in trials for v in t.params.values()]
+    assert all(
+        v == round(v, 10) for v in values
+    ), f"Every value must be its grid number, got {values}"
