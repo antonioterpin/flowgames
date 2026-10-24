@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
+from experiments.shared.motor_layout import MotorLayout
 from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.environment.types import FlowGamesCmd
 

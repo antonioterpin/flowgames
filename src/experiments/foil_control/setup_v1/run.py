@@ -24,7 +24,6 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
@@ -39,6 +38,7 @@ from experiments.foil_control.setup_v1.process_configs import (
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp

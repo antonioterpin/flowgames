@@ -4,9 +4,10 @@ from typing import Any
 
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
-from experiments.drag_control.shared.agent_builders import (
-    build_sac_drag_control_config,
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
 )
+from experiments.shared.agent_builders import build_sac_config
 
 
 def build_sac_agent_config(
@@ -24,13 +25,15 @@ def build_sac_agent_config(
     eval_only: bool = False,
 ) -> dict[str, Any]:
     """Build SAC config for the single-cylinder setup."""
-    return build_sac_drag_control_config(
+    return build_sac_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,
         action_dim=1,
         motor_speed_dim=1,
-        flow_field=flow_field,
+        observations=drag_control_observations(
+            topics=Topics, flow_field=flow_field
+        ),
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

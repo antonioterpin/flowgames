@@ -1,17 +1,18 @@
-"""Shared PPO, SAC, and Dreamer config builders for drag_control.
+"""PPO, SAC, oracle and Dreamer configs for a single cylinder-commanding agent.
 
-Both setup_v0 and setup_v1 build the same agent config shape for
-drag_control; they differ only in:
+drag_control (both setups) and rl_quieting build the same agent config
+shape; they differ only in:
 
 - the concrete ``Topics`` / ``Nodes`` / ``Agents`` symbols (setup-
   specific Hydra configs / hardware topology),
 - the agent action dimension, which is the number of agent-commanded
-  cylinders (v0 always has 1 cylinder, v1 has 1-N cylinders). Only
+  cylinders (setup v0 always has 1 cylinder, v1 has 1-N cylinders). Only
   cylinders are commanded by the agent; propellers hold their reset
-  baseline, and
+  baseline,
 - the motor-speed observation width, which follows the motor node:
   v0's Maxon node publishes its one motor, v1's unified MyActuator node
-  publishes one entry per motor on the bus.
+  publishes one entry per motor on the bus, and
+- the optional observations (the flow grid, the filtered torque).
 
 Call sites pass their setup-specific enums and the resolved dimensions;
 the builders return the dict the downstream agent process consumes. The
@@ -21,14 +22,14 @@ flow observation shape follows the composed vision config
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
-    "build_dreamer_drag_control_config",
-    "build_ppo_drag_control_config",
-    "build_sac_drag_control_config",
+    "build_dreamer_config",
+    "build_ppo_config",
+    "build_sac_config",
 ]
 
 # Dreamer config blocks a run merges unless the agent config selects others:
@@ -56,10 +57,10 @@ def _obs_shapes(
     topics: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
 ) -> dict[str, tuple[int, ...]]:
-    """Build the observation-shape map for the drag_control agent.
+    """Build the observation-shape map for the agent.
 
     Args:
         topics: Setup-specific ``Topics`` class supplying the
@@ -69,20 +70,35 @@ def _obs_shapes(
             count), i.e. the previous-action dimension.
         motor_speed_dim: Width of the published motor-speed array (the
             motor node's motor count).
-        flow_field: If True, add the optical flow grid shape.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
 
     Returns:
         Mapping from observation topic name to its array shape.
+
+    Raises:
+        ValueError: If an observation is not one the agent can be sent.
     """
-    shapes: dict[str, tuple[int, ...]] = {
+    optional: dict[str, tuple[int, ...]] = {
+        topics.VISION_FLOW: flow_shape,
         topics.TORQUE_FILTERED: (1,),
-        topics.MOTOR_SPEED: (motor_speed_dim,),
-        topics.PREVIOUS_ACTION: (action_dim,),
     }
-    if flow_field:
-        shapes[topics.VISION_FLOW] = flow_shape
+    unknown = sorted(set(observations) - set(optional))
+    if unknown:
+        raise ValueError(
+            f"Unknown optional observations {unknown}; expected a subset "
+            f"of {sorted(optional)}."
+        )
+    shapes = {
+        topic: shape
+        for topic, shape in optional.items()
+        if topic in observations
+    }
+    shapes[topics.MOTOR_SPEED] = (motor_speed_dim,)
+    shapes[topics.PREVIOUS_ACTION] = (action_dim,)
     return shapes
 
 
@@ -93,7 +109,7 @@ def _env_wrapper_config(
     agents: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
 ) -> dict[str, Any]:
     """Build the env-wrapper config block shared by both agent builders.
@@ -107,7 +123,9 @@ def _env_wrapper_config(
         action_dim: Agent action dimension (the agent-commanded cylinder
             count).
         motor_speed_dim: Width of the published motor-speed array.
-        flow_field: Whether the agent observes the optical flow grid.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid.
 
     Returns:
@@ -127,20 +145,20 @@ def _env_wrapper_config(
             topics=topics,
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
         ),
     }
 
 
-def build_ppo_drag_control_config(
+def build_ppo_config(
     *,
     topics: Any,
     nodes: Any,
     agents: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -150,7 +168,7 @@ def build_ppo_drag_control_config(
     model_load_path: str | None = None,
     eval_only: bool = False,
 ) -> dict[str, Any]:
-    """Build the PPO agent config dict for drag_control.
+    """Build the PPO agent config dict.
 
     ``topics`` / ``nodes`` / ``agents`` are setup-specific classes with
     attribute constants consumed by the builder--see the callers in
@@ -167,7 +185,9 @@ def build_ppo_drag_control_config(
             count); the propellers are never commanded by the agent.
         motor_speed_dim: Width of the published motor-speed array (the
             motor node's motor count).
-        flow_field: Whether the agent observes the optical flow grid.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of training episodes; with
@@ -190,7 +210,7 @@ def build_ppo_drag_control_config(
             agents=agents,
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
@@ -203,14 +223,14 @@ def build_ppo_drag_control_config(
     }
 
 
-def build_sac_drag_control_config(
+def build_sac_config(
     *,
     topics: Any,
     nodes: Any,
     agents: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -238,7 +258,9 @@ def build_sac_drag_control_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the commanded cylinder count).
         motor_speed_dim: Width of the published motor-speed array.
-        flow_field: Whether the agent observes the optical flow grid.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid.
         max_episodes: Number of training episodes.
         max_steps_per_episode: Number of steps per episode.
@@ -264,7 +286,7 @@ def build_sac_drag_control_config(
             agents=agents,
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
@@ -280,19 +302,19 @@ def build_sac_drag_control_config(
     }
 
 
-def build_oracle_drag_control_config(
+def build_oracle_config(
     *,
     topics: Any,
     nodes: Any,
     agents: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     sine_amp: float,
     sine_freq_hz: float,
 ) -> dict[str, Any]:
-    """Build the scripted-sine oracle agent config for drag_control.
+    """Build the scripted-sine oracle agent config.
 
     The oracle drives the known-optimal open-loop sine through the
     unchanged env, reset, and reward plumbing, so the reward path can be
@@ -307,7 +329,9 @@ def build_oracle_drag_control_config(
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); every cylinder gets the same sine.
         motor_speed_dim: Width of the published motor-speed array.
-        flow_field: Whether the agent observes the optical flow grid.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid.
         sine_amp: Normalized sine amplitude in [-1, 1].
         sine_freq_hz: Sine frequency in Hz.
@@ -322,7 +346,7 @@ def build_oracle_drag_control_config(
             agents=agents,
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
         ),
         "sine": {"amp": float(sine_amp), "freq_hz": float(sine_freq_hz)},
@@ -332,14 +356,14 @@ def build_oracle_drag_control_config(
     }
 
 
-def build_dreamer_drag_control_config(
+def build_dreamer_config(
     *,
     topics: Any,
     nodes: Any,
     agents: Any,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -349,7 +373,7 @@ def build_dreamer_drag_control_config(
     dreamer_configs: Sequence[str] | None = None,
     dreamer_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the Dreamer agent config dict for drag_control.
+    """Build the Dreamer agent config dict.
 
     ``topics`` / ``nodes`` / ``agents`` are setup-specific classes with
     attribute constants consumed by the builder--see the callers in
@@ -367,7 +391,9 @@ def build_dreamer_drag_control_config(
             count); the propellers are never commanded by the agent.
         motor_speed_dim: Width of the published motor-speed array (the
             motor node's motor count).
-        flow_field: Whether the agent observes the optical flow grid.
+        observations: The optional observation topics the agent
+            sees, any of ``topics.VISION_FLOW`` and
+            ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of training episodes; with
@@ -398,7 +424,7 @@ def build_dreamer_drag_control_config(
             agents=agents,
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
         ),
         "total_timesteps": total_timesteps,

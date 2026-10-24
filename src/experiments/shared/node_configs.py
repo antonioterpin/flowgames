@@ -1,4 +1,4 @@
-"""Compose the drag_control node configs from the shared component files.
+"""Compose camera-experiment node configs from the shared component files.
 
 The vision node starts from ``shared/configs/vision.yaml``: the camera file
 it names is inlined (with the machine-local overlay applied), the flow
@@ -6,8 +6,8 @@ estimator is selected by name, and the experiment's edits are deep-merged
 on top. No backend selection happens here: the camera factory picks the
 hardware or simulated backend when the component loads.
 
-An estimator name resolves to the drag_control variant of the same name
-under ``configs/flow_estimators`` when one exists, and otherwise to the
+An estimator name resolves to the variant of the same name under
+``shared/configs/flow_estimators`` when one exists, and otherwise to the
 shared component default (``shared/configs/flow_estimator.yaml``).
 Estimator files carry only the algorithm; every shape the node runs at is
 one of the vision node's own config keys.
@@ -15,28 +15,30 @@ one of the vision node's own config keys.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import goggles as gg
 
-from experiments.shared.composition import deep_merge, load_shared_config
+from experiments.shared.composition import (
+    SHARED_CONFIG_DIR,
+    deep_merge,
+    load_shared_config,
+)
 from flowgames.local_config import prune_nulls
 
-_CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
-_FLOW_ESTIMATORS_DIR = _CONFIGS_DIR / "flow_estimators"
+_FLOW_ESTIMATORS_DIR = SHARED_CONFIG_DIR / "flow_estimators"
 
 
 def load_filter_bank_config() -> dict[str, Any]:
-    """The filter-bank node config shared by both drag_control setups.
+    """The filter-bank node config (the agent's previous-action relay).
 
     Returns:
         The filter-bank config dict.
     """
-    return dict(gg.load_configuration(str(_CONFIGS_DIR / "filter_bank.yaml")))
+    return load_shared_config("filter_bank")
 
 
-def _estimator_config(name: str) -> dict[str, Any]:
+def load_estimator_config(name: str) -> dict[str, Any]:
     """Resolve a flow-estimator name to its config dict.
 
     Args:
@@ -49,7 +51,7 @@ def _estimator_config(name: str) -> dict[str, Any]:
         resolved to an absolute path.
 
     Raises:
-        ValueError: If the name matches neither a drag_control variant
+        ValueError: If the name matches neither a variant
             nor the shared component default.
     """
     variant = _FLOW_ESTIMATORS_DIR / f"{name}.yaml"
@@ -81,7 +83,7 @@ def load_vision_config(
     """The vision-node config, composed and ready for the launcher.
 
     Args:
-        estimator: Flow-estimator name (see :func:`_estimator_config`).
+        estimator: Flow-estimator name (see :func:`load_estimator_config`).
         image_topic: Bus topic for the published image pair.
         flow_topic: Bus topic for the published flow field.
         overrides: Config edits deep-merged over the composed config;
@@ -97,7 +99,7 @@ def load_vision_config(
     node["camera_config"] = load_shared_config(
         camera_file.removesuffix(".yaml")
     )["camera_config"]
-    node["ff_estimator_config"] = _estimator_config(estimator)
+    node["ff_estimator_config"] = load_estimator_config(estimator)
     node["image_topic"] = image_topic
     node["flow_topic"] = flow_topic
     if overrides:

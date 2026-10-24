@@ -7,9 +7,10 @@ from typing import Any
 
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
-from experiments.drag_control.shared.agent_builders import (
-    build_dreamer_drag_control_config,
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
 )
+from experiments.shared.agent_builders import build_dreamer_config
 
 
 def build_dreamer_agent_config(
@@ -48,13 +49,15 @@ def build_dreamer_agent_config(
     Returns:
         The Dreamer agent config dict for the drag_control run.
     """
-    return build_dreamer_drag_control_config(
+    return build_dreamer_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,
         action_dim=action_dim,
         motor_speed_dim=motor_speed_dim,
-        flow_field=flow_field,
+        observations=drag_control_observations(
+            topics=Topics, flow_field=flow_field
+        ),
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

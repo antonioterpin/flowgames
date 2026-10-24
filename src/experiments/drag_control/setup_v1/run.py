@@ -20,9 +20,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from experiments.drag_control.setup_v1.build_config import (
-    MotorLayout,
     build_env_config,
-    build_motor_layout,
     build_viewer_config,
     fill_simulation_defaults,
 )
@@ -41,6 +39,7 @@ from experiments.drag_control.setup_v1.process_configs import (
 from experiments.drag_control.setup_v1.reward_fns import reward_fns
 from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp

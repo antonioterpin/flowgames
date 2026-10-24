@@ -32,18 +32,16 @@ from experiments.drag_control.setup_v0.reward_fns import reward_fns
 from experiments.drag_control.setup_v1.build_config import (
     build_env_config as build_env_config_v1,
 )
-from experiments.drag_control.setup_v1.build_config import (
-    build_motor_layout,
-)
 from experiments.drag_control.setup_v1.configs import network as network_v1
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
-from experiments.drag_control.shared.node_configs import (
+from experiments.drag_control.shared.viewer import maybe_add_viewer
+from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.node_configs import (
     load_filter_bank_config,
     load_vision_config,
 )
-from experiments.drag_control.shared.viewer import maybe_add_viewer
 from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
 

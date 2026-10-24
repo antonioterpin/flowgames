@@ -117,7 +117,7 @@ def launch_sac_agent(
     """Launch episode-aligned SAC training (or evaluation) on FlowGames.
 
     Args:
-        config: Agent config from :func:`build_sac_drag_control_config`:
+        config: Agent config from :func:`build_sac_config`:
             ``env_wrapper_config``, ``total_timesteps``, ``model_save_path``,
             optional ``policy``, ``model_load_path``, ``eval_only``, and SAC
             constructor keyword arguments.

@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.shared.composition import load_shared_config
+from experiments.shared.motor_layout import MotorLayout
 
 # The launcher of each agent type the experiment builds.
 _AGENT_LAUNCHERS: dict[str, str] = {

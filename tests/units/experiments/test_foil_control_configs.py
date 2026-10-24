@@ -19,7 +19,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.network import (
@@ -32,6 +31,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.shared.composition import load_shared_config
+from experiments.shared.motor_layout import build_motor_layout
 from flowgames.actuation import launch_actuator
 from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.loadcell.load_cell import LoadCellConfig

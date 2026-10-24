@@ -7,9 +7,10 @@ from typing import Any
 
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
-from experiments.drag_control.shared.agent_builders import (
-    build_dreamer_drag_control_config,
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
 )
+from experiments.shared.agent_builders import build_dreamer_config
 
 # The v0 setup has a single agent-commanded cylinder, so the action
 # dimension is fixed at 1 (propellers are baseline-only, on a separate node).
@@ -49,13 +50,15 @@ def build_dreamer_agent_config(
     Returns:
         The Dreamer agent config dict for the v0 drag_control setup.
     """
-    return build_dreamer_drag_control_config(
+    return build_dreamer_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,
         action_dim=_ACTION_DIM,
         motor_speed_dim=_MOTOR_SPEED_DIM,
-        flow_field=flow_field,
+        observations=drag_control_observations(
+            topics=Topics, flow_field=flow_field
+        ),
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

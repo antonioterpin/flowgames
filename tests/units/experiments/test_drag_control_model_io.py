@@ -15,11 +15,11 @@ from hydra import compose, initialize_config_module
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs as build_process_configs_v0,
 )
-from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
 from experiments.shared.experiment_lifecycle import wandb_enabled_from_env
+from experiments.shared.motor_layout import build_motor_layout
 
 
 def test_v0_ppo_config_carries_load_and_eval() -> None:

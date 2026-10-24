@@ -19,15 +19,13 @@ from experiments.drag_control.setup_v0.configs.ppo_agent import (
 from experiments.drag_control.setup_v0.configs.sac_agent import (
     build_sac_agent_config,
 )
-from experiments.drag_control.shared.agent_spec import (
-    resolve_agent_launcher,
-)
-from experiments.drag_control.shared.node_configs import (
+from experiments.shared.agent_spec import resolve_agent_launcher
+from experiments.shared.composition import load_shared_config
+from experiments.shared.node_configs import (
     load_filter_bank_config,
     load_vision_config,
     resolve_vision_config_demand,
 )
-from experiments.shared.composition import load_shared_config
 from experiments.shared.sim_channel import torque_sensor_config
 
 
