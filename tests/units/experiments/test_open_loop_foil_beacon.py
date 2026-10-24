@@ -18,12 +18,11 @@ import pytest
 
 pytest.importorskip("gpytorch", reason="Requires the beacon extra")
 
+from experiments.foil_control.setup_v1 import optimum
 from experiments.open_loop_optimization.foil_v1 import (
     campaign,
     offline,
 )
-
-from experiments.foil_control.setup_v1 import optimum
 from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_LIMIT_DEG,
 )
