@@ -9,7 +9,8 @@ signed per joint, streamed every tick, ramped from the measured angle
 within each joint's own velocity and acceleration limits, refused for a
 joint that does not exist), the feedback (geometric degrees, NaN once
 stale, untouched by other nodes' frames), the fault latch that turns an
-over-current trip or a refused setpoint into ``fatal()``, the bus guard
+over-current trip or a refused setpoint into ``fatal()`` and sends every
+joint home and brakes it at once, the bus guard
 (the run lock on the channel, or the operator lock when the operator tool
 drives the joints, and the watchdog that stops the run when another sender
 commands a joint, directly or through the broadcast address), and the
@@ -823,7 +824,9 @@ def test_refused_setpoint_latches_a_fault(
     firmware: FakeKstx06PlusBus,
 ) -> None:
     """A joint answering setpoints with _E1_ is ignoring them: a fault."""
-    actuator = make_actuator()
+    # The fault sends every joint home; a joint that cannot get there
+    # holds that stop for the wait timeout, kept short here.
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
     firmware.joints[102].active = False
 
     actuator.apply({1: 0.5})
@@ -857,6 +860,7 @@ def test_feedback_still_reads_after_a_fault(
     """A latched fault blocks commands, not the angles being reported."""
     actuator = make_actuator()
     firmware.reply(103, Kstx06PlusReply.OC)
+    _wait_until(lambda: _all_inactive(firmware), "the fault to brake the foil")
     firmware.joints[101].angle_deg = 2.0
 
     firmware.tick()
@@ -865,6 +869,64 @@ def test_feedback_still_reads_after_a_fault(
     assert actuator.get_feedback()[0] == pytest.approx(
         2.0
     ), "Feedback must keep updating after a fault"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        lambda firmware: firmware.reply(103, Kstx06PlusReply.OC),
+        lambda firmware: firmware.command_from_another_sender(
+            104, Kstx06PlusHeartbeatCommand().to_bytes()
+        ),
+    ],
+    ids=["over-current", "another-sender"],
+)
+def test_a_fault_sends_every_joint_home_then_brakes_it_at_once(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    fault: Callable[[FakeKstx06PlusBus], None],
+) -> None:
+    """A latched fault ends the run, so the foil does not wait for that.
+
+    With no stop() called, every joint ramps to 0 deg, then _DIAG_ brakes
+    it, as stop() does, rather than holding its pose until the run's
+    processes are torn down.
+    """
+    actuator = make_actuator()
+    actuator.apply({i: 0.5 for i in range(len(NODES))}, wait=True)
+    start = len(firmware.writes)
+
+    fault(firmware)
+    _wait_until(lambda: _all_inactive(firmware), "the fault to brake the foil")
+
+    tail = _commands(firmware, start)
+    names = [name for _, name in tail]
+    first_diag = names.index("_DIAG_")
+    assert "_SA_" not in names[first_diag:], "No setpoint may follow _DIAG_"
+    assert [n for n, name in tail if name == "_DIAG_"] == list(
+        NODES
+    ), "The fault must brake every joint, once"
+    assert all(
+        firmware.setpoints[n][-1] == 0.0 for n in NODES
+    ), "Every joint must go home before it is braked"
+
+
+def test_after_a_fault_stop_a_later_stop_or_close_sends_nothing(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The run's own stop() and close() find the foil already braked."""
+    actuator = make_actuator()
+    firmware.reply(103, Kstx06PlusReply.OC)
+    _wait_until(lambda: _all_inactive(firmware), "the fault to brake the foil")
+    written = len(firmware.writes)
+
+    actuator.stop()
+    actuator.close()
+
+    assert (
+        len(firmware.writes) == written
+    ), f"Nothing more may be sent, got {_commands(firmware, written)}"
 
 
 # --------------------------------------------------------------------- #
@@ -1012,7 +1074,9 @@ def test_another_senders_command_to_a_joint_latches_a_fault(
     machine on the bus. The fault names it, rather than blaming the joint
     for the refusals that follow.
     """
-    actuator = make_actuator()
+    # The fault sends every joint home; a joint that cannot get there
+    # holds that stop for the wait timeout, kept short here.
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
 
     firmware.command_from_another_sender(103, payload)
     firmware.wait_all_handled()
@@ -1044,7 +1108,9 @@ def test_another_senders_broadcast_command_latches_a_fault(
     _DIAG_ switches the whole foil off and a broadcast _SA_ moves every
     joint at once.
     """
-    actuator = make_actuator()
+    # The fault sends every joint home; a joint that cannot get there
+    # holds that stop for the wait timeout, kept short here.
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
 
     firmware.command_from_another_sender(BROADCAST_NODE, payload)
     firmware.wait_all_handled()
@@ -1065,7 +1131,9 @@ def test_the_first_command_from_another_sender_is_the_one_reported(
     The untagged command is also refused with _E1_ by its joint, which
     must not replace the fault that explains it.
     """
-    actuator = make_actuator()
+    # The fault sends every joint home; a joint that cannot get there
+    # holds that stop for the wait timeout, kept short here.
+    actuator = make_actuator(wait_timeout_s=_SHORT_TIMEOUT_S)
 
     firmware.command_from_another_sender(105, bytes([0x07]))
     firmware.command_from_another_sender(
