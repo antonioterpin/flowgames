@@ -4,14 +4,17 @@
 environment, with no process started: the agent its type asks for, built
 from its preset, saving under the run's output folder; the environment's
 config and the agents' config, scored by the run's mode; and the run's
-W&B identity. The opt-in integration test then runs the whole chain in
-simulation, the pose oracle holding the offline optimum, and checks every
-episode's settled reward against the optimum's lift over drag.
+W&B identity. A BEACON run is one episode of its poses' steps. The
+opt-in integration tests then run the whole chain in simulation: the
+pose oracle holding the offline optimum, every episode's settled reward
+checked against the optimum's lift over drag; and a short BEACON
+campaign, every pose measured and the boundary drawn.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -174,6 +177,26 @@ def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
     ), f"Dreamer must resume from the given checkpoint, got {loaded}"
 
 
+def test_a_beacon_run_is_one_episode_of_its_poses(tmp_path: Path) -> None:
+    """500 poses of 450 steps each, plus the step that ends the episode."""
+    run = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_beacon_agent"
+    ), f"agent=beacon must run BEACON, got {agent}"
+    assert agent["config"]["artifacts_dir"] == str(
+        tmp_path
+    ), "BEACON must write into the run's output folder"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (1, 500 * 450 + 1), f"Unexpected episode settings {run.env_config}"
+    assert run.training_run_name.startswith(
+        "beacon_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
     run = build_run(_composed("agent=oracle"), output_dir="out")
@@ -190,24 +213,16 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
 # --------------------------------------------------------------------- #
 # The whole run, in simulation
 # --------------------------------------------------------------------- #
-@pytest.mark.integration
-def test_the_oracle_run_reads_the_optimums_lift_to_drag(
-    tmp_path: Path,
-) -> None:
-    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
+def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
+    """Run the experiment in simulation with W&B off; return its folder.
 
-    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    The chain needs no 60 s to settle, so the reset is kept short.
+
+    Raises:
+        AssertionError: If the run fails; its log is in ``tmp_path``.
     """
-    pytest.importorskip("neuralfoil")
-    config = _composed("agent=oracle")
-    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
-    expected = _noisy_mean_lift_to_drag(
-        optimum.evaluate(
-            optimum.law_settings(speed), config["agent"]["pose_deg"]
-        )
-    )
     log = tmp_path / "run.log"
-
+    run_dir = tmp_path / "run"
     # The logging socket's path must fit a Unix socket's ~108 characters,
     # which a deep tmp_path need not.
     with (
@@ -226,10 +241,9 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
                 sys.executable,
                 "-m",
                 "experiments.foil_control.setup_v1.run",
-                "agent=oracle",
-                # The chain needs no 60 s to settle; the test keeps it short.
+                *overrides,
                 "reset_settle_s=0.5",
-                f"hydra.run.dir={tmp_path / 'run'}",
+                f"hydra.run.dir={run_dir}",
             ],
             env=env,
             stdout=output,
@@ -237,12 +251,63 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
             timeout=_RUN_TIMEOUT_S,
             check=False,
         )
-
     assert result.returncode == 0, f"The run failed; see {log}"
-    summary = tmp_path / "run" / ORACLE_SUMMARY
+    return run_dir
+
+
+@pytest.mark.integration
+def test_the_oracle_run_reads_the_optimums_lift_to_drag(
+    tmp_path: Path,
+) -> None:
+    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
+
+    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    """
+    pytest.importorskip("neuralfoil")
+    config = _composed("agent=oracle")
+    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
+    expected = _noisy_mean_lift_to_drag(
+        optimum.evaluate(
+            optimum.law_settings(speed), config["agent"]["pose_deg"]
+        )
+    )
+    run_dir = _run_in_simulation(tmp_path, "agent=oracle")
+
+    summary = run_dir / ORACLE_SUMMARY
     episodes = [json.loads(line) for line in summary.read_text().splitlines()]
     assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
     for episode in episodes:
         assert episode["settled_mean_reward"] == pytest.approx(
             expected, abs=_SETTLED_TOLERANCE
         ), f"A settled episode must read L/D {expected:.2f}, got {episode}"
+
+
+@pytest.mark.integration
+def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
+    tmp_path: Path,
+) -> None:
+    """Tare, flow, then each pose held and averaged; then the boundary."""
+    pytest.importorskip("neuralfoil")
+    pytest.importorskip("gpytorch")
+
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=beacon",
+        "agent.budget=4",
+        "agent.init_size=3",
+        "agent.settle_s=0.2",
+        "agent.window_s=0.3",
+    )
+
+    records = [
+        json.loads(line)
+        for line in (run_dir / "trials.jsonl").read_text().splitlines()
+    ]
+    assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
+    for record in records:
+        scores = record["scores"]
+        assert all(
+            math.isfinite(scores[key])
+            for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
+        ), f"Every pose must be measured, got {scores}"
+    assert (run_dir / "boundary.csv").exists(), "The run draws its boundary"

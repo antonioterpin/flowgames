@@ -7,7 +7,8 @@ agent. The reward is lift over drag by the very function the offline
 optimum scores poses with, and refuses a step it has no finite forces for.
 The agent's process launches through its registered launcher, and the
 shipped config trains PPO on a mode the reward registry knows; Dreamer's
-presets run on two GPUs, or on the CPU.
+presets run on two GPUs, or on the CPU. BEACON sees and commands the
+same, holding each pose for its settle and then its averaging window.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
+    build_beacon_agent_config,
     build_dreamer_agent_config,
     build_ppo_agent_config,
 )
@@ -68,6 +70,18 @@ def _dreamer(**overrides: Any) -> dict[str, Any]:
         "dreamer_configs": ["flowgames", "size25m"],
     }
     return build_dreamer_agent_config(**{**settings, **overrides})
+
+
+def _beacon(**overrides: Any) -> dict[str, Any]:
+    """BEACON's config, with test settings unless overridden."""
+    settings: dict[str, Any] = {
+        "settle_s": 5.0,
+        "window_s": 10.0,
+        "wall_limit_mm": 25.0,
+        "artifacts_dir": "run",
+        "beacon": {"budget": 4, "init_size": 3, "seed": 2},
+    }
+    return build_beacon_agent_config(**{**settings, **overrides})
 
 
 def _state(forces: Any) -> FlowGamesEnvironmentState:
@@ -207,6 +221,29 @@ def test_dreamers_config_passes_the_shared_agents_checks() -> None:
     input_checks(_dreamer(dreamer_overrides={"jax": {"platform": "cpu"}}))
 
 
+def test_beacon_sees_and_commands_what_ppo_does() -> None:
+    """One bridge for every agent: same observation, same action."""
+    assert (
+        _beacon()["env_wrapper_config"] == _ppo()["env_wrapper_config"]
+    ), "BEACON must see and command exactly what PPO does"
+
+
+def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
+    """5 s and 10 s are 150 and 300 steps at the 30 Hz the devices publish."""
+    config = _beacon()
+
+    expected = {
+        "settle_steps": 150,
+        "window_steps": 300,
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "wall_limit_mm": 25.0,
+        "artifacts_dir": "run",
+        "beacon": {"budget": 4, "init_size": 3, "seed": 2},
+    }
+    got = {key: config.get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+
+
 # --------------------------------------------------------------------- #
 # The reward
 # --------------------------------------------------------------------- #
@@ -249,13 +286,17 @@ def test_the_reward_refuses_a_step_without_finite_forces(forces: Any) -> None:
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     ("agent_type", "launcher"),
-    [("ppo", "launch_ppo_agent"), ("dreamer", "launch_dreamer_agent")],
+    [
+        ("ppo", "launch_ppo_agent"),
+        ("dreamer", "launch_dreamer_agent"),
+        ("beacon", "launch_beacon_agent"),
+    ],
 )
 def test_the_agent_launches_through_its_registered_launcher(
     agent_type: str, launcher: str
 ) -> None:
-    """agent0 runs its type's learner with the config it is given."""
-    config = _dreamer() if agent_type == "dreamer" else _ppo()
+    """agent0 runs its type's agent with the config it is given."""
+    config = {"ppo": _ppo, "dreamer": _dreamer, "beacon": _beacon}[agent_type]()
 
     process = build_process_configs(
         agent_type=agent_type, agent_config=config, propellers=_PROPELLERS
@@ -271,12 +312,13 @@ def test_the_agent_launches_through_its_registered_launcher(
     ), f"{agent_type}'s launcher must be registered"
 
 
-def test_dreamer_is_imported_only_when_launched() -> None:
-    """Building a run's launchers must not load the DreamerV3 fork."""
+def test_dreamer_and_beacon_are_imported_only_when_launched() -> None:
+    """Building a run's launchers must not load the fork or gpytorch."""
     probe = (
         "import sys\n"
         "import experiments.foil_control.setup_v1.launcher_fns\n"
-        "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
+        "heavy = {'dreamerv3', 'embodied', 'gpytorch'}\n"
+        "print(sorted(heavy & set(sys.modules)))\n"
     )
 
     loaded = subprocess.run(
@@ -286,7 +328,7 @@ def test_dreamer_is_imported_only_when_launched() -> None:
         check=True,
     ).stdout.strip()
 
-    assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
+    assert loaded == "[]", f"They must load only at launch, got {loaded}"
 
 
 def test_an_unknown_agent_type_is_refused() -> None:
@@ -370,3 +412,20 @@ def test_the_dreamer_cpu_preset_runs_on_the_cpu() -> None:
     assert (
         config.agent.dyn.rssm.deter == 512
     ), "The CPU preset must resolve to the fork's size1m model"
+
+
+def test_the_beacon_preset_fills_500_poses_of_5_s_and_10_s() -> None:
+    """agent=beacon: one episode, the 25 mm wall, a 40-point start, seed 0."""
+    agent = _composed("agent=beacon")["agent"]
+
+    expected = {
+        "type": "beacon",
+        "max_episodes": 1,
+        "settle_s": 5.0,
+        "window_s": 10.0,
+        "wall_limit_mm": 25.0,
+        "budget": 500,
+        "init_size": 40,
+        "seed": 0,
+    }
+    assert agent == expected, f"The preset must be {expected}, got {agent}"
