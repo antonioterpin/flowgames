@@ -214,6 +214,8 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
             cylinder_ids=[],
             cylinder_max_rpm=0.0,
         ),
+        on_overcurrent="stop",
+        max_overcurrent_trips=3,
     )[Agents.AGENT_0]
 
     assert (

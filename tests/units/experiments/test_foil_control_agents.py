@@ -30,7 +30,10 @@ from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.foil_control.setup_v1.reward_fns import (
+    build_reward_fns,
+    reward_fns,
+)
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState
@@ -83,9 +86,19 @@ def _beacon(**overrides: Any) -> dict[str, Any]:
     return build_beacon_agent_config(**{**settings, **overrides})
 
 
-def _state(forces: Any) -> FlowGamesEnvironmentState:
-    """An environment state whose latest forces are ``forces``."""
-    measurements = {} if forces is None else {Topics.LOADCELL_FORCES: forces}
+def _state(
+    forces: Any, trips: float | None = None
+) -> FlowGamesEnvironmentState:
+    """A state with these latest forces and, if given, the foil's trips.
+
+    The foil's feedback is its 7 joint angles, here 0, then the run's
+    over-current trips so far.
+    """
+    measurements: dict[str, Any] = (
+        {} if forces is None else {Topics.LOADCELL_FORCES: forces}
+    )
+    if trips is not None:
+        measurements[Topics.FOIL_JOINT_ANGLES] = np.array([0.0] * 7 + [trips])
     return FlowGamesEnvironmentState(
         agents={}, latest_measurements=measurements
     )
@@ -297,6 +310,52 @@ def test_the_reward_refuses_a_step_without_finite_forces(forces: Any) -> None:
         reward_fns["lift_to_drag"](_state(forces))
 
 
+def test_each_new_over_current_trip_costs_the_penalty_once() -> None:
+    """Taken off at the first step the foil's count shows it, never again."""
+    reward = build_reward_fns(trip_penalty=10.0)["lift_to_drag"]
+
+    # Lift over drag is 4 throughout.
+    rewards = [reward(_state([40.0, 10.0], trips)) for trips in (0, 1, 1, 3, 3)]
+
+    assert rewards == [
+        4.0,
+        -6.0,
+        4.0,
+        -16.0,
+        4.0,
+    ], f"Each trip must cost 10 once, got {rewards}"
+
+
+def test_without_a_penalty_a_trip_costs_nothing() -> None:
+    """The default scores lift over drag alone, with or without the foil."""
+    reward = build_reward_fns()["lift_to_drag"]
+
+    with_trips = reward(_state([40.0, 10.0], trips=2))
+    without_foil = reward(_state([40.0, 10.0]))
+
+    assert with_trips == 4.0, f"A trip must cost nothing, got {with_trips}"
+    assert without_foil == 4.0, f"The foil is not needed, got {without_foil}"
+
+
+def test_a_trip_penalty_needs_the_foils_feedback() -> None:
+    """Without the foil's count, the step cannot be scored."""
+    reward = build_reward_fns(trip_penalty=10.0)["lift_to_drag"]
+
+    with pytest.raises(ValueError, match="foil"):
+        reward(_state([40.0, 10.0]))
+
+
+@pytest.mark.parametrize(
+    "penalty", [-1.0, math.nan, math.inf], ids=["negative", "nan", "inf"]
+)
+def test_a_trip_penalty_below_0_or_not_finite_is_refused(
+    penalty: float,
+) -> None:
+    """A trip may only cost a finite amount, or nothing."""
+    with pytest.raises(ValueError, match="trip_penalty"):
+        build_reward_fns(trip_penalty=penalty)
+
+
 # --------------------------------------------------------------------- #
 # The agent's process
 # --------------------------------------------------------------------- #
@@ -315,7 +374,11 @@ def test_the_agent_launches_through_its_registered_launcher(
     config = {"ppo": _ppo, "dreamer": _dreamer, "beacon": _beacon}[agent_type]()
 
     process = build_process_configs(
-        agent_type=agent_type, agent_config=config, propellers=_PROPELLERS
+        agent_type=agent_type,
+        agent_config=config,
+        propellers=_PROPELLERS,
+        on_overcurrent="stop",
+        max_overcurrent_trips=3,
     )[Agents.AGENT_0]
 
     assert process == {
@@ -354,7 +417,11 @@ def test_an_unknown_agent_type_is_refused() -> None:
     """Only the agents the experiment builds can run."""
     with pytest.raises(ValueError, match="sac"):
         build_process_configs(
-            agent_type="sac", agent_config=_ppo(), propellers=_PROPELLERS
+            agent_type="sac",
+            agent_config=_ppo(),
+            propellers=_PROPELLERS,
+            on_overcurrent="stop",
+            max_overcurrent_trips=3,
         )
 
 

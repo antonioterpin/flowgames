@@ -16,18 +16,20 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
-from experiments.foil_control.setup_v1.configs.network import Nodes
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.run import (
     ORACLE_SUMMARY,
     build_run,
 )
 from experiments.shared.composition import load_shared_config
+from flowgames.environment.state import FlowGamesEnvironmentState
 
 # One episode is 10 s, plus the reset and every process's startup.
 _RUN_TIMEOUT_S = 300.0
@@ -245,7 +247,38 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     assert run.wandb_extras == {
         "agent": "oracle",
         "mode": "lift_to_drag",
-    }, f"W&B must know the agent and the mode, got {run.wandb_extras}"
+        "on_overcurrent": "stop",
+        "trip_penalty": 100.0,
+    }, f"W&B must know the agent, the mode and the trips' cost, got {run}"
+
+
+def test_the_runs_over_current_settings_reach_the_foil_and_the_reward(
+    tmp_path: Path,
+) -> None:
+    """Carrying on through trips: 2 a joint on the foil, 5 off per trip."""
+    config = _composed(
+        "agent=oracle",
+        "on_overcurrent=continue",
+        "max_overcurrent_trips=2",
+        "trip_penalty=5",
+    )
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert (foil["on_overcurrent"], foil["max_overcurrent_trips"]) == (
+        "continue",
+        2,
+    ), f"The foil must carry on through 2 trips a joint, got {foil}"
+    state = FlowGamesEnvironmentState(
+        agents={},
+        latest_measurements={
+            Topics.LOADCELL_FORCES: [40.0, 10.0],
+            Topics.FOIL_JOINT_ANGLES: np.array([0.0] * 7 + [1.0]),
+        },
+    )
+    reward = run.reward_fns["lift_to_drag"](state)
+    assert reward == -1.0, f"Lift over drag 4 less 5 for the trip, got {reward}"
 
 
 # --------------------------------------------------------------------- #

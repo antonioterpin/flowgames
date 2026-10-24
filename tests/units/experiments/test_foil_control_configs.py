@@ -86,6 +86,8 @@ def _processes() -> dict[str, dict[str, Any]]:
         agent_type="ppo",
         agent_config={"policy": "MlpPolicy"},
         propellers=_PROPELLERS,
+        on_overcurrent="continue",
+        max_overcurrent_trips=2,
     )
 
 
@@ -167,16 +169,35 @@ def test_the_environment_commands_each_device_on_its_own_topic(
 # The processes
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    ("node", "launch_fn_name", "launch_fn", "shared"),
+    ("node", "launch_fn_name", "launch_fn", "shared", "run_settings"),
     [
-        (Nodes.FOIL, "launch_actuator", launch_actuator, "kstx06plus"),
-        (Nodes.LOADCELL, "launch_load_cell", launch_load_cell, "load_cell"),
+        (
+            Nodes.FOIL,
+            "launch_actuator",
+            launch_actuator,
+            "kstx06plus",
+            {"on_overcurrent": "continue", "max_overcurrent_trips": 2},
+        ),
+        (
+            Nodes.LOADCELL,
+            "launch_load_cell",
+            launch_load_cell,
+            "load_cell",
+            {},
+        ),
     ],
 )
 def test_each_device_runs_on_its_shared_config(
-    node: str, launch_fn_name: str, launch_fn: object, shared: str
+    node: str,
+    launch_fn_name: str,
+    launch_fn: object,
+    shared: str,
+    run_settings: dict[str, Any],
 ) -> None:
-    """The foil and the load cell are the shared devices, unchanged."""
+    """The foil and the load cell are the shared devices.
+
+    The foil takes only the run's over-current settings on top.
+    """
     process = _processes()[node]
 
     assert (
@@ -185,9 +206,10 @@ def test_each_device_runs_on_its_shared_config(
     assert (
         launcher_fns[launch_fn_name] is launch_fn
     ), f"{launch_fn_name} must be registered as the device's own launcher"
-    assert process["config"] == load_shared_config(
-        shared
-    ), f"{node} must run on {shared}.yaml as it is, got {process['config']}"
+    expected = {**load_shared_config(shared), **run_settings}
+    assert (
+        process["config"] == expected
+    ), f"{node} must run on {shared}.yaml plus {run_settings}, got {process}"
 
 
 def test_the_propellers_run_on_the_shared_myactuator_config() -> None:
@@ -297,6 +319,21 @@ def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
     assert (
         config["reset_settle_s"] == 60.0
     ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
+
+
+def test_a_trip_is_a_fault_unless_the_run_carries_on_through_it() -> None:
+    """Stop by default; carrying on, 3 trips a joint, each costing 100."""
+    config = _composed()
+
+    got = {
+        key: config[key]
+        for key in ("on_overcurrent", "max_overcurrent_trips", "trip_penalty")
+    }
+    assert got == {
+        "on_overcurrent": "stop",
+        "max_overcurrent_trips": 3,
+        "trip_penalty": 100.0,
+    }, f"Unexpected over-current settings {got}"
 
 
 def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
