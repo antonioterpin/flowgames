@@ -61,6 +61,9 @@ _LHS_MAX_ATTEMPTS = 20
 _SEED_STRIDE = 1_000_003
 # An output that did not vary is not standardized by a zero spread.
 _MIN_SPREAD = 1e-8
+# Grid values are rounded to this many decimals, so low + k * step is the
+# grid's own number rather than one with float error.
+_GRID_DECIMALS = 10
 
 
 @dataclass
@@ -349,8 +352,12 @@ class BeaconSolver:
             [float(cfg.params[n]["high"]) for n in self.names]
         )
         self.grids = [
-            low
-            + cfg.grid_step * np.arange(round((high - low) / cfg.grid_step) + 1)
+            np.round(
+                low
+                + cfg.grid_step
+                * np.arange(round((high - low) / cfg.grid_step) + 1),
+                _GRID_DECIMALS,
+            )
             for low, high in zip(self.lows, self.highs)
         ]
 
@@ -514,9 +521,10 @@ class BeaconSolver:
     def _snap(self, points: np.ndarray) -> np.ndarray:
         """Each point moved to its nearest grid point, inside the box."""
         steps = np.round((points - self.lows) / self.cfg.grid_step)
-        return np.clip(
-            self.lows + steps * self.cfg.grid_step, self.lows, self.highs
+        snapped = np.round(
+            self.lows + steps * self.cfg.grid_step, _GRID_DECIMALS
         )
+        return np.clip(snapped, self.lows, self.highs)
 
     def _key(self, point: np.ndarray) -> tuple[int, ...]:
         """A point's grid indices, which name it whatever its float error."""
