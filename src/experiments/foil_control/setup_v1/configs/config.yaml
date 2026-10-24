@@ -23,6 +23,17 @@ max_steps_per_episode: 300
 # starts the flow, after the load cell's startup tare.
 reset_settle_s: 60.0
 
+# What a joint's over-current trip (_OC_) does. stop: it is a fault, so
+# every joint goes home and is braked, and the run ends. continue: it is
+# logged and counted and the run carries on, while the joint's firmware
+# brakes it until it cools, until one joint trips more than
+# max_overcurrent_trips times in the run, which is a fault.
+on_overcurrent: stop
+max_overcurrent_trips: 3
+# Taken off the reward once per trip, at the first step after it: about
+# 20 steps of the foil's best lift over drag (~4.5).
+trip_penalty: 100.0
+
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
 # where the load cell reads them. The water speed is the one at 300 RPM,

@@ -52,6 +52,8 @@ def build_process_configs(
     propellers: MotorLayout,
     foil_config: dict[str, Any] | None = None,
     load_cell_config: dict[str, Any] | None = None,
+    on_overcurrent: str,
+    max_overcurrent_trips: int,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -62,6 +64,9 @@ def build_process_configs(
             ``build_motor_layout`` lays them out with no cylinders.
         foil_config: Resolved foil settings, or the shared config if omitted.
         load_cell_config: Resolved load-cell settings, or the shared config.
+        on_overcurrent: What a joint's over-current trip does, ``"stop"``
+            or ``"continue"``; the foil's config checks it.
+        max_overcurrent_trips: Carrying on, the trips each joint may have.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -81,11 +86,15 @@ def build_process_configs(
         Nodes.FOIL: {
             "type": "foil",
             "launch_fn_name": "launch_actuator",
-            "config": (
+            "config": {
+                **(
                 load_shared_config("kstx06plus")
                 if foil_config is None
                 else foil_config
-            ),
+                ),
+                "on_overcurrent": on_overcurrent,
+                "max_overcurrent_trips": max_overcurrent_trips,
+            },
         },
         Nodes.LOADCELL: {
             "type": "loadcell",

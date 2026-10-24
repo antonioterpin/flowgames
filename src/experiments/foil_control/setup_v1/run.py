@@ -13,7 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -37,13 +37,14 @@ from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "foil_control"
@@ -67,13 +68,16 @@ class FoilRun:
         process_configs: The foil, the load cell and the agent.
         env_config: The environment's config.
         agents_config: The agent's observations and reward.
-        wandb_extras: The run's agent and mode, for W&B.
+        reward_fns: The rewards, less the run's trip penalty.
+        wandb_extras: The run's agent, mode, over-current routine and trip
+            penalty, for W&B.
     """
 
     training_run_name: str
     process_configs: dict[str, dict[str, Any]]
     env_config: dict[str, Any]
     agents_config: AgentsConfig
+    reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]]
     wandb_extras: dict[str, Any]
 
 
@@ -159,12 +163,14 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         output_dir: The run's output folder.
 
     Returns:
-        The run's processes, environment config, agents config and W&B
-        identity.
+        The run's processes, environment config, agents config, rewards
+        and W&B identity.
     """
     agent = config["agent"]
     agent_type = str(agent["type"])
     mode = str(config["mode"])
+    on_overcurrent = str(config["on_overcurrent"])
+    trip_penalty = float(config["trip_penalty"])
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -214,6 +220,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
             foil_config=foil_config,
             load_cell_config=load_cell_config,
+            on_overcurrent=on_overcurrent,
+            max_overcurrent_trips=int(config["max_overcurrent_trips"]),
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -224,7 +232,13 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
         ),
         agents_config=build_agents_config(mode),
-        wandb_extras={"agent": agent_type, "mode": mode},
+        reward_fns=build_reward_fns(trip_penalty=trip_penalty),
+        wandb_extras={
+            "agent": agent_type,
+            "mode": mode,
+            "on_overcurrent": on_overcurrent,
+            "trip_penalty": trip_penalty,
+        },
     )
 
 
@@ -254,7 +268,7 @@ def main(cfg: DictConfig) -> None:
             process_configs=run.process_configs,
             env_config=run.env_config,
             launcher_fns=launcher_fns,
-            reward_fns=reward_fns,
+            reward_fns=run.reward_fns,
             agents_config=run.agents_config,
             wandb_extras=run.wandb_extras,
             log_tag=_LOG_TAG,
