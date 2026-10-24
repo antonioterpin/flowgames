@@ -11,6 +11,9 @@ from experiments.rl_quieting.setup_v1.configs.dreamer_agent import (
     build_dreamer_agent_config,
 )
 from experiments.rl_quieting.setup_v1.configs.network import Nodes, Topics
+from experiments.rl_quieting.setup_v1.configs.oracle_agent import (
+    build_oracle_agent_config,
+)
 from experiments.shared.agent_spec import resolve_agent_launcher
 from experiments.shared.composition import load_shared_config
 from experiments.shared.node_configs import (
@@ -19,9 +22,11 @@ from experiments.shared.node_configs import (
     resolve_vision_config_demand,
 )
 from experiments.shared.sim_channel import torque_sensor_config
+from experiments.shared.sine import SineSpec
 
-# Agent types rl_quieting runs; the Hydra ``agent=`` group names them.
-SUPPORTED_AGENTS: tuple[str, ...] = ("dreamer",)
+# Agent types rl_quieting runs (``agent.type``): Dreamer learns; the oracle
+# is the scripted-sine baseline (``agent=oracle`` / ``agent=static``).
+SUPPORTED_AGENTS: tuple[str, ...] = ("dreamer", "oracle")
 
 
 def _motors_config(layout: MotorLayout) -> dict[str, Any]:
@@ -81,6 +86,7 @@ def build_process_configs(
     agent_load_model: str | None = None,
     dreamer_configs: Sequence[str] | None = None,
     dreamer_overrides: Mapping[str, Any] | None = None,
+    sine: SineSpec | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for an rl_quieting run.
 
@@ -99,12 +105,14 @@ def build_process_configs(
         agent_load_model: Optional checkpoint to resume from.
         dreamer_configs: Dreamer config blocks merged in order.
         dreamer_overrides: Dotted Dreamer config keys applied last.
+        sine: The oracle's sine; required exactly for the oracle.
 
     Returns:
         Mapping from node name to its process config.
 
     Raises:
-        ValueError: If ``agent_type`` is not supported.
+        ValueError: If ``agent_type`` is not supported, or the oracle has
+            no sine.
     """
     if agent_type not in SUPPORTED_AGENTS:
         raise ValueError(
@@ -120,19 +128,30 @@ def build_process_configs(
         int(vision_config["flow_width"]),
         2,
     )
-    agent_cfg = build_dreamer_agent_config(
-        action_dim=layout.n_cylinders,
-        motor_speed_dim=layout.n_total,
-        observations=observations,
-        flow_shape=flow_shape,
-        max_episodes=max_episodes,
-        max_steps_per_episode=max_steps_per_episode,
-        model_save_path=model_save_path,
-        logdir=logdir,
-        model_load_path=agent_load_model,
-        dreamer_configs=dreamer_configs,
-        dreamer_overrides=dreamer_overrides,
-    )
+    if agent_type == "oracle":
+        if sine is None:
+            raise ValueError("The oracle agent needs its agent.sine section.")
+        agent_cfg = build_oracle_agent_config(
+            action_dim=layout.n_cylinders,
+            motor_speed_dim=layout.n_total,
+            observations=observations,
+            flow_shape=flow_shape,
+            sine=sine,
+        )
+    else:
+        agent_cfg = build_dreamer_agent_config(
+            action_dim=layout.n_cylinders,
+            motor_speed_dim=layout.n_total,
+            observations=observations,
+            flow_shape=flow_shape,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            model_save_path=model_save_path,
+            logdir=logdir,
+            model_load_path=agent_load_model,
+            dreamer_configs=dreamer_configs,
+            dreamer_overrides=dreamer_overrides,
+        )
 
     configs: dict[str, dict[str, Any]] = {
         Nodes.MOTORS: {

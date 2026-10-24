@@ -27,6 +27,7 @@ from experiments.shared.node_configs import (
     resolve_vision_config_demand,
 )
 from experiments.shared.sim_channel import torque_sensor_config
+from experiments.shared.sine import parse_sine
 
 
 def build_process_configs(
@@ -71,7 +72,8 @@ def build_process_configs(
         sac_buffer_size: SAC replay-buffer capacity (also the size of the
             replay file a run persists for resuming).
         oracle_sine: The oracle's ``sine`` section (``amp``,
-            ``freq_hz``); required exactly for ``agent_type="oracle"``.
+            ``freq_hz``, optional ``bias``); required exactly for
+            ``agent_type="oracle"``.
         agent_load_model: Optional saved model/checkpoint the agent
             evaluates or resumes from.
         agent_eval: Run the loaded model deterministically instead of
@@ -135,8 +137,7 @@ def build_process_configs(
         agent_cfg = build_oracle_agent_config(
             flow_field=flow_field,
             flow_shape=flow_shape,
-            sine_amp=float(oracle_sine["amp"]),
-            sine_freq_hz=float(oracle_sine["freq_hz"]),
+            sine=parse_sine({"bias": 0.0, **oracle_sine}, context="agent.sine"),
         )
     else:
         agent_cfg = build_dreamer_agent_config(

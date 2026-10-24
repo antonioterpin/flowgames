@@ -53,11 +53,10 @@ src/experiments/
 A module belongs in `shared/` only when more than one experiment imports it;
 code used by a single experiment lives under that experiment's `shared/`, and
 an experiment never imports another one. For example, the cylinder rig's motor
-layout, node-config composition, single-agent builders, filter factories and
-launcher registry live in `shared/` (drag_control, rl_quieting and
-foil_control use them), while drag_control's oracle agent stays under
-`drag_control/shared/`, the solver layer under `open_loop_optimization/shared/`,
-and the replay agent under `replay/shared/`.
+layout, node-config composition, single-agent builders, filter factories,
+scripted-sine oracle and launcher registry live in `shared/` (drag_control,
+rl_quieting and foil_control use them), while the solver layer stays under
+`open_loop_optimization/shared/` and the replay agent under `replay/shared/`.
 
 ### Which setup?
 
@@ -176,7 +175,7 @@ When adding new reward functions, agents, or other utilities:
   - Rewards → `shared/rewards.py`
   - Data collection → `shared/data_collection.py`
   - Cross-experiment agents → `shared/agents/` (e.g. the sine agent)
-  - Experiment-specific code → that experiment's `shared/` (e.g. `drag_control/shared/agents/oracle.py`)
+  - Experiment-specific code → that experiment's `shared/` (e.g. `open_loop_optimization/shared/`'s solvers)
 - Document parameterization so other experiments can reuse it.
 
 ### Adding a new observation or action filter

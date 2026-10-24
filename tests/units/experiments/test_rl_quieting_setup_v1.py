@@ -198,6 +198,44 @@ def test_cylinder_count_sets_the_action_width() -> None:
     assert actions["size"] == 3, "Three cylinders mean a width-3 action"
 
 
+@pytest.mark.parametrize(
+    ("overrides", "sine"),
+    [
+        (("agent=oracle",), {"amp": 1.0, "bias": 0.0, "freq_hz": 3.0}),
+        (("agent=static",), {"amp": 0.0, "bias": 0.0, "freq_hz": 3.0}),
+        (
+            ("agent=static", "agent.sine.bias=0.3"),
+            {"amp": 0.0, "bias": 0.3, "freq_hz": 3.0},
+        ),
+    ],
+    ids=["sine", "no_motion", "constant_offset"],
+)
+def test_baselines_run_the_scripted_oracle(
+    overrides: tuple[str, ...], sine: dict[str, float]
+) -> None:
+    """The baseline presets run the oracle with their sine, same reward."""
+    run = _run(*overrides)
+    agent = run["process_configs"][Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_oracle_agent"
+    ), "A baseline preset must launch the scripted oracle"
+    assert (
+        agent["launch_fn_name"] in run["launcher_fns"]
+    ), "The oracle launcher must be registered for the run"
+    assert (
+        agent["config"]["sine"] == sine
+    ), "The preset's sine must reach the oracle"
+    assert (
+        run["agents_config"].agents[Agents.AGENT_0].reward_fn == REWARD_FN_NAME
+    ), "A baseline is scored by the same flow reward as Dreamer"
+
+
+def test_baseline_rejects_a_sine_out_of_the_action_range() -> None:
+    """``|amp| + |bias| > 1`` would command past full speed."""
+    with pytest.raises(ValueError, match=r"agent\.sine"):
+        _run("agent=oracle", "agent.sine.bias=0.5")
+
+
 def test_unsupported_agent_is_rejected() -> None:
     """Only the agents rl_quieting wires are accepted."""
     with pytest.raises(ValueError, match="rl_quieting runs"):

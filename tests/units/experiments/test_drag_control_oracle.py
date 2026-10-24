@@ -1,11 +1,12 @@
 """Tests for the drag_control scripted-sine oracle agent.
 
-The oracle drives the known-optimal open-loop sine through the same
-gymnasium wrapper the PPO agent trains against, so the reward path can
-be calibrated with zero learning in the loop: one action per complete
-observation delivery, the phase advancing at the env step rate and
-restarting per episode, and a clean exit when the run's episode budget
-is exhausted.
+The oracle drives an offset open-loop sine (``bias + amp * sin``) through
+the same gymnasium wrapper the PPO agent trains against, so the reward
+path can be calibrated with zero learning in the loop: one action per
+complete observation delivery, the phase advancing at the env step rate
+and restarting per episode, and a clean exit when the run's episode
+budget is exhausted. drag_control's ``agent.sine`` section is validated
+by the shared sine rule, its ``bias`` defaulting to 0.
 """
 
 from __future__ import annotations
@@ -27,13 +28,15 @@ from experiments.drag_control.setup_v0.configs.oracle_agent import (
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs as build_process_configs_v0,
 )
-from experiments.drag_control.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.sine import SineSpec
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
 
 _FLOW_SHAPE = (16, 16, 2)
 _AMP = 0.5
+_BIAS = 0.25
 _FREQ_HZ = 3.0
 _STEPS = 5
 
@@ -66,12 +69,11 @@ def _feedback(**flags: Any) -> dict[str, Any]:
 def test_oracle_drives_the_sine_and_exits_at_run_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One sine action per step, phase at the env rate, clean run end."""
+    """One offset-sine action per step, phase at the env rate, clean end."""
     config = build_oracle_agent_config(
         flow_field=False,
         flow_shape=_FLOW_SHAPE,
-        sine_amp=_AMP,
-        sine_freq_hz=_FREQ_HZ,
+        sine=SineSpec(amp=_AMP, bias=_BIAS, freq_hz=_FREQ_HZ),
     )
     # _STEPS steps, the last ending the episode; the reset after it finds
     # the run over.
@@ -94,7 +96,7 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
     assert client.closed, "The oracle must close its env on the way out."
     steps_hz = float(config["steps_hz"])
     expected = [
-        _AMP * math.sin(2.0 * math.pi * _FREQ_HZ * step / steps_hz)
+        _BIAS + _AMP * math.sin(2.0 * math.pi * _FREQ_HZ * step / steps_hz)
         for step in range(_STEPS + 1)
     ]
     sent = [
@@ -102,8 +104,8 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
         for action in client.actions
     ]
     assert sent == pytest.approx(expected, abs=1e-6), (
-        "The commanded sequence must be the sine sampled once per env "
-        "step at the polling rate."
+        "The commanded sequence must be the offset sine sampled once per "
+        "env step at the polling rate."
     )
 
 
@@ -126,8 +128,9 @@ def test_v0_process_configs_wire_the_oracle() -> None:
     ), "The oracle type must dispatch to the oracle launcher."
     assert agent["config"]["sine"] == {
         "amp": 1.0,
+        "bias": 0.0,
         "freq_hz": 3.0,
-    }, "The sine parameters must reach the agent config."
+    }, "The sine reaches the agent config, its bias defaulting to 0."
 
     with pytest.raises(ValueError, match="oracle_sine"):
         build_process_configs_v0(
@@ -139,6 +142,22 @@ def test_v0_process_configs_wire_the_oracle() -> None:
             max_steps_per_episode=10,
             model_save_path="/tmp/model",
             logdir="/tmp/logs",
+        )
+
+
+def test_v0_oracle_rejects_a_sine_out_of_the_action_range() -> None:
+    """``|amp| + |bias| > 1`` would command past full speed."""
+    with pytest.raises(ValueError, match=r"agent\.sine"):
+        build_process_configs_v0(
+            agent_type="oracle",
+            flow_field=False,
+            estimator="dis_jax",
+            vision_overrides=None,
+            max_episodes=2,
+            max_steps_per_episode=10,
+            model_save_path="/tmp/model",
+            logdir="/tmp/logs",
+            oracle_sine={"amp": 0.8, "bias": 0.5, "freq_hz": 3.0},
         )
 
 

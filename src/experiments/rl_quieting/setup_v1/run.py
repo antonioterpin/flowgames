@@ -42,6 +42,7 @@ from experiments.rl_quieting.setup_v1.process_configs import (
 from experiments.rl_quieting.setup_v1.reward_fns import build_reward_fns
 from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.sine import parse_sine
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "rl_quieting"
@@ -136,6 +137,13 @@ def build_run(
         else None
     )
     load_model = cfg.agent.get("load_model")
+    sine = (
+        parse_sine(
+            {"bias": 0.0, **_container(cfg.agent.sine)}, context="agent.sine"
+        )
+        if cfg.agent.get("sine") is not None
+        else None
+    )
 
     training_run_name = f"{agent_type}_quieting_{timestamp}"
     process_configs = build_process_configs(
@@ -151,6 +159,7 @@ def build_run(
         agent_load_model=str(load_model) if load_model is not None else None,
         dreamer_configs=dreamer_configs,
         dreamer_overrides=dreamer_overrides,
+        sine=sine,
     )
     env_config = build_env_config(
         training_run_name=training_run_name,

@@ -25,6 +25,8 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
+from experiments.shared.sine import SineSpec
+
 __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
     "build_dreamer_config",
@@ -311,14 +313,14 @@ def build_oracle_config(
     motor_speed_dim: int,
     observations: Collection[str],
     flow_shape: tuple[int, int, int],
-    sine_amp: float,
-    sine_freq_hz: float,
+    sine: SineSpec,
 ) -> dict[str, Any]:
     """Build the scripted-sine oracle agent config.
 
-    The oracle drives the known-optimal open-loop sine through the
-    unchanged env, reset, and reward plumbing, so the reward path can be
-    calibrated with zero learning in the loop.
+    The oracle drives ``bias + amp * sin(2 pi freq_hz t)`` through the
+    unchanged env, reset, and reward plumbing: a no-learning baseline
+    (``amp = 0`` holds a constant offset, ``bias = 0`` too holds still)
+    and a calibration of the reward path.
 
     Args:
         topics: Setup-specific ``Topics`` class supplying topic-name
@@ -333,8 +335,7 @@ def build_oracle_config(
             sees, any of ``topics.VISION_FLOW`` and
             ``topics.TORQUE_FILTERED``.
         flow_shape: Shape of the published flow grid.
-        sine_amp: Normalized sine amplitude in [-1, 1].
-        sine_freq_hz: Sine frequency in Hz.
+        sine: The validated sine (``|amp| + |bias| <= 1``).
 
     Returns:
         The oracle agent config dict consumed by the agent process.
@@ -349,7 +350,11 @@ def build_oracle_config(
             observations=observations,
             flow_shape=flow_shape,
         ),
-        "sine": {"amp": float(sine_amp), "freq_hz": float(sine_freq_hz)},
+        "sine": {
+            "amp": sine.amp,
+            "bias": sine.bias,
+            "freq_hz": sine.freq_hz,
+        },
         # The env-side step rate the sine phase advances at: one complete
         # observation delivery per fresh publisher sample.
         "steps_hz": _ENV_STEP_HZ,

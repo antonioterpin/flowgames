@@ -19,7 +19,7 @@ what is scored, where, and by which flow estimator are all config.
 
 ## Control
 
-- **Agent**: Dreamer (`agent=dreamer`).
+- **Agent**: Dreamer (`agent=dreamer`), or a no-learning baseline (below).
 - **Observation**: the motor speeds and the previous action, plus the
   optional observations listed in `agent.observations` (default
   `[flow]`): `flow` is the flow grid (`vision.flow`, estimator
@@ -106,10 +106,33 @@ GOGGLES_PORT=9474 uv run python -m experiments.rl_quieting.setup_v1.run \
     'agent.observations=[flow,torque]'
 ```
 
+## Baselines (no learning)
+
+The scripted-sine oracle runs through the same env, reset and reward as
+Dreamer and logs each episode's mean per-step reward, so an RL run can be
+compared against open-loop policies. Every cylinder gets the normalized
+command `bias + amp * sin(2 pi freq_hz t)` (`|amp| + |bias| <= 1`):
+
+```bash
+# Sinusoidal movement (agent.sine.amp / bias / freq_hz)
+uv run python -m experiments.rl_quieting.setup_v1.run agent=oracle \
+    agent.sine.amp=0.8 agent.sine.freq_hz=1.0
+
+# No movement
+uv run python -m experiments.rl_quieting.setup_v1.run agent=static
+
+# Constant offset
+uv run python -m experiments.rl_quieting.setup_v1.run agent=static \
+    agent.sine.bias=0.3
+```
+
+Run a baseline with the same `reward=` / `region=` as the agent it is
+compared to.
+
 ## Limitations
 
-- Dreamer only; PPO/SAC would need their config builders wired the same
-  way.
+- Dreamer and the oracle baselines only; PPO/SAC would need their config
+  builders wired the same way.
 - No simulation coupling: the simulated camera renders a flow that does
   not respond to the cylinders, so a sim run only smoke-tests the wiring.
 - No viewer panel yet.

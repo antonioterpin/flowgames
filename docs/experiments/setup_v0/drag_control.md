@@ -156,10 +156,13 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
     mode=drag_reduction agent.sine.freq_hz=3.0 agent.sine.amp=1.0
 ```
 
-`agent=oracle` drives every commanded cylinder with one fixed sine
-through the unchanged env, reset, and reward plumbing, and logs each
-episode's mean per-step reward at episode end -- the instrument for
-calibrating signs and reward values before any RL run.
+`agent=oracle` drives every commanded cylinder with one fixed command,
+`agent.sine.bias + agent.sine.amp * sin(2 pi agent.sine.freq_hz t)`
+(`|amp| + |bias| <= 1`, `bias` defaults to 0), through the unchanged
+env, reset, and reward plumbing, and logs each episode's mean per-step
+reward at episode end -- the instrument for calibrating signs and reward
+values before any RL run. `agent.sine.amp=0` holds a constant offset
+(`bias`), or no motion at all.
 
 ### Evaluate or resume a saved model
 

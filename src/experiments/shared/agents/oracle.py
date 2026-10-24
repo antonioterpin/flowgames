@@ -1,11 +1,13 @@
-"""Scripted-sine oracle agent for drag_control experiments.
+"""Scripted-sine oracle agent: a no-learning baseline for the RL experiments.
 
-The RL analogue of the open-loop debug grid: the known-optimal
-open-loop policy driven through the *unchanged* environment, reset,
-and reward plumbing, so signs, dilution, and the reference subtraction
-can be judged with zero learning in the loop. Each episode's mean
-per-step reward is logged at episode end -- the number the protocol's
-calibration steps read.
+Every cylinder follows ``bias + amp * sin(2 pi freq_hz t)`` through the
+*unchanged* environment, reset, and reward plumbing, so the reward's
+signs, dilution, and reference subtraction can be judged with zero
+learning in the loop, and an RL agent's reward compared against a known
+open-loop policy (``amp = 0`` holds the constant offset ``bias``; with
+``bias = 0`` too, the cylinders stay still). Each episode's mean per-step
+reward is logged at episode end -- the number the protocol's calibration
+steps read.
 """
 
 from __future__ import annotations
@@ -23,8 +25,8 @@ from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
 logger = gg.get_logger(
-    "flowgames.experiments.drag_control.oracle",
-    scope="flowgames.experiments.drag_control.oracle",
+    "flowgames.experiments.oracle",
+    scope="flowgames.experiments.oracle",
 )
 
 __all__ = ["launch_oracle_agent"]
@@ -35,7 +37,7 @@ def launch_oracle_agent(
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
 ) -> None:
-    """Drive every commanded cylinder with one fixed sine.
+    """Drive every commanded cylinder with one fixed, offset sine.
 
     The sine's phase advances one tick of ``steps_hz`` per environment
     step and restarts at each episode boundary, mirroring the open-loop
@@ -44,7 +46,7 @@ def launch_oracle_agent(
 
     Args:
         config: Oracle config with ``env_wrapper_config``, the ``sine``
-            parameters (``amp``, ``freq_hz``), and ``steps_hz`` (the
+            parameters (``amp``, ``bias``, ``freq_hz``), and ``steps_hz`` (the
             env-side step rate the phase advances at).
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
@@ -55,6 +57,7 @@ def launch_oracle_agent(
 
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     amp = float(config["sine"]["amp"])
+    bias = float(config["sine"]["bias"])
     freq_hz = float(config["sine"]["freq_hz"])
     steps_hz = float(config["steps_hz"])
 
@@ -71,7 +74,8 @@ def launch_oracle_agent(
         step = 0
         rewards: list[float] = []
         while True:
-            command = amp * math.sin(2.0 * math.pi * freq_hz * step / steps_hz)
+            phase = 2.0 * math.pi * freq_hz * step / steps_hz
+            command = bias + amp * math.sin(phase)
             action = np.full(action_dim, command, dtype=np.float32)
             _, reward, terminated, truncated, _ = env.step(
                 {action_topic: action}
@@ -83,7 +87,7 @@ def launch_oracle_agent(
                 logger.info(
                     f"oracle episode {episode}: mean per-step reward "
                     f"{mean:+.4f} over {len(rewards)} steps "
-                    f"(sine amp={amp} freq_hz={freq_hz})"
+                    f"(sine amp={amp} bias={bias} freq_hz={freq_hz})"
                 )
                 episode += 1
                 env.reset()

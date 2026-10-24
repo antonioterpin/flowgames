@@ -1,8 +1,8 @@
 """Launcher registry for experiments on the cylinder rig.
 
 The device nodes (actuators, camera, torque sensor), the identity filter
-bank that relays the previous action, and the RL agents. An experiment
-extends a copy with its own launchers (drag_control adds its oracle).
+bank that relays the previous action, the RL agents, and the scripted-sine
+oracle baseline.
 """
 
 from collections.abc import Callable
@@ -10,6 +10,7 @@ from typing import Any
 
 from tinyros import TinyNetworkConfig
 
+from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.filters import identity_filter_factory
 from flowgames.actuation import launch_actuator
 from flowgames.agents.types import AgentsConfig
@@ -79,4 +80,5 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_sac_agent": _launch_sac_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
+    "launch_oracle_agent": launch_oracle_agent,
 }

@@ -10,6 +10,7 @@ from experiments.drag_control.shared.agents_config import (
     drag_control_observations,
 )
 from experiments.shared.agent_builders import build_oracle_config
+from experiments.shared.sine import SineSpec
 
 # The v0 setup has a single agent-commanded cylinder, so the action
 # dimension is fixed at 1 (propellers are baseline-only, on a separate node).
@@ -23,8 +24,7 @@ def build_oracle_agent_config(
     *,
     flow_field: bool,
     flow_shape: tuple[int, int, int],
-    sine_amp: float,
-    sine_freq_hz: float,
+    sine: SineSpec,
 ) -> dict[str, Any]:
     """Build the scripted-sine oracle config for the v0 setup.
 
@@ -32,8 +32,7 @@ def build_oracle_agent_config(
         flow_field: Whether the agent observes the flow grid.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
-        sine_amp: Normalized sine amplitude in [-1, 1].
-        sine_freq_hz: Sine frequency in Hz.
+        sine: The validated sine every cylinder follows.
 
     Returns:
         The oracle agent config dict for the v0 drag_control setup.
@@ -48,6 +47,5 @@ def build_oracle_agent_config(
             topics=Topics, flow_field=flow_field
         ),
         flow_shape=flow_shape,
-        sine_amp=sine_amp,
-        sine_freq_hz=sine_freq_hz,
+        sine=sine,
     )

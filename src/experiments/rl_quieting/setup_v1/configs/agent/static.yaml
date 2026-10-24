@@ -1,0 +1,10 @@
+# No-movement baseline: the scripted oracle with no oscillation, so every
+# cylinder holds a constant normalized command. `bias: 0` keeps them still;
+# a nonzero bias (e.g. agent.sine.bias=0.3) runs a constant offset.
+defaults:
+  - oracle
+  - _self_
+
+sine:
+  amp: 0.0
+  bias: 0.0
