@@ -64,7 +64,7 @@ multielementwing:           # over shared/configs/multielementwing.yaml
   coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
   tare_on_start: true
-  tare_settle_s: 2.0
+  tare_settle_s: 5.0
 
 reward:
   window_s: 0.5             # 15 steps at 30 Hz
