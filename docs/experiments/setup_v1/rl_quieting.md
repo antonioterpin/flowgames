@@ -1,0 +1,115 @@
+# Experiment: RL quieting (setup v1)
+
+## Goal
+
+Train a closed-loop Dreamer policy that actuates the cylinders to shape
+the flow the **camera** sees -- e.g. minimize the mean flow speed in a
+region of the channel -- while the propellers hold the inflow. It is
+drag control's rig with the torque reward replaced by an image reward:
+what is scored, where, and by which flow estimator are all config.
+
+## Hardware setup
+
+| Component         | Model / Type                       | Qty |
+| ----------------- | ---------------------------------- | --- |
+| Cylinder actuator | MyActuator CAN motors              | 1-6 |
+| Propellers        | MyActuator CAN motors              | 1-3 |
+| Camera            | Optolution (flow observation + reward) | 1 |
+| Torque sensor     | Transmetra TD50, only when `torque` is observed | 0-1 |
+
+## Control
+
+- **Agent**: Dreamer (`agent=dreamer`).
+- **Observation**: the motor speeds and the previous action, plus the
+  optional observations listed in `agent.observations` (default
+  `[flow]`): `flow` is the flow grid (`vision.flow`, estimator
+  `agent.estimator`, grid `vision.flow_height/width`), `torque` the
+  filtered torque (launches the torque sensor).
+- **Action**: per-cylinder normalized speed in `[-1, 1]`; the propellers
+  are never commanded by the agent.
+- **Reward**: a configurable function of the same `vision.flow` field,
+  below. The flow is published even when the agent does not observe it.
+
+## The reward
+
+The reward is a fixed pipeline whose stages are chosen by config
+(`src/experiments/rl_quieting/shared/flow_rewards.py`):
+
+```
+flow (H, W, 2) -> quantity -> region mask -> reduce -> sense / reference / scale
+```
+
+| Key | Choices |
+|---|---|
+| `reward.quantity` | `magnitude`, `kinetic_energy`, `u`, `v`, `abs_u`, `abs_v`, `vorticity`, `enstrophy`, `fluctuation`, `turbulent_kinetic_energy` |
+| `reward.reduce` | `mean`, `rms`, `max`, `median` |
+| `reward.sense` | `minimize` (reward = -metric), `maximize` |
+| `reward.reference` | `none`, `baseline` (score against the metric averaged at reset) |
+| `reward.normalize` | divide by the baseline, so +0.2 means 20 % better than baseline |
+| `reward.scale` | multiplies the reward |
+| `reward.fluctuation_alpha` | weight of the newest field in the running mean that `fluctuation` / `turbulent_kinetic_energy` are measured against (about `1/alpha` steps); it restarts each episode |
+| `region.boxes` | normalized `[x0, y0, x1, y1]` boxes (x along columns, y along rows, origin top-left); their union is scored, `[]` is the whole image |
+
+Presets: `reward=quieting` (mean speed, the default), `fluctuation`
+(unsteadiness about the running mean), `enstrophy` (rotation), `mixing`
+(maximize unsteadiness); `region=full` (default), `center`,
+`downstream_half`. A new quantity or reduction is one entry in
+`QUANTITIES` / `REDUCTIONS`.
+
+> [!NOTE]
+> Flow values are displacements in pixels per frame **at the estimator's
+> input resolution**; resizing the grid does not rescale them. Change
+> `vision.flow_input_*` or the estimator and the metric's scale changes
+> too -- the normalized baseline reference keeps rewards comparable.
+
+### Which flow the reward scores
+
+One estimator (`agent.estimator`) produces the `vision.flow` grid that
+both the agent observes and the reward scores, so the reward's
+resolution is the observation grid's (`vision.flow_height/width`).
+Estimator names resolve as in drag control: a variant under
+`shared/configs/flow_estimators/` or the shared default.
+
+```bash
+uv run python -m experiments.rl_quieting.setup_v1.run \
+    agent.estimator=admm_huber_dis
+```
+
+### Baseline
+
+With `reward.reference=baseline` the reset, after `reset_settle_s`,
+scores `baseline.skip_samples` flow fields to prime the metric and
+averages the next `baseline.n_samples` into the reference.
+
+## Configuration (Hydra)
+
+```yaml
+# configs/config.yaml
+defaults:
+  - agent: dreamer
+  - cylinders: one
+  - propellers: two
+  - reward: quieting
+  - region: full
+```
+
+## Example commands
+
+```bash
+# Quiet the whole image with three cylinders
+GOGGLES_PORT=9474 CUDA_VISIBLE_DEVICES=0 uv run python -m \
+    experiments.rl_quieting.setup_v1.run cylinders=three
+
+# Quiet the unsteadiness in a custom box, observing torque too
+GOGGLES_PORT=9474 uv run python -m experiments.rl_quieting.setup_v1.run \
+    reward=fluctuation 'region.boxes=[[0.6,0.2,1.0,0.8]]' \
+    'agent.observations=[flow,torque]'
+```
+
+## Limitations
+
+- Dreamer only; PPO/SAC would need their config builders wired the same
+  way.
+- No simulation coupling: the simulated camera renders a flow that does
+  not respond to the cylinders, so a sim run only smoke-tests the wiring.
+- No viewer panel yet.

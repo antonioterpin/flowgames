@@ -1,0 +1,11 @@
+# Quiet the flow: minimize the mean speed in the region, scored as the
+# fraction below the reset baseline (+0.2 = 20 % slower than baseline).
+# Every key is a FlowRewardSpec field
+# (experiments/rl_quieting/shared/flow_rewards.py); the region comes from
+# the `region` group.
+quantity: magnitude
+reduce: mean
+sense: minimize
+reference: baseline
+normalize: true
+scale: 1.0

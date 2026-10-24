@@ -1,0 +1,3 @@
+# Score the central quarter of the image (normalized x0, y0, x1, y1).
+boxes:
+  - [0.25, 0.25, 0.75, 0.75]

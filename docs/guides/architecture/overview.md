@@ -50,6 +50,8 @@ src/
       setup_v1/                   #   version-1 physical setup
     open_loop_optimization/       # Open-loop sine-sweep optimisation (same
                                   # shared/setup_v0/setup_v1 layout)
+    rl_quieting/                  # Image-reward cylinder control (Dreamer;
+                                  # shared/ rewards + setup_v1)
     replay/                       # Trajectory replay (same layout)
     viewer_demo/                  # Live-viewer demo (same layout)
     shared/                       # Configs and helpers shared across all

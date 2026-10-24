@@ -1,0 +1,21 @@
+# Dreamer agent
+type: dreamer
+max_episodes: 10
+# Optional observations beside the motor speeds and previous action:
+# `flow` (the vision.flow grid the estimator publishes) and `torque`
+# (the filtered torque; launches the torque sensor node).
+observations: [flow]
+# The flow estimator, whose vision.flow grid feeds both the observation and
+# the reward (a variant under shared/configs/flow_estimators or the shared
+# default).
+estimator: dis_jax
+# Optional checkpoint of a previous run to resume from (absolute path).
+load_model: null
+# Dreamer config blocks merged in order: model sizes and ``debug`` come
+# from the fork's ``dreamerv3/configs.yaml`` (third_party/dreamerv3),
+# ``flowgames`` and ``policy_sync_episode`` from
+# ``shared/agents/dreamer/dreamer.yaml``.
+dreamer_configs: [flowgames, size25m]
+# Dotted Dreamer config keys applied last, e.g. from the CLI:
+# ``+agent.dreamer_overrides.jax.policy_sync_mode=episode``.
+dreamer_overrides: {}

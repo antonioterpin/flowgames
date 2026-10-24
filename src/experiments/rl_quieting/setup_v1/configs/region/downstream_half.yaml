@@ -1,0 +1,5 @@
+# Score the right half of the image: normalized (x0, y0, x1, y1) boxes,
+# x along columns and y along rows from the top-left corner. Which half
+# is downstream depends on the camera's mounting; check a frame first.
+boxes:
+  - [0.5, 0.0, 1.0, 1.0]

@@ -1,0 +1,49 @@
+defaults:
+  - agent: dreamer
+  - cylinders: one
+  - propellers: two
+  - reward: quieting
+  - region: full
+  - _self_
+
+# One episode is 60 s at the 30 Hz env rate.
+max_steps_per_episode: 1800
+# Seconds the reset waits for the flow to settle before the reward
+# baseline is collected.
+reset_settle_s: 60.0
+# Max cylinder RPM; the agent's [-1, 1] action scales to it.
+cylinder_max_rpm: 150.0
+
+# The reset-time baseline, used when the reward's reference is
+# `baseline`: after the settle, `skip_samples` flow fields prime the
+# metric (a temporal quantity's running mean), then `n_samples` are
+# averaged into the reference the reward scores against.
+baseline:
+  skip_samples: 30
+  n_samples: 90
+
+# The vision node: values here edit the shared component config before
+# loading (shared/configs/vision.yaml carries the defaults). The flow
+# stream always publishes: the reward reads it even when the agent does
+# not observe it.
+vision:
+  flow_input_height: 512
+  flow_input_width: 512
+  flow_height: 16
+  flow_width: 16
+  publish:
+    image: false
+    flow: true
+  log:
+    flow: true
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: rl_quieting
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

@@ -1,0 +1,8 @@
+# Suppress rotation: minimize the mean enstrophy (half the squared
+# vorticity) in the region, relative to the reset baseline.
+quantity: enstrophy
+reduce: mean
+sense: minimize
+reference: baseline
+normalize: true
+scale: 1.0
