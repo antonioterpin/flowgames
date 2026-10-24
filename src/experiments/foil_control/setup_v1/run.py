@@ -24,6 +24,7 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
@@ -142,10 +143,21 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
     )
+    # The propellers alone: the agent commands the foil, not cylinders.
+    propellers = build_motor_layout(
+        prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
+        prop_speeds_rpm=[
+            float(s) for s in config["propellers"]["prop_speeds_rpm"]
+        ],
+        cylinder_ids=[],
+        cylinder_max_rpm=0.0,
+    )
     return FoilRun(
         training_run_name=training_run_name,
         process_configs=build_process_configs(
-            agent_type=agent_type, agent_config=agent_config
+            agent_type=agent_type,
+            agent_config=agent_config,
+            propellers=propellers,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -153,6 +165,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
             experiment_name=EXPERIMENT_NAME,
+            propellers=propellers,
         ),
         agents_config=build_agents_config(mode),
         wandb_extras={"agent": agent_type, "mode": mode},

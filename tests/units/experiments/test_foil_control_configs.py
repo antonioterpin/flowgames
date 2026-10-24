@@ -1,12 +1,14 @@
 """Tests for the foil experiment's wiring (foil_control, setup_v1).
 
-The experiment's skeleton, before its agent: three nodes, the environment,
-the simulated foil and the load cell, joined by six topics; the two device
-processes, built from the shared device configs; the environment's config,
-whose reset brings every joint home and lets the forces settle; and the
-run's config, whose simulation block runs the foil_force law where the load
-cell reads it, under the foil node's name, at the water speed the offline
-optimum was found at.
+The experiment's skeleton, before its agent: four nodes, the environment,
+the foil, the load cell and the propellers that drive the flow; the device
+processes, the foil and the load cell built from their shared configs, the
+propellers from the shared MyActuator config with their IDs and speeds;
+the environment's config, whose reset brings every joint home and holds
+the propellers at their speeds, then lets the flow and the forces settle;
+and the run's config: its propellers, its settle, and the simulation block
+that runs the foil_force law where the load cell reads it, under the foil
+node's name, at the offline search's water speed.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
+from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.network import (
@@ -38,6 +41,15 @@ from flowgames.loadcell.load_cell_launcher import (
 )
 from flowgames.sim_water_channel.laws import get_law
 
+# Two propellers turning opposite ways, at different speeds, so a swapped
+# ID, speed or sign shows.
+_PROPELLERS = build_motor_layout(
+    prop_ids=[19, 22],
+    prop_speeds_rpm=[-300.0, 250.0],
+    cylinder_ids=[],
+    cylinder_max_rpm=0.0,
+)
+
 
 def _env_config(**overrides: Any) -> dict[str, Any]:
     """The environment's config, with test settings unless overridden."""
@@ -47,6 +59,7 @@ def _env_config(**overrides: Any) -> dict[str, Any]:
         "max_steps_per_episode": 300,
         "reset_settle_s": 0.5,
         "experiment_name": "foil_control",
+        "propellers": _PROPELLERS,
     }
     return build_env_config(**{**settings, **overrides})
 
@@ -70,7 +83,9 @@ def _subscribers(publisher: str, topic: str) -> list[tuple[str, str]]:
 def _processes() -> dict[str, dict[str, Any]]:
     """The run's processes, with a PPO agent."""
     return build_process_configs(
-        agent_type="ppo", agent_config={"policy": "MlpPolicy"}
+        agent_type="ppo",
+        agent_config={"policy": "MlpPolicy"},
+        propellers=_PROPELLERS,
     )
 
 
@@ -116,9 +131,25 @@ def test_each_device_publishes_one_topic_to_the_environment(
     ], f"{node}'s info must reach the environment"
 
 
+def test_the_propellers_publish_only_their_info() -> None:
+    """The agent does not see the propellers: they publish no data topic."""
+    published = NETWORK_CONFIG.get_publishers_for_node(Nodes.PROPELLERS)
+
+    assert set(published) == {
+        Topics.INFO
+    }, f"The propellers must publish their info only, got {set(published)}"
+    assert _subscribers(Nodes.PROPELLERS, Topics.INFO) == [
+        (Nodes.ENV, "on_info")
+    ], "The propellers' info must reach the environment"
+
+
 @pytest.mark.parametrize(
     ("node", "topic"),
-    [(Nodes.FOIL, Topics.FOIL_CMD), (Nodes.LOADCELL, Topics.LOADCELL_CMD)],
+    [
+        (Nodes.FOIL, Topics.FOIL_CMD),
+        (Nodes.LOADCELL, Topics.LOADCELL_CMD),
+        (Nodes.PROPELLERS, Topics.PROPELLERS_CMD),
+    ],
 )
 def test_the_environment_commands_each_device_on_its_own_topic(
     node: str, topic: str
@@ -159,6 +190,27 @@ def test_each_device_runs_on_its_shared_config(
     ), f"{node} must run on {shared}.yaml as it is, got {process['config']}"
 
 
+def test_the_propellers_run_on_the_shared_myactuator_config() -> None:
+    """Their IDs and full-scale speeds join myactuator.yaml; nothing else.
+
+    Their speeds are logged, not published: no one subscribes to them.
+    """
+    process = _processes()[Nodes.PROPELLERS]
+
+    assert (
+        process["launch_fn_name"] == "launch_actuator"
+    ), f"The propellers must launch as an actuator, got {process}"
+    expected = {
+        **load_shared_config("myactuator"),
+        "motor_ids": [19, 22],
+        "max_actuation_speed": [300.0, 250.0],
+        "publish_feedback": False,
+    }
+    assert (
+        process["config"] == expected
+    ), f"Expected {expected}, got {process['config']}"
+
+
 def test_every_process_has_its_launcher_and_every_device_a_node() -> None:
     """The environment spawns each process by name and launcher.
 
@@ -178,17 +230,23 @@ def test_every_process_has_its_launcher_and_every_device_a_node() -> None:
 # --------------------------------------------------------------------- #
 # The environment's config
 # --------------------------------------------------------------------- #
-def test_the_reset_brings_every_joint_home_then_settles() -> None:
-    """Each joint to 0 deg, waiting until it lands; then the forces settle.
+def test_the_reset_brings_the_joints_home_holds_the_flow_then_settles() -> None:
+    """Joints to 0 deg and propellers to their speeds; then a settle.
 
-    Nothing else: no reset_simulation, since the law keeps no state over
-    time, and no tare, which is only right with the flow off.
+    The first reset comes only once every device is ready, the load cell's
+    startup tare included, so the flow starts after the tare. Later resets
+    send the same speeds, so the flow keeps running. The load cell is not
+    tared again.
     """
     reset = _env_config(reset_settle_s=0.7)["reset_spec"]
 
     assert len(reset) == 2, f"The reset is two stages, got {reset}"
-    ((node, home),) = reset[0]
-    assert node == Nodes.FOIL, f"The first stage moves the foil, got {node}"
+    commands = dict(reset[0])
+    assert set(commands) == {
+        Nodes.FOIL,
+        Nodes.PROPELLERS,
+    }, f"The first stage commands the foil and the propellers, got {commands}"
+    home = commands[Nodes.FOIL]
     assert (home.command, home.data) == (
         "set_actuators",
         {
@@ -197,6 +255,11 @@ def test_the_reset_brings_every_joint_home_then_settles() -> None:
             "wait": True,
         },
     ), f"Every joint must go to 0 deg in position mode and land, got {home}"
+    flow = commands[Nodes.PROPELLERS]
+    assert (flow.command, flow.data) == (
+        "set_actuators",
+        {"actuation_mode": "speed", "values": [-1.0, 1.0], "wait": False},
+    ), f"Each propeller must run at its full-scale speed, signed, got {flow}"
     ((node, settle),) = reset[1]
     assert (node, settle.command, settle.data) == (
         Nodes.ENV,
@@ -224,16 +287,26 @@ def test_the_episode_settings_reach_the_environment() -> None:
 # --------------------------------------------------------------------- #
 # The run's config
 # --------------------------------------------------------------------- #
-def test_an_episode_is_10_s_at_30_hz_after_a_short_settle() -> None:
-    """300 steps; the simulated forces follow the shape within 0.1 s."""
+def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
+    """300 steps; each reset gives the flow and the forces 60 s."""
     config = _composed()
 
     assert (
         config["max_steps_per_episode"] == 300
     ), f"An episode is 300 steps, got {config['max_steps_per_episode']}"
     assert (
-        config["reset_settle_s"] == 0.5
-    ), f"The reset settles for 0.5 s, got {config['reset_settle_s']}"
+        config["reset_settle_s"] == 60.0
+    ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
+
+
+def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
+    """propellers=foil by default: ID 19 at -300 RPM, ID 22 at +300 RPM."""
+    propellers = _composed()["propellers"]
+
+    assert propellers == {
+        "prop_ids": [19, 22],
+        "prop_speeds_rpm": [-300.0, 300.0],
+    }, f"The propellers must be 19 and 22 at -/+300 RPM, got {propellers}"
 
 
 def test_the_channel_runs_foil_force_where_the_load_cell_reads() -> None:

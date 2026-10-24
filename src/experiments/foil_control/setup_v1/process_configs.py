@@ -3,14 +3,17 @@
 The foil and the load cell run on the shared device configs as they are
 (``shared/configs/kstx06plus.yaml`` and ``load_cell.yaml``): the foil's
 joints, signs and limits, and the load cell's node and noise, are the
-devices', not the experiment's. The agent runs on the config built for it
-(see ``configs/agents.py``), through its type's launcher.
+devices', not the experiment's. The propellers run on the shared
+MyActuator config (``myactuator.yaml``) with the run's IDs and full-scale
+speeds. The agent runs on the config built for it (see
+``configs/agents.py``), through its type's launcher.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.shared.composition import load_shared_config
@@ -23,18 +26,41 @@ _AGENT_LAUNCHERS: dict[str, str] = {
 }
 
 
+def _propellers_config(propellers: MotorLayout) -> dict[str, Any]:
+    """The shared MyActuator config, with the propellers' IDs and speeds.
+
+    Args:
+        propellers: The propellers that drive the flow.
+
+    Returns:
+        ``myactuator.yaml`` with ``motor_ids`` and ``max_actuation_speed``
+        set, and its feedback logged but not published: no one observes
+        the propellers' speeds.
+    """
+    config = load_shared_config("myactuator")
+    config["motor_ids"] = list(propellers.motor_ids)
+    config["max_actuation_speed"] = list(propellers.max_actuation_speed)
+    config["publish_feedback"] = False
+    return config
+
+
 def build_process_configs(
-    *, agent_type: str, agent_config: dict[str, Any]
+    *,
+    agent_type: str,
+    agent_config: dict[str, Any],
+    propellers: MotorLayout,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
     Args:
         agent_type: The agent's type, such as ``"ppo"``.
         agent_config: The agent's process config.
+        propellers: The propellers that drive the flow, as drag_control's
+            ``build_motor_layout`` lays them out with no cylinders.
 
     Returns:
         Mapping from process name to its process config: the foil, the
-        load cell and the agent.
+        load cell, the propellers and the agent.
 
     Raises:
         ValueError: On an agent type the experiment does not build.
@@ -56,6 +82,11 @@ def build_process_configs(
             "type": "loadcell",
             "launch_fn_name": "launch_load_cell",
             "config": load_shared_config("load_cell"),
+        },
+        Nodes.PROPELLERS: {
+            "type": "propellers",
+            "launch_fn_name": "launch_actuator",
+            "config": _propellers_config(propellers),
         },
         Agents.AGENT_0: {
             "type": "agent",

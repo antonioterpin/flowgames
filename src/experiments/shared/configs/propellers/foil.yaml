@@ -1,0 +1,4 @@
+# 2 propellers at CAN IDs 19, 22, driving the morphing foil's flow.
+# Signed RPM: positive = forward, negative = reverse.
+prop_ids: [19, 22]
+prop_speeds_rpm: [-300.0, 300.0]

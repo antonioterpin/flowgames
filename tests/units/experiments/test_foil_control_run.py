@@ -25,6 +25,7 @@ from omegaconf import OmegaConf
 
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
+from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.foil_control.setup_v1.run import (
     ORACLE_SUMMARY,
     build_run,
@@ -84,6 +85,27 @@ def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
     assert run.training_run_name.startswith(
         "ppo_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
+    """The preset's propellers run as a device; each reset waits 60 s."""
+    run = build_run(_composed(), output_dir=str(tmp_path))
+
+    propellers = run.process_configs[Nodes.PROPELLERS]["config"]
+    assert (propellers["motor_ids"], propellers["max_actuation_speed"]) == (
+        [19, 22],
+        [300.0, 300.0],
+    ), f"The run must drive propellers 19 and 22 at 300 RPM, got {propellers}"
+    first, settle = run.env_config["reset_spec"]
+    flow = dict(first)[Nodes.PROPELLERS]
+    assert flow.data["values"] == [
+        -1.0,
+        1.0,
+    ], f"19 turns backward and 22 forward, got {flow.data}"
+    ((_, sleep),) = settle
+    assert sleep.data == {
+        "duration": 60.0
+    }, f"The reset must settle for 60 s, got {sleep.data}"
 
 
 def test_the_oracle_run_sums_up_into_its_output_folder(
@@ -205,6 +227,8 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
                 "-m",
                 "experiments.foil_control.setup_v1.run",
                 "agent=oracle",
+                # The chain needs no 60 s to settle; the test keeps it short.
+                "reset_settle_s=0.5",
                 f"hydra.run.dir={tmp_path / 'run'}",
             ],
             env=env,

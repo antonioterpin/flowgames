@@ -106,6 +106,23 @@ def test_the_load_cell_is_node_108_with_the_setups_noise() -> None:
     )
 
 
+def test_the_load_cell_tares_at_startup_for_5_s() -> None:
+    """Every device is ready before the run starts the flow: the tare first.
+
+    The node tares when it starts and only then reports ready; the
+    environment starts the propellers in its first reset, after every
+    device is ready. The 5 s settle is the tare's, with the flow off.
+    """
+    load_cell = _load_cell()
+
+    assert (
+        load_cell.tare_at_startup is True
+    ), "The load cell must tare when it starts, before the flow"
+    assert (
+        load_cell.tare_settle_s == 5.0
+    ), f"The startup tare settles for 5 s, got {load_cell.tare_settle_s}"
+
+
 @pytest.mark.parametrize(
     ("name", "publish_key"),
     [("kstx06plus", "publish_feedback"), ("load_cell", "publish_forces")],

@@ -22,6 +22,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
+from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
@@ -36,6 +37,13 @@ from experiments.foil_control.setup_v1.process_configs import (
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from flowgames.environment.state import FlowGamesEnvironmentState
+
+_PROPELLERS = build_motor_layout(
+    prop_ids=[19, 22],
+    prop_speeds_rpm=[-300.0, 300.0],
+    cylinder_ids=[],
+    cylinder_max_rpm=0.0,
+)
 
 
 def _ppo(**overrides: Any) -> dict[str, Any]:
@@ -249,9 +257,9 @@ def test_the_agent_launches_through_its_registered_launcher(
     """agent0 runs its type's learner with the config it is given."""
     config = _dreamer() if agent_type == "dreamer" else _ppo()
 
-    process = build_process_configs(agent_type=agent_type, agent_config=config)[
-        Agents.AGENT_0
-    ]
+    process = build_process_configs(
+        agent_type=agent_type, agent_config=config, propellers=_PROPELLERS
+    )[Agents.AGENT_0]
 
     assert process == {
         "type": "agent",
@@ -284,7 +292,9 @@ def test_dreamer_is_imported_only_when_launched() -> None:
 def test_an_unknown_agent_type_is_refused() -> None:
     """Only the agents the experiment builds can run."""
     with pytest.raises(ValueError, match="sac"):
-        build_process_configs(agent_type="sac", agent_config=_ppo())
+        build_process_configs(
+            agent_type="sac", agent_config=_ppo(), propellers=_PROPELLERS
+        )
 
 
 # --------------------------------------------------------------------- #

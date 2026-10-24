@@ -1,5 +1,8 @@
 defaults:
   - agent: ppo
+  # The propellers that drive the flow: their CAN IDs and signed RPM, in
+  # shared/configs/propellers/<name>.yaml.
+  - propellers: foil
   - _self_
 
 # Reward mode: lift_to_drag
@@ -7,9 +10,10 @@ mode: lift_to_drag
 
 # One episode is 10 s at the 30 Hz env rate.
 max_steps_per_episode: 300
-# Seconds the reset waits, once every joint is home, for the forces to
-# follow.
-reset_settle_s: 0.5
+# Seconds the reset waits, once every joint is home and the propellers have
+# their speeds, for the flow and the forces to settle. The first reset
+# starts the flow, after the load cell's startup tare.
+reset_settle_s: 60.0
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
