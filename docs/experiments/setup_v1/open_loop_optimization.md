@@ -425,8 +425,8 @@ The campaign runs in two ways, with the same solver:
 
 | | Command | Scores a pose with |
 |---|---|---|
-| Offline | `uv run --extra beacon --extra sim-foil python -m experiments.open_loop_optimization.foil_v1.offline [--budget N] [--seed S]` | the `foil_control` `foil_force` law, directly |
-| In a run | `uv run --extra beacon python -m experiments.foil_control.setup_v1.run agent=beacon` | the load cell, through the foil experiment's devices |
+| Offline | `uv run --extra sim-foil python -m experiments.open_loop_optimization.foil_v1.offline [--budget N] [--seed S]` | the `foil_control` `foil_force` law, directly |
+| In a run | `uv run python -m experiments.foil_control.setup_v1.run agent=beacon` | the load cell, through the foil experiment's devices |
 
 **In a run**, BEACON is the foil experiment's agent, so the run keeps
 that experiment's devices and start-up order:

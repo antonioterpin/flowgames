@@ -9,7 +9,7 @@ Usage:
 
 .. code-block:: console
 
-    $ uv run --extra beacon --extra sim-foil python -m \
+    $ uv run --extra sim-foil python -m \
         experiments.open_loop_optimization.foil_v1.offline \
         [--budget 500] [--seed 0] [--out DIR]
 """

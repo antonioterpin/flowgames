@@ -182,9 +182,6 @@ cuda13 = [
 sim-foil = [
     "neuralfoil>=0.3.3",
 ]
-beacon = [
-    "gpytorch>=1.15.2",
-]
 # Pytest configuration
 [tool.pytest.ini_options]
 minversion = "7.0"
@@ -221,9 +218,6 @@ filterwarnings = [
         "ignore::DeprecationWarning",
         # Benign einops<->torch import probe (torch is present); 3rd-party noise.
         "ignore:allow_ops_in_compiled_graph failed to import torch:ImportWarning",
-        # gpytorch (the beacon extra) still decorates with torch.jit.script,
-        # which torch 2.14 deprecates on import; 3rd-party noise.
-        "ignore:`torch.jit.script` is deprecated:FutureWarning",
 ]
 
 # Mutation testing, run by hand one subsystem at a time -- see
