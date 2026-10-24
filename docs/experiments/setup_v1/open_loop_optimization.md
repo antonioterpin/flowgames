@@ -148,6 +148,10 @@ Registered solvers:
 | `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
 | `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
 
+BEACON (`shared/solvers/beacon.py`) shares the `Solver` interface but not
+this registry: it measures one point at a time in a running session rather
+than one subprocess per trial. See [BEACON on the morphing foil](#beacon-on-the-morphing-foil).
+
 All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
 the base configs. See [`solvers/base.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/solvers/base.py).
@@ -398,6 +402,57 @@ dispatchable until its `run()` is done.
   with `{trial_id, params, scores}` per line for offline NE /
   bimatrix analysis.
 
+## BEACON on the morphing foil
+
+BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) fills the
+space of the load cell's lift and drag over the KSTX06plus foil's seven
+joint angles in as few poses as possible, then draws the boundary of what
+it measured.
+
+- **The campaign:** a 40-pose Latin-hypercube start, then one pose at a
+  time:
+  1. a Gaussian process is fitted to lift and drag (gpytorch, the
+     `beacon` extra);
+  2. one Thompson sample is drawn over 5,000 random grid poses;
+  3. the pose whose sampled outcome lies farthest from its 5 nearest
+     measured outcomes is measured next.
+- **The box:** each joint within its 5 deg ceiling, on a 0.2 deg grid.
+- **The wall:** a pose is admissible only while link 7's tip stays within
+  25 mm of the centreline, either side.
+- **The budget:** 500 poses.
+
+The campaign runs in two ways, with the same solver:
+
+| | Command | Scores a pose with |
+|---|---|---|
+| Offline | `uv run --extra beacon --extra sim-foil python -m experiments.open_loop_optimization.foil_v1.offline [--budget N] [--seed S]` | the `foil_control` `foil_force` law, directly |
+| In a run | `uv run --extra beacon python -m experiments.foil_control.setup_v1.run agent=beacon` | the load cell, through the foil experiment's devices |
+
+**In a run**, BEACON is the foil experiment's agent, so the run keeps
+that experiment's devices and start-up order:
+1. The load cell tares with the flow off.
+2. The first reset starts the propellers and settles `reset_settle_s`.
+3. The whole campaign is one episode, and poses follow one another
+   directly. Each is held `agent.settle_s` (5 s), then the forces are
+   averaged over `agent.window_s` (10 s), about 16 s per pose. While
+   BEACON picks the next pose, the foil holds the last and the flow keeps
+   running.
+
+**Settings:** `agent.budget`, `agent.init_size`, `agent.seed` and
+`agent.wall_limit_mm` are in the preset. Any other BEACON setting can be
+added with `+agent.<name>=<value>`, for example
+`+agent.candidate_pool_size=2000`.
+
+**Files**, in the output folder:
+- `trials.jsonl`: one pose per line, written as the campaign goes. Each
+  line has the 7 angles, `lift_mn`, `drag_mn` (plus their spreads in a
+  run), and why the pose was picked.
+- `boundary.csv`: the boundary's poses, in order round it.
+- `boundary_growth.csv`: the boundary's size and area as poses arrive.
+- `boundary.png`: drag across, lift up, coloured by pose order, with the
+  start's boundary dashed.
+- `boundary_growth.png`: the boundary's area as poses arrive.
+
 ## Relevant files
 
 - [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.
@@ -409,3 +464,6 @@ dispatchable until its `run()` is done.
 - [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/shared/solvers/)--`Solver` protocol and implementations.
 - [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
 - [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
+- [`solvers/beacon.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/solvers/beacon.py)--the BEACON solver.
+- [`shared/boundary.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/boundary.py)--the boundary of a two-output cloud and its report.
+- [`foil_v1/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/foil_v1/)--BEACON on the foil: the campaign, the offline run and the run's session.
