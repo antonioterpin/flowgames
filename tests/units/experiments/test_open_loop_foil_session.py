@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import statistics
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -98,7 +98,10 @@ def _launch(
 ) -> None:
     """Run the agent on the fake environment."""
     monkeypatch.setattr(session, "make_env", lambda *args: env)
-    session.launch_beacon_agent(config, agents_config=None, network_config=None)
+    # The fake environment ignores both configs.
+    session.launch_beacon_agent(
+        config, agents_config=cast(Any, None), network_config=cast(Any, None)
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -147,7 +150,7 @@ def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
         window_steps=4,
     )
 
-    with pytest.raises(session.RunOver):
+    with pytest.raises(session.RunOverError):
         evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 

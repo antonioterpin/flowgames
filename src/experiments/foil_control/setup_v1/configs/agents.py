@@ -33,9 +33,11 @@ class Agents:
 ENV_AGENT_RPC_PORT: int = 2500
 ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
-# 3x the 30 Hz publishers, as drag_control polls: a fresh sample is noticed
+# The rate the joints and the load cell publish at, so the agent's steps.
+_PUBLISH_HZ: float = 30.0
+# 3x the publishers, as drag_control polls: a fresh sample is noticed
 # within a third of its period.
-_OBS_POLLING_HZ: float = 90.0
+_OBS_POLLING_HZ: float = 3 * _PUBLISH_HZ
 
 _N_JOINTS: int = len(FOIL_JOINT_NODES)
 
@@ -172,6 +174,43 @@ def build_dreamer_agent_config(
         # its checkpoints at episode boundaries.
         "save_every": 0,
         "model_load_path": model_load_path,
+    }
+
+
+def build_beacon_agent_config(
+    *,
+    settle_s: float,
+    window_s: float,
+    wall_limit_mm: float,
+    artifacts_dir: str,
+    beacon: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build BEACON's agent config for foil_control.
+
+    BEACON measures one pose at a time through the same bridge as every
+    agent here: it holds the pose's targets for ``settle_s``, then
+    averages the load cell's forces over ``window_s``, both counted in
+    the agent's steps.
+
+    Args:
+        settle_s: Seconds a pose is held before it is measured.
+        window_s: Seconds its forces are averaged over.
+        wall_limit_mm: How far link 7's tip may reach either side of the
+            centreline, mm.
+        artifacts_dir: Where the campaign's files are written.
+        beacon: BEACON's settings, such as ``budget`` and ``seed``.
+
+    Returns:
+        The agent config dict consumed by the agent process.
+    """
+    return {
+        "env_wrapper_config": _env_wrapper_config(),
+        "settle_steps": round(settle_s * _PUBLISH_HZ),
+        "window_steps": round(window_s * _PUBLISH_HZ),
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "wall_limit_mm": wall_limit_mm,
+        "artifacts_dir": artifacts_dir,
+        "beacon": dict(beacon),
     }
 
 

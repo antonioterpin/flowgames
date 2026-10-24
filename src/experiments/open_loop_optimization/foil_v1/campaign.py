@@ -10,6 +10,7 @@ centreline, either side. Offline, a pose is scored with the
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -104,5 +105,33 @@ def offline_evaluator(
             "drag_mn": pose.drag_mn,
             "confidence": pose.confidence,
         }
+
+    return evaluate
+
+
+def reporting(evaluator: Evaluator, budget: int) -> Evaluator:
+    """The evaluator, printing one line per pose as it is scored.
+
+    Args:
+        evaluator: The evaluator to wrap.
+        budget: The campaign's budget, for the count.
+
+    Returns:
+        The same evaluator, reporting.
+    """
+    start = time.monotonic()
+    count = 0
+
+    def evaluate(params: Params) -> TeamScores:
+        nonlocal count
+        scores = evaluator(params)
+        count += 1
+        print(
+            f"[beacon] {count}/{budget}: lift {scores['lift_mn']:.1f} mN, "
+            f"drag {scores['drag_mn']:.1f} mN, "
+            f"{time.monotonic() - start:.0f} s",
+            flush=True,
+        )
+        return scores
 
     return evaluate

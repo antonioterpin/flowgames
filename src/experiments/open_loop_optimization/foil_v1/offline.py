@@ -30,11 +30,6 @@ from experiments.open_loop_optimization.shared.boundary import (
     polygon_area,
     write_boundary_report,
 )
-from experiments.open_loop_optimization.shared.solvers.base import (
-    Evaluator,
-    Params,
-    TeamScores,
-)
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
@@ -49,34 +44,6 @@ _SETTINGS = (
     "gp_n_iter",
     "seed",
 )
-
-
-def _reporting(evaluator: Evaluator, budget: int) -> Evaluator:
-    """The evaluator, printing one line per pose as it is scored.
-
-    Args:
-        evaluator: The evaluator to wrap.
-        budget: The campaign's budget, for the count.
-
-    Returns:
-        The same evaluator, reporting.
-    """
-    start = time.monotonic()
-    count = 0
-
-    def evaluate(params: Params) -> TeamScores:
-        nonlocal count
-        scores = evaluator(params)
-        count += 1
-        print(
-            f"[beacon] {count}/{budget}: lift {scores['lift_mn']:.1f} mN, "
-            f"drag {scores['drag_mn']:.1f} mN, "
-            f"{time.monotonic() - start:.0f} s",
-            flush=True,
-        )
-        return scores
-
-    return evaluate
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -126,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     solver = BeaconSolver(
         config, admissible=campaign.trailing_edge_clear(args.wall_limit)
     )
-    evaluator = _reporting(
+    evaluator = campaign.reporting(
         campaign.offline_evaluator(args.water_speed), config.budget
     )
     result = solver.run(evaluator)

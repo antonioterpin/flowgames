@@ -1,0 +1,16 @@
+# BEACON: fills the load cell's lift and drag over the joints' poses, one
+# pose at a time, in one episode: each pose is held settle_s, then its
+# forces are averaged over window_s. Its campaign, trials.jsonl and
+# boundary files are written in the run's output folder. Needs the beacon
+# extra.
+type: beacon
+max_episodes: 1
+settle_s: 5.0
+window_s: 10.0
+# How far link 7's tip may reach either side of the centreline, mm.
+wall_limit_mm: 25.0
+# BEACON's settings; any other (candidate_pool_size, novelty_k, gp_n_iter,
+# gp_lr, grid_step) can be added with +agent.<name>=<value>.
+budget: 500
+init_size: 40
+seed: 0

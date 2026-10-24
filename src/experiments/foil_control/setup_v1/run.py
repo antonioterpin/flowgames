@@ -27,6 +27,7 @@ from omegaconf import DictConfig, OmegaConf
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
+    build_beacon_agent_config,
     build_dreamer_agent_config,
     build_pose_oracle_config,
     build_ppo_agent_config,
@@ -48,6 +49,11 @@ _LOG_TAG: str = "foil_control"
 
 # The pose oracle's per-episode summary, in the run's output folder.
 ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
+
+# The beacon preset's keys that set up the run; the rest go to BEACON.
+_BEACON_RUN_KEYS: frozenset[str] = frozenset(
+    {"type", "max_episodes", "settle_s", "window_s", "wall_limit_mm"}
+)
 
 
 @dataclass(frozen=True)
@@ -113,9 +119,19 @@ def _agent_config(
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
+    if agent_type == "beacon":
+        return build_beacon_agent_config(
+            settle_s=float(agent["settle_s"]),
+            window_s=float(agent["window_s"]),
+            wall_limit_mm=float(agent["wall_limit_mm"]),
+            artifacts_dir=output_dir,
+            beacon={
+                k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
+            },
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer' and 'oracle'."
+        "'dreamer', 'oracle' and 'beacon'."
     )
 
 
@@ -143,6 +159,13 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
     )
+    if agent_type == "beacon":
+        # One episode holds the whole campaign: every pose's steps, then
+        # the step that ends it.
+        steps_per_pose = (
+            agent_config["settle_steps"] + agent_config["window_steps"]
+        )
+        max_steps_per_episode = int(agent["budget"]) * steps_per_pose + 1
     # The propellers alone: the agent commands the foil, not cylinders.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
