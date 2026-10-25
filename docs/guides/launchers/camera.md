@@ -44,6 +44,7 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
   - After a stall, one current payload is logged and the deadline is re-anchored
     one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
+- `log_full_wandb` (bool, default true): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which only handlers attached to it record -- a run's local storage (`experiments.shared.run_storage`) does, the environment's W&B handler does not.
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 - `first_image_pair_timeout_s` (float): Maximum time to wait for the first
   valid pair before reporting `fatal` (default `60.0`). The wait also exits on
@@ -88,6 +89,7 @@ config = {
                                             # to disable)
         "flow": None,                       # full flow payload disabled
     },
+    "log_full_wandb": True,                 # also send payloads to W&B
     "image_topic": "vision.images",         # output topic for images
     "flow_topic": "vision.flow",            # output topic for flow
     # output topic for seeding density

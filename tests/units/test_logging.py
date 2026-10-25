@@ -337,3 +337,49 @@ def test_log_payload_summary_routes_to_summary_logger() -> None:
 
     mock_summary.image.assert_called_once()
     mock_episodic.image.assert_not_called()
+
+
+@pytest.mark.parametrize("logger_type", ["episodic", "summary"])
+def test_log_payload_off_wandb_goes_to_the_payload_scope(
+    monkeypatch: pytest.MonkeyPatch, logger_type: str
+) -> None:
+    """``wandb=False`` emits on the PAYLOAD_SCOPE twin of the scope.
+
+    The twin keeps the step sequence and is created once per scope; the
+    component's own logger (which W&B receives) gets nothing.
+    """
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    state = flowgames_logging.logging_state
+    state.name = "vision"
+    state.episode_number = 3
+    state.episode_start_time = 0.0
+    state.summary_start_time = 0.0
+    state.episodic_enabled = True
+    created: dict[str, MagicMock] = {}
+
+    def get_logger(name: str, *, scope: str, **_: Any) -> MagicMock:
+        created[scope] = MagicMock(name=name)
+        return created[scope]
+
+    monkeypatch.setattr(flowgames_logging.gg, "get_logger", get_logger)
+    frame = np.zeros((2, 2), dtype=np.uint8)
+
+    for _ in range(2):
+        flowgames_logging.log_payload(
+            frame,
+            "vision/image1",
+            "image",
+            logger_type,  # type: ignore[arg-type]
+            wandb=False,
+        )
+
+    period = "summary" if logger_type == "summary" else "episode3"
+    scope = f"{flowgames_logging.PAYLOAD_SCOPE}.{period}.vision"
+    assert list(created) == [
+        scope
+    ], f"One payload logger on {scope} expected, got {list(created)}"
+    steps = [c.kwargs["step"] for c in created[scope].image.call_args_list]
+    assert steps == [0, 1], f"The payloads keep the step sequence, got {steps}"
+    own = mock_summary if logger_type == "summary" else mock_episodic
+    own.image.assert_not_called()

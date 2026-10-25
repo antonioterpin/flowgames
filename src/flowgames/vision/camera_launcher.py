@@ -13,6 +13,9 @@ Rules:
     - ``log`` is a dict of booleans per stream (metrics output).
     - ``log_full_s`` is a dict with optional periods in seconds
         for full payload logging of ``image`` and ``flow``.
+    - ``log_full_wandb`` (default True) sends those payloads to W&B too;
+        False keeps them on the ``flowgames_payloads`` scope tree, which only
+        a run's local storage records.
     - For image and flow, ``log`` means min/mean/max statistics.
     - A stream is considered active if it is either published or logged.
         Active streams must have a frequency specified in ``sampling_hz``.
@@ -47,6 +50,10 @@ Config keys used by this launcher:
             interval after completion. Missed payloads are not replayed.
 
             Use ``null`` / ``None`` to disable full payload logging.
+    - log_full_wandb (bool, optional):
+            Whether the full payloads also reach W&B (default True). False
+            emits them on the ``flowgames_payloads`` scope tree, which only
+            handlers attached to it (a run's local storage) record.
     - image_topic / flow_topic / seeding_density_topic:
             Output topics for published streams.
     - first_image_pair_timeout_s (float, optional):
@@ -87,6 +94,8 @@ config = {
         # Full flow payload logging disabled.
         "flow": None,
     },
+    # Keep the full payloads out of W&B (local storage only).
+    "log_full_wandb": False,
     "image_topic": "/vision/images",              # output topic for images
     "flow_topic": "/vision/flow",                 # output topic for flow
     # Output topic for seeding density.
@@ -253,6 +262,7 @@ def _log_full_payloads_if_due(
     now: float,
     full_log_periods: dict[str, float],
     next_full_log: dict[str, float],
+    wandb: bool = True,
 ) -> bool:
     """Log one due payload set and drop any accumulated deadline debt.
 
@@ -269,6 +279,7 @@ def _log_full_payloads_if_due(
             value=value,
             prefix=prefix,
             kind=kind,  # type: ignore[arg-type]  (literal from call sites)
+            wandb=wandb,
         )
     next_full_log[stream] = advance_periodic_deadline(
         deadline=deadline,
@@ -388,6 +399,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         log_full_s,
         stream_active,
     ) = resolve_stream_controls(config)
+    log_full_wandb = bool(config.get("log_full_wandb", True))
 
     pub_images = stream_active["image"]
     pub_flow = stream_active["flow"]
@@ -395,7 +407,8 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     summary_logger.info(
         f"Camera launcher for node '{name}' configuration: "
         f"publish={publish_enabled}, log={log_enabled}, "
-        f"log_full_s={log_full_s}, image/flow stats logging=min/mean/max."
+        f"log_full_s={log_full_s} (W&B: {log_full_wandb}), "
+        "image/flow stats logging=min/mean/max."
     )
 
     _default_sim_pacing(config)
@@ -626,6 +639,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         now=now,
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
+                        wandb=log_full_wandb,
                     )
 
                     # Advance on-grid when timely; after a stall, drop missed
@@ -788,6 +802,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         now=now,
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
+                        wandb=log_full_wandb,
                     )
                     if publish_enabled["flow"]:
                         start_publish_flow = time.perf_counter()

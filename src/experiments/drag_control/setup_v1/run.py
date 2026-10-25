@@ -45,7 +45,7 @@ from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from experiments.shared.run_storage import (
     attach_run_storage,
-    storage_log_full_s,
+    storage_vision_overrides,
 )
 from experiments.shared.sim_channel import maybe_start_channel
 from experiments.shared.viewer import maybe_add_viewer
@@ -54,6 +54,34 @@ from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "drag_control"
 _LOG_TAG: str = "drag_control"
+
+
+def vision_overrides_from_config(
+    cfg: DictConfig, observations: frozenset[str]
+) -> dict[str, Any]:
+    """The ``vision`` section plus the payload capture storage asks for.
+
+    Pairs and fields are captured only when the vision node runs for the
+    flow observation: capture alone would launch the camera for a
+    torque-only run.
+
+    Args:
+        cfg: The run config.
+        observations: The agent's optional observation topics.
+
+    Returns:
+        The vision-node edits.
+    """
+    vision = OmegaConf.to_container(cfg.vision, resolve=True)
+    storage = OmegaConf.to_container(cfg.storage, resolve=True)
+    assert isinstance(vision, dict), "The vision section must be a mapping."
+    assert isinstance(storage, dict), "The storage section must be a mapping."
+    overrides = cast(dict[str, Any], vision)
+    if Topics.VISION_FLOW in observations:
+        overrides.update(
+            storage_vision_overrides(cast(dict[str, Any], storage))
+        )
+    return overrides
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -77,22 +105,8 @@ def main(cfg: DictConfig) -> None:
     viewer_enabled: bool = bool(cfg.viewer)
 
     max_steps_per_episode: int = int(cfg.max_steps_per_episode)
-    vision_container = OmegaConf.to_container(cfg.vision, resolve=True)
-    assert isinstance(
-        vision_container, dict
-    ), "The vision section must be a mapping."
-    vision_overrides = cast(dict[str, Any], vision_container)
-    storage_container = OmegaConf.to_container(cfg.storage, resolve=True)
-    assert isinstance(
-        storage_container, dict
-    ), "The storage section must be a mapping."
-    storage_enabled = bool(storage_container.get("enabled"))
-    log_full_s = storage_log_full_s(cast(dict[str, Any], storage_container))
-    # Capture pairs and fields only when the vision node runs for the flow
-    # observation: capture alone would launch the camera for a torque-only
-    # run.
-    if log_full_s is not None and Topics.VISION_FLOW in observations:
-        vision_overrides["log_full_s"] = log_full_s
+    vision_overrides = vision_overrides_from_config(cfg, observations)
+    storage_enabled = bool(cfg.storage.enabled)
     agent_load_model = (
         str(cfg.agent.load_model)
         if cfg.agent.get("load_model") is not None

@@ -47,7 +47,7 @@ from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.run_storage import (
     attach_run_storage,
-    storage_log_full_s,
+    storage_vision_overrides,
 )
 from experiments.shared.sine import parse_sine
 from experiments.shared.viewer import maybe_add_viewer
@@ -122,9 +122,7 @@ def vision_overrides_from_config(cfg: DictConfig) -> dict[str, Any]:
         The vision-node edits.
     """
     vision = _container(cfg.vision)
-    log_full_s = storage_log_full_s(_container(cfg.storage))
-    if log_full_s is not None:
-        vision["log_full_s"] = log_full_s
+    vision.update(storage_vision_overrides(_container(cfg.storage)))
     if cfg.viewer:
         vision["publish"] = {**vision.get("publish", {}), "image": True}
         vision["image_display_shape"] = [int(v) for v in cfg.viewer_image_shape]

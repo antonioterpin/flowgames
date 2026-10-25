@@ -26,6 +26,8 @@ storage:
   enabled: true
   image_period_s: 2.0
   flow_period_s: 0.5
+  # Also send the captured pairs and fields to W&B (renderings).
+  wandb_payloads: true
 
 # One episode is 60 s at the 30 Hz env rate.
 max_steps_per_episode: 1800

@@ -171,6 +171,7 @@ def test_rejects_invalid_scalar_setting(
         ("log", {"image": "yes"}, "'log.image' must be a boolean"),
         ("log_full_s", {"image": -1}, "must be null or a positive number"),
         ("log_full_s", {"image": "x"}, "must be null or a positive number"),
+        ("log_full_wandb", "no", "'log_full_wandb' must be a boolean"),
     ],
 )
 def test_rejects_invalid_stream_toggle(

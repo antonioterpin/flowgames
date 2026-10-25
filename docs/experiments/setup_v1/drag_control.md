@@ -254,6 +254,9 @@ everything locally (`experiments/shared/run_storage.py`):
   `storage.flow_period_s` (0.1 s).
 
 Pairs and flow fields are captured only when `agent.observations` lists
-`flow`, so a torque-only run does not launch the camera for them. The
-captured images also reach W&B; for long runs, `FLOWGAMES_USE_WANDB=false`
-keeps them (and every metric) local only.
+`flow`, so a torque-only run does not launch the camera for them. They
+stay out of W&B (`storage.wandb_payloads: false`): the vision node emits
+them on the `flowgames_payloads` scope, which only the run folder's
+storage records, while every metric still streams to W&B. Set
+`storage.wandb_payloads=true` to upload them too, or
+`FLOWGAMES_USE_WANDB=false` to keep everything local.

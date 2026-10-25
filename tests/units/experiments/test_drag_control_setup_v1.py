@@ -23,13 +23,18 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from hydra import compose, initialize_config_module
 
+from experiments.drag_control.setup_v1 import run as run_module
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
     build_dreamer_agent_config,
 )
 from experiments.drag_control.setup_v1.configs.network import Topics
 from experiments.drag_control.setup_v1.configs.ppo_agent import (
     build_ppo_agent_config,
+)
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
 )
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from flowgames.actuation.controller import ActuationController
@@ -208,3 +213,37 @@ def test_agent_step_leaves_propellers_at_baseline() -> None:
         0.5 * _CYLINDER_MAX_RPM
     ), "The cylinder must follow the agent command."
     np.testing.assert_allclose(feedback[1:], [300.0, -300.0, 300.0])
+
+
+@pytest.mark.parametrize(
+    ("observations", "captures"),
+    [("[torque,flow]", True), ("[torque]", False)],
+)
+def test_storage_captures_payloads_locally_only_with_flow(
+    observations: str, captures: bool
+) -> None:
+    """Pairs and fields are captured, off W&B, only when flow is observed."""
+    with initialize_config_module(
+        config_module="experiments.drag_control.setup_v1.configs",
+        version_base=None,
+    ):
+        cfg = compose(
+            config_name="config",
+            overrides=["agent=dreamer", f"agent.observations={observations}"],
+        )
+    vision = run_module.vision_overrides_from_config(
+        cfg,
+        drag_control_observations(topics=Topics, names=cfg.agent.observations),
+    )
+    if captures:
+        assert vision["log_full_s"] == {
+            "image": 0.1,
+            "flow": 0.1,
+        }, f"Expected 0.1 s capture, got {vision['log_full_s']}"
+        assert (
+            vision["log_full_wandb"] is False
+        ), "drag_control's captured payloads must stay out of W&B"
+    else:
+        assert (
+            "log_full_s" not in vision
+        ), "A torque-only run must not capture pairs (it has no camera)"

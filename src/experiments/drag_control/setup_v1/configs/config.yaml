@@ -26,6 +26,9 @@ storage:
   enabled: true
   image_period_s: 0.1
   flow_period_s: 0.1
+  # Keep the captured pairs and fields out of W&B (local only); the
+  # metrics still go to W&B.
+  wandb_payloads: false
 
 # One episode is 60 s at the 30 Hz env rate.
 max_steps_per_episode: 1800

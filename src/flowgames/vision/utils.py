@@ -396,7 +396,7 @@ def _check_boolean_toggles(table: dict, label: str) -> None:
 
 
 def _check_stream_toggles(config: dict) -> None:
-    """Check the 'publish', 'log' and 'log_full_s' tables.
+    """Check the 'publish'/'log'/'log_full_s' tables and 'log_full_wandb'.
 
     Args:
         config: User config dict (camera, laser, topics, etc).
@@ -437,6 +437,8 @@ def _check_stream_toggles(config: dict) -> None:
                 f"'log_full_s.{key}' must be null or a positive number"
                 " (seconds)."
             )
+    if not isinstance(config.get("log_full_wandb", True), bool):
+        raise ValueError("'log_full_wandb' must be a boolean.")
 
 
 def _check_stream_topics(
