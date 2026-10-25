@@ -1,13 +1,16 @@
-# ART of PIV router for the cylinder collection (+-150 rpm), trained with
-# photometric augmentation so it does not key on image brightness. It picks
-# member 0 (high displacement) or 1 (low displacement) of
-# art_of_piv_cylinder_rpm_library.yaml per pair. Run it on the collection's
-# full camera crop with no resize (camera=cylinder_collection): `preprocess`
-# crops it exactly as the training data was. Training details and scores are
-# in the metadata of the W&B artifact `load_from` names.
+# ART of PIV router as in art_of_piv_cylinder_rpm.yaml, retrained with
+# photometric augmentation (gamma, gain/offset, per-frame gain, sensor
+# noise; lr 1e-3, seed 4, step 3000) so it no longer keys on image
+# brightness: 0.99 / 0.94 on a fresh +150 / -150 rpm rig recording, where
+# the original scores 1.00 / 0.00. It picks member 0 (high displacement) or
+# 1 (low displacement) of art_of_piv_cylinder_rpm_library.yaml per pair.
+# Run it on the collection's 976x808 camera crop with no resize
+# (camera=cylinder_collection): `preprocess` crops to 512x512
+# exactly as the training data
+# (flowgym experiments/real_setup/preprocess_cylinder_512.yaml).
 estimator: art_of_piv
 estimate_type: flow
-load_from: wandb://artofpiv/flowgames/art_of_piv_cylinder_rpm_photo:v0/3000
+load_from: /home/fbanelli/flowgym_francesco/data_real/checkpoints/art_of_piv_cylinder_rpm_photo_lr1e-3_s4/3000
 config:
   jit: true
   train_type: supervised
@@ -36,6 +39,7 @@ config:
           transition_steps: 4000
   estimators_list_path: art_of_piv_cylinder_rpm_library.yaml
   preprocess:
+    # Rows 44-555, columns 394-905 of the 976x808 frame.
     - name: crop_special
       target_height: 512
       target_width: 512
