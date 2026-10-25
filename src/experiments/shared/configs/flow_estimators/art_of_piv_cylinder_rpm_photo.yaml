@@ -1,7 +1,7 @@
 # ART of PIV router as in art_of_piv_cylinder_rpm.yaml, retrained with
 # photometric augmentation (gamma, gain/offset, per-frame gain, sensor
 # noise; lr 1e-3, seed 4, step 3000) so it no longer keys on image
-# brightness: 0.99 / 0.94 on a fresh +150 / -150 rpm rig recording, where
+# brightness: 0.99 / 0.94 on a fresh +150 / -150 rpm setup recording, where
 # the original scores 1.00 / 0.00. It picks member 0 (high displacement) or
 # 1 (low displacement) of art_of_piv_cylinder_rpm_library.yaml per pair.
 # Run it on the collection's 976x808 camera crop with no resize
