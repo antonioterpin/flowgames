@@ -1,6 +1,6 @@
 # @package _global_
 # The camera as the cylinder collection was recorded (that machine's local.yaml):
-# its 976x808 crop and homography, fed to the flow estimator without a
+# its crop and homography, fed to the flow estimator without a
 # resize, for estimators trained on the collection (agent.estimator=
 # art_of_piv_cylinder_rpm crops it to 512x512 itself). Selected with
 # camera=cylinder_collection in rl_quieting and drag_control.

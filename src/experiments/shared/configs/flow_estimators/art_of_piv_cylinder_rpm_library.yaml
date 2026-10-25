@@ -1,6 +1,6 @@
 # Members of art_of_piv_cylinder_rpm_photo.yaml, in the router's order (flowgym
 # experiments/art_of_piv/libraries/cylinder_rpm.yaml). They run on the
-# router's preprocessed 512x512 frames.
+# router's preprocessed frames.
 estimators:
   - name: ps19_st3_gd16_lv3  # +150 rpm, high displacement
     estimator: dis_jax
