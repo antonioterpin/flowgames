@@ -762,12 +762,24 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             ),
                             channel_names=("x", "y"),
                         )
-                        # A routing estimator's (ART of PIV) member per flow.
+                        # A routing estimator's (ART of PIV) member per flow,
+                        # and its router's score per member (the logits, for
+                        # a classification router): a small margin marks an
+                        # undecided choice.
                         choice = image_publisher.flow_choice()
                         if choice is not None:
                             log_value(
                                 value=float(choice),
                                 prefix=f"{name}/flow/choice",
+                                logger_type="episodic",
+                            )
+                        logits = image_publisher.flow_logits()
+                        for member, logit in enumerate(
+                            [] if logits is None else logits
+                        ):
+                            log_value(
+                                value=float(logit),
+                                prefix=f"{name}/flow/logit_{member}",
                                 logger_type="episodic",
                             )
                     _log_full_payloads_if_due(

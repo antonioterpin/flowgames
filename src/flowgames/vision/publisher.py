@@ -311,6 +311,8 @@ class ImagePublisher(ComponentNode):
         self.ff_create_state_fn = create_state_fn
         self.key, subkey = jax.random.split(self.key)
         self.ff_estimator_state = create_state_fn(jax_example_img, subkey)
+        # A routing estimator's per-member scores of the last flow.
+        self._flow_logits: jnp.ndarray | None = None
 
         def _preprocess(img: Any) -> Any:
             """Apply the flow model's captured preprocessing pipeline.
@@ -562,8 +564,13 @@ class ImagePublisher(ComponentNode):
         compute_estimate_fn: Any,
         estimator_trained_state: Any,
         preprocess_fn: Any,
-    ) -> tuple[jnp.ndarray, dict[str, Any]]:
-        """Compute optical flow and return updated estimator state."""
+    ) -> tuple[jnp.ndarray, dict[str, Any], jnp.ndarray | None]:
+        """Compute optical flow and return updated estimator state.
+
+        The third value is a routing estimator's (ART of PIV) per-member
+        scores, its ``q_values`` metric (the logits, for a classification
+        router), or None for an estimator that does not route.
+        """
         image1 = image1[jnp.newaxis, ...]
         image2 = image2[jnp.newaxis, ...]
 
@@ -572,13 +579,16 @@ class ImagePublisher(ComponentNode):
         estimator_state["images"] = (
             estimator_state["images"].at[:, -1, ...].set(image1)
         )
-        next_state, _ = compute_estimate_fn(
+        next_state, metrics = compute_estimate_fn(
             image2,
             estimator_state,
             estimator_trained_state,
         )
         flow = next_state["estimates"][:, -1]
-        return flow[0], next_state
+        logits = metrics.get("q_values") if isinstance(metrics, dict) else None
+        if logits is not None:
+            logits = jnp.reshape(logits, (-1, logits.shape[-1]))[-1]
+        return flow[0], next_state, logits
 
     def compute_flow(
         self, image1: jnp.ndarray, image2: jnp.ndarray
@@ -609,7 +619,7 @@ class ImagePublisher(ComponentNode):
         ):
             raise ValueError("image1 and image2 must be jax arrays.")
 
-        flow, next_state = self._compute_flow_fn(
+        flow, next_state, self._flow_logits = self._compute_flow_fn(
             image1,
             image2,
             self.ff_estimator_state,
@@ -629,6 +639,19 @@ class ImagePublisher(ComponentNode):
             flow = flow[0]
 
         return flow
+
+    def flow_logits(self) -> np.ndarray | None:
+        """A routing estimator's (ART of PIV) member scores for the last flow.
+
+        Returns:
+            The router's score per member of the estimator's library (the
+            logits, for a classification router), or None when the flow
+            estimator does not route.
+        """
+        logits = getattr(self, "_flow_logits", None)
+        if logits is None:
+            return None
+        return np.asarray(jax.device_get(logits), dtype=np.float64)
 
     def flow_choice(self) -> int | None:
         """The member a routing estimator (ART of PIV) chose for the last flow.
