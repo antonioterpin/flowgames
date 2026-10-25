@@ -5,7 +5,7 @@ The filter bank relays the commanded action back to the agent as its
 action, it publishes the identity filter's bootstrap value. The agents
 check every observation against its declared shape, and a scalar passes
 only for a width-1 action -- so with 3 cylinders a scalar bootstrap
-crashed every agent at its first step on the rig. These tests pin the
+crashed every agent at its first step on the setup. These tests pin the
 bootstrap's width from the filter factory through the shared launcher to
 the process configs of drag_control (both setups) and rl_quieting.
 """
@@ -77,7 +77,7 @@ def test_each_filter_gets_its_own_bootstrap() -> None:
 def test_launcher_binds_the_configured_width(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The rig's filter-bank launcher builds filters of the config's width."""
+    """The setup's filter-bank launcher builds filters of the config's width."""
     seen: dict[str, Any] = {}
 
     def fake_base(

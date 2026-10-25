@@ -1,4 +1,4 @@
-"""Launcher registry for experiments on the cylinder rig.
+"""Launcher registry for experiments on the cylinder setup.
 
 The device nodes (actuators, camera, torque sensor), the identity filter
 bank that relays the previous action, the RL agents, and the scripted-sine

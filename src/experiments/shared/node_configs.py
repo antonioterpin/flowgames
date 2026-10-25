@@ -35,7 +35,7 @@ def load_filter_bank_config(
     """The filter-bank node config (the agent's previous-action relay).
 
     Args:
-        previous_action_dim: The relayed action's width; the rig's
+        previous_action_dim: The relayed action's width; the setup's
             filter-bank launcher bootstraps each episode with that many
             zeros (:func:`experiments.shared.filters.identity_filter_factory`).
 

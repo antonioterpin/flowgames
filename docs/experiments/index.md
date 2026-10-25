@@ -52,7 +52,7 @@ src/experiments/
 
 A module belongs in `shared/` only when more than one experiment imports it;
 code used by a single experiment lives under that experiment's `shared/`, and
-an experiment never imports another one. For example, the cylinder rig's motor
+an experiment never imports another one. For example, the cylinder setup's motor
 layout, node-config composition, single-agent builders, filter factories,
 scripted-sine oracle and launcher registry live in `shared/` (drag_control,
 rl_quieting and foil_control use them), while the solver layer stays under

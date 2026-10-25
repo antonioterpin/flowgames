@@ -1,6 +1,6 @@
 """Launcher function registry for drag_control (setup_v0).
 
-Re-exports the rig's shared registry from
+Re-exports the setup's shared registry from
 :mod:`experiments.shared.launcher_fns` (devices, RL agents, oracle).
 """
 

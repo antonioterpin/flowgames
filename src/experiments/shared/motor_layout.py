@@ -1,4 +1,4 @@
-r"""Cylinder + propeller motor layout of the MyActuator CAN rig (setup v1).
+r"""Cylinder + propeller motor layout of the MyActuator CAN bus (setup v1).
 
 Propellers and cylinders are homogeneous MyActuator CAN motors; their
 role is defined by configuration:

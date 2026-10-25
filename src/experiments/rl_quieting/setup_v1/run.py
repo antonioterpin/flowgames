@@ -1,6 +1,6 @@
 r"""Hydra entry point for the rl_quieting experiment (setup_v1).
 
-The drag_control setup-v1 rig, scored by the camera instead of the torque
+The drag_control setup v1, scored by the camera instead of the torque
 sensor: the agent commands the cylinders and is rewarded by a configurable
 function of the flow field (``reward=`` and ``region=`` groups) the agent
 also observes, estimated by ``agent.estimator``.

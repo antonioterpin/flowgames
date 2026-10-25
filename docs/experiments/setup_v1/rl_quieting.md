@@ -5,7 +5,7 @@
 Train a closed-loop Dreamer policy that actuates the cylinders to shape
 the flow the **camera** sees -- e.g. minimize the mean flow speed in a
 region of the channel -- while the propellers hold the inflow. It is
-drag control's rig with the torque reward replaced by an image reward:
+drag control's setup with the torque reward replaced by an image reward:
 what is scored, where, and by which flow estimator are all config.
 
 ## Hardware setup

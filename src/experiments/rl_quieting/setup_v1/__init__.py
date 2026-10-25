@@ -1,6 +1,6 @@
 r"""Image-reward RL quieting experiment (setup v1).
 
-A Dreamer agent commands the cylinders of drag_control's setup-v1 rig
+A Dreamer agent commands the cylinders of drag_control's setup v1
 (``cylinders=`` / ``propellers=`` groups, 1--6 cylinders) and is rewarded
 by a function of the flow field the camera sees instead of the torque:
 
