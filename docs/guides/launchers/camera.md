@@ -100,3 +100,56 @@ config = {
 ## Source
 
 [`src/flowgames/vision/camera_launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/vision/camera_launcher.py)
+
+## Optional density mask and flow agreement
+
+`flow_diagnostics` adds companion arrays for each **published flow pair**:
+
+```yaml
+flow_diagnostics:
+  density_topic: /camera/flow_support
+  correlation_topic: /camera/flow_correlation
+  support:
+    threshold: 12.0
+    sigma: 5.0
+    border: 24
+  correlation:
+    window_size: 15
+    min_variance: 0.000001
+```
+
+Declare the selected topics as publishers for the camera node in the TinyROS
+network configuration. Omit either topic to skip that computation; omit the
+whole block to preserve the existing behavior. Companions follow the flow
+sampling rate, require flow publication, and use the same image pair. They do
+not have independent `sampling_hz`, `publish`, or `log` entries. The existing
+scalar `seeding_density` stream is unchanged.
+
+The density topic carries a float32 `(flow_height, flow_width)` array in [0, 1].
+FlowGym thresholds the Gaussian-smoothed pair mean, excludes the source-pixel
+border, and bilinearly samples support at flow-grid cell centers without
+antialiasing. This is interpolated **image support**, not calibrated particle
+count, area coverage, or estimator confidence. Constant bright images can have
+full support. Thresholds use the image intensity units **after the flow
+estimator's preprocessing**, so adjust 12.0 if preprocessing rescales 0..255
+images to 0..1.
+
+The correlation topic carries a float32 `(flow_height, flow_width, 2)` array:
+channel 0 is candidate-warp local zero-mean normalized correlation in [-1, 1];
+channel 1 is validity (0 or 1). Use channel 1 when scoring: invalid correlation
+is encoded as zero. Low-texture, nonfinite, and out-of-frame windows are invalid.
+This is image agreement along the supplied flow, not independent peak search,
+peak ambiguity, endpoint error, or ground truth.
+
+Both routines use the estimator's actual preprocessing, including cropping
+and resizing. The field must retain `(dx, dy)` in **preprocessed-image pixels
+per image pair**, even when the published vector grid is smaller. Do not enable
+correlation on quantized or otherwise unit-transformed output. For the simulator's
+`ground_truth` shortcut, keep `flow_input_height/width` at camera dimensions.
+
+These diagnostics run on the CPU and add preprocessing/transfers and computation
+only when enabled. They consume time outside the estimator timing and are included
+in `publish_flow_fn_time_s`; account for this overhead separately when choosing an
+estimation budget. Shared implementations live in
+`flowgym.flow.diagnostics`, so offline particle-rich scoring can use the exact
+same support definition and a threshold such as `support > 0.99`.

@@ -939,7 +939,7 @@ wheels = [
 [[package]]
 name = "flow-gym-suite"
 version = "0.1.0"
-source = { git = "https://github.com/fbanelli/flowgym.git?rev=c638c5872c5ce3447071bda666ccd1004e166614#c638c5872c5ce3447071bda666ccd1004e166614" }
+source = { git = "https://github.com/fbanelli/flowgym.git?rev=f2c1c69cbfa38a8417f195dd366c5d11cffe061b#f2c1c69cbfa38a8417f195dd366c5d11cffe061b" }
 dependencies = [
     { name = "flax" },
     { name = "ipywidgets" },
@@ -1023,7 +1023,7 @@ requires-dist = [
     { name = "elements", specifier = ">=3.19.1" },
     { name = "fasteners", specifier = ">=0.20" },
     { name = "flask", specifier = ">=3.1.2" },
-    { name = "flow-gym-suite", git = "https://github.com/fbanelli/flowgym.git?rev=c638c5872c5ce3447071bda666ccd1004e166614" },
+    { name = "flow-gym-suite", git = "https://github.com/fbanelli/flowgym.git?rev=f2c1c69cbfa38a8417f195dd366c5d11cffe061b" },
     { name = "gym", specifier = ">=0.26.2" },
     { name = "gymnasium", specifier = ">=1.2.3" },
     { name = "hydra-core", specifier = ">=1.3.2" },
