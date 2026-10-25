@@ -7,19 +7,18 @@ also observes, estimated by ``agent.estimator``.
 
 :func:`build_run` turns the config into the arguments of
 :func:`run_flowgames_experiment`; :func:`main` attaches the run folder's
-storage (:func:`attach_run_storage`) and runs them.
+storage (:func:`experiments.shared.run_storage.attach_run_storage`) and
+runs them.
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any, cast
 
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
-import goggles as gg
 import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -46,6 +45,10 @@ from experiments.rl_quieting.setup_v1.process_configs import (
 from experiments.rl_quieting.setup_v1.reward_fns import build_reward_fns
 from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.run_storage import (
+    attach_run_storage,
+    storage_log_full_s,
+)
 from experiments.shared.sine import parse_sine
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.utils import main_process_timestamp
@@ -119,36 +122,13 @@ def vision_overrides_from_config(cfg: DictConfig) -> dict[str, Any]:
         The vision-node edits.
     """
     vision = _container(cfg.vision)
-    if cfg.storage.enabled:
-        vision["log_full_s"] = {
-            "image": cfg.storage.image_period_s,
-            "flow": cfg.storage.flow_period_s,
-        }
+    log_full_s = storage_log_full_s(_container(cfg.storage))
+    if log_full_s is not None:
+        vision["log_full_s"] = log_full_s
     if cfg.viewer:
         vision["publish"] = {**vision.get("publish", {}), "image": True}
         vision["image_display_shape"] = [int(v) for v in cfg.viewer_image_shape]
     return vision
-
-
-def attach_run_storage(output_dir: str) -> None:
-    """Store every FlowGames event of the run in its output folder.
-
-    ``log.jsonl`` holds the metrics (the reward each step, the reset
-    baseline, flow statistics) and the paths of the captured payloads,
-    the camera pairs under ``images/`` and the flow fields under
-    ``vector_fields/`` (see :mod:`experiments.rl_quieting.setup_v1.plot`).
-
-    Args:
-        output_dir: The run's output folder.
-    """
-    gg.attach(
-        # goggles keeps one handler per name, so each run folder gets its
-        # own: a multirun's jobs share the process.
-        gg.LocalStorageHandler(
-            path=Path(output_dir), name=f"rl_quieting:{output_dir}"
-        ),
-        scopes=["flowgames"],
-    )
 
 
 def build_run(
@@ -282,7 +262,7 @@ def main(cfg: DictConfig) -> None:
         timestamp=main_process_timestamp(fmt="%Y%m%d_%H%M%S"),
     )
     if cfg.storage.enabled:
-        attach_run_storage(output_dir)
+        attach_run_storage(output_dir, experiment="rl_quieting")
     print(
         f"[{_LOG_TAG}] agent={cfg.agent.type} reward={dict(cfg.reward)} "
         f"region={list(cfg.region.boxes)} "

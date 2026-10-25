@@ -238,5 +238,22 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 - Per-cylinder command & measured speed (RPM)
 - Torque (filtered)
-- Flow-field estimates when `agent.observations` lists `flow`
+- Flow-field estimates when `agent.observations` lists `flow`, with an
+  ART of PIV router's choice and logits (`vision/flow/choice`,
+  `vision/flow/logit_<member>`)
 - Per-episode reward and score via Goggles / W&B
+
+With `storage.enabled` (the default) the run folder also keeps
+everything locally (`experiments/shared/run_storage.py`):
+
+- `log.jsonl`: every metric above, with its episode, step and time.
+- `images/vision/image{1,2}_<step>.png`: the full camera pair every
+  `storage.image_period_s` (0.1 s, about every third pair at the ~30 Hz
+  camera rate; ~0.3 MB a pair, ~2 GB per 10-episode run).
+- `vector_fields/vision/flow_<step>.npy`: the published flow grid every
+  `storage.flow_period_s` (0.1 s).
+
+Pairs and flow fields are captured only when `agent.observations` lists
+`flow`, so a torque-only run does not launch the camera for them. The
+captured images also reach W&B; for long runs, `FLOWGAMES_USE_WANDB=false`
+keeps them (and every metric) local only.

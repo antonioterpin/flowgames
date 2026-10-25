@@ -18,7 +18,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import DictConfig
 
-from experiments.rl_quieting.setup_v1 import run as run_module
 from experiments.rl_quieting.setup_v1.build_config import (
     REWARD_FN_NAME,
     REWARD_REFERENCE_KEY,
@@ -37,6 +36,7 @@ from experiments.rl_quieting.setup_v1.run import (
     reward_spec_from_config,
 )
 from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
+from experiments.shared import run_storage
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
@@ -338,14 +338,14 @@ def test_storage_attaches_to_the_run_folder(
     """The run folder's handler stores every FlowGames event."""
     attached: list[tuple[Any, list[str]]] = []
     monkeypatch.setattr(
-        run_module.gg,
+        run_storage.gg,
         "attach",
         lambda handler, scopes: attached.append((handler, scopes)),
     )
-    run_module.attach_run_storage("/tmp/rlq-run")
+    run_storage.attach_run_storage("/tmp/rlq-run", experiment="rl_quieting")
     [(handler, scopes)] = attached
     assert isinstance(
-        handler, run_module.gg.LocalStorageHandler
+        handler, run_storage.gg.LocalStorageHandler
     ), "The run must store its events locally"
     assert scopes == ["flowgames"], "Every FlowGames event must be stored"
     assert (

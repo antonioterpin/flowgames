@@ -43,6 +43,10 @@ from experiments.drag_control.shared.agents_config import (
 )
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
+from experiments.shared.run_storage import (
+    attach_run_storage,
+    storage_log_full_s,
+)
 from experiments.shared.sim_channel import maybe_start_channel
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.agents.types import AgentsConfig
@@ -78,6 +82,17 @@ def main(cfg: DictConfig) -> None:
         vision_container, dict
     ), "The vision section must be a mapping."
     vision_overrides = cast(dict[str, Any], vision_container)
+    storage_container = OmegaConf.to_container(cfg.storage, resolve=True)
+    assert isinstance(
+        storage_container, dict
+    ), "The storage section must be a mapping."
+    storage_enabled = bool(storage_container.get("enabled"))
+    log_full_s = storage_log_full_s(cast(dict[str, Any], storage_container))
+    # Capture pairs and fields only when the vision node runs for the flow
+    # observation: capture alone would launch the camera for a torque-only
+    # run.
+    if log_full_s is not None and Topics.VISION_FLOW in observations:
+        vision_overrides["log_full_s"] = log_full_s
     agent_load_model = (
         str(cfg.agent.load_model)
         if cfg.agent.get("load_model") is not None
@@ -121,6 +136,8 @@ def main(cfg: DictConfig) -> None:
     model_save_path: str = os.path.join(output_dir, "model")
     logdir: str = os.path.join(output_dir, "logs")
 
+    if storage_enabled:
+        attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
     print(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
         f"observations={sorted(observation_names)} estimator={estimator} "

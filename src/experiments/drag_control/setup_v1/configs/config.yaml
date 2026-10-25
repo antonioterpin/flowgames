@@ -15,6 +15,18 @@ mode: drag_reduction
 # port and the panels).
 viewer: false
 
+# Store the run's log in its output folder: log.jsonl with every metric
+# (reward, torque, motor speeds, flow statistics, an ART of PIV router's
+# choice and logits), the camera pair under images/ and the flow field
+# under vector_fields/ every `*_period_s` seconds (null stores none),
+# captured only when agent.observations lists flow (the vision node runs).
+# 0.1 s keeps about every third pair at the ~30 Hz camera rate; a full
+# 976x808 pair is ~0.3 MB as PNG, so ~2 GB per 10-episode run.
+storage:
+  enabled: true
+  image_period_s: 0.1
+  flow_period_s: 0.1
+
 # One episode is 60 s at the 30 Hz env rate.
 max_steps_per_episode: 1800
 # Seconds the reset waits for the flow to settle before the torque
