@@ -10,6 +10,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from flowgym import Estimator
+from flowgym.flow.diagnostics import (
+    flow_pair_diagnostics,
+    particle_support_mask,
+)
 from flowgym.flow.postprocess import resize_flow
 from flowgym.make import make_estimator
 from tinyros import TinyNetworkConfig
@@ -794,6 +798,63 @@ class ImagePublisher(ComponentNode):
         #     flow[..., 1] /= scale_y
 
         self.publish(topic=topic, message=flow)
+
+    def publish_flow_diagnostics(
+        self,
+        image1: jnp.ndarray,
+        image2: jnp.ndarray,
+        flow: np.ndarray,
+    ) -> None:
+        """Publish optional support and correlation arrays for this flow pair.
+
+        The images follow the exact estimator preprocessing path. Companion
+        grids match the final flow grid; displacement remains in preprocessed
+        image pixels. All extra preprocessing, transfers and CPU computation
+        are skipped when companion topics are absent.
+
+        Args:
+            image1: First image supplied to compute_flow.
+            image2: Second image supplied to compute_flow.
+            flow: Final published flow, shaped (flow_height, flow_width, 2).
+
+        Raises:
+            ValueError: If the flow has a different published grid shape.
+        """
+        settings = self.config.get("flow_diagnostics", {})
+        if not self.pub_flow or not any(
+            settings.get(key) for key in ("density_topic", "correlation_topic")
+        ):
+            return
+        if flow.shape != (self.flow_height, self.flow_width, 2):
+            raise ValueError(
+                "Diagnostics require the final published flow grid."
+            )
+
+        # Reuse the estimator's captured preprocessing, including its crop and
+        # resize, so the arrays describe the same physical field of view.
+        if self._ground_truth_flow:
+            first, second = np.asarray(image1), np.asarray(image2)
+        else:
+            first = np.asarray(self.ff_preprocess_fn(image1[jnp.newaxis])[0])
+            second = np.asarray(self.ff_preprocess_fn(image2[jnp.newaxis])[0])
+        if settings.get("density_topic"):
+            support = particle_support_mask(
+                first,
+                second,
+                target_shape=(self.flow_height, self.flow_width),
+                **settings.get("support", {}),
+            )
+            self.publish(topic=settings["density_topic"], message=support)
+        if settings.get("correlation_topic"):
+            quality = flow_pair_diagnostics(
+                first, second, flow, **settings.get("correlation", {})
+            )
+            # The channel order is stable: zero-mean correlation, then
+            # validity (0 or 1). Invalid correlation is zero, not a good score.
+            payload = np.stack(
+                [quality["correlation"], quality["valid"]], axis=-1
+            ).astype(np.float32)
+            self.publish(topic=settings["correlation_topic"], message=payload)
 
     def publish_seeding_density(
         self, *, topic: str, seeding_density: np.ndarray

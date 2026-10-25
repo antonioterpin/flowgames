@@ -11,6 +11,7 @@ from tinyros import TinyNetworkConfig
 
 from flowgames.logging import log_value
 from flowgames.utils import EPS
+from flowgames.vision.flow_diagnostics import validate_flow_diagnostics
 
 REQUIRED_CONFIG_KEYS: list[str] = [
     "name",
@@ -514,6 +515,11 @@ def _check_stream_topics(
             f"'seeding_density_topic' '{seeding_density_topic}' not found in"
             f" network_config publishers for node '{name}'."
         )
+    validate_flow_diagnostics(
+        config.get("flow_diagnostics", {}),
+        flow_published=publish_enabled["flow"],
+        topics=pubs,
+    )
     return stream_active
 
 

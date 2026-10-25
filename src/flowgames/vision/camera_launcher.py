@@ -810,6 +810,9 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             topic=flow_topic,
                             flow=flow,
                         )
+                        image_publisher.publish_flow_diagnostics(
+                            flow_image1_jax, flow_image2_jax, flow
+                        )
                         time_after_publish = time.perf_counter()
                         log_value(
                             value=float(
