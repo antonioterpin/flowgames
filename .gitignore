@@ -235,3 +235,9 @@ multirun/
 
 # Per-task local helper scripts (shared via PR comments, never committed).
 /cmd-*.sh
+
+# W&B artifacts downloaded for load_from=wandb://... estimators
+/artifacts/
+
+# W&B artifacts downloaded for load_from=wandb://... estimators
+/artifacts/

@@ -73,6 +73,14 @@ resolution is the observation grid's (`vision.flow_height/width`).
 Estimator names resolve as in drag control: a variant under
 `shared/configs/flow_estimators/` or the shared default.
 
+The default is `art_of_piv_cylinder_rpm_photo`, an ART of PIV router
+trained on the cylinder collection. Its weights are not in the repository:
+`load_from` names a W&B model artifact (`wandb://entity/project/name:version/step`),
+which FlowGym downloads into `artifacts/` on first use, so the run needs
+W&B access. The router expects the collection's camera crop, so the
+default `camera=cylinder_collection` applies; pass `camera=null` to keep
+the shared camera with a different estimator.
+
 ```bash
 uv run python -m experiments.rl_quieting.setup_v1.run \
     agent.estimator=admm_huber_dis

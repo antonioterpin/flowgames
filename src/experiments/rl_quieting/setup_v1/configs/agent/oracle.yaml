@@ -7,7 +7,7 @@ max_episodes: 2
 # they decide which sensors run, so keep them as the run being compared.
 observations: [flow]
 # The flow estimator behind vision.flow, which the reward scores.
-estimator: dis_jax
+estimator: art_of_piv_cylinder_rpm_photo
 # Normalized command; |amp| + |bias| <= 1.
 sine:
   amp: 1.0
