@@ -164,7 +164,7 @@ def test_maybe_add_viewer_disabled_is_a_no_op() -> None:
 def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
     """The viewer agent is fully async and rides the given reward key."""
     agents_config = build_agents_config(
-        False,
+        frozenset({"torque.filtered"}),
         viewer_obs_spec=["torque.filtered"],
         viewer_reward_key="viewer__zero_reward",
     )
@@ -198,7 +198,7 @@ def test_v0_environment_config_does_not_register_a_viewer() -> None:
         reset_sim=False,
         vision_required=False,
     )
-    without = build_agents_config(False)
+    without = build_agents_config(frozenset({"torque.filtered"}))
     assert (
         VIEWER_AGENT_ID not in without.agents
     ), "Without a viewer spec the agents config must stay single-agent."
@@ -231,4 +231,7 @@ def test_v1_environment_config_builds_for_the_motor_layout() -> None:
 def test_agents_config_rejects_a_spec_without_a_reward_key() -> None:
     """A viewer spec without its reward key is a wiring bug, not a run."""
     with pytest.raises(ValueError, match="together"):
-        build_agents_config(False, viewer_obs_spec=["torque.filtered"])
+        build_agents_config(
+            frozenset({"torque.filtered"}),
+            viewer_obs_spec=["torque.filtered"],
+        )

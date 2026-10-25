@@ -71,7 +71,7 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
 ) -> None:
     """One offset-sine action per step, phase at the env rate, clean end."""
     config = build_oracle_agent_config(
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         flow_shape=_FLOW_SHAPE,
         sine=SineSpec(amp=_AMP, bias=_BIAS, freq_hz=_FREQ_HZ),
     )
@@ -91,7 +91,11 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
     )
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
 
-    launch_oracle_agent(config, build_agents_config(False), NETWORK_CONFIG)
+    launch_oracle_agent(
+        config,
+        build_agents_config(frozenset({"torque.filtered"})),
+        NETWORK_CONFIG,
+    )
 
     assert client.closed, "The oracle must close its env on the way out."
     steps_hz = float(config["steps_hz"])
@@ -113,7 +117,7 @@ def test_v0_process_configs_wire_the_oracle() -> None:
     """agent=oracle selects the oracle launcher and carries the sine."""
     configs = build_process_configs_v0(
         agent_type="oracle",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=2,
@@ -135,7 +139,7 @@ def test_v0_process_configs_wire_the_oracle() -> None:
     with pytest.raises(ValueError, match="oracle_sine"):
         build_process_configs_v0(
             agent_type="oracle",
-            flow_field=False,
+            observations=frozenset({"torque.filtered"}),
             estimator="dis_jax",
             vision_overrides=None,
             max_episodes=2,
@@ -150,7 +154,7 @@ def test_v0_oracle_rejects_a_sine_out_of_the_action_range() -> None:
     with pytest.raises(ValueError, match=r"agent\.sine"):
         build_process_configs_v0(
             agent_type="oracle",
-            flow_field=False,
+            observations=frozenset({"torque.filtered"}),
             estimator="dis_jax",
             vision_overrides=None,
             max_episodes=2,
@@ -180,6 +184,6 @@ def test_oracle_yaml_composes_with_the_documented_overrides(
     assert (
         float(cfg.agent.sine.freq_hz) == 1.0
     ), "The documented sine overrides must land without a + prefix."
-    assert not bool(
-        cfg.agent.flow
-    ), "The oracle needs no flow observation by default."
+    assert list(cfg.agent.observations) == [
+        "torque"
+    ], "The oracle observes the torque and no flow by default."

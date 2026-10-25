@@ -1,7 +1,10 @@
 # Dreamer agent
 type: dreamer
 max_episodes: 10
-flow: false
+# Optional observations beside the motor speeds and previous action:
+# `torque` (the filtered torque, also the reward signal) and `flow` (the
+# vision.flow grid of agent.estimator; launches the vision node).
+observations: [torque]
 estimator: dis_jax
 # Optional checkpoint of a previous run to resume from (absolute path).
 load_model: null

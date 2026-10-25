@@ -3,6 +3,10 @@ defaults:
   - cylinders: one
   - propellers: two
   - _self_
+  # Optional camera crop over the shared one (camera=cylinder_collection,
+  # shared/configs/camera); after _self_ so it also sets the estimator's
+  # input shape.
+  - camera: null
 
 # Reward mode: drag_reduction | drag_increase
 mode: drag_reduction
@@ -10,6 +14,21 @@ mode: drag_reduction
 # Serve the browser viewer for this run (see configs/viewer.yaml for the
 # port and the panels).
 viewer: false
+
+# Store the run's log in its output folder: log.jsonl with every metric
+# (reward, torque, motor speeds, flow statistics, an ART of PIV router's
+# choice and logits), the camera pair under images/ and the flow field
+# under vector_fields/ every `*_period_s` seconds (null stores none),
+# captured only when agent.observations lists flow (the vision node runs).
+# 0.1 s keeps about every third pair at the ~30 Hz camera rate; a full
+# 976x808 pair is ~0.3 MB as PNG, so ~2 GB per 10-episode run.
+storage:
+  enabled: true
+  image_period_s: 0.1
+  flow_period_s: 0.1
+  # Keep the captured pairs and fields out of W&B (local only); the
+  # metrics still go to W&B.
+  wandb_payloads: false
 
 # One episode is 60 s at the 30 Hz env rate.
 max_steps_per_episode: 1800
@@ -56,11 +75,13 @@ vision:
   flow_input_width: 512
   flow_height: 16
   flow_width: 16
+  # The flow stream follows the agent: published and logged when
+  # agent.observations lists flow.
   publish:
     image: false
-    flow: ${agent.flow}
+    flow: ${observes:${agent.observations},flow}
   log:
-    flow: ${agent.flow}
+    flow: ${observes:${agent.observations},flow}
 
 hydra:
   searchpath:

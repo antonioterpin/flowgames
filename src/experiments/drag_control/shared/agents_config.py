@@ -1,15 +1,17 @@
 """drag_control's view of the shared single-agent config.
 
 Both setups run the single agent of :mod:`experiments.shared.agents_config`;
-drag control always observes the filtered torque (its reward signal) and
-adds the flow grid with ``agent.flow``. Each setup binds its own ``Topics``
+``agent.observations`` names its optional observations (``torque``, the
+filtered torque that is also the reward signal, and ``flow``, the flow
+grid), mapped to topics by :func:`drag_control_observations`. Each setup
+binds its own ``Topics``
 through :func:`make_setup_agents_config_builder` /
 :func:`make_setup_obs_specs_builder`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any, Protocol
 
 from experiments.shared.agents_config import (
@@ -41,52 +43,57 @@ __all__ = [
 
 
 def drag_control_observations(
-    *, topics: Any, flow_field: bool
+    *, topics: Any, names: Iterable[str]
 ) -> frozenset[str]:
-    """The optional observations of a drag_control agent.
-
-    Drag control always observes the filtered torque (its reward signal)
-    and adds the flow grid on request.
+    """The optional observation topics named by ``agent.observations``.
 
     Args:
         topics: Setup-specific ``Topics`` class.
-        flow_field: Whether the agent observes the optical flow grid.
+        names: Observation names: ``torque`` (the filtered torque) and/or
+            ``flow`` (the optical flow grid).
 
     Returns:
-        The optional observation topics.
+        The named observation topics.
+
+    Raises:
+        ValueError: If a name is not an observation the agent can be sent.
     """
-    if flow_field:
-        return frozenset({topics.TORQUE_FILTERED, topics.VISION_FLOW})
-    return frozenset({topics.TORQUE_FILTERED})
+    by_name = {"flow": topics.VISION_FLOW, "torque": topics.TORQUE_FILTERED}
+    names = [str(name) for name in names]
+    unknown = sorted(set(names) - set(by_name))
+    if unknown:
+        raise ValueError(
+            f"Unknown agent.observations {unknown}; expected a subset of "
+            f"{sorted(by_name)}."
+        )
+    return frozenset(by_name[name] for name in names)
 
 
 def make_setup_obs_specs_builder(
     topics: Any,
-) -> Callable[[bool], dict[str, list[str]]]:
-    """Bind ``topics`` into a ``build_obs_specs(flow_field)`` for one setup.
+) -> Callable[[Collection[str]], dict[str, list[str]]]:
+    """Bind ``topics`` into a ``build_obs_specs(observations)`` for a setup.
 
     Args:
         topics: Setup-specific ``Topics`` class with drag_control topic
             names (see :func:`build_single_agent_obs_specs`).
 
     Returns:
-        A ``build_obs_specs(flow_field)`` builder closed over ``topics``.
+        A ``build_obs_specs(observations)`` builder closed over ``topics``.
     """
 
-    def build_obs_specs(flow_field: bool) -> dict[str, list[str]]:
+    def build_obs_specs(observations: Collection[str]) -> dict[str, list[str]]:
         """Observation topic list for the single agent.
 
         Args:
-            flow_field: If True, prepend the optical flow topic.
+            observations: The agent's optional observation topics.
 
         Returns:
             Mapping from the single agent id to its observation topics.
         """
         return build_single_agent_obs_specs(
             topics=topics,
-            observations=drag_control_observations(
-                topics=topics, flow_field=flow_field
-            ),
+            observations=observations,
         )
 
     return build_obs_specs
@@ -97,7 +104,7 @@ class AgentsConfigBuilder(Protocol):
 
     def __call__(
         self,
-        flow_field: bool,
+        observations: Collection[str],
         *,
         viewer_obs_spec: list[str] | None = None,
         viewer_reward_key: str | None = None,
@@ -105,7 +112,7 @@ class AgentsConfigBuilder(Protocol):
         """Build the setup's :class:`AgentsConfig`.
 
         Args:
-            flow_field: Whether the agent observes the optical flow grid.
+            observations: The agent's optional observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, if any.
             viewer_reward_key: The viewer's reward key, if any.
 
@@ -118,27 +125,27 @@ class AgentsConfigBuilder(Protocol):
 def make_setup_agents_config_builder(
     topics: Any,
 ) -> AgentsConfigBuilder:
-    """Bind ``topics`` into a ``build_agents_config(flow_field)`` builder.
+    """Bind ``topics`` into a ``build_agents_config(observations)`` builder.
 
     Args:
         topics: Setup-specific ``Topics`` class with drag_control topic
             names (see :func:`build_single_agent_obs_specs`).
 
     Returns:
-        A ``build_agents_config(flow_field)`` builder closed over
+        A ``build_agents_config(observations)`` builder closed over
         ``topics``.
     """
 
     def build_agents_config(
-        flow_field: bool,
+        observations: Collection[str],
         *,
         viewer_obs_spec: list[str] | None = None,
         viewer_reward_key: str | None = None,
     ) -> AgentsConfig:
-        """Build :class:`AgentsConfig` toggling flow-field observations.
+        """Build :class:`AgentsConfig` for the agent's observations.
 
         Args:
-            flow_field: Whether the agent observes the optical flow grid.
+            observations: The agent's optional observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, or
                 ``None`` when the run has no viewer.
             viewer_reward_key: The viewer's key into the run's reward
@@ -151,9 +158,7 @@ def make_setup_agents_config_builder(
         """
         return build_single_agent_config(
             topics=topics,
-            observations=drag_control_observations(
-                topics=topics, flow_field=flow_field
-            ),
+            observations=observations,
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
         )

@@ -1,18 +1,16 @@
 """SAC agent config builder for drag_control setup_v0."""
 
+from collections.abc import Collection
 from typing import Any
 
 from experiments.drag_control.setup_v0.configs.agents import Agents
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
-from experiments.drag_control.shared.agents_config import (
-    drag_control_observations,
-)
 from experiments.shared.agent_builders import build_sac_config
 
 
 def build_sac_agent_config(
     *,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -31,9 +29,7 @@ def build_sac_agent_config(
         agents=Agents,
         action_dim=1,
         motor_speed_dim=1,
-        observations=drag_control_observations(
-            topics=Topics, flow_field=flow_field
-        ),
+        observations=observations,
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

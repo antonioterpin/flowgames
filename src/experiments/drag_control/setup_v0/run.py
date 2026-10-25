@@ -30,12 +30,16 @@ from experiments.drag_control.setup_v0.configs.agents import (
 from experiments.drag_control.setup_v0.configs.network import (
     NETWORK_CONFIG,
     Nodes,
+    Topics,
 )
 from experiments.drag_control.setup_v0.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs,
 )
 from experiments.drag_control.setup_v0.reward_fns import reward_fns
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
+)
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sim_channel import maybe_start_channel
 from experiments.shared.viewer import maybe_add_viewer
@@ -52,11 +56,16 @@ def main(cfg: DictConfig) -> None:
 
     Args:
         cfg: Hydra config selecting the agent (PPO / Dreamer), reward
-            mode, flow-field usage, and flow-field estimator.
+            mode, the agent's observations, and the flow estimator.
     """
     agent_type: str = str(cfg.agent.type)
     max_episodes: int = int(cfg.agent.max_episodes)
-    flow_field: bool = bool(cfg.agent.flow)
+    observation_names: list[str] = [
+        str(name) for name in cfg.agent.get("observations") or []
+    ]
+    observations: frozenset[str] = drag_control_observations(
+        topics=Topics, names=observation_names
+    )
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
     viewer_enabled: bool = bool(cfg.viewer)
@@ -104,7 +113,7 @@ def main(cfg: DictConfig) -> None:
 
     print(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
-        f"flow={flow_field} estimator={estimator}"
+        f"observations={sorted(observation_names)} estimator={estimator}"
     )
 
     channel = maybe_start_channel(
@@ -113,7 +122,7 @@ def main(cfg: DictConfig) -> None:
     try:
         process_configs: dict[str, dict[str, Any]] = build_process_configs(
             agent_type=agent_type,
-            flow_field=flow_field,
+            observations=observations,
             estimator=estimator,
             vision_overrides=vision_overrides,
             max_episodes=max_episodes,
@@ -157,7 +166,7 @@ def main(cfg: DictConfig) -> None:
         )
 
         base_agents_config: AgentsConfig = build_agents_config(
-            flow_field,
+            observations,
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
         )
@@ -185,7 +194,7 @@ def main(cfg: DictConfig) -> None:
             wandb_extras={
                 "agent": agent_type,
                 "mode": reward_mode,
-                "flow": flow_field,
+                "observations": sorted(observation_names),
                 "estimator": estimator,
             },
             log_tag=_LOG_TAG,

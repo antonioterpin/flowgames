@@ -36,7 +36,7 @@ def _dreamer_agent_config(setup: str, **kwargs: Any) -> dict[str, Any]:
     """
     common: dict[str, Any] = dict(
         agent_type="dreamer",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=2,

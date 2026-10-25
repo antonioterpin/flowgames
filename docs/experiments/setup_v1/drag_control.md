@@ -14,15 +14,18 @@ layout are both selected from the command line.
 | Cylinder actuator | MyActuator CAN motors (IDs 1..N)  | 1-6 |
 | Propellers        | MyActuator CAN motors (IDs 19..24)| 1-2 |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier  | 1   |
-| Camera            | Used when `agent.flow=true`       | 1   |
+| Camera            | Used when `agent.observations` lists `flow` | 1   |
 
 All motors communicate over CAN (channel 0, 1 Mbit/s).
 
 ## Control
 
 - **Agent**: one of `ppo`, `sac`, or `dreamer`, selected via `agent=<name>`.
-- **Observation**: torque (always) plus optional flow field from the
-  camera / flow estimator when `agent.flow=true`.
+- **Observation**: the motor speeds and previous action, plus the
+  optional ones `agent.observations` lists: `torque` (the filtered
+  torque, also the reward signal) and `flow` (the flow grid from the
+  camera / flow estimator, which launches the vision node). PPO and SAC
+  default to `[torque, flow]`, Dreamer and the oracle to `[torque]`.
 - **Action**: per-cylinder normalized command in `[-1, 1]`, scaled by
   `max_actuation_speed` on the actuator.
 - **Reward**: drag-based, sign flipped by `mode`:
@@ -72,7 +75,7 @@ Per-agent overrides live under `configs/agent/`:
 # configs/agent/ppo.yaml
 type: ppo
 max_episodes: 60
-flow: true
+observations: [torque, flow]
 estimator: dis_jax
 ```
 
@@ -84,7 +87,7 @@ learning_starts: 100
 train_batch_size: 256
 gradient_steps: -1
 buffer_size: 1000000
-flow: true
+observations: [torque, flow]
 estimator: dis_jax
 ```
 
@@ -97,7 +100,7 @@ interleave with collection run in the reset window instead (see the
 # configs/agent/dreamer.yaml
 type: dreamer
 max_episodes: 10
-flow: false
+observations: [torque]
 estimator: dis_jax
 # Dreamer config blocks merged in order: the fork's model sizes / debug
 # and the FlowGames blocks (flowgames, policy_sync_episode).
@@ -128,7 +131,10 @@ Flow estimator variants live in `shared/configs/flow_estimators/`
 algorithm -- every shape the vision node runs at is a key of the
 config's `vision` section (e.g. `vision.flow_input_height=256`). The
 camera comes from `shared/configs/camera_optolution.yaml` (machine
-values from `local.yaml`), the MyActuator and torque configs resolve
+values from `local.yaml`); `camera=cylinder_collection`
+(`shared/configs/camera/`) swaps in the cylinder collection's
+976x808 crop and homography, fed to the estimator without a resize, for
+estimators trained on that collection. The MyActuator and torque configs resolve
 through the shared loader, and the filter bank is
 `shared/configs/filter_bank.yaml`.
 
@@ -150,7 +156,27 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v1.run \
-    agent=dreamer cylinders=three agent.flow=true
+    agent=dreamer cylinders=three 'agent.observations=[torque,flow]'
+```
+
+### Dreamer observing the ART of PIV router's flow
+
+The router trained on the cylinder collection
+(`art_of_piv_cylinder_rpm_photo`) picks one of two DIS configs per image
+pair; the agent observes the chosen flow on the 16x16 grid. It expects the
+collection's camera crop, so select `camera=cylinder_collection`. The
+vision node logs the router's choice and logits per flow
+(`vision/flow/choice`, `vision/flow/logit_<member>`); `+vision.gpu` puts
+it on a GPU apart from Dreamer's.
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock CUDA_VISIBLE_DEVICES=0,1 uv run python -m \
+    experiments.drag_control.setup_v1.run \
+    agent=dreamer 'agent.observations=[torque,flow]' \
+    agent.estimator=art_of_piv_cylinder_rpm_photo \
+    camera=cylinder_collection +vision.gpu=3 \
+    'cylinders.cylinder_ids=[3,4,5]' 'propellers.prop_ids=[8,20]' \
+    'propellers.prop_speeds_rpm=[-200,200]'
 ```
 
 ### Scripted-sine oracle (calibration, no learning)
@@ -212,5 +238,25 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 - Per-cylinder command & measured speed (RPM)
 - Torque (filtered)
-- Flow-field estimates when `agent.flow=true`
+- Flow-field estimates when `agent.observations` lists `flow`, with an
+  ART of PIV router's choice and logits (`vision/flow/choice`,
+  `vision/flow/logit_<member>`)
 - Per-episode reward and score via Goggles / W&B
+
+With `storage.enabled` (the default) the run folder also keeps
+everything locally (`experiments/shared/run_storage.py`):
+
+- `log.jsonl`: every metric above, with its episode, step and time.
+- `images/vision/image{1,2}_<step>.png`: the full camera pair every
+  `storage.image_period_s` (0.1 s, about every third pair at the ~30 Hz
+  camera rate; ~0.3 MB a pair, ~2 GB per 10-episode run).
+- `vector_fields/vision/flow_<step>.npy`: the published flow grid every
+  `storage.flow_period_s` (0.1 s).
+
+Pairs and flow fields are captured only when `agent.observations` lists
+`flow`, so a torque-only run does not launch the camera for them. They
+stay out of W&B (`storage.wandb_payloads: false`): the vision node emits
+them on the `flowgames_payloads` scope, which only the run folder's
+storage records, while every metric still streams to W&B. Set
+`storage.wandb_payloads=true` to upload them too, or
+`FLOWGAMES_USE_WANDB=false` to keep everything local.

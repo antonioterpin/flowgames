@@ -18,7 +18,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import DictConfig
 
-from experiments.rl_quieting.setup_v1 import run as run_module
 from experiments.rl_quieting.setup_v1.build_config import (
     REWARD_FN_NAME,
     REWARD_REFERENCE_KEY,
@@ -37,6 +36,7 @@ from experiments.rl_quieting.setup_v1.run import (
     reward_spec_from_config,
 )
 from experiments.rl_quieting.shared.flow_rewards import FlowRewardSpec
+from experiments.shared import run_storage
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
@@ -338,16 +338,19 @@ def test_storage_attaches_to_the_run_folder(
     """The run folder's handler stores every FlowGames event."""
     attached: list[tuple[Any, list[str]]] = []
     monkeypatch.setattr(
-        run_module.gg,
+        run_storage.gg,
         "attach",
         lambda handler, scopes: attached.append((handler, scopes)),
     )
-    run_module.attach_run_storage("/tmp/rlq-run")
+    run_storage.attach_run_storage("/tmp/rlq-run", experiment="rl_quieting")
     [(handler, scopes)] = attached
     assert isinstance(
-        handler, run_module.gg.LocalStorageHandler
+        handler, run_storage.gg.LocalStorageHandler
     ), "The run must store its events locally"
-    assert scopes == ["flowgames"], "Every FlowGames event must be stored"
+    assert scopes == [
+        "flowgames",
+        "flowgames_payloads",
+    ], "Every FlowGames event, payloads kept off W&B included, must be stored"
     assert (
         "/tmp/rlq-run" in handler.name
     ), "Each run folder needs its own handler name"
@@ -410,3 +413,45 @@ def test_environment_relays_the_image_pair() -> None:
     assert (
         Topics.VISION_IMAGES in subs
     ), "The env must hold the pair the viewer pulls"
+
+
+@pytest.mark.parametrize(
+    ("storage", "expected"),
+    [
+        ({"enabled": False, "image_period_s": 0.5}, {}),
+        (
+            {"enabled": True, "image_period_s": 0.1, "flow_period_s": None},
+            {
+                "log_full_s": {"image": 0.1, "flow": None},
+                "log_full_wandb": True,
+            },
+        ),
+        (
+            {
+                "enabled": True,
+                "image_period_s": 0.1,
+                "flow_period_s": 0.1,
+                "wandb_payloads": False,
+            },
+            {
+                "log_full_s": {"image": 0.1, "flow": 0.1},
+                "log_full_wandb": False,
+            },
+        ),
+    ],
+)
+def test_storage_sets_the_vision_capture(
+    storage: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Storage arms the capture periods and the payloads' W&B routing."""
+    assert (
+        run_storage.storage_vision_overrides(storage) == expected
+    ), f"Unexpected vision overrides for {storage}"
+
+
+def test_rl_quieting_keeps_its_payloads_in_wandb() -> None:
+    """rl_quieting's default storage still sends its pairs to W&B."""
+    vision = _run()["process_configs"][Nodes.VISION]["config"]
+    assert (
+        vision["log_full_wandb"] is True
+    ), "rl_quieting's captured pairs must keep reaching W&B"

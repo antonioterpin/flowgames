@@ -160,7 +160,10 @@ config:
 
 The log is large (~0.5 MB per second of run, mostly debug lines and
 timings). The same metrics also stream to W&B unless
-`FLOWGAMES_USE_WANDB=false`.
+`FLOWGAMES_USE_WANDB=false`, and so do the captured pairs and fields while
+`storage.wandb_payloads` is true (the default here); false keeps them in
+the run folder only (`flowgames_payloads` scope, see
+`experiments/shared/run_storage.py`).
 
 ## Plots
 

@@ -373,6 +373,57 @@ def test_compute_flow_real_estimator_shapes(
     assert flow.shape == (32, 32, 2), "Flow must match the configured size."
 
 
+@pytest.mark.parametrize(
+    ("metrics", "expected"),
+    [(None, None), ({}, None), ({"q_values": [[0.25, 1.5]]}, [0.25, 1.5])],
+)
+def test_flow_logits_follow_the_router_q_values(
+    patch_image_publisher_deps: None,
+    monkeypatch: pytest.MonkeyPatch,
+    minimal_config: dict[str, object],
+    metrics: dict | None,
+    expected: list[float] | None,
+) -> None:
+    """A routing estimator's per-member scores of the last flow are exposed.
+
+    ART of PIV returns its router's scores as the ``q_values`` metric (the
+    logits, for a classification router); other estimators return none.
+    """
+
+    def make_estimator(*args: object, **kwargs: object) -> tuple:
+        trained, create, compute, model = dummy_make_estimator(*args, **kwargs)
+
+        def compute_with_metrics(*inputs: object) -> tuple:
+            state, _ = compute(*inputs)  # type: ignore[operator]
+            if metrics is None:
+                return state, None
+            return state, {k: jnp.asarray(v) for k, v in metrics.items()}
+
+        return trained, create, compute_with_metrics, model
+
+    for target in ("publisher", "estimators"):
+        monkeypatch.setattr(
+            f"flowgames.vision.{target}.make_estimator", make_estimator
+        )
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+    img = jnp.zeros((256, 256), dtype=jnp.float32)
+    pub.compute_flow(img, img)
+
+    logits = pub.flow_logits()
+    if expected is None:
+        assert (
+            logits is None
+        ), f"A non-routing estimator has no logits: {logits}"
+    else:
+        assert logits is not None, "A routing estimator must expose logits."
+        np.testing.assert_allclose(logits, expected, err_msg="Router logits")
+
+
 def test_compute_seeding_density_real_estimator_shapes(
     patch_image_publisher_for_real_estimators: None,
     minimal_config: dict[str, object],

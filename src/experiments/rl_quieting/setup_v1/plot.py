@@ -3,7 +3,7 @@ r"""Plot an rl_quieting run from what its output folder stored.
 A run with ``storage.enabled`` leaves ``log.jsonl`` (every metric,
 including the reward each step and the reset baseline), the camera pairs
 under ``images/`` and the flow fields under ``vector_fields/``
-(:func:`experiments.rl_quieting.setup_v1.run.attach_run_storage`). This
+(:func:`experiments.shared.run_storage.attach_run_storage`). This
 script draws, into ``<run>/plots/`` by default:
 
 - ``rewards.png``: the reward at each step, per episode, with its running

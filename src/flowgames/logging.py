@@ -22,6 +22,12 @@ LogValue = NDArray[np.generic] | int | float | np.number
 #: ``attach_console``).
 CONSOLE_HANDLER_NAME = "flowgames.console"
 
+#: Root of the scope tree full payloads (camera images, flow fields) go to
+#: when they should stay out of W&B: the environment's W&B handler listens to
+#: ``flowgames`` only, while a run's local storage listens to both trees (see
+#: :func:`log_payload`).
+PAYLOAD_SCOPE = "flowgames_payloads"
+
 
 @dataclass
 class LoggingState:
@@ -47,6 +53,8 @@ class LoggingState:
     episodic_enabled: bool = True
     summary_logger: gg.GogglesLogger | None = None
     episodic_logger: gg.GogglesLogger | None = None
+    # Loggers on the PAYLOAD_SCOPE tree, by scope, created on first use.
+    payload_loggers: dict[str, gg.GogglesLogger] = field(default_factory=dict)
 
 
 # Initialize logging_state
@@ -204,6 +212,8 @@ def log_payload(
     prefix: str,
     kind: Literal["image", "vector_field"],
     logger_type: Literal["summary", "episodic"] = "episodic",
+    *,
+    wandb: bool = True,
 ) -> None:
     """Log a full tensor payload as a typed goggles event.
 
@@ -220,6 +230,11 @@ def log_payload(
         prefix: Event name (e.g. ``"vision/image1"``).
         kind: Which goggles event type to emit.
         logger_type: "summary" or "episodic" to select the logger.
+        wandb: Emit on the component's own ``flowgames`` scope, which W&B
+            receives. When False the payload goes to the matching scope
+            under :data:`PAYLOAD_SCOPE` instead (same step sequence), which
+            only handlers attached to that tree -- a run's local storage --
+            record.
     """
     now = time.perf_counter()
     with logging_state.lock:
@@ -243,6 +258,8 @@ def log_payload(
             ), "Episode start time must be set by design"
         if logger is None:
             return  # No logger set, skip logging
+        if not wandb:
+            logger = _payload_logger(logger_type)
         emit = logger.image if kind == "image" else logger.vector_field
         emit(
             value,
@@ -250,6 +267,33 @@ def log_payload(
             name=prefix,
             custom_step={"time": now - start_time},
         )
+
+
+def _payload_logger(
+    logger_type: Literal["summary", "episodic"],
+) -> gg.GogglesLogger:
+    """The :data:`PAYLOAD_SCOPE` twin of the component's current logger.
+
+    Called with ``logging_state.lock`` held.
+
+    Args:
+        logger_type: "summary" or "episodic" to select the logger.
+
+    Returns:
+        The logger on ``flowgames_payloads.summary.<name>`` or
+        ``flowgames_payloads.episode<N>.<name>``, created on first use.
+    """
+    period = (
+        "summary"
+        if logger_type == "summary"
+        else f"episode{logging_state.episode_number}"
+    )
+    scope = f"{PAYLOAD_SCOPE}.{period}.{logging_state.name}"
+    logger = logging_state.payload_loggers.get(scope)
+    if logger is None:
+        logger = gg.get_logger(scope, scope=scope, with_metrics=True)
+        logging_state.payload_loggers[scope] = logger
+    return logger
 
 
 def log_value(

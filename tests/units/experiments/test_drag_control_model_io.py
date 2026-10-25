@@ -26,7 +26,7 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
     """The PPO agent config carries the load path and the eval flag."""
     configs = build_process_configs_v0(
         agent_type="ppo",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=2,
@@ -61,7 +61,7 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
 
     fresh = build_process_configs_v0(
         agent_type="ppo",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=2,
@@ -89,7 +89,7 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
     configs = build_process_configs_v1(
         agent_type="dreamer",
         layout=layout,
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=2,
@@ -111,7 +111,7 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
         build_process_configs_v1(
             agent_type="dreamer",
             layout=layout,
-            flow_field=False,
+            observations=frozenset({"torque.filtered"}),
             estimator="dis_jax",
             vision_overrides=None,
             max_episodes=2,
@@ -126,7 +126,7 @@ def test_v0_sac_config_carries_episode_training_options() -> None:
     """SAC config carries its training options and the eval switch."""
     configs = build_process_configs_v0(
         agent_type="sac",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=3,
@@ -171,7 +171,7 @@ def test_v0_sac_config_carries_episode_training_options() -> None:
 
     evaluating = build_process_configs_v0(
         agent_type="sac",
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=3,

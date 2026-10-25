@@ -144,13 +144,13 @@ def test_overrides_edit_the_composed_config() -> None:
 
 
 def _shipped_vision_section(
-    setup: str, *, agent_flow: bool = True
+    setup: str, *, observations: str = "[torque,flow]"
 ) -> dict[str, Any]:
     """The vision section of a setup's shipped Hydra config.
 
     Args:
         setup: ``"setup_v0"`` or ``"setup_v1"``.
-        agent_flow: Resolved value for the selected agent's flow option.
+        observations: The selected agent's ``agent.observations`` override.
 
     Returns:
         The resolved ``vision`` section as a plain dict.
@@ -163,7 +163,7 @@ def _shipped_vision_section(
             config_name="config",
             overrides=[
                 "vision.flow_input_height=256",
-                f"agent.flow={str(agent_flow).lower()}",
+                f"agent.observations={observations}",
             ],
         )
     section = cast(dict[str, Any], cfg.vision)
@@ -183,7 +183,8 @@ def _process_configs_for_demand(
 
     Args:
         setup: Drag-control setup name, either ``setup_v0`` or ``setup_v1``.
-        flow_field: Whether the agent requires the flow observation.
+        flow_field: Whether the agent observes the flow grid (besides the
+            filtered torque).
         vision: Explicit vision publish and logging controls.
 
     Returns:
@@ -191,7 +192,11 @@ def _process_configs_for_demand(
     """
     common = {
         "agent_type": "ppo",
-        "flow_field": flow_field,
+        "observations": (
+            frozenset({"torque.filtered", "vision.flow"})
+            if flow_field
+            else frozenset({"torque.filtered"})
+        ),
         "estimator": "dis_jax",
         "vision_overrides": vision,
         "max_episodes": 1,
@@ -247,11 +252,11 @@ def test_shipped_agent_without_flow_omits_vision_process(setup: str) -> None:
     configs = _process_configs_for_demand(
         setup,
         flow_field=False,
-        vision=_shipped_vision_section(setup, agent_flow=False),
+        vision=_shipped_vision_section(setup, observations="[torque]"),
     )
     assert (
         "vision" not in configs
-    ), "The shipped agent.flow=false config must omit vision."
+    ), "The shipped torque-only config must omit vision."
 
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
@@ -422,13 +427,15 @@ def test_shipped_flow_diagnostics_follow_agent_demand(setup: str) -> None:
         config_module=f"experiments.drag_control.{setup}.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config", overrides=["agent.flow=false"])
+        cfg = compose(
+            config_name="config", overrides=["agent.observations=[torque]"]
+        )
     assert (
         cfg.vision.publish.flow is False
-    ), "Default flow publication must follow agent.flow=false."
+    ), "Default flow publication must follow a flow-free observation set."
     assert (
         cfg.vision.log.flow is False
-    ), "Default flow logging must follow agent.flow=false."
+    ), "Default flow logging must follow a flow-free observation set."
 
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
@@ -449,7 +456,7 @@ def test_explicit_hydra_flow_diagnostics_override_agent_default(
     ):
         cfg = compose(
             config_name="config",
-            overrides=["agent.flow=false", "vision.log.flow=true"],
+            overrides=["agent.observations=[torque]", "vision.log.flow=true"],
         )
     assert (
         cfg.vision.publish.flow is False
@@ -463,7 +470,7 @@ def test_v0_process_configs_resolve_devices_through_the_loader() -> None:
     """Device configs are loaded dicts and the obs follow the vision keys."""
     configs = build_process_configs_v0(
         agent_type="ppo",
-        flow_field=True,
+        observations=frozenset({"torque.filtered", "vision.flow"}),
         estimator="dis_jax",
         vision_overrides={"flow_height": 8, "flow_width": 12},
         max_episodes=1,
@@ -511,7 +518,7 @@ def test_v1_process_configs_inject_the_layout() -> None:
     configs = build_process_configs_v1(
         agent_type="dreamer",
         layout=layout,
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=1,

@@ -131,3 +131,31 @@ def test_estimator_input_prefers_the_configured_shape() -> None:
         32,
         48,
     ), "explicit estimator input keys must win over the camera frame"
+
+
+@pytest.mark.parametrize("wandb", [True, False])
+def test_full_payload_logging_forwards_the_wandb_choice(
+    monkeypatch: pytest.MonkeyPatch, wandb: bool
+) -> None:
+    """Every payload of a due set goes out with the node's W&B choice."""
+    forwarded: list[bool] = []
+
+    def _record_log(**kwargs: Any) -> None:
+        forwarded.append(kwargs["wandb"])
+
+    monkeypatch.setattr(camera_launcher, "log_payload", _record_log)
+    monkeypatch.setattr(camera_launcher.time, "perf_counter", lambda: 1.0)
+
+    camera_launcher._log_full_payloads_if_due(
+        stream="image",
+        payloads=(
+            (object(), "camera/image1", "image"),
+            (object(), "camera/image2", "image"),
+        ),
+        now=1.0,
+        full_log_periods={"image": 0.1},
+        next_full_log={"image": 0.5},
+        wandb=wandb,
+    )
+
+    assert forwarded == [wandb] * 2, f"Expected {[wandb] * 2}, got {forwarded}"

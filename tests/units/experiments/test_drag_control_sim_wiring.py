@@ -129,7 +129,7 @@ def test_torque_node_gets_the_sim_clean_config(
     if setup == "setup_v0":
         configs = build_process_configs_v0(
             agent_type="dreamer",
-            flow_field=False,
+            observations=frozenset({"torque.filtered"}),
             estimator="dis_jax",
             vision_overrides=None,
             max_episodes=1,
@@ -146,7 +146,7 @@ def test_torque_node_gets_the_sim_clean_config(
                 cylinder_ids=[1],
                 cylinder_max_rpm=150.0,
             ),
-            flow_field=False,
+            observations=frozenset({"torque.filtered"}),
             estimator="dis_jax",
             vision_overrides=None,
             max_episodes=1,

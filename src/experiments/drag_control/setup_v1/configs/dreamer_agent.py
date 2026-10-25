@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
-from experiments.drag_control.shared.agents_config import (
-    drag_control_observations,
-)
 from experiments.shared.agent_builders import build_dreamer_config
 
 
@@ -17,7 +14,7 @@ def build_dreamer_agent_config(
     *,
     action_dim: int,
     motor_speed_dim: int,
-    flow_field: bool,
+    observations: Collection[str],
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -34,7 +31,8 @@ def build_dreamer_agent_config(
             count); propellers are not commanded by the agent.
         motor_speed_dim: Width of the published motor-speed array (the
             motor node's motor count).
-        flow_field: Whether the agent observes the flow grid.
+        observations: The agent's optional observation topics (the flow
+            grid, the filtered torque).
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of episodes for the run.
@@ -55,9 +53,7 @@ def build_dreamer_agent_config(
         agents=Agents,
         action_dim=action_dim,
         motor_speed_dim=motor_speed_dim,
-        observations=drag_control_observations(
-            topics=Topics, flow_field=flow_field
-        ),
+        observations=observations,
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

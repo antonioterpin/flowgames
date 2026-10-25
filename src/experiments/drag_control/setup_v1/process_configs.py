@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from experiments.drag_control.setup_v1.configs.agents import Agents
@@ -52,7 +52,7 @@ def build_process_configs(
     *,
     agent_type: str,
     layout: MotorLayout,
-    flow_field: bool,
+    observations: Collection[str],
     estimator: str,
     vision_overrides: dict[str, Any] | None,
     max_episodes: int,
@@ -76,7 +76,9 @@ def build_process_configs(
         agent_type: ``"ppo"``, ``"sac"``, ``"dreamer"``, or ``"oracle"``.
         layout: Resolved motor layout (sets the agent action dim and the
             width of the published motor-speed observation).
-        flow_field: Whether the agent observes the flow grid.
+        observations: The agent's optional observation topics (the flow
+            grid, the filtered torque); observing the flow launches the
+            vision node.
         estimator: Flow-field estimator name (a variant under
             ``shared/configs/flow_estimators`` or the shared default).
         vision_overrides: Edits applied to the composed vision config
@@ -115,7 +117,7 @@ def build_process_configs(
         overrides=vision_overrides,
     )
     vision_config, vision_required = resolve_vision_config_demand(
-        vision_config, flow_required=flow_field
+        vision_config, flow_required=Topics.VISION_FLOW in observations
     )
     flow_shape = (
         int(vision_config["flow_height"]),
@@ -128,7 +130,7 @@ def build_process_configs(
         agent_cfg: dict[Any, Any] = build_ppo_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
@@ -142,7 +144,7 @@ def build_process_configs(
         agent_cfg = build_sac_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
@@ -162,7 +164,7 @@ def build_process_configs(
         agent_cfg = build_oracle_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
             sine=parse_sine({"bias": 0.0, **oracle_sine}, context="agent.sine"),
         )
@@ -170,7 +172,7 @@ def build_process_configs(
         agent_cfg = build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
-            flow_field=flow_field,
+            observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
