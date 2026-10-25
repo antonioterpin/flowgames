@@ -339,7 +339,7 @@ class CanBusLock:
         import fcntl  # noqa: PLC0415 - Linux only, so not at import time
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o666)
+        fd = self._open_lock_file()
         mode = fcntl.LOCK_SH if self.role == "run" else fcntl.LOCK_EX
         try:
             fcntl.flock(fd, mode | fcntl.LOCK_NB)
@@ -348,6 +348,28 @@ class CanBusLock:
             os.close(fd)
             raise CanBusBusyError(message) from None
         self._fd = fd
+
+    def _open_lock_file(self) -> int:
+        """Opens the lock file, creating it only when it does not exist.
+
+        The file outlives the process that created it, so on a shared
+        machine it often belongs to another user. Linux's
+        ``fs.protected_regular`` refuses an ``O_CREAT`` open of another
+        user's file in a sticky shared directory such as /tmp, even a
+        readable one, so an existing file is opened without ``O_CREAT``.
+
+        Returns:
+            A read-only descriptor of the lock file.
+        """
+        try:
+            return os.open(self.path, os.O_RDONLY)
+        except FileNotFoundError:
+            pass
+        try:
+            return os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o666)
+        except PermissionError:
+            # Another user created it between the two opens.
+            return os.open(self.path, os.O_RDONLY)
 
     def _refusal(self, fd: int) -> str:
         """Says who holds the lock this role was refused.

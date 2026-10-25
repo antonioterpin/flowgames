@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from experiments.drag_control.setup_v1.build_config import MotorLayout
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
     build_dreamer_agent_config,
@@ -20,16 +19,16 @@ from experiments.drag_control.setup_v1.configs.ppo_agent import (
 from experiments.drag_control.setup_v1.configs.sac_agent import (
     build_sac_agent_config,
 )
-from experiments.drag_control.shared.agent_spec import (
-    resolve_agent_launcher,
-)
-from experiments.drag_control.shared.node_configs import (
+from experiments.shared.agent_spec import resolve_agent_launcher
+from experiments.shared.composition import load_shared_config
+from experiments.shared.motor_layout import MotorLayout
+from experiments.shared.node_configs import (
     load_filter_bank_config,
     load_vision_config,
     resolve_vision_config_demand,
 )
-from experiments.shared.composition import load_shared_config
 from experiments.shared.sim_channel import torque_sensor_config
+from experiments.shared.sine import parse_sine
 
 
 def _motors_config(layout: MotorLayout) -> dict[str, Any]:
@@ -94,7 +93,8 @@ def build_process_configs(
         sac_buffer_size: SAC replay-buffer capacity (also the size of the
             replay file a run persists for resuming).
         oracle_sine: The oracle's ``sine`` section (``amp``,
-            ``freq_hz``); required exactly for ``agent_type="oracle"``.
+            ``freq_hz``, optional ``bias``); required exactly for
+            ``agent_type="oracle"``.
         agent_load_model: Optional saved model/checkpoint the agent
             evaluates or resumes from.
         agent_eval: Run the loaded model deterministically instead of
@@ -164,8 +164,7 @@ def build_process_configs(
             motor_speed_dim=layout.n_total,
             flow_field=flow_field,
             flow_shape=flow_shape,
-            sine_amp=float(oracle_sine["amp"]),
-            sine_freq_hz=float(oracle_sine["freq_hz"]),
+            sine=parse_sine({"bias": 0.0, **oracle_sine}, context="agent.sine"),
         )
     else:
         agent_cfg = build_dreamer_agent_config(
@@ -211,7 +210,9 @@ def build_process_configs(
         Nodes.FILTER: {
             "type": "filter_bank",
             "launch_fn_name": "launch_filter_bank",
-            "config": load_filter_bank_config(),
+            "config": load_filter_bank_config(
+                previous_action_dim=layout.n_cylinders
+            ),
         },
         Agents.AGENT_0: {
             "type": "agent",

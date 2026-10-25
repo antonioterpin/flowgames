@@ -55,3 +55,21 @@ overlay section is named after a config file's stem and deep-merges over
 that config wherever it is loaded -- the shared experiment configs, the
 diagnostics, and the dashboard all layer it. See
 `docs/hw_diagnostics/local-config.md` for the fresh-install walkthrough.
+
+## No absolute filesystem paths in committed configs
+
+A committed config never names a path that exists on one machine only (a
+home directory, a training workspace). Two cases cover what it needs:
+
+- **Model weights** are W&B model artifacts, referenced by a
+  `wandb://entity/project/name:version[/subpath]` URI in the estimator's
+  `load_from`; FlowGym downloads them on first use. Pin an explicit
+  version, not `latest`, so a run is reproducible. The weights move to
+  Hugging Face once the project is open-sourced.
+- **Machine-specific paths** (vendor libraries, device nodes) are
+  `local.yaml` values, with a `null` sentinel in the committed config as
+  above.
+
+Comments in a config say what a file is and how to use it, not figures that
+change with the checkpoint (seeds, steps, scores, crop coordinates); those
+belong in the artifact's metadata.

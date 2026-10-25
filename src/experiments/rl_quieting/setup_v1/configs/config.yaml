@@ -1,0 +1,69 @@
+defaults:
+  - agent: dreamer
+  - cylinders: one
+  - propellers: two
+  - reward: quieting
+  - region: full
+  - _self_
+  # The cylinder collection's camera crop over the shared one (null keeps the
+  # shared camera); after _self_ so it also sets the estimator's input shape.
+  - camera: cylinder_collection
+
+# Serve the browser viewer (configs/viewer.yaml: the camera pair, the flow
+# and one panel per motor) at http://<host>:9925.
+viewer: false
+# (height, width) the camera pair is published at while the viewer is on:
+# the full ~2 MB pair would exceed the bus' large-message throughput. The
+# stored images keep the full resolution.
+viewer_image_shape: [226, 289]
+
+# Store the run's log in its output folder: log.jsonl with every metric
+# (the reward each step, the reset baseline, flow statistics), the camera
+# pair under images/ and the flow field under vector_fields/ every
+# `*_period_s` seconds (null stores none). A full pair is ~2 MB.
+storage:
+  enabled: true
+  image_period_s: 2.0
+  flow_period_s: 0.5
+
+# One episode is 60 s at the 30 Hz env rate.
+max_steps_per_episode: 1800
+# Seconds the reset waits for the flow to settle before the reward
+# baseline is collected.
+reset_settle_s: 60.0
+# Max cylinder RPM; the agent's [-1, 1] action scales to it.
+cylinder_max_rpm: 150.0
+
+# The reset-time baseline, used when the reward's reference is
+# `baseline`: after the settle, `skip_samples` flow fields prime the
+# metric (a temporal quantity's running mean), then `n_samples` are
+# averaged into the reference the reward scores against.
+baseline:
+  skip_samples: 30
+  n_samples: 90
+
+# The vision node: values here edit the shared component config before
+# loading (shared/configs/vision.yaml carries the defaults). The flow
+# stream always publishes: the reward reads it even when the agent does
+# not observe it.
+vision:
+  flow_input_height: 512
+  flow_input_width: 512
+  flow_height: 16
+  flow_width: 16
+  publish:
+    image: false
+    flow: true
+  log:
+    flow: true
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: rl_quieting
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

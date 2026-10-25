@@ -24,10 +24,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from experiments.drag_control.setup_v1.build_config import (
-    MotorLayout,
-    build_motor_layout,
-)
 from experiments.drag_control.setup_v1.configs.dreamer_agent import (
     build_dreamer_agent_config,
 )
@@ -35,6 +31,7 @@ from experiments.drag_control.setup_v1.configs.network import Topics
 from experiments.drag_control.setup_v1.configs.ppo_agent import (
     build_ppo_agent_config,
 )
+from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from flowgames.actuation.controller import ActuationController
 from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
 from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator

@@ -60,6 +60,7 @@ def dummy_make_estimator(
     estimator_config: object,
     image_shape: tuple[int, ...],
     estimate_shape: tuple[int, ...],
+    load_from: str | None = None,
 ) -> tuple[object, object, object, object]:
     """Dummy replacement for flowgym.make.make_estimator.
 

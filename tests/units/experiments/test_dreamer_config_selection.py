@@ -17,13 +17,11 @@ from omegaconf import OmegaConf
 from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs as build_process_configs_v0,
 )
-from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
-from experiments.drag_control.shared.agent_builders import (
-    DEFAULT_DREAMER_CONFIGS,
-)
+from experiments.shared.agent_builders import DEFAULT_DREAMER_CONFIGS
+from experiments.shared.motor_layout import build_motor_layout
 
 
 def _dreamer_agent_config(setup: str, **kwargs: Any) -> dict[str, Any]:

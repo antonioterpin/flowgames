@@ -368,7 +368,8 @@ class ImagePublisher(ComponentNode):
         width = self.config.get("flow_width")
         if height is not None and width is not None:
             return int(height), int(width)
-        # The estimator's output: its input frame, resized by its own steps.
+        # The estimator's output: its input frame, resized or cropped by its
+        # own steps.
         shape = (
             int(self.config.get("flow_input_height", self.camera.height)),
             int(self.config.get("flow_input_width", self.camera.width)),
@@ -378,7 +379,7 @@ class ImagePublisher(ComponentNode):
             estimator.get("config", {}) if isinstance(estimator, dict) else {}
         )
         for step in steps.get("preprocess", []):
-            if step.get("name") == "resize_image":
+            if step.get("name") in ("resize_image", "crop_special"):
                 shape = (int(step["target_height"]), int(step["target_width"]))
                 break
         for step in steps.get("postprocess", []):
@@ -628,6 +629,18 @@ class ImagePublisher(ComponentNode):
             flow = flow[0]
 
         return flow
+
+    def flow_choice(self) -> int | None:
+        """The member a routing estimator (ART of PIV) chose for the last flow.
+
+        Returns:
+            The chosen member's index in the estimator's library, or None
+            when the flow estimator does not route.
+        """
+        state = getattr(self, "ff_estimator_state", None)
+        if not isinstance(state, dict) or "choices" not in state:
+            return None
+        return int(np.asarray(state["choices"]).reshape(-1)[-1])
 
     @staticmethod
     def _compute_seeding_density(

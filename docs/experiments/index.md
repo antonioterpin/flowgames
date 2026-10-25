@@ -16,6 +16,7 @@ setup_v0/drag_control
 setup_v0/open_loop_optimization
 setup_v0/replay
 setup_v1/drag_control
+setup_v1/rl_quieting
 setup_v1/open_loop_optimization
 setup_v1/replay
 ```
@@ -50,10 +51,12 @@ src/experiments/
 ```
 
 A module belongs in `shared/` only when more than one experiment imports it;
-code used by a single experiment lives under that experiment's `shared/`. For
-example, the PPO/SAC/Dreamer launchers and filter factories under
-`drag_control/shared/`, the solver layer under `open_loop_optimization/shared/`,
-and the replay agent under `replay/shared/`.
+code used by a single experiment lives under that experiment's `shared/`, and
+an experiment never imports another one. For example, the cylinder setup's motor
+layout, node-config composition, single-agent builders, filter factories,
+scripted-sine oracle and launcher registry live in `shared/` (drag_control,
+rl_quieting and foil_control use them), while the solver layer stays under
+`open_loop_optimization/shared/` and the replay agent under `replay/shared/`.
 
 ### Which setup?
 
@@ -128,6 +131,7 @@ Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
 | Experiment | Description |
 |---|---|
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
+| [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
@@ -171,7 +175,7 @@ When adding new reward functions, agents, or other utilities:
   - Rewards → `shared/rewards.py`
   - Data collection → `shared/data_collection.py`
   - Cross-experiment agents → `shared/agents/` (e.g. the sine agent)
-  - Experiment-specific code → that experiment's `shared/` (e.g. `drag_control/shared/filters.py`, the PPO/Dreamer launchers)
+  - Experiment-specific code → that experiment's `shared/` (e.g. `open_loop_optimization/shared/`'s solvers)
 - Document parameterization so other experiments can reuse it.
 
 ### Adding a new observation or action filter

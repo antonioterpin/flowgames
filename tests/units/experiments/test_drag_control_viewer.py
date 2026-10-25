@@ -28,14 +28,11 @@ from experiments.drag_control.setup_v1.build_config import (
     build_env_config as build_env_config_v1,
 )
 from experiments.drag_control.setup_v1.build_config import (
-    build_motor_layout,
-)
-from experiments.drag_control.setup_v1.build_config import (
     build_viewer_config as build_viewer_config_v1,
 )
-from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.composition import load_shared_config
-from experiments.shared.viewer import VIEWER_AGENT_ID
+from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.viewer import VIEWER_AGENT_ID, maybe_add_viewer
 
 
 def test_v0_viewer_overlays_the_cylinder_on_the_maxon_cap() -> None:

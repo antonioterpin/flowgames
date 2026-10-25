@@ -22,7 +22,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.drag_control.setup_v1.build_config import build_motor_layout
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
@@ -36,6 +35,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 _PROPELLERS = build_motor_layout(

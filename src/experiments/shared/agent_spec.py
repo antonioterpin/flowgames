@@ -1,4 +1,4 @@
-"""Shared agent-type → launcher-name mapping for drag_control.
+"""Shared agent-type → launcher-name mapping for single-agent experiments.
 
 The per-setup PPO/SAC/Dreamer builders have setup-specific signatures
 (different obs shapes, different ``action_dim`` handling) so they stay in

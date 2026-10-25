@@ -1,12 +1,18 @@
-"""Launcher function registry shared by drag_control setups."""
+"""Launcher registry for experiments on the cylinder setup.
 
+The device nodes (actuators, camera, torque sensor), the identity filter
+bank that relays the previous action, the RL agents, and the scripted-sine
+oracle baseline.
+"""
+
+import functools
 from collections.abc import Callable
 from typing import Any
 
 from tinyros import TinyNetworkConfig
 
-from experiments.drag_control.shared.agents.oracle import launch_oracle_agent
-from experiments.drag_control.shared.filters import identity_filter_factory
+from experiments.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.filters import identity_filter_factory
 from flowgames.actuation import launch_actuator
 from flowgames.agents.types import AgentsConfig
 from flowgames.aux_nodes.filter_bank import (
@@ -23,16 +29,22 @@ def launch_filter_bank(
 ) -> None:
     """Filter bank launcher with the identity filter pre-bound.
 
+    The config's ``previous_action_dim`` (see
+    :func:`experiments.shared.node_configs.load_filter_bank_config`) sets
+    the width of the zero the relay bootstraps each episode with.
+
     Args:
         config: Filter-bank node configuration dict.
         agents_config: Agent wiring config passed through to the node.
         network_config: TinyROS network configuration for the node.
     """
+    node_config = dict(config)
+    width = node_config.pop("previous_action_dim", None)
     _launch_filter_bank_base(
-        config,
+        node_config,
         agents_config,
         network_config,
-        filter_fn_factory=identity_filter_factory,
+        filter_fn_factory=functools.partial(identity_filter_factory, width),
     )
 
 

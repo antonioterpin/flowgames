@@ -1,0 +1,15 @@
+# Scripted-sine baseline: no learning, every cylinder follows
+# bias + amp * sin(2 pi freq_hz t) through the same env, reset and reward
+# as Dreamer, and each episode's mean reward is logged for comparison.
+type: oracle
+max_episodes: 2
+# Optional observations (`flow`, `torque`); the oracle ignores them, but
+# they decide which sensors run, so keep them as the run being compared.
+observations: [flow]
+# The flow estimator behind vision.flow, which the reward scores.
+estimator: art_of_piv_cylinder_rpm_photo
+# Normalized command; |amp| + |bias| <= 1.
+sine:
+  amp: 1.0
+  bias: 0.0
+  freq_hz: 3.0

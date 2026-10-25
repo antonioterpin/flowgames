@@ -1,0 +1,11 @@
+# Quiet the unsteadiness: minimize the mean departure of the flow from
+# its running mean (~1 / fluctuation_alpha steps), relative to the reset
+# baseline. Unlike `quieting`, a steady fast stream scores well; only the
+# wake's fluctuations are penalized.
+quantity: fluctuation
+reduce: mean
+sense: minimize
+reference: baseline
+normalize: true
+scale: 1.0
+fluctuation_alpha: 0.05

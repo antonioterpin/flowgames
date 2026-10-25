@@ -26,12 +26,12 @@ from experiments.drag_control.setup_v1.build_config import (
     build_env_config as build_env_config_v1,
 )
 from experiments.drag_control.setup_v1.build_config import (
-    build_motor_layout,
     fill_simulation_defaults,
 )
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
+from experiments.shared.motor_layout import build_motor_layout
 from flowgames import settings
 
 

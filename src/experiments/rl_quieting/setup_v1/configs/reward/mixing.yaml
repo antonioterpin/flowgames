@@ -1,0 +1,9 @@
+# The opposite objective, for contrast: maximize the unsteadiness in the
+# region, relative to the reset baseline.
+quantity: fluctuation
+reduce: mean
+sense: maximize
+reference: baseline
+normalize: true
+scale: 1.0
+fluctuation_alpha: 0.05

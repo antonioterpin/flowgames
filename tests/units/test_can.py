@@ -23,6 +23,7 @@ with the same text, which one reassembler rebuilds from its 8-byte frames,
 parsing what is left of a dump that lost frames rather than raising.
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -374,6 +375,83 @@ def test_the_lock_file_is_per_channel_in_the_lock_directory(
             tmp_path / "flowgames-can-3.lock"
         ), f"Channel 3's lock must be in the lock directory, got {run.path}"
         assert run.path.exists(), "Holding the lock must create its file"
+
+
+def _refuse_creating_existing_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[int]:
+    """Make ``os.open`` refuse O_CREAT on an existing file, as Linux does.
+
+    With ``fs.protected_regular``, opening another user's file in a sticky
+    shared directory such as /tmp with O_CREAT is refused even when the
+    file is readable, so the second user of a machine meets this.
+
+    Returns:
+        The flags of every ``os.open`` call, in order.
+    """
+    real_open = os.open
+    calls: list[int] = []
+
+    def protected_open(path: Any, flags: int, mode: int = 0o777) -> int:
+        calls.append(flags)
+        if flags & os.O_CREAT and Path(path).exists():
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(can.os, "open", protected_open)
+    return calls
+
+
+def test_another_users_lock_file_can_be_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock file someone else created is opened, not re-created."""
+    (tmp_path / "flowgames-can-0.lock").touch()
+    _refuse_creating_existing_files(monkeypatch)
+
+    with can.CanBusLock(0, "run", lock_dir=tmp_path) as run:
+        assert run.held, "An existing lock file must not need O_CREAT"
+
+
+def test_a_missing_lock_file_is_still_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first user of a channel creates its lock file."""
+    calls = _refuse_creating_existing_files(monkeypatch)
+
+    with can.CanBusLock(0, "run", lock_dir=tmp_path) as run:
+        assert run.held, "The first user must take the lock"
+        assert run.path.exists(), "The first user must create the lock file"
+    assert any(
+        flags & os.O_CREAT for flags in calls
+    ), "Only a missing lock file may be opened with O_CREAT"
+
+
+def test_a_lock_file_created_meanwhile_is_still_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another user creating the file between the two opens is no error.
+
+    ``can.os`` is the global ``os`` module, so the patched ``open`` must
+    create the other user's file through the real one.
+    """
+    lock_file = tmp_path / "flowgames-can-0.lock"
+    real_open = os.open
+    attempts: list[int] = []
+
+    def racing_open(path: Any, flags: int, mode: int = 0o777) -> int:
+        attempts.append(flags)
+        if len(attempts) == 1:
+            raise FileNotFoundError(2, "No such file", str(path))
+        if flags & os.O_CREAT:
+            os.close(real_open(lock_file, os.O_CREAT | os.O_RDONLY))  # won
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(can.os, "open", racing_open)
+
+    with can.CanBusLock(0, "run", lock_dir=tmp_path) as run:
+        assert run.held, "Losing the creation race must still take the lock"
 
 
 def test_by_default_the_lock_is_in_the_temp_directory(

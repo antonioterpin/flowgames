@@ -1,0 +1,26 @@
+# Viewer config for an rl_quieting run: the static parts, the camera pair
+# and the flow field. build_viewer_config appends one panel per motor of
+# the resolved layout (and the torque, when the agent observes it). `node`
+# names the topic's publisher.
+name: viewer
+host: 0.0.0.0
+port: 9925          # HTTP port the browser connects to
+ui_hz: 10           # browser plot-refresh rate
+pull_hz: 90         # viewer-agent obs-pull rate (3x the 30 Hz components)
+window_seconds: 20  # sliding-window span for the plots
+title: FlowGames viewer (rl quieting, setup v1)
+panels_title: rl quieting
+
+streams:
+  - name: Images
+    topic: vision.images
+    kind: image
+    node: vision
+    transform: image_pair
+  - name: Flow
+    topic: vision.flow
+    kind: flow
+    node: vision
+    transform: flow_viz
+
+panels: []

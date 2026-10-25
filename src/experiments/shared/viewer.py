@@ -1,22 +1,24 @@
-"""Browser-viewer wiring shared by the open_loop_optimization setups.
+"""Browser-viewer wiring shared by the experiments.
 
-``viewer=true`` turns the viewer on for every trial of a sweep. A trial
-registers it as one more agent on its environment: async on observations and
-actions, so it stays out of the barriers the teams synchronize on, and
-non-acting, so it never advances an episode. It displays what the environment
-already holds -- the measurements it subscribes to, and the agent actions it
-caches as it dispatches them -- so the trial's network gains no node and no
-connection.
+``viewer=true`` serves the browser viewer for a run (for every trial, in an
+open-loop sweep). The run registers it as one more agent on its
+environment: async on observations and actions, so it stays out of the
+barriers the agents synchronize on, and non-acting, so it never advances an
+episode. It displays what the environment already holds -- the
+measurements it subscribes to, and the agent actions it caches as it
+dispatches them -- so the run's network gains no node and no connection.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import goggles as gg
 
+from experiments.shared.motor_layout import MotorLayout
 from experiments.shared.rewards import reward_zero
+from flowgames.actuation.units import overlay_scales
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 VIEWER_AGENT_ID: str = "viewer"
@@ -24,7 +26,12 @@ VIEWER_AGENT_ID: str = "viewer"
 _LAUNCH_FN_NAME: str = "launch_viewer_agent"
 _REWARD_KEY: str = f"{VIEWER_AGENT_ID}__zero_reward"
 
-__all__ = ["VIEWER_AGENT_ID", "add_viewer_agent"]
+__all__ = [
+    "VIEWER_AGENT_ID",
+    "add_viewer_agent",
+    "maybe_add_viewer",
+    "motor_layout_panels",
+]
 
 
 def add_viewer_agent(
@@ -59,3 +66,121 @@ def add_viewer_agent(
         else viewer_config
     )
     return sorted(build_stream_config(config).topics)
+
+
+_RewardFn = Callable[..., float]
+
+
+def maybe_add_viewer(
+    viewer_config: dict[str, Any] | None,
+    *,
+    process_configs: dict[str, dict[str, Any]],
+    launcher_fns: Mapping[str, Callable[..., Any]],
+    reward_fns: Mapping[str, _RewardFn],
+) -> tuple[
+    dict[str, Callable[..., Any]],
+    dict[str, _RewardFn],
+    list[str] | None,
+    str | None,
+]:
+    """Optionally register the viewer agent for a single-agent run.
+
+    The launcher and reward registries a setup exposes may be module-level
+    and shared by every run of the process (a multirun executes its jobs
+    in-process), so the viewer is registered on per-run copies and the
+    originals are never mutated.
+
+    Args:
+        viewer_config: The built viewer config, or ``None`` to run
+            without a viewer.
+        process_configs: Per-process configs; gains the viewer process.
+        launcher_fns: The setup's launcher registry (copied, not
+            mutated).
+        reward_fns: The setup's reward registry (copied, not mutated).
+
+    Returns:
+        Tuple of the run's launcher registry, the run's reward registry,
+        the viewer's observation spec, and the viewer's reward key --
+        the last two ``None`` when ``viewer_config`` is ``None``.
+    """
+    launcher_registry: dict[str, Callable[..., Any]] = dict(launcher_fns)
+    reward_registry: dict[str, _RewardFn] = dict(reward_fns)
+    if viewer_config is None:
+        return launcher_registry, reward_registry, None, None
+    reward_fn_keys: dict[str, str] = {}
+    viewer_obs_spec = add_viewer_agent(
+        viewer_config,
+        process_configs=process_configs,
+        launcher_fns=launcher_registry,
+        reward_fns=reward_registry,
+        reward_fn_keys=reward_fn_keys,
+    )
+    return (
+        launcher_registry,
+        reward_registry,
+        viewer_obs_spec,
+        reward_fn_keys[VIEWER_AGENT_ID],
+    )
+
+
+def motor_layout_panels(
+    layout: MotorLayout,
+    *,
+    action_topic: str,
+    speed_topic: str,
+    env_node: str,
+    motors_node: str,
+) -> list[dict[str, Any]]:
+    """One viewer panel per motor of a setup-v1 layout.
+
+    The agent's width-``n_cylinders`` action is applied positionally, so
+    a cylinder command is always attributable: cylinder panels overlay
+    the commanded speed on the measured one, both on an RPM axis (see
+    :func:`overlay_scales`). The trailing propeller channels are never
+    commanded during an episode -- the reset baseline holds them -- so
+    their panels plot the measured speed alone, which makes a propeller
+    drifting off its baseline directly visible.
+
+    Args:
+        layout: Resolved motor layout whose motors each get a panel.
+        action_topic: The agent's commanded-speed topic (held by the env).
+        speed_topic: The motor node's measured-speed topic.
+        env_node: The environment's node name.
+        motors_node: The motor node's name.
+
+    Returns:
+        The panels, in the layout's motor order.
+    """
+    panels: list[dict[str, Any]] = []
+    for position, motor_id in enumerate(layout.motor_ids):
+        is_cylinder = position < layout.n_cylinders
+        cmd_scale, fb_scale = overlay_scales(
+            layout.max_actuation_speed[position]
+        )
+        series: list[dict[str, Any]] = []
+        if is_cylinder:
+            series.append(
+                {
+                    "label": "commanded",
+                    "topic": action_topic,
+                    "kind": "feedback",
+                    "index": position,
+                    "scale": cmd_scale,
+                    "node": env_node,
+                }
+            )
+        series.append(
+            {
+                "label": "measured",
+                "topic": speed_topic,
+                "kind": "feedback",
+                "index": position,
+                "scale": fb_scale,
+                "node": motors_node,
+            }
+        )
+        kind = "cylinder" if is_cylinder else "propeller"
+        panels.append(
+            {"name": f"{kind} {motor_id}", "unit": "rpm", "series": series}
+        )
+    return panels

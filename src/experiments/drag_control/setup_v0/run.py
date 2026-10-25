@@ -36,9 +36,9 @@ from experiments.drag_control.setup_v0.process_configs import (
     build_process_configs,
 )
 from experiments.drag_control.setup_v0.reward_fns import reward_fns
-from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sim_channel import maybe_start_channel
+from experiments.shared.viewer import maybe_add_viewer
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 

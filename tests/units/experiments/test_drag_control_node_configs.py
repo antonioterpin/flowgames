@@ -32,18 +32,16 @@ from experiments.drag_control.setup_v0.reward_fns import reward_fns
 from experiments.drag_control.setup_v1.build_config import (
     build_env_config as build_env_config_v1,
 )
-from experiments.drag_control.setup_v1.build_config import (
-    build_motor_layout,
-)
 from experiments.drag_control.setup_v1.configs import network as network_v1
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
-from experiments.drag_control.shared.node_configs import (
+from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.node_configs import (
     load_filter_bank_config,
     load_vision_config,
 )
-from experiments.drag_control.shared.viewer import maybe_add_viewer
+from experiments.shared.viewer import maybe_add_viewer
 from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
 
@@ -542,9 +540,9 @@ def test_v1_process_configs_inject_the_layout() -> None:
     assert (
         filter_bank["output_topic"] == "agent.previous_action"
     ), "The filter bank must load the shared drag_control config."
-    assert (
-        filter_bank == load_filter_bank_config()
-    ), "Both setups must share one filter-bank config."
+    assert filter_bank == load_filter_bank_config(
+        previous_action_dim=layout.n_cylinders
+    ), "Both setups share one filter-bank config, sized to the action."
 
 
 def test_env_configs_take_the_reset_values_from_the_config() -> None:
