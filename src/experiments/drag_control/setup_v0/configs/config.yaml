@@ -55,11 +55,13 @@ vision:
   flow_input_width: 512
   flow_height: 16
   flow_width: 16
+  # The flow stream follows the agent: published and logged when
+  # agent.observations lists flow.
   publish:
     image: false
-    flow: ${agent.flow}
+    flow: ${observes:${agent.observations},flow}
   log:
-    flow: ${agent.flow}
+    flow: ${observes:${agent.observations},flow}
 
 hydra:
   searchpath:

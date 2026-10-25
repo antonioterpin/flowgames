@@ -70,16 +70,17 @@ Topics are strings that match the topics published by your nodes (defined in the
 def build_drag_control_obs_specs(
     *,
     topics: Any,
-    flow_field: bool,
+    observations: Collection[str],
 ) -> dict[str, list[str]]:
-    """Build observation topic list for the agent."""
-    obs: list[str] = [
-        topics.TORQUE_FILTERED,
-        topics.MOTOR_SPEED,
-        topics.PREVIOUS_ACTION,
-    ]
-    if flow_field:
-        obs = [topics.VISION_FLOW, *obs]
+    """Build observation topic list for the agent.
+
+    ``observations`` holds the optional topics named by
+    ``agent.observations`` (``torque`` -> ``topics.TORQUE_FILTERED``,
+    ``flow`` -> ``topics.VISION_FLOW``).
+    """
+    obs: list[str] = [topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
+    optional = [topics.VISION_FLOW, topics.TORQUE_FILTERED]
+    obs = [t for t in optional if t in observations] + obs
     return {"agent0": obs}
 ```
 
@@ -227,18 +228,12 @@ VIDEO_LOGS: None = None
 def build_drag_control_agents_config(
     *,
     topics: Any,
-    flow_field: bool,
+    observations: Collection[str],
 ) -> AgentsConfig:
     """Build agent configuration for drag_control."""
-    obs_specs = {
-        Agents.AGENT_0: [
-            topics.TORQUE_FILTERED,
-            topics.MOTOR_SPEED,
-            topics.PREVIOUS_ACTION,
-        ]
-    }
-    if flow_field:
-        obs_specs[Agents.AGENT_0].insert(0, topics.VISION_FLOW)
+    obs_specs = build_drag_control_obs_specs(
+        topics=topics, observations=observations
+    )
 
     return AgentsConfig.make(
         obs_barrier=OBS_BARRIER,

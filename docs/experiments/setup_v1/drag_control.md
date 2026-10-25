@@ -14,15 +14,18 @@ layout are both selected from the command line.
 | Cylinder actuator | MyActuator CAN motors (IDs 1..N)  | 1-6 |
 | Propellers        | MyActuator CAN motors (IDs 19..24)| 1-2 |
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier  | 1   |
-| Camera            | Used when `agent.flow=true`       | 1   |
+| Camera            | Used when `agent.observations` lists `flow` | 1   |
 
 All motors communicate over CAN (channel 0, 1 Mbit/s).
 
 ## Control
 
 - **Agent**: one of `ppo`, `sac`, or `dreamer`, selected via `agent=<name>`.
-- **Observation**: torque (always) plus optional flow field from the
-  camera / flow estimator when `agent.flow=true`.
+- **Observation**: the motor speeds and previous action, plus the
+  optional ones `agent.observations` lists: `torque` (the filtered
+  torque, also the reward signal) and `flow` (the flow grid from the
+  camera / flow estimator, which launches the vision node). PPO and SAC
+  default to `[torque, flow]`, Dreamer and the oracle to `[torque]`.
 - **Action**: per-cylinder normalized command in `[-1, 1]`, scaled by
   `max_actuation_speed` on the actuator.
 - **Reward**: drag-based, sign flipped by `mode`:
@@ -72,7 +75,7 @@ Per-agent overrides live under `configs/agent/`:
 # configs/agent/ppo.yaml
 type: ppo
 max_episodes: 60
-flow: true
+observations: [torque, flow]
 estimator: dis_jax
 ```
 
@@ -84,7 +87,7 @@ learning_starts: 100
 train_batch_size: 256
 gradient_steps: -1
 buffer_size: 1000000
-flow: true
+observations: [torque, flow]
 estimator: dis_jax
 ```
 
@@ -97,7 +100,7 @@ interleave with collection run in the reset window instead (see the
 # configs/agent/dreamer.yaml
 type: dreamer
 max_episodes: 10
-flow: false
+observations: [torque]
 estimator: dis_jax
 # Dreamer config blocks merged in order: the fork's model sizes / debug
 # and the FlowGames blocks (flowgames, policy_sync_episode).
@@ -153,7 +156,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v1.run \
-    agent=dreamer cylinders=three agent.flow=true
+    agent=dreamer cylinders=three 'agent.observations=[torque,flow]'
 ```
 
 ### Dreamer observing the ART of PIV router's flow
@@ -169,7 +172,7 @@ it on a GPU apart from Dreamer's.
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock CUDA_VISIBLE_DEVICES=0,1 uv run python -m \
     experiments.drag_control.setup_v1.run \
-    agent=dreamer agent.flow=true \
+    agent=dreamer 'agent.observations=[torque,flow]' \
     agent.estimator=art_of_piv_cylinder_rpm_photo \
     camera=cylinder_collection +vision.gpu=3 \
     'cylinders.cylinder_ids=[3,4,5]' 'propellers.prop_ids=[8,20]' \
@@ -235,5 +238,5 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 - Per-cylinder command & measured speed (RPM)
 - Torque (filtered)
-- Flow-field estimates when `agent.flow=true`
+- Flow-field estimates when `agent.observations` lists `flow`
 - Per-episode reward and score via Goggles / W&B

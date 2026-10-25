@@ -118,7 +118,7 @@ def test_drag_control_relays_a_full_width_previous_action() -> None:
     configs = build_drag_control_v1(
         agent_type="ppo",
         layout=_layout(3),
-        flow_field=False,
+        observations=frozenset({"torque.filtered"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=1,

@@ -31,12 +31,16 @@ from experiments.drag_control.setup_v1.configs.agents import (
 from experiments.drag_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
     Nodes,
+    Topics,
 )
 from experiments.drag_control.setup_v1.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.drag_control.setup_v1.reward_fns import reward_fns
+from experiments.drag_control.shared.agents_config import (
+    drag_control_observations,
+)
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from experiments.shared.sim_channel import maybe_start_channel
@@ -58,7 +62,12 @@ def main(cfg: DictConfig) -> None:
     """
     agent_type: str = str(cfg.agent.type)
     max_episodes: int = int(cfg.agent.max_episodes)
-    flow_field: bool = bool(cfg.agent.flow)
+    observation_names: list[str] = [
+        str(name) for name in cfg.agent.get("observations") or []
+    ]
+    observations: frozenset[str] = drag_control_observations(
+        topics=Topics, names=observation_names
+    )
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
     viewer_enabled: bool = bool(cfg.viewer)
@@ -114,7 +123,7 @@ def main(cfg: DictConfig) -> None:
 
     print(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
-        f"flow={flow_field} estimator={estimator} "
+        f"observations={sorted(observation_names)} estimator={estimator} "
         f"n_cylinders={layout.n_cylinders} n_props={layout.n_props}"
     )
 
@@ -128,7 +137,7 @@ def main(cfg: DictConfig) -> None:
         process_configs: dict[str, dict[str, Any]] = build_process_configs(
             agent_type=agent_type,
             layout=layout,
-            flow_field=flow_field,
+            observations=observations,
             estimator=estimator,
             vision_overrides=vision_overrides,
             max_episodes=max_episodes,
@@ -172,7 +181,7 @@ def main(cfg: DictConfig) -> None:
         )
 
         base_agents_config: AgentsConfig = build_agents_config(
-            flow_field,
+            observations,
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
         )
@@ -200,7 +209,7 @@ def main(cfg: DictConfig) -> None:
             wandb_extras={
                 "agent": agent_type,
                 "mode": reward_mode,
-                "flow": flow_field,
+                "observations": sorted(observation_names),
                 "estimator": estimator,
                 "n_cylinders": layout.n_cylinders,
                 "n_props": layout.n_props,
