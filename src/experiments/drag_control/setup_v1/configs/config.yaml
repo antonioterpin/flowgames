@@ -3,6 +3,10 @@ defaults:
   - cylinders: one
   - propellers: two
   - _self_
+  # Optional camera crop over the shared one (camera=cylinder_collection,
+  # shared/configs/camera); after _self_ so it also sets the estimator's
+  # input shape.
+  - camera: null
 
 # Reward mode: drag_reduction | drag_increase
 mode: drag_reduction

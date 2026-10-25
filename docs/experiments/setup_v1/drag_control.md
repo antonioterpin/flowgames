@@ -128,7 +128,10 @@ Flow estimator variants live in `shared/configs/flow_estimators/`
 algorithm -- every shape the vision node runs at is a key of the
 config's `vision` section (e.g. `vision.flow_input_height=256`). The
 camera comes from `shared/configs/camera_optolution.yaml` (machine
-values from `local.yaml`), the MyActuator and torque configs resolve
+values from `local.yaml`); `camera=cylinder_collection`
+(`shared/configs/camera/`) swaps in the cylinder collection's
+976x808 crop and homography, fed to the estimator without a resize, for
+estimators trained on that collection. The MyActuator and torque configs resolve
 through the shared loader, and the filter bank is
 `shared/configs/filter_bank.yaml`.
 
@@ -151,6 +154,26 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v1.run \
     agent=dreamer cylinders=three agent.flow=true
+```
+
+### Dreamer observing the ART of PIV router's flow
+
+The router trained on the cylinder collection
+(`art_of_piv_cylinder_rpm_photo`) picks one of two DIS configs per image
+pair; the agent observes the chosen flow on the 16x16 grid. It expects the
+collection's camera crop, so select `camera=cylinder_collection`. The
+vision node logs the router's choice and logits per flow
+(`vision/flow/choice`, `vision/flow/logit_<member>`); `+vision.gpu` puts
+it on a GPU apart from Dreamer's.
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock CUDA_VISIBLE_DEVICES=0,1 uv run python -m \
+    experiments.drag_control.setup_v1.run \
+    agent=dreamer agent.flow=true \
+    agent.estimator=art_of_piv_cylinder_rpm_photo \
+    camera=cylinder_collection +vision.gpu=3 \
+    'cylinders.cylinder_ids=[3,4,5]' 'propellers.prop_ids=[8,20]' \
+    'propellers.prop_speeds_rpm=[-200,200]'
 ```
 
 ### Scripted-sine oracle (calibration, no learning)

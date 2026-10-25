@@ -1,0 +1,52 @@
+# ART of PIV router trained on the cylinder collection's +-150 rpm phases
+# (flowgym experiments/art_of_piv/cylinder_rpm, seed 0, step 500): it picks
+# member 0 (high displacement) or 1 (low displacement) of
+# art_of_piv_cylinder_rpm_library.yaml per pair. Run it on the collection's
+# 976x808 camera crop with no resize (camera=cylinder_collection):
+# `preprocess` crops to 512x512 exactly as the training data
+# (flowgym experiments/real_setup/preprocess_cylinder_512.yaml).
+estimator: art_of_piv
+estimate_type: flow
+load_from: /home/fbanelli/flowgym_francesco/data_real/checkpoints/art_of_piv_cylinder_rpm_s0_step500
+config:
+  jit: true
+  train_type: supervised
+  training_mode: classification
+  loss_config:
+    name: softmax_cross_entropy_with_integer_labels
+    reduction: mean
+  router_config:
+    encoder:
+      features_list: [32, 64, 64]
+      output_dim: 64
+      use_residual: false
+      norm_fn: none
+    head:
+      hidden_dims: [512]
+      activation: relu
+  optimizer_config:
+    name: adam
+    hyperparams:
+      learning_rate:
+        schedule:
+          name: exponential_decay
+          init_value: 0.001
+          decay_rate: 0.1
+          end_value: 0.0001
+          transition_steps: 4000
+  estimators_list_path: art_of_piv_cylinder_rpm_library.yaml
+  preprocess:
+    # Rows 44-555, columns 394-905 of the 976x808 frame.
+    - name: crop_special
+      target_height: 512
+      target_width: 512
+      fraction_v: 0.15
+      fraction_h: 0.85
+    - name: intensity_capping
+      n: 1.1
+    - name: background_suppression
+      threshold: 1.0
+    - name: gaussian_blur
+      sigma: 1.0
+    - name: stretch_contrast
+      scale: 255.0
