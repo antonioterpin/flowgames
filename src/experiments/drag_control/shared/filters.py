@@ -28,13 +28,23 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 
-def identity_filter_factory() -> Any:
+
+def identity_filter_factory(initial_value: Any = 0.0) -> Any:
     """Create an identity filter that passes values through unchanged.
 
+    Args:
+        initial_value: Bootstrap value used before the first input. Sequences
+            become float32 arrays so they can be transported as observations.
+
     Returns:
-        A callable that accepts any value and returns it unchanged, except that
-        a ``None`` input is mapped to ``0.0`` to provide a valid bootstrap
-        value.
+        A callable that passes values through, replacing ``None`` with the
+        bootstrap value (zero by default).
     """
-    return lambda x: x if x is not None else 0.0
+    bootstrap = (
+        np.asarray(initial_value, dtype=np.float32)
+        if isinstance(initial_value, (list, tuple))
+        else initial_value
+    )
+    return lambda x: x if x is not None else bootstrap

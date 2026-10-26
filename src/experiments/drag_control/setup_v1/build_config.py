@@ -171,6 +171,7 @@ def build_env_config(
     experiment_name: str,
     reset_sim: bool,
     vision_required: bool = True,
+    torque_required: bool = True,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
 
@@ -186,12 +187,13 @@ def build_env_config(
             run; adds the reset stage that clears its state between
             episodes.
         vision_required: Whether vision participates in lifecycle commands.
+        torque_required: Disable torque calibration and reference collection
+            for flow-only objectives.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
         metadata for :class:`FlowGamesEnvironment`.
     """
-    reset_zeros: list[float] = [0.0] * layout.n_total
     reset_baseline: list[float] = list[float](layout.reset_baseline)
 
     # Unlike the open-loop sweeps, the torque reference is collected on
@@ -207,8 +209,18 @@ def build_env_config(
                 ),
             ]
         )
-    return {
+    config = {
         "env_node_name": Nodes.ENV,
+        # Hardware calibration belongs to the experiment lifecycle: stop all
+        # motors, force one minute at rest, then zero before circulation.
+        "startup_spec": [] if reset_sim else [
+            [(Nodes.MOTORS, FlowGamesCmd(command="set_actuators", data={
+                "actuation_mode": "speed", "values": [0.0] * layout.n_total,
+                "wait": True,
+            }))],
+            [(Nodes.ENV, FlowGamesCmd(command="sleep", data={"duration": 60.0}))],
+            [(Nodes.TORQUE, FlowGamesCmd(command="set_zero", data={}))],
+        ],
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             **({Nodes.VISION: Topics.VISION_CMD} if vision_required else {}),
@@ -224,7 +236,7 @@ def build_env_config(
                         command="set_actuators",
                         data={
                             "actuation_mode": "speed",
-                            "values": reset_zeros,
+                            "values": reset_baseline,
                             "wait": False,
                         },
                     ),
@@ -263,8 +275,9 @@ def build_env_config(
                                 collect_torque_reference,
                                 torque_topic=Topics.TORQUE_FILTERED,
                                 output_key=TORQUE_REFERENCE_KEY,
-                                window_size=30,
-                                stable_after=3.0,
+                                # Ten seconds at the 30 Hz torque publisher.
+                                window_size=300,
+                                stable_after=0.0,
                                 stability_range=(-0.15, 0.15),
                             ),
                         },
@@ -279,6 +292,20 @@ def build_env_config(
         "max_episodes": max_episodes,
         "max_steps_per_episode": max_steps_per_episode,
     }
+    if not torque_required:
+        config["startup_spec"] = []
+        config["command_topics"].pop(Nodes.TORQUE)
+        config["reset_spec"] = [
+            [(Nodes.MOTORS, FlowGamesCmd(
+                command="set_actuators",
+                data={"actuation_mode": "speed", "values": reset_baseline,
+                      "wait": False},
+            ))],
+            [(Nodes.ENV, FlowGamesCmd(
+                command="sleep", data={"duration": reset_settle_s},
+            ))],
+        ]
+    return config
 
 
 def fill_simulation_defaults(

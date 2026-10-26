@@ -38,7 +38,9 @@ def make_flow_estimator(
         (cfg.get("postprocess", []), "resize_flow"),
     ):
         for step in steps:
-            if step["name"] == resize:
+            if step["name"] == resize or (
+                resize == "resize_image" and step["name"] == "crop_special"
+            ):
                 flow_shape = (
                     image_shape[0],
                     step["target_height"],
@@ -50,6 +52,7 @@ def make_flow_estimator(
         estimator_config=config,
         image_shape=image_shape,
         estimate_shape=flow_shape,
+        load_from=config.get("load_from"),
     )
 
 

@@ -21,6 +21,7 @@ class TorqueSensorConfig(gg.PrettyConfig):
     port: str = "/dev/ttyUSB0"
     baud_rate: int = 38400
     timeout: float = 1.0  # for connection, in seconds
+    zero_on_startup: bool = True
     filter_configs: list[gg.filters.FilterConfig] = field(default_factory=list)
     sim_config: dict[str, float] = field(default_factory=dict)
 

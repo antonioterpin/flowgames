@@ -11,6 +11,7 @@ from __future__ import annotations
 _AGENT_LAUNCHERS: dict[str, str] = {
     "ppo": "launch_ppo_agent",
     "sac": "launch_sac_agent",
+    "qrdqn": "launch_qrdqn_agent",
     "dreamer": "launch_dreamer_agent",
     "oracle": "launch_oracle_agent",
 }

@@ -1,0 +1,50 @@
+# Frozen three-region ART classifier; member histories are independent pairs.
+# Native selected-ROI field:256x256; vision.flow_height/width set the published grid.
+estimator: art_of_piv
+estimate_type: flow
+config:
+  jit: true
+  train_type: supervised
+  training_mode: classification
+  loss_config:
+    name: softmax_cross_entropy_with_integer_labels
+    reduction: mean
+  router_config:
+    encoder:
+      features_list:
+      - 32
+      - 64
+      - 64
+      output_dim: 64
+      use_residual: false
+      norm_fn: none
+    head:
+      hidden_dims:
+      - 512
+      activation: relu
+  optimizer_config:
+    name: adam
+    hyperparams:
+      learning_rate: 0.0001
+  estimators_list_path: /home/antonioterpin/flowgames/results/pinball_specialization/art_training/flowgym-pr70/experiments/pinball_roi_labels/library.yaml
+  require_cached_labels: false
+  preprocess:
+  - name: crop_special
+    target_height: 720
+    target_width: 768
+    fraction_v: 0.8863636363636364
+    fraction_h: 0.9807692307692307
+  - name: intensity_capping
+    n: 3.0
+  - name: background_suppression
+    threshold: 0.0
+  - name: stretch_contrast
+    scale: 255.0
+  independent_member_pairs: true
+  use_temporal_propagation: false
+  use_last_estimate: false
+  postprocess:
+  - name: resize_flow
+    target_height: 256
+    target_width: 256
+load_from: /home/antonioterpin/flowgames/results/pinball_specialization/art_training/flowgym-pr70/experiments/pinball_roi_labels_lr0001/runs/state=5550b78f-146824b585a4/case=roi.labels=best_member.learning_rate_retry=True.seed=0.session=session_20261025T2358Z.s0/checkpoints/3000

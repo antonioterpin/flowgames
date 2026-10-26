@@ -6,6 +6,7 @@ subset comes from the ``cylinders=`` / ``propellers=`` config groups.
 """
 
 import os
+from copy import deepcopy
 from typing import Any
 
 from dotenv import load_dotenv
@@ -38,6 +39,8 @@ class Topics:
     MOTOR_SPEED = "motors.speed"
     TORQUE_FILTERED = "torque.filtered"
     VISION_FLOW = "vision.flow"
+    VISION_FLOW_RANGE = "vision.flow_range"
+    VISION_FLOW_REFERENCE = "vision.flow_reference"
     VISION_IMAGES = "vision.images"
 
     INFO = "system.info"
@@ -110,6 +113,12 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             Topics.VISION_FLOW: [
                 {"actor": Nodes.ENV, "cb_name": "on_vision_flow"},
             ],
+            Topics.VISION_FLOW_RANGE: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_flow_range"},
+            ],
+            Topics.VISION_FLOW_REFERENCE: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_flow_reference"},
+            ],
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},
             ],
@@ -126,3 +135,14 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 NETWORK_CONFIG = TinyNetworkConfig.load_from_config(config=_NETWORK_CONFIG)
+
+
+def build_network_config(*, torque_required: bool = True) -> TinyNetworkConfig:
+    """Omit unused torque connections for a flow-only objective."""
+    if torque_required:
+        return NETWORK_CONFIG
+    config = deepcopy(_NETWORK_CONFIG)
+    config["nodes"].pop(Nodes.TORQUE)
+    config["connections"].pop(Nodes.TORQUE)
+    config["connections"][Nodes.ENV].pop(Topics.TORQUE_CMD)
+    return TinyNetworkConfig.load_from_config(config=config)

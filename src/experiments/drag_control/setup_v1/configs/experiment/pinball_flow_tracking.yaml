@@ -1,0 +1,63 @@
+# @package _global_
+# Existing physical entrypoint; user-requested cap of 200 control episodes.
+defaults:
+  - _self_
+  - /art_case: tunings
+  - override /agent: dreamer
+  - override /cylinders: three
+  - override /propellers: two
+
+mode: flow_tracking
+flow_tracking:
+  waveform: square
+  # One episode: 5 s left, 20 s top still, 5 s left. Hold last if delayed.
+  phase_durations_seconds: [5.0, 20.0, 5.0]
+  # DISPLAY top alternates; DISPLAY bottom stays leftward in both phases.
+  # Top means native rows 8:16, because the physical camera is flipped.
+  targets: [-2.0, 0.0]
+  bottom_target: -2.0
+  measurement_estimator: pinball_dis_art
+  reuse_primary: true
+
+viewer: false
+control_hz: 10.0
+max_steps_per_episode: 300
+reset_settle_s: 10.0
+cylinder_max_rpm: 150.0
+cylinders:
+  cylinder_ids: [3, 4, 5]
+propellers:
+  prop_ids: [8, 20]
+  prop_speeds_rpm: [-200, 200]
+
+agent:
+  max_episodes: 200
+  # Raw flow and [top u, bottom u] targets are separate observations.
+  phase_clock_hz: 0.03333333333333333
+  load_model: null
+  dreamer_overrides:
+    seed: 0
+    run.log_every: 10
+
+# Reward acquisition stays enabled for art_case=no_flow too. Only the target
+# value from its reference packet enters that policy's observations.
+vision:
+  # Average consecutive 30 Hz fields, before policy and reward publication.
+  flow_filter_configs:
+    - type: AverageFilter
+      parameters:
+        window_size: 3
+  flow_input_height: 896
+  flow_input_width: 1028
+  flow_height: 16
+  flow_width: 16
+  gpu: 1
+  preallocate: false
+  publish:
+    flow: true
+  log:
+    image: true
+    flow: true
+  log_full_s:
+    image: 1.0
+    flow: 0.03333333333333333

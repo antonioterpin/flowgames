@@ -1,6 +1,7 @@
 """Launcher function registry shared by drag_control setups."""
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from tinyros import TinyNetworkConfig
@@ -32,7 +33,10 @@ def launch_filter_bank(
         config,
         agents_config,
         network_config,
-        filter_fn_factory=identity_filter_factory,
+        filter_fn_factory=partial(
+            identity_filter_factory,
+            initial_value=config.get("initial_value", 0.0),
+        ),
     )
 
 
@@ -52,6 +56,13 @@ def _launch_sac_agent(*args: Any, **kwargs: Any) -> None:
     )
 
     launch_sac_agent(*args, **kwargs)
+
+
+def _launch_qrdqn_agent(*args: Any, **kwargs: Any) -> None:
+    """Keep the optional SB3 Contrib import inside its agent process."""
+    from experiments.shared.agents.qrdqn import launch_qrdqn_agent
+
+    launch_qrdqn_agent(*args, **kwargs)
 
 
 def _launch_dreamer_agent(*args: Any, **kwargs: Any) -> None:
@@ -74,6 +85,7 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_filter_bank": launch_filter_bank,
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_sac_agent": _launch_sac_agent,
+    "launch_qrdqn_agent": _launch_qrdqn_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_oracle_agent": launch_oracle_agent,
 }

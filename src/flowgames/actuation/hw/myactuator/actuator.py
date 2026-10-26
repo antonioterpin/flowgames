@@ -88,8 +88,9 @@ except BaseException:  # pragma: no cover - driver-absent path
 _STAT_ERROR_MASK = 0x7
 
 # RX lock-acquisition timeout and idle backoff (ms). CAN reads themselves
-# are nonblocking so they do not hold up motor commands.
-_RX_READ_TIMEOUT_MS = 5
+# are nonblocking so they do not hold up motor commands. Keep the polling
+# gap well below the 10 ms status timeout used by the 30 Hz experiment.
+_RX_READ_TIMEOUT_MS = 1
 
 # Poll interval while ``wait=True`` blocks until motors reach setpoint.
 _WAIT_POLL_S = 0.002
@@ -209,7 +210,6 @@ class ActuatorMyActuator(Actuator):
         self._position_revolution: dict[int, int] = {}
         self._last_position: dict[int, float] = {}
         self._last_position_ts: dict[int, int] = {}
-        self.inter_frame_delay_s = config.inter_frame_delay_s
         self.read_timeout_ms = config.read_timeout_ms
         self._wait_timeout_s = config.wait_timeout_s
 
@@ -562,11 +562,11 @@ class ActuatorMyActuator(Actuator):
                 raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
             messages.append((motor_id, cmd_msg.to_bytes()))
 
+        # CAN serializes these frames. Sleeping here holds the same lock as
+        # the RX worker and can prevent replies arriving within its timeout.
         for motor_id, payload in messages:
             self._ch.write(_Frame(id_=tx_id(motor_id), data=payload, dlc=8))
             self._flush_tx()
-            if self.inter_frame_delay_s > 0:
-                time.sleep(self.inter_frame_delay_s)
 
         return targets
 
@@ -875,8 +875,6 @@ class ActuatorMyActuator(Actuator):
                     _Frame(id_=tx_id(motor_id), data=cmd.to_bytes(), dlc=8)
                 )
                 self._flush_tx()
-                if self.inter_frame_delay_s > 0:
-                    time.sleep(self.inter_frame_delay_s)
             except Exception as exc:
                 if first_error is None:
                     first_error = exc

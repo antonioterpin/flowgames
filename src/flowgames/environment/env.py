@@ -197,6 +197,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         self.reset_spec: list[list[tuple[str, FlowGamesCmd]]] = (
             convert_reset_spec_dicts_to_cmd(config["reset_spec"])
         )
+        self.startup_spec: list[list[tuple[str, FlowGamesCmd]]] = (
+            convert_reset_spec_dicts_to_cmd(config.get("startup_spec", []))
+        )
         self.info_topic: str = config["info_topic"]
         self.first_episode_number: int = config["first_episode_number"]
         self.current_episode_number: int = config["first_episode_number"]
@@ -762,7 +765,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger.info("Resetting the FlowGames environment.")
         start_time_reset = time.perf_counter()
 
-        for step_idx, step in enumerate(self.reset_spec):
+        # Run calibration once; ordinary episode resets preserve circulation.
+        steps = [*getattr(self, "startup_spec", []), *self.reset_spec]
+        for step_idx, step in enumerate(steps):
             logger.info(
                 f"Reset step {step_idx}: dispatching {len(step)} command(s)."
             )
@@ -810,6 +815,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 self._wait_for_component_ready(node_name)
             logger.info(f"Reset step {step_idx} complete.")
 
+        self.startup_spec = []
         log_dict = {"env_reset_s": time.perf_counter() - start_time_reset}
         self._log(
             logger_id=self.name,
@@ -1884,8 +1890,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 filtered_value = filter_fn(original_value)
                 values[topic] = filtered_value
                 loggers[self.name].episode.debug(
-                    f"Applied filters on topic '{topic}': "
-                    f"{original_value} -> {filtered_value}"
+                    f"Applied observation filter on topic '{topic}'."
                 )
         return values
 

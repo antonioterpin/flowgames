@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import gym
+import numpy as np
 
 _INVALID_NAME_CHARACTER = re.compile(r"[^A-Za-z0-9_]")
 _OBSERVATION_RESERVED_KEYS = frozenset(
@@ -84,17 +85,25 @@ class DreamerKeyAdapter(gym.Wrapper):
 
     Args:
         env: Gym environment with dictionary observation and action spaces.
+        flatten_observation_keys: Original topic names to expose as vectors.
 
     Raises:
         TypeError: If either environment space is not a Gym ``Dict`` space.
         ValueError: If sanitization creates a collision or a reserved key.
     """
 
-    def __init__(self, env: gym.Env):
+    def __init__(
+        self,
+        env: gym.Env,
+        *,
+        flatten_observation_keys: Sequence[str] = (),
+    ):
         """Initialize key mappings and sanitized dictionary spaces.
 
         Args:
             env: Gym environment with dictionary observation and action spaces.
+            flatten_observation_keys: Box observations to flatten in row-major
+                order. Their values and the underlying environment are preserved.
 
         Returns:
             None.
@@ -111,6 +120,22 @@ class DreamerKeyAdapter(gym.Wrapper):
         if not isinstance(env.action_space, gym.spaces.Dict):  # type: ignore
             raise TypeError("DreamerKeyAdapter requires a Dict action space.")
 
+        if isinstance(flatten_observation_keys, str):
+            raise TypeError("flatten_observation_keys must be a sequence of keys.")
+        self._flatten_keys = frozenset(flatten_observation_keys)
+        obs_spaces = dict(env.observation_space.spaces)
+        for key in self._flatten_keys:
+            if key not in obs_spaces:
+                raise ValueError(f"Unknown observation to flatten: {key!r}")
+            space = obs_spaces[key]
+            if not isinstance(space, gym.spaces.Box):
+                raise TypeError(f"Flattening requires a Box observation: {key!r}")
+            obs_spaces[key] = gym.spaces.Box(
+                low=space.low.reshape(-1),
+                high=space.high.reshape(-1),
+                dtype=space.dtype,
+            )
+
         self._obs_forward, self._obs_reverse = _build_key_maps(
             list(env.observation_space.spaces),  # type: ignore
             namespace="observation",
@@ -124,7 +149,7 @@ class DreamerKeyAdapter(gym.Wrapper):
         self.observation_space = gym.spaces.Dict(  # type: ignore
             {
                 self._obs_forward[key]: space
-                for key, space in env.observation_space.spaces.items()  # type: ignore
+                for key, space in obs_spaces.items()
             }
         )
         self.action_space = gym.spaces.Dict(  # type: ignore
@@ -184,5 +209,9 @@ class DreamerKeyAdapter(gym.Wrapper):
             KeyError: If the observation contains a key absent from its space.
         """
         return {
-            self._obs_forward[key]: value for key, value in observation.items()
+            self._obs_forward[key]: (
+                np.asarray(value).reshape(-1)
+                if key in self._flatten_keys else value
+            )
+            for key, value in observation.items()
         }

@@ -149,11 +149,15 @@ def make_env(
         The embodied environment with Dreamer's standard wrappers applied.
     """
     del index
+    wrapper_config = dict(env_wrapper_config)
+    flatten_keys = wrapper_config.pop("flatten_observation_keys", ())
     raw = make_flowgames_env(
-        dict(env_wrapper_config), agents_config, network_config
+        wrapper_config, agents_config, network_config
     )
     # Dotted FlowGames topic names are not valid Ninjax module names.
-    env = from_gym.FromGym(DreamerKeyAdapter(raw))
+    env = from_gym.FromGym(DreamerKeyAdapter(
+        raw, flatten_observation_keys=flatten_keys
+    ))
     return wrap_env(env, config)
 
 

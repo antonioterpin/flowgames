@@ -1,0 +1,14 @@
+# @package _global_
+defaults:
+  - pinball_flow_tracking
+  - override /agent: qrdqn
+  - _self_
+
+action_space: ternary
+flow_tracking:
+  observation_mode: normalized_error_only
+agent:
+  phase_clock_hz: null
+vision:
+  normalize_flow: true
+  flow_range_topic: vision.flow_range

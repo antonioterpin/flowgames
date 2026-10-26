@@ -1,0 +1,24 @@
+# Common reward measurement. Full crop, frozen fixed DIS, no image blur.
+estimator: dis_jax
+estimate_type: flow
+config:
+  jit: true
+  preset: 1
+  level_steps: 1
+  output_full_res: true
+  sequential_batch: true
+  start_level: 0
+  levels: 2
+  patch_size: 19
+  patch_stride: 13
+  grad_desc_iters: 2
+  use_mean_normalization: false
+  use_spatial_propagation: false
+  use_temporal_propagation: false
+  var_refine_iters: 0
+  preprocess:
+    - {name: crop_special, target_height: 720, target_width: 768, fraction_v: 0.8863636363636364, fraction_h: 0.9807692307692307}
+    - {name: intensity_capping, n: 3}
+    - {name: background_suppression, threshold: 0}
+    - {name: stretch_contrast, scale: 255}
+  postprocess: []

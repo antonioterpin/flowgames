@@ -64,4 +64,6 @@ def make_env_impl(
         action_descriptions=config["action_descriptions"],
         obs_shapes=obs_shapes,
         obs_polling_freq=config["obs_polling_freq"],
+        **({"observation_keys": config["observation_keys"]}
+           if "observation_keys" in config else {}),
     )

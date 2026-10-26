@@ -168,7 +168,8 @@ class TorquePublisher(ComponentNode):
             f"Starting torque sensor with measurement rate {measure_hz} Hz."
         )
         self.torque_sensor.set_datarate(int(measure_hz))
-        self.torque_sensor.set_zero()
+        if self.config.zero_on_startup:
+            self.torque_sensor.set_zero()
         self.torque_sensor.start()
 
         self._running = True

@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+  - pinball_flow_error_discrete
+  - override /agent: dreamer
+  - _self_
+
+agent:
+  flow_encoder: mlp
+  phase_clock_hz: null
+  dreamer_configs: [flowgames, size1m]

@@ -211,3 +211,64 @@ def test_agent_step_leaves_propellers_at_baseline() -> None:
         0.5 * _CYLINDER_MAX_RPM
     ), "The cylinder must follow the agent command."
     np.testing.assert_allclose(feedback[1:], [300.0, -300.0, 300.0])
+
+
+def test_startup_calibration_precedes_circulation() -> None:
+    """One minute at rest precedes zeroing; episode resets preserve props."""
+    from experiments.drag_control.setup_v1.build_config import build_env_config
+
+    layout = build_motor_layout(
+        prop_ids=[8, 20], prop_speeds_rpm=[-200, 200],
+        cylinder_ids=[3, 4, 5], cylinder_max_rpm=150,
+    )
+    config = build_env_config(
+        training_run_name="test", layout=layout, max_episodes=60,
+        max_steps_per_episode=1800, reset_settle_s=60,
+        experiment_name="drag_control", reset_sim=False,
+    )
+    commands = [cmd for stage in config["startup_spec"] for _, cmd in stage]
+    assert [cmd.command for cmd in commands] == ["set_actuators", "sleep", "set_zero"]
+    assert commands[0].data["values"] == [0.0] * 5
+    assert commands[0].data["wait"] is True
+    assert commands[1].data["duration"] == 60.0
+    for stage in config["reset_spec"]:
+        for _, cmd in stage:
+            assert cmd.command != "set_zero"
+            if cmd.command == "set_actuators":
+                assert cmd.data["values"] == [0, 0, 0, -1, 1]
+    collector = config["reset_spec"][-1][0][1].data["fn"]
+    assert collector.keywords["window_size"] == 300
+    assert collector.keywords["stable_after"] == 0
+
+
+def test_startup_stages_execute_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repeated resets never run the startup-only torque calibration again."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from flowgames.environment import env as module
+    from flowgames.environment.types import FlowGamesCmd
+
+    cmd = FlowGamesCmd(command="sleep", data={"duration": 60})
+    environment = SimpleNamespace(
+        name="test", startup_spec=[[("test", cmd)]], reset_spec=[],
+        _execute_local_command=Mock(), _log=Mock(),
+    )
+    monkeypatch.setitem(module.loggers, "test", SimpleNamespace(summary=Mock()))
+    module.FlowGamesEnvironment.reset(environment)
+    module.FlowGamesEnvironment.reset(environment)
+    environment._execute_local_command.assert_called_once_with(cmd, 0)
+
+
+def test_previous_action_bootstrap_is_transportable() -> None:
+    """The first observation has the same array contract as later actions."""
+    from experiments.drag_control.shared.filters import identity_filter_factory
+    from flowgames.environment.types import _require_observation
+
+    identity = identity_filter_factory([0.0, 0.0, 0.0])
+    bootstrap = identity(None)
+    _require_observation({Topics.PREVIOUS_ACTION: bootstrap})
+    assert isinstance(bootstrap, np.ndarray)
+    assert bootstrap.dtype == np.float32
+    np.testing.assert_array_equal(bootstrap, np.zeros(3, dtype=np.float32))
+    action = np.array([0.25, -0.5, 1.0], dtype=np.float32)
+    assert identity(action) is action

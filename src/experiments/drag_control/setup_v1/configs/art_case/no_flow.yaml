@@ -1,0 +1,11 @@
+# @package _global_
+# Keep torque, all motor RPMs, previous actions and the phase clock.
+# No image/flow demand remains, so no camera or estimator process is started.
+agent:
+  flow: false
+  # Unused at runtime; avoids requiring either frozen ART artifact.
+  estimator: dis_jax
+vision:
+  log_full_s:
+    image: null
+    flow: null

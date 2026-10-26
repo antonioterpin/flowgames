@@ -14,10 +14,20 @@ lives here:
 | `launch.py` | the agent process entry point (`launch_dreamer_agent`) |
 | `runner.py` | config assembly, the FlowGames env factory, the parallel run |
 | `dreamer.yaml` | FlowGames config blocks layered over the fork's `configs.yaml` |
-| `key_adapter.py` | maps dotted topic names to Ninjax-safe keys at the Gym boundary |
+| `key_adapter.py` | maps topic names and optionally flattens selected Box observations at the Gym boundary |
 | `utils.py` | launcher config validation |
 
 ## Working with the submodule
+
+The setup_v1 experiment exposes `agent.flow_encoder=cnn|mlp` (default `cnn`).
+The MLP option supplies `flatten_observation_keys: [vision.flow]` in the
+Dreamer `env_wrapper_config`. The adapter then advertises `(H*W*2,)` and
+reshapes both reset and step observations without changing values or the
+underlying environment. Both encoder and decoder use the fork's vector
+branches; the decoder handles signed flow through its symlog-MSE head.
+This requires no fork changes. Native flow publication, reward calculation
+and logging remain on the original grid. Use a fresh model when changing
+representation.
 
 ```bash
 git clone --recurse-submodules https://github.com/antonioterpin/flowgames.git

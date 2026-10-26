@@ -512,6 +512,26 @@ def _check_stream_topics(
             f"'seeding_density_topic' '{seeding_density_topic}' not found in"
             f" network_config publishers for node '{name}'."
         )
+    if not isinstance(config.get("normalize_flow", False), bool):
+        raise ValueError("normalize_flow must be a boolean.")
+    range_topic = config.get("flow_range_topic")
+    if range_topic is not None:
+        if not isinstance(range_topic, str) or range_topic not in pubs:
+            raise ValueError("flow_range_topic must be wired in the network.")
+        if not publish_enabled["flow"]:
+            raise ValueError("flow_range_topic requires flow publication.")
+        if range_topic in (flow_topic, image_topic, seeding_density_topic):
+            raise ValueError("flow_range_topic must be a separate topic.")
+    reference = config.get("reference_flow")
+    if reference is not None:
+        if not isinstance(reference, dict) or not stream_active["flow"]:
+            raise ValueError("reference_flow requires a mapping and an active flow stream.")
+        if reference.get("topic") not in pubs:
+            raise ValueError("reference_flow.topic must be wired in the network.")
+        if reference["topic"] in (flow_topic, image_topic, seeding_density_topic, range_topic):
+            raise ValueError("reference_flow.topic must be a separate topic.")
+        if not reference.get("reuse_primary", False) and not isinstance(reference.get("estimator_config"), dict):
+            raise ValueError("An independent reference requires estimator_config.")
     return stream_active
 
 

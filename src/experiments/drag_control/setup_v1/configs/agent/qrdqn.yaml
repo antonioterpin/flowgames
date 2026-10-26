@@ -1,0 +1,27 @@
+# Discrete off-policy control; optimization uses the existing reset window.
+type: qrdqn
+max_episodes: 200
+flow: true
+estimator: pinball_dis_art
+load_model: null
+eval: false
+phase_clock_hz: null
+learning_starts: 100
+train_batch_size: 64
+gradient_steps: 600
+buffer_size: 60000
+qrdqn_overrides:
+  learning_rate: 0.0001
+  gamma: 0.99
+  n_steps: 3
+  tau: 1.0
+  target_update_interval: 300
+  exploration_fraction: 0.10
+  exploration_initial_eps: 1.0
+  exploration_final_eps: 0.05
+  policy_kwargs:
+    net_arch: [128, 128]
+    n_quantiles: 32
+  seed: 0
+  device: cuda:0
+  torch_threads: 1

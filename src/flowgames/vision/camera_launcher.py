@@ -111,6 +111,7 @@ from flowgames.logging import (
     log_payload,
     log_value,
     set_loggers,
+    logging_state,
 )
 from flowgames.transport import (
     LIFECYCLE_DELIVERY_TIMEOUT_S,
@@ -246,6 +247,41 @@ def _publish_lifecycle_info(
         )
 
 
+def _publish_reference_flow(
+    publisher: Any,
+    flow: np.ndarray,
+    reference_config: dict[str, Any],
+    *,
+    sequence: int,
+    started_at: float,
+) -> bool:
+    """Publish a compact episode-stamped field and persist its raw payload.
+
+    The first row is [episode seconds, image-pair sequence]; remaining rows
+    are flow vectors in native row-major order. Configured diagnostics are
+    optional scalar reductions. No packet from before the episode is emitted.
+    """
+    with logging_state.lock:
+        epoch = logging_state.episode_start_time
+        episode = logging_state.episode_number
+    if epoch is None or started_at < epoch:
+        return False
+    packet = np.concatenate((
+        [started_at - epoch, float(sequence)], flow.ravel(),
+    )).reshape(-1, 2)
+    # Episode-qualified keys prevent local media from being overwritten when
+    # the component's logging step counter restarts in the next episode.
+    log_payload(value=flow, prefix=f"{publisher.name}/reference_flow/episode{episode}",
+                kind="vector_field", logger_type="episodic")
+    diagnostics = reference_config.get("diagnostics")
+    if diagnostics is not None:
+        for metric, value in diagnostics(packet).items():
+            log_value(value=float(value), prefix=f"{publisher.name}/reference/{metric}",
+                      logger_type="episodic")
+    publisher.publish(reference_config["topic"], packet)
+    return True
+
+
 def _log_full_payloads_if_due(
     *,
     stream: str,
@@ -317,6 +353,25 @@ def _estimator_input_shape(
     )
 
 
+def _fresh_due_streams(
+    *,
+    now: float,
+    sequence: int,
+    next_publish: dict[str, float],
+    last_sequences: dict[str, int],
+) -> list[str]:
+    """Return due streams that have not consumed this camera pair.
+
+    Deadlines can diverge after a stall. An image-only update must not
+    consume the pair on behalf of flow or seeding density.
+    """
+    return [
+        stream
+        for stream, deadline in next_publish.items()
+        if now >= deadline and sequence != last_sequences[stream]
+    ]
+
+
 def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     config: dict[str, Any],
     _: AgentsConfig,
@@ -381,6 +436,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     # Get the topics to publish from config
     image_topic: str = config.get("image_topic", "")
     flow_topic: str = config.get("flow_topic", "")
+    reference_flow = config.get("reference_flow")
     seeding_density_topic: str = config.get("seeding_density_topic", "")
     (
         publish_enabled,
@@ -540,7 +596,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     # fastest stream period -- short enough to catch frames promptly, but long
     # enough to yield the CPU/GIL to the grab worker.
     gate_sleep_s = min(periods.values()) / 10.0
-    last_pub_seq = -1
+    last_sequences = {stream: -1 for stream in periods}
 
     # Freeze + disable GC; the per-frame churn is cycle-free, so no collect.
     gc.collect()
@@ -551,34 +607,36 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         with gg.GracefulShutdown() as g:
             while not image_publisher.stopping and not g.stop:
                 now = time.perf_counter()
-                due_topics = [
-                    t for t, t_next in next_publish.items() if now >= t_next
-                ]
-
                 # Sensor-paced: act only when a topic is due AND a FRESH pair
                 # has arrived from the self-paced grab worker. Re-publishing the
                 # same buffered pair when the wall-clock schedule catches up
                 # after a stall would burst well above the camera rate. Keep the
                 # sleep so the loop never busy-spins (which floods the ports).
-                seq = image_publisher.latest_seq()
-                if len(due_topics) == 0 or seq == last_pub_seq:
+                # Read sequence and frames under one lock, so a concurrent
+                # acquisition cannot associate a pair with an older sequence.
+                seq, image1, image2 = image_publisher.get_image_snapshot()
+                due_topics = _fresh_due_streams(
+                    now=now,
+                    sequence=seq,
+                    next_publish=next_publish,
+                    last_sequences=last_sequences,
+                )
+                if not due_topics:
                     time.sleep(gate_sleep_s)
                     continue
-                last_pub_seq = seq
 
-                image1, image2 = image_publisher.get_images()
                 if image1 is None or image2 is None:
                     summary_logger.debug("Failed to get images from camera.")
                     time.sleep(POLLING_TIME_S)
                     continue
 
                 if "image" in due_topics:
-                    assert (
-                        image1 is not None
-                    ), "image1 is None when trying to publish images"
-                    assert (
-                        image2 is not None
-                    ), "image2 is None when trying to publish images"
+                    assert image1 is not None, (
+                        "image1 is None when trying to publish images"
+                    )
+                    assert image2 is not None, (
+                        "image2 is None when trying to publish images"
+                    )
                     image_pair = np.stack([image1, image2], axis=-1)
 
                     if publish_enabled["image"]:
@@ -728,13 +786,14 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
 
                 if "flow" in due_topics:
                     summary_logger.debug("Computing and publishing flow.")
-                    assert (
-                        flow_image1_jax is not None
-                    ), "flow_image1_jax is None when trying to compute flow"
-                    assert (
-                        flow_image2_jax is not None
-                    ), "flow_image2_jax is None when trying to compute flow"
+                    assert flow_image1_jax is not None, (
+                        "flow_image1_jax is None when trying to compute flow"
+                    )
+                    assert flow_image2_jax is not None, (
+                        "flow_image2_jax is None when trying to compute flow"
+                    )
                     start_computing_flow = time.perf_counter()
+                    flow_epoch = logging_state.episode_start_time
                     flow_jax = image_publisher.compute_flow(
                         flow_image1_jax, flow_image2_jax
                     )
@@ -752,6 +811,33 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         prefix=f"timing/{name}/flow_to_CPU_time_s",
                         logger_type="episodic",
                     )
+
+                    flow = image_publisher.filter_flow(
+                        flow, episode_start_time=flow_epoch
+                    )
+
+                    if reference_flow:
+                        start_reference = time.perf_counter()
+                        reference = np.asarray(jax.device_get(
+                            image_publisher.compute_reference_flow(
+                                flow_image1_jax, flow_image2_jax, flow
+                            )
+                        ))
+                        log_value(
+                            value=float(time.perf_counter() - start_reference),
+                            prefix=f"timing/{name}/reference_flow_compute_and_transfer_s",
+                            logger_type="episodic",
+                        )
+                        start_reference_publish = time.perf_counter()
+                        _publish_reference_flow(
+                            image_publisher, reference, reference_flow,
+                            sequence=seq, started_at=start_computing_flow,
+                        )
+                        log_value(
+                            value=float(time.perf_counter() - start_reference_publish),
+                            prefix=f"timing/{name}/reference_flow_publish_and_log_s",
+                            logger_type="episodic",
+                        )
 
                     if log_enabled["flow"]:
                         log_array_stats(
@@ -868,11 +954,14 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         completed_at=time.perf_counter(),
                     )
 
+                for stream in due_topics:
+                    last_sequences[stream] = seq
+
     except Exception as e:
         launcher_failed = True
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in camera_launcher exception handler"
+        assert summary_logger is not None, (
+            "summary_logger is None in camera_launcher exception handler"
+        )
         summary_logger.error(f"Exception in camera launcher: {e}")
         _publish_lifecycle_info(
             image_publisher,
@@ -890,9 +979,9 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         gc.unfreeze()
         gc.enable()
         gc.collect()
-        assert (
-            summary_logger is not None
-        ), "summary_logger is None in camera_launcher finally block"
+        assert summary_logger is not None, (
+            "summary_logger is None in camera_launcher finally block"
+        )
         try:
             if not image_publisher.stopping:
                 image_publisher.stop()

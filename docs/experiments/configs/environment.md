@@ -23,7 +23,6 @@ actuator_model: MyActuator
 actuation_mode: speed
 channel: 0
 bitrate: "1M"
-inter_frame_delay_s: 0.002
 read_timeout_ms: 10
 max_attempts: 10
 publish_feedback: true

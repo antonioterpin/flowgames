@@ -2,6 +2,9 @@
 type: dreamer
 max_episodes: 10
 flow: false
+# cnn: retain HxWx2; mlp: flatten to H*W*2 at the Dreamer adapter only.
+# Controls both encoder and reconstruction decoder routing. No value scaling.
+flow_encoder: cnn
 estimator: dis_jax
 # Optional checkpoint of a previous run to resume from (absolute path).
 load_model: null

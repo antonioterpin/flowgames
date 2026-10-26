@@ -339,7 +339,10 @@ class CanBusLock:
         import fcntl  # noqa: PLC0415 - Linux only, so not at import time
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o666)
+        try:
+            fd = os.open(self.path, os.O_RDONLY)
+        except FileNotFoundError:
+            fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o666)
         mode = fcntl.LOCK_SH if self.role == "run" else fcntl.LOCK_EX
         try:
             fcntl.flock(fd, mode | fcntl.LOCK_NB)

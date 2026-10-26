@@ -46,6 +46,7 @@ class FlowGamesWrapperBase(ABC):
         action_timeout: float = 5.0,
         obs_timeout: float = 5.0,
         close_timeout: float = 5.0,
+        observation_keys: list[str] | None = None,
     ) -> None:
         """Initialize the base environment.
 
@@ -61,6 +62,8 @@ class FlowGamesWrapperBase(ABC):
             action_timeout: Timeout (in seconds) for sending actions.
             obs_timeout: Timeout (in seconds) for receiving observations.
             close_timeout: Timeout (in seconds) for closing the RPC connection.
+            observation_keys: Optional policy-visible subset. Other environment
+                topics may still pace delivery without supplying policy inputs.
         """
         # checks input arguments
         input_checks_env(
@@ -100,6 +103,11 @@ class FlowGamesWrapperBase(ABC):
         self._get_obs = functools.partial(self._client.get_obs, self.agent_id)
 
         # Observation shapes
+        self._observation_keys = observation_keys
+        if observation_keys is not None:
+            if not observation_keys or not set(observation_keys).issubset(obs_shapes):
+                raise ValueError("observation_keys must be a nonempty subset of obs_shapes.")
+            obs_shapes = {key: obs_shapes[key] for key in observation_keys}
         self._obs_shapes = obs_shapes
 
         # Timeouts
@@ -181,12 +189,18 @@ class FlowGamesWrapperBase(ABC):
                 dtype=np.float32,
             )
 
-            space = space_module.MultiDiscrete(
-                np.full(desc["size"], len(values), dtype=np.int64)
-            )
+            joint = desc.get("joint", False)
+            dimensions = (len(values),) * desc["size"]
+            space = (space_module.Discrete(len(values) ** desc["size"]) if joint
+                     else space_module.MultiDiscrete(np.asarray(dimensions, dtype=np.int64)))
 
             def encode_discrete(action: Any) -> dict[str, ActionValue]:
-                idx = require_array(action).astype(np.int64)
+                if joint:
+                    if not space.contains(action):
+                        raise ValueError("Invalid joint discrete action.")
+                    idx = np.asarray(np.unravel_index(int(action), dimensions))
+                else:
+                    idx = require_array(action).astype(np.int64)
                 return {desc["topic"]: values[idx]}
 
             encode = encode_discrete
@@ -253,6 +267,8 @@ class FlowGamesWrapperBase(ABC):
                     f"Obs '{topic}' shape {v.shape} != expected {shape}"
                 )
 
+        if self._observation_keys is not None:
+            return {key: new_observation[key] for key in self._observation_keys}
         return new_observation
 
     def _perform_step(

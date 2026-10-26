@@ -1,0 +1,39 @@
+# @package _global_
+# One shared physical protocol; art_case=tunings|regions|no_flow.
+defaults:
+  - _self_
+  - /art_case: tunings
+  - override /agent: dreamer
+  - override /cylinders: three
+  - override /propellers: two
+
+mode: drag_increase
+viewer: true
+max_steps_per_episode: 1800
+reset_settle_s: 60.0
+cylinder_max_rpm: 150.0
+cylinders:
+  cylinder_ids: [3, 4, 5]
+propellers:
+  prop_ids: [8, 20]
+  prop_speeds_rpm: [-200, 200]
+agent:
+  max_episodes: 15
+  phase_clock_hz: 30
+  load_model: null
+  dreamer_overrides:
+    seed: 0
+    run.log_every: 10
+vision:
+  flow_input_height: 896
+  flow_input_width: 1028
+  flow_height: 16
+  flow_width: 16
+  gpu: 1
+  preallocate: false
+  log:
+    image: ${agent.flow}
+    flow: ${agent.flow}
+  log_full_s:
+    image: 1.0
+    flow: 0.03333333333333333

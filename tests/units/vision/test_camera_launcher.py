@@ -9,6 +9,58 @@ import pytest
 from flowgames.vision import camera_launcher
 
 
+def test_image_update_does_not_consume_pair_for_flow() -> None:
+    """Offset deadlines must not make an image-only update starve flow."""
+    deadlines = {"image": 1.0, "flow": 1.005}
+    consumed = {"image": 40, "flow": 40}
+
+    assert camera_launcher._fresh_due_streams(
+        now=1.0,
+        sequence=41,
+        next_publish=deadlines,
+        last_sequences=consumed,
+    ) == ["image"]
+    consumed["image"] = 41
+    # The same physical pair is still fresh for flow five milliseconds later.
+    assert camera_launcher._fresh_due_streams(
+        now=1.005,
+        sequence=41,
+        next_publish=deadlines,
+        last_sequences=consumed,
+    ) == ["flow"]
+    consumed["flow"] = 41
+    assert (
+        camera_launcher._fresh_due_streams(
+            now=1.010,
+            sequence=41,
+            next_publish=deadlines,
+            last_sequences=consumed,
+        )
+        == []
+    )
+
+
+def test_stalled_streams_do_not_replay_consumed_pair() -> None:
+    """Late streams can share a fresh pair, but never replay it to catch up."""
+    deadlines = {"image": 0.0, "flow": 0.0, "seeding_density": 0.0}
+    consumed = {stream: 20 for stream in deadlines}
+    assert (
+        camera_launcher._fresh_due_streams(
+            now=10.0,
+            sequence=20,
+            next_publish=deadlines,
+            last_sequences=consumed,
+        )
+        == []
+    )
+    assert camera_launcher._fresh_due_streams(
+        now=10.0,
+        sequence=21,
+        next_publish=deadlines,
+        last_sequences=consumed,
+    ) == list(deadlines)
+
+
 @pytest.mark.parametrize(
     ("stream", "payload_count"),
     [pytest.param("image", 2, id="image-pair"), pytest.param("flow", 1)],
@@ -52,12 +104,12 @@ def test_full_payload_logging_drops_deadline_debt(
 
     assert first_logged is True, "One current payload set should log."
     assert duplicate_logged is False, "Missed payload slots must not replay."
-    assert (
-        logged_at == [0.55] * payload_count
-    ), f"Expected one recovery payload set, got {logged_at}."
-    assert next_full_log[stream] == pytest.approx(
-        0.65
-    ), "Full logging should resume one complete interval after recovery."
+    assert logged_at == [0.55] * payload_count, (
+        f"Expected one recovery payload set, got {logged_at}."
+    )
+    assert next_full_log[stream] == pytest.approx(0.65), (
+        "Full logging should resume one complete interval after recovery."
+    )
 
 
 class _FrameSource:
@@ -76,9 +128,9 @@ def test_default_sim_pacing_follows_the_image_publish_rate() -> None:
 
     camera_launcher._default_sim_pacing(config)
 
-    assert (
-        config["camera_config"]["sim_config"]["frame_rate"] == 25.0
-    ), "the simulated camera must default to the image publish rate"
+    assert config["camera_config"]["sim_config"]["frame_rate"] == 25.0, (
+        "the simulated camera must default to the image publish rate"
+    )
 
 
 def test_default_sim_pacing_keeps_an_explicit_rate() -> None:
@@ -90,9 +142,9 @@ def test_default_sim_pacing_keeps_an_explicit_rate() -> None:
 
     camera_launcher._default_sim_pacing(config)
 
-    assert (
-        config["camera_config"]["sim_config"]["frame_rate"] == 5.0
-    ), "an explicit frame rate must not be overwritten"
+    assert config["camera_config"]["sim_config"]["frame_rate"] == 5.0, (
+        "an explicit frame rate must not be overwritten"
+    )
 
 
 def test_default_sim_pacing_ignores_a_hardware_camera() -> None:
@@ -104,9 +156,9 @@ def test_default_sim_pacing_ignores_a_hardware_camera() -> None:
 
     camera_launcher._default_sim_pacing(config)
 
-    assert config["camera_config"] == {
-        "camera_model": "optolution"
-    }, "a hardware camera config must gain no sim keys"
+    assert config["camera_config"] == {"camera_model": "optolution"}, (
+        "a hardware camera config must gain no sim keys"
+    )
 
 
 def test_estimator_input_defaults_to_the_camera_frame() -> None:

@@ -60,6 +60,7 @@ def dummy_make_estimator(
     estimator_config: object,
     image_shape: tuple[int, ...],
     estimate_shape: tuple[int, ...],
+    load_from: object = None,
 ) -> tuple[object, object, object, object]:
     """Dummy replacement for flowgym.make.make_estimator.
 
@@ -220,9 +221,9 @@ def test_image_publisher_uses_resolved_camera_dimensions(
 ) -> None:
     """Full-sensor configs use the concrete dimensions exposed by the camera."""
     camera_config = minimal_config["camera_config"]
-    assert isinstance(
-        camera_config, dict
-    ), "The test requires a mutable camera configuration."
+    assert isinstance(camera_config, dict), (
+        "The test requires a mutable camera configuration."
+    )
     camera_config.update(image_width=None, image_height=None)
 
     pub = ImagePublisher(
@@ -263,6 +264,29 @@ def test_get_images_returns_pair(
 
     assert img1.shape == (256, 256), "First image has incorrect shape."
     assert img2.shape == (256, 256), "Second image has incorrect shape."
+
+
+def test_image_snapshot_keeps_sequence_and_pair_together(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """The scheduler gets one coherent, zero-copy acquisition snapshot."""
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+    assert pub.get_image_snapshot() == (0, None, None)
+    first = np.zeros((256, 256), dtype=np.uint8)
+    second = np.ones((256, 256), dtype=np.uint8)
+    with pub._camera_lock:
+        pub._latest_image_pair = first, second
+        pub._frame_seq = 42
+    sequence, image1, image2 = pub.get_image_snapshot()
+    assert sequence == 42
+    assert image1 is first
+    assert image2 is second
 
 
 def test_publish_images_shape_check(
@@ -542,9 +566,9 @@ def test_camera_read_loop_records_camera_start_failure() -> None:
     assert (
         pub.camera_worker_error() == "camera start failed: camera unplugged"
     ), "The launcher needs the camera start exception as terminal context"
-    assert (
-        not pub._camera_running
-    ), "The worker running flag must clear after camera start fails"
+    assert not pub._camera_running, (
+        "The worker running flag must clear after camera start fails"
+    )
     assert logger.error.called, "Worker startup failure must reach Goggles"
 
 
@@ -558,15 +582,15 @@ def test_camera_read_loop_stores_each_grabbed_pair() -> None:
     pub._camera_read_loop()
 
     assert camera.start_calls == 1, "The loop must start acquisition once"
-    assert (
-        pub._latest_image_pair is not None
-    ), "A grabbed pair must land in the buffer."
+    assert pub._latest_image_pair is not None, (
+        "A grabbed pair must land in the buffer."
+    )
     stored_first, stored_second = pub._latest_image_pair
     np.testing.assert_array_equal(stored_first, first)
     np.testing.assert_array_equal(stored_second, second)
-    assert (
-        pub._frame_seq == 1
-    ), f"A stored pair must bump the sequence, got {pub._frame_seq}"
+    assert pub._frame_seq == 1, (
+        f"A stored pair must bump the sequence, got {pub._frame_seq}"
+    )
 
 
 def test_camera_read_loop_keeps_going_after_a_grab_failure() -> None:
@@ -585,16 +609,16 @@ def test_camera_read_loop_keeps_going_after_a_grab_failure() -> None:
     pub._camera_read_loop()
 
     assert pub._frame_seq == 1, "Only the successful iteration may count"
-    assert (
-        pub._latest_image_pair is not None
-    ), "The retry after a failed grab must still store its pair."
+    assert pub._latest_image_pair is not None, (
+        "The retry after a failed grab must still store its pair."
+    )
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
-    assert (
-        "failed to grab image pair" in warnings
-    ), f"A failed grab must be warned about, got {warnings}"
-    assert (
-        "USB hiccup" in warnings
-    ), f"The warning must carry the underlying cause, got {warnings}"
+    assert "failed to grab image pair" in warnings, (
+        f"A failed grab must be warned about, got {warnings}"
+    )
+    assert "USB hiccup" in warnings, (
+        f"The warning must carry the underlying cause, got {warnings}"
+    )
 
 
 def test_camera_read_loop_stays_silent_about_failures_while_stopping() -> None:
@@ -618,9 +642,9 @@ def test_camera_read_loop_stays_silent_about_failures_while_stopping() -> None:
 
     pub._camera_read_loop()
 
-    assert (
-        logger.warning.mock_calls == []
-    ), "A grab that fails because the node is stopping is not a fault"
+    assert logger.warning.mock_calls == [], (
+        "A grab that fails because the node is stopping is not a fault"
+    )
     assert pub._frame_seq == 0, (
         "A grab failing during shutdown must store nothing, got"
         f" {pub._frame_seq}"
@@ -665,9 +689,9 @@ def test_camera_read_loop_discards_an_incomplete_pair(
         f" {pub._frame_seq}"
     )
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
-    assert (
-        expected_fragment in warnings
-    ), f"The dropped pair must be warned about, got {warnings}"
+    assert expected_fragment in warnings, (
+        f"The dropped pair must be warned about, got {warnings}"
+    )
 
 
 def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
@@ -778,9 +802,9 @@ def test_ground_truth_estimator_resizes_to_the_configured_grid(
         16,
         2,
     ), f"expected the configured 16x16 flow grid, got {flow.shape}"
-    assert (
-        len(published) == 1
-    ), "the resized ground-truth flow must be published"
+    assert len(published) == 1, (
+        "the resized ground-truth flow must be published"
+    )
     assert published[0].shape == (
         16,
         16,
@@ -804,9 +828,9 @@ def test_ground_truth_estimator_caches_the_resized_field(
     first = pub.compute_flow(img, img)
     second = pub.compute_flow(img, img)
 
-    assert (
-        second is first
-    ), "an unchanged ground-truth field must be served from the cache"
+    assert second is first, (
+        "an unchanged ground-truth field must be served from the cache"
+    )
 
 
 def test_ground_truth_estimator_requires_a_sim_camera(
@@ -959,3 +983,28 @@ def test_flow_shape_defaults_to_the_camera_frame(
         pub.camera.height,
         pub.camera.width,
     ), "a stepless estimator must deliver flow at the camera frame"
+
+
+def test_flow_smoothing_keeps_grid_signed_values_and_shared_reward(patch_image_publisher_deps, minimal_config):
+    """Causal three-field averaging preserves orientation and resets at an episode."""
+    minimal_config['flow_filter_configs']=[{'type':'AverageFilter','parameters':{'window_size':3}}]
+    minimal_config['reference_flow']={'reuse_primary':True}
+    pub=ImagePublisher(name='img_pub',network_config=None,config=minimal_config,autostart=False)
+    pattern=np.arange(512,dtype=np.float32).reshape(16,16,2)-256
+    fields=[pattern+offset for offset in (0,3,9,18)]
+    for i,raw in enumerate(fields):
+        actual=pub.filter_flow(raw,episode_start_time=100.0)
+        expected=np.mean(fields[max(0,i-2):i+1],axis=0)
+        np.testing.assert_allclose(actual,expected)
+        assert actual.shape==(16,16,2)
+        assert actual.min()<0
+        assert pub.compute_reference_flow(None,None,actual) is actual
+    # The first field of a new episode contains neither previous history nor zeros.
+    np.testing.assert_array_equal(pub.filter_flow(pattern,episode_start_time=200.0),pattern)
+    np.testing.assert_array_equal(fields[0],pattern)
+
+
+def test_flow_smoothing_is_optional(patch_image_publisher_deps,minimal_config):
+    pub=ImagePublisher(name='img_pub',network_config=None,config=minimal_config,autostart=False)
+    raw=np.full((16,16,2),-2,dtype=np.float32)
+    assert pub.filter_flow(raw,episode_start_time=100.0) is raw

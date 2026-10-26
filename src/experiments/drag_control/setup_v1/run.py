@@ -16,6 +16,7 @@ os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
 import hydra
+import goggles as gg
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
@@ -31,14 +32,16 @@ from experiments.drag_control.setup_v1.configs.agents import (
     build_agents_config,
 )
 from experiments.drag_control.setup_v1.configs.network import (
-    NETWORK_CONFIG,
     Nodes,
+    Topics,
+    build_network_config,
 )
 from experiments.drag_control.setup_v1.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.drag_control.setup_v1.reward_fns import reward_fns
+from experiments.drag_control.setup_v1.flow_tracking import FlowTrackingTask
 from experiments.drag_control.shared.viewer import maybe_add_viewer
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sim_channel import maybe_start_channel
@@ -62,6 +65,11 @@ def main(cfg: DictConfig) -> None:
     flow_field: bool = bool(cfg.agent.flow)
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
+    tracking_config = (
+        cast(dict[str, Any], OmegaConf.to_container(cfg.flow_tracking, resolve=True))
+        if reward_mode == "flow_tracking" else None
+    )
+    tracking_task = FlowTrackingTask.from_config(tracking_config) if tracking_config else None
     viewer_enabled: bool = bool(cfg.viewer)
 
     max_steps_per_episode: int = int(cfg.max_steps_per_episode)
@@ -92,6 +100,9 @@ def main(cfg: DictConfig) -> None:
         if cfg.agent.get("phase_clock_hz") is not None
         else None
     )
+    error_only = bool(tracking_config and tracking_config.get("observation_mode") == "normalized_error_only")
+    if error_only and phase_clock_hz is not None:
+        raise ValueError("Error-only observations require agent.phase_clock_hz=null.")
     oracle_sine: dict[str, Any] | None = None
     if "sine" in cfg.agent:
         oracle_sine = cast(
@@ -112,6 +123,15 @@ def main(cfg: DictConfig) -> None:
     output_dir: str = HydraConfig.get().runtime.output_dir
     model_save_path: str = os.path.join(output_dir, "model")
     logdir: str = os.path.join(output_dir, "logs")
+
+    # Retain raw metric/media payloads locally as well as the W&B run.
+    gg.attach(
+        gg.LocalStorageHandler(
+            path=os.path.join(output_dir, "goggles"),
+            name="drag_control.local",
+        ),
+        scopes=["flowgames"],
+    )
 
     print(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
@@ -148,6 +168,12 @@ def main(cfg: DictConfig) -> None:
             agent_eval=agent_eval,
             dreamer_configs=dreamer_configs,
             dreamer_overrides=dreamer_overrides,
+            flow_tracking=tracking_config,
+            flow_encoder=str(cfg.agent.get("flow_encoder", "cnn")),
+            control_hz=float(cfg.get("control_hz", 30.0)),
+            action_space=str(cfg.get("action_space", "continuous")),
+            qrdqn_overrides=(OmegaConf.to_container(cfg.agent.qrdqn_overrides, resolve=True)
+                             if cfg.agent.get("qrdqn_overrides") is not None else None),
         )
         env_config: dict[str, Any] = build_env_config(
             training_run_name=training_run_name,
@@ -158,6 +184,7 @@ def main(cfg: DictConfig) -> None:
             experiment_name=EXPERIMENT_NAME,
             reset_sim=channel is not None,
             vision_required=Nodes.VISION in process_configs,
+            torque_required=tracking_task is None,
         )
 
         (
@@ -169,7 +196,7 @@ def main(cfg: DictConfig) -> None:
             build_viewer_config(layout) if viewer_enabled else None,
             process_configs=process_configs,
             launcher_fns=launcher_fns,
-            reward_fns=reward_fns,
+            reward_fns={**reward_fns, **({"flow_tracking": tracking_task} if tracking_task else {})},
         )
 
         base_agents_config: AgentsConfig = build_agents_config(
@@ -188,11 +215,39 @@ def main(cfg: DictConfig) -> None:
                 ),
             }
         )
+        if tracking_task is not None:
+            agent = agents_config.agents[Agents.AGENT_0]
+            agents_config = agents_config.update(agents={
+                **agents_config.agents,
+                Agents.AGENT_0: agent.update(
+                    obs_spec=[
+                        *(topic for topic in agent.obs_spec
+                          if topic != Topics.TORQUE_FILTERED),
+                        tracking_task.reference_topic,
+                    ],
+                    obs_filters={**agent.obs_filters, tracking_task.reference_topic: tracking_task.observation},
+                    # The standard async path still requires every topic to
+                    # be fresh for a complete step, but accumulates arrivals
+                    # during policy inference instead of discarding them.
+                    async_obs=True,
+                ),
+            })
+            if error_only:
+                agent = agents_config.agents[Agents.AGENT_0]
+                agents_config = agents_config.update(agents={
+                    **agents_config.agents,
+                    Agents.AGENT_0: agent.update(
+                        obs_spec=[Topics.PREVIOUS_ACTION, Topics.VISION_FLOW_REFERENCE],
+                        obs_filters={Topics.VISION_FLOW_REFERENCE: tracking_task.normalized_error_observation},
+                    ),
+                })
 
         run_flowgames_experiment(
             experiment_name=EXPERIMENT_NAME,
             training_run_name=training_run_name,
-            network_config=NETWORK_CONFIG,
+            network_config=build_network_config(
+                torque_required=tracking_task is None
+            ),
             process_configs=process_configs,
             env_config=env_config,
             launcher_fns=launcher_registry,

@@ -19,9 +19,10 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import (
     get_loggers,
+    log_value,
 )
 from flowgames.vision.camera import get_camera, get_camera_config_from_dict
-from flowgames.vision.estimators import make_flow_estimator
+from flowgames.vision.estimators import make_flow_estimator, make_pair_estimator
 from flowgames.vision.utils import ensure_shape
 
 VALID_CMDS = [
@@ -73,6 +74,8 @@ class ImagePublisher(ComponentNode):
         # Whether compute_flow serves the sim camera's known flow instead of
         # estimating (set for real in _init_flow_estimator).
         self._ground_truth_flow = False
+        self._flow_filter_epoch = object()
+        self._flow_filter = None
         self.warmup_iters = int(self.config.get("warmup_iters", 5))
         self.key = key if key is not None else jax.random.PRNGKey(0)
 
@@ -126,6 +129,7 @@ class ImagePublisher(ComponentNode):
         self.example_img = np.zeros((H, W), dtype=np.uint8)
 
         self._init_flow_estimator(self.example_img)
+        self._init_reference_flow(self.example_img)
         self._init_seeding_density_estimator(self.example_img)
 
         self._summary_logger.info(
@@ -144,6 +148,56 @@ class ImagePublisher(ComponentNode):
 
         if autostart:
             self.start()
+
+    def filter_flow(self, flow: np.ndarray, *, episode_start_time: float | None) -> np.ndarray:
+        """Apply configured Goggles filters once per fresh field, before publication.
+
+        Reset temporal history at each episode. Shared-reference rewards receive
+        this same filtered field; timestamp metadata and targets are not averaged.
+        """
+        configs = self.config.get("flow_filter_configs", [])
+        if not configs:
+            return flow
+        if self._flow_filter_epoch != episode_start_time:
+            self._flow_filter = gg.filters.create_concat_filter(
+                [gg.filters.FilterConfig.from_config(c) for c in configs]
+            )
+            self._flow_filter_epoch = episode_start_time
+        return np.asarray(self._flow_filter.step(flow))
+
+    def _init_reference_flow(self, example_img: np.ndarray) -> None:
+        """Optional independent reference on the same images and output grid.
+
+        The common reference is useful for rewards that must not change when
+        an observation estimator switches. It shares camera acquisition and
+        GPU uploads; no second camera or image transport is involved.
+        """
+        reference = self.config.get("reference_flow")
+        self._reference_flow_fn = None
+        if not reference or reference.get("reuse_primary", False):
+            return
+        shape = (
+            int(self.config.get("flow_input_height", example_img.shape[0])),
+            int(self.config.get("flow_input_width", example_img.shape[1])),
+        )
+        pair = make_pair_estimator(reference["estimator_config"], shape)
+
+        @jax.jit
+        def compute(first: jax.Array, second: jax.Array) -> jax.Array:
+            native = pair(first, second)
+            return resize_flow(native[None], self.flow_height, self.flow_width)[0][0]
+
+        self._reference_flow_fn = compute
+        example = jnp.zeros(shape, dtype=jnp.float32)
+        compute(example, example).block_until_ready()
+
+    def compute_reference_flow(
+        self, first: jax.Array, second: jax.Array, primary: jax.Array
+    ) -> jax.Array:
+        """Return an independent reduced field, or the configured common primary."""
+        if self.config["reference_flow"].get("reuse_primary", False):
+            return primary
+        return self._reference_flow_fn(first, second)
 
     def _create_camera_worker(self) -> None:
         """Create the camera worker thread without starting it."""
@@ -536,6 +590,15 @@ class ImagePublisher(ComponentNode):
         with self._camera_lock:
             return self._frame_seq
 
+    def get_image_snapshot(
+        self,
+    ) -> tuple[int, np.ndarray | None, np.ndarray | None]:
+        """Read a pair and its sequence atomically without copying frames."""
+        with self._camera_lock:
+            if self._latest_image_pair is None:
+                return self._frame_seq, None, None
+            return self._frame_seq, *self._latest_image_pair
+
     def camera_worker_alive(self) -> bool:
         """Return whether the acquisition worker thread is alive."""
         return bool(
@@ -614,6 +677,12 @@ class ImagePublisher(ComponentNode):
             self.ff_estimator_state,
         )
         self.ff_estimator_state = next_state
+        if "choices" in next_state:
+            log_value(
+                value=np.asarray(next_state["choices"]),
+                prefix=f"{self.name}/estimator_choice",
+                logger_type="episodic",
+            )
 
         # _compute_flow already returns an unbatched (H, W, 2) field. Only the
         # resize path re-adds a batch dim, so it must strip it again; the
@@ -757,6 +826,17 @@ class ImagePublisher(ComponentNode):
         #     scale_y = self.flow_height / orig_height
         #     flow[..., 1] /= scale_y
 
+        # Scaling is a publication option only: estimator output, temporal
+        # averaging, reference/reward packets and physical flow logs stay in
+        # source-image displacement units.
+        if self.config.get("normalize_flow", False) or self.config.get("flow_range_topic"):
+            from flowgames.vision.normalization import normalize_flow
+
+            normalized, bounds = normalize_flow(flow)
+            if self.config.get("flow_range_topic"):
+                self.publish(topic=self.config["flow_range_topic"], message=bounds)
+            if self.config.get("normalize_flow", False):
+                flow = normalized
         self.publish(topic=topic, message=flow)
 
     def publish_seeding_density(

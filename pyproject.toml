@@ -173,6 +173,10 @@ stable-baselines3 = [
     "stable-baselines3>=2.7.1",
     "torch==2.14.1",
 ]
+qrdqn = [
+    "stable-baselines3==2.8.0",
+    "sb3-contrib==2.8.0",
+]
 cuda12 = [
     "jax[cuda12]",
 ]

@@ -7,8 +7,8 @@ actuator_model: MyActuator
 actuation_mode: speed
 channel: 0
 bitrate: "1M"
-inter_frame_delay_s: 0.002
-read_timeout_ms: 10
+# Leave room for five-motor status replies and concurrent command callbacks.
+read_timeout_ms: 20
 max_attempts: 10
 publish_feedback: true
 sampling_hz: 30

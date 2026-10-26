@@ -1,0 +1,5 @@
+import json,time
+from common import OUT,save_json,preprocessing_signature
+s=json.loads((OUT/'tuning2_screen.json').read_text())
+names={'A':'L0n1_p19s11i8','B':'coarse_13_i4','C':'local_13_i6'}
+save_json(OUT/'tuning2_frozen_candidate.json',dict(created_unix=time.time(),signature=preprocessing_signature(),selected=names,params={n:s['params'][n] for n in names.values()},selection_data=['crop150_steady2_positive','crop150_steady2_counter','roi_validation1_positive','roi_validation1_counter'],held_out=['roi_validation2_positive','roi_validation2_counter'],additional_stress_test='tuning2_fast_counter300',budget_ms=1.0,budget_status='Pending final interleaved latency confirmation',hypothesis='A retains native-scale particle texture and finer spatial variation; B uses coarse-to-fine initialization to handle larger displacements. Expected A advantage at positive150 is modest at native grid and stronger at64/16. C is a strong fixed half-resolution local estimator under the same budget. Slow CPU R12/R8 are proxy references, never ground truth or budgeted competitors.'))

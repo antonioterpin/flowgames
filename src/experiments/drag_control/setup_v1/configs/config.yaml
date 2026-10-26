@@ -4,7 +4,7 @@ defaults:
   - propellers: two
   - _self_
 
-# Reward mode: drag_reduction | drag_increase
+# Reward mode: drag_reduction | drag_increase | flow_tracking (task preset)
 mode: drag_reduction
 
 # Serve the browser viewer for this run (see configs/viewer.yaml for the
@@ -12,6 +12,7 @@ mode: drag_reduction
 viewer: false
 
 # One episode is 60 s at the 30 Hz env rate.
+control_hz: 30.0
 max_steps_per_episode: 1800
 # Seconds the reset waits for the flow to settle before the torque
 # reference is collected.
@@ -51,6 +52,8 @@ simulation:
 # The vision node: values here edit the shared component config before
 # loading (shared/configs/vision.yaml carries the defaults). Every shape
 # the node runs at is a scalar key, e.g. vision.flow_input_height=256.
+action_space: continuous
+
 vision:
   flow_input_height: 512
   flow_input_width: 512
