@@ -21,6 +21,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,
 )
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
 
 
@@ -273,6 +274,11 @@ def build_pose_oracle_config(
         raise ValueError(
             f"pose_deg must be {_N_JOINTS} finite angles within "
             f"max_angle_deg={limits}, got {list(pose_deg)}."
+        )
+    if not tip_within_limit(pose, foil.wall_limit_mm):
+        raise ValueError(
+            f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
+            "the actuator would scale the requested pose."
         )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
