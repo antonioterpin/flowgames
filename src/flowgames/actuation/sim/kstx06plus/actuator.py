@@ -20,6 +20,7 @@ for a pose is :func:`shape_payload`, which an offline search over poses
 can call without a twin.
 """
 
+import functools
 import threading
 import time
 from collections.abc import Sequence
@@ -37,6 +38,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,
 )
+from flowgames.actuation.hw.kstx06plus.wall import SoftWall
 from flowgames.actuation.shared import trajectory
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.actuation.sim.ideal import ActuatorSim
@@ -139,6 +141,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             ValueError: If a key names no joint; then nothing is changed.
         """
         targets = self._to_targets(command)
+        if self._soft_wall is not None and targets:
+            targets = self._fit_wall(self._soft_wall, targets)
         with self._state:
             candidate = list(self._targets)
             for joint, target in targets.items():
@@ -152,6 +156,45 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         if wait and targets:
             self._wait_until_landed(targets)
         return {}
+
+    @functools.cached_property
+    def _soft_wall(self) -> SoftWall | None:
+        """The soft wall, as on the hardware, when the box needs it."""
+        config = cast(ActuatorConfigKstx06Plus, self.config)
+        if not config.wall_active:
+            return None
+        return SoftWall(config.name, config.wall_limit_mm, self._summary_logger)
+
+    def _fit_wall(
+        self, wall: SoftWall, targets: dict[int, float]
+    ) -> dict[int, float]:
+        """Scales the pose a command makes into the soft wall.
+
+        Link 7's tip depends on every joint, so the command's targets are
+        completed with the other joints' before the wall fits them.
+
+        Args:
+            wall: The twin's soft wall.
+            targets: Joint position -> target, geometric degrees, for the
+                joints the command names.
+
+        Returns:
+            Joint position -> target: the command's own when the pose fits,
+            else every joint's, scaled.
+        """
+        nodes = self.joint_nodes
+        with self._state:
+            completed = list(self._targets)
+        for joint, target in targets.items():
+            completed[joint] = target
+        pose = [completed[nodes.index(node)] for node in FOIL_JOINT_NODES]
+        fitted, factor = wall.fit(pose)
+        if factor == 1.0:
+            return targets
+        return {
+            nodes.index(node): float(angle)
+            for node, angle in zip(FOIL_JOINT_NODES, fitted, strict=True)
+        }
 
     def _to_targets(self, command: ActuationCommand) -> dict[int, float]:
         """Converts a normalized command to targets, keyed by joint position.

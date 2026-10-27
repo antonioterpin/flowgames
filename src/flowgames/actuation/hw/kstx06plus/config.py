@@ -18,6 +18,9 @@ JOINT_ANGLE_LIMIT_DEG = 10.0
 # default, a normalized command of +/-1 targets +/-5 deg.
 JOINT_ANGLE_DEFAULT_DEG = 5.0
 
+# Maximum configurable lateral tip displacement, in mm.
+WALL_LIMIT_CEILING_MM = 38.0
+
 # Hard ceilings on how fast every joint's setpoint may move (deg/s) and
 # change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
 # max_acceleration_deg_s2 may narrow them but never widen them. Until the
@@ -276,6 +279,11 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     on_overcurrent: str = "stop"
     max_overcurrent_trips: int = 3
 
+    @property
+    def wall_active(self) -> bool:
+        """Whether a lateral tip limit is configured."""
+        return self.wall_limit_mm is not None
+
     def __post_init__(self) -> None:
         """Validates the configuration parameters.
 
@@ -299,6 +307,11 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_joint_signs(self, nodes)
         if self.wall_limit_mm is not None:
             _require_positive_finite(self.wall_limit_mm, "wall_limit_mm")
+            if self.wall_limit_mm > WALL_LIMIT_CEILING_MM:
+                raise ValueError(
+                    "wall_limit_mm must not exceed "
+                    f"{WALL_LIMIT_CEILING_MM} mm, got {self.wall_limit_mm}."
+                )
             if set(nodes) != set(FOIL_JOINT_NODES):
                 raise ValueError(
                     "wall_limit_mm requires all foil joints to validate poses."

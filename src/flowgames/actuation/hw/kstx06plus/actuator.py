@@ -44,6 +44,7 @@ it went, which stops the run, or fails startup.
 """
 
 import contextlib
+import functools
 import math
 import re
 import threading
@@ -81,6 +82,7 @@ from .protocol import (
     arbitration_id,
     decode_reply,
 )
+from .wall import SoftWall
 
 # canlib loads the Kvaser driver (libcanlib) at import time, and its loader
 # calls ``exit(1)`` when the driver is absent, so the guard catches
@@ -734,6 +736,8 @@ class ActuatorKstx06Plus(Actuator):
         self._raise_if_faulted()
 
         targets = self._to_targets(command)
+        if self._soft_wall is not None and targets:
+            targets = self._fit_wall(self._soft_wall, targets)
         with self._state:
             if self.config.wall_limit_mm is not None:
                 candidate = self._targets | targets
@@ -747,6 +751,43 @@ class ActuatorKstx06Plus(Actuator):
         if wait and targets:
             self._wait_until_reached(targets)
         return {}
+
+    @functools.cached_property
+    def _soft_wall(self) -> SoftWall | None:
+        """The soft wall, when the box is wide enough to need it."""
+        if not self.config.wall_active:
+            return None
+        return SoftWall(
+            self.config.name, self.config.wall_limit_mm, self._summary_logger
+        )
+
+    def _fit_wall(
+        self, wall: SoftWall, targets: dict[int, float]
+    ) -> dict[int, float]:
+        """Scales the pose a command makes into the soft wall.
+
+        Link 7's tip depends on every joint, so the command's targets are
+        completed with the other joints' and put in the foil's degrees (a
+        wire angle times its joint's sign) before the wall fits them.
+
+        Args:
+            wall: The driver's soft wall.
+            targets: Node -> wire angle, for the joints the command names.
+
+        Returns:
+            Node -> wire angle: the command's own targets when the pose
+            fits, else every joint's, scaled.
+        """
+        with self._state:
+            wire = {**self._targets, **targets}
+        pose = [wire[node] * self._signs[node] for node in FOIL_JOINT_NODES]
+        fitted, factor = wall.fit(pose)
+        if factor == 1.0:
+            return targets
+        return {
+            node: float(angle) * self._signs[node]
+            for node, angle in zip(FOIL_JOINT_NODES, fitted, strict=True)
+        }
 
     def _wait_until_reached(self, targets: dict[int, float]) -> None:
         """Blocks until each joint is near its target, or the wait times out.
