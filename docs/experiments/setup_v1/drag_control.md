@@ -46,6 +46,12 @@ mode: drag_reduction  # drag_reduction | drag_increase
 viewer: false         # serve the browser viewer (configs/viewer.yaml)
 ```
 
+The viewer builder accepts an ordered `views` list, for example
+`build_viewer_config(layout, views=["flow", "motors"])`; its default is
+`["torque", "motors"]`. Named groups live in `configs/viewer.yaml`, and
+motor panels follow the resolved layout. Flow rendering uses arrow stride 2
+and a symmetric vorticity colour range scaled to each frame.
+
 `viewer=true` serves the browser viewer at <http://localhost:9925>
 (static parts in `configs/viewer.yaml`): the torque panel plus one panel
 per motor of the resolved layout -- cylinders overlay the commanded
