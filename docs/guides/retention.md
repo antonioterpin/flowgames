@@ -76,6 +76,18 @@ that historical process had this owner.
   their last frame or payload while waiting for new work. The host also kept
   finished reader-thread objects for every disconnected client. These are
   independent of queue overload and require explicit reference cleanup.
+- **Goggles shutdown admission:** an encoder finishing after the sender
+  stopped could leave its frame in a dead queue, including SHM allocated
+  after cleanup. Synchronous emission then waited five seconds for the
+  stopped sender. Final admission is now atomic with shutdown/socket
+  failure, and rejected frames release their SHM. Closed hosts also reject
+  new control operations. Nine regression cases fail on the original code.
+- **FlowGames simulation JITs:** quieting solvers and particle-rendering
+  cameras had the same static-`self` ownership problem as FlowGym enrichment.
+  Exercising and discarding three instances left them reachable after GC.
+  Instance-owned compiled methods fix both lifetimes while retaining
+  compilation reuse; see [#337](https://github.com/antonioterpin/flowgames/pull/337).
+  These simulation paths are separate from the archived physical run.
 
 ## Host storage backlog is separate
 
@@ -100,6 +112,25 @@ have separate weak-reference and overload regressions in their repositories.
 The simulation profiles take type counts and RSS after explicit collections
 at reset boundaries and inspect the environment's own send queue. They do
 not keep heap objects between snapshots.
+
+A combined smoke run used FlowGames `7ee8c83`, Goggles `1cdc1d5`, and FlowGym
+`a36e7e4` for ten 90-step simulated viewer-demo episodes. Across nine
+post-episode boundaries, tracked objects stayed at 292,973-293,008, RSS at
+381.8-381.9 MB, and the client queue at 0-2 frames. Goggles' subsequent
+shutdown-admission fix was additionally checked by its full test suite.
+
+The FlowGames logging and simulation fixes pass their full randomized CPU
+suites, changed-line coverage gates, and type checks. Goggles passes its full
+suite and type checks. FlowGym's full CPU suite produced 2,996 passes and 21
+failures; all 21 failures also reproduce on the untouched base `1ed3b00`.
+Its new lifetime/reuse tests and changed-file lint/type checks pass. Existing
+repository-wide docstring/formatting failures and seven strict documentation
+warnings also reproduce on that base. FlowGym's remote CI could not start
+because of an account billing/spending-limit block.
+
+The cross-repository PRs must be merged and the dependencies released/pinned
+before normal FlowGames installs pick up the Goggles and FlowGym changes.
+FlowGames' own logging fix works with its currently locked dependencies.
 
 For physical validation, record environment and logging-host RSS separately,
 plus each process's queue depth and drop counts. Compare object-type deltas
