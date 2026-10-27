@@ -24,7 +24,6 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
@@ -66,7 +65,8 @@ def launch_pose_oracle(
 
     Args:
         config: The pose oracle's config: ``env_wrapper_config``,
-            ``pose_deg`` (7 angles, FlowGames' degrees) and an optional
+            ``pose_deg`` (7 angles, FlowGames' degrees), ``joint_range_deg``
+            (the foil's ``max_angle_deg``) and an optional
             ``summary_path``.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
@@ -77,9 +77,9 @@ def launch_pose_oracle(
 
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     (action_topic,) = env_wrapper_config["action_descriptions"]
-    # The joints take each target as a fraction of their +/-5 deg.
-    action = (
-        np.asarray(config["pose_deg"], dtype=np.float32) / JOINT_ANGLE_LIMIT_DEG
+    # The joints take each target as a fraction of their range.
+    action = np.asarray(config["pose_deg"], dtype=np.float32) / float(
+        config["joint_range_deg"]
     )
     summary_path = config.get("summary_path")
 

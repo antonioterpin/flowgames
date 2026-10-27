@@ -10,9 +10,13 @@ from flowgames.can import CanBitrate
 
 # Hard ceiling on every joint's travel, in degrees. It is a module constant
 # rather than a field so that no config file can raise it: max_angle_deg may
-# narrow a joint's range but never widen it past this. It sits inside the
+# set a joint's travel up to this but never past it. It sits inside the
 # firmware's own clamp (+/-12 deg by default).
-JOINT_ANGLE_LIMIT_DEG = 5.0
+JOINT_ANGLE_LIMIT_DEG = 10.0
+
+# Every joint's travel unless a config asks for more, up to the ceiling: by
+# default, a normalized command of +/-1 targets +/-5 deg.
+JOINT_ANGLE_DEFAULT_DEG = 5.0
 
 # Hard ceilings on how fast every joint's setpoint may move (deg/s) and
 # change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
@@ -226,8 +230,9 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             mounted (``JOINT_MOUNTING_SIGNS``): a wrong sign would mirror
             its joint without any error.
         max_angle_deg: Angle reached at a normalized command of +/-1, in
-            degrees. A scalar is broadcast to every joint. Each value is
-            capped at ``JOINT_ANGLE_LIMIT_DEG``.
+            degrees. A scalar is broadcast to every joint. Defaults to
+            ``JOINT_ANGLE_DEFAULT_DEG``; each value is capped at
+            ``JOINT_ANGLE_LIMIT_DEG``.
         max_velocity_deg_s: Highest speed of each joint's setpoint, in
             deg/s. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_VELOCITY_LIMIT_DEG_S``.
@@ -260,7 +265,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     bitrate: CanBitrate = CanBitrate.RATE_1M
     joint_nodes: tuple[int, ...] | None = None
     joint_signs: tuple[int, ...] | None = None
-    max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_LIMIT_DEG
+    max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_DEFAULT_DEG
     max_velocity_deg_s: tuple[float, ...] | float = JOINT_VELOCITY_LIMIT_DEG_S
     max_acceleration_deg_s2: tuple[float, ...] | float = (
         JOINT_ACCELERATION_LIMIT_DEG_S2

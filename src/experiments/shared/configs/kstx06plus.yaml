@@ -3,9 +3,10 @@
 # cell (node 108, load_cell.yaml).
 # joint_signs is left out: the config gives each joint its mounting sign
 # and refuses any other, since a wrong sign mirrors a joint silently.
-# The limits are left out too: their defaults are the hard ceilings
-# (+/-5 deg, so an action of +/-1 is +/-5 deg, as in the offline search),
-# which a value here could only narrow.
+# The limits are left out too: travel defaults to +/-5 deg, so an action of
+# +/-1 is +/-5 deg, as in the offline search, and speed and acceleration
+# to their hard ceilings. A run may widen the travel up to its 10 deg
+# ceiling (foil_control's joint_range_deg).
 actuator_model: KSTX06plus
 actuation_mode: position
 channel: 0

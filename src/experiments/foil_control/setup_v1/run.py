@@ -43,6 +43,7 @@ from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
+from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.utils import main_process_timestamp
@@ -69,8 +70,8 @@ class FoilRun:
         env_config: The environment's config.
         agents_config: The agent's observations and reward.
         reward_fns: The rewards, less the run's trip penalty.
-        wandb_extras: The run's agent, mode, over-current routine and trip
-            penalty, for W&B.
+        wandb_extras: The run's agent, mode, over-current routine, trip
+            penalty and joint range, for W&B.
     """
 
     training_run_name: str
@@ -89,6 +90,7 @@ def _agent_config(
     obs_polling_freq: float,
     sample_hz: float,
     foil_config: Mapping[str, Any],
+    joint_range_deg: float,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -135,6 +137,7 @@ def _agent_config(
         return build_pose_oracle_config(
             obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
+            joint_range_deg=joint_range_deg,
             summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
     if agent_type == "beacon":
@@ -165,12 +168,22 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     Returns:
         The run's processes, environment config, agents config, rewards
         and W&B identity.
+
+    Raises:
+        ValueError: If the joint range is not above 0 and at most the
+            joints' ceiling.
     """
     agent = config["agent"]
     agent_type = str(agent["type"])
     mode = str(config["mode"])
     on_overcurrent = str(config["on_overcurrent"])
     trip_penalty = float(config["trip_penalty"])
+    joint_range_deg = float(config["joint_range_deg"])
+    if not 0 < joint_range_deg <= JOINT_ANGLE_LIMIT_DEG:
+        raise ValueError(
+            "joint_range_deg must be above 0 and at most the joints' "
+            f"{JOINT_ANGLE_LIMIT_DEG:g} deg ceiling, got {joint_range_deg}."
+        )
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -194,6 +207,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         sample_hz=sample_hz,
         foil_config=foil_config,
+        joint_range_deg=joint_range_deg,
     )
     if agent_type == "beacon":
         # Each candidate runs one episode. The terminal step repeats the
@@ -222,6 +236,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             load_cell_config=load_cell_config,
             on_overcurrent=on_overcurrent,
             max_overcurrent_trips=int(config["max_overcurrent_trips"]),
+            joint_range_deg=joint_range_deg,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -238,6 +253,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             "mode": mode,
             "on_overcurrent": on_overcurrent,
             "trip_penalty": trip_penalty,
+            "joint_range_deg": joint_range_deg,
         },
     )
 

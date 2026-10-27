@@ -18,10 +18,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
-from flowgames.actuation.hw.kstx06plus.config import (
-    FOIL_JOINT_NODES,
-    JOINT_ANGLE_LIMIT_DEG,
-)
+from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.agents.types import AgentsConfig
 
 
@@ -245,6 +242,7 @@ def build_pose_oracle_config(
     *,
     pose_deg: Sequence[float],
     obs_polling_freq: float,
+    joint_range_deg: float,
     summary_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the pose oracle's config: one pose, held every step.
@@ -252,7 +250,9 @@ def build_pose_oracle_config(
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
         pose_deg: The 7 joint angles to hold, FlowGames' degrees, each
-            within the joints' +/-5 deg.
+            within ``joint_range_deg``.
+        joint_range_deg: The joints' range, the foil's ``max_angle_deg``,
+            which the pose is sent as a fraction of.
         summary_path: File each episode's summary is appended to, as one
             JSON line; none when ``None``.
 
@@ -260,19 +260,19 @@ def build_pose_oracle_config(
         The pose oracle's config dict consumed by the agent process.
 
     Raises:
-        ValueError: If the pose is not 7 finite angles within +/-5 deg.
+        ValueError: If the pose is not 7 finite angles within the range.
     """
     pose = [float(angle) for angle in pose_deg]
     if len(pose) != _N_JOINTS or not all(
-        math.isfinite(angle) and abs(angle) <= JOINT_ANGLE_LIMIT_DEG
-        for angle in pose
+        math.isfinite(angle) and abs(angle) <= joint_range_deg for angle in pose
     ):
         raise ValueError(
             f"pose_deg must be {_N_JOINTS} finite angles within "
-            f"+/-{JOINT_ANGLE_LIMIT_DEG} deg, got {list(pose_deg)}."
+            f"+/-{joint_range_deg} deg, got {list(pose_deg)}."
         )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "pose_deg": pose,
+        "joint_range_deg": joint_range_deg,
         "summary_path": summary_path,
     }

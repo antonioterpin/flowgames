@@ -2,7 +2,7 @@
 
 The operator tool for the seven KSTX06plus joints of the hydrofoil (CAN nodes 101 to 107, on the bus with the load cell, node 108). Use it at the setup to see what is on the bus, read each joint's settings, watch the joints' angles, move a joint, run the joints' self-test, brake every joint after a crash, and commission a new joint. It lives in `src/flowgames/actuation/hw/kstx06plus/cli/` and runs as `python -m flowgames.actuation.hw.kstx06plus.cli`.
 
-Most commands never activate a joint. Only `move`, `neutral` and `test` do: they drive the joints through the run's own driver, so every move keeps within the joints' velocity and acceleration limits and within ±5°, the FlowGames limit.
+Most commands never activate a joint. Only `move`, `neutral` and `test` do: they drive the joints through the run's own driver, so every move keeps within the joints' velocity and acceleration limits and within ±10°, the joints' travel ceiling in FlowGames. A run keeps to ±5° unless it asks for more (`joint_range_deg`), up to the same ceiling; the tool reaches the ceiling so you can check the joints out before a run goes there.
 
 ## Before you start
 
@@ -32,7 +32,7 @@ Run it from the repository's root. The bus options come **before** the command; 
 | `release [--node N ...]` | Brakes each joint (`_DIAG_`), saying which were active | No: brakes it |
 | `move --node N --angle DEG` | Moves one joint, holds it until Enter, then returns every joint to 0° | **Yes** |
 | `neutral` | Returns every joint to 0°, then brakes them | **Yes** |
-| `test` | The self-test: each joint to +5° and back, checking it settles | **Yes** |
+| `test` | The self-test: each joint to +5° (up to +10°) and back, checking it settles | **Yes** |
 | `set-node --node N ADDRESS` | Saves a new node address on one joint | No: brakes it first |
 | `set-bitrate --node N RATE` | Saves a new bitrate on one joint | No: brakes it first |
 
@@ -127,7 +127,7 @@ Joint 103:
   Front end:        gain 4.700 (Rf/Rin), DAC pivot 2048, INA219 at 0x40
 ```
 
-(The values are an example.) The travel limit is the firmware's own clamp on every setpoint; FlowGames keeps within ±5° whatever it is. `ADC counts/deg: 0 (uncalibrated)` means the joint has no calibration and sends no angles. The current trip is where the joint stops with `_OC_`. A setting the tool does not know, from a newer firmware, is shown as the joint sends it.
+(The values are an example.) The travel limit is the firmware's own clamp on every setpoint; FlowGames keeps within ±10° whatever it is, and a run within its own range, ±5° by default; keep the firmware's limit at least that wide. `ADC counts/deg: 0 (uncalibrated)` means the joint has no calibration and sends no angles. The current trip is where the joint stops with `_OC_`. A setting the tool does not know, from a newer firmware, is shown as the joint sends it.
 
 ## release: brake every joint
 
@@ -152,7 +152,7 @@ A joint that does not answer is named, and the others are still braked.
 
 ## move: move one joint
 
-Activates every joint, each held where it stands, then moves one joint to an angle within ±5° while the others hold. It says how the joint settled: when it came within the tolerance (0.2° by default) and stayed there for 0.5 s, its error and its overshoot. Then it holds the angle until you press Enter, and returns every joint to 0° and brakes them.
+Activates every joint, each held where it stands, then moves one joint to an angle within ±10° while the others hold. It says how the joint settled: when it came within the tolerance (0.2° by default) and stayed there for 0.5 s, its error and its overshoot. Then it holds the angle until you press Enter, and returns every joint to 0° and brakes them.
 
 ```bash
 # Joint 103 to +2.5 deg
@@ -229,7 +229,7 @@ Joint  Target  Settled  Settle time  Final error  Overshoot  Back at 0
 7 of 7 joints passed.
 ```
 
-`--angle` is how far each way, above 0° and at most 5°; `--tolerance` and `--timeout` loosen or tighten the check. Ctrl+C returns and brakes every joint, and gives the rows so far.
+`--angle` is how far each way, above 0° and at most 10° (5° by default); `--tolerance` and `--timeout` loosen or tighten the check. Ctrl+C returns and brakes every joint, and gives the rows so far.
 
 ## set-node: give a joint an address
 
@@ -293,6 +293,17 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli neutral
 uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle 1
 uv run python -m flowgames.actuation.hw.kstx06plus.cli test
 ```
+
+### Before a run past ±5°
+
+A run with `joint_range_deg` above 5 takes the joints further than the self-test's default. Check them out that far first, gently, then both ways:
+
+```bash
+uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle 7
+uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle 10 --both-directions
+```
+
+Each joint's firmware travel limit (`params`) must be at least as wide as the run's range, or the firmware clamps its setpoints there.
 
 ### After a crash
 

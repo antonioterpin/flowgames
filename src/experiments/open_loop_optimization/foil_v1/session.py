@@ -94,6 +94,7 @@ def pose_evaluator(
         summarize=summarize,
         settle_steps=settle_steps,
         window_steps=window_steps,
+        joint_range_deg=joint_range_deg,
     )
 
 

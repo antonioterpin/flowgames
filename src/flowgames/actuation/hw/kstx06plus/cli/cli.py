@@ -11,6 +11,7 @@ import goggles as gg
 from flowgames.actuation.hw.kstx06plus.actuator import ActuatorKstx06Plus
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
+    JOINT_ANGLE_DEFAULT_DEG,
     JOINT_ANGLE_LIMIT_DEG,
     JOINT_MOUNTING_SIGNS,
     ActuatorConfigKstx06Plus,
@@ -78,7 +79,7 @@ def _test_angle(value: str) -> float:
     """Parse the self-test's angle: a size above 0, at most the limit.
 
     Raises:
-        argparse.ArgumentTypeError: If it is not in (0, 5] deg.
+        argparse.ArgumentTypeError: If it is not in (0, 10] deg.
     """
     try:
         angle = float(value)
@@ -96,7 +97,7 @@ def _joint_angle(value: str) -> float:
     """Parse an angle a joint may be sent to: within the FlowGames limit.
 
     Raises:
-        argparse.ArgumentTypeError: If it is not within +/-5 deg.
+        argparse.ArgumentTypeError: If it is not within +/-10 deg.
     """
     try:
         angle = float(value)
@@ -244,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--angle",
         type=_joint_angle,
         required=True,
-        help="Its angle, in the foil's frame, within +/-5",
+        help="Its angle, in the foil's frame, within +/-10",
     )
     move.add_argument(
         "--tolerance",
@@ -278,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument(
         "--angle",
         type=_test_angle,
-        default=JOINT_ANGLE_LIMIT_DEG,
+        default=JOINT_ANGLE_DEFAULT_DEG,
         help="How far to send each joint, in degrees (default: 5)",
     )
     test.add_argument(
@@ -381,6 +382,9 @@ def _run_motion(args: argparse.Namespace, console: Console) -> int:
         # No joint_signs: the config gives each joint its mounting's, so
         # the tool works in the foil's frame, as a run does.
         joint_nodes=JOINT_NODES,
+        # The tool may take a joint as far as the ceiling, past a run's
+        # default travel, to check it out before a run goes there.
+        max_angle_deg=JOINT_ANGLE_LIMIT_DEG,
         startup_timeout_s=_STARTUP_TIMEOUT_S,
         wait_timeout_s=_NEUTRAL_TIMEOUT_S,
     )

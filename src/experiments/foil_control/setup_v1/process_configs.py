@@ -54,6 +54,7 @@ def build_process_configs(
     load_cell_config: dict[str, Any] | None = None,
     on_overcurrent: str,
     max_overcurrent_trips: int,
+    joint_range_deg: float,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -67,6 +68,9 @@ def build_process_configs(
         on_overcurrent: What a joint's over-current trip does, ``"stop"``
             or ``"continue"``; the foil's config checks it.
         max_overcurrent_trips: Carrying on, the trips each joint may have.
+        joint_range_deg: How far each joint may turn either way, deg: the
+            foil's ``max_angle_deg``, which its config caps at the joints'
+            ceiling.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -94,6 +98,7 @@ def build_process_configs(
                 ),
                 "on_overcurrent": on_overcurrent,
                 "max_overcurrent_trips": max_overcurrent_trips,
+                "max_angle_deg": joint_range_deg,
             },
         },
         Nodes.LOADCELL: {

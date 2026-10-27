@@ -34,6 +34,11 @@ max_overcurrent_trips: 3
 # 20 steps of the foil's best lift over drag (~4.5).
 trip_penalty: 100.0
 
+# How far each joint may turn either way, deg: an action of +/-1 is this
+# angle, and an agent that picks angles itself keeps within it. 5 by
+# default, as the offline search; at most the joints' 10 deg ceiling.
+joint_range_deg: 5.0
+
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
 # where the load cell reads them. The water speed is the one at 300 RPM,
