@@ -36,6 +36,7 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     arbitration_id,
     parse_arbitration_id,
 )
+from flowgames.actuation.hw.kstx06plus.wall import scale_into_wall
 from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     EXT,
@@ -1489,3 +1490,116 @@ def test_init_rejects_a_non_position_mode(firmware: FakeKstx06PlusBus) -> None:
     assert (
         not firmware.bus_on
     ), "A refused mode must be caught before the channel is opened"
+
+
+# --------------------------------------------------------------------- #
+# The soft wall
+# --------------------------------------------------------------------- #
+# Every joint bent the same way: link 7's tip at -47.65 mm.
+_PAST_WALL = (9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0)
+# Joints past 5 deg bending opposite ways: the tip at -7.9 mm.
+_INSIDE_WALL = (8.0, -9.0, 9.0, -8.0, 7.0, -6.0, 5.0)
+
+
+def _command(pose_deg: tuple[float, ...], box_deg: float) -> dict[int, float]:
+    """The normalized command for a pose, at a box of ``box_deg``."""
+    return {i: angle / box_deg for i, angle in enumerate(pose_deg)}
+
+
+def _settled_on_pose(
+    firmware: FakeKstx06PlusBus, pose_deg: tuple[float, ...] | np.ndarray
+) -> bool:
+    """Whether every joint settled on the pose, its mounting sign applied."""
+    return all(
+        _settled_on(firmware, node, angle * sign)
+        for node, sign, angle in zip(NODES, SIGNS, pose_deg)
+    )
+
+
+def test_a_pose_past_the_wall_reaches_the_wire_scaled(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    spy_logger: MagicMock,
+) -> None:
+    """At a 10 deg box, every joint is sent the pose scaled into 25 mm.
+
+    One factor for all, each joint with its mounting sign, and the first
+    scaled pose is said once.
+    """
+    make_actuator(max_angle_deg=10.0).apply(_command(_PAST_WALL, 10.0))
+
+    expected, _ = scale_into_wall(_PAST_WALL, 25.0)
+    _wait_until(
+        lambda: _settled_on_pose(firmware, expected),
+        "every joint to settle on the pose scaled into the wall",
+    )
+    said = " ".join(str(c[0][0]) for c in spy_logger.info.call_args_list)
+    assert "soft wall" in said, f"The first scaled pose must be said: {said}"
+
+
+def test_a_pose_inside_the_wall_is_sent_as_asked(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Joints past 5 deg bending opposite ways: no scaling needed."""
+    make_actuator(max_angle_deg=10.0).apply(_command(_INSIDE_WALL, 10.0))
+
+    _wait_until(
+        lambda: _settled_on_pose(firmware, _INSIDE_WALL),
+        "every joint to settle on the pose asked for",
+    )
+
+
+def test_a_5_deg_box_sends_every_pose_as_asked(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """The bypass: every joint at +5 deg puts the tip at 38.7 mm, unscaled."""
+    make_actuator().apply({i: 1.0 for i in range(len(NODES))})
+
+    _wait_until(
+        lambda: _settled_on_pose(firmware, (5.0,) * len(NODES)),
+        "every joint to settle on +5 deg",
+    )
+
+
+def test_one_joints_command_past_the_wall_scales_the_others_too(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """Joint 1 alone pushed out: joints 2 and 3, not commanded, scale too.
+
+    The tip depends on the whole pose, so the pose the wall scales is the
+    command completed with the other joints' targets.
+    """
+    actuator = make_actuator(max_angle_deg=10.0)
+    first = (0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0)
+    actuator.apply(_command(first, 10.0))
+    _wait_until(lambda: _settled_on_pose(firmware, first), "the first pose")
+
+    actuator.apply({0: 1.0})
+
+    expected, factor = scale_into_wall((10.0, *first[1:]), 25.0)
+    assert factor < 1.0, "The test needs joint 1 at 10 deg past the wall"
+    _wait_until(
+        lambda: _settled_on_pose(firmware, expected),
+        "every joint, joints 2 and 3 included, to settle scaled",
+    )
+
+
+def test_wait_waits_for_the_scaled_pose(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    spy_logger: MagicMock,
+) -> None:
+    """apply(wait=True) returns once the joints reach the pose actually sent."""
+    actuator = make_actuator(max_angle_deg=10.0)
+
+    actuator.apply(_command(_PAST_WALL, 10.0), wait=True)
+
+    expected, _ = scale_into_wall(_PAST_WALL, 25.0)
+    assert actuator.get_feedback()[: len(NODES)] == pytest.approx(
+        expected, abs=0.25
+    ), "After wait=True every joint must be at its scaled target"
+    assert "timed out" not in _warnings(
+        spy_logger
+    ), "wait=True must return via the reached condition, not the timeout"

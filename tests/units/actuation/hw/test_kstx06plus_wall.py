@@ -7,16 +7,22 @@ once along the way, so halving the factor finds it. These tests pin that a
 pose inside comes back unchanged, that a pose outside comes back on the
 wall from its inside, along the same direction and within the box, the
 worked example of the design notes, that either side of the centreline
-works, and that malformed input is refused.
+works, and that malformed input is refused. A driver's ``SoftWall`` fits
+each pose the same way, logs every factor as ``<name>/wall_scale``, and
+says so in one line the first time it scales.
 """
 
 import math
+from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+from flowgames.actuation.hw.kstx06plus import wall as wall_module
 from flowgames.actuation.hw.kstx06plus.wall import (
     WALL_SCALE_TOLERANCE,
+    SoftWall,
     scale_into_wall,
 )
 from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
@@ -164,3 +170,91 @@ def test_malformed_input_is_refused(
     """A pose that is not 7 finite angles, or a wall that is not a length."""
     with pytest.raises(ValueError, match=match):
         scale_into_wall(pose, wall)
+
+
+# --------------------------------------------------------------------- #
+# SoftWall: a driver's wall
+# --------------------------------------------------------------------- #
+def _record_log_values(
+    monkeypatch: pytest.MonkeyPatch, episode_start_time: float | None
+) -> list[dict[str, Any]]:
+    """Every value the wall logs through ``log_value``, an episode or not."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        wall_module, "log_value", lambda **kwargs: calls.append(kwargs)
+    )
+    monkeypatch.setattr(
+        wall_module.logging_state, "episode_start_time", episode_start_time
+    )
+    return calls
+
+
+@pytest.fixture
+def logged_values(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Every value the wall logs, within an episode of a run."""
+    return _record_log_values(monkeypatch, episode_start_time=0.0)
+
+
+def test_outside_an_episode_nothing_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator tool or a test: no episode, so no value, and no failure.
+
+    log_value requires an episode's start whenever episodic logging is on,
+    as it is by default outside a run's launcher.
+    """
+    calls = _record_log_values(monkeypatch, episode_start_time=None)
+
+    SoftWall("foil", WALL_MM, MagicMock()).fit(OUTSIDE)
+
+    assert calls == [], f"Nothing may be logged outside an episode: {calls}"
+
+
+def test_a_drivers_wall_fits_a_pose_and_logs_its_factor(
+    logged_values: list[dict[str, Any]],
+) -> None:
+    """Each pose fitted, each factor logged as an episodic <name>/wall_scale."""
+    soft_wall = SoftWall("foil", WALL_MM, MagicMock())
+
+    inside, factor_inside = soft_wall.fit(EXOTIC)
+    outside, factor_outside = soft_wall.fit(OUTSIDE)
+
+    np.testing.assert_array_equal(
+        inside, EXOTIC, err_msg="A pose inside must be sent as asked"
+    )
+    expected, expected_factor = scale_into_wall(OUTSIDE, WALL_MM)
+    np.testing.assert_allclose(
+        outside, expected, err_msg="A pose outside must be scaled into the wall"
+    )
+    assert (factor_inside, factor_outside) == (
+        1.0,
+        expected_factor,
+    ), f"Unexpected factors {factor_inside}, {factor_outside}"
+    assert logged_values == [
+        {"value": 1.0, "prefix": "foil/wall_scale", "logger_type": "episodic"},
+        {
+            "value": expected_factor,
+            "prefix": "foil/wall_scale",
+            "logger_type": "episodic",
+        },
+    ], f"Every factor must be logged, got {logged_values}"
+
+
+def test_the_first_scaled_pose_is_said_once(
+    logged_values: list[dict[str, Any]],
+) -> None:
+    """One line the first time, naming the wall; later ones only as values."""
+    logger = MagicMock()
+    soft_wall = SoftWall("foil", WALL_MM, logger)
+
+    soft_wall.fit(EXOTIC)
+    assert not logger.info.called, "A pose inside must not be announced"
+    soft_wall.fit(OUTSIDE)
+    soft_wall.fit(OUTSIDE)
+
+    lines = [str(call.args[0]) for call in logger.info.call_args_list]
+    assert len(lines) == 1, f"Only the first scaled pose is said, got {lines}"
+    assert "25 mm" in lines[0], f"The line must name the wall: {lines[0]}"
+    assert (
+        "foil/wall_scale" in lines[0]
+    ), f"The line must say where the factors go: {lines[0]}"

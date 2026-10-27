@@ -5,9 +5,11 @@ tells the water channel what shape the foil is. These tests pin both
 halves. The motion: a command settles on the same target the hardware
 would aim for, in geometric degrees; each joint ramps there within its own
 velocity and acceleration limits, through the same online trajectory
-generator; ``wait=True`` and ``stop()`` behave as on the hardware; and a
-flip mask unlike the foil's mounting is refused, since a wrong sign would
-otherwise go unseen. The push: once per 10 ms tick while the joints move,
+generator; ``wait=True`` and ``stop()`` behave as on the hardware; a
+pose past the soft wall settles scaled into it on a box wider than 5 deg,
+as on the hardware, and is sent as asked at 5 deg; and a flip mask unlike
+the foil's mounting is refused, since a wrong sign would otherwise go
+unseen. The push: once per 10 ms tick while the joints move,
 and only then, the twin pushes the joint angles and the foil's shape at
 those angles to a real in-process channel server, starting with the
 neutral foil. ``shape_payload`` gives that push
@@ -29,6 +31,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
+from flowgames.actuation.hw.kstx06plus.wall import scale_into_wall
 from flowgames.actuation.sim.kstx06plus.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
@@ -470,3 +473,43 @@ def test_uncoupled_twin_still_moves(
     assert (
         twin._channel_client is None
     ), "No channel client may be created when no channel is configured"
+
+
+# --------------------------------------------------------------------- #
+# The soft wall
+# --------------------------------------------------------------------- #
+# Every joint bent the same way: link 7's tip at -47.65 mm.
+_PAST_WALL = (9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0)
+
+
+def test_the_twin_scales_a_pose_past_the_wall(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """At a 10 deg box the twin settles on the pose scaled into 25 mm."""
+    twin = make_twin(max_angle_deg=10.0)
+
+    twin.apply(
+        {i: angle / 10.0 for i, angle in enumerate(_PAST_WALL)}, wait=True
+    )
+
+    expected, _ = scale_into_wall(_PAST_WALL, 25.0)
+    np.testing.assert_allclose(
+        twin.get_feedback()[: len(NODES)],
+        expected,
+        atol=1e-9,
+        err_msg="The twin must settle on the pose scaled into the wall",
+    )
+
+
+def test_the_twin_sends_every_pose_as_asked_at_5_deg(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """The bypass, as on the hardware: every joint at +5 deg, unscaled."""
+    twin = make_twin()
+
+    twin.apply({i: 1.0 for i in range(len(NODES))}, wait=True)
+
+    feedback = twin.get_feedback()[: len(NODES)]
+    assert np.array_equal(
+        feedback, np.full(len(NODES), 5.0)
+    ), f"At 5 deg every joint must settle on +5 deg, got {feedback}"
