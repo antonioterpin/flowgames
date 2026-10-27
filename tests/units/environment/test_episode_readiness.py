@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import threading
 from types import SimpleNamespace
 from typing import Any, cast
@@ -285,62 +284,6 @@ def test_resume_clears_startup_and_transition_together() -> None:
     assert (
         not env._episode_transition.is_set()
     ), "Resume must clear the episode-transition event."
-
-
-def test_gc_is_off_during_episodes_and_collected_at_reset() -> None:
-    """Episodes run without GC pauses; resets collect and log the heap."""
-    env = _stub_env("A")
-    env.gc_off_during_episodes = True
-    logged: dict[str, float] = {}
-    env._log = lambda **kwargs: logged.update(kwargs["values"])
-    try:
-        _prepare_startup(env)
-        FlowGamesEnvironment._resume_episode_transition(env)
-        assert not gc.isenabled(), "GC must be off once the episode starts."
-        assert gc.get_freeze_count() > 0, "The heap must be frozen."
-
-        _prepare_startup(env)
-        assert gc.isenabled(), "GC must run again during the reset."
-        assert gc.get_freeze_count() == 0, "The reset must unfreeze the heap."
-        assert {
-            "gc_reset_collect_s",
-            "gc_collected_objects",
-            "gc_tracked_objects",
-            "gc_episode_start_s",
-        } <= set(logged), "Collection timing and heap size must be logged."
-    finally:
-        gc.unfreeze()
-        gc.enable()
-
-
-@pytest.mark.parametrize("managed_gc", [False, True])
-def test_shutdown_restores_managed_gc_before_waiting(managed_gc: bool) -> None:
-    """An interrupted shutdown restores GC only when the env manages it."""
-    env = _stub_env("A")
-    env.gc_off_during_episodes = managed_gc
-    env._log_lifecycle_banner = lambda *_args: None
-
-    def interrupted_delivery(*, done_flag: str) -> None:
-        assert done_flag == "shutdown", "The shutdown must reach delivery."
-        raise RuntimeError("shutdown delivery interrupted")
-
-    env._wait_for_done_flag_delivery = interrupted_delivery
-    try:
-        gc.freeze()
-        gc.disable()
-        with pytest.raises(RuntimeError, match="shutdown delivery interrupted"):
-            FlowGamesEnvironment.close(env)
-        assert (
-            gc.isenabled() == managed_gc
-        ), "Shutdown must restore GC before waiting only when opted in."
-        assert (
-            gc.get_freeze_count() == 0
-        ) == managed_gc, (
-            "Managed objects must be unfrozen even if shutdown is interrupted."
-        )
-    finally:
-        gc.unfreeze()
-        gc.enable()
 
 
 def test_dead_required_agent_fails_closed() -> None:

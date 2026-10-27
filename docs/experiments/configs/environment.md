@@ -286,24 +286,35 @@ generous for hardware, and each can be overridden independently:
 | `component_ready_timeout_s` | 120 s | Acknowledgement after reset and episode lifecycle commands |
 | `data_collection_timeout_s` | 120 s | An environment-local reset data-collection step reaching `ready` |
 
-### Garbage collection
-
-Python's garbage collector pauses every thread of the environment process
-while it scans the heap, which stalls topic callbacks for up to a few hundred
-milliseconds mid-episode. Set `"gc_off_during_episodes": True` (default
-`False`) to collect during resets instead: each reset re-enables the
-collector and runs a full collection, and each episode starts with the heap
-frozen and the collector disabled. The reset logs `timing/gc_reset_collect_s`,
-`timing/gc_collected_objects` and `timing/gc_tracked_objects`; a tracked count
-that grows across episodes means objects are retained, not just garbage. The
-drag_control v1 setup turns it on.
-
 Values must be positive finite numbers. On expiry, the environment logs a
 terminal Goggles error and timing metric. Component timeouts include the last
 state/error, PID, and process liveness and mark the component `fatal`.
 Data-collection timeouts include the reset step, topic, and age of the last
 message. A failed episode transition requests normal bounded shutdown so
 component finalizers can flush their logs.
+
+### Garbage collection
+
+By default, the environment disables Python's automatic cyclic garbage
+collection during episodes (`"gc_off_during_episodes": True`). Full heap
+scans can otherwise stall topic callbacks for hundreds of milliseconds.
+Each episode boundary re-enables GC and collects the previous episode's
+unreachable cycles. After reset and agent readiness, a final collection runs
+before the episode clock and component start signals; GC stays disabled
+until the next boundary. Shutdown re-enables GC and collects even when the
+last episode has no following reset.
+
+The reset logs `timing/gc_reset_collect_s`, `timing/gc_collected_objects`, and
+`timing/gc_tracked_objects`; `timing/gc_episode_start_s` measures the final
+pre-episode collection. A growing post-collection tracked count is evidence
+to investigate retained objects, not proof of their owner or a memory leak.
+This policy does not freeze or unfreeze the heap. Reference counting still
+releases noncyclic garbage during episodes; unreachable cycles can accumulate
+until the next boundary. The policy applies to the environment process, not
+to its component or agent processes.
+
+Set `"gc_off_during_episodes": False` to leave GC control to the caller,
+including when the caller has already disabled it.
 
 ### Reset sequence details
 

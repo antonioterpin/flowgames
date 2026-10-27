@@ -173,7 +173,6 @@ def build_env_config(
         "training_run_name": training_run_name,
         "max_episodes": max_episodes,
         "max_steps_per_episode": max_steps_per_episode,
-        "gc_off_during_episodes": True,
     }
 
 

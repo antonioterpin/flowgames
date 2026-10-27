@@ -214,7 +214,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Garbage collection pauses every thread for a full heap scan, which
         # stalls topic callbacks mid-episode; collect during resets instead.
         self.gc_off_during_episodes: bool = config.get(
-            "gc_off_during_episodes", False
+            "gc_off_during_episodes", True
         )
         # Optional environment-produced clock topic pacing the agents'
         # observation-action loop (see flowgames.environment.clock).
@@ -710,6 +710,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger.info(
             "Sending start_episode command to all components to begin episode."
         )
+        self._suspend_episode_gc()
         episode_start_time = time.perf_counter()
         self._t0_episode = episode_start_time
         start_episode_cmd = FlowGamesCmd(
@@ -1363,7 +1364,6 @@ class FlowGamesEnvironment(FlowGamesNode):
             "episode_transition_prepare_s": time.perf_counter() - start_prepare,
         }
         if self.gc_off_during_episodes:
-            gc.unfreeze()
             gc.enable()
             start_gc = time.perf_counter()
             log_dict["gc_collected_objects"] = gc.collect()
@@ -1377,6 +1377,21 @@ class FlowGamesEnvironment(FlowGamesNode):
             values=log_dict,
         )
 
+    def _suspend_episode_gc(self) -> None:
+        """Collect and disable GC before the episode clock starts."""
+        if self.gc_off_during_episodes:
+            start_gc = time.perf_counter()
+            # Disabling automatic GC is sufficient; freezing the heap would
+            # also hide these objects from explicit collections by callers.
+            gc.disable()
+            gc.collect()
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values={"gc_episode_start_s": time.perf_counter() - start_gc},
+            )
+
     def _resume_episode_transition(self) -> None:
         """Resume RPC calls after episode transition.
 
@@ -1384,17 +1399,6 @@ class FlowGamesEnvironment(FlowGamesNode):
         agents to resume sending actions and requesting observations.
         """
         logger = loggers[self.name].summary
-        if self.gc_off_during_episodes:
-            start_gc = time.perf_counter()
-            gc.collect()
-            gc.freeze()
-            gc.disable()
-            self._log(
-                logger_id=self.name,
-                level="summary",
-                prefix="timing",
-                values={"gc_episode_start_s": time.perf_counter() - start_gc},
-            )
         with self._rpc_calls_drained:
             # Clear both pieces of transition state atomically so get_obs()
             # cannot apply startup semantics after RPC traffic is resumed.
@@ -1573,7 +1577,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         self.fsm.reset()
         timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
-        # 8. Start episodic logging for components.
+        # 8. Finish collection before starting the episode clock/components.
+        self._suspend_episode_gc()
+
+        # Start episodic logging for components.
         start_episode_time = time.perf_counter()
         # Episode custom-step origin is the exact start signal timestamp.
         self._t0_episode = start_episode_time
@@ -1679,8 +1686,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
         if self.gc_off_during_episodes:
-            gc.unfreeze()
             gc.enable()
+            # The last episode has no reset to reclaim its cyclic garbage.
+            gc.collect()
 
         start_time_close = time.perf_counter()
 
