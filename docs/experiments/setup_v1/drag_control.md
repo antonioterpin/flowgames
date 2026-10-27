@@ -251,11 +251,16 @@ With `storage.enabled` (the default) the run folder also keeps
 everything locally (`experiments/shared/run_storage.py`):
 
 - `log.jsonl`: every metric above, with its episode, step and time.
-- `images/vision/image{1,2}_<step>.png`: the full camera pair every
-  `storage.image_period_s` (0.1 s, about every third pair at the ~30 Hz
-  camera rate; ~0.3 MB a pair, ~2 GB per 10-episode run).
+- `vector_fields/vision/image_pair_<step>.npy`: the full camera pair as
+  one uint8 `(H, W, 2)` array every `storage.image_period_s` (0.1 s, about
+  every third pair at the ~30 Hz camera rate). Raw arrays avoid per-pair
+  PNG encoding in the storage handler. With `storage.wandb_payloads=true`
+  the pair is logged as two images instead, so W&B can render them.
 - `vector_fields/vision/flow_<step>.npy`: the published flow grid every
   `storage.flow_period_s` (0.1 s).
+
+Images and flow fields are stored only during episodes, not during resets
+or shutdown.
 
 Pairs and flow fields are captured only when `agent.observations` lists
 `flow`, so a torque-only run does not launch the camera for them. They
