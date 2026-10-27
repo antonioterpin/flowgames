@@ -17,11 +17,11 @@ viewer: false
 
 # Store the run's log in its output folder: log.jsonl with every metric
 # (reward, torque, motor speeds, flow statistics, an ART of PIV router's
-# choice and logits), the camera pair under images/ and the flow field
+# choice and logits), the camera pair and flow field
 # under vector_fields/ every `*_period_s` seconds (null stores none),
 # captured only when agent.observations lists flow (the vision node runs).
 # 0.1 s keeps about every third pair at the ~30 Hz camera rate; a full
-# 976x808 pair is ~0.3 MB as PNG, so ~2 GB per 10-episode run.
+# 976x808 pair is ~1.6 MB as a uint8 array, so ~10 GB per 10-episode run.
 storage:
   enabled: true
   image_period_s: 0.1
