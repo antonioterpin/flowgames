@@ -56,6 +56,7 @@ continue to work with the same arguments, configs, and `local.yaml` overlay.
 :maxdepth: 1
 
 local-config
+can-channels
 dashboard
 apisqueen-actuation
 maxon-actuation
