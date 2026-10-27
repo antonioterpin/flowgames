@@ -3,6 +3,7 @@
 Check agent selection, output paths, rewards and episode lengths. The
 integration tests compare the pose oracle with the offline optimum and
 verify that a short BEACON run records forces and boundary reports.
+They also check local reward logs with W&B disabled.
 """
 
 from __future__ import annotations
@@ -250,6 +251,22 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     }, f"W&B must know the agent, mode, trips' routine and range, got {run}"
 
 
+@pytest.mark.parametrize(
+    ("overrides", "stored"),
+    [((), True), (("storage.enabled=false",), False)],
+    ids=["shipped", "off"],
+)
+def test_the_run_keeps_its_log_in_its_folder_unless_told_not_to(
+    overrides: tuple[str, ...], stored: bool
+) -> None:
+    """With storage on, every event of the run goes to its log.jsonl."""
+    run = build_run(_composed("agent=oracle", *overrides), output_dir="out")
+
+    assert (
+        run.store_locally is stored
+    ), f"storage {overrides or 'as shipped'} must store: {stored}"
+
+
 def test_the_runs_over_current_settings_reach_the_foil(
     tmp_path: Path,
 ) -> None:
@@ -351,6 +368,48 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
         )
     assert result.returncode == 0, f"The run failed; see {log}"
     return run_dir
+
+
+def _logged_rewards(log: Path) -> dict[int, int]:
+    """How many steps' rewards each episode logged to a run's log.jsonl.
+
+    Args:
+        log: The run folder's ``log.jsonl``.
+
+    Returns:
+        Episode number to the count of ``agent0/reward`` values.
+    """
+    counts: dict[int, int] = {}
+    for line in log.read_text().splitlines():
+        event = json.loads(line)
+        scope = str(event.get("scope", ""))
+        payload = event.get("payload")
+        if (
+            event.get("kind") == "metric"
+            and scope.startswith("flowgames.episode")
+            and scope.endswith(".agent0")
+            and isinstance(payload, dict)
+            and "agent0/reward" in payload
+        ):
+            episode = int(scope.split(".")[1].removeprefix("episode"))
+            counts[episode] = counts.get(episode, 0) + 1
+    return counts
+
+
+@pytest.mark.integration
+def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
+    tmp_path: Path,
+) -> None:
+    """Nothing to sync: the agent's reward each step is in log.jsonl."""
+    pytest.importorskip("neuralfoil")
+    run_dir = _run_in_simulation(tmp_path, "agent=oracle")
+
+    rewards = _logged_rewards(run_dir / "log.jsonl")
+    steps = _composed()["max_steps_per_episode"]
+    assert rewards == {
+        0: steps,
+        1: steps,
+    }, f"Both episodes must log every step's reward, got {rewards}"
 
 
 @pytest.mark.integration

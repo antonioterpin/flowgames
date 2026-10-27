@@ -327,6 +327,15 @@ def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
     ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
 
 
+def test_the_run_keeps_its_log_in_its_output_folder() -> None:
+    """Storage is on, as drag_control's: every metric goes to log.jsonl."""
+    config = _composed()
+
+    assert config["storage"] == {
+        "enabled": True
+    }, f"Unexpected storage settings {config['storage']}"
+
+
 def test_a_trip_is_a_fault_unless_the_run_carries_on_through_it() -> None:
     """Stop by default; carrying on, 3 trips a joint, and no penalty."""
     config = _composed()
