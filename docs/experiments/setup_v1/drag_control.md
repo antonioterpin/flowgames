@@ -221,8 +221,12 @@ resuming from either snapshot restores that replay history and continues
 SB3's counters (`agent.eval=true` evaluates SAC like PPO). Dreamer mirrors the scheme under the run's `logs/ckpt/`
 directory: `agent` (latest, saved when the actor sees an episode end)
 and `agent_best` (best episode mean); resume via
-`agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluation is not
-implemented for Dreamer yet. On Ctrl-C the agent keeps running until
+`agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluate a completed save
+with `agent=dreamer agent.eval=true
+agent.load_model=/abs/path/to/logs/ckpt`. The evaluation logger is flushed
+on every exit path; finite evaluation termination is still tracked in
+[#327](https://github.com/antonioterpin/flowgames/issues/327).
+On Ctrl-C the agent keeps running until
 the environment delivers the run-over signal, so the latest model is
 saved before exit.
 
