@@ -1,6 +1,7 @@
 """Launcher function registry for multielementwing_control (setup_v1)."""
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from tinyros import TinyNetworkConfig
@@ -22,6 +23,9 @@ def launch_filter_bank(
 ) -> None:
     """Filter bank launcher with the observation filter bound.
 
+    The filter selects the active elements named by the config's
+    ``active_elements``.
+
     Args:
         config: Filter-bank node configuration dict.
         agents_config: Agent wiring config passed through to the node.
@@ -31,7 +35,9 @@ def launch_filter_bank(
         config,
         agents_config,
         network_config,
-        filter_fn_factory=observation_filter_factory,
+        filter_fn_factory=partial(
+            observation_filter_factory, config["active_elements"]
+        ),
     )
 
 

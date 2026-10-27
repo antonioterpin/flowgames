@@ -21,8 +21,8 @@ class Agents:
 def build_agents_config() -> AgentsConfig:
     """Build the config of the single agent.
 
-    The agent observes the 10-value observation topic and is rewarded on
-    the lift-to-drag ratio. Observations and actions are asynchronous, as
+    The agent observes the observation topic and is rewarded on the
+    lift-to-drag ratio. Observations and actions are asynchronous, as
     in drag control.
 
     Returns:

@@ -100,6 +100,35 @@ def test_episode_values_reach_the_environment(tmp_path: Path) -> None:
     assert sleep.data == {"duration": 2.0}, "The settle time is configured"
 
 
+def test_active_elements_sizes_action_observation_and_reward(
+    tmp_path: Path,
+) -> None:
+    """One override sets the agent, the filter and the reward to n elements."""
+    run = build_run(_compose(["active_elements=3"]), str(tmp_path))
+    configs = run["process_configs"]
+    wrapper = configs[Agents.AGENT_0]["config"]["env_wrapper_config"]
+    (action,) = wrapper["action_descriptions"].values()
+    assert action["size"] == 9, "Three coordinates per active element"
+    assert list(wrapper["obs_shapes"].values()) == [
+        (15,)
+    ], "Five observation values per active element"
+    assert (
+        configs[Nodes.FILTER]["config"]["active_elements"] == 3
+    ), "The filter bank selects the active elements"
+    assert (
+        run["wandb_extras"]["active_elements"] == 3
+    ), "The element count is logged with the run"
+
+
+@pytest.mark.parametrize("value", ["1", "5", "2.5"])
+def test_an_unsupported_element_count_stops_the_run(
+    tmp_path: Path, value: str
+) -> None:
+    """active_elements outside 2..4, or not an integer, is rejected."""
+    with pytest.raises(ValueError, match="active_elements"):
+        build_run(_compose([f"active_elements={value}"]), str(tmp_path))
+
+
 @pytest.mark.integration
 def test_two_short_dreamer_episodes_run_in_simulation(tmp_path: Path) -> None:
     """The simulated run trains two Dreamer episodes on CPU and saves them."""

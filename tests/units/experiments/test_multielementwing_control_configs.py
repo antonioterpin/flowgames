@@ -56,6 +56,7 @@ def _process_configs() -> dict[str, dict[str, Any]]:
     section = OmegaConf.to_container(cfg.multielementwing, resolve=True)
     assert isinstance(section, dict), "The section must be a mapping"
     return build_process_configs(
+        active_elements=int(cfg.active_elements),
         layout=layout,
         control_hz=float(cfg.control_hz),
         multielementwing=section,
@@ -95,6 +96,9 @@ def test_config_composes_with_the_two_propeller_preset() -> None:
         20,
     ], "The default preset must be the shared two-propeller one"
     assert cfg.control_hz == 30, "Environment and nodes run at 30 Hz"
+    assert (
+        cfg.active_elements == 2
+    ), "The shipped firmware runs with elements 1 and 2 active"
     assert (
         cfg.max_steps_per_episode == 1800
     ), "One episode is 60 s at the control rate"
@@ -168,6 +172,9 @@ def test_propeller_layout_from_signed_speeds() -> None:
 def test_filter_bank_publishes_the_observation_at_the_control_rate() -> None:
     """The filter bank's output is the observation topic, at 30 Hz."""
     node = _process_configs()[Nodes.FILTER]["config"]
+    assert (
+        node["active_elements"] == 2
+    ), "The filter must select the active elements of the config"
     assert (
         node["output_topic"] == Topics.OBSERVATION
     ), "The filter bank must publish the agent's observation"

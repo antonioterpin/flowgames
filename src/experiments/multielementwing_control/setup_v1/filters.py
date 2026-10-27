@@ -2,10 +2,14 @@
 
 The filter bank applies the filter to every multielementwing feedback
 sample and publishes the latest result as the agent's observation: the
-applied pose and the lift and drag of elements 1 and 2. On the setup a
-feedback sample has the 25 values of ``FEEDBACK_NAMES``; in simulation it
-echoes the last command (6 or 12 values) and has no forces, which are
-then observed as 0.
+applied pose and the lift and drag of the active elements ``1..n``. On the
+setup a feedback sample has the 25 values of ``FEEDBACK_NAMES``; in
+simulation it echoes the last command and has no forces, which are then
+observed as 0.
+
+The number of active elements ``n`` is the experiment's
+``active_elements``; the setup parks the other elements and reports their
+coordinates as 0.
 """
 
 from __future__ import annotations
@@ -17,12 +21,73 @@ import numpy as np
 
 from flowgames.actuation.hw.multielementwing.actuator import FEEDBACK_NAMES
 
-POSE_NAMES: tuple[str, ...] = ("x1", "y1", "t1", "x2", "y2", "t2")
-FORCE_NAMES: tuple[str, ...] = ("L1", "D1", "L2", "D2")
-OBSERVATION_NAMES: tuple[str, ...] = POSE_NAMES + FORCE_NAMES
+# Elements of the setup, and the fewest the setup runs with.
+N_ELEMENTS: int = 4
+MIN_ACTIVE_ELEMENTS: int = 2
 
-_POSE_INDICES = [FEEDBACK_NAMES.index(name) for name in POSE_NAMES]
-_FORCE_INDICES = [FEEDBACK_NAMES.index(name) for name in FORCE_NAMES]
+
+def check_active_elements(active_elements: int) -> int:
+    """Check the number of active elements.
+
+    Args:
+        active_elements: Number of elements the agent commands, counted
+            from element 1.
+
+    Returns:
+        ``active_elements``, unchanged.
+
+    Raises:
+        ValueError: If it is not an integer from 2 to 4.
+    """
+    if (
+        isinstance(active_elements, bool)
+        or not isinstance(active_elements, int)
+        or not MIN_ACTIVE_ELEMENTS <= active_elements <= N_ELEMENTS
+    ):
+        raise ValueError(
+            f"active_elements must be an integer from {MIN_ACTIVE_ELEMENTS} "
+            f"to {N_ELEMENTS}, got {active_elements!r}."
+        )
+    return active_elements
+
+
+def pose_names(active_elements: int) -> tuple[str, ...]:
+    """Pose coordinates of the active elements, ``x1 y1 t1 ... tn``.
+
+    Args:
+        active_elements: Number of active elements.
+
+    Returns:
+        Three names per element, in feedback order.
+    """
+    return FEEDBACK_NAMES[: 3 * check_active_elements(active_elements)]
+
+
+def force_names(active_elements: int) -> tuple[str, ...]:
+    """Load-cell forces of the active elements, ``L1 D1 ... Ln Dn``.
+
+    Args:
+        active_elements: Number of active elements.
+
+    Returns:
+        Two names per element, in feedback order.
+    """
+    first = FEEDBACK_NAMES.index("L1")
+    return FEEDBACK_NAMES[
+        first : first + 2 * check_active_elements(active_elements)
+    ]
+
+
+def observation_names(active_elements: int) -> tuple[str, ...]:
+    """The observation: the pose, then the forces of the active elements.
+
+    Args:
+        active_elements: Number of active elements.
+
+    Returns:
+        Five names per element.
+    """
+    return pose_names(active_elements) + force_names(active_elements)
 
 
 def _select(sample: np.ndarray, indices: list[int]) -> np.ndarray:
@@ -41,34 +106,47 @@ def _select(sample: np.ndarray, indices: list[int]) -> np.ndarray:
     )
 
 
-def observation_filter_factory() -> Callable[[Any], np.ndarray]:
+def observation_filter_factory(
+    active_elements: int,
+) -> Callable[[Any], np.ndarray]:
     """Create an observation filter with its own force memory.
 
-    The filter maps one feedback sample to ``OBSERVATION_NAMES``. A pose
-    value the sample does not hold is 0. A force that is NaN (an ADC
-    error) or missing repeats the last finite value of its channel, 0
-    before the first one, so the observation is always finite. ``None``,
-    the filter bank's call at episode start, gives zeros.
+    The filter maps one feedback sample to
+    ``observation_names(active_elements)``. A pose value the sample does
+    not hold is 0. A force that is NaN (an ADC error) or missing repeats
+    the last finite value of its channel, 0 before the first one, so the
+    observation is always finite. ``None``, the filter bank's call at
+    episode start, gives zeros.
+
+    Args:
+        active_elements: Number of active elements.
 
     Returns:
         The filter.
     """
-    last_forces = np.zeros(len(FORCE_NAMES))
+    pose_indices = [
+        FEEDBACK_NAMES.index(name) for name in pose_names(active_elements)
+    ]
+    force_indices = [
+        FEEDBACK_NAMES.index(name) for name in force_names(active_elements)
+    ]
+    size = len(pose_indices) + len(force_indices)
+    last_forces = np.zeros(len(force_indices))
 
     def observation_filter(value: Any) -> np.ndarray:
-        """Select the pose and forces of elements 1 and 2 from one sample.
+        """Select the pose and forces of the active elements from a sample.
 
         Args:
             value: A feedback sample, or None at episode start.
 
         Returns:
-            The 10 observation values.
+            Five observation values per active element.
         """
         if value is None:
-            return np.zeros(len(OBSERVATION_NAMES))
+            return np.zeros(size)
         sample = np.asarray(value, dtype=float).ravel()
-        pose = np.nan_to_num(_select(sample, _POSE_INDICES), nan=0.0)
-        forces = _select(sample, _FORCE_INDICES)
+        pose = np.nan_to_num(_select(sample, pose_indices), nan=0.0)
+        forces = _select(sample, force_indices)
         valid = np.isfinite(forces)
         last_forces[valid] = forces[valid]
         return np.concatenate([pose, last_forces])

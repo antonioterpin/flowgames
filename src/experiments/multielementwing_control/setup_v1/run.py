@@ -1,8 +1,8 @@
 r"""Hydra entry point for multielementwing_control (setup_v1).
 
-Trains a Dreamer agent that commands the pose of elements 1 and 2 of the
-multielementwing in the flow of the selected ``propellers`` preset, and
-rewards it on their lift-to-drag ratio.
+Trains a Dreamer agent that commands the pose of the active elements
+``1..active_elements`` of the multielementwing in the flow of the selected
+``propellers`` preset, and rewards it on their lift-to-drag ratio.
 
 Usage:
 
@@ -42,6 +42,9 @@ from experiments.multielementwing_control.setup_v1.configs.agents import (
 from experiments.multielementwing_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
 )
+from experiments.multielementwing_control.setup_v1.filters import (
+    check_active_elements,
+)
 from experiments.multielementwing_control.setup_v1.launcher_fns import (
     launcher_fns,
 )
@@ -75,6 +78,7 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
         The keyword arguments of :func:`run_flowgames_experiment`.
     """
     agent = cfg.agent
+    active_elements = check_active_elements(cfg.active_elements)
     max_episodes = int(agent.max_episodes)
     max_steps_per_episode = int(cfg.max_steps_per_episode)
     control_hz = float(cfg.control_hz)
@@ -89,6 +93,7 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
         f"{main_process_timestamp(fmt='%Y%m%d_%H%M%S')}"
     )
     process_configs = build_process_configs(
+        active_elements=active_elements,
         layout=layout,
         control_hz=control_hz,
         multielementwing=wing,
@@ -120,12 +125,14 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
         "launcher_fns": launcher_fns,
         "reward_fns": build_reward_fns(
             agent_id=Agents.AGENT_0,
+            active_elements=active_elements,
             control_hz=control_hz,
             **_container(cfg.reward),
         ),
         "agents_config": build_agents_config(),
         "wandb_extras": {
             "agent": str(agent.type),
+            "active_elements": active_elements,
             "prop_ids": layout.motor_ids,
             "home_pose": wing["home_pose"],
         },
@@ -143,6 +150,7 @@ def main(cfg: DictConfig) -> None:
     run = build_run(cfg, HydraConfig.get().runtime.output_dir)
     print(
         f"[{_LOG_TAG}] agent={cfg.agent.type} "
+        f"active_elements={cfg.active_elements} "
         f"episodes={cfg.agent.max_episodes} "
         f"steps={cfg.max_steps_per_episode} "
         f"props={list(cfg.propellers.prop_ids)}"

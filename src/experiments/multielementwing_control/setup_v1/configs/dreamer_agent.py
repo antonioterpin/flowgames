@@ -13,8 +13,8 @@ from experiments.multielementwing_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.multielementwing_control.setup_v1.filters import (
-    OBSERVATION_NAMES,
-    POSE_NAMES,
+    observation_names,
+    pose_names,
 )
 
 # Observation polling rate (Hz): three times the 30 Hz observation, so a
@@ -24,6 +24,7 @@ _OBS_POLLING_HZ: float = 90.0
 
 def build_dreamer_agent_config(
     *,
+    active_elements: int,
     max_episodes: int,
     max_steps_per_episode: int,
     model_save_path: str,
@@ -34,11 +35,14 @@ def build_dreamer_agent_config(
 ) -> dict[str, Any]:
     """Build the Dreamer agent config of a multielementwing_control run.
 
-    The action is the six coordinates ``x1 y1 t1 x2 y2 t2`` in [-1, 1],
-    which the multielementwing node maps onto their bands; the observation
-    is the filter bank's pose and forces of elements 1 and 2.
+    The action is the coordinates ``x1 y1 t1 ... tn`` of the active
+    elements in [-1, 1], which the multielementwing node maps onto their
+    bands; the observation is the filter bank's pose and forces of the
+    active elements.
 
     Args:
+        active_elements: Number of active elements ``n``; the action has
+            ``3 n`` values and the observation ``5 n``.
         max_episodes: Number of training episodes.
         max_steps_per_episode: Number of steps per episode.
         model_save_path: Path where the trained model is saved.
@@ -60,10 +64,12 @@ def build_dreamer_agent_config(
             "action_descriptions": {
                 Topics.ACTION: {
                     "type": "continuous",
-                    "size": len(POSE_NAMES),
+                    "size": len(pose_names(active_elements)),
                 }
             },
-            "obs_shapes": {Topics.OBSERVATION: (len(OBSERVATION_NAMES),)},
+            "obs_shapes": {
+                Topics.OBSERVATION: (len(observation_names(active_elements)),)
+            },
         },
         "total_timesteps": total_timesteps,
         "verbose": 1,
