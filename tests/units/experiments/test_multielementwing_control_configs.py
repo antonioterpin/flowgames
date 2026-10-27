@@ -88,13 +88,13 @@ def _data_topics(node: str) -> set[str]:
     return set(NETWORK_CONFIG.get_publishers_for_node(node)) - {Topics.INFO}
 
 
-def test_config_composes_with_the_two_propeller_preset() -> None:
-    """The shipped config runs at 30 Hz with the shared two-propeller preset."""
+def test_config_composes_with_the_multielementwing_propellers() -> None:
+    """The shipped config runs at 30 Hz with the setup's propellers."""
     cfg = _compose()
     assert list(cfg.propellers.prop_ids) == [
-        8,
-        20,
-    ], "The default preset must be the shared two-propeller one"
+        28,
+        29,
+    ], "The default preset must be the multielementwing's propellers"
     assert cfg.control_hz == 30, "Environment and nodes run at 30 Hz"
     assert (
         cfg.active_elements == 2
@@ -140,8 +140,8 @@ def test_propeller_node_commands_only_the_preset_motors(
         config, ActuatorConfigMyActuator
     ), "The propellers are MyActuator motors"
     assert list(config.motor_ids) == [
-        8,
-        20,
+        28,
+        29,
     ], "Only the preset's propellers may be on the node"
     assert list(config.max_actuation_speed) == [
         300.0,

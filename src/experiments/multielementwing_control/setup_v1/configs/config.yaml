@@ -1,6 +1,6 @@
 defaults:
   - agent: dreamer
-  - propellers: two
+  - propellers: multielementwing
   - _self_
 
 # Elements 1..active_elements the agent commands and observes, and whose

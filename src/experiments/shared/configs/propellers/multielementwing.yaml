@@ -1,0 +1,4 @@
+# 2 propellers at CAN IDs 28, 29, driving the multielementwing's flow.
+# Signed RPM: positive = forward, negative = reverse.
+prop_ids: [28, 29]
+prop_speeds_rpm: [-300.0, -300.0]

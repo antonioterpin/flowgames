@@ -14,7 +14,7 @@ ratio of their mean lift to their mean drag.
 | --- | --- | --- |
 | Multielementwing | Teensy with 12 servos and 8 load cells, over USB | 1 |
 | Airfoils | Mounted on elements 1 and 2 | 2 |
-| Propellers | MyActuator CAN motors (preset `propellers=two`: IDs 8 and 20) | 2 |
+| Propellers | MyActuator CAN motors (preset `propellers=multielementwing`: IDs 28 and 29) | 2 |
 
 This is the default with `active_elements: 2`. Elements 3 and 4 carry no
 airfoil; the firmware parks them downstream and reports their coordinates
@@ -58,7 +58,7 @@ The agent controls the active elements `1..n`, with
 # configs/config.yaml
 defaults:
   - agent: dreamer
-  - propellers: two
+  - propellers: multielementwing
   - _self_
 
 active_elements: 2          # elements 1..n, = firmware N_ACTIVE_ELEMENTS
