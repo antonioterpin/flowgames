@@ -328,18 +328,17 @@ def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
 
 
 def test_a_trip_is_a_fault_unless_the_run_carries_on_through_it() -> None:
-    """Stop by default; carrying on, 3 trips a joint, each costing 100."""
+    """Stop by default; carrying on, 3 trips a joint, and no penalty."""
     config = _composed()
 
     got = {
-        key: config[key]
-        for key in ("on_overcurrent", "max_overcurrent_trips", "trip_penalty")
+        key: config[key] for key in ("on_overcurrent", "max_overcurrent_trips")
     }
     assert got == {
         "on_overcurrent": "stop",
         "max_overcurrent_trips": 3,
-        "trip_penalty": 100.0,
     }, f"Unexpected over-current settings {got}"
+    assert "trip_penalty" not in config, "A trip costs the reward nothing"
 
 
 def test_the_joints_range_is_5_deg_unless_the_run_widens_it() -> None:

@@ -59,8 +59,7 @@ class _FakeEnv:
         self.actions.append(np.asarray(action[_ACTION]))
         n = float(len(self.actions))
         observation = {
-            # 7 angles, then the run's over-current trips.
-            "foil.joint_angles": np.append(self.actions[-1] * 5.0, 0.0),
+            "foil.joint_angles": self.actions[-1] * 5.0,
             _FORCES: np.array([n, n**2]),
         }
         return (
