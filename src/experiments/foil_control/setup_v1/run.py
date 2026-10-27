@@ -70,6 +70,8 @@ class FoilRun:
         agents_config: The agent's observations and reward.
         wandb_extras: The run's agent, mode, over-current routine and
             joint range, for W&B.
+        store_locally: Whether the run keeps its log, every event, in its
+            output folder's ``log.jsonl``.
     """
 
     training_run_name: str
@@ -77,6 +79,7 @@ class FoilRun:
     env_config: dict[str, Any]
     agents_config: AgentsConfig
     wandb_extras: dict[str, Any]
+    store_locally: bool
 
 
 def _agent_config(
@@ -163,8 +166,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         output_dir: The run's output folder.
 
     Returns:
-        The run's processes, environment config, agents config and W&B
-        identity.
+        The run's processes, environment config, agents config, W&B
+        identity and whether it stores its log locally.
 
     Raises:
         ValueError: If the joint range is not above 0 and at most the
@@ -249,6 +252,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             "on_overcurrent": on_overcurrent,
             "joint_range_deg": joint_range_deg,
         },
+        store_locally=bool(config["storage"]["enabled"]),
     )
 
 
@@ -269,6 +273,10 @@ def main(cfg: DictConfig) -> None:
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"
     )
 
+    if run.store_locally:
+        attach_run_storage(
+            HydraConfig.get().runtime.output_dir, experiment=EXPERIMENT_NAME
+        )
     channel = maybe_start_channel(config)
     try:
         run_flowgames_experiment(
