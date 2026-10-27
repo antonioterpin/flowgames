@@ -366,22 +366,6 @@ alone do not establish that the motor's controller is running normally.
 
 ## Production-driver motion diagnostic
 
-The production driver sends motor commands and stop frames without an
-additional sleep between motors. The old 2 ms delay added 8 ms per
-four-motor batch while holding the lock needed to process feedback.
-[Issue #309](https://github.com/antonioterpin/flowgames/issues/309) reports
-15,929 feedback timeouts with that delay and zero without it in two
-600-second, four-motor runs at 1 Mbit/s and 30 Hz. This is evidence for that
-setup, not a timing guarantee for every bus configuration.
-
-**Migration:** remove `inter_frame_delay_s` from production-driver YAML,
-machine-local overrides, and `ActuatorConfigMyActuator(...)` calls, including
-entries set to zero. Direct constructor calls no longer accept the keyword;
-the YAML/config-dict loader ignores it as an unknown field. The separate
-`scan_bus(inter_frame_delay_s=...)` discovery option and low-level CLI
-`--inter-frame-delay-ms` option remain available for diagnostic pacing;
-they do not configure the production driver's command loop.
-
 The driver holds the shared CAN run lock for its lifetime. Scanning and
 low-level CLI commands take the operator lock and refuse to open a channel
 already in use. If the driver receives another sender's motion or ID-change
