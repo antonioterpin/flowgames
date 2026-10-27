@@ -30,9 +30,6 @@ reset_settle_s: 60.0
 # max_overcurrent_trips times in the run, which is a fault.
 on_overcurrent: stop
 max_overcurrent_trips: 3
-# Taken off the reward once per trip, at the first step after it: about
-# 20 steps of the foil's best lift over drag (~4.5).
-trip_penalty: 100.0
 
 # How far each joint may turn either way, deg: an action of +/-1 is this
 # angle, and an agent that picks angles itself keeps within it. 5 by

@@ -13,7 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -37,7 +37,7 @@ from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
+from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
@@ -45,7 +45,6 @@ from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.agents.types import AgentsConfig
-from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "foil_control"
@@ -69,16 +68,14 @@ class FoilRun:
         process_configs: The foil, the load cell and the agent.
         env_config: The environment's config.
         agents_config: The agent's observations and reward.
-        reward_fns: The rewards, less the run's trip penalty.
-        wandb_extras: The run's agent, mode, over-current routine, trip
-            penalty and joint range, for W&B.
+        wandb_extras: The run's agent, mode, over-current routine and
+            joint range, for W&B.
     """
 
     training_run_name: str
     process_configs: dict[str, dict[str, Any]]
     env_config: dict[str, Any]
     agents_config: AgentsConfig
-    reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]]
     wandb_extras: dict[str, Any]
 
 
@@ -166,8 +163,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         output_dir: The run's output folder.
 
     Returns:
-        The run's processes, environment config, agents config, rewards
-        and W&B identity.
+        The run's processes, environment config, agents config and W&B
+        identity.
 
     Raises:
         ValueError: If the joint range is not above 0 and at most the
@@ -177,7 +174,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     agent_type = str(agent["type"])
     mode = str(config["mode"])
     on_overcurrent = str(config["on_overcurrent"])
-    trip_penalty = float(config["trip_penalty"])
     joint_range_deg = float(config["joint_range_deg"])
     if not 0 < joint_range_deg <= JOINT_ANGLE_LIMIT_DEG:
         raise ValueError(
@@ -247,12 +243,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
         ),
         agents_config=build_agents_config(mode),
-        reward_fns=build_reward_fns(trip_penalty=trip_penalty),
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
             "on_overcurrent": on_overcurrent,
-            "trip_penalty": trip_penalty,
             "joint_range_deg": joint_range_deg,
         },
     )
@@ -284,7 +278,7 @@ def main(cfg: DictConfig) -> None:
             process_configs=run.process_configs,
             env_config=run.env_config,
             launcher_fns=launcher_fns,
-            reward_fns=run.reward_fns,
+            reward_fns=reward_fns,
             agents_config=run.agents_config,
             wandb_extras=run.wandb_extras,
             log_tag=_LOG_TAG,

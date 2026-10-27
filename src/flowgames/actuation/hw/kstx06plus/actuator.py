@@ -211,8 +211,7 @@ class ActuatorKstx06Plus(Actuator):
         self._replies: dict[int, Kstx06PlusReply] = {}
         self._collecting_replies = False
         self._fault: str | None = None
-        # Each joint's over-current trips this run; their total ends the
-        # feedback.
+        # Each joint's over-current trips this run, for its cap.
         self._trips: dict[int, int] = {}
         # Set once every joint is active; a fault then stops the foil.
         self._active = False
@@ -803,15 +802,14 @@ class ActuatorKstx06Plus(Actuator):
     # Feedback
     # ------------------------------------------------------------------ #
     def _get_feedback(self) -> np.ndarray:
-        """Returns each joint's latest angle in degrees, then the trips.
+        """Returns each joint's latest angle in degrees, NaN if stale.
 
         Not synchronized with the command path, so feedback keeps flowing
         while ``apply(wait=True)`` blocks.
 
         Returns:
-            Geometric angle per joint (direction sign applied, NaN if
-            stale), then the run's over-current trips so far, all joints
-            together: shape (n_joints + 1,).
+            Geometric angle per joint (direction sign applied), shape
+            (n_joints,).
         """
         now = time.perf_counter()
         angles: list[float] = []
@@ -822,8 +820,7 @@ class ActuatorKstx06Plus(Actuator):
                     angles.append(math.nan)
                 else:
                     angles.append(self._angles[node] * self._signs[node])
-            trips = float(sum(self._trips.values()))
-        return np.array([*angles, trips], dtype=float)
+        return np.array(angles, dtype=float)
 
     # ------------------------------------------------------------------ #
     # Mode / lifecycle

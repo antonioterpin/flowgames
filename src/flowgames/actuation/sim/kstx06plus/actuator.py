@@ -275,14 +275,9 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     # Feedback, mode, lifecycle
     # ------------------------------------------------------------------ #
     def _get_feedback(self) -> np.ndarray:
-        """Each joint's angle, geometric degrees, then the trips: ``(8,)``.
-
-        The twin's joints never trip over current, so the count after the
-        angles stays 0.
-        """
+        """Each joint's angle, geometric degrees, shape ``(7,)``."""
         with self._state:
-            angles = [motion.position for motion in self._motion]
-        return np.array([*angles, 0.0])
+            return np.array([motion.position for motion in self._motion])
 
     def set_mode(self, mode: str) -> None:
         """Sets the actuation mode.
