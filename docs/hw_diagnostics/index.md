@@ -64,6 +64,7 @@ myactuator
 kstx06plus-operator
 load-cell
 load-cell-operator
+foil-preflight
 torque-sensor
 vision
 ```
