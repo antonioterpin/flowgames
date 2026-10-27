@@ -259,3 +259,22 @@ isolation*, separate from the W&B *grouping* above.
 - [Environment lifecycle](architecture/environment.md) -- where episode
   transitions rotate the episodic logger.
 - [Manual testing](manual-testing.md) -- `GOGGLES_SOCKET` usage per check.
+
+## Payload logger lifetime
+
+Payload loggers are cached only for the current component and active episode.
+Stopping an episode releases its payload logger, including final shutdown
+without a following episode; the summary logger stays available across
+episodes. Creating a new component logging context clears the old payload
+cache. This releases logger metadata, not queued payloads already handed to
+Goggles.
+
+## Large observations
+
+The environment summarizes image arrays and numeric or boolean vectors longer
+than 64 elements before sending them to Goggles. Short vectors keep their
+indexed metrics. This affects logging only; agents receive the original
+observations. Large vectors emit mean/min/max, median up to 16,384 elements,
+and standard deviation up to 65,536 elements. Full payload capture remains
+the producing component's responsibility. See the
+[retention investigation](retention.md) for the measured backlog this prevents.

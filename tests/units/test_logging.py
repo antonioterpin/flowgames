@@ -17,6 +17,8 @@ verbosity of every process sharing the socket.
 
 from __future__ import annotations
 
+import gc
+import weakref
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -383,3 +385,50 @@ def test_log_payload_off_wandb_goes_to_the_payload_scope(
     assert steps == [0, 1], f"The payloads keep the step sequence, got {steps}"
     own = mock_summary if logger_type == "summary" else mock_episodic
     own.image.assert_not_called()
+
+
+@pytest.mark.parametrize("create_next", [False, True])
+def test_episode_payload_loggers_are_released(
+    monkeypatch: pytest.MonkeyPatch, create_next: bool
+) -> None:
+    """Ending an episode releases its payload logger, keeping the summary."""
+    monkeypatch.setattr(flowgames_logging.gg, "attach", lambda *a, **k: None)
+    general, episodic = flowgames_logging.create_component_loggers(
+        name="vision", first_episode_number=0, run_start_time=0.0
+    )
+    flowgames_logging.set_loggers(general, episodic)
+    state = flowgames_logging.logging_state
+    with state.lock:
+        summary = flowgames_logging._payload_logger("summary")
+    for _ in range(5):
+        flowgames_logging.start_episode_logging(episode_start_time=0.0)
+        with state.lock:
+            payload = flowgames_logging._payload_logger("episodic")
+        ref = weakref.ref(payload)
+        del payload
+        flowgames_logging.stop_episode_logging(create_next_logger=create_next)
+        gc.collect()
+        assert ref() is None, "The completed episode's logger must be released"
+        with state.lock:
+            assert (
+                flowgames_logging._payload_logger("summary") is summary
+            ), "Episode rotation must preserve the run's summary logger"
+
+
+def test_new_component_releases_previous_payload_loggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reinitializing logging releases the preceding component's cache."""
+    monkeypatch.setattr(flowgames_logging.gg, "attach", lambda *a, **k: None)
+    flowgames_logging.create_component_loggers(
+        name="old", first_episode_number=0, run_start_time=0.0
+    )
+    with flowgames_logging.logging_state.lock:
+        payload = flowgames_logging._payload_logger("summary")
+    ref = weakref.ref(payload)
+    del payload
+    flowgames_logging.create_component_loggers(
+        name="new", first_episode_number=0, run_start_time=0.0
+    )
+    gc.collect()
+    assert ref() is None, "A new component must release old payload loggers"

@@ -122,6 +122,7 @@ def create_component_loggers(
         (summary_logger, episodic_logger)
     """
     with logging_state.lock:
+        logging_state.payload_loggers.clear()
         logging_state.episode_number = first_episode_number
         logging_state.name = name
         logging_state.summary_start_time = (
@@ -156,6 +157,11 @@ def stop_episode_logging(*, create_next_logger: bool = True) -> None:
         logging_state.episodic_enabled = False
         logging_state.episode_start_time = None
         logging_state.episodic_step = 0
+        scope = (
+            f"{PAYLOAD_SCOPE}.episode{logging_state.episode_number}."
+            f"{logging_state.name}"
+        )
+        logging_state.payload_loggers.pop(scope, None)
         if not create_next_logger:
             return
         new_episode_number = logging_state.episode_number + 1
