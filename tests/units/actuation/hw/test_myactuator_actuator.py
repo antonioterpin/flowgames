@@ -84,6 +84,42 @@ def test_actuator_sends_one_frame_per_motor(
     ), f"Each addressed motor must get its own frame, got {fake_ch.writes}"
 
 
+@pytest.mark.parametrize("operation", ["apply", "stop", "emergency_stop"])
+def test_motor_batches_do_not_sleep(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    """Five-motor command and stop batches must not delay feedback reception."""
+    motor_ids = (3, 4, 5, 8, 20)
+    act = make_actuator(motor_ids=motor_ids)
+    owner = threading.get_ident()
+    original_sleep = time.sleep
+    command_sleeps: list[float] = []
+
+    def record_sleep(seconds: float) -> None:
+        if threading.get_ident() == owner:
+            command_sleeps.append(seconds)
+        else:
+            # Preserve background RX timing while observing command sleeps.
+            original_sleep(seconds)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", record_sleep)
+        if operation == "apply":
+            act.apply({3: 0.5, 4: -0.5, 5: 0.0, 8: -1.0, 20: 1.0})
+        elif operation == "stop":
+            act.stop()
+        else:
+            act._send_emergency_stop()
+
+    assert [frame.id for frame in fake_ch.writes] == [
+        tx_id(mid) for mid in motor_ids
+    ], "Every configured motor must receive its command or stop frame"
+    assert command_sleeps == [], "Motor batches must not sleep between writes"
+
+
 def test_actuator_subset_command_leaves_others_untouched(
     make_actuator: Callable[..., Any], fake_ch: FakeChannel
 ) -> None:

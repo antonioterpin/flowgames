@@ -184,21 +184,14 @@ def _coerce_actuation_limits(
 
 
 def _validate_timing(config: ActuatorConfigMyActuator) -> None:
-    """Validate non-negative/positive timing fields.
+    """Validate positive feedback and setpoint-wait timeouts.
 
     Args:
         config: MyActuator configuration containing timing fields.
 
     Raises:
-        ValueError: If an inter-frame delay is negative or a timeout is not
-            positive.
+        ValueError: If a timeout is not positive or finite.
     """
-    if (
-        not isinstance(config.inter_frame_delay_s, (int, float))
-        or not math.isfinite(config.inter_frame_delay_s)
-        or config.inter_frame_delay_s < 0
-    ):
-        raise ValueError("inter_frame_delay_s must be a non-negative number.")
     if type(config.read_timeout_ms) is not int or config.read_timeout_ms <= 0:
         raise ValueError("read_timeout_ms must be a positive integer.")
     if (
@@ -223,8 +216,6 @@ class ActuatorConfigMyActuator(ActuatorConfig):
         max_actuation_speed: Maximum motor speed in RPM.  A scalar is
             broadcast to all motors; a sequence sets independent limits
             (one per motor_id).
-        inter_frame_delay_s: Delay inserted between writes to different motors
-            in a single command batch, in seconds.
         read_timeout_ms: Maximum wait for fresh feedback from all motors
             after sending status requests, in milliseconds.
         max_actuation_current: Current cap in mA, at least 10 mA: the smallest
@@ -256,7 +247,6 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     position_min: tuple[float, ...] | list[float] | float = 0.0  # turns
     position_max: tuple[float, ...] | list[float] | float = 1.0  # turns
     position_tolerance: tuple[float, ...] | list[float] | float = 0.01  # turns
-    inter_frame_delay_s: float = 0.002  # seconds
     read_timeout_ms: int = 50  # milliseconds
     wait_timeout_s: float = 2.0  # seconds
 

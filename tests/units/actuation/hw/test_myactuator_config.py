@@ -163,19 +163,6 @@ def test_config_rejects_non_positive_read_timeout() -> None:
         )
 
 
-def test_config_rejects_negative_inter_frame_delay() -> None:
-    """A negative inter-frame delay is physically impossible."""
-    with pytest.raises(
-        ValueError, match="inter_frame_delay_s must be a non-negative number"
-    ):
-        ActuatorConfigMyActuator(
-            name="myactuator",
-            actuator_model="MyActuator",
-            motor_ids=(1,),
-            inter_frame_delay_s=-0.001,
-        )
-
-
 def test_config_scalar_max_speed_broadcasts_to_all_motors() -> None:
     """A scalar max_actuation_speed is broadcast to a per-motor tuple.
 
@@ -251,7 +238,6 @@ def test_config_rejects_any_non_positive_per_motor_speed() -> None:
         "position_min",
         "position_max",
         "position_tolerance",
-        "inter_frame_delay_s",
         "wait_timeout_s",
     ],
 )
