@@ -209,7 +209,6 @@ class ActuatorMyActuator(Actuator):
         self._position_revolution: dict[int, int] = {}
         self._last_position: dict[int, float] = {}
         self._last_position_ts: dict[int, int] = {}
-        self.inter_frame_delay_s = config.inter_frame_delay_s
         self.read_timeout_ms = config.read_timeout_ms
         self._wait_timeout_s = config.wait_timeout_s
 
@@ -562,11 +561,11 @@ class ActuatorMyActuator(Actuator):
                 raise RuntimeError(f"Unhandled actuation mode: {self.mode}")
             messages.append((motor_id, cmd_msg.to_bytes()))
 
+        # CAN serializes frames; an extra sleep here holds the command lock
+        # that the RX worker needs to process feedback.
         for motor_id, payload in messages:
             self._ch.write(_Frame(id_=tx_id(motor_id), data=payload, dlc=8))
             self._flush_tx()
-            if self.inter_frame_delay_s > 0:
-                time.sleep(self.inter_frame_delay_s)
 
         return targets
 
@@ -875,8 +874,6 @@ class ActuatorMyActuator(Actuator):
                     _Frame(id_=tx_id(motor_id), data=cmd.to_bytes(), dlc=8)
                 )
                 self._flush_tx()
-                if self.inter_frame_delay_s > 0:
-                    time.sleep(self.inter_frame_delay_s)
             except Exception as exc:
                 if first_error is None:
                     first_error = exc
