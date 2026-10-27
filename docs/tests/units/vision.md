@@ -40,3 +40,4 @@ Located under `tests/units/vision/`.
 |---|---|
 | `test_camera_sim_particles.py` | `CameraSim` exposes externally advected particles as grayscale frames, wraps periodic boundaries, preserves image geometry, switches between particle and flow input, and releases exposures on close. |
 | `test_flow_estimators.py` | Shared FlowGym setup respects preprocessing and output geometry; independent pairs do not inherit previous estimates. |
+| `test_timestamped_flow.py` | Episode-stamped primary flow preserves physical units, rejects pre-episode packets, uses a distinct wired topic, and gives each camera stream its own frame cursor. |

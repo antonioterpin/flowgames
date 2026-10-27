@@ -169,6 +169,17 @@ def build_process_configs(
             sine=parse_sine({"bias": 0.0, **oracle_sine}, context="agent.sine"),
         )
     else:
+        if agent_eval:
+            if not agent_load_model:
+                raise ValueError(
+                    "Dreamer evaluation needs agent.load_model (the training "
+                    "run's logs/ckpt directory)."
+                )
+            # Run the checkpoint's policy without training updates.
+            dreamer_overrides = {
+                **(dreamer_overrides or {}),
+                "script": "eval_only",
+            }
         agent_cfg = build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_total,
@@ -182,10 +193,6 @@ def build_process_configs(
             dreamer_configs=dreamer_configs,
             dreamer_overrides=dreamer_overrides,
         )
-        if agent_eval:
-            raise ValueError(
-                "eval is not implemented for the dreamer agent yet."
-            )
 
     configs = {
         Nodes.MOTORS: {

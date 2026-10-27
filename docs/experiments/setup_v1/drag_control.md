@@ -47,8 +47,9 @@ viewer: false         # serve the browser viewer (configs/viewer.yaml)
 ```
 
 `viewer=true` serves the browser viewer at <http://localhost:9925>
-(static parts in `configs/viewer.yaml`): the torque panel plus one panel
-per motor of the resolved layout -- cylinders overlay the commanded
+(static parts in `configs/viewer.yaml`): the torque panel when the
+torque node runs, the live flow image when the agent observes the flow,
+and one panel per motor of the resolved layout -- cylinders overlay the commanded
 speed on the measured one, propellers plot the measured speed alone, so
 a propeller drifting off its reset baseline is directly visible. The
 viewer registers as one more async, non-acting agent on the
@@ -247,11 +248,17 @@ With `storage.enabled` (the default) the run folder also keeps
 everything locally (`experiments/shared/run_storage.py`):
 
 - `log.jsonl`: every metric above, with its episode, step and time.
-- `images/vision/image{1,2}_<step>.png`: the full camera pair every
-  `storage.image_period_s` (0.1 s, about every third pair at the ~30 Hz
-  camera rate; ~0.3 MB a pair, ~2 GB per 10-episode run).
+- `vector_fields/vision/image_pair_<step>.npy`: the full camera pair as
+  one uint8 `(H, W, 2)` array every `storage.image_period_s` (0.1 s, about
+  every third pair at the ~30 Hz camera rate; ~1.8 MB a pair). Raw arrays
+  keep up with the camera; PNG encoding in the storage handler does not
+  (at most ~28 pairs/s). With `storage.wandb_payloads=true` the pair is
+  logged as two images instead, so W&B can render them.
 - `vector_fields/vision/flow_<step>.npy`: the published flow grid every
   `storage.flow_period_s` (0.1 s).
+
+Images and flow fields are stored only during episodes, not during resets
+or shutdown.
 
 Pairs and flow fields are captured only when `agent.observations` lists
 `flow`, so a torque-only run does not launch the camera for them. They
@@ -260,3 +267,55 @@ them on the `flowgames_payloads` scope, which only the run folder's
 storage records, while every metric still streams to W&B. Set
 `storage.wandb_payloads=true` to upload them too, or
 `FLOWGAMES_USE_WANDB=false` to keep everything local.
+
+## Pinball spatial flow tracking
+
+`+experiment=pinball_flow_tracking_dreamer` runs a flow-tracking task on the
+drag_control defaults: 30 Hz steps, 60-second episodes (1800 steps), Dreamer
+`size25m` and continuous cylinder actions. The two 16×16 targets are uniform
+leftward flow `(-2,0)` and a stationary top half with the bottom still moving
+`(-2,0)`. Each episode is 30 seconds uniform, then 30 seconds split
+(`flow_tracking.switch_period_s`). Top means native
+camera rows 8–15 after the vertical display flip.
+
+ART selects between the two DIS tunings in `pinball_dis_library.yaml`.
+After reduction to 16×16, each 30 Hz field is averaged with the two before it.
+Averaging resets each episode and uses only available fields while its window
+fills. Reward is `-mean(||F - target||₂)/2`, using this averaged field in
+source-image pixels per image pair.
+
+The vision node publishes the averaged field on `vision.flow_reference` with
+its episode time, in place of the `vision.flow` observation. Dreamer observes:
+
+- `target_flow` and `flow`: 16×16×2 images. Both map
+  `[-flow_scale, flow_scale]` (4 by default) to Dreamer's `[0, 1]` image
+  range, so the convolutional encoder sees them as one 4-channel image.
+- `time`: episode time divided by `episode_seconds`, in `[0, 1]`.
+- `tracking_reward`: the reward of the same field.
+- `motors.speed` of cylinders 3, 4 and 5 only, and the previous action.
+
+Actions are the standard continuous `[-1, 1]` per cylinder, scaled to
+±150 RPM. Propellers 8 and 20 stay at −200 and +200 RPM. The torque node is not
+launched: resets use the drag_control sequence (motors to zero, baseline,
+60-second settle) without the torque-reference collection. The preset trains
+for 20 episodes.
+
+Supply the matching ART checkpoint at launch. The preset includes the router
+architecture and DIS library; model weights are supplied separately. Use the
+camera calibration in your machine's `FLOWGAMES_LOCAL_CONFIG` overlay. For a
+configuration-only check, append `--cfg job --resolve`:
+
+```bash
+FLOWGAMES_SIM=false CUDA_VISIBLE_DEVICES=0,2 \
+  uv run python -m experiments.drag_control.setup_v1.run \
+  +experiment=pinball_flow_tracking_dreamer art_checkpoint="$ART_CHECKPOINT"
+```
+
+The preset reserves GPU 1 for ART; Dreamer sees GPUs 0 and 2. Native local
+storage keeps every camera image pair and every raw and averaged flow field
+(capture periods shorter than one frame), plus per-step ART choices and logits,
+cylinder commands and motor feedback, the per-half targets, measured flows,
+errors and reward (`vision/reference/*`), and timing metrics. The packed
+observation is 2-D, so the environment logs its statistics, not every value. Checkpoints and learning curves use Dreamer's existing local
+logger. Add `viewer=true` to watch the flow and the motors live; the viewer
+has no torque panel here.

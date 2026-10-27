@@ -1884,8 +1884,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 filtered_value = filter_fn(original_value)
                 values[topic] = filtered_value
                 loggers[self.name].episode.debug(
-                    f"Applied filters on topic '{topic}': "
-                    f"{original_value} -> {filtered_value}"
+                    f"Applied observation filter on topic '{topic}'."
                 )
         return values
 

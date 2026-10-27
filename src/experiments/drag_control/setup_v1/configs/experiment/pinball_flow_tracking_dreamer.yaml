@@ -1,0 +1,56 @@
+# @package _global_
+# Flow tracking on the drag_control defaults: 30 Hz, 60 s episodes, the
+# standard reset (without the torque reference) and Dreamer size25m.
+defaults:
+  - override /agent: dreamer
+  - override /cylinders: three
+  - override /propellers: two
+  - _self_
+
+mode: flow_tracking
+viewer: false
+cylinders:
+  cylinder_ids: [3, 4, 5]
+propellers:
+  prop_ids: [8, 20]
+  prop_speeds_rpm: [-200, 200]
+
+# Supply a versioned FlowGym checkpoint URI or a local override at launch.
+art_checkpoint: ???
+flow_tracking:
+  targets: [-2.0, 0.0]
+  bottom_target: -2.0
+  switch_period_s: 30.0
+  # max_steps_per_episode (1800) at the 30 Hz step rate.
+  episode_seconds: 60.0
+  # Flow (source-image pixels per pair) in [-flow_scale, flow_scale] maps to
+  # Dreamer's [0, 1] image range.
+  flow_scale: 4.0
+
+agent:
+  observations: [flow]
+  estimator: pinball_dis_art
+  max_episodes: 20
+  dreamer_overrides:
+    seed: 0
+    run.log_every: 10
+
+storage:
+  enabled: true
+  # Shorter than one camera frame, so every image pair and flow is stored.
+  image_period_s: 0.001
+  flow_period_s: 0.001
+  wandb_payloads: false
+
+vision:
+  flow_input_height: 896
+  flow_input_width: 1028
+  flow_height: 16
+  flow_width: 16
+  gpu: 1
+  preallocate: false
+  flow_filter_configs:
+    - type: AverageFilter
+      parameters: {window_size: 3}
+  ff_estimator_config:
+    load_from: ${art_checkpoint}

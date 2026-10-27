@@ -40,6 +40,7 @@ a propeller commanded at signed speed :math:`s` RPM during reset, we set
 from __future__ import annotations
 
 import functools
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,7 @@ def build_env_config(
     experiment_name: str,
     reset_sim: bool,
     vision_required: bool = True,
+    torque_reference: bool = True,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for drag_control.
 
@@ -81,6 +83,9 @@ def build_env_config(
             run; adds the reset stage that clears its state between
             episodes.
         vision_required: Whether vision participates in lifecycle commands.
+        torque_reference: Whether the torque node runs and the reset ends
+            by collecting the torque reference; without it the reset only
+            sets the motors and waits.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -93,7 +98,31 @@ def build_env_config(
     # both backends: the reward is reference-relative, so a sim run
     # without the reference would raise on its first reward.
     reset_spec: list[list[tuple[str, FlowGamesCmd]]] = []
-    if reset_sim:
+    collection: list[list[tuple[str, FlowGamesCmd]]] = []
+    if torque_reference:
+        collection.append(
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="data_collection",
+                        data={
+                            "topic": Topics.TORQUE_FILTERED,
+                            "fn": functools.partial(
+                                collect_torque_reference,
+                                torque_topic=Topics.TORQUE_FILTERED,
+                                output_key=TORQUE_REFERENCE_KEY,
+                                window_size=30,
+                                stable_after=3.0,
+                                stability_range=(-0.15, 0.15),
+                            ),
+                        },
+                    ),
+                ),
+            ]
+        )
+    # The simulated channel is hosted behind the torque node.
+    if reset_sim and torque_reference:
         reset_spec.append(
             [
                 (
@@ -107,7 +136,7 @@ def build_env_config(
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             **({Nodes.VISION: Topics.VISION_CMD} if vision_required else {}),
-            Nodes.TORQUE: Topics.TORQUE_CMD,
+            **({Nodes.TORQUE: Topics.TORQUE_CMD} if torque_reference else {}),
             Nodes.FILTER: Topics.FILTER_CMD,
         },
         "reset_spec": [
@@ -147,25 +176,7 @@ def build_env_config(
                     ),
                 ),
             ],
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="data_collection",
-                        data={
-                            "topic": Topics.TORQUE_FILTERED,
-                            "fn": functools.partial(
-                                collect_torque_reference,
-                                torque_topic=Topics.TORQUE_FILTERED,
-                                output_key=TORQUE_REFERENCE_KEY,
-                                window_size=30,
-                                stable_after=3.0,
-                                stability_range=(-0.15, 0.15),
-                            ),
-                        },
-                    ),
-                ),
-            ],
+            *collection,
         ],
         "info_topic": Topics.INFO,
         "first_episode_number": 0,
@@ -210,11 +221,17 @@ def fill_simulation_defaults(
     return config
 
 
-def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
-    """Viewer config for a v1 run: torque plus one panel per motor.
+def build_viewer_config(
+    layout: MotorLayout,
+    *,
+    torque: bool = True,
+    flow: bool = False,
+    extra_panels: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Viewer config for a v1 run: torque, flow and one panel per motor.
 
-    The static parts (ports, rates, the torque panel) come from
-    ``configs/viewer.yaml``; the motor panels follow the resolved layout.
+    The static parts (ports, rates) come from ``configs/viewer.yaml``; the
+    motor panels follow the resolved layout.
     The agent's width-``n_cylinders`` action is applied positionally, so
     a cylinder command is always attributable: cylinder panels overlay
     the commanded speed on the measured one, both on an RPM axis (see
@@ -225,12 +242,42 @@ def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
 
     Args:
         layout: Resolved motor layout whose motors each get a panel.
+        torque: Whether the torque node runs, adding its filtered torque.
+        flow: Whether the vision node publishes the flow, adding its image.
+        extra_panels: Panels placed before the motor panels.
 
     Returns:
         The viewer config dict, ready to serve.
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
-    panels: list[dict[str, Any]] = list(config.get("panels", []))
+    if flow:
+        config["streams"] = [
+            *(config.get("streams") or []),
+            {
+                "name": "Flow",
+                "topic": Topics.VISION_FLOW,
+                "kind": "flow",
+                "node": Nodes.VISION,
+                "transform": "flow_viz",
+            },
+        ]
+    panels: list[dict[str, Any]] = list(config.get("panels") or [])
+    if torque:
+        panels.append(
+            {
+                "name": "Torque",
+                "unit": "N·m",
+                "series": [
+                    {
+                        "label": "filtered",
+                        "topic": Topics.TORQUE_FILTERED,
+                        "kind": "scalar",
+                        "node": Nodes.TORQUE,
+                    }
+                ],
+            }
+        )
+    panels += extra_panels
     panels += motor_layout_panels(
         layout,
         action_topic=Topics.MOTOR_ACTION,

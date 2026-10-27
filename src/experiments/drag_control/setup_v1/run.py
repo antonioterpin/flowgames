@@ -29,9 +29,14 @@ from experiments.drag_control.setup_v1.configs.agents import (
     build_agents_config,
 )
 from experiments.drag_control.setup_v1.configs.network import (
-    NETWORK_CONFIG,
     Nodes,
     Topics,
+    build_network_config,
+)
+from experiments.drag_control.setup_v1.flow_tracking import (
+    VIEWER_PANELS,
+    FlowTrackingTask,
+    configure_tracking,
 )
 from experiments.drag_control.setup_v1.launcher_fns import launcher_fns
 from experiments.drag_control.setup_v1.process_configs import (
@@ -102,6 +107,11 @@ def main(cfg: DictConfig) -> None:
     )
     estimator: str = str(cfg.agent.estimator)
     reward_mode: str = str(cfg.mode)
+    tracking_task = (
+        FlowTrackingTask.from_config(dict(cfg.flow_tracking))
+        if reward_mode == "flow_tracking"
+        else None
+    )
     viewer_enabled: bool = bool(cfg.viewer)
 
     max_steps_per_episode: int = int(cfg.max_steps_per_episode)
@@ -129,6 +139,10 @@ def main(cfg: DictConfig) -> None:
         if cfg.agent.get("phase_clock_hz") is not None
         else None
     )
+    if tracking_task and (
+        agent_type != "dreamer" or phase_clock_hz is not None
+    ):
+        raise ValueError("Flow tracking requires Dreamer and no clock.")
     oracle_sine: dict[str, Any] | None = None
     if "sine" in cfg.agent:
         oracle_sine = cast(
@@ -197,6 +211,7 @@ def main(cfg: DictConfig) -> None:
             experiment_name=EXPERIMENT_NAME,
             reset_sim=channel is not None,
             vision_required=Nodes.VISION in process_configs,
+            torque_reference=tracking_task is None,
         )
 
         (
@@ -205,10 +220,22 @@ def main(cfg: DictConfig) -> None:
             viewer_obs_spec,
             viewer_reward_key,
         ) = maybe_add_viewer(
-            build_viewer_config(layout) if viewer_enabled else None,
+            (
+                build_viewer_config(
+                    layout,
+                    torque=tracking_task is None,
+                    flow=Topics.VISION_FLOW in observations,
+                    extra_panels=VIEWER_PANELS if tracking_task else (),
+                )
+                if viewer_enabled
+                else None
+            ),
             process_configs=process_configs,
             launcher_fns=launcher_fns,
-            reward_fns=reward_fns,
+            reward_fns={
+                **reward_fns,
+                **({"flow_tracking": tracking_task} if tracking_task else {}),
+            },
         )
 
         base_agents_config: AgentsConfig = build_agents_config(
@@ -228,10 +255,17 @@ def main(cfg: DictConfig) -> None:
             }
         )
 
+        if tracking_task is not None:
+            agents_config = configure_tracking(
+                tracking_task, process_configs, agents_config, layout
+            )
+
         run_flowgames_experiment(
             experiment_name=EXPERIMENT_NAME,
             training_run_name=training_run_name,
-            network_config=NETWORK_CONFIG,
+            network_config=build_network_config(
+                torque_required=tracking_task is None
+            ),
             process_configs=process_configs,
             env_config=env_config,
             launcher_fns=launcher_registry,

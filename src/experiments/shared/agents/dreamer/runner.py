@@ -149,11 +149,13 @@ def make_env(
         The embodied environment with Dreamer's standard wrappers applied.
     """
     del index
-    raw = make_flowgames_env(
-        dict(env_wrapper_config), agents_config, network_config
-    )
+    wrapper_config = dict(env_wrapper_config)
+    splits = wrapper_config.pop("split_observation_keys", {})
+    raw = make_flowgames_env(wrapper_config, agents_config, network_config)
     # Dotted FlowGames topic names are not valid Ninjax module names.
-    env = from_gym.FromGym(DreamerKeyAdapter(raw))
+    env = from_gym.FromGym(
+        DreamerKeyAdapter(raw, split_observation_keys=splits)
+    )
     return wrap_env(env, config)
 
 
@@ -210,14 +212,14 @@ def run(
 
     Raises:
         NotImplementedError: If the config selects a script other than
-            ``parallel``.
+            ``parallel`` or ``eval_only``.
     """
     if "JOB_COMPLETION_INDEX" in os.environ:
         config = config.update(replica=int(os.environ["JOB_COMPLETION_INDEX"]))
-    if config.script != "parallel":
+    if config.script not in ("parallel", "eval_only"):
         raise NotImplementedError(
-            f"FlowGames runs Dreamer's 'parallel' script only, got "
-            f"{config.script!r}."
+            f"FlowGames runs Dreamer's 'parallel' and 'eval_only' scripts "
+            f"only, got {config.script!r}."
         )
     logdir = elements.Path(config.logdir)
     logdir.mkdir()
@@ -249,6 +251,9 @@ def run(
     env_factory = bind(
         make_env, config, env_wrapper_config, agents_config, network_config
     )
+    if config.script == "eval_only":
+        _evaluate(config, args, env_factory)
+        return
     embodied.run.parallel.combined(
         bind(make_agent, config, env_factory),
         bind(make_replay, config, "replay"),
@@ -262,3 +267,68 @@ def run(
         # fork treats it as normal completion and flushes before exiting.
         run_done_error=FlowGamesRunDoneError,
     )
+
+
+def resolve_checkpoint(path: str) -> str:
+    """Return the save folder Dreamer loads from a checkpoint path.
+
+    Training writes ``<logdir>/ckpt/agent/<timestamp>-<step>/`` and names the
+    latest complete save in ``ckpt/agent/latest``. The path may be the
+    ``ckpt`` directory, its ``agent`` directory or a save folder itself.
+
+    Args:
+        path: A ``ckpt``, ``ckpt/agent`` or save-folder path.
+
+    Returns:
+        The save folder containing ``agent.pkl``.
+
+    Raises:
+        FileNotFoundError: If no complete save is found.
+    """
+    folder = Path(path)
+    if (folder / "agent").is_dir():
+        folder = folder / "agent"
+    if (folder / "latest").is_file():
+        folder = folder / (folder / "latest").read_text().strip()
+    if not all((folder / name).is_file() for name in ("done", "agent.pkl")):
+        raise FileNotFoundError(f"No complete Dreamer save in {path}.")
+    return str(folder)
+
+
+def _evaluate(
+    config: elements.Config,
+    args: elements.Config,
+    env_factory: Callable[[int], Any],
+) -> None:
+    """Run the fork's eval-only loop until FlowGames ends the run.
+
+    FlowGames ends the run by raising on the reset after its last episode;
+    the logger is closed afterwards so the episode scores are written.
+
+    Args:
+        config: The resolved Dreamer config.
+        args: The run arguments built from ``config.run``.
+        env_factory: Environment factory taking the environment index.
+    """
+    loggers: list[Any] = []
+
+    def logger_factory() -> Any:
+        """Create the logger and keep it for the final flush."""
+        loggers.append(make_logger(config))
+        return loggers[-1]
+
+    args = args.update(
+        from_checkpoint=resolve_checkpoint(str(args.from_checkpoint))
+    )
+    try:
+        embodied.run.eval_only(
+            bind(make_agent, config, env_factory),
+            env_factory,
+            logger_factory,
+            args,
+        )
+    except FlowGamesRunDoneError:
+        pass
+    finally:
+        for logger in loggers:
+            logger.close()

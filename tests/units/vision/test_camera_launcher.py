@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pytest
 
 from flowgames.vision import camera_launcher
@@ -11,7 +12,7 @@ from flowgames.vision import camera_launcher
 
 @pytest.mark.parametrize(
     ("stream", "payload_count"),
-    [pytest.param("image", 2, id="image-pair"), pytest.param("flow", 1)],
+    [pytest.param("image", 1, id="image-pair"), pytest.param("flow", 1)],
 )
 def test_full_payload_logging_drops_deadline_debt(
     monkeypatch: pytest.MonkeyPatch,
@@ -58,6 +59,40 @@ def test_full_payload_logging_drops_deadline_debt(
     assert next_full_log[stream] == pytest.approx(
         0.65
     ), "Full logging should resume one complete interval after recovery."
+
+
+def test_stored_image_pairs_are_eight_bit() -> None:
+    """Simulated float frames are stored like hardware uint8 frames."""
+    hardware = np.zeros((4, 4, 2), np.uint8)
+    assert (
+        camera_launcher._as_uint8_pair(hardware) is hardware
+    ), "Hardware pairs are stored without a copy."
+    pair = camera_launcher._as_uint8_pair(
+        np.array([[[0.4, 254.6], [-3.0, 300.0]]], np.float32)
+    )
+    assert pair.dtype == np.uint8, "Stored pairs use one byte per pixel."
+    np.testing.assert_array_equal(pair, [[[0, 255], [0, 255]]])
+
+
+def test_full_payloads_are_not_logged_between_episodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resets and shutdown store no images or flows, even when due."""
+    logged: list[str] = []
+    monkeypatch.setattr(
+        camera_launcher, "log_payload", lambda **kw: logged.append(kw["prefix"])
+    )
+    next_full_log = {"image": 0.0}
+    assert not camera_launcher._log_full_payloads_if_due(
+        stream="image",
+        payloads=((object(), "camera/image1", "image"),),
+        now=1.0,
+        full_log_periods={"image": 0.001},
+        next_full_log=next_full_log,
+        episode_active=False,
+    ), "A due payload must wait for the next episode."
+    assert logged == [], "Nothing may be logged between episodes."
+    assert next_full_log == {"image": 0.0}, "The schedule must not advance."
 
 
 class _FrameSource:

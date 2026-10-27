@@ -1,7 +1,7 @@
-# Viewer config for a drag_control (setup v1) run: the static parts, plus
-# the torque panel. Numeric panels only -- `build_viewer_config` appends
-# one panel per motor of the resolved layout. `node` names the topic's
-# publisher.
+# Viewer config for a drag_control (setup v1) run: the static parts.
+# `build_viewer_config` adds the flow stream when the flow is published,
+# the torque panel when the torque node runs, and one panel per motor of
+# the resolved layout. `node` names the topic's publisher.
 name: viewer
 host: 0.0.0.0
 port: 9925          # HTTP port the browser connects to
@@ -11,11 +11,4 @@ window_seconds: 20  # sliding-window span for the plots
 title: FlowGames viewer (drag control, setup v1)
 panels_title: drag control
 
-panels:
-  - name: Torque
-    unit: "N·m"
-    series:
-      - label: filtered
-        topic: torque.filtered
-        kind: scalar
-        node: torque
+panels: []
