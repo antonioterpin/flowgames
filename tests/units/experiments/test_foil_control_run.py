@@ -249,7 +249,8 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
         "mode": "lift_to_drag",
         "on_overcurrent": "stop",
         "trip_penalty": 100.0,
-    }, f"W&B must know the agent, the mode and the trips' cost, got {run}"
+        "joint_range_deg": 5.0,
+    }, f"W&B must know the agent, mode, trips' cost and range, got {run}"
 
 
 def test_the_runs_over_current_settings_reach_the_foil_and_the_reward(
@@ -279,6 +280,45 @@ def test_the_runs_over_current_settings_reach_the_foil_and_the_reward(
     )
     reward = run.reward_fns["lift_to_drag"](state)
     assert reward == -1.0, f"Lift over drag 4 less 5 for the trip, got {reward}"
+
+
+@pytest.mark.parametrize("agent", ["beacon", "oracle"])
+def test_the_runs_joint_range_reaches_the_foil_and_its_agent(
+    tmp_path: Path, agent: str
+) -> None:
+    """joint_range_deg=10: the joints' travel, BEACON's box, the oracle's.
+
+    The foil turns an action into ``action * range``, so the agent that
+    picks angles must divide by the same range: one setting gives both.
+    """
+    run = build_run(
+        _composed(f"agent={agent}", "joint_range_deg=10"),
+        output_dir=str(tmp_path),
+    )
+
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert (
+        foil["max_angle_deg"] == 10.0
+    ), f"The joints must travel up to 10 deg, got {foil}"
+    config = run.process_configs[Agents.AGENT_0]["config"]
+    assert (
+        config["joint_range_deg"] == 10.0
+    ), f"agent={agent} must work in the same 10 deg, got {config}"
+    assert (
+        run.wandb_extras["joint_range_deg"] == 10.0
+    ), f"W&B must know the run's joint range, got {run.wandb_extras}"
+
+
+@pytest.mark.parametrize("range_deg", [0.0, -1.0, math.nan, 10.5])
+def test_a_joint_range_outside_the_joints_travel_is_refused(
+    range_deg: float,
+) -> None:
+    """Above 0 and at most the 10 deg ceiling, before any process starts."""
+    config = _composed("agent=beacon")
+    config["joint_range_deg"] = range_deg
+
+    with pytest.raises(ValueError, match="joint_range_deg"):
+        build_run(config, output_dir="out")
 
 
 # --------------------------------------------------------------------- #

@@ -77,11 +77,18 @@ def test_the_search_finds_the_top_of_a_bowl() -> None:
 
 
 def test_the_search_stays_within_the_joints_limits() -> None:
-    """A best pose beyond ±5 deg is met at the limit, never passed."""
+    """A best pose beyond ±5 deg is met at the limit, never passed.
+
+    ±5 deg is the joints' default range: the search keeps to it even
+    though a run may widen the joints up to their 10 deg ceiling.
+    """
     top = (8.0, -9.0, 3.0, 0.0, 6.0, -5.5, 1.0)
 
     best = optimum.search(_bowl(top))
 
+    assert (
+        optimum.JOINT_LIMIT_DEG == 5.0
+    ), f"The search box is the default 5 deg, got {optimum.JOINT_LIMIT_DEG}"
     assert np.all(
         np.abs(best) <= optimum.JOINT_LIMIT_DEG
     ), f"Every joint must stay within ±5 deg, got {best}"

@@ -98,6 +98,7 @@ def _run_oracle(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
     summary_path: Path | None = None,
+    joint_range_deg: float = 5.0,
 ) -> FakePortalClient:
     """Run the oracle through scripted episodes until the run is over.
 
@@ -112,6 +113,7 @@ def _run_oracle(
     config = build_pose_oracle_config(
         obs_polling_freq=90.0,
         pose_deg=_POSE,
+        joint_range_deg=joint_range_deg,
         summary_path=None if summary_path is None else str(summary_path),
     )
 
@@ -150,6 +152,18 @@ def test_the_oracle_holds_its_pose_every_step_and_exits_at_run_end(
         assert np.ravel(action[Topics.FOIL_TARGET_ANGLES]) == pytest.approx(
             [angle / 5.0 for angle in _POSE]
         ), f"The pose must be sent as a fraction of 5 deg, got {action}"
+
+
+def test_the_oracle_sends_its_pose_as_a_fraction_of_the_runs_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the joints' range at 10 deg, the pose goes out over 10."""
+    client = _run_oracle(monkeypatch, [[1.0]], joint_range_deg=10.0)
+
+    for action in (action["actions"] for action in client.actions):
+        assert np.ravel(action[Topics.FOIL_TARGET_ANGLES]) == pytest.approx(
+            [angle / 10.0 for angle in _POSE]
+        ), f"The pose must be sent as a fraction of 10 deg, got {action}"
 
 
 def test_each_episode_is_summed_up_in_the_file(
@@ -195,7 +209,23 @@ def test_each_episode_is_summed_up_in_the_file(
 def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
     """A pose the joints cannot take is refused when the run is built."""
     with pytest.raises(ValueError, match="pose_deg"):
-        build_pose_oracle_config(pose_deg=pose, obs_polling_freq=90.0)
+        build_pose_oracle_config(pose_deg=pose, joint_range_deg=5.0, obs_polling_freq=90.0)
+
+
+def test_the_pose_may_reach_as_far_as_the_runs_joint_range() -> None:
+    """7.5 deg is past a 5 deg range but within a 10 deg one."""
+    pose = [7.5, 0.0, 0.0, 0.0, 0.0, 0.0, -10.0]
+
+    config = build_pose_oracle_config(pose_deg=pose, joint_range_deg=10.0, obs_polling_freq=90.0)
+
+    assert (
+        config["pose_deg"] == pose
+    ), f"A pose within 10 deg must be kept, got {config}"
+    assert (
+        config["joint_range_deg"] == 10.0
+    ), f"The oracle must carry its range, got {config}"
+    with pytest.raises(ValueError, match="pose_deg"):
+        build_pose_oracle_config(pose_deg=pose, joint_range_deg=5.0, obs_polling_freq=90.0)
 
 
 # --------------------------------------------------------------------- #
@@ -203,7 +233,7 @@ def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
 # --------------------------------------------------------------------- #
 def test_the_oracle_launches_through_its_registered_launcher() -> None:
     """agent=oracle runs the pose oracle on the config it is given."""
-    config = build_pose_oracle_config(pose_deg=_POSE, obs_polling_freq=90.0)
+    config = build_pose_oracle_config(pose_deg=_POSE, joint_range_deg=5.0, obs_polling_freq=90.0)
 
     process = build_process_configs(
         agent_type="oracle",
@@ -216,6 +246,7 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
         ),
         on_overcurrent="stop",
         max_overcurrent_trips=3,
+        joint_range_deg=5.0,
     )[Agents.AGENT_0]
 
     assert (

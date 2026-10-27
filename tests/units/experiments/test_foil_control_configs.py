@@ -88,6 +88,7 @@ def _processes() -> dict[str, dict[str, Any]]:
         propellers=_PROPELLERS,
         on_overcurrent="continue",
         max_overcurrent_trips=2,
+        joint_range_deg=7.5,
     )
 
 
@@ -176,7 +177,11 @@ def test_the_environment_commands_each_device_on_its_own_topic(
             "launch_actuator",
             launch_actuator,
             "kstx06plus",
-            {"on_overcurrent": "continue", "max_overcurrent_trips": 2},
+            {
+                "on_overcurrent": "continue",
+                "max_overcurrent_trips": 2,
+                "max_angle_deg": 7.5,
+            },
         ),
         (
             Nodes.LOADCELL,
@@ -196,7 +201,8 @@ def test_each_device_runs_on_its_shared_config(
 ) -> None:
     """The foil and the load cell are the shared devices.
 
-    The foil takes only the run's over-current settings on top.
+    The foil takes only the run's over-current settings and its joint
+    range on top.
     """
     process = _processes()[node]
 
@@ -334,6 +340,15 @@ def test_a_trip_is_a_fault_unless_the_run_carries_on_through_it() -> None:
         "max_overcurrent_trips": 3,
         "trip_penalty": 100.0,
     }, f"Unexpected over-current settings {got}"
+
+
+def test_the_joints_range_is_5_deg_unless_the_run_widens_it() -> None:
+    """joint_range_deg: 5 by default, as the offline search; up to 10."""
+    config = _composed()
+
+    assert (
+        config["joint_range_deg"] == 5.0
+    ), f"The joints' range defaults to 5 deg, got {config['joint_range_deg']}"
 
 
 def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:

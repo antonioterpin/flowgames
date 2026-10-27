@@ -7,9 +7,10 @@ how the foil's joints are mounted (joint N is node 100+N: odd joints +1,
 even joints -1), as the default and as the only signs accepted, since a
 wrong sign silently mirrors a joint; that YAML lists and strings load,
 that every angle, velocity and acceleration limit stays under its hard
-ceiling, that an over-current trip stops the run unless the config says to
-carry on, and that every malformed value is refused before any frame can
-be sent.
+ceiling, that a joint's travel defaults to 5 deg and may widen only up to
+its 10 deg ceiling, that an over-current trip stops the run unless the
+config says to carry on, and that every malformed value is refused before
+any frame can be sent.
 """
 
 import math
@@ -20,6 +21,7 @@ import pytest
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     JOINT_ACCELERATION_LIMIT_DEG_S2,
+    JOINT_ANGLE_DEFAULT_DEG,
     JOINT_ANGLE_LIMIT_DEG,
     JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
@@ -33,6 +35,14 @@ SIGNS = (1, -1, 1, -1, 1, -1, 1)
 # Each per-joint limit, with the hard ceiling no config may raise it past.
 JOINT_LIMITS = [
     ("max_angle_deg", JOINT_ANGLE_LIMIT_DEG),
+    ("max_velocity_deg_s", JOINT_VELOCITY_LIMIT_DEG_S),
+    ("max_acceleration_deg_s2", JOINT_ACCELERATION_LIMIT_DEG_S2),
+]
+
+# Each per-joint limit, with what a config that sets none gets: travel has a
+# default inside its ceiling, speed and acceleration their ceilings.
+JOINT_LIMIT_DEFAULTS = [
+    ("max_angle_deg", JOINT_ANGLE_DEFAULT_DEG),
     ("max_velocity_deg_s", JOINT_VELOCITY_LIMIT_DEG_S),
     ("max_acceleration_deg_s2", JOINT_ACCELERATION_LIMIT_DEG_S2),
 ]
@@ -192,22 +202,42 @@ def test_config_scalar_limit_broadcasts_to_every_joint(
     ), f"A scalar {field} must cover every configured joint"
 
 
-@pytest.mark.parametrize(("field", "ceiling"), JOINT_LIMITS)
-def test_config_limits_default_to_their_ceilings(
-    field: str, ceiling: float
+@pytest.mark.parametrize(("field", "default"), JOINT_LIMIT_DEFAULTS)
+def test_config_limits_default_to_their_defaults(
+    field: str, default: float
 ) -> None:
-    """A config that sets no limit gives every joint the ceiling."""
+    """A config that sets no limit gives every joint the limit's default.
+
+    Travel defaults to 5 deg, inside its ceiling, so a joint goes further
+    only when a config asks; speed and acceleration default to their
+    ceilings.
+    """
     assert (
-        getattr(_config(), field) == (ceiling,) * 7
-    ), f"An unset {field} must default to its ceiling on every joint"
+        getattr(_config(), field) == (default,) * 7
+    ), f"An unset {field} must default to {default} on every joint"
 
 
-def test_joint_travel_ceiling_is_five_degrees() -> None:
-    """The hard ceiling on joint travel is +/-5 deg."""
-    assert JOINT_ANGLE_LIMIT_DEG == 5.0, (
+def test_joint_travel_ceiling_is_ten_degrees_and_its_default_five() -> None:
+    """The hard ceiling on joint travel is +/-10 deg; the default +/-5 deg."""
+    assert JOINT_ANGLE_LIMIT_DEG == 10.0, (
         "The travel ceiling is a safety limit; changing it must be a "
         "deliberate edit of this test"
     )
+    assert JOINT_ANGLE_DEFAULT_DEG == 5.0, (
+        "The default travel is what every run gets unless it asks for more; "
+        "changing it must be a deliberate edit of this test"
+    )
+
+
+def test_travel_may_widen_from_its_default_up_to_the_ceiling() -> None:
+    """A config may give the joints any travel up to 10 deg, 10 included."""
+    assert (
+        _config(max_angle_deg=10.0).max_angle_deg == (10.0,) * 7
+    ), "A scalar travel at the ceiling must be accepted for every joint"
+    assert (
+        _config(max_angle_deg=(10.0,) + (7.5,) * 6).max_angle_deg
+        == (10.0,) + (7.5,) * 6
+    ), "Per-joint travel above the default must be accepted"
 
 
 def test_joint_dynamic_ceilings_are_0_6_rad_s_and_0_8_rad_s2() -> None:
@@ -255,9 +285,9 @@ def test_limits_may_narrow_but_not_widen_the_ceiling(
         ({"max_angle_deg": 0.0}, "max_angle_deg must be a positive"),
         ({"max_angle_deg": -1.0}, "max_angle_deg must be a positive"),
         ({"max_angle_deg": math.nan}, "max_angle_deg must be a positive"),
-        ({"max_angle_deg": 5.5}, "must not exceed the joint travel limit"),
+        ({"max_angle_deg": 10.5}, "must not exceed the joint travel limit"),
         (
-            {"max_angle_deg": (5.0,) * 6 + (6.0,)},
+            {"max_angle_deg": (5.0,) * 6 + (10.5,)},
             "must not exceed the joint travel limit",
         ),
         ({"max_angle_deg": (5.0, 5.0)}, "one entry per joint node"),

@@ -273,6 +273,13 @@ def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
     assert got == expected, f"Expected {expected}, got {got}"
 
 
+def test_beacon_searches_the_joint_range_it_is_given() -> None:
+    """The run's joint range reaches BEACON, which boxes and scales by it."""
+    assert (
+        _beacon(joint_range_deg=10.0)["joint_range_deg"] == 10.0
+    ), "BEACON must carry the run's joint range"
+
+
 # --------------------------------------------------------------------- #
 # The reward
 # --------------------------------------------------------------------- #
@@ -379,6 +386,7 @@ def test_the_agent_launches_through_its_registered_launcher(
         propellers=_PROPELLERS,
         on_overcurrent="stop",
         max_overcurrent_trips=3,
+        joint_range_deg=5.0,
     )[Agents.AGENT_0]
 
     assert process == {
@@ -422,6 +430,7 @@ def test_an_unknown_agent_type_is_refused() -> None:
             propellers=_PROPELLERS,
             on_overcurrent="stop",
             max_overcurrent_trips=3,
+            joint_range_deg=5.0,
         )
 
 

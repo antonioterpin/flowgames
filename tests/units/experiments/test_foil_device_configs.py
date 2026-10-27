@@ -23,7 +23,7 @@ from flowgames.actuation.actuator import get_actuator_config_from_dict
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     JOINT_ACCELERATION_LIMIT_DEG_S2,
-    JOINT_ANGLE_LIMIT_DEG,
+    JOINT_ANGLE_DEFAULT_DEG,
     JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
@@ -80,17 +80,21 @@ def test_each_joint_gets_its_mounting_sign_though_the_file_names_none() -> None:
     ), f"Each joint must get its mounting sign, got {signs}"
 
 
-def test_the_joints_limits_are_the_hard_ceilings() -> None:
-    """±1 is ±5 deg, as in the offline search, at the full speed allowed."""
+def test_the_joints_limits_are_the_defaults() -> None:
+    """±1 is the default ±5 deg, as in the offline search, at full speed.
+
+    A run widens the travel itself, up to the 10 deg ceiling; the shared
+    config leaves it at its default.
+    """
     foil = _foil()
 
-    for field, ceiling in (
-        ("max_angle_deg", JOINT_ANGLE_LIMIT_DEG),
+    for field, expected in (
+        ("max_angle_deg", JOINT_ANGLE_DEFAULT_DEG),
         ("max_velocity_deg_s", JOINT_VELOCITY_LIMIT_DEG_S),
         ("max_acceleration_deg_s2", JOINT_ACCELERATION_LIMIT_DEG_S2),
     ):
-        assert getattr(foil, field) == (ceiling,) * len(FOIL_JOINT_NODES), (
-            f"Every joint's {field} must be the ceiling {ceiling}, got"
+        assert getattr(foil, field) == (expected,) * len(FOIL_JOINT_NODES), (
+            f"Every joint's {field} must be {expected}, got"
             f" {getattr(foil, field)}"
         )
 
