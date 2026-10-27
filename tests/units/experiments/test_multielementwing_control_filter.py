@@ -1,15 +1,16 @@
 """Observation filter of multielementwing_control setup_v1.
 
 The filter bank turns each multielementwing feedback sample into the
-agent's 10-value observation: the applied pose of elements 1 and 2 and
-their lift and drag. On the setup the feedback has 25 values; in
-simulation the generic actuator echoes only the last command, 6 or 12
-values and no forces.
+agent's observation: the applied pose of the active elements and their
+lift and drag, five values per element. On the setup the feedback has 25
+values; in simulation the generic actuator echoes only the last command,
+three values per active element and no forces.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -18,13 +19,24 @@ import pytest
 
 from experiments.multielementwing_control.setup_v1 import launcher_fns
 from experiments.multielementwing_control.setup_v1.filters import (
-    OBSERVATION_NAMES,
+    check_active_elements,
+    force_names,
     observation_filter_factory,
+    observation_names,
+    pose_names,
 )
 from flowgames.actuation.hw.multielementwing.actuator import (
     FEEDBACK_NAMES,
     FEEDBACK_SIZE,
 )
+
+# The shipped firmware runs with elements 1 and 2 active.
+OBSERVATION_NAMES = observation_names(2)
+
+
+def _filter() -> Callable[[Any], np.ndarray]:
+    """An observation filter of the two-element setup."""
+    return observation_filter_factory(2)
 
 
 def _feedback(**values: float) -> np.ndarray:
@@ -53,10 +65,65 @@ def test_observation_names_are_the_pose_and_forces_of_elements_1_and_2() -> (
     ), "The agent observes the pose and load cells of elements 1 and 2"
 
 
+def test_names_grow_with_the_active_elements() -> None:
+    """Three pose and two force names per element, from element 1 on."""
+    assert pose_names(3) == (
+        "x1",
+        "y1",
+        "t1",
+        "x2",
+        "y2",
+        "t2",
+        "x3",
+        "y3",
+        "t3",
+    ), "The pose holds x y t of elements 1 to 3"
+    assert force_names(4) == (
+        "L1",
+        "D1",
+        "L2",
+        "D2",
+        "L3",
+        "D3",
+        "L4",
+        "D4",
+    ), "The forces hold L D of elements 1 to 4"
+    assert observation_names(3) == pose_names(3) + force_names(
+        3
+    ), "The observation is the pose, then the forces"
+
+
+@pytest.mark.parametrize("active_elements", [2, 3, 4])
+def test_hardware_feedback_selects_the_active_elements(
+    active_elements: int,
+) -> None:
+    """Indices 0..3n-1 and 12..12+2n-1 of the feedback, in order."""
+    sample = np.arange(FEEDBACK_SIZE, dtype=float) / 100.0
+    observation = observation_filter_factory(active_elements)(sample)
+    indices = list(range(3 * active_elements)) + list(
+        range(12, 12 + 2 * active_elements)
+    )
+    assert observation.tolist() == pytest.approx(
+        sample[indices].tolist()
+    ), "The observation must be the active elements' pose and forces"
+    assert observation_filter_factory(active_elements)(None).shape == (
+        5 * active_elements,
+    ), "The bootstrap observation has the observation's shape"
+
+
+@pytest.mark.parametrize("active_elements", [0, 1, 5, 2.0, True, "2"])
+def test_an_unsupported_element_count_is_rejected(
+    active_elements: object,
+) -> None:
+    """Only the integers 2 to 4 are element counts the firmware runs with."""
+    with pytest.raises(ValueError, match="active_elements"):
+        check_active_elements(active_elements)  # type: ignore[arg-type]
+
+
 def test_hardware_feedback_selects_pose_and_forces_in_order() -> None:
     """Indices 0-5 and 12-15 of the feedback, in observation order."""
     sample = np.arange(FEEDBACK_SIZE, dtype=float) / 100.0
-    observation = observation_filter_factory()(sample)
+    observation = _filter()(sample)
     expected = [sample[FEEDBACK_NAMES.index(n)] for n in OBSERVATION_NAMES]
     assert observation.tolist() == pytest.approx(
         expected
@@ -69,7 +136,7 @@ def test_hardware_feedback_selects_pose_and_forces_in_order() -> None:
 def test_elements_3_and_4_and_the_flags_stay_out() -> None:
     """Parked elements, their forces and the flags never reach the agent."""
     sample = _feedback(x3=0.9, t4=0.9, L3=5.0, D4=5.0, adc_error=1.0)
-    observation = observation_filter_factory()(sample)
+    observation = _filter()(sample)
     assert observation.shape == (
         len(OBSERVATION_NAMES),
     ), "The observation always has 10 values"
@@ -78,7 +145,7 @@ def test_elements_3_and_4_and_the_flags_stay_out() -> None:
 
 def test_bootstrap_gives_zeros() -> None:
     """The episode-start call with None gives a 10-value zero observation."""
-    observation = observation_filter_factory()(None)
+    observation = _filter()(None)
     assert observation.tolist() == [0.0] * len(
         OBSERVATION_NAMES
     ), "The bootstrap observation must have the observation's shape"
@@ -88,7 +155,7 @@ def test_bootstrap_gives_zeros() -> None:
 def test_simulated_feedback_gives_the_pose_and_zero_forces(size: int) -> None:
     """Simulated feedback has no forces: the pose present, zeros elsewhere."""
     sample = np.linspace(-1.0, 1.0, size) if size else np.zeros(0)
-    observation = observation_filter_factory()(sample)
+    observation = _filter()(sample)
     pose = list(sample[:6]) + [0.0] * (6 - min(size, 6))
     assert observation.tolist() == pytest.approx(
         pose + [0.0] * 4
@@ -97,7 +164,7 @@ def test_simulated_feedback_gives_the_pose_and_zero_forces(size: int) -> None:
 
 def test_nan_forces_hold_the_last_valid_value() -> None:
     """A force flagged by adc_error repeats its last finite value."""
-    keep = observation_filter_factory()
+    keep = _filter()
     keep(_feedback(L1=1.0, D1=2.0, L2=3.0, D2=4.0))
     observation = keep(
         _feedback(t1=0.4, L1=math.nan, D1=2.5, L2=math.nan, D2=math.nan)
@@ -116,7 +183,7 @@ def test_nan_forces_hold_the_last_valid_value() -> None:
 
 def test_nan_force_before_any_valid_one_is_zero() -> None:
     """Without an earlier valid value a NaN force is observed as 0."""
-    observation = observation_filter_factory()(_feedback(L1=math.nan))
+    observation = _filter()(_feedback(L1=math.nan))
     assert np.isfinite(observation).all(), "The agent must never see NaN"
     assert (
         observation[OBSERVATION_NAMES.index("L1")] == 0.0
@@ -125,9 +192,9 @@ def test_nan_force_before_any_valid_one_is_zero() -> None:
 
 def test_each_factory_call_starts_fresh() -> None:
     """A new filter forgets the forces another filter held."""
-    first = observation_filter_factory()
+    first = _filter()
     first(_feedback(L1=1.0))
-    observation = observation_filter_factory()(_feedback(L1=math.nan))
+    observation = _filter()(_feedback(L1=math.nan))
     assert (
         observation[OBSERVATION_NAMES.index("L1")] == 0.0
     ), "Filter state must not leak between factory calls"
@@ -135,7 +202,7 @@ def test_each_factory_call_starts_fresh() -> None:
 
 def test_a_list_input_is_accepted() -> None:
     """Feedback that arrives as a list is filtered like an array."""
-    observation = observation_filter_factory()(list(_feedback(x1=0.2)))
+    observation = _filter()(list(_feedback(x1=0.2)))
     assert observation[0] == pytest.approx(0.2), "Lists must be accepted"
 
 
@@ -149,7 +216,11 @@ def test_the_filter_bank_launcher_uses_the_observation_filter(
         "_launch_filter_bank_base",
         lambda *args, **kwargs: calls.append(kwargs),
     )
-    launcher_fns.launch_filter_bank({}, MagicMock(), MagicMock())
-    assert [call["filter_fn_factory"] for call in calls] == [
-        observation_filter_factory
-    ], "The filter bank must build its filter with the observation factory"
+    launcher_fns.launch_filter_bank(
+        {"active_elements": 3}, MagicMock(), MagicMock()
+    )
+    (call,) = calls
+    observation = call["filter_fn_factory"]()(np.zeros(FEEDBACK_SIZE))
+    assert observation.shape == (
+        15,
+    ), "The filter bank must build the filter of the configured elements"

@@ -2,10 +2,10 @@
 
 ## Goal
 
-Train a Dreamer agent that moves the first two airfoils of the
-multielementwing in a steady flow so that their lift-to-drag ratio is as
-large as possible. The agent commands the position and angle of both
-airfoils, observes their pose and their load cells, and is rewarded on the
+Train a Dreamer agent that moves the airfoils of the active elements of the
+multielementwing (by default the first two) in a steady flow so that their lift-to-drag ratio is as
+large as possible. The agent commands the position and angle of each
+active airfoil, observes their pose and their load cells, and is rewarded on the
 ratio of their mean lift to their mean drag.
 
 ## Hardware setup
@@ -16,23 +16,29 @@ ratio of their mean lift to their mean drag.
 | Airfoils | Mounted on elements 1 and 2 | 2 |
 | Propellers | MyActuator CAN motors (preset `propellers=two`: IDs 8 and 20) | 2 |
 
-Elements 3 and 4 carry no airfoil. The firmware parks them downstream and
-reports their coordinates as 0. No cylinder is mounted.
+This is the default with `active_elements: 2`. Elements 3 and 4 carry no
+airfoil; the firmware parks them downstream and reports their coordinates
+as 0. No cylinder is mounted.
 
 ## Control
 
+The agent controls the active elements `1..n`, with
+`n = active_elements` (2 by default, 2 to 4 allowed).
+
 - **Agent**: Dreamer (`agent=dreamer`).
-- **Action**: 6 values in `[-1, 1]` for `x1 y1 t1 x2 y2 t2`, the position
-  and angle of elements 1 and 2. The multielementwing node maps each value
-  linearly onto the band `[coord_min, coord_max]` of its coordinate.
-- **Observation**: 10 values on `multielementwing.observation`: the
-  applied pose of elements 1 and 2 (feedback indices 0-5) and their lift
-  and drag `L1 D1 L2 D2` (indices 12-15). A filter bank selects them from
-  the 25-value feedback at the control rate; a force with an ADC error
-  keeps its last valid value.
-- **Reward**: `mean(L1 + L2) / max(mean(D1 + D2), min_drag)` over the last
-  `reward.window_s`, read from the raw feedback. Samples with an ADC error
-  are left out, and the window starts empty in every episode.
+- **Action**: `3 n` values in `[-1, 1]` for `x1 y1 t1 ... tn`, the
+  position and angle of each active element (6 values for `x1 y1 t1 x2 y2
+  t2`). The multielementwing node maps each value linearly onto the band
+  `[coord_min, coord_max]` of its coordinate.
+- **Observation**: `5 n` values on `multielementwing.observation`: the
+  applied pose of the active elements (feedback indices `0..3n-1`) and
+  their lift and drag `L1 D1 ... Ln Dn` (indices `12..12+2n-1`); 10 values
+  for `n = 2`. A filter bank selects them from the 25-value feedback at the
+  control rate; a force with an ADC error keeps its last valid value.
+- **Reward**: `mean(L1 + ... + Ln) / max(mean(D1 + ... + Dn), min_drag)`
+  over the last `reward.window_s`, read from the raw feedback. Samples
+  with an ADC error are left out, and the window starts empty in every
+  episode.
 
 ## Run sequence
 
@@ -55,6 +61,7 @@ defaults:
   - propellers: two
   - _self_
 
+active_elements: 2          # elements 1..n, = firmware N_ACTIVE_ELEMENTS
 control_hz: 30              # environment, observation and both nodes
 max_steps_per_episode: 1800 # 60 s
 reset_settle_s: 60.0
@@ -73,7 +80,14 @@ reward:
   drag_sign: 1.0
 ```
 
-Coordinates are `x1 y1 t1 ... x4 y4 t4` in `[0, 1]`. A narrower band
+`active_elements` must equal `N_ACTIVE_ELEMENTS` of the flashed firmware,
+which parks the other elements and reports their coordinates as 0. The
+protocol does not report it, so FlowGames cannot check it. A Dreamer
+checkpoint loads only with the `active_elements` it was trained with.
+
+Coordinates are `x1 y1 t1 ... x4 y4 t4` in `[0, 1]`; `home_pose` and the
+bands always list all 12, and the coordinates of parked elements have no
+effect. A narrower band
 limits the range the agent trains in; a band with equal ends holds its
 coordinate. The home pose must lie inside the bands. `lift_sign` and
 `drag_sign` turn the sign of a load cell if larger measured values mean
@@ -127,6 +141,16 @@ Before the first run, check the home pose and both ends of every band with
 `tests/hw_diagnostics/multielementwing/actuator_bench.py`, and start with
 still water so the tare is taken without flow.
 
+### Training with three elements
+
+Flash the firmware with `N_ACTIVE_ELEMENTS = 3`, mount an airfoil on
+element 3 and check its band, then run:
+
+```bash
+uv run python -m experiments.multielementwing_control.setup_v1.run \
+    active_elements=3
+```
+
 ### Resume from a checkpoint
 
 ```bash
@@ -139,7 +163,7 @@ episode) at every episode end.
 
 ## Logged signals
 
-- The 25-value multielementwing feedback and the 10-value observation
+- The 25-value multielementwing feedback and the `5 n`-value observation
   (filter bank input and output)
 - The propeller speeds
 - The actions, observations and rewards of every step in Dreamer's replay

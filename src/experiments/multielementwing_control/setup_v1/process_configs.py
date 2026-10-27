@@ -60,6 +60,7 @@ def _motors_config(
 
 def build_process_configs(
     *,
+    active_elements: int,
     layout: PropellerLayout,
     control_hz: float,
     multielementwing: Mapping[str, Any],
@@ -74,6 +75,8 @@ def build_process_configs(
     """Assemble the process configs of a multielementwing_control run.
 
     Args:
+        active_elements: Number of active elements the agent commands and
+            observes.
         layout: The propeller layout.
         control_hz: Rate of the observation and of both actuator nodes'
             feedback.
@@ -106,6 +109,7 @@ def build_process_configs(
             "type": "filter_bank",
             "launch_fn_name": "launch_filter_bank",
             "config": {
+                "active_elements": active_elements,
                 "output_topic": Topics.OBSERVATION,
                 "sampling_hz": control_hz,
                 "publish": True,
@@ -116,6 +120,7 @@ def build_process_configs(
             "type": "agent",
             "launch_fn_name": "launch_dreamer_agent",
             "config": dreamer_agent.build_dreamer_agent_config(
+                active_elements=active_elements,
                 max_episodes=max_episodes,
                 max_steps_per_episode=max_steps_per_episode,
                 model_save_path=model_save_path,

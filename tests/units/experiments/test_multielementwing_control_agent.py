@@ -1,7 +1,8 @@
 """Dreamer agent config of multielementwing_control setup_v1.
 
-The agent commands the six coordinates of elements 1 and 2 on the action
-topic and observes the 10-value observation topic. It trains for the
+The agent commands the three coordinates of each active element on the
+action topic and observes five values per active element on the
+observation topic. It trains for the
 configured episodes with the Dreamer blocks of drag control, saves a
 checkpoint at every episode end, and is rewarded on the lift-to-drag
 ratio.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import DictConfig, OmegaConf
 
@@ -29,7 +31,7 @@ from experiments.multielementwing_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.multielementwing_control.setup_v1.filters import (
-    OBSERVATION_NAMES,
+    observation_names,
 )
 from experiments.multielementwing_control.setup_v1.process_configs import (
     build_process_configs,
@@ -52,6 +54,7 @@ def _compose(overrides: list[str] | None = None) -> DictConfig:
 def _agent_config(**overrides: Any) -> dict[str, Any]:
     """A Dreamer agent config with small test values."""
     values: dict[str, Any] = {
+        "active_elements": 2,
         "max_episodes": 3,
         "max_steps_per_episode": 40,
         "model_save_path": "/tmp/model",
@@ -62,24 +65,45 @@ def _agent_config(**overrides: Any) -> dict[str, Any]:
     return dreamer_agent.build_dreamer_agent_config(**values)
 
 
-def test_the_action_is_the_six_coordinates_of_elements_1_and_2() -> None:
-    """One continuous action of width 6 on the multielementwing topic."""
-    wrapper = _agent_config()["env_wrapper_config"]
+@pytest.mark.parametrize("active_elements", [2, 3, 4])
+def test_the_action_is_the_coordinates_of_the_active_elements(
+    active_elements: int,
+) -> None:
+    """One continuous action of width 3 n on the multielementwing topic."""
+    wrapper = _agent_config(active_elements=active_elements)[
+        "env_wrapper_config"
+    ]
     assert wrapper["action_descriptions"] == {
-        Topics.ACTION: {"type": "continuous", "size": 6}
-    }, "The agent commands x y t of elements 1 and 2, coordinates 0-5"
+        Topics.ACTION: {"type": "continuous", "size": 3 * active_elements}
+    }, "The agent commands x y t of every active element"
 
 
-def test_the_observation_is_the_10_value_topic() -> None:
-    """The agent observes only the filter bank's 10 values."""
-    wrapper = _agent_config()["env_wrapper_config"]
+@pytest.mark.parametrize("active_elements", [2, 3, 4])
+def test_the_observation_has_five_values_per_active_element(
+    active_elements: int,
+) -> None:
+    """The agent observes only the filter bank's 5 n values."""
+    wrapper = _agent_config(active_elements=active_elements)[
+        "env_wrapper_config"
+    ]
     assert wrapper["obs_shapes"] == {
-        Topics.OBSERVATION: (len(OBSERVATION_NAMES),)
-    }, "The observation is the pose and forces of elements 1 and 2"
-    assert len(OBSERVATION_NAMES) == 10, "Six pose and four force values"
+        Topics.OBSERVATION: (5 * active_elements,)
+    }, "The observation is the pose and forces of the active elements"
+    assert (
+        len(observation_names(active_elements)) == 5 * active_elements
+    ), "Three pose and two force values per element"
     assert (
         wrapper["env_node_name"] == Nodes.ENV
     ), "The agent talks to the experiment's environment node"
+
+
+@pytest.mark.parametrize("active_elements", [1, 5])
+def test_an_unsupported_element_count_is_rejected(
+    active_elements: int,
+) -> None:
+    """The firmware runs with 2 to 4 active elements."""
+    with pytest.raises(ValueError, match="active_elements"):
+        _agent_config(active_elements=active_elements)
 
 
 def test_training_length_and_checkpoints() -> None:
@@ -120,9 +144,13 @@ def test_the_agent_observes_the_observation_and_earns_lift_to_drag() -> None:
     agent = agents[Agents.AGENT_0]
     assert list(agent.obs_spec) == [
         Topics.OBSERVATION
-    ], "The agent must observe only the 10-value observation"
+    ], "The agent must observe only the observation topic"
     rewards = build_reward_fns(
-        agent_id=Agents.AGENT_0, control_hz=30.0, window_s=0.5, min_drag=0.01
+        agent_id=Agents.AGENT_0,
+        active_elements=2,
+        control_hz=30.0,
+        window_s=0.5,
+        min_drag=0.01,
     )
     assert (
         agent.reward_fn in rewards
@@ -149,6 +177,7 @@ def test_process_configs_launch_dreamer_with_the_built_config() -> None:
     section = OmegaConf.to_container(cfg.multielementwing, resolve=True)
     assert isinstance(section, dict), "The section must be a mapping"
     configs = build_process_configs(
+        active_elements=int(cfg.active_elements),
         layout=build_propeller_layout(
             prop_ids=list(cfg.propellers.prop_ids),
             prop_speeds_rpm=list(cfg.propellers.prop_speeds_rpm),

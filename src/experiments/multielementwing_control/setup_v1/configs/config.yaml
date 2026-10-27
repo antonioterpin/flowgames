@@ -3,6 +3,12 @@ defaults:
   - propellers: two
   - _self_
 
+# Elements 1..active_elements the agent commands and observes, and whose
+# lift-to-drag ratio is the reward: 3 actions and 5 observations each.
+# Must equal the firmware's N_ACTIVE_ELEMENTS (2 to 4), which parks the
+# other elements; a checkpoint only loads with the value it was trained on.
+active_elements: 2
+
 # Rate of the environment step, the observation and the feedback of both
 # actuator nodes.
 control_hz: 30
@@ -13,8 +19,8 @@ max_steps_per_episode: 1800
 reset_settle_s: 60.0
 
 # Values over shared/configs/multielementwing.yaml. Coordinates are
-# x1 y1 t1 x2 y2 t2 x3 y3 t3 x4 y4 t4 in [0, 1]; the firmware parks
-# elements 3 and 4 and reports their coordinates as 0.
+# x1 y1 t1 x2 y2 t2 x3 y3 t3 x4 y4 t4 in [0, 1]; the firmware parks the
+# elements after active_elements and reports their coordinates as 0.
 multielementwing:
   # Pose of every start and reset; the load cells are tared here.
   home_pose: [0, 0, 0.3, 0, 0, 0.3, 0, 0, 0, 0, 0, 0]
@@ -24,7 +30,7 @@ multielementwing:
   tare_on_start: true # once, at the home pose; the flow must be off
   tare_settle_s: 5.0 # rest at the home pose before the tare
 
-# Lift-to-drag reward of elements 1 and 2.
+# Lift-to-drag reward of the active elements.
 reward:
   # Window the lift and drag means are taken over.
   window_s: 0.5

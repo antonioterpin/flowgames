@@ -178,7 +178,10 @@ def test_the_experiment_reward_uses_its_config() -> None:
     ):
         cfg = compose(config_name="config")
     reward = build_reward_fns(
-        agent_id=_AGENT, control_hz=float(cfg.control_hz), **dict(cfg.reward)
+        agent_id=_AGENT,
+        active_elements=int(cfg.active_elements),
+        control_hz=float(cfg.control_hz),
+        **dict(cfg.reward),
     )["lift_to_drag"]
     samples = [_sample(100.0, 1.0)] + [_sample(2.0, 1.0)] * 15
     value = 0.0
@@ -192,3 +195,31 @@ def test_the_experiment_reward_uses_its_config() -> None:
     assert value == pytest.approx(
         2.0
     ), "The 16th sample must push the first one out of a 15-step window"
+
+
+@pytest.mark.parametrize("active_elements", [2, 3, 4])
+def test_the_reward_sums_the_forces_of_the_active_elements(
+    active_elements: int,
+) -> None:
+    """Lift and drag of elements 1..n count; the parked ones do not."""
+    reward = build_reward_fns(
+        agent_id=_AGENT,
+        active_elements=active_elements,
+        control_hz=30.0,
+        window_s=0.01,
+        min_drag=0.01,
+    )["lift_to_drag"]
+    sample = np.zeros(FEEDBACK_SIZE)
+    for element in range(1, 5):
+        sample[FEEDBACK_NAMES.index(f"L{element}")] = element
+        sample[FEEDBACK_NAMES.index(f"D{element}")] = 1.0
+    value = reward(
+        FlowGamesEnvironmentState(
+            agents={_AGENT: AgentState(n_steps=0)},
+            latest_measurements={Topics.FEEDBACK: sample},
+        )
+    )
+    lift = sum(range(1, active_elements + 1))
+    assert value == pytest.approx(
+        lift / active_elements
+    ), "Only the active elements' lift and drag may enter the ratio"
