@@ -1,11 +1,14 @@
 """Material particle exposures through the standard simulated camera."""
 
+import gc
+import weakref
 from functools import partial
 
 import numpy as np
 import pytest
 
 from flowgames.vision.camera import CameraConfig
+from flowgames.vision.sim import synthpix
 from flowgames.vision.sim.synthpix import CameraSim
 
 
@@ -112,3 +115,49 @@ def test_invalid_particle_exposure(
         _camera(pad=pad).set_particles(
             positions, diameter=diameter, intensity=intensity, periodic=True
         )
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+def test_closed_particle_cameras_are_collectible(periodic: bool) -> None:
+    """Rendering must not root closed cameras through static JIT arguments."""
+    refs = []
+    for _ in range(3):
+        camera = _camera()
+        refs.append(weakref.ref(camera))
+        camera.set_particles(
+            np.array([[10.0, 14.0]], dtype=np.float32),
+            diameter=1.5,
+            intensity=65.0,
+            periodic=periodic,
+        )
+        camera.close()
+        del camera
+    gc.collect()
+    assert all(
+        ref() is None for ref in refs
+    ), "Closed cameras must be collectible without clearing global JAX caches"
+
+
+def test_live_camera_reuses_particle_compilation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Different exposures with one static configuration trace only once."""
+    traces = []
+    original = synthpix.img_gen_from_data
+
+    def render(*args, **kwargs):
+        traces.append(None)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(synthpix, "img_gen_from_data", render)
+    camera = _camera()
+    for offset in range(3):
+        camera.set_particles(
+            np.array([[10.0 + offset, 14.0]], dtype=np.float32),
+            diameter=1.5,
+            intensity=65.0,
+        )
+    assert (
+        len(traces) == 1
+    ), "Reuse compilation when only particle positions change"
+    camera.close()

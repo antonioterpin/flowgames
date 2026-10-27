@@ -34,4 +34,4 @@ multi-process TinyROS pipeline).
 
 | File | What it tests |
 |---|---|
-| `test_quieting.py` | A seeded channel advances exactly one held-command interval, resets deterministically, rejects stale or invalid actions, and exports continuous material trajectories. |
+| `test_quieting.py` | A seeded channel advances exactly one held-command interval, resets deterministically, rejects stale or invalid actions, and exports continuous material trajectories; discarded solvers release their compiled state, and live solvers reuse step compilation. |
