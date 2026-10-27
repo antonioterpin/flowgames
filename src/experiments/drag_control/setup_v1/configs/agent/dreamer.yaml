@@ -8,7 +8,7 @@ observations: [torque]
 estimator: dis_jax
 # Optional checkpoint of a previous run to resume from (absolute path).
 load_model: null
-# Evaluation is not implemented for dreamer yet.
+# Evaluate a completed checkpoint from agent.load_model without updates.
 eval: false
 # Optional episode-relative phase-clock observation frequency in physical Hz.
 phase_clock_hz: null
