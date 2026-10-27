@@ -119,6 +119,7 @@ from flowgames.logging import (
     create_component_loggers,
     log_payload,
     log_value,
+    logging_state,
     set_loggers,
 )
 from flowgames.transport import (
@@ -255,6 +256,63 @@ def _publish_lifecycle_info(
         )
 
 
+def _publish_reference_flow(
+    publisher: Any,
+    flow: np.ndarray,
+    reference_config: dict[str, Any],
+    *,
+    sequence: int,
+    started_at: float,
+) -> bool:
+    """Publish a compact episode-stamped field and persist its raw payload.
+
+    The first row is [episode seconds, image-pair sequence]; remaining rows
+    are flow vectors in native row-major order. Configured diagnostics are
+    optional scalar reductions. No packet from before the episode is emitted.
+    """
+    with logging_state.lock:
+        epoch = logging_state.episode_start_time
+        episode = logging_state.episode_number
+    if epoch is None or started_at < epoch:
+        return False
+    packet = np.concatenate(
+        (
+            [started_at - epoch, float(sequence)],
+            flow.ravel(),
+        )
+    ).reshape(-1, 2)
+    # Episode-qualified keys prevent local media from being overwritten when
+    # the component's logging step counter restarts in the next episode.
+    log_payload(
+        value=flow,
+        prefix=f"{publisher.name}/reference_flow/episode{episode}",
+        kind="vector_field",
+        logger_type="episodic",
+        wandb=publisher.config.get("log_full_wandb", True),
+    )
+    diagnostics = reference_config.get("diagnostics")
+    if diagnostics is not None:
+        for metric, value in diagnostics(packet).items():
+            log_value(
+                value=float(value),
+                prefix=f"{publisher.name}/reference/{metric}",
+                logger_type="episodic",
+            )
+    publisher.publish(reference_config["topic"], packet)
+    return True
+
+
+def _as_uint8_pair(image_pair: np.ndarray) -> np.ndarray:
+    """Store a camera pair as 8-bit pixels, as the hardware camera gives.
+
+    Simulated frames are floating point on the same 0-255 scale; casting
+    them keeps every stored pair at one byte per pixel.
+    """
+    if image_pair.dtype == np.uint8:
+        return image_pair
+    return np.clip(np.rint(image_pair), 0, 255).astype(np.uint8)
+
+
 def _log_full_payloads_if_due(
     *,
     stream: str,
@@ -263,15 +321,17 @@ def _log_full_payloads_if_due(
     full_log_periods: dict[str, float],
     next_full_log: dict[str, float],
     wandb: bool = True,
+    episode_active: bool = True,
 ) -> bool:
     """Log one due payload set and drop any accumulated deadline debt.
 
     Payloads go out as typed goggles events (``image`` / ``vector_field``),
     so the attached handlers persist the raw data -- the local storage
-    writes image files and ``.npy`` fields, W&B shows renderings.
+    writes image files and ``.npy`` fields, W&B shows renderings. Nothing
+    is logged between episodes (resets, shutdown), where it is not needed.
     """
     deadline = next_full_log.get(stream)
-    if deadline is None or now < deadline:
+    if not episode_active or deadline is None or now < deadline:
         return False
 
     for value, prefix, kind in payloads:
@@ -326,6 +386,25 @@ def _estimator_input_shape(
         int(config.get(f"{prefix}_input_height") or camera.height),  # type: ignore[attr-defined]
         int(config.get(f"{prefix}_input_width") or camera.width),  # type: ignore[attr-defined]
     )
+
+
+def _fresh_due_streams(
+    *,
+    now: float,
+    sequence: int,
+    next_publish: dict[str, float],
+    last_sequences: dict[str, int],
+) -> list[str]:
+    """Return due streams that have not consumed this camera pair.
+
+    Deadlines can diverge after a stall. An image-only update must not
+    consume the pair on behalf of flow or seeding density.
+    """
+    return [
+        stream
+        for stream, deadline in next_publish.items()
+        if now >= deadline and sequence != last_sequences[stream]
+    ]
 
 
 def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
@@ -392,6 +471,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     # Get the topics to publish from config
     image_topic: str = config.get("image_topic", "")
     flow_topic: str = config.get("flow_topic", "")
+    reference_flow = config.get("reference_flow")
     seeding_density_topic: str = config.get("seeding_density_topic", "")
     (
         publish_enabled,
@@ -553,7 +633,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
     # fastest stream period -- short enough to catch frames promptly, but long
     # enough to yield the CPU/GIL to the grab worker.
     gate_sleep_s = min(periods.values()) / 10.0
-    last_pub_seq = -1
+    last_sequences = {stream: -1 for stream in periods}
 
     # Freeze + disable GC; the per-frame churn is cycle-free, so no collect.
     gc.collect()
@@ -564,22 +644,18 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         with gg.GracefulShutdown() as g:
             while not image_publisher.stopping and not g.stop:
                 now = time.perf_counter()
-                due_topics = [
-                    t for t, t_next in next_publish.items() if now >= t_next
-                ]
-
-                # Sensor-paced: act only when a topic is due AND a FRESH pair
-                # has arrived from the self-paced grab worker. Re-publishing the
-                # same buffered pair when the wall-clock schedule catches up
-                # after a stall would burst well above the camera rate. Keep the
-                # sleep so the loop never busy-spins (which floods the ports).
-                seq = image_publisher.latest_seq()
-                if len(due_topics) == 0 or seq == last_pub_seq:
+                # Each stream consumes each atomic pair snapshot at most once.
+                seq, image1, image2 = image_publisher.get_image_snapshot()
+                due_topics = _fresh_due_streams(
+                    now=now,
+                    sequence=seq,
+                    next_publish=next_publish,
+                    last_sequences=last_sequences,
+                )
+                if not due_topics:
                     time.sleep(gate_sleep_s)
                     continue
-                last_pub_seq = seq
 
-                image1, image2 = image_publisher.get_images()
                 if image1 is None or image2 is None:
                     summary_logger.debug("Failed to get images from camera.")
                     time.sleep(POLLING_TIME_S)
@@ -630,16 +706,30 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             ),
                             channel_names=("1", "2"),
                         )
+                    # Local storage keeps each pair as one raw uint8 array:
+                    # PNG encoding cannot keep up with the 30 Hz camera.
                     _log_full_payloads_if_due(
                         stream="image",
                         payloads=(
-                            (image_pair[..., 0], f"{name}/image1", "image"),
-                            (image_pair[..., 1], f"{name}/image2", "image"),
+                            (
+                                (image_pair[..., 0], f"{name}/image1", "image"),
+                                (image_pair[..., 1], f"{name}/image2", "image"),
+                            )
+                            if log_full_wandb
+                            else (
+                                (
+                                    _as_uint8_pair(image_pair),
+                                    f"{name}/image_pair",
+                                    "vector_field",
+                                ),
+                            )
                         ),
                         now=now,
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
                         wandb=log_full_wandb,
+                        episode_active=logging_state.episode_start_time
+                        is not None,
                     )
 
                     # Advance on-grid when timely; after a stall, drop missed
@@ -749,6 +839,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         flow_image2_jax is not None
                     ), "flow_image2_jax is None when trying to compute flow"
                     start_computing_flow = time.perf_counter()
+                    flow_epoch = logging_state.episode_start_time
                     flow_jax = image_publisher.compute_flow(
                         flow_image1_jax, flow_image2_jax
                     )
@@ -767,6 +858,17 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         logger_type="episodic",
                     )
 
+                    flow = image_publisher.filter_flow(
+                        flow, episode_start_time=flow_epoch
+                    )
+                    if reference_flow:
+                        _publish_reference_flow(
+                            image_publisher,
+                            flow,
+                            reference_flow,
+                            sequence=seq,
+                            started_at=start_computing_flow,
+                        )
                     if log_enabled["flow"]:
                         log_array_stats(
                             array=flow,
@@ -803,6 +905,8 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
                         wandb=log_full_wandb,
+                        episode_active=logging_state.episode_start_time
+                        is not None,
                     )
                     if publish_enabled["flow"]:
                         start_publish_flow = time.perf_counter()
@@ -905,6 +1009,9 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         period=periods["seeding_density"],
                         completed_at=time.perf_counter(),
                     )
+
+                for stream in due_topics:
+                    last_sequences[stream] = seq
 
     except Exception as e:
         launcher_failed = True
