@@ -14,11 +14,11 @@ import math
 
 import numpy as np
 import pytest
+
 from flowgames.actuation.hw.kstx06plus.wall import (
     WALL_SCALE_TOLERANCE,
     scale_into_wall,
 )
-
 from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
 
 WALL_MM = 25.0
