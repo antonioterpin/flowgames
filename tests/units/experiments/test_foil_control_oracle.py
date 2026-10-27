@@ -290,3 +290,14 @@ def test_the_oracle_preset_holds_the_offline_optimum() -> None:
     assert pose.lift_to_drag == pytest.approx(
         16.02, abs=0.05
     ), f"The preset must hold the optimum, L/D 16.02, got {pose}"
+
+
+def test_oracle_requires_a_pose_within_the_configured_clearance() -> None:
+    """Reject a pose the actuator would scale instead of holding as given."""
+    past = [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0]
+    foil = load_shared_config("kstx06plus", overrides={"max_angle_deg": 10.0})
+    with pytest.raises(ValueError, match="pose_deg"):
+        build_pose_oracle_config(pose_deg=past, foil_config=foil, obs_polling_freq=90.0)
+    foil["wall_limit_mm"] = None
+    config = build_pose_oracle_config(pose_deg=past, foil_config=foil, obs_polling_freq=90.0)
+    assert config["pose_deg"] == past
