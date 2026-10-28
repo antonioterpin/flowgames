@@ -15,6 +15,7 @@ import pytest
 
 from experiments.foil_control.setup_v1 import optimum
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
 from flowgames.sim_water_channel import foil_force
 from flowgames.sim_water_channel.foil_force import shape_forces
 
@@ -88,6 +89,40 @@ def test_the_search_stays_within_the_joints_limits() -> None:
     ), f"Joints beyond the limit must stop on it, got {best}"
 
 
+def test_the_search_box_may_widen_to_the_joints_ceiling() -> None:
+    """At ±10 deg, the joints' ceiling, a top within it is found."""
+    top = (8.0, -9.0, 3.0, 0.0, 6.0, -5.5, 1.0)
+
+    best = optimum.search(_bowl(top), joint_limit_deg=10.0)
+
+    assert best == pytest.approx(
+        top, abs=1e-6
+    ), f"The search must find the bowl's top {top} within ±10 deg, got {best}"
+
+
+@pytest.mark.parametrize("limit", [0.0, 10.5], ids=["none", "past-ceiling"])
+def test_the_search_box_must_be_within_the_joints_ceiling(limit: float) -> None:
+    """A box of no width, or past the joints' 10 deg, is refused."""
+    with pytest.raises(ValueError, match="joint_limit_deg"):
+        optimum.search(_bowl((0.0,) * 7), joint_limit_deg=limit)
+
+
+def test_the_search_keeps_link_7s_tip_within_a_wall() -> None:
+    """A top past the wall is met on it: the tip stops at the wall."""
+    top = (5.0,) * 7
+    assert (
+        abs(link_tip_mm(top)[1]) > 30.0
+    ), "The bowl's top must put the tip well past the wall"
+
+    best = optimum.search(_bowl(top), wall_limit_mm=25.0, maxiter=30)
+
+    tip = float(link_tip_mm(best)[1])
+    assert abs(tip) <= 25.0 + 1e-3, f"The tip must stay within 25 mm: {tip}"
+    assert abs(tip) == pytest.approx(
+        25.0, abs=0.1
+    ), f"Pulled outward, the best pose must sit on the wall: {tip}"
+
+
 def test_the_search_is_repeatable_with_its_seed() -> None:
     """The same seed gives the same pose, so a result can be rerun."""
     score = _bowl((2.0, -1.0, 3.0, 0.0, -2.0, 1.0, 4.0))
@@ -140,16 +175,34 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
     seen: dict[str, Any] = {}
 
     def search(
-        score: Callable[[np.ndarray], float], *, seed: int, maxiter: int
+        score: Callable[[np.ndarray], float],
+        *,
+        seed: int,
+        maxiter: int,
+        joint_limit_deg: float,
+        wall_limit_mm: float | None,
     ) -> np.ndarray:
-        seen.update(score=score, seed=seed, maxiter=maxiter)
+        seen.update(
+            score=score,
+            seed=seed,
+            maxiter=maxiter,
+            joint_limit_deg=joint_limit_deg,
+            wall_limit_mm=wall_limit_mm,
+        )
         return np.array(_POSE)
 
     monkeypatch.setattr(optimum, "search", search)
 
-    best = optimum.best_lift_to_drag(chordy, seed=4, maxiter=9)
+    best = optimum.best_lift_to_drag(
+        chordy, seed=4, maxiter=9, joint_limit_deg=10.0, wall_limit_mm=30.0
+    )
 
-    assert (seen["seed"], seen["maxiter"]) == (4, 9), f"Got {seen}"
+    assert (
+        seen["seed"],
+        seen["maxiter"],
+        seen["joint_limit_deg"],
+        seen["wall_limit_mm"],
+    ) == (4, 9, 10.0, 30.0), f"Got {seen}"
     for pose in (_POSE, _BEST_POSE):
         assert seen["score"](np.array(pose)) == pytest.approx(
             optimum.evaluate(chordy, pose).lift_to_drag
@@ -163,8 +216,26 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
 # The command line
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    ("argv", "speed", "seed"),
-    [([], 0.21312, 0), (["--water-speed", "0.3", "--seed", "2"], 0.3, 2)],
+    ("argv", "speed", "seed", "box", "wall"),
+    [
+        ([], 0.21312, 0, 5.0, 25.0),
+        (
+            [
+                "--water-speed",
+                "0.3",
+                "--seed",
+                "2",
+                "--joint-limit",
+                "10",
+                "--wall-limit",
+                "30",
+            ],
+            0.3,
+            2,
+            10.0,
+            30.0,
+        ),
+    ],
     ids=["defaults", "given"],
 )
 def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
@@ -173,27 +244,43 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
     argv: list[str],
     speed: float,
     seed: int,
+    box: float,
+    wall: float,
 ) -> None:
-    """Defaults: the physical setup's 0.21312 m/s, seed 0; prints the pose."""
-    calls: list[tuple[dict[str, Any], int]] = []
+    """Defaults: 0.21312 m/s, seed 0, ±5 deg, the setup's 25 mm wall.
+
+    It prints the pose, its box and wall, and where link 7's tip sits.
+    """
+    calls: list[tuple[dict[str, Any], int, float, float | None]] = []
 
     def best_lift_to_drag(
-        sim_params: dict[str, Any], *, seed: int
+        sim_params: dict[str, Any],
+        *,
+        seed: int,
+        joint_limit_deg: float,
+        wall_limit_mm: float | None,
     ) -> optimum.FoilPose:
-        calls.append((sim_params, seed))
+        calls.append((sim_params, seed, joint_limit_deg, wall_limit_mm))
         return optimum.FoilPose(_BEST_POSE, 158.97, 9.925, 0.99)
 
     monkeypatch.setattr(optimum, "best_lift_to_drag", best_lift_to_drag)
 
     optimum.main(argv)
 
-    ((sim_params, used_seed),) = calls
+    ((sim_params, used_seed, used_box, used_wall),) = calls
     assert sim_params["water_speed_m_s"] == speed, f"Got {sim_params}"
     assert sim_params["aero_model"] == "neuralfoil", f"Got {sim_params}"
     assert used_seed == seed, f"The seed must be {seed}, got {used_seed}"
+    assert (used_box, used_wall) == (
+        box,
+        wall,
+    ), f"The box must be ±{box} deg and the wall {wall} mm, got {calls}"
     printed = capsys.readouterr().out
     for shown in (
         "+5.00 +1.45 -5.00 -5.00 -2.32 +5.00 +5.00",
+        f"±{box:g} deg",
+        f"{wall:g} mm",
+        "tip -2.7 mm",
         "159.0 mN",
         "9.9 mN",
         "L/D 16.02",
