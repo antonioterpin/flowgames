@@ -934,44 +934,25 @@ def test_novelty_keeps_its_pool_of_random_points_only(
     assert len(pools[0]) <= 1, f"One random point, no neighbours: {pools[0]}"
 
 
-def test_a_start_seeds_the_model_and_is_not_measured_again(
+def test_an_objective_search_measures_its_own_latin_hypercube_first(
     tmp_path: Path,
 ) -> None:
-    """A previous campaign's trials replace the Latin hypercube.
-
-    The budget counts the new points only, none of them a point the start
-    measured, and trials.jsonl holds only the new ones.
-    """
-    first = BeaconSolver(_config(tmp_path / "first", budget=10)).run(_square)
-    asked: list[dict[str, Any]] = []
-
-    def counting(params: dict[str, Any]) -> dict[str, float]:
-        asked.append(params)
-        return _square(params)
-
-    second = (
+    """init_size points, then picks; another campaign's trials are refused."""
+    trials = (
         BeaconSolver(
-            # init_size is unused with a start; 2 keeps the config valid.
-            _config(tmp_path / "second", budget=5, init_size=2),
+            _config(tmp_path / "search", budget=10),
             objective=_lift,
             objective_name="lift",
-            start=first.trials,
         )
-        .run(counting)
+        .run(_square)
         .trials
     )
 
-    assert len(second) == len(asked) == 5, f"5 new points, got {asked}"
-    assert all(
-        t.extra["acquisition_mode"] == "lift" for t in second
-    ), "No start of its own: every point is a pick"
-    old = _keys(
-        np.array([[t.params["a"], t.params["b"]] for t in first.trials])
-    )
-    new = _keys(np.array([[t.params["a"], t.params["b"]] for t in second]))
-    assert not old & new, f"No point is measured again: {old & new}"
-    lines = (tmp_path / "second" / "trials.jsonl").read_text().splitlines()
-    assert len(lines) == 5, f"trials.jsonl holds the new points: {lines}"
+    modes = [t.extra["acquisition_mode"] for t in trials]
+    assert modes == ["init"] * 8 + ["lift"] * 2, f"Got {modes}"
+    previous: dict[str, Any] = {"start": trials}
+    with pytest.raises(TypeError, match="start"):
+        BeaconSolver(_config(tmp_path / "again"), **previous)
 
 
 def test_an_objective_pick_records_the_best_point_by_the_models_mean(

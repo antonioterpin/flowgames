@@ -1,12 +1,13 @@
 """Tests for the foil's L/D search, offline (open_loop_optimization, foil_v1).
 
-The search starts from a BEACON run's measurements and spends its budget
-on the pose with the highest lift over drag: BEACON's model and Thompson
-draw, with lift over drag as the objective instead of novelty. Its files
-go in the BEACON run's ``ldmax/<timestamp>/`` folder. It searches the box
-it is given, and only the poses inside the wall that the model is sure
-of. These tests run it on a toy law in place of the foil_force law, and
-a toy confidence, so they need no NeuralFoil.
+The search measures its own Latin-hypercube poses, then spends the rest
+of its budget on the pose with the highest lift over drag: BEACON's model
+and Thompson draw, with lift over drag as the objective instead of
+novelty. It never starts from another run's measurements. It searches
+the box it is given, and only the poses inside the wall that the model is
+sure of. Its files go in a timestamped folder under the results, or
+where ``--out`` says. These tests run it on a toy law in place of the
+foil_force law, and a toy confidence, so they need no NeuralFoil.
 """
 
 from __future__ import annotations
@@ -21,10 +22,6 @@ import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.foil_v1 import campaign, ldmax_offline
-from experiments.open_loop_optimization.shared.boundary import (
-    write_boundary_report,
-)
-from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     Admissible,
 )
@@ -39,43 +36,6 @@ def _toy(params: dict[str, Any]) -> dict[str, float]:
     lift = 20.0 + 4.0 * (a[0] - a[2] + a[5] + a[6])
     drag = 5.0 + 0.2 * float(np.sum(a**2))
     return {"lift_mn": lift, "drag_mn": drag, "confidence": 1.0}
-
-
-def _start(tmp_path: Path) -> Path:
-    """A BEACON run's folder: 12 poses near neutral and their boundary."""
-    run = tmp_path / "beacon_run"
-    rng = np.random.default_rng(0)
-    trials = []
-    for i in range(12):
-        pose = np.round(rng.uniform(-1.0, 1.0, 7) / 0.2) * 0.2
-        params = {j: float(a) for j, a in zip(_JOINTS, pose, strict=True)}
-        trials.append(
-            Trial(
-                trial_id=f"beacon_{i:04d}",
-                params=params,
-                scores=_toy(params),
-                extra={"acquisition_mode": "init"},
-            )
-        )
-    run.mkdir()
-    (run / "trials.jsonl").write_text(
-        "".join(
-            json.dumps(
-                {
-                    "trial_id": t.trial_id,
-                    "params": t.params,
-                    "scores": t.scores,
-                    "extra": t.extra,
-                }
-            )
-            + "\n"
-            for t in trials
-        )
-    )
-    write_boundary_report(
-        trials=trials, outputs=list(campaign.OUTPUTS), out_dir=run, start_size=5
-    )
-    return run
 
 
 def _sure_of_all(*_: Any, **__: Any) -> Admissible:
@@ -96,124 +56,106 @@ def _search(
     )
 
 
-def test_the_search_spends_its_budget_on_lift_over_drag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """4 new poses, each picked for its sampled lift over drag.
-
-    Each pose is in the box, inside the wall and new: none of the BEACON
-    run's is measured again. The files go in the run's ldmax/ folder.
-    """
-    start = _start(tmp_path)
-
-    _search(monkeypatch, "--start", str(start), "--budget", "4")
-
-    (out,) = (start / "ldmax").iterdir()
-    records = [
+def _records(out: Path) -> list[dict[str, Any]]:
+    """The search's trials.jsonl, in order."""
+    return [
         json.loads(line)
         for line in (out / "trials.jsonl").read_text().splitlines()
     ]
-    assert len(records) == 4, f"The search spends its 4, got {records}"
-    assert all(
-        r["extra"]["acquisition_mode"] == "lift_to_drag" for r in records
-    ), f"Every pose is picked for its lift over drag: {records}"
-    poses = np.array([[r["params"][j] for j in _JOINTS] for r in records])
+
+
+def _poses(out: Path) -> np.ndarray:
+    """Every pose the search measured, ``(n, 7)``."""
+    return np.array([[r["params"][j] for j in _JOINTS] for r in _records(out)])
+
+
+def test_the_search_measures_its_own_random_poses_then_lift_over_drag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """4 random poses, then 2 for their lift over drag; the budget is 6.
+
+    Each pose is in the box, inside the wall, and measured once.
+    """
+    out = tmp_path / "search"
+
+    _search(monkeypatch, "--budget", "6", "--init-size", "4", "--out", str(out))
+
+    modes = [r["extra"]["acquisition_mode"] for r in _records(out)]
+    assert modes == ["init"] * 4 + ["lift_to_drag"] * 2, f"Got {modes}"
+    poses = _poses(out)
     assert np.all(np.abs(poses) <= 5.0 + 1e-9), f"In the box: {poses}"
     assert np.all(
         np.abs(link_tip_mm(poses)[:, 1]) <= campaign.WALL_LIMIT_MM
     ), "Inside the wall"
-    old = {
-        tuple(t.params[j] for j in _JOINTS) for t in campaign.read_trials(start)
-    }
-    assert not old & {
-        tuple(p) for p in poses.tolist()
-    }, "No BEACON pose is measured again"
+    assert len({tuple(p) for p in poses.tolist()}) == 6, "Each pose once"
 
 
 def test_the_search_reports_its_progress_and_draws_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One row per new pose: its forces, its L/D and the best so far.
+    """One row per pose, the random ones too: its forces and lift over drag.
 
-    The best so far counts the BEACON run's poses too, so it never falls
-    below the start's best; two figures are drawn.
+    The best so far never falls and ends at the best measured; two
+    figures are drawn.
     """
-    start = _start(tmp_path)
-    start_best = max(
-        t.scores["lift_mn"] / max(t.scores["drag_mn"], 1.0)
-        for t in campaign.read_trials(start)
-    )
+    out = tmp_path / "search"
 
-    _search(monkeypatch, "--start", str(start), "--budget", "4")
+    _search(monkeypatch, "--budget", "6", "--init-size", "4", "--out", str(out))
 
-    (out,) = (start / "ldmax").iterdir()
     with (out / "progress.csv").open() as f:
         rows = list(csv.DictReader(f))
-    assert [r["pose"] for r in rows] == ["1", "2", "3", "4"], rows
-    best = [float(r["best_lift_to_drag"]) for r in rows]
-    assert best == sorted(best), f"The best so far never falls: {best}"
-    assert best[0] >= start_best - 1e-9, f"It starts at the run's best: {best}"
+    assert [r["pose"] for r in rows] == ["1", "2", "3", "4", "5", "6"], rows
     for row in rows:
         ratio = float(row["lift_mn"]) / max(float(row["drag_mn"]), 1.0)
         assert float(row["lift_to_drag"]) == pytest.approx(ratio), row
-    for name in ("ldmax_progress.png", "ldmax_boundary.png"):
+    best = [float(r["best_lift_to_drag"]) for r in rows]
+    assert best == sorted(best), f"The best so far never falls: {best}"
+    assert best[-1] == pytest.approx(
+        max(float(r["lift_to_drag"]) for r in rows)
+    ), f"It ends at the best measured: {best}"
+    for name in ("ldmax_progress.png", "ldmax_forces.png"):
         assert (out / name).stat().st_size > 0, f"{name} must be drawn"
 
 
-def test_the_search_writes_where_it_is_told(
+def test_without_out_the_files_go_under_the_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """--out names the folder instead of the run's ldmax/<timestamp>."""
-    start = _start(tmp_path)
-    out = tmp_path / "elsewhere"
+    """Without --out, the search's folder is a timestamped one."""
+    monkeypatch.setattr(ldmax_offline, "RESULTS_DIR", tmp_path / "results")
 
-    _search(
-        monkeypatch, "--start", str(start), "--budget", "2", "--out", str(out)
-    )
+    _search(monkeypatch, "--budget", "3", "--init-size", "2")
 
-    assert (
-        len((out / "trials.jsonl").read_text().splitlines()) == 2
-    ), "The search's trials are written there"
-    assert not (start / "ldmax").exists(), "And not in the run's folder"
+    (out,) = (tmp_path / "results").iterdir()
+    assert len(_records(out)) == 3, "The search's poses are written there"
 
 
-def test_a_start_without_trials_is_refused(
+def test_the_search_never_starts_from_another_runs_measurements(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Not a BEACON run: there is nothing to start from."""
-    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+    """There is no --start: every search measures its own random poses."""
+    with pytest.raises(SystemExit):
         _search(monkeypatch, "--start", str(tmp_path), "--budget", "2")
 
 
 def test_the_search_keeps_to_the_box_it_is_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """--joint-range 10: poses past 5 deg, none past 10.
-
-    The box's ends are among the candidates, so the search reaches past
-    the default 5 deg within a few poses.
-    """
-    start = _start(tmp_path)
+    """--joint-range 10: poses past 5 deg, none past 10."""
     out = tmp_path / "wide"
 
     _search(
         monkeypatch,
-        "--start",
-        str(start),
         "--budget",
         "6",
+        "--init-size",
+        "4",
         "--joint-range",
         "10",
         "--out",
         str(out),
     )
 
-    poses = np.array(
-        [
-            [json.loads(line)["params"][j] for j in _JOINTS]
-            for line in (out / "trials.jsonl").read_text().splitlines()
-        ]
-    )
+    poses = _poses(out)
     assert np.all(np.abs(poses) <= 10.0 + 1e-9), f"Within ±10 deg: {poses}"
     assert np.any(np.abs(poses) > 5.0), f"And past the default 5: {poses}"
 
@@ -241,15 +183,14 @@ def test_the_search_measures_only_the_poses_the_model_is_sure_of(
         asked.append((confidence_floor, water_speed_m_s))
         return lambda poses: np.asarray(poses)[:, 0] <= 0.0
 
-    start = _start(tmp_path)
     out = tmp_path / "sure"
 
     _search(
         monkeypatch,
-        "--start",
-        str(start),
         "--budget",
         "6",
+        "--init-size",
+        "4",
         "--water-speed",
         "0.3",
         "--out",
@@ -259,11 +200,6 @@ def test_the_search_measures_only_the_poses_the_model_is_sure_of(
     )
 
     assert asked == [(floor, 0.3)], f"Got {asked}"
-    poses = np.array(
-        [
-            [json.loads(line)["params"][j] for j in _JOINTS]
-            for line in (out / "trials.jsonl").read_text().splitlines()
-        ]
-    )
+    poses = _poses(out)
     assert len(poses) == 6, f"The budget is spent: {poses}"
     assert np.all(poses[:, 0] <= 0.0), f"Only the poses it is sure of: {poses}"
