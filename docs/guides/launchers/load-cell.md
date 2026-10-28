@@ -29,6 +29,7 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `log_forces` (bool, default true): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
 - `tare_at_startup` (bool, default true): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
 - `filter_configs` (list[dict], default none): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
+- `raw_log_path` (str, default none): A CSV the node appends every reading to as it arrives, at the load cell's own 100 Hz: its time on the machine's monotonic clock, then lift and drag in mN, a lost reading kept as NaN. An agent on the same machine takes every reading of a measurement window from it (`flowgames.loadcell.raw_log.RawReadings`). A write that fails ends the run at the next health check.
 - `max_hold_s` (float, default 1.0): How long the node may go without a good reading, outside a tare, before the run ends.
 - `channel` (int, default 0), `bitrate` (str, default `"1M"`; one of 125K, 250K, 500K, 1M), `node` (int, default 108): Where the load cell is on the bus.
 - `startup_timeout_s` (2.0), `stale_after_s` (0.1), `reply_timeout_s` (1.0), `tare_settle_s` (2.0): The driver's times, in seconds.

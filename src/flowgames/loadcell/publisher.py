@@ -12,6 +12,7 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.loadcell.factory import get_load_cell
 from flowgames.loadcell.load_cell import LoadCellConfig
+from flowgames.loadcell.raw_log import RawLogWriter
 from flowgames.logging import get_loggers
 
 VALID_CMDS = [
@@ -22,12 +23,14 @@ VALID_CMDS = [
 class LoadCellPublisher(ComponentNode):
     """The load cell node: the latest good filtered lift and drag.
 
-    The driver hands every reading to :meth:`_on_reading`. A reading with a
-    NaN is skipped; a good one goes through the filter chain and becomes the
-    value the launcher publishes, held between readings, so the environment
-    never sees NaN. :meth:`check_health` ends the run on a driver fault or
-    on a node gone silent, and :meth:`tare` makes sure the next episode can
-    only start on the new zero.
+    The driver hands every reading to :meth:`_on_reading`. With a
+    ``raw_log_path``, every reading, NaN included, is first appended to
+    that raw log. A reading with a NaN is skipped; a good one goes through
+    the filter chain and becomes the value the launcher publishes, held
+    between readings, so the environment never sees NaN.
+    :meth:`check_health` ends the run on a driver fault, a raw log that
+    could not be written, or a node gone silent, and :meth:`tare` makes
+    sure the next episode can only start on the new zero.
     """
 
     _summary_logger: gg.GogglesLogger
@@ -64,6 +67,10 @@ class LoadCellPublisher(ComponentNode):
         self._good_readings = 0
         self._last_good = time.perf_counter()
         self._taring = False
+        # Written on the driver's read thread; a failed write is kept for
+        # the next health check.
+        self._raw_log: RawLogWriter | None = None
+        self._raw_log_error: OSError | None = None
         self.filter = gg.filters.create_concat_filter(
             load_cell_config.filter_configs
         )
@@ -75,6 +82,9 @@ class LoadCellPublisher(ComponentNode):
             info_topic=load_cell_config.info_topic,
         )
         try:
+            # Opened first: the driver hands on a reading as it opens.
+            if load_cell_config.raw_log_path is not None:
+                self._raw_log = RawLogWriter(load_cell_config.raw_log_path)
             self.load_cell = get_load_cell(
                 load_cell_config, on_reading=self._on_reading
             )
@@ -91,8 +101,11 @@ class LoadCellPublisher(ComponentNode):
     def _on_reading(self, reading: np.ndarray) -> None:
         """Filters a good reading into the latest value; skips a NaN one.
 
+        Every reading, NaN included, first goes to the raw log, if any.
         Called on the driver's read thread.
         """
+        if self._raw_log is not None:
+            self._log_raw(reading)
         if not np.isfinite(reading).all():
             return
         with self._state:
@@ -100,6 +113,22 @@ class LoadCellPublisher(ComponentNode):
             self._good_readings += 1
             self._last_good = time.perf_counter()
             self._state.notify_all()
+
+    def _log_raw(self, reading: np.ndarray) -> None:
+        """Appends a reading to the raw log, with when it arrived.
+
+        A failed write stops the raw log and is kept for the next health
+        check, which ends the run: the readings it asked for are missing.
+        """
+        raw_log = self._raw_log
+        if raw_log is None:
+            return
+        try:
+            raw_log.write(time.monotonic(), reading)
+        except OSError as exc:
+            self._raw_log = None
+            with self._state:
+                self._raw_log_error = exc
 
     def get_forces(self) -> np.ndarray:
         """Returns the latest good filtered lift and drag, in mN.
@@ -126,8 +155,8 @@ class LoadCellPublisher(ComponentNode):
 
         Raises:
             RuntimeError: If the driver latched a fault (another sender on
-                the node), or no good reading arrived for ``max_hold_s``
-                outside a tare.
+                the node), the raw log could not be written, or no good
+                reading arrived for ``max_hold_s`` outside a tare.
         """
         # The readings keep coming after a driver fault, so ask the driver.
         self.load_cell.read()
@@ -135,6 +164,12 @@ class LoadCellPublisher(ComponentNode):
         with self._state:
             taring = self._taring
             silent_s = now - self._last_good
+            raw_log_error = self._raw_log_error
+        if raw_log_error is not None:
+            raise RuntimeError(
+                f"Load cell: could not write the raw log "
+                f"{self.config.raw_log_path}: {raw_log_error}"
+            )
         if not taring and silent_s > self.config.max_hold_s:
             raise RuntimeError(
                 f"Load cell: no good reading for {silent_s:.2f} s (max_hold_s "
@@ -249,6 +284,10 @@ class LoadCellPublisher(ComponentNode):
             self.load_cell.close()
         except Exception as exc:
             self._summary_logger.error(f"Failed to close the load cell: {exc}")
+        # The load cell is closed, so no reading comes any more.
+        raw_log, self._raw_log = self._raw_log, None
+        if raw_log is not None:
+            raw_log.close()
 
     def set_loggers(self) -> None:
         """Set the loggers for the node."""
