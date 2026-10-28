@@ -193,6 +193,7 @@ def build_beacon_agent_config(
     foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
+    raw_log_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the BEACON agent configuration for foil_control.
 
@@ -208,6 +209,7 @@ def build_beacon_agent_config(
         foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
+        raw_log_path: Optional raw readings used instead of published forces.
 
     Returns:
         The agent config dict consumed by the agent process.
@@ -237,6 +239,7 @@ def build_beacon_agent_config(
         "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
         "beacon": dict(beacon),
+        "raw_log_path": raw_log_path,
     }
 
 

@@ -89,6 +89,7 @@ def _agent_config(
     obs_polling_freq: float,
     sample_hz: float,
     foil_config: Mapping[str, Any],
+    raw_log_path: str | None = None,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -146,6 +147,7 @@ def _agent_config(
             sample_hz=sample_hz,
             foil_config=foil_config,
             artifacts_dir=output_dir,
+            raw_log_path=raw_log_path,
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
@@ -184,6 +186,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     load_cell_config = load_shared_config(
         "load_cell", overrides=config.get("load_cell", {})
     )
+    raw_log_path = None
+    if agent_type == "beacon":
+        raw_log_path = os.path.join(output_dir, RAW_LOADCELL_LOG)
+        load_cell_config["raw_log_path"] = raw_log_path
     propeller_config = load_shared_config(
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
@@ -201,6 +207,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         sample_hz=sample_hz,
         foil_config=foil_config,
+        raw_log_path=raw_log_path,
     )
     if agent_type == "beacon":
         # Each candidate runs one episode. The terminal step repeats the
