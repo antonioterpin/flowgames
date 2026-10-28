@@ -31,6 +31,9 @@ from experiments.foil_control.setup_v1.run import (
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 
+# A simulated run's episodes are 10 s: enough to settle and read the
+# forces, without the shipped 60 s.
+_SIM_EPISODE_STEPS = 300
 # One episode is 10 s, plus the reset and every process's startup.
 _RUN_TIMEOUT_S = 300.0
 # A reading's L/D carries the load cell's noise, about 1.9; the settled
@@ -68,7 +71,7 @@ def _composed(*overrides: str) -> dict[str, Any]:
 # build_run
 # --------------------------------------------------------------------- #
 def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
-    """PPO for 100 episodes of 300 steps, its model in the output folder."""
+    """PPO for 100 episodes of 1800 steps, its model in the output folder."""
     run = build_run(_composed(), output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
@@ -76,15 +79,15 @@ def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
         agent["launch_fn_name"] == "launch_ppo_agent"
     ), f"The default agent is PPO, got {agent}"
     assert (
-        agent["config"]["total_timesteps"] == 100 * 300
-    ), f"PPO runs 100 episodes of 300 steps, got {agent['config']}"
+        agent["config"]["total_timesteps"] == 100 * 1800
+    ), f"PPO runs 100 episodes of 1800 steps, got {agent['config']}"
     assert agent["config"]["model_save_path"] == str(
         tmp_path / "model"
     ), "PPO's model must be saved in the run's output folder"
     assert (
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
-    ) == (100, 300), f"The environment runs the same, got {run.env_config}"
+    ) == (100, 1800), f"The environment runs the same, got {run.env_config}"
     assert run.training_run_name.startswith(
         "ppo_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
@@ -138,7 +141,7 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
 def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     tmp_path: Path, preset: str
 ) -> None:
-    """agent=dreamer: 50 episodes, its logs and model next to the run."""
+    """agent=dreamer: 50 episodes of 1800 steps, logs and model alongside."""
     config = _composed(f"agent={preset}")
 
     run = build_run(config, output_dir=str(tmp_path))
@@ -148,7 +151,7 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
         agent["launch_fn_name"] == "launch_dreamer_agent"
     ), f"agent={preset} must run Dreamer, got {agent}"
     expected = {
-        "total_timesteps": 50 * 300,
+        "total_timesteps": 50 * 1800,
         "logdir": str(tmp_path / "logs"),
         "model_save_path": str(tmp_path / "model"),
         "dreamer_configs": config["agent"]["dreamer_configs"],
@@ -401,7 +404,8 @@ def test_invalid_actuator_settings_are_refused_before_startup(
 def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
     """Run the experiment in simulation with W&B off; return its folder.
 
-    The chain needs no 60 s to settle, so the reset is kept short.
+    The chain needs no 60 s to settle, nor 60 s to read the forces, so
+    the reset and the episodes are kept short.
 
     Raises:
         AssertionError: If the run fails; its log is in ``tmp_path``.
@@ -428,6 +432,7 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
                 "experiments.foil_control.setup_v1.run",
                 *overrides,
                 "reset_settle_s=0.5",
+                f"max_steps_per_episode={_SIM_EPISODE_STEPS}",
                 f"hydra.run.dir={run_dir}",
             ],
             env=env,
@@ -475,10 +480,9 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
     run_dir = _run_in_simulation(tmp_path, "agent=oracle")
 
     rewards = _logged_rewards(run_dir / "log.jsonl")
-    steps = _composed()["max_steps_per_episode"]
     assert rewards == {
-        0: steps,
-        1: steps,
+        0: _SIM_EPISODE_STEPS,
+        1: _SIM_EPISODE_STEPS,
     }, f"Both episodes must log every step's reward, got {rewards}"
 
 
