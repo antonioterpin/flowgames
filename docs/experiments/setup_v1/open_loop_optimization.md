@@ -511,6 +511,54 @@ images. The following files are also exported for analysis:
   axis, colored by evaluation order. The initial boundary is dashed.
 - `boundary_growth.png`: estimated boundary area versus evaluation count.
 
+### Repeating the best pose
+
+A BEACON campaign measures each pose once. The L/D-max repeatability
+test measures again and again the pose with the highest lift over drag
+(drag floored at 1 mN, as the reward floors it), to show how repeatable
+that measurement is. It runs as the foil experiment's agent:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
+    agent.beacon_run=results/experiments/foil_control/<BEACON run> \
+    agent.rpm=300 agent.trials=20
+```
+
+1. The run starts as every foil run does: the load cell tares with the
+   flow off and settles 5 s, then the first reset starts both propellers
+   at `agent.rpm` and the flow settles `reset_settle_s` (60 s).
+2. Each trial sends the pose, holds it `agent.settle_s` (5 s), keeps
+   every load cell reading of the next `agent.window_s` (10 s, about
+   1,000 readings), then sends every joint to 0 and rests
+   `agent.neutral_s` (5 s).
+3. After `agent.trials` trials (20 by default, about 7 minutes), the foil
+   rests at neutral until the run ends.
+
+`agent.beacon_run` is required. The run's joint range must hold the pose:
+use the BEACON run's `joint_range_deg` (or the same `local.yaml`). Each
+propeller keeps the turning way the propellers preset gives it.
+
+**Files**, in the BEACON run's `repeatability/<the test's run folder>/`,
+so each campaign keeps the tests of its best pose:
+- `ldmax_repeatability_raw.csv`: every reading of every trial (trial,
+  time from the window's start, lift, drag), a lost reading kept as NaN.
+- `ldmax_repeatability_summary.csv`: per trial, the number of good
+  readings and the mean and standard deviation of lift, drag and each
+  reading's lift over drag.
+- `test.json`: the BEACON run, the pose and BEACON's measurement of it,
+  the speed, the timings and the test's own run folder.
+- `ldmax_repeatability.png`: drag across, lift up. BEACON's boundary is
+  an outline only, each trial a point at its means with a translucent 1
+  sigma ellipse of its readings, and BEACON's measurement a star.
+- `ldmax_repeatability_ld.png`: each trial's lift over drag with its
+  readings' 1 sigma, the trials' mean with a band of their 1 sigma (how
+  repeatable the pose is), and BEACON's lift over drag dashed.
+
+The test's own run folder keeps `log.jsonl` and the load cell's
+`loadcell_raw.csv`. To draw the figures again from a test's tables:
+`uv run python -m experiments.foil_control.setup_v1.repeatability
+<BEACON run>/repeatability/<test>`.
+
 ## Relevant files
 
 - [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.
@@ -525,3 +573,4 @@ images. The following files are also exported for analysis:
 - [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
 - [`shared/boundary.py`](../../../src/experiments/open_loop_optimization/shared/boundary.py)--Boundary estimation and reporting for two outputs.
 - `src/experiments/open_loop_optimization/foil_v1/`: foil search configuration and experiment agent.
+- `src/experiments/foil_control/setup_v1/repeatability.py`: repeated measurements and reports for the selected pose.
