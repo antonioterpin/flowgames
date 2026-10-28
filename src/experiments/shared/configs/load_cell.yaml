@@ -7,6 +7,8 @@
 # tare_settle_s: the startup tare's settle. The node tares when it starts,
 # before it reports ready; a run starts the flow only once every device is
 # ready, so the tare is taken with the flow off.
+# filter_configs: the mean of the node's last 100 readings, about the last
+# second at its 100 Hz; a tare resets it.
 channel: 0
 bitrate: "1M"
 node: 108
@@ -14,3 +16,7 @@ publish_forces: true
 sampling_hz: 30
 tare_settle_s: 5.0
 sim_noise_mn: [0.7, 1.2]
+filter_configs:
+  - type: AverageFilter
+    parameters:
+      window_size: 100
