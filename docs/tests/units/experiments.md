@@ -16,6 +16,7 @@
 | `test_open_loop_sim_end_to_end.py` | Each grid trial drives the real `ActuatorSim` -> `ChannelStateServer(resonant_drag_law)` -> `TorqueSensorSim` chain over `settings.CHANNEL_RPC`; the GridSolver still selects the resonant frequency through the real coupling. |
 | `test_open_loop_clock_wiring.py` | Setup-v1 clock wiring: `build_base_configs` emits the clock block and stamps `clock_topic` into every sine agent, `_build_agents_config` requires the topic in every team's obs spec, and `_resolve_clock` merges per-trial rate/scale overrides while rejecting topic overrides. |
 | `test_open_loop_beacon.py` | Solver registration, reproducible suggestion and observation, pending evaluations, configurable numerics, admissibility, novelty selection, posterior sampling and Goggles trial logging. |
+| `test_open_loop_foil_ldmax.py` | Offline objective search, admissibility constraints, progress records and figures. |
 | `test_open_loop_foil_beacon.py` | Foil actuator limits, shared solver configuration and target clearance validation. |
 | `test_open_loop_foil_session.py` | One pose per episode, force statistics after settling, configured action scales, explicit run completion and preservation of completed trials on interruption. |
 
