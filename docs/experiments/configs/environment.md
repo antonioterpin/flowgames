@@ -311,7 +311,15 @@ to investigate retained objects, not proof of their owner or a memory leak.
 This policy does not freeze or unfreeze the heap. Reference counting still
 releases noncyclic garbage during episodes; unreachable cycles can accumulate
 until the next boundary. The policy applies to the environment process, not
-to its component or agent processes.
+to its component or agent processes. Shutdown restores GC under a lock: an
+episode transition that outlives shutdown cannot disable it again.
+
+Every episode boundary, after any collection, also logs process memory under
+`memory/`: `memory/<name>_rss_b` and `memory/<name>_uss_b` (bytes) for the
+environment and for each spawned component or agent process, sampled from the
+environment with `psutil`. Compare the same series across episodes to spot a
+leak in any process; a component that has already exited is skipped. GC-tracked
+object counts are only available for the environment process.
 
 Set `"gc_off_during_episodes": False` to leave GC control to the caller,
 including when the caller has already disabled it.

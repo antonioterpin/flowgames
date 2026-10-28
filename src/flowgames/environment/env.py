@@ -56,7 +56,11 @@ from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.transport import FlowGamesNode, wait_for_delivery
 from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
-from flowgames.utils import POLLING_TIME_S, sleep_with_progress
+from flowgames.utils import (
+    POLLING_TIME_S,
+    read_process_memory,
+    sleep_with_progress,
+)
 
 
 class Loggers(NamedTuple):
@@ -357,6 +361,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         # shutdown request / completion signaling
         self._shutdown_requested = threading.Event()
         self._shutdown_completed = threading.Event()
+        # Serializes GC suspension with the shutdown restore; once shutdown
+        # has restored GC, later episode transitions must not disable it.
+        self._gc_lock = threading.Lock()
+        self._gc_shutdown = False
 
         # done-flag delivery tracking (ensures configured agents have observed
         # episode_done/run_done at least once during transitions/shutdown)
@@ -1376,21 +1384,54 @@ class FlowGamesEnvironment(FlowGamesNode):
             prefix="timing",
             values=log_dict,
         )
+        self._log_process_memory()
+
+    def _log_process_memory(self) -> None:
+        """Log RSS/USS of the environment and each spawned process.
+
+        Sampled at every episode boundary, after any collection, so growth
+        across episodes shows leaks in component processes that the
+        environment's own GC counts cannot see.
+        """
+        targets = {self.name: os.getpid()}
+        for name, process in self.state.processes.items():
+            pid = getattr(process, "pid", None)
+            if pid:
+                targets[name] = pid
+        values: dict[str, int] = {}
+        for name, pid in targets.items():
+            memory = read_process_memory(pid)
+            if memory is not None:
+                values.update({f"{name}_{k}": v for k, v in memory.items()})
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="memory",
+            values=values,
+        )
 
     def _suspend_episode_gc(self) -> None:
-        """Collect and disable GC before the episode clock starts."""
-        if self.gc_off_during_episodes:
+        """Collect and disable GC before the episode clock starts.
+
+        Does nothing once shutdown has restored GC, so a reset that outlives
+        shutdown cannot leave automatic collection disabled.
+        """
+        if not self.gc_off_during_episodes:
+            return
+        with self._gc_lock:
+            if self._gc_shutdown:
+                return
             start_gc = time.perf_counter()
             # Disabling automatic GC is sufficient; freezing the heap would
             # also hide these objects from explicit collections by callers.
             gc.disable()
             gc.collect()
-            self._log(
-                logger_id=self.name,
-                level="summary",
-                prefix="timing",
-                values={"gc_episode_start_s": time.perf_counter() - start_gc},
-            )
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="timing",
+            values={"gc_episode_start_s": time.perf_counter() - start_gc},
+        )
 
     def _resume_episode_transition(self) -> None:
         """Resume RPC calls after episode transition.
@@ -1686,9 +1727,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
         if self.gc_off_during_episodes:
-            gc.enable()
-            # The last episode has no reset to reclaim its cyclic garbage.
-            gc.collect()
+            with self._gc_lock:
+                self._gc_shutdown = True
+                gc.enable()
+                # The last episode has no reset to reclaim its cyclic garbage.
+                gc.collect()
 
         start_time_close = time.perf_counter()
 

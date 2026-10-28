@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import gc
+import os
+import threading
 import weakref
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -15,6 +18,8 @@ import flowgames.environment.env as env_module
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from tests.support.null_logger import NullLogger
+
+_REAL_THREAD_START = threading.Thread.start
 
 
 class _Cycle:
@@ -212,3 +217,94 @@ def test_lifecycle_preserves_externally_frozen_objects(
     gc.unfreeze()
     gc.collect()
     assert reference() is None, "The cycle must become collectible when thawed."
+
+
+def test_shutdown_during_reset_wait_keeps_gc_enabled(
+    make_env: Callable[..., Any],
+) -> None:
+    """A reset that outlives shutdown must not disable GC afterwards."""
+    env = make_env()
+    gc.disable()
+
+    def interrupted_delivery(*, done_flag: str) -> None:
+        raise RuntimeError("shutdown delivery interrupted")
+
+    env._wait_for_done_flag_delivery = interrupted_delivery
+    with pytest.raises(RuntimeError, match="shutdown delivery interrupted"):
+        env.close()
+    env._suspend_episode_gc()
+    assert gc.isenabled(), "A late reset must not undo the shutdown GC restore."
+
+
+def test_shutdown_waits_for_inflight_gc_suspension(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shutdown restores GC only after an in-flight suspension finishes."""
+    env = make_env()
+    suspending = threading.Event()
+    release = threading.Event()
+    collect = gc.collect
+
+    def slow_collect() -> int:
+        suspending.set()
+        release.wait(timeout=5)
+        return collect()
+
+    monkeypatch.setattr(gc, "collect", slow_collect)
+    monkeypatch.setattr(threading.Thread, "start", _REAL_THREAD_START)
+    suspender = threading.Thread(target=env._suspend_episode_gc)
+    suspender.start()
+    assert suspending.wait(timeout=5), "Suspension must reach its collection."
+    monkeypatch.setattr(
+        env,
+        "_wait_for_done_flag_delivery",
+        lambda **_: (_ for _ in ()).throw(RuntimeError("stop")),
+    )
+    closer = threading.Thread(
+        target=lambda: pytest.raises(RuntimeError, env.close)
+    )
+    closer.start()
+    closer.join(timeout=0.2)
+    assert closer.is_alive(), "Shutdown must wait for the suspension to end."
+    release.set()
+    suspender.join(timeout=5)
+    closer.join(timeout=5)
+    assert gc.isenabled(), "Shutdown must have the last word on GC state."
+
+
+def test_reset_logs_memory_for_environment_and_components(
+    make_env: Callable[..., Any],
+) -> None:
+    """Each reset boundary logs RSS/USS for the env and every component."""
+    env = make_env()
+    logged: dict[str, dict[str, float]] = {}
+    env._log = lambda **kw: logged.setdefault(kw["prefix"], {}).update(
+        kw["values"]
+    )
+    env.state = env.state.update(
+        processes={"cam": SimpleNamespace(pid=os.getpid(), running=True)}
+    )
+    env._prepare_episode_transition(wait_for_done_delivery=False)
+    memory = logged["memory"]
+    for name in ("env", "cam"):
+        for kind in ("rss_b", "uss_b"):
+            assert (
+                memory[f"{name}_{kind}"] > 0
+            ), f"{name} {kind} must be logged."
+
+
+def test_reset_memory_skips_vanished_components(
+    make_env: Callable[..., Any],
+) -> None:
+    """A component that exited before the sample does not break the reset."""
+    env = make_env()
+    logged: dict[str, dict[str, float]] = {}
+    env._log = lambda **kw: logged.setdefault(kw["prefix"], {}).update(
+        kw["values"]
+    )
+    env.state = env.state.update(
+        processes={"gone": SimpleNamespace(pid=2**22 + 12345, running=False)}
+    )
+    env._prepare_episode_transition(wait_for_done_delivery=False)
+    assert "gone_rss_b" not in logged["memory"], "Dead pids are skipped."
+    assert logged["memory"]["env_rss_b"] > 0, "Env memory is still logged."
