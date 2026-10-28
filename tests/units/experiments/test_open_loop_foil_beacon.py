@@ -168,3 +168,59 @@ def test_a_folder_without_trials_is_not_a_start(tmp_path: Path) -> None:
     """Not a BEACON run: there is nothing to start from."""
     with pytest.raises(ValueError, match=r"trials\.jsonl"):
         campaign.read_trials(tmp_path)
+
+
+def test_offline_a_pose_is_admissible_while_the_model_is_sure_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At least the floor, at the water speed given: admitted."""
+    speeds: list[float] = []
+
+    def evaluate(
+        sim_params: dict[str, object], angles: np.ndarray
+    ) -> optimum.FoilPose:
+        speeds.append(float(sim_params["water_speed_m_s"]))  # type: ignore[arg-type]
+        sure = 1.0 - abs(float(angles[0])) / 10.0
+        return optimum.FoilPose(tuple(angles), 10.0, 1.0, sure)
+
+    monkeypatch.setattr(optimum, "evaluate", evaluate)
+    poses = np.zeros((4, 7))
+    poses[:, 0] = [0.0, 0.5, 1.5, -3.0]
+
+    verdicts = campaign.confident(0.9, water_speed_m_s=0.3)(poses)
+
+    assert verdicts.tolist() == [
+        True,
+        True,
+        False,
+        False,
+    ], f"Sure of the poses within 1 deg on joint 1 only, got {verdicts}"
+    assert set(speeds) == {0.3}, f"Scored at the speed given, got {speeds}"
+
+
+def test_checks_combine_each_asked_only_about_the_poses_still_admitted() -> (
+    None
+):
+    """The second check never sees a pose the first refused."""
+    asked: list[np.ndarray] = []
+
+    def first(poses: np.ndarray) -> np.ndarray:
+        return poses[:, 0] <= 0.0
+
+    def second(poses: np.ndarray) -> np.ndarray:
+        asked.append(poses.copy())
+        return poses[:, 1] <= 0.0
+
+    poses = np.zeros((4, 7))
+    poses[:, 0] = [-1.0, 1.0, -1.0, 1.0]
+    poses[:, 1] = [-1.0, -1.0, 1.0, 1.0]
+
+    verdicts = campaign.all_of(first, second)(poses)
+
+    assert verdicts.tolist() == [True, False, False, False], f"Got {verdicts}"
+    ((seen,),) = [asked]
+    assert np.array_equal(
+        seen, poses[[0, 2]]
+    ), f"The second check sees only the first's admitted poses, got {seen}"
+
+

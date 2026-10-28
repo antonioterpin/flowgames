@@ -3,14 +3,17 @@
 The search starts from a BEACON run's measurements and spends its budget
 on the pose with the highest lift over drag: BEACON's model and Thompson
 draw, with lift over drag as the objective instead of novelty. Its files
-go in the BEACON run's ``ldmax/<timestamp>/`` folder. These tests run it
-on a toy law in place of the foil_force law, so they need no NeuralFoil.
+go in the BEACON run's ``ldmax/<timestamp>/`` folder. It searches the box
+it is given, and only the poses inside the wall that the model is sure
+of. These tests run it on a toy law in place of the foil_force law, and
+a toy confidence, so they need no NeuralFoil.
 """
 
 from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +25,9 @@ from experiments.open_loop_optimization.shared.boundary import (
     write_boundary_report,
 )
 from experiments.open_loop_optimization.shared.solvers.base import Trial
+from experiments.open_loop_optimization.shared.solvers.beacon import (
+    Admissible,
+)
 from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
 
 _JOINTS = [f"joint_{i}" for i in range(1, 8)]
@@ -72,9 +78,19 @@ def _start(tmp_path: Path) -> Path:
     return run
 
 
-def _search(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+def _sure_of_all(*_: Any, **__: Any) -> Admissible:
+    """A toy confidence: sure of every pose."""
+    return lambda poses: np.ones(len(poses), dtype=bool)
+
+
+def _search(
+    monkeypatch: pytest.MonkeyPatch,
+    *args: str,
+    confident: Callable[..., Admissible] = _sure_of_all,
+) -> None:
     """Run the search's command line on the toy law, small and fast."""
     monkeypatch.setattr(campaign, "offline_evaluator", lambda *_, **__: _toy)
+    monkeypatch.setattr(campaign, "confident", confident)
     ldmax_offline.main(
         [*args, "--candidate-pool-size", "100", "--gp-n-iter", "10"]
     )
@@ -167,3 +183,87 @@ def test_a_start_without_trials_is_refused(
     """Not a BEACON run: there is nothing to start from."""
     with pytest.raises(ValueError, match=r"trials\.jsonl"):
         _search(monkeypatch, "--start", str(tmp_path), "--budget", "2")
+
+
+def test_the_search_keeps_to_the_box_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--joint-range 10: poses past 5 deg, none past 10.
+
+    The box's ends are among the candidates, so the search reaches past
+    the default 5 deg within a few poses.
+    """
+    start = _start(tmp_path)
+    out = tmp_path / "wide"
+
+    _search(
+        monkeypatch,
+        "--start",
+        str(start),
+        "--budget",
+        "6",
+        "--joint-range",
+        "10",
+        "--out",
+        str(out),
+    )
+
+    poses = np.array(
+        [
+            [json.loads(line)["params"][j] for j in _JOINTS]
+            for line in (out / "trials.jsonl").read_text().splitlines()
+        ]
+    )
+    assert np.all(np.abs(poses) <= 10.0 + 1e-9), f"Within ±10 deg: {poses}"
+    assert np.any(np.abs(poses) > 5.0), f"And past the default 5: {poses}"
+
+
+@pytest.mark.parametrize(
+    ("argv", "floor"),
+    [([], 0.9), (["--confidence-floor", "0.95"], 0.95)],
+    ids=["default", "given"],
+)
+def test_the_search_measures_only_the_poses_the_model_is_sure_of(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    floor: float,
+) -> None:
+    """The floor and the speed go to the confidence check; it is obeyed.
+
+    The toy confidence is sure of a pose only while joint 1 is at most 0.
+    """
+    asked: list[tuple[float, float]] = []
+
+    def confident(
+        confidence_floor: float, *, water_speed_m_s: float
+    ) -> Admissible:
+        asked.append((confidence_floor, water_speed_m_s))
+        return lambda poses: np.asarray(poses)[:, 0] <= 0.0
+
+    start = _start(tmp_path)
+    out = tmp_path / "sure"
+
+    _search(
+        monkeypatch,
+        "--start",
+        str(start),
+        "--budget",
+        "6",
+        "--water-speed",
+        "0.3",
+        "--out",
+        str(out),
+        *argv,
+        confident=confident,
+    )
+
+    assert asked == [(floor, 0.3)], f"Got {asked}"
+    poses = np.array(
+        [
+            [json.loads(line)["params"][j] for j in _JOINTS]
+            for line in (out / "trials.jsonl").read_text().splitlines()
+        ]
+    )
+    assert len(poses) == 6, f"The budget is spent: {poses}"
+    assert np.all(poses[:, 0] <= 0.0), f"Only the poses it is sure of: {poses}"

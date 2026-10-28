@@ -123,6 +123,25 @@ def test_the_search_keeps_link_7s_tip_within_a_wall() -> None:
     ), f"Pulled outward, the best pose must sit on the wall: {tip}"
 
 
+def test_the_search_keeps_to_the_poses_it_is_sure_of() -> None:
+    """A top where the confidence is below the floor is met on the floor."""
+    top = (4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+    def confidence(angles: np.ndarray) -> float:
+        return 1.0 - float(angles[0]) / 10.0
+
+    best = optimum.search(
+        _bowl(top), confidence=confidence, confidence_floor=0.9, maxiter=30
+    )
+
+    assert (
+        confidence(best) >= 0.9 - 1e-6
+    ), f"The best pose must be one the search is sure of: {best}"
+    assert best[0] == pytest.approx(
+        1.0, abs=0.05
+    ), f"Pulled past the floor, the best pose must sit on it: {best}"
+
+
 def test_the_search_is_repeatable_with_its_seed() -> None:
     """The same seed gives the same pose, so a result can be rerun."""
     score = _bowl((2.0, -1.0, 3.0, 0.0, -2.0, 1.0, 4.0))
@@ -181,6 +200,8 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
         maxiter: int,
         joint_limit_deg: float,
         wall_limit_mm: float | None,
+        confidence: Callable[[np.ndarray], float] | None,
+        confidence_floor: float,
     ) -> np.ndarray:
         seen.update(
             score=score,
@@ -188,13 +209,20 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
             maxiter=maxiter,
             joint_limit_deg=joint_limit_deg,
             wall_limit_mm=wall_limit_mm,
+            confidence=confidence,
+            confidence_floor=confidence_floor,
         )
         return np.array(_POSE)
 
     monkeypatch.setattr(optimum, "search", search)
 
     best = optimum.best_lift_to_drag(
-        chordy, seed=4, maxiter=9, joint_limit_deg=10.0, wall_limit_mm=30.0
+        chordy,
+        seed=4,
+        maxiter=9,
+        joint_limit_deg=10.0,
+        wall_limit_mm=30.0,
+        confidence_floor=0.95,
     )
 
     assert (
@@ -202,23 +230,46 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
         seen["maxiter"],
         seen["joint_limit_deg"],
         seen["wall_limit_mm"],
-    ) == (4, 9, 10.0, 30.0), f"Got {seen}"
+        seen["confidence_floor"],
+    ) == (4, 9, 10.0, 30.0, 0.95), f"Got {seen}"
     for pose in (_POSE, _BEST_POSE):
         assert seen["score"](np.array(pose)) == pytest.approx(
             optimum.evaluate(chordy, pose).lift_to_drag
         ), f"The search must score {pose} by its lift over drag"
+        assert seen["confidence"](np.array(pose)) == pytest.approx(
+            optimum.evaluate(chordy, pose).confidence
+        ), f"The search must judge {pose} by the model's confidence"
     assert best == optimum.evaluate(
         chordy, _POSE
     ), f"The best pose is the search's, scored, got {best}"
+
+
+def test_without_a_floor_the_search_trusts_every_pose(
+    chordy: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No confidence floor: the search is given no confidence to keep to."""
+    seen: dict[str, Any] = {}
+
+    def search(
+        score: Callable[[np.ndarray], float], **kwargs: Any
+    ) -> np.ndarray:
+        seen.update(kwargs)
+        return np.array(_POSE)
+
+    monkeypatch.setattr(optimum, "search", search)
+
+    optimum.best_lift_to_drag(chordy)
+
+    assert seen["confidence"] is None, f"Got {seen}"
 
 
 # --------------------------------------------------------------------- #
 # The command line
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    ("argv", "speed", "seed", "box", "wall"),
+    ("argv", "speed", "seed", "box", "wall", "floor"),
     [
-        ([], 0.21312, 0, 5.0, 25.0),
+        ([], 0.21312, 0, 5.0, 25.0, 0.9),
         (
             [
                 "--water-speed",
@@ -229,11 +280,14 @@ def test_the_best_pose_is_the_search_over_lift_to_drag(
                 "10",
                 "--wall-limit",
                 "30",
+                "--confidence-floor",
+                "0.99",
             ],
             0.3,
             2,
             10.0,
             30.0,
+            0.99,
         ),
     ],
     ids=["defaults", "given"],
@@ -246,12 +300,16 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
     seed: int,
     box: float,
     wall: float,
+    floor: float,
 ) -> None:
-    """Defaults: 0.21312 m/s, seed 0, ±5 deg, the setup's 25 mm wall.
+    """Defaults: 0.21312 m/s, seed 0, ±5 deg, the setup's 25 mm wall, 0.9.
 
-    It prints the pose, its box and wall, and where link 7's tip sits.
+    It prints the pose, its box, wall and floor, and where link 7's tip
+    sits.
     """
-    calls: list[tuple[dict[str, Any], int, float, float | None]] = []
+    calls: list[
+        tuple[dict[str, Any], int, float, float | None, float | None]
+    ] = []
 
     def best_lift_to_drag(
         sim_params: dict[str, Any],
@@ -259,27 +317,31 @@ def test_the_command_line_searches_with_neuralfoil_at_the_speed_given(
         seed: int,
         joint_limit_deg: float,
         wall_limit_mm: float | None,
+        confidence_floor: float | None,
     ) -> optimum.FoilPose:
-        calls.append((sim_params, seed, joint_limit_deg, wall_limit_mm))
+        calls.append(
+            (sim_params, seed, joint_limit_deg, wall_limit_mm, confidence_floor)
+        )
         return optimum.FoilPose(_BEST_POSE, 158.97, 9.925, 0.99)
 
     monkeypatch.setattr(optimum, "best_lift_to_drag", best_lift_to_drag)
 
     optimum.main(argv)
 
-    ((sim_params, used_seed, used_box, used_wall),) = calls
+    ((sim_params, used_seed, used_box, used_wall, used_floor),) = calls
     assert sim_params["water_speed_m_s"] == speed, f"Got {sim_params}"
     assert sim_params["aero_model"] == "neuralfoil", f"Got {sim_params}"
     assert used_seed == seed, f"The seed must be {seed}, got {used_seed}"
-    assert (used_box, used_wall) == (
-        box,
-        wall,
-    ), f"The box must be ±{box} deg and the wall {wall} mm, got {calls}"
+    assert (used_box, used_wall, used_floor) == (box, wall, floor), (
+        f"The box must be ±{box} deg, the wall {wall} mm and the floor "
+        f"{floor}, got {calls}"
+    )
     printed = capsys.readouterr().out
     for shown in (
         "+5.00 +1.45 -5.00 -5.00 -2.32 +5.00 +5.00",
         f"±{box:g} deg",
         f"{wall:g} mm",
+        f"confidence at least {floor:g}",
         "tip -2.7 mm",
         "159.0 mN",
         "9.9 mN",
