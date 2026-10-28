@@ -5,6 +5,7 @@ and ``a - b``, giving a known output region with area 8. Tests compare
 BEACON coverage with the initial sample and a random search, and check
 grid constraints, reproducibility, logging and posterior sampling. Scalar
 and higher-dimensional cases check independent input and output dimensions.
+
 """
 
 from __future__ import annotations
@@ -801,3 +802,200 @@ def test_an_invalid_later_output_excludes_the_measurement(
     assert np.isfinite(
         list(trials[-1].extra["predicted"].values())
     ).all(), "Exclude incomplete vectors from fitting"
+
+
+# --------------------------------------------------------------------- #
+# An objective instead of novelty
+# --------------------------------------------------------------------- #
+def _lift(outcomes: np.ndarray) -> np.ndarray:
+    """The toy objective: the first output, a + b, at most 2 at (1, 1)."""
+    return outcomes[:, 0]
+
+
+def _true_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[np.ndarray]:
+    """Replace each Thompson draw by the candidates' true outcomes.
+
+    Returns the list each pick's candidates, in the box, are appended to.
+    """
+    pools: list[np.ndarray] = []
+
+    def truth(fit: Any, x: np.ndarray, seed: int) -> np.ndarray:
+        points = -1.0 + 2.0 * np.asarray(x)
+        pools.append(points)
+        return np.column_stack(
+            [points[:, 0] + points[:, 1], points[:, 0] - points[:, 1]]
+        )
+
+    monkeypatch.setattr(beacon, "_thompson_sample", truth)
+    return pools
+
+
+def _keys(points: np.ndarray) -> set[tuple[int, int]]:
+    """Points by their grid indices."""
+    return {
+        (round(float(a) / _STEP), round(float(b) / _STEP)) for a, b in points
+    }
+
+
+def test_with_an_objective_each_pick_is_the_sampled_best(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The candidate whose sampled outcome scores highest is measured.
+
+    With the draw replaced by the true outcomes, each pick must be its
+    pool's best point by the objective, recorded under the objective's
+    name with the score and the outcome it was picked for.
+    """
+    pools = _true_draws(monkeypatch)
+
+    trials = (
+        BeaconSolver(
+            _config(tmp_path, budget=12), objective=_lift, objective_name="lift"
+        )
+        .run(_square)
+        .trials
+    )
+
+    assert len(pools) == 4, f"One pool per pick after the start, got {pools}"
+    for trial, pool in zip(trials[8:], pools, strict=True):
+        picked = trial.params["a"] + trial.params["b"]
+        assert picked == pytest.approx(
+            pool.sum(axis=1).max()
+        ), f"The pool's best by the objective, got {trial.params}"
+        assert (
+            trial.extra["acquisition_mode"] == "lift"
+        ), f"Recorded under the objective's name, got {trial.extra}"
+        assert trial.extra["acquisition"] == pytest.approx(
+            picked
+        ), f"With the score it was picked for, got {trial.extra}"
+        assert trial.extra["predicted"]["lift_mn"] == pytest.approx(
+            picked
+        ), f"And the outcome it was picked for, got {trial.extra}"
+
+
+def test_an_objective_adds_the_best_points_neighbours_to_the_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One grid step either way, and either end of its box, joint by joint.
+
+    Around the best points measured so far, so a search can walk to an
+    optimum on the box's edge, which random grid points seldom reach.
+    """
+    pools = _true_draws(monkeypatch)
+
+    trials = (
+        BeaconSolver(
+            _config(tmp_path, budget=9, candidate_pool_size=1),
+            objective=_lift,
+            objective_name="lift",
+        )
+        .run(_square)
+        .trials
+    )
+
+    best = max(trials[:8], key=lambda t: t.params["a"] + t.params["b"])
+    a, b = best.params["a"], best.params["b"]
+    around = [
+        (a - _STEP, b),
+        (a + _STEP, b),
+        (a, b - _STEP),
+        (a, b + _STEP),
+        (-1.0, b),
+        (1.0, b),
+        (a, -1.0),
+        (a, 1.0),
+    ]
+    measured = _keys(
+        np.array([[t.params["a"], t.params["b"]] for t in trials[:8]])
+    )
+    expected = {
+        key
+        for key in _keys(np.array(around))
+        if all(abs(i) <= round(1.0 / _STEP) for i in key)
+        and key not in measured
+    }
+    assert expected <= _keys(
+        pools[0]
+    ), f"The best point {(a, b)}'s neighbours must be candidates: {pools[0]}"
+
+
+def test_novelty_keeps_its_pool_of_random_points_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an objective, BEACON's candidates are as they were."""
+    pools = _true_draws(monkeypatch)
+
+    BeaconSolver(_config(tmp_path, budget=9, candidate_pool_size=1)).run(
+        _square
+    )
+
+    assert len(pools[0]) <= 1, f"One random point, no neighbours: {pools[0]}"
+
+
+def test_a_start_seeds_the_model_and_is_not_measured_again(
+    tmp_path: Path,
+) -> None:
+    """A previous campaign's trials replace the Latin hypercube.
+
+    The budget counts the new points only, none of them a point the start
+    measured, and trials.jsonl holds only the new ones.
+    """
+    first = BeaconSolver(_config(tmp_path / "first", budget=10)).run(_square)
+    asked: list[dict[str, Any]] = []
+
+    def counting(params: dict[str, Any]) -> dict[str, float]:
+        asked.append(params)
+        return _square(params)
+
+    second = (
+        BeaconSolver(
+            # init_size is unused with a start; 2 keeps the config valid.
+            _config(tmp_path / "second", budget=5, init_size=2),
+            objective=_lift,
+            objective_name="lift",
+            start=first.trials,
+        )
+        .run(counting)
+        .trials
+    )
+
+    assert len(second) == len(asked) == 5, f"5 new points, got {asked}"
+    assert all(
+        t.extra["acquisition_mode"] == "lift" for t in second
+    ), "No start of its own: every point is a pick"
+    old = _keys(
+        np.array([[t.params["a"], t.params["b"]] for t in first.trials])
+    )
+    new = _keys(np.array([[t.params["a"], t.params["b"]] for t in second]))
+    assert not old & new, f"No point is measured again: {old & new}"
+    lines = (tmp_path / "second" / "trials.jsonl").read_text().splitlines()
+    assert len(lines) == 5, f"trials.jsonl holds the new points: {lines}"
+
+
+def test_an_objective_pick_records_the_best_point_by_the_models_mean(
+    tmp_path: Path,
+) -> None:
+    """The model's mean, not one reading, says which measured point leads.
+
+    On the noise-free toy, that is the measured point with the highest
+    a + b, its mean near its value: 8 points fitted in a few steps smooth
+    it a little.
+    """
+    trials = (
+        BeaconSolver(
+            _config(tmp_path, budget=9), objective=_lift, objective_name="lift"
+        )
+        .run(_square)
+        .trials
+    )
+
+    leader = trials[8].extra["best_by_mean"]
+    best = max(trials[:8], key=lambda t: t.params["a"] + t.params["b"])
+    assert leader["params"] == pytest.approx(
+        best.params
+    ), f"The best measured point, got {leader}"
+    assert leader["objective"] == pytest.approx(
+        best.params["a"] + best.params["b"], abs=0.25
+    ), f"Its mean near its value, got {leader}"

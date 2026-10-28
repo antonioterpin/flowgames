@@ -18,6 +18,7 @@
 | `test_open_loop_beacon.py` | Solver registration, reproducible suggestion and observation, pending evaluations, configurable numerics, admissibility, novelty selection, posterior sampling and Goggles trial logging. |
 | `test_open_loop_foil_beacon.py` | Foil actuator limits, shared solver configuration and target clearance validation. |
 | `test_open_loop_foil_session.py` | One pose per episode, force statistics after settling, configured action scales, explicit run completion and preservation of completed trials on interruption. |
+
 | `test_open_loop_report.py` | The end-of-run console summary (`shared/report.py`): the winner line with its parameters, direction-aware ranking, constant parameters dropped and the shared dotted prefix stripped, the row cap pointing at `trials.jsonl`, per-outer-point best responses with the outer winner marked in bilevel runs, and failure counts by status. |
 | `test_open_loop_topic_hz.py` | The open-loop `topic_hz` session override: it moves every publisher, the clock tick, and the viewer's pull rate together; a device's `measure_hz` and an agent's `command_hz` survive it; a config named by path is loaded so the override reaches the same components on either backend; `None` keeps every configured rate; a non-positive rate fails fast. |
 | `test_sim_channel.py` | The shared simulation-channel helpers (`experiments/shared/sim_channel.py`): server gating and env-var handshake, geometry folding, sim-clean vs hardware torque config, setup_v1 reset wiring, and preset geometry coverage. |
