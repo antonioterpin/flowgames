@@ -43,6 +43,7 @@ import numpy as np
 from matplotlib import colormaps
 from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
+from matplotlib.ticker import MaxNLocator
 from tinyros import TinyNetworkConfig
 
 from experiments.foil_control.setup_v1.optimum import (
@@ -480,6 +481,7 @@ def lift_to_drag_figure(
         label="BEACON's measurement",
     )
     axes.set_xlabel("trial")
+    axes.xaxis.set_major_locator(MaxNLocator(integer=True))
     axes.set_ylabel("lift over drag")
     axes.set_title(f"L/D-max pose ({ldmax.trial_id}): lift over drag")
     axes.legend()
