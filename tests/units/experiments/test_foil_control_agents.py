@@ -255,9 +255,19 @@ def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
+        "raw_log_path": None,
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
+
+
+def test_beacon_reads_the_load_cells_raw_log_when_given_one() -> None:
+    """Every reading of a window, from the raw log the run names."""
+    config = _beacon(raw_log_path="run/loadcell_raw.csv")
+
+    assert (
+        config["raw_log_path"] == "run/loadcell_raw.csv"
+    ), f"BEACON must carry the run's raw log, got {config}"
 
 
 def test_beacon_searches_the_joint_range_it_is_given() -> None:

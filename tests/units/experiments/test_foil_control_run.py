@@ -248,6 +248,37 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
+@pytest.mark.parametrize(
+    ("agent", "measures"),
+    [("beacon", True), ("ppo", False), ("dreamer", False), ("oracle", False)],
+)
+def test_beacon_reads_every_load_cell_reading_from_its_raw_log(
+    tmp_path: Path, agent: str, measures: bool
+) -> None:
+    """BEACON's windows hold every reading, at the load cell's 100 Hz.
+
+    The load cell logs them to the run's output folder, and BEACON reads
+    them there; the agents that learn from the published forces need no
+    raw log.
+    """
+    run = build_run(_composed(f"agent={agent}"), output_dir=str(tmp_path))
+
+    load_cell = run.process_configs[Nodes.LOADCELL]["config"]
+    agent_config = run.process_configs[Agents.AGENT_0]["config"]
+    raw_log = str(tmp_path / "loadcell_raw.csv")
+    if measures:
+        assert (
+            load_cell.get("raw_log_path") == raw_log
+        ), f"The load cell logs every reading in the run's folder: {load_cell}"
+        assert (
+            agent_config["raw_log_path"] == raw_log
+        ), f"{agent} reads them there, got {agent_config}"
+    else:
+        assert (
+            "raw_log_path" not in load_cell
+        ), f"{agent} needs no raw log, got {load_cell}"
+
+
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
     run = build_run(_composed("agent=oracle"), output_dir="out")
@@ -560,6 +591,10 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
         for line in (run_dir / "trials.jsonl").read_text().splitlines()
     ]
     assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
+    window_steps = round(0.3 * 30)
+    assert all(
+        r["scores"]["n_readings"] > window_steps for r in records
+    ), f"Every reading of a window, past its {window_steps} steps: {records}"
     for record in records:
         scores = record["scores"]
         assert all(
