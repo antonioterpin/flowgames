@@ -939,7 +939,7 @@ wheels = [
 [[package]]
 name = "flow-gym-suite"
 version = "0.1.0"
-source = { git = "https://github.com/fbanelli/flowgym.git?rev=f2c1c69cbfa38a8417f195dd366c5d11cffe061b#f2c1c69cbfa38a8417f195dd366c5d11cffe061b" }
+source = { git = "https://github.com/fbanelli/flowgym.git?rev=da77b4ebf024718b82ee1f7a771c1e0b005e7732#da77b4ebf024718b82ee1f7a771c1e0b005e7732" }
 dependencies = [
     { name = "flax" },
     { name = "ipywidgets" },
@@ -1023,7 +1023,7 @@ requires-dist = [
     { name = "elements", specifier = ">=3.19.1" },
     { name = "fasteners", specifier = ">=0.20" },
     { name = "flask", specifier = ">=3.1.2" },
-    { name = "flow-gym-suite", git = "https://github.com/fbanelli/flowgym.git?rev=f2c1c69cbfa38a8417f195dd366c5d11cffe061b" },
+    { name = "flow-gym-suite", git = "https://github.com/fbanelli/flowgym.git?rev=da77b4ebf024718b82ee1f7a771c1e0b005e7732" },
     { name = "gym", specifier = ">=0.26.2" },
     { name = "gymnasium", specifier = ">=1.2.3" },
     { name = "hydra-core", specifier = ">=1.3.2" },
@@ -1048,13 +1048,13 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
     { name = "pytest-randomly", marker = "extra == 'dev'", specifier = ">=4.1.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.6" },
+    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.7" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.1.3" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.1.0" },
     { name = "sphinxcontrib-mermaid", marker = "extra == 'dev'", specifier = ">=2.0.1" },
     { name = "stable-baselines3", marker = "extra == 'stable-baselines3'", specifier = ">=2.7.1" },
-    { name = "synthpix", specifier = ">=0.1.2" },
+    { name = "synthpix", specifier = ">=0.4.0" },
     { name = "tinyros", specifier = ">=0.2.1" },
     { name = "torch", marker = "extra == 'stable-baselines3'", specifier = "==2.14.1", index = "https://download.pytorch.org/whl/cpu" },
     { name = "tqdm", specifier = ">=4.67.3" },
@@ -3588,7 +3588,7 @@ wheels = [
 
 [[package]]
 name = "robo-goggles"
-version = "0.3.6"
+version = "0.3.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imageio" },
@@ -3599,9 +3599,9 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/26/ef2d940cd3bd77bdf3574c139cd5e3c38998102e67ad79ccf525f7e80b65/robo_goggles-0.3.6.tar.gz", hash = "sha256:ecbdcfaf43e88bb3731f9c35f87eb39190347b9732504aebf152ec826c4425ec", size = 113429, upload-time = "2026-08-05T15:34:25.348Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/a3/3293418ddacb9952dbdf6197f1646ef7a615adc0a0d7585d295c4256ac1b/robo_goggles-0.3.7.tar.gz", hash = "sha256:641e1c2124d096f57f8db481a2681edfb324a656385156172267d604a7426749", size = 114502, upload-time = "2026-10-28T11:31:52.196Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/29/3199a9d7c3ec5a63d25d0692e3eef327315c8f6c6122a0104d205f4a7901/robo_goggles-0.3.6-py3-none-any.whl", hash = "sha256:76e1f0182c5c10227262ea1b00db95a6f8d8eecf87cc365fd243b4cec31f9d84", size = 102448, upload-time = "2026-08-05T15:34:24.121Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/b7/3a2112f006674a720766f5f78d8ece36ea17c3dc436c107f5aa684f569cd/robo_goggles-0.3.7-py3-none-any.whl", hash = "sha256:4bdb79b986a66f05caf2597f11a5da65c5be827d6ab0b7cb52c7547ee5c78982", size = 103460, upload-time = "2026-10-28T11:31:50.675Z" },
 ]
 
 [package.optional-dependencies]
@@ -4125,7 +4125,7 @@ wheels = [
 
 [[package]]
 name = "synthpix"
-version = "0.1.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gdown" },
@@ -4137,11 +4137,12 @@ dependencies = [
     { name = "pillow" },
     { name = "robo-goggles" },
     { name = "ruamel-yaml" },
+    { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/28/6c/3ef16783f875fd531fb77342d03dde1a0cc48102dab37e49319e64f2e131/synthpix-0.1.2.tar.gz", hash = "sha256:b50fcd9012516223d5c250c17479bac925f1684a5e548f85a5fe503adf7fe9ae", size = 91767, upload-time = "2026-01-19T12:59:05.734Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/bf/d40112e070a102112685284827c1513c02c652d8c08323ab5862d636e05d/synthpix-0.4.0.tar.gz", hash = "sha256:d614a250c0557d423ddaff5b8821c7664706de03d7efda39c6f20316eb853f6d", size = 122894, upload-time = "2026-10-28T13:48:25.524Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/66/f1540c4a7e39c42610102a312aec18af2cec47e89a2d21b271561abb3108/synthpix-0.1.2-py3-none-any.whl", hash = "sha256:9c2420d3edc700fb442ce65b73184fab0e33307ff3fe590ff809cf14099148e7", size = 75643, upload-time = "2026-01-19T12:59:04.05Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/61/fd47b44bafffd26b52a84ec9fd3686e2a519f441f0818df3784d358e9db1/synthpix-0.4.0-py3-none-any.whl", hash = "sha256:f0719c24a53d0e8e307eaf325831a375906844576999a7a3c527bb4017bed8f8", size = 107604, upload-time = "2026-10-28T13:48:23.841Z" },
 ]
 
 [[package]]
