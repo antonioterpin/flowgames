@@ -39,15 +39,19 @@ _SETTLED_TOLERANCE = 0.5
 
 
 def _noisy_mean_lift_to_drag(pose: optimum.FoilPose) -> float:
-    """The mean L/D of many noisy readings of ``pose``.
+    """The mean L/D of many noisy forces of ``pose``.
 
     Dividing by a noisy drag raises the mean: to second order,
     E[L / (D + e)] = (L / D) * (1 + (s / D)^2) for zero-mean noise e of
-    standard deviation s. About +0.24 at the optimum; lift's noise has no
-    such effect.
+    standard deviation s. The load cell averages its last n readings, so
+    s is a reading's noise over sqrt(n): about +0.002 at the optimum;
+    lift's noise has no such effect.
     """
-    _, drag_noise_mn = load_shared_config("load_cell")["sim_noise_mn"]
-    return pose.lift_to_drag * (1.0 + (drag_noise_mn / pose.drag_mn) ** 2)
+    load_cell = load_shared_config("load_cell")
+    _, drag_noise_mn = load_cell["sim_noise_mn"]
+    (average,) = load_cell["filter_configs"]
+    noise_mn = drag_noise_mn / math.sqrt(average["parameters"]["window_size"])
+    return pose.lift_to_drag * (1.0 + (noise_mn / pose.drag_mn) ** 2)
 
 
 def _composed(*overrides: str) -> dict[str, Any]:
@@ -484,7 +488,8 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
 ) -> None:
     """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
 
-    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    The load cell's noise raises the mean of a ratio, but its mean of 100
+    readings leaves 16.02 all but unchanged.
     """
     pytest.importorskip("neuralfoil")
     config = _composed("agent=oracle")
