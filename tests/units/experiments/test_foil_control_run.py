@@ -33,8 +33,8 @@ from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 
 # One episode is 10 s, plus the reset and every process's startup.
 _RUN_TIMEOUT_S = 300.0
-# A settled step's L/D carries the load cell's noise, about 1.9; the
-# mean of ~150 settled steps, about 0.16. 0.5 is about 3 sigma.
+# A reading's L/D carries the load cell's noise, about 1.9; the settled
+# half's ~5 s average ~500 readings, about 0.09. 0.5 leaves ample room.
 _SETTLED_TOLERANCE = 0.5
 
 
