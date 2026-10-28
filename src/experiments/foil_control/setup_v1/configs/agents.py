@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, cast
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
@@ -22,6 +23,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from experiments.foil_control.setup_v1.repeatability import ldmax_pose
 from flowgames.agents.types import AgentsConfig
 
 
@@ -288,4 +290,101 @@ def build_pose_oracle_config(
         "pose_deg": pose,
         "max_angle_deg": limits,
         "summary_path": summary_path,
+    }
+
+
+def build_repeatability_agent_config(
+    *,
+    beacon_run: str,
+    trials: int,
+    settle_s: float,
+    window_s: float,
+    neutral_s: float,
+    rpm: float,
+    joint_range_deg: float,
+    wall_limit_mm: float | None,
+    raw_log_path: str,
+    out_dir: str,
+    run_dir: str,
+) -> dict[str, Any]:
+    """Build the L/D-max repeatability test's config for foil_control.
+
+    The pose is the BEACON run's with the highest lift over drag. Each
+    trial holds it ``settle_s``, keeps every load cell reading over
+    ``window_s``, then rests at neutral ``neutral_s``, all three counted
+    in the agent's steps.
+
+    Args:
+        beacon_run: The BEACON run's output folder.
+        trials: How many times the pose is measured.
+        settle_s: Seconds the pose is held before its window.
+        window_s: Seconds of readings each trial keeps.
+        neutral_s: Seconds the foil rests at neutral after each window.
+        rpm: The propellers' speed, which the run sets; ``test.json``
+            records it.
+        joint_range_deg: The joints' range, the foil's ``max_angle_deg``,
+            which the pose is sent a fraction of.
+        wall_limit_mm: The foil's soft wall when it acts, else None.
+        raw_log_path: The load cell's raw log, every reading it gets.
+        out_dir: The test's folder, in the BEACON run's.
+        run_dir: The test's own run folder.
+
+    Returns:
+        The test's config dict consumed by the agent process.
+
+    Raises:
+        ValueError: If the BEACON run has no measured trial, its pose is
+            outside the joint range or past an acting wall, ``trials`` is
+            not a positive whole number, or a time is not positive.
+    """
+    if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
+        raise ValueError(
+            f"trials must be a positive whole number, got {trials!r}."
+        )
+    for name, value in (
+        ("settle_s", settle_s),
+        ("window_s", window_s),
+        ("neutral_s", neutral_s),
+    ):
+        if not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{name} must be a positive time, got {value!r}.")
+    ldmax = ldmax_pose(Path(beacon_run))
+    pose = list(ldmax.pose_deg)
+    if not all(abs(angle) <= joint_range_deg for angle in pose):
+        raise ValueError(
+            f"The L/D-max pose {ldmax.trial_id} {pose} is outside the run's "
+            f"+/-{joint_range_deg:g} deg box: run the test with the BEACON "
+            "run's joint_range_deg."
+        )
+    if (
+        wall_limit_mm is not None
+        and scale_into_wall(pose, wall_limit_mm)[1] < 1
+    ):
+        raise ValueError(
+            f"The L/D-max pose {ldmax.trial_id} {pose} puts link 7's tip past "
+            f"the {wall_limit_mm:g} mm soft wall: the joints would scale it, "
+            "so the test would not measure the pose BEACON did."
+        )
+    return {
+        "env_wrapper_config": _env_wrapper_config(),
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "pose_deg": pose,
+        "joint_range_deg": joint_range_deg,
+        "settle_steps": round(settle_s * _PUBLISH_HZ),
+        "window_steps": round(window_s * _PUBLISH_HZ),
+        "neutral_steps": round(neutral_s * _PUBLISH_HZ),
+        "trials": trials,
+        "raw_log_path": raw_log_path,
+        "out_dir": out_dir,
+        "test": {
+            "beacon_run": beacon_run,
+            "ldmax": ldmax.as_dict(),
+            "rpm": rpm,
+            "trials": trials,
+            "settle_s": settle_s,
+            "window_s": window_s,
+            "neutral_s": neutral_s,
+            "joint_range_deg": joint_range_deg,
+            "run_dir": run_dir,
+        },
     }

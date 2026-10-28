@@ -1,9 +1,12 @@
 r"""The foil's L/D-max repeatability test: one pose, measured again and again.
 
 The pose is the one with the highest lift over drag in a BEACON run
-(:func:`ldmax_pose`). The test sends it ``trials`` times, each time
-holding it, keeping every load cell reading over a window, then resting
-at neutral. Its report goes in the BEACON run's ``repeatability/<test>/``
+(:func:`ldmax_pose`). The test runs as the foil experiment's agent
+(``agent=repeatability``), so the run tares the load cell with the flow
+off, starts the propellers and lets the flow settle first. Then it sends
+the pose ``trials`` times, each time holding it, keeping every load cell
+reading over a window (from the load cell's raw log), then resting at
+neutral. Its report goes in the BEACON run's ``repeatability/<test>/``
 folder, so each BEACON campaign keeps the tests of its best pose:
 
 - ``ldmax_repeatability_raw.csv``: every reading of every trial;
@@ -29,21 +32,37 @@ import argparse
 import csv
 import json
 import math
+import signal
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, TypeGuard
 
+import goggles as gg
 import numpy as np
 from matplotlib import colormaps
 from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
+from tinyros import TinyNetworkConfig
 
 from experiments.foil_control.setup_v1.optimum import (
     DRAG_FLOOR_MN,
     lift_to_drag,
 )
 from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
+from experiments.open_loop_optimization.foil_v1.session import (
+    RunOverError,
+    pose_evaluator,
+)
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+from flowgames.environment.wrappers.gymnasium_env import make_env
+from flowgames.loadcell.raw_log import RawReadings
+
+logger = gg.get_logger(
+    "flowgames.experiments.foil_control.repeatability",
+    scope="flowgames.experiments.foil_control.repeatability",
+)
 
 __all__ = [
     "FORCES_PNG",
@@ -55,6 +74,7 @@ __all__ = [
     "LdMaxPose",
     "draw_report",
     "forces_figure",
+    "launch_repeatability_agent",
     "ldmax_pose",
     "lift_to_drag_figure",
     "main",
@@ -464,6 +484,93 @@ def lift_to_drag_figure(
     axes.set_title(f"L/D-max pose ({ldmax.trial_id}): lift over drag")
     axes.legend()
     return figure
+
+
+# --------------------------------------------------------------------- #
+# The test, as the foil experiment's agent
+# --------------------------------------------------------------------- #
+def launch_repeatability_agent(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Run the L/D-max repeatability test as the foil experiment's agent.
+
+    By the first step, the run has tared the load cell with the flow off,
+    started the propellers and let the flow settle. Each trial then holds
+    the pose for ``settle_steps``, takes every load cell reading of the
+    next ``window_steps`` from the raw log, and rests at neutral for
+    ``neutral_steps``. The tables are written again after every trial, so
+    a test cut short keeps its finished trials; the figures are drawn at
+    the end. The foil then rests at neutral until the run is over.
+
+    Args:
+        config: The test's config: ``env_wrapper_config``,
+            ``forces_topic``, ``pose_deg``, ``joint_range_deg``,
+            ``settle_steps``, ``window_steps``, ``neutral_steps``,
+            ``trials``, ``raw_log_path``, ``out_dir`` and ``test``, what
+            ``test.json`` records.
+        agents_config: FlowGames agents configuration.
+        network_config: FlowGames network configuration.
+    """
+    # A terminal Ctrl-C hits the whole process group; the environment
+    # drives this agent's exit through the run-done signal instead.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
+    (action_topic,) = env_wrapper_config["action_descriptions"]
+    pose = dict(
+        zip(JOINTS, (float(a) for a in config["pose_deg"]), strict=True)
+    )
+    trials = int(config["trials"])
+    out_dir = Path(config["out_dir"])
+
+    env = make_env(env_wrapper_config, agents_config, network_config)
+    try:
+        env.reset()
+        evaluator = pose_evaluator(
+            env,
+            action_topic=action_topic,
+            forces_topic=config["forces_topic"],
+            settle_steps=int(config["settle_steps"]),
+            window_steps=int(config["window_steps"]),
+            joint_range_deg=float(config["joint_range_deg"]),
+            readings=RawReadings(config["raw_log_path"]),
+        )
+        windows: list[np.ndarray] = []
+        ended = False
+        try:
+            for trial in range(1, trials + 1):
+                windows.append(evaluator.measure(pose))
+                write_tables(out_dir, windows, config["test"])
+                _log_trial(trial, trials, trial_summary(windows[-1]))
+                evaluator.rest(int(config["neutral_steps"]))
+        except RunOverError:
+            logger.warning(
+                "The run ended before the test did; the trials measured are "
+                "kept."
+            )
+            ended = True
+        if windows:
+            draw_report(out_dir)
+            logger.info(f"[repeatability] The report is in {out_dir}.")
+        while not ended:
+            ended = evaluator.hold()
+        env.reset()
+    except FlowGamesRunDoneError:
+        logger.info("The repeatability test's run is over.")
+    finally:
+        env.close()
+
+
+def _log_trial(trial: int, trials: int, summary: Mapping[str, float]) -> None:
+    """One line per trial: its lift, drag and lift over drag."""
+    logger.info(
+        f"[repeatability] {trial}/{trials}: lift {summary['lift_mn']:.1f} mN, "
+        f"drag {summary['drag_mn']:.1f} mN, L/D "
+        f"{summary['lift_to_drag']:.2f} ± {summary['lift_to_drag_std']:.2f}, "
+        f"from {summary['n_readings']:.0f} readings"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -31,12 +32,14 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_dreamer_agent_config,
     build_pose_oracle_config,
     build_ppo_agent_config,
+    build_repeatability_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import NETWORK_CONFIG
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
+from experiments.foil_control.setup_v1.repeatability import REPEATABILITY_DIR
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
@@ -52,6 +55,8 @@ _LOG_TAG: str = "foil_control"
 
 # The pose oracle's per-episode summary, in the run's output folder.
 ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
+_MEASURING_AGENTS = frozenset({"beacon", "repeatability"})
+
 
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
@@ -152,10 +157,89 @@ def _agent_config(
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
         )
+    if agent_type == "repeatability":
+        return _repeatability_config(
+            agent, output_dir, joint_range_deg, wall_limit_mm, raw_log_path
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'oracle' and 'beacon'."
+        "'dreamer', 'oracle', 'beacon' and 'repeatability'."
     )
+
+
+def _repeatability_config(
+    agent: Mapping[str, Any],
+    output_dir: str,
+    joint_range_deg: float,
+    wall_limit_mm: float | None,
+    raw_log_path: str | None,
+) -> dict[str, Any]:
+    """The repeatability test's config, its report in the BEACON run's.
+
+    Args:
+        agent: The run config's ``agent`` section.
+        output_dir: The run's output folder.
+        joint_range_deg: The joints' range.
+        wall_limit_mm: The soft wall when it acts, else None.
+        raw_log_path: The load cell's raw log.
+
+    Returns:
+        The test's process config.
+
+    Raises:
+        ValueError: If no BEACON run is named.
+    """
+    beacon_run = agent.get("beacon_run")
+    if beacon_run is None or raw_log_path is None:
+        raise ValueError(
+            "agent=repeatability needs agent.beacon_run=<a BEACON run's "
+            "output folder>, whose best pose it measures again."
+        )
+    test_name = os.path.basename(os.path.normpath(output_dir))
+    return build_repeatability_agent_config(
+        beacon_run=str(beacon_run),
+        trials=agent["trials"],
+        settle_s=float(agent["settle_s"]),
+        window_s=float(agent["window_s"]),
+        neutral_s=float(agent["neutral_s"]),
+        rpm=float(agent["rpm"]),
+        joint_range_deg=joint_range_deg,
+        wall_limit_mm=wall_limit_mm,
+        raw_log_path=raw_log_path,
+        out_dir=os.path.join(str(beacon_run), REPEATABILITY_DIR, test_name),
+        run_dir=output_dir,
+    )
+
+
+def _propeller_speeds(
+    config: Mapping[str, Any], agent: Mapping[str, Any]
+) -> list[float]:
+    """The propellers' signed speeds: the preset's, or the test's rpm.
+
+    The repeatability test runs both at its ``rpm``, each turning the way
+    the propellers preset turns it.
+
+    Args:
+        config: The resolved run config.
+        agent: Its ``agent`` section.
+
+    Returns:
+        One signed speed per propeller, RPM.
+
+    Raises:
+        ValueError: If the test's rpm is not a positive speed.
+    """
+    speeds = [float(s) for s in config["propellers"]["prop_speeds_rpm"]]
+    if str(agent["type"]) != "repeatability":
+        return speeds
+    rpm = float(agent["rpm"])
+    if not (math.isfinite(rpm) and rpm > 0):
+        raise ValueError(
+            f"agent.rpm must be a positive speed, got {agent['rpm']!r}: the "
+            "propellers preset sets which way each turns."
+        )
+    return [math.copysign(rpm, s) for s in speeds]
+
 
 
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
@@ -187,7 +271,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "load_cell", overrides=config.get("load_cell", {})
     )
     raw_log_path = None
-    if agent_type == "beacon":
+    if agent_type in _MEASURING_AGENTS:
         raw_log_path = os.path.join(output_dir, RAW_LOADCELL_LOG)
         load_cell_config["raw_log_path"] = raw_log_path
     propeller_config = load_shared_config(
@@ -217,12 +301,18 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         )
         max_steps_per_episode = steps_per_pose + 1
         max_episodes = int(agent["budget"])
+    if agent_type == "repeatability":
+        # Each repeat runs in its own episode, including its neutral rest.
+        steps_per_trial = sum(
+            agent_config[k]
+            for k in ("settle_steps", "window_steps", "neutral_steps")
+        )
+        max_steps_per_episode = steps_per_trial + 1
+        max_episodes = int(agent["trials"])
     # The propellers alone: the agent commands the foil, not cylinders.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
-        prop_speeds_rpm=[
-            float(s) for s in config["propellers"]["prop_speeds_rpm"]
-        ],
+        prop_speeds_rpm=_propeller_speeds(config, agent),
         cylinder_ids=[],
         cylinder_max_rpm=0.0,
     )

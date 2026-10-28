@@ -4,6 +4,9 @@ from collections.abc import Callable
 from typing import Any
 
 from experiments.foil_control.setup_v1.pose_oracle import launch_pose_oracle
+from experiments.foil_control.setup_v1.repeatability import (
+    launch_repeatability_agent,
+)
 from experiments.open_loop_optimization.foil_v1.session import (
     launch_beacon_agent,
 )
@@ -39,4 +42,5 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": launch_beacon_agent,
     "launch_pose_oracle": launch_pose_oracle,
+    "launch_repeatability_agent": launch_repeatability_agent,
 }
