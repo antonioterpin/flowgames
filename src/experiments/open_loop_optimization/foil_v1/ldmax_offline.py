@@ -4,9 +4,11 @@ The search starts from a BEACON run's measurements and spends its budget
 on lift over drag: BEACON's model and Thompson draw, with lift over drag
 (drag floored at 1 mN, as the reward floors it) as the objective instead
 of novelty, and the grid neighbours of the best poses so far among the
-candidates (see ``shared/solvers/beacon.py``). Every pose is scored with
-the ``foil_force`` law at the given water speed (NeuralFoil, the
-``sim-foil`` extra).
+candidates (see ``shared/solvers/beacon.py``). It searches ``--joint-range``
+(±5 deg by default, up to 10), only the poses inside the wall that
+NeuralFoil is sure of (``--confidence-floor``, 0.9 by default). Every
+pose is scored with the ``foil_force`` law at the given water speed
+(NeuralFoil, the ``sim-foil`` extra).
 
 Its files go in the BEACON run's ``ldmax/<timestamp>/`` folder, unless
 ``--out`` names another:
@@ -26,7 +28,8 @@ Usage:
 
     $ uv run --extra sim-foil python -m \
         experiments.open_loop_optimization.foil_v1.ldmax_offline \
-        --start <BEACON run> [--budget 50] [--seed 0] [--out DIR]
+        --start <BEACON run> [--budget 50] [--seed 0] [--joint-range 5] \
+        [--confidence-floor 0.9] [--out DIR]
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
+from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_DEFAULT_DEG
 
 # The search's folder, inside the BEACON run's.
 LDMAX_DIR = "ldmax"
@@ -123,6 +127,24 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="How far link 7's tip may reach, mm (default: %(default)s).",
     )
     parser.add_argument(
+        "--joint-range",
+        type=float,
+        default=JOINT_ANGLE_DEFAULT_DEG,
+        help=(
+            "How far each joint may turn either way, deg (default: "
+            "%(default)s; at most 10)."
+        ),
+    )
+    parser.add_argument(
+        "--confidence-floor",
+        type=float,
+        default=optimum.CONFIDENCE_FLOOR,
+        help=(
+            "The least confidence of NeuralFoil's a pose may have "
+            "(default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -140,11 +162,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     # The start replaces BEACON's own; init_size is unused, 2 keeps the
     # settings valid for any budget.
     config = campaign.beacon_config(
-        out, budget=args.budget, seed=args.seed, init_size=2, **overrides
+        out,
+        joint_range_deg=args.joint_range,
+        budget=args.budget,
+        seed=args.seed,
+        init_size=2,
+        **overrides,
     )
     solver = BeaconSolver(
         config,
-        admissible=campaign.trailing_edge_clear(args.wall_limit),
+        admissible=campaign.all_of(
+            campaign.trailing_edge_clear(args.wall_limit),
+            campaign.confident(
+                args.confidence_floor, water_speed_m_s=args.water_speed
+            ),
+        ),
         objective=campaign.lift_to_drag,
         objective_name=OBJECTIVE,
         start=start,

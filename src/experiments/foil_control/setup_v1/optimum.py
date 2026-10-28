@@ -9,14 +9,16 @@ over drag with drag floored at 1 mN, as the reward computes it.
 The search is SciPy's differential evolution over the 7 joint angles,
 each within the box (±5 deg by default, up to the joints' 10 deg
 ceiling), with link 7's tip kept within the wall (the setup's 25 mm by
-default), run for its whole budget of generations, then polished. The
-law's default model, NeuralFoil, is the ``sim-foil`` extra:
+default) and NeuralFoil's confidence at least a floor (0.9 by default:
+where it is unsure, an optimiser finds lift over drag it cannot trust),
+run for its whole budget of generations, then polished. The law's
+default model, NeuralFoil, is the ``sim-foil`` extra:
 
 .. code-block:: console
 
     $ uv run python -m experiments.foil_control.setup_v1.optimum \
         [--water-speed 0.21312] [--seed 0] [--joint-limit 5] \
-        [--wall-limit 25]
+        [--wall-limit 25] [--confidence-floor 0.9]
 """
 
 from __future__ import annotations
@@ -43,6 +45,9 @@ JOINT_LIMIT_DEG = JOINT_ANGLE_DEFAULT_DEG
 # The water speed at 300 RPM, as calibrated.
 WATER_SPEED_M_S = 0.21312
 DRAG_FLOOR_MN = 1.0
+# The least confidence a searched pose may have: below it, NeuralFoil's
+# forces are not trusted.
+CONFIDENCE_FLOOR = 0.9
 MAXITER = 150  # generations; seeds 0 and 1 agree on the best pose by then
 
 
@@ -116,6 +121,8 @@ def search(
     maxiter: int = MAXITER,
     joint_limit_deg: float = JOINT_LIMIT_DEG,
     wall_limit_mm: float | None = None,
+    confidence: Callable[[np.ndarray], float] | None = None,
+    confidence_floor: float = CONFIDENCE_FLOOR,
 ) -> np.ndarray:
     """The pose with the highest score, within the box and the wall.
 
@@ -127,6 +134,9 @@ def search(
             most the joints' 10 deg ceiling.
         wall_limit_mm: How far link 7's tip may reach either side of the
             centreline, mm; ``None``, no wall.
+        confidence: A pose's confidence, 0 to 1; ``None``, every pose is
+            trusted.
+        confidence_floor: The least confidence a pose may have.
 
     Returns:
         The best pose's 7 joint angles, degrees.
@@ -139,21 +149,23 @@ def search(
             f"joint_limit_deg must be above 0 and at most the joints' "
             f"{JOINT_ANGLE_LIMIT_DEG:g} deg, got {joint_limit_deg!r}."
         )
-    walls = (
-        ()
-        if wall_limit_mm is None
-        else (
+    constraints: list[NonlinearConstraint] = []
+    if wall_limit_mm is not None:
+        constraints.append(
             NonlinearConstraint(
                 lambda angles: link_tip_mm(angles)[1],
                 -wall_limit_mm,
                 wall_limit_mm,
-            ),
+            )
         )
-    )
+    if confidence is not None:
+        constraints.append(
+            NonlinearConstraint(confidence, confidence_floor, np.inf)
+        )
     result = differential_evolution(
         lambda angles: -score(angles),
         [(-joint_limit_deg, joint_limit_deg)] * N_JOINTS,
-        constraints=walls,
+        constraints=constraints,
         rng=seed,
         maxiter=maxiter,
         tol=0.0,  # never stop early: a margin, at twice the default's time
@@ -169,6 +181,7 @@ def best_lift_to_drag(
     maxiter: int = MAXITER,
     joint_limit_deg: float = JOINT_LIMIT_DEG,
     wall_limit_mm: float | None = None,
+    confidence_floor: float | None = None,
 ) -> FoilPose:
     """The pose with the best lift over drag.
 
@@ -179,6 +192,8 @@ def best_lift_to_drag(
         joint_limit_deg: How far each joint may turn either way, deg.
         wall_limit_mm: How far link 7's tip may reach either side of the
             centreline, mm; ``None``, no wall.
+        confidence_floor: The least confidence of the model's a pose may
+            have; ``None``, every pose is trusted.
 
     Returns:
         The best pose, with its forces.
@@ -189,6 +204,14 @@ def best_lift_to_drag(
         maxiter=maxiter,
         joint_limit_deg=joint_limit_deg,
         wall_limit_mm=wall_limit_mm,
+        confidence=(
+            None
+            if confidence_floor is None
+            else lambda angles: evaluate(sim_params, angles).confidence
+        ),
+        confidence_floor=(
+            CONFIDENCE_FLOOR if confidence_floor is None else confidence_floor
+        ),
     )
     return evaluate(sim_params, best)
 
@@ -200,16 +223,22 @@ def describe(
     seed: int,
     joint_limit_deg: float = JOINT_LIMIT_DEG,
     wall_limit_mm: float | None = None,
+    confidence_floor: float | None = None,
 ) -> str:
-    """The best pose, its box, wall and forces, for the console."""
+    """The best pose, its box, wall, floor and forces, for the console."""
     angles = " ".join(f"{angle:+.2f}" for angle in pose.joint_angles_deg)
     wall = "no wall" if wall_limit_mm is None else f"{wall_limit_mm:g} mm wall"
+    floor = (
+        "any confidence"
+        if confidence_floor is None
+        else f"confidence at least {confidence_floor:g}"
+    )
     tip = float(link_tip_mm(pose.joint_angles_deg)[1])
     return "\n".join(
         [
             f"The best lift over drag at {water_speed_m_s} m/s "
             f"(NeuralFoil, seed {seed}), joints within "
-            f"±{joint_limit_deg:g} deg, {wall}:",
+            f"±{joint_limit_deg:g} deg, {wall}, {floor}:",
             f"  joint angles, deg: {angles}",
             f"  link 7's tip {tip:.1f} mm",
             f"  lift {pose.lift_mn:.1f} mN, drag {pose.drag_mn:.1f} mN: "
@@ -257,12 +286,22 @@ def main(argv: Sequence[str] | None = None) -> None:
             "mm (default: %(default)s, the setup's)."
         ),
     )
+    parser.add_argument(
+        "--confidence-floor",
+        type=float,
+        default=CONFIDENCE_FLOOR,
+        help=(
+            "The least confidence of NeuralFoil's a pose may have "
+            "(default: %(default)s)."
+        ),
+    )
     args = parser.parse_args(argv)
     pose = best_lift_to_drag(
         law_settings(args.water_speed),
         seed=args.seed,
         joint_limit_deg=args.joint_limit,
         wall_limit_mm=args.wall_limit,
+        confidence_floor=args.confidence_floor,
     )
     print(
         describe(
@@ -271,6 +310,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             seed=args.seed,
             joint_limit_deg=args.joint_limit,
             wall_limit_mm=args.wall_limit,
+            confidence_floor=args.confidence_floor,
         )
     )
 
