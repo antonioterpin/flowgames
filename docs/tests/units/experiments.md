@@ -68,6 +68,7 @@
 | `test_foil_control_run.py` | Agent selection, device configuration, timing and output paths. Checks consistent joint limits across the driver and agents, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover oracle and BEACON runs, including local reward logs with W&B disabled. |
 | `test_foil_repeatability.py` | Best-pose selection, repeat measurements, per-trial statistics, report tables and figures, and interrupted runs. |
 | `test_foil_device_configs.py` | Shared foil and load-cell settings through their runtime parsers: joint addresses and signs, travel and motion limits, load-cell calibration settings, feedback rates, startup tare and force averaging. Rejects unrecognized configuration keys. |
+
 | `test_wandb_ownership.py` | Neither shared driver (`run_flowgames_experiment`, `run_trial`) attaches a W&B handler of its own: each hands the environment its run identity and extras through `env_config`, so a run has exactly one handler and one W&B run. |
 
 ## Replay

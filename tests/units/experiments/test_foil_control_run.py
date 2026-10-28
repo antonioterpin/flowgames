@@ -8,6 +8,7 @@ They also check local reward logs with W&B disabled.
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import os
@@ -731,3 +732,51 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
     assert all(
         value == 1.0 for value in scales
     ), "BEACON proposals must reach the actuator unchanged"
+
+
+@pytest.mark.integration
+def test_a_repeatability_test_measures_beacons_best_pose_again(
+    tmp_path: Path,
+) -> None:
+    """BEACON's campaign, then 2 trials of its best pose, in simulation.
+
+    Each trial keeps every load cell reading of its window, far more than
+    the window's steps, and the report lands in the BEACON run's folder.
+    """
+    pytest.importorskip("neuralfoil")
+    (tmp_path / "beacon").mkdir()
+    (tmp_path / "test").mkdir()
+    beacon_run = _run_in_simulation(
+        tmp_path / "beacon",
+        "agent=beacon",
+        "agent.budget=4",
+        "agent.init_size=3",
+        "agent.settle_s=0.2",
+        "agent.window_s=0.3",
+    )
+
+    test_run = _run_in_simulation(
+        tmp_path / "test",
+        "agent=repeatability",
+        f"agent.beacon_run={beacon_run}",
+        "agent.trials=2",
+        "agent.settle_s=0.2",
+        "agent.window_s=0.5",
+        "agent.neutral_s=0.2",
+    )
+
+    out = beacon_run / "repeatability" / test_run.name
+    with (out / "ldmax_repeatability_summary.csv").open() as f:
+        summary = list(csv.DictReader(f))
+    window_steps = round(0.5 * 30)
+    assert [s["trial"] for s in summary] == ["1", "2"], f"Got {summary}"
+    assert all(
+        int(s["n_readings"]) > window_steps for s in summary
+    ), f"Every reading of a window, past its {window_steps} steps: {summary}"
+    test = json.loads((out / "test.json").read_text())
+    assert test["beacon_run"] == str(beacon_run), f"Got {test}"
+    for name in ("ldmax_repeatability.png", "ldmax_repeatability_ld.png"):
+        assert (out / name).stat().st_size > 0, f"{name} must be drawn"
+    assert (
+        test_run / "loadcell_raw.csv"
+    ).stat().st_size > 0, "The test's run keeps every reading"
