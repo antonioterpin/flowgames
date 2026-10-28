@@ -279,6 +279,111 @@ def test_beacon_reads_every_load_cell_reading_from_its_raw_log(
         ), f"{agent} needs no raw log, got {load_cell}"
 
 
+def _beacon_folder(tmp_path: Path) -> Path:
+    """A BEACON run's folder, its best pose inside the 5 deg box."""
+    run = tmp_path / "beacon_run"
+    run.mkdir()
+    trial = {
+        "trial_id": "beacon_0000",
+        "params": {f"joint_{i}": 1.0 for i in range(1, 8)},
+        "scores": {"lift_mn": 30.0, "drag_mn": 10.0},
+    }
+    (run / "trials.jsonl").write_text(json.dumps(trial) + "\n")
+    return run
+
+
+def test_a_repeatability_test_needs_a_beacon_run(tmp_path: Path) -> None:
+    """There is no pose to repeat without one."""
+    with pytest.raises(ValueError, match="beacon_run"):
+        build_run(_composed("agent=repeatability"), output_dir=str(tmp_path))
+
+
+def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
+    tmp_path: Path,
+) -> None:
+    """One episode of 20 trials of 600 steps, plus the step that ends it.
+
+    Its report goes in the BEACON run's repeatability/ folder, under the
+    test's own run folder's name; the load cell logs every reading to the
+    test's run folder, where the test reads them.
+    """
+    beacon_run = _beacon_folder(tmp_path)
+    out = tmp_path / "2026-10-28_15-40-12"
+
+    run = build_run(
+        _composed("agent=repeatability", f"agent.beacon_run={beacon_run}"),
+        output_dir=str(out),
+    )
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_repeatability_agent"
+    ), f"agent=repeatability must run the test, got {agent}"
+    config = agent["config"]
+    assert config["out_dir"] == str(
+        beacon_run / "repeatability" / out.name
+    ), f"The report goes in the BEACON run's folder, got {config['out_dir']}"
+    raw_log = str(out / "loadcell_raw.csv")
+    load_cell = run.process_configs[Nodes.LOADCELL]["config"]
+    assert (
+        load_cell.get("raw_log_path") == config["raw_log_path"] == raw_log
+    ), f"Every reading, logged and read in the run's folder: {load_cell}"
+    assert config["test"]["run_dir"] == str(out), "test.json names the run"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (1, 20 * 600 + 1), f"Unexpected episode settings {run.env_config}"
+    assert run.training_run_name.startswith(
+        "repeatability_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+def test_a_repeatability_test_runs_the_flow_at_its_rpm(tmp_path: Path) -> None:
+    """agent.rpm sets both propellers' speed; their turning ways stay."""
+    beacon_run = _beacon_folder(tmp_path)
+
+    run = build_run(
+        _composed(
+            "agent=repeatability",
+            f"agent.beacon_run={beacon_run}",
+            "agent.rpm=200",
+        ),
+        output_dir=str(tmp_path / "run"),
+    )
+
+    propellers = run.process_configs[Nodes.PROPELLERS]["config"]
+    assert propellers["max_actuation_speed"] == [
+        200.0,
+        200.0,
+    ], f"Both propellers at 200 RPM, got {propellers}"
+    first, _ = run.env_config["reset_spec"]
+    assert dict(first)[Nodes.PROPELLERS].data["values"] == [
+        -1.0,
+        1.0,
+    ], "19 still turns backward and 22 forward"
+    assert (
+        run.process_configs[Agents.AGENT_0]["config"]["test"]["rpm"] == 200.0
+    ), "test.json records the speed"
+
+
+@pytest.mark.parametrize("rpm", [0, -100])
+def test_a_repeatability_test_needs_a_positive_rpm(
+    tmp_path: Path, rpm: int
+) -> None:
+    """The flow must run: the propellers' signs set its way, not rpm."""
+    beacon_run = _beacon_folder(tmp_path)
+
+    with pytest.raises(ValueError, match="rpm"):
+        build_run(
+            _composed(
+                "agent=repeatability",
+                f"agent.beacon_run={beacon_run}",
+                f"agent.rpm={rpm}",
+            ),
+            output_dir=str(tmp_path / "run"),
+        )
+
+
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
     run = build_run(_composed("agent=oracle"), output_dir="out")

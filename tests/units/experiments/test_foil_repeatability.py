@@ -6,7 +6,8 @@ how the pose is picked, how each trial's readings are summed up, the 1
 sigma ellipse of a trial's readings, and the report written into the
 BEACON run's ``repeatability/<test>/`` folder: the raw readings, the
 per-trial summary, ``test.json`` and the two figures, the boundary drawn
-as an outline only, without BEACON's points.
+as an outline only, without BEACON's points. The test's agent is driven
+with a fake environment and a stand-in for the load cell's raw log.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import csv
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -24,6 +25,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse
 
 from experiments.foil_control.setup_v1 import repeatability
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 _JOINTS = [f"joint_{i}" for i in range(1, 8)]
 
@@ -346,3 +348,161 @@ def test_a_beacon_run_without_a_boundary_still_gets_its_figures(
     assert (
         out / repeatability.FORCES_PNG
     ).stat().st_size > 0, "The trials are drawn without an outline"
+
+
+# --------------------------------------------------------------------- #
+# The test, run by its agent
+# --------------------------------------------------------------------- #
+_ACTION = "foil.target_angles"
+_FORCES = "loadcell.forces"
+
+
+class _FakeEnv:
+    """An environment that ends its episode after ``episode_steps``.
+
+    A reset after that finds the run over.
+    """
+
+    def __init__(self, episode_steps: int) -> None:
+        self.episode_steps = episode_steps
+        self.actions: list[np.ndarray] = []
+        self.resets = 0
+        self.closed = False
+
+    def reset(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        self.resets += 1
+        if self.resets > 1:
+            raise FlowGamesRunDoneError("The run is over.")
+        return {}, {}
+
+    def step(
+        self, action: dict[str, np.ndarray]
+    ) -> tuple[dict[str, Any], float, bool, bool, dict[str, Any]]:
+        self.actions.append(np.asarray(action[_ACTION]))
+        observation = {_FORCES: np.array([1.0, 1.0])}
+        ended = len(self.actions) > self.episode_steps
+        return observation, 0.0, ended, False, {}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _StandInReadings:
+    """A raw log whose every window holds the same readings."""
+
+    def __init__(self) -> None:
+        self.windows = 0
+        self.path: str | None = None
+
+    def window(self, start_s: float, end_s: float) -> np.ndarray:
+        self.windows += 1
+        return _windows()[0]
+
+
+def _run_test(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: _FakeEnv,
+    *,
+    trials: int = 3,
+) -> tuple[Path, Path, _StandInReadings]:
+    """Run the test's agent on the fake environment and raw log.
+
+    Returns the BEACON run, the test's folder and the raw log.
+    """
+    beacon_run = _beacon_run(tmp_path, _TRIALS, _BOUNDARY)
+    out = beacon_run / "repeatability" / "2026-10-28_15-40-12"
+    readings = _StandInReadings()
+
+    def _open(path: str, **_: Any) -> _StandInReadings:
+        readings.path = path
+        return readings
+
+    monkeypatch.setattr(repeatability, "make_env", lambda *args: env)
+    monkeypatch.setattr(repeatability, "RawReadings", _open)
+    config = {
+        "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
+        "forces_topic": _FORCES,
+        "pose_deg": list(_POSE),
+        "joint_range_deg": 5.0,
+        "settle_steps": 2,
+        "window_steps": 3,
+        "neutral_steps": 2,
+        "trials": trials,
+        "raw_log_path": str(tmp_path / "loadcell_raw.csv"),
+        "out_dir": str(out),
+        "test": _test_info(beacon_run),
+    }
+    repeatability.launch_repeatability_agent(
+        config, agents_config=cast(Any, None), network_config=cast(Any, None)
+    )
+    return beacon_run, out, readings
+
+
+def test_each_trial_holds_the_pose_then_rests_at_neutral(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pose, settle, window, then neutral; N times, then the spare step.
+
+    The pose goes out as a fraction of the run's joint range, as every
+    agent's does; each window's readings come from the load cell's raw
+    log the run names.
+    """
+    env = _FakeEnv(episode_steps=3 * (2 + 3 + 2))
+
+    _, _, readings = _run_test(tmp_path, monkeypatch, env)
+
+    pose = np.array(_POSE) / 5.0
+    for trial in range(3):
+        steps = env.actions[7 * trial : 7 * (trial + 1)]
+        assert all(
+            np.allclose(a, pose) for a in steps[:5]
+        ), f"Trial {trial + 1} holds the pose 2 + 3 steps: {steps[:5]}"
+        assert all(
+            np.allclose(a, 0.0) for a in steps[5:]
+        ), f"Then rests at neutral 2 steps: {steps[5:]}"
+    assert len(env.actions) == 3 * 7 + 1, f"Then the spare step: {env.actions}"
+    assert (
+        readings.windows == 3
+    ), f"One window per trial, got {readings.windows}"
+    assert readings.path == str(
+        tmp_path / "loadcell_raw.csv"
+    ), f"The run's raw log: {readings.path}"
+    assert env.closed, "The agent closes its environment"
+
+
+def test_the_test_writes_its_report_in_the_beacon_runs_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every reading of the 3 trials, their summary, test.json, figures."""
+    env = _FakeEnv(episode_steps=3 * 7)
+
+    beacon_run, out, _ = _run_test(tmp_path, monkeypatch, env)
+
+    with (out / repeatability.SUMMARY_CSV).open() as f:
+        summary = list(csv.DictReader(f))
+    assert [s["trial"] for s in summary] == ["1", "2", "3"], summary
+    with (out / repeatability.RAW_CSV).open() as f:
+        raw = list(csv.DictReader(f))
+    assert len(raw) == 3 * len(_windows()[0]), f"Every reading: {raw}"
+    test = json.loads((out / repeatability.TEST_JSON).read_text())
+    assert test == _test_info(beacon_run), f"Got {test}"
+    for name in (repeatability.FORCES_PNG, repeatability.LD_PNG):
+        assert (out / name).stat().st_size > 0, f"{name} must be drawn"
+
+
+def test_a_test_cut_short_keeps_its_finished_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run ends during trial 3: trials 1 and 2 are reported, drawn."""
+    env = _FakeEnv(episode_steps=2 * 7 + 3)
+
+    _, out, _ = _run_test(tmp_path, monkeypatch, env)
+
+    with (out / repeatability.SUMMARY_CSV).open() as f:
+        summary = list(csv.DictReader(f))
+    assert [s["trial"] for s in summary] == ["1", "2"], summary
+    assert (
+        out / repeatability.FORCES_PNG
+    ).stat().st_size > 0, "The finished trials are drawn"
+    assert env.closed, "The agent closes its environment"

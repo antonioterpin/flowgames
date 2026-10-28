@@ -3,13 +3,16 @@
 Check shared observations and actions, PPO and Dreamer training settings,
 reward calculation, launcher selection and shipped presets. BEACON tests
 cover the shared interface, pose timing and default search settings.
+
 """
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -17,13 +20,14 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
+from experiments.foil_control.setup_v1 import optimum, repeatability
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
     build_ppo_agent_config,
+    build_repeatability_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -468,3 +472,171 @@ def test_the_beacon_preset_uses_shared_solver_settings() -> None:
         agent[k] == v for k, v in defaults.items()
     ), "Shared solver settings"
     assert agent["max_episodes"] == agent["budget"], "One candidate per episode"
+
+
+# --------------------------------------------------------------------- #
+# The L/D-max repeatability test
+# --------------------------------------------------------------------- #
+_BEST = [1.0, -2.0, 3.0, -4.0, 5.0, -1.5, 0.5]
+
+
+def _beacon_run(tmp_path: Path, best: list[float]) -> Path:
+    """A BEACON run's folder whose best lift over drag is ``best``'s."""
+    run = tmp_path / "beacon_run"
+    run.mkdir(parents=True)
+    trials = [
+        {
+            "trial_id": f"beacon_000{i}",
+            "params": {f"joint_{j + 1}": a for j, a in enumerate(pose)},
+            "scores": {"lift_mn": lift, "drag_mn": 10.0},
+        }
+        for i, (pose, lift) in enumerate([([0.0] * 7, 10.0), (best, 50.0)])
+    ]
+    (run / "trials.jsonl").write_text(
+        "".join(json.dumps(t) + "\n" for t in trials)
+    )
+    return run
+
+
+def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
+    """The test's config, with test settings unless overridden."""
+    settings: dict[str, Any] = {
+        "beacon_run": str(beacon_run),
+        "trials": 20,
+        "settle_s": 5.0,
+        "window_s": 10.0,
+        "neutral_s": 5.0,
+        "rpm": 300.0,
+        "joint_range_deg": 5.0,
+        "wall_limit_mm": None,
+        "raw_log_path": "run/loadcell_raw.csv",
+        "out_dir": "beacon_run/repeatability/run",
+        "run_dir": "run",
+    }
+    return build_repeatability_agent_config(**{**settings, **overrides})
+
+
+def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
+    tmp_path: Path,
+) -> None:
+    """Held 5 s, every reading over 10 s, neutral 5 s: 150, 300, 150 steps.
+
+    It sees and commands what every agent does; test.json will record
+    the BEACON run, the pose and BEACON's measurement of it, and the
+    test's settings.
+    """
+    beacon_run = _beacon_run(tmp_path, _BEST)
+
+    config = _repeatability(beacon_run)
+
+    expected = {
+        "pose_deg": _BEST,
+        "joint_range_deg": 5.0,
+        "settle_steps": 150,
+        "window_steps": 300,
+        "neutral_steps": 150,
+        "trials": 20,
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "raw_log_path": "run/loadcell_raw.csv",
+        "out_dir": "beacon_run/repeatability/run",
+    }
+    got = {key: config.get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+    assert (
+        config["env_wrapper_config"] == _ppo()["env_wrapper_config"]
+    ), "The test must see and command exactly what PPO does"
+    assert config["test"] == {
+        "beacon_run": str(beacon_run),
+        "ldmax": {
+            "trial_id": "beacon_0001",
+            "pose_deg": _BEST,
+            "lift_mn": 50.0,
+            "drag_mn": 10.0,
+            "lift_to_drag": 5.0,
+        },
+        "rpm": 300.0,
+        "trials": 20,
+        "settle_s": 5.0,
+        "window_s": 10.0,
+        "neutral_s": 5.0,
+        "joint_range_deg": 5.0,
+        "run_dir": "run",
+    }, f"test.json's record, got {config['test']}"
+
+
+def test_a_pose_the_run_cannot_hold_is_refused(tmp_path: Path) -> None:
+    """Outside the run's box, or, with the wall acting, past it.
+
+    The joints would clip or scale it, and the test would not measure the
+    pose BEACON did.
+    """
+    wide = _beacon_run(tmp_path / "wide", [7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="box"):
+        _repeatability(wide, joint_range_deg=5.0)
+
+    far = _beacon_run(tmp_path / "far", [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0])
+    with pytest.raises(ValueError, match="soft wall"):
+        _repeatability(far, joint_range_deg=10.0, wall_limit_mm=25.0)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trials", 0),
+        ("trials", 2.5),
+        ("settle_s", 0.0),
+        ("window_s", -1.0),
+        ("neutral_s", math.nan),
+    ],
+)
+def test_the_tests_count_and_times_are_checked(
+    tmp_path: Path, field: str, value: float
+) -> None:
+    """A whole number of trials, each phase a positive time."""
+    with pytest.raises(ValueError, match=field):
+        _repeatability(_beacon_run(tmp_path, _BEST), **{field: value})
+
+
+def test_the_repeatability_test_launches_through_its_launcher() -> None:
+    """agent0 runs the test's agent on the config it is given."""
+    config = {"pose_deg": _BEST}
+
+    process = build_process_configs(
+        agent_type="repeatability",
+        agent_config=config,
+        propellers=_PROPELLERS,
+        on_overcurrent="stop",
+        max_overcurrent_trips=3,
+        joint_range_deg=5.0,
+        wall_limit_mm=25.0,
+    )[Agents.AGENT_0]
+
+    assert process == {
+        "type": "agent",
+        "launch_fn_name": "launch_repeatability_agent",
+        "config": config,
+    }, f"agent0 must launch the test on its config, got {process}"
+    assert (
+        launcher_fns["launch_repeatability_agent"]
+        is repeatability.launch_repeatability_agent
+    ), "The test's launcher must be registered"
+
+
+def test_the_repeatability_preset_repeats_20_trials_at_300_rpm() -> None:
+    """agent=repeatability: one episode of 5 s, 10 s and 5 s trials.
+
+    The BEACON run is named on the command line.
+    """
+    agent = _composed("agent=repeatability")["agent"]
+
+    expected = {
+        "type": "repeatability",
+        "max_episodes": 1,
+        "beacon_run": None,
+        "rpm": 300.0,
+        "trials": 20,
+        "settle_s": 5.0,
+        "window_s": 10.0,
+        "neutral_s": 5.0,
+    }
+    assert agent == expected, f"The preset must be {expected}, got {agent}"
