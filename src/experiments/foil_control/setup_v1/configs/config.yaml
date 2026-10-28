@@ -20,7 +20,7 @@ propellers:
 storage:
   enabled: true
 
-max_steps_per_episode: 300
+max_steps_per_episode: 1800
 # Seconds the reset waits, once every joint is home and the propellers have
 # their speeds, for the flow and the forces to settle. The first reset
 # starts the flow, after the load cell's startup tare.
