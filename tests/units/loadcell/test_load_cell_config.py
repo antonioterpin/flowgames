@@ -29,6 +29,7 @@ def test_the_defaults_fit_the_setup() -> None:
     ), f"The joints' bus runs at 1 Mbit/s, got {config.bitrate}"
     assert config.filter_configs == [], "No filter unless the YAML asks for one"
     assert config.tare_at_startup is True, "A run tares at startup by default"
+    assert config.raw_log_path is None, "No raw log unless a run asks for one"
     assert (
         config.stale_after_s,
         config.reply_timeout_s,
@@ -154,8 +155,17 @@ def test_every_time_must_be_positive_and_finite(field: str, value: Any) -> None:
         ({"info_topic": ""}, "info_topic"),
         ({"first_episode_number": -1}, "first_episode_number"),
         ({"tare_at_startup": "yes"}, "tare_at_startup"),
+        ({"raw_log_path": ""}, "raw_log_path"),
+        ({"raw_log_path": 3}, "raw_log_path"),
     ],
-    ids=["empty-name", "empty-info-topic", "negative-episode", "string-flag"],
+    ids=[
+        "empty-name",
+        "empty-info-topic",
+        "negative-episode",
+        "string-flag",
+        "empty-raw-log",
+        "number-raw-log",
+    ],
 )
 def test_the_node_fields_are_checked(
     overrides: dict[str, Any], message: str

@@ -18,6 +18,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -457,3 +458,129 @@ def test_stop_survives_a_load_cell_that_will_not_close(
     node.stop()
 
     assert node.is_stopping, "stop() must mark the node stopping anyway"
+
+
+# --------------------------------------------------------------------- #
+# The raw log
+# --------------------------------------------------------------------- #
+def _raw_rows(path: Path) -> list[list[float]]:
+    """The raw log's readings: time, lift, drag."""
+    return [
+        [float(v) for v in line.split(",")]
+        for line in path.read_text().splitlines()[1:]
+    ]
+
+
+def test_the_raw_log_keeps_every_reading_nan_included(
+    make_publisher: Callable[..., Any], tmp_path: Path
+) -> None:
+    """Every reading the driver hands on, as it arrives, filter or not.
+
+    The first is the one the driver hands on as it opens; the lost one is
+    kept as NaN, though the published value skips it. Each row carries
+    the time it arrived on the machine's monotonic clock.
+    """
+    path = tmp_path / "loadcell_raw.csv"
+    before = time.monotonic()
+    node, load_cell, _ = make_publisher(
+        raw_log_path=str(path), **_with_average(2)
+    )
+
+    load_cell.hand(1.0, 2.0)
+    load_cell.hand(math.nan, math.nan)
+    load_cell.hand(3.0, 4.0)
+    after = time.monotonic()
+
+    rows = _raw_rows(path)
+    readings = [row[1:] for row in rows]
+    assert np.allclose(
+        readings,
+        [[0.5, 0.5], [1.0, 2.0], [np.nan, np.nan], [3.0, 4.0]],
+        equal_nan=True,
+    ), f"Every raw reading, in order, NaN kept: {readings}"
+    times = [row[0] for row in rows]
+    assert times == sorted(times), f"Arrival times in order, got {times}"
+    assert (
+        before <= times[0] <= times[-1] <= after
+    ), f"Arrival times on the monotonic clock, within the test: {times}"
+    assert node.get_forces() == pytest.approx(
+        [2.0, 3.0]
+    ), "The published value still skips the NaN and averages the rest"
+
+
+def test_without_a_raw_log_path_nothing_is_written(
+    make_publisher: Callable[..., Any], tmp_path: Path
+) -> None:
+    """The raw log is off unless a run names its file."""
+    _, load_cell, _ = make_publisher()
+
+    load_cell.hand(1.0, 2.0)
+
+    assert not list(tmp_path.iterdir()), "No file is written"
+
+
+def test_stopping_the_node_closes_the_raw_log(
+    make_publisher: Callable[..., Any], tmp_path: Path
+) -> None:
+    """A reading after the stop is not written, and raises nothing."""
+    path = tmp_path / "loadcell_raw.csv"
+    node, load_cell, _ = make_publisher(raw_log_path=str(path))
+
+    node.stop()
+    load_cell.hand(9.0, 9.0)
+
+    assert [row[1:] for row in _raw_rows(path)] == [
+        [0.5, 0.5]
+    ], "Only the reading before the stop"
+
+
+def test_a_raw_log_that_cannot_be_written_ends_the_run(
+    make_publisher: Callable[..., Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The readings a run asked for are missing: the run must not go on.
+
+    The write fails on the driver's thread; the next health check says so.
+    """
+    node, load_cell, _ = make_publisher(
+        raw_log_path=str(tmp_path / "loadcell_raw.csv")
+    )
+
+    def _full(*_: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(node._raw_log, "write", _full)
+    load_cell.hand(1.0, 2.0)
+
+    with pytest.raises(RuntimeError, match="raw log"):
+        node.check_health()
+
+
+def test_a_raw_log_that_cannot_be_opened_signals_fatal(
+    empty_network_config: TinyNetworkConfig, tmp_path: Path
+) -> None:
+    """A run that asked for the readings ends at once, saying why."""
+    (tmp_path / "taken").write_text("a file, not a folder")
+    config = LoadCellConfig.from_config(
+        {
+            "name": "load_cell",
+            "raw_log_path": str(tmp_path / "taken" / "raw.csv"),
+        }
+    )
+    fatal = MagicMock()
+
+    with (
+        patch(f"{_PUBLISHER}.ComponentNode.__init__", return_value=None),
+        patch(f"{_PUBLISHER}.get_load_cell") as get_load_cell,
+        patch.object(LoadCellPublisher, "fatal", fatal),
+        patch.object(LoadCellPublisher, "terminated", MagicMock()),
+        pytest.raises(FileExistsError),
+    ):
+        LoadCellPublisher(config, empty_network_config, topic=_TOPIC)
+
+    assert fatal.call_args is not None, "The node must signal fatal"
+    assert "Load cell could not start" in str(
+        fatal.call_args
+    ), f"fatal must carry the reason, got {fatal.call_args}"
+    get_load_cell.assert_not_called()
