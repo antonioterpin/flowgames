@@ -292,6 +292,39 @@ Data-collection timeouts include the reset step, topic, and age of the last
 message. A failed episode transition requests normal bounded shutdown so
 component finalizers can flush their logs.
 
+### Garbage collection
+
+By default, the environment disables Python's automatic cyclic garbage
+collection during episodes (`"gc_off_during_episodes": True`). Full heap
+scans can otherwise stall topic callbacks for hundreds of milliseconds.
+Each episode boundary re-enables GC and collects the previous episode's
+unreachable cycles. After reset and agent readiness, a final collection runs
+before the episode clock and component start signals; GC stays disabled
+until the next boundary. Shutdown re-enables GC and collects even when the
+last episode has no following reset.
+
+Every explicit collection logs `timing/gc_<phase>_collect_s`,
+`timing/gc_<phase>_collected_objects`, and `timing/gc_<phase>_tracked_objects`
+for `<phase>` in `reset` (episode boundary), `episode_start` (final
+pre-episode collection), and `shutdown`. A growing post-collection tracked count is evidence
+to investigate retained objects, not proof of their owner or a memory leak.
+This policy does not freeze or unfreeze the heap. Reference counting still
+releases noncyclic garbage during episodes; unreachable cycles can accumulate
+until the next boundary. The policy applies to the environment process, not
+to its component or agent processes. Shutdown restores GC under a lock: an
+episode transition that outlives shutdown cannot disable it again.
+
+Startup (after the first pre-episode collection), every episode boundary
+(after any collection), and shutdown also log process memory under
+`memory/`: `memory/<name>_rss_b` and `memory/<name>_uss_b` (bytes) for the
+environment and for each spawned component or agent process, sampled from the
+environment with `psutil`. Compare the same series across episodes to spot a
+leak in any process; a component that has already exited is skipped. GC-tracked
+object counts are only available for the environment process.
+
+Set `"gc_off_during_episodes": False` to leave GC control to the caller,
+including when the caller has already disabled it.
+
 ### Reset sequence details
 
 The `reset_spec` is a **list of phases**, where each phase is a **list of tuples**:

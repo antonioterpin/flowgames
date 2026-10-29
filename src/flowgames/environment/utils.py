@@ -40,6 +40,7 @@ OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "component_startup_timeout_s": (int, float),
     "component_ready_timeout_s": (int, float),
     "data_collection_timeout_s": (int, float),
+    "gc_off_during_episodes": bool,
 }
 
 LIFECYCLE_TIMEOUT_KEYS = (

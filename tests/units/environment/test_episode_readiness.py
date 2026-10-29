@@ -38,6 +38,7 @@ def _stub_env(*agents: str) -> Any:
     env._rpc_calls_active = 0
     env._last_on_topic_time_locks = {}
     env._log = lambda **_kwargs: None
+    env.gc_off_during_episodes = False
     return env
 
 
