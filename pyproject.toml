@@ -123,7 +123,7 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-flow-gym-suite = { git = "https://github.com/fbanelli/flowgym.git", rev = "da77b4ebf024718b82ee1f7a771c1e0b005e7732" }
+flow-gym-suite = { git = "https://github.com/fbanelli/flowgym.git", rev = "dd7a40dd70a5806f185ba6c7b3413318d6bdd35d" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]
