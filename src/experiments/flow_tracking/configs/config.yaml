@@ -1,0 +1,66 @@
+defaults:
+  - _self_
+
+# Versioned FlowGym checkpoint URI or local checkpoint directory.
+flow_estimator_checkpoint: ???
+flow_estimator: pinball_dis_router
+viewer: false
+viewer_views: [flow, tracking, motors]
+
+cylinders:
+  cylinder_ids: [3, 4, 5]
+propellers:
+  prop_ids: [8, 20]
+  prop_speeds_rpm: [-200, 200]
+cylinder_max_rpm: 150.0
+max_steps_per_episode: 1800
+reset_settle_s: 60.0
+
+flow_tracking:
+  targets: [-2.0, 0.0]
+  bottom_target: -2.0
+  switch_period_s: 30.0
+  episode_seconds: 60.0
+  flow_scale: 4.0
+
+agent:
+  max_episodes: 20
+  load_model: null
+  eval: false
+  dreamer_configs: [flowgames, size25m]
+  dreamer_overrides:
+    seed: 0
+    run.log_every: 10
+
+storage:
+  enabled: true
+  image_period_s: 0.001
+  flow_period_s: 0.001
+  wandb_payloads: false
+
+vision:
+  flow_input_height: 896
+  flow_input_width: 1028
+  flow_height: 16
+  flow_width: 16
+  gpu: 1
+  preallocate: false
+  publish:
+    image: false
+    flow: true
+  log:
+    flow: true
+  flow_filter_configs:
+    - type: AverageFilter
+      parameters: {window_size: 3}
+  ff_estimator_config:
+    load_from: ${flow_estimator_checkpoint}
+
+hydra:
+  job:
+    name: flow_tracking
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}
