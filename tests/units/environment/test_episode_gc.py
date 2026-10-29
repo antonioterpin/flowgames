@@ -141,10 +141,13 @@ def test_episode_gc_policy_and_collection_precedes_start(
             1
         }, "Reset collections must finish before the next start signal."
         assert {
-            "gc_reset_collect_s",
-            "gc_collected_objects",
-            "gc_tracked_objects",
-            "gc_episode_start_s",
+            f"gc_{phase}_{metric}"
+            for phase in ("reset", "episode_start")
+            for metric in (
+                "collect_s",
+                "collected_objects",
+                "tracked_objects",
+            )
         } <= logged.keys(), "Collection timing and heap size must be logged."
     else:
         assert (
@@ -308,3 +311,30 @@ def test_reset_memory_skips_vanished_components(
     env._prepare_episode_transition(wait_for_done_delivery=False)
     assert "gone_rss_b" not in logged["memory"], "Dead pids are skipped."
     assert logged["memory"]["env_rss_b"] > 0, "Env memory is still logged."
+
+
+def test_setup_and_close_log_memory_and_shutdown_collection(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single-episode run still samples memory and logs its collections."""
+    env = make_env()
+    logged: dict[str, dict[str, float]] = {}
+    samples: list[str] = []
+    env._log = lambda **kw: logged.setdefault(kw["prefix"], {}).update(
+        kw["values"]
+    )
+    sample = env._log_process_memory
+    monkeypatch.setattr(
+        env, "_log_process_memory", lambda: (samples.append("x"), sample())
+    )
+    monkeypatch.setattr(env, "_dispatch_component_command", lambda **_: None)
+    env.setup()
+    assert samples, "Startup must sample memory without needing a reset."
+    assert "env_rss_b" in "".join(logged["memory"]), "Env memory is logged."
+    env.close()
+    assert len(samples) >= 2, "Shutdown must sample memory too."
+    assert {
+        "gc_shutdown_collect_s",
+        "gc_shutdown_collected_objects",
+        "gc_shutdown_tracked_objects",
+    } <= logged["timing"].keys(), "Shutdown collection must be reported."

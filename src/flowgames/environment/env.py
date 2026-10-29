@@ -85,6 +85,26 @@ class _DataCollectionProgress:
 # so there is no shared memory concurrency to worry about.
 loggers: dict[str, Loggers] = {}
 
+
+def _collect_garbage(phase: str) -> dict[str, float]:
+    """Run a full collection and report what it did.
+
+    Args:
+        phase: Boundary name used as the metric key infix.
+
+    Returns:
+        Collected count, duration, and post-collection tracked-object count.
+        A tracked count that grows across episodes means objects are retained.
+    """
+    start = time.perf_counter()
+    collected = gc.collect()
+    return {
+        f"gc_{phase}_collect_s": time.perf_counter() - start,
+        f"gc_{phase}_collected_objects": collected,
+        f"gc_{phase}_tracked_objects": len(gc.get_objects()),
+    }
+
+
 # Time interval (in seconds) between logging messages while waiting for
 # components/data in the environment.
 # This controls how frequently status updates are printed during long-running
@@ -618,7 +638,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Return a new TinyNetworkConfig with updated nodes and connections
         return TinyNetworkConfig(nodes=nodes, connections=connections)
 
-    def setup(self) -> None:
+    def setup(self) -> None:  # noqa: PLR0915 - ordered startup
         """Sets up the environment with the given state."""
         logger = loggers[self.name].summary
 
@@ -719,6 +739,9 @@ class FlowGamesEnvironment(FlowGamesNode):
             "Sending start_episode command to all components to begin episode."
         )
         self._suspend_episode_gc()
+        # Single-episode runs never reach a reset boundary, so sample the
+        # components here, once they are up and after the collection.
+        self._log_process_memory()
         episode_start_time = time.perf_counter()
         self._t0_episode = episode_start_time
         start_episode_cmd = FlowGamesCmd(
@@ -1373,11 +1396,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         }
         if self.gc_off_during_episodes:
             gc.enable()
-            start_gc = time.perf_counter()
-            log_dict["gc_collected_objects"] = gc.collect()
-            log_dict["gc_reset_collect_s"] = time.perf_counter() - start_gc
-            # A count that grows across episodes means objects are retained.
-            log_dict["gc_tracked_objects"] = len(gc.get_objects())
+            log_dict.update(_collect_garbage("reset"))
         self._log(
             logger_id=self.name,
             level="summary",
@@ -1421,16 +1440,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         with self._gc_lock:
             if self._gc_shutdown:
                 return
-            start_gc = time.perf_counter()
             # Disabling automatic GC is sufficient; freezing the heap would
             # also hide these objects from explicit collections by callers.
             gc.disable()
-            gc.collect()
+            values = _collect_garbage("episode_start")
         self._log(
             logger_id=self.name,
             level="summary",
             prefix="timing",
-            values={"gc_episode_start_s": time.perf_counter() - start_gc},
+            values=values,
         )
 
     def _resume_episode_transition(self) -> None:
@@ -1731,7 +1749,14 @@ class FlowGamesEnvironment(FlowGamesNode):
                 self._gc_shutdown = True
                 gc.enable()
                 # The last episode has no reset to reclaim its cyclic garbage.
-                gc.collect()
+                shutdown_gc = _collect_garbage("shutdown")
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values=shutdown_gc,
+            )
+            self._log_process_memory()
 
         start_time_close = time.perf_counter()
 
