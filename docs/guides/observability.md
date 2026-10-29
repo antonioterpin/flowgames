@@ -87,6 +87,14 @@ observation and action at every step -- which is exactly what the episodic
 logger captures, on a per-episode time axis so repeated episodes line up and
 can be compared.
 
+### Payload logger lifetime
+
+Payload loggers are cached for the current component and active episode.
+Stopping an episode releases its payload logger, including final shutdown;
+the summary payload logger remains available across episodes. Creating a
+new component logging context clears the prior payload cache. Queued
+payloads remain owned by the logging transport until delivered or discarded.
+
 ### Why this matters
 
 Active flow control produces *counter-intuitive dynamics*. A control action can
@@ -123,15 +131,33 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
   `custom_step={"time": now - start_time}` (seconds since run or episode
   start). A wall-time axis (not a raw step counter) is what lets series from
   *different nodes and different episodes* be aligned and overlaid.
-- **Array sanitization** -- on the environment's observation/measurement
-  logging path (`_sanitize_log_value` in
-  [`environment/env.py`](../../src/flowgames/environment/env.py)), large
-  numeric arrays (flow fields, image stats) are reduced to summary statistics
-  before logging, so a high-rate node does not flood W&B with full tensors.
-  `mean`, `min`, and `max` are always included; the more expensive reductions
-  are size-gated -- `median` only when `H,W ≤ 128` and `std` only when
-  `H,W ≤ 256` (for 3D/4D arrays the `H,W` dims are checked, channels/batch
-  ignored). `log_value` itself performs no reduction.
+- **Array sanitization** -- the environment's observation/measurement path
+  (`_sanitize_log_value` in
+  [`environment/env.py`](../../src/flowgames/environment/env.py)) summarizes
+  image arrays and numeric or boolean vectors longer than 64 elements before
+  sending them to Goggles. Short vectors keep indexed metrics. Agent
+  observations retain their original values and shapes; `log_value` itself
+  performs no reduction.
+
+### Large observation summaries
+
+Goggles' dictionary logger expands a vector into one scalar event per element.
+A 1,026-value observation at 30 Hz therefore requests 30,780 events/s before
+other metrics. Summarizing large vectors keeps logging volume independent of
+packet length. Full payload capture remains the producing component's
+responsibility.
+
+Summaries always include `mean`, `min`, and `max`. Reduction budgets are:
+
+| Array shape | Include `median` | Include `std` |
+|---|---|---|
+| Vector longer than 64 elements | Up to 16,384 elements | Up to 65,536 elements |
+| Image-like array (2-D, 3-D, or 4-D) | Both `H,W` at most 128 | Both `H,W` at most 256 |
+
+For 3-D/4-D arrays, the image dimensions determine the budget; channels and
+batch dimensions do not. Dashboards that used indexed metrics for vectors
+longer than 64 elements should use the summary keys or the producer's full
+payload recording.
 
 ### Standard prefixes / keys
 
@@ -251,6 +277,39 @@ GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock uv run python -m ...
 
 The path only needs to be unique per running process. This is about *transport
 isolation*, separate from the W&B *grouping* above.
+
+---
+
+## Troubleshooting memory growth
+
+Measure the environment and Goggles logging host separately. Record process
+identity, RSS, queue depths, drop counts, payload shapes, and logging rates at
+matching episode boundaries. The environment's send queue and the logging
+host's handler queue are independent; an empty client queue does not establish
+that storage has caught up. FlowGames' per-subscriber Portal transport metrics
+above describe a separate delivery path from these Goggles queues.
+
+| Observation | Owner to inspect | Next check |
+|---|---|---|
+| Client send queue grows | Serialized frames waiting for transmission | Check events per observation and producer rate; summarize large vectors. |
+| Host queue grows while the client drains | Events waiting for handlers or storage | Measure handler throughput and payload encoding cost; compare requested and saved samples. |
+| Objects survive collection after queues drain | Caches, callbacks, idle worker locals, or class-level JITs with static `self` | Inspect type-count deltas and references; use weak references to verify discarded instances are collectible. |
+| RSS grows without comparable tracked-object growth | Native buffers, device allocations, or allocator caches | Profile those allocations separately; Python object counts do not cover them. |
+
+Garbage collection cannot reclaim reachable queue entries or cache-owned
+objects. Compare counts after collection at equivalent reset boundaries, and
+retain counts or weak references in the profiler rather than lists of heap
+objects that would keep them alive.
+
+Queue limits that drop overflow require an explicit data-loss policy. An
+event-count limit does not bound bytes or prove complete capture. Validate
+saved sequence IDs and acquisition timestamps across episode stop and
+shutdown when complete recording is required.
+
+The dated reproduction measurements and historical hardware limitations live
+in [PR #336](https://github.com/antonioterpin/flowgames/pull/336), linked to
+[environment retention #326](https://github.com/antonioterpin/flowgames/issues/326)
+and [camera storage #328](https://github.com/antonioterpin/flowgames/issues/328).
 
 ---
 

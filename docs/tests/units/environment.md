@@ -2,6 +2,7 @@
 
 | File / Folder | What it tests |
 |---|---|
+| `test_observation_logging.py` | Large vectors and image observations emit bounded summary metrics, short motor/action vectors preserve per-channel values, reduction budgets hold, and original observations remain unchanged. |
 | `test_state.py` | `FlowGamesEnvironmentState` immutability and structural sharing |
 | `test_state_methods.py` | The same state's mutators and inspectors: `crashed_processes` exit-code mapping, `kill_process` pruning every dict, component-status and per-agent updates, the `extra` helpers, and untracked `add_process(track_status=False)` |
 | `test_types.py` | JAX PyTree compatibility of `FlowGamesAction`/`FlowGamesFeedback`, `FlowGamesInfo` state semantics, `FlowGamesCmd` roundtrips |

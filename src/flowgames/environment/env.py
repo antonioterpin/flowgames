@@ -57,6 +57,8 @@ from flowgames.transport import FlowGamesNode, wait_for_delivery
 from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
 from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
+_MAX_LOG_VECTOR_SIZE = 64
+
 
 class Loggers(NamedTuple):
     """Goggles loggers for an environment or agent."""
@@ -1902,18 +1904,22 @@ class FlowGamesEnvironment(FlowGamesNode):
     def _sanitize_log_value(self, value: ObservationValue) -> Any:
         """Return a compact logging representation for heavy payloads.
 
-        In particular, image-like numpy arrays are represented as lightweight
-        metadata instead of logging full content.
+        Image arrays and vectors longer than 64 values are summarized, so
+        packed observations cannot emit thousands of scalar log events.
 
         Raises:
-            TypeError: If a 2D+ numpy array is non-numeric. This case is not
-                supported for log sanitization.
+            TypeError: If an array requiring summaries is neither numeric
+                nor boolean.
         """
         if isinstance(value, np.ndarray):
-            if value.ndim <= 1:
+            if value.ndim == 0 or (
+                value.ndim == 1 and value.size <= _MAX_LOG_VECTOR_SIZE
+            ):
                 return value
 
-            if np.issubdtype(value.dtype, np.number):
+            if np.issubdtype(value.dtype, np.number) or np.issubdtype(
+                value.dtype, np.bool_
+            ):
                 stats: dict[str, float] = {
                     # numpy stub FP (value is np.number); reductions are safe.
                     "mean": float(np.mean(value)),  # pyright: ignore
@@ -1925,11 +1931,13 @@ class FlowGamesEnvironment(FlowGamesNode):
                 # Median/std are acceptable while they stay below 100us,
                 # so we gate them by shape.
                 # Policy:
+                # - 1D (N,): use the corresponding 2D element-count budget.
                 # - 2D (H, W): check H/W.
                 # - 3D (H, W, C): check H/W, ignore C.
                 # - 4D (B, H, W, C): check H/W (2nd and 3rd dims).
                 median_allowed = (
-                    (value.ndim == 2 and shape[0] <= 128 and shape[1] <= 128)
+                    (value.ndim == 1 and value.size <= 128 * 128)
+                    or (value.ndim == 2 and shape[0] <= 128 and shape[1] <= 128)
                     or (value.ndim == 3 and shape[0] <= 128 and shape[1] <= 128)
                     or (value.ndim == 4 and shape[1] <= 128 and shape[2] <= 128)
                 )
@@ -1937,7 +1945,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                     stats["median"] = float(np.median(value))  # pyright: ignore
 
                 std_allowed = (
-                    (value.ndim == 2 and shape[0] <= 256 and shape[1] <= 256)
+                    (value.ndim == 1 and value.size <= 256 * 256)
+                    or (value.ndim == 2 and shape[0] <= 256 and shape[1] <= 256)
                     or (value.ndim == 3 and shape[0] <= 256 and shape[1] <= 256)
                     or (value.ndim == 4 and shape[1] <= 256 and shape[2] <= 256)
                 )
@@ -1947,7 +1956,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 return stats
 
             raise TypeError(
-                "2D+ non-numeric numpy arrays are not supported in "
+                "Non-numeric numpy arrays requiring summaries are "
+                "not supported in "
                 "observation logging"
             )
 
