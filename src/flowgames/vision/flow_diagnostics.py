@@ -1,5 +1,6 @@
 """Validation for optional companion arrays published with each flow field."""
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,9 +21,21 @@ def _validate_scalars(settings: dict[str, Any]) -> None:
         ValueError: If a numeric parameter is out of range.
     """
     support = settings.get("support", {})
+    correlation = settings.get("correlation", {})
+    for group, name, value in (
+        ("support", "threshold", support.get("threshold", 0.0)),
+        ("support", "sigma", support.get("sigma", 0.0)),
+        ("correlation", "min_variance", correlation.get("min_variance", 1.0)),
+    ):
+        if not math.isfinite(value):
+            raise ValueError(f"flow_diagnostics.{group}.{name} must be finite.")
     if support.get("sigma", 0) < 0:
         raise ValueError("flow_diagnostics.support.sigma must be >= 0.")
-    correlation = settings.get("correlation", {})
+    border = support.get("border", 0)
+    if not isinstance(border, int) or isinstance(border, bool) or border < 0:
+        raise ValueError(
+            "flow_diagnostics.support.border must be a nonnegative integer."
+        )
     window_size = correlation.get("window_size", 15)
     if (
         not isinstance(window_size, int)

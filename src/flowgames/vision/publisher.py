@@ -867,11 +867,15 @@ class ImagePublisher(ComponentNode):
             first = np.asarray(self.ff_preprocess_fn(image1[jnp.newaxis])[0])
             second = np.asarray(self.ff_preprocess_fn(image2[jnp.newaxis])[0])
         if settings.get("density_topic"):
-            support = particle_support_mask(
-                first,
-                second,
-                target_shape=(self.flow_height, self.flow_width),
-                **settings.get("support", {}),
+            # The flowgym diagnostics return JAX arrays, which Portal cannot
+            # serialize.
+            support = np.asarray(
+                particle_support_mask(
+                    first,
+                    second,
+                    target_shape=(self.flow_height, self.flow_width),
+                    **settings.get("support", {}),
+                )
             )
             self.publish(topic=settings["density_topic"], message=support)
         if settings.get("correlation_topic"):
