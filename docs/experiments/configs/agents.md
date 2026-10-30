@@ -63,6 +63,8 @@ obs_specs = {
 
 Topics are strings that match the topics published by your nodes (defined in the network config).
 
+Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)` mapping (agent ID → topic list). Declare reward dependencies explicitly, even when already in `obs_spec`.
+
 ### Example from drag_control
 
 ```python
@@ -270,6 +272,7 @@ agents_config = AgentsConfig.make(
                                            # agent IDs to reward fns
     obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to
                                            # observation topics
+    reward_specs: dict[str, list[str]] | None = None,  # Per-agent reward topics
     filters_config: dict | str | None = None,      # Path to YAML file or dict
                                                    # (optional)
     # Dict mapping agent IDs to VideoLogSpec mappings (optional)

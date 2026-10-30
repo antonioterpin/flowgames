@@ -2466,11 +2466,12 @@ class FlowGamesEnvironment(FlowGamesNode):
         start_time_get_obs = time.perf_counter()
 
         try:
-            state = self.state
             agent_cfg = self.agents_config.agents[agent_id]
 
             start_fsm = time.perf_counter()
             outcome = self.fsm.on_obs_requested(agent_id)
+            # Snapshot after readiness to include confirmed measurements.
+            state = self.state
 
             log_dict = {
                 "fsm_on_obs_requested_s": time.perf_counter() - start_fsm

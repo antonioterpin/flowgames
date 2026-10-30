@@ -196,7 +196,7 @@ def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
     # in all observation specs, to avoid deadlocks (i.e. an agent waiting for
     # obs that never arrive)
     for agent_id, agent_cfg in agents_config.agents.items():
-        for topic in agent_cfg.obs_spec:
+        for topic in [*agent_cfg.obs_spec, *agent_cfg.reward_spec]:
             if (
                 topic not in env_subscribes
                 and topic not in env_publishes

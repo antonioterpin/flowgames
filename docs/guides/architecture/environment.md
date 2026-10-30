@@ -129,7 +129,7 @@ Per-agent phases define what an agent is allowed to do:
 
 Phases are stable until an explicit FSM event triggers a transition.
 
-**Special case (agents with empty `obs_spec`):** Agents that do not require observations may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `obs_barrier = false`, or when `obs_barrier = true` and all agents have empty `obs_spec`.
+**Special case (agents with empty `obs_spec` and `reward_spec`):** Agents that do not require observations or reward topics may be treated as immediately ready for the first cycle, because there is nothing to block on. This immediate transition happens when `obs_barrier = false`, or when `obs_barrier = true` and all sync-obs agents have empty `obs_spec` and `reward_spec`.
 
 **Special case (`async_obs` agents):** these agents never enter the phase cycle at all. They are initialized to `WAITING_FOR_OBS` and never leave it: `on_obs_requested` answers them before the readiness check and returns `RETURN_OBS` unconditionally, and the environment skips `on_obs_consumed` for them. Two consequences:
 
@@ -180,6 +180,8 @@ The mixed configurations (sync actions + async observations, or vice versa) foll
 ### Sync / async semantics
 
 The semantics of synchronous and asynchronous actions and observations are defined at the workflow level in [communication.md](communication.md). At the environment level, they are enforced exclusively through FSM transitions and permissions.
+
+Observations can complete only after every `reward_spec` topic has arrived at least once per episode; `obs_spec` requires fresh measurements each cycle.
 
 ### Thread safety
 

@@ -53,6 +53,12 @@ class FlowGamesFSM:
             for agent_id, cfg in agents_config.agents.items()
         }
 
+        # For each agent, which reward topics are required
+        self._reward_required = {
+            agent_id: set(cfg.reward_spec)
+            for agent_id, cfg in agents_config.agents.items()
+        }
+
         # Thread safety
         self._lock = FlowGamesLockManager(
             agent_ids=self._agent_ids,
@@ -77,9 +83,12 @@ class FlowGamesFSM:
         with self._lock.lock_all(mode="write"):
             # Start-of-episode: agents must first receive an observation
             # (reset semantics).
-            # Agents with empty obs_spec are immediately ready.
+            # Agents with empty obs_spec and reward_spec are immediately ready.
             self._phase: dict[str, AgentPhase] = {}
             self._obs_ready_agents: dict[str, bool] = {}
+            self._reward_received: dict[str, set[str]] = {
+                agent_id: set() for agent_id in self._agent_ids
+            }
 
             for agent_id in self._agent_ids:
                 self._phase[agent_id] = AgentPhase.WAITING_FOR_OBS
@@ -87,7 +96,10 @@ class FlowGamesFSM:
                 if agent_id in self._async_obs_ids:
                     # Async-obs agents never enter the obs phase cycle.
                     continue
-                if not self._obs_required[agent_id]:
+                if not (
+                    self._obs_required[agent_id]
+                    or self._reward_required[agent_id]
+                ):
                     if self._obs_barrier:
                         # ready, but wait for barrier
                         self._obs_ready_agents[agent_id] = True
@@ -253,7 +265,11 @@ class FlowGamesFSM:
             self._obs_received[agent_id].clear()
 
             # agents with no obs requirements
-            if not self._obs_required[agent_id]:
+            if (
+                not self._obs_required[agent_id]
+                and self._reward_required[agent_id]
+                == self._reward_received[agent_id]
+            ):
                 if self._obs_barrier:
                     self._obs_ready_agents[agent_id] = True
                 else:
@@ -262,8 +278,13 @@ class FlowGamesFSM:
         # if an agent with no obs requirements is the last to apply action
         # and all the other agents have already received their obs,
         # we need to release the obs barrier
-        if not self._obs_required[agent_id] and self._obs_barrier:
-            with self._lock.lock_all(mode="write"):
+        with self._lock.lock_all(mode="write"):
+            if (
+                not self._obs_required[agent_id]
+                and self._reward_required[agent_id]
+                == self._reward_received[agent_id]
+                and self._obs_barrier
+            ):
                 self._try_release_obs_barrier()
 
         return FSMOutcome(FSMOutcomeType.NO_OP)
@@ -292,6 +313,10 @@ class FlowGamesFSM:
             of this observation.
         """
         with self._lock.lock_all(mode="write"):
+            for agent_id, required in self._reward_required.items():
+                if topic in required:
+                    self._reward_received[agent_id].add(topic)
+
             # Async-obs agents: record freshness only (no phase transitions);
             # consumed and cleared by on_obs_requested. A fresh value un-marks
             # "shown", so the topic counts as fresh again on the next poll.
@@ -307,12 +332,14 @@ class FlowGamesFSM:
                     continue
                 if phase != AgentPhase.WAITING_FOR_OBS:
                     continue
-                if topic not in self._obs_required[agent_id]:
-                    continue
+                if topic in self._obs_required[agent_id]:
+                    self._obs_received[agent_id].add(topic)
 
-                self._obs_received[agent_id].add(topic)
-
-                if self._obs_received[agent_id] == self._obs_required[agent_id]:
+                if (
+                    self._obs_received[agent_id] == self._obs_required[agent_id]
+                    and self._reward_required[agent_id]
+                    == self._reward_received[agent_id]
+                ):
                     self._obs_ready_agents[agent_id] = True
 
             # -------- sync vs async obs --------
@@ -369,20 +396,24 @@ class FlowGamesFSM:
         # gate.
         if agent_id in self._async_obs_ids:
             with self._lock.lock_agent(agent_id, mode="write"):
-                received = self._obs_received[agent_id]
+                obs_received = self._obs_received[agent_id]
+                reward_received = self._reward_received[agent_id]
                 seen = self._shown[agent_id]
-                complete = received == self._obs_required[agent_id]
-                fresh = tuple(sorted(received - seen))
-                pending = tuple(sorted(received & seen))
+                complete = (
+                    obs_received == self._obs_required[agent_id]
+                    and self._reward_required[agent_id] == reward_received
+                )
+                fresh = tuple(sorted(obs_received - seen))
+                pending = tuple(sorted(obs_received & seen))
                 if complete:
                     # The full package: consume it and reset the baseline so the
                     # next cycle's arrivals start fresh.
-                    received.clear()
+                    obs_received.clear()
                     seen.clear()
                 else:
                     # Glimpsed in an incomplete poll; remember for pending
                     # until the package completes.
-                    seen |= received
+                    seen |= obs_received
                 return FSMOutcome(
                     FSMOutcomeType.RETURN_OBS,
                     agent_id=agent_id,
