@@ -65,6 +65,7 @@ def build_agents_config(mode: str) -> AgentsConfig:
         async_action_agents={Agents.AGENT_0},
         game={Agents.AGENT_0: mode},
         obs_specs={Agents.AGENT_0: list(_OBS_SHAPES)},
+        reward_specs={Agents.AGENT_0: [Topics.LOADCELL_FORCES]},
         video_logs=None,
     )
 
