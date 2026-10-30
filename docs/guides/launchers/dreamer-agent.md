@@ -24,9 +24,9 @@ Validated by `utils.input_checks` before anything starts.
 - `dreamer_configs` (list[str]): Dreamer config blocks to merge, in order
   (e.g., `["flowgames", "size25m"]`)
 - `logdir` (str): Directory template for checkpoints and logs
-  (`{timestamp}` is substituted)
+  (`{timestamp}` is substituted); checkpoints are saved under
+  `<logdir>/ckpt/agent` and `<logdir>/ckpt/agent_best`
 - `total_timesteps` (int): Episodes times steps per episode, for logging
-- `model_save_path` (str): Path the run persists its model under
 - `verbose` (int): Verbosity level
 
 #### Optional
@@ -47,7 +47,7 @@ Blocks are merged onto the `defaults` of the fork's
 
 | block | effect |
 | --- | --- |
-| `flowgames` | the FlowGames task: one physical environment on the parallel runner, logical JAX device 0, two conv stages for the flow grid, episode-boundary checkpoints (`ckpt/agent`, `ckpt/agent_best`), quiet init |
+| `flowgames` | the FlowGames task: one physical environment on the parallel runner, logical JAX device 0 for policy and device 1 for training, two conv stages for the flow grid, episode-boundary checkpoints (`ckpt/agent`, `ckpt/agent_best`), quiet init |
 | `policy_sync_episode` | the acting policy picks up learner parameters only at episode ends (`jax.policy_sync_mode: episode`); the default installs them after every step, and `jax.policy_sync_mode: steps` with `jax.policy_sync_steps: N` refreshes every N steps |
 
 Every key must exist in the fork's defaults; a typo fails fast.
@@ -73,7 +73,6 @@ config = {
         },
     },
     "total_timesteps": 100000,
-    "model_save_path": "models/dreamer_flowgames.zip",
     "dreamer_configs": ["flowgames", "size25m", "policy_sync_episode"],
     "dreamer_overrides": {},
     "logdir": "logs/dreamer_experiments/{timestamp}",

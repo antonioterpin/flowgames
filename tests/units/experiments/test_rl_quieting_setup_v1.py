@@ -257,7 +257,6 @@ def test_unsupported_agent_is_rejected() -> None:
             vision_overrides=None,
             max_episodes=1,
             max_steps_per_episode=1,
-            model_save_path="/tmp/m",
             logdir="/tmp/l",
         )
 

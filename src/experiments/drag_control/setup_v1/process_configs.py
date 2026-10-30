@@ -187,7 +187,6 @@ def build_process_configs(
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
-            model_save_path=model_save_path,
             logdir=logdir,
             model_load_path=agent_load_model,
             dreamer_configs=dreamer_configs,
