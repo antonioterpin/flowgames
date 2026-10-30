@@ -132,7 +132,6 @@ def build_dreamer_agent_config(
     *,
     max_episodes: int,
     max_steps_per_episode: int,
-    model_save_path: str,
     logdir: str,
     dreamer_configs: Sequence[str],
     dreamer_overrides: Mapping[str, Any] | None = None,
@@ -147,7 +146,6 @@ def build_dreamer_agent_config(
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets the run's steps.
         max_steps_per_episode: Number of steps per episode.
-        model_save_path: Path where the trained model is saved.
         logdir: Directory for Dreamer's logs and checkpoints.
         dreamer_configs: Dreamer config blocks merged in order, from the
             fork's ``configs.yaml`` (model sizes) and the shared overlay
@@ -165,7 +163,6 @@ def build_dreamer_agent_config(
         "total_timesteps": total_timesteps,
         "steps": total_timesteps,
         "verbose": 1,
-        "model_save_path": model_save_path,
         "logdir": logdir,
         "dreamer_configs": list(dreamer_configs),
         "dreamer_overrides": dict(dreamer_overrides or {}),

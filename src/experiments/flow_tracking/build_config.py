@@ -68,7 +68,6 @@ def build_process_configs(
         flow_shape=(int(vision["flow_height"]), int(vision["flow_width"]), 2),
         max_episodes=int(agent["max_episodes"]),
         max_steps_per_episode=int(config["max_steps_per_episode"]),
-        model_save_path=str(Path(output_dir) / "model"),
         logdir=str(Path(output_dir) / "logs"),
         model_load_path=None if checkpoint is None else str(checkpoint),
         dreamer_configs=list(agent["dreamer_configs"]),

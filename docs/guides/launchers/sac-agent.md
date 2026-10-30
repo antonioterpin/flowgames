@@ -6,8 +6,8 @@ This launcher runs SAC (Soft Actor-Critic) training against FlowGames on
 the shared Stable-Baselines3 episode-training lifecycle also used by PPO:
 one complete physical episode is collected, the optimization runs while
 FlowGames settles for the reset, the environment is reset explicitly, and
-the next episode starts. SAC is off-policy, so its replay buffer keeps every
-transition of the run and is persisted with the model.
+the next episode starts. SAC is off-policy, so its replay buffer keeps up to `buffer_size`
+transitions, overwriting the oldest when full, and is persisted with the model.
 
 ### Config keys
 

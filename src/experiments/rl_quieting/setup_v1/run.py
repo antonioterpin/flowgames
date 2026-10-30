@@ -184,7 +184,6 @@ def build_run(
         vision_overrides=vision_overrides_from_config(cfg),
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
-        model_save_path=os.path.join(output_dir, "model"),
         logdir=os.path.join(output_dir, "logs"),
         agent_load_model=str(load_model) if load_model is not None else None,
         dreamer_configs=dreamer_configs,

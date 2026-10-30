@@ -113,26 +113,19 @@ filters_config = {
         "observation_filters": {
             "torque.filtered": [
                 {
-                    "type": "MinMaxNormalize",
+                    "type": "MinMaxFilter",
                     "parameters": {
                         "min_val": -1.0,
                         "max_val": 1.0,
                     },
                 },
                 {
-                    "type": "ExponentialMovingAverage",
+                    "type": "ExpAverageFilter",
                     "parameters": {"alpha": 0.2},
                 },
             ]
         },
-        "action_filters": {
-            "motor.cmd": [
-                {
-                    "type": "RateLimiter",
-                    "parameters": {"max_rate": 0.1},
-                }
-            ]
-        },
+        "action_filters": {},
     }
 }
 ```
@@ -142,18 +135,14 @@ filters_config = {
 agent_0:
   observation_filters:
     torque.filtered:
-      - type: MinMaxNormalize
+      - type: MinMaxFilter
         parameters:
           min_val: -1.0
           max_val: 1.0
-      - type: ExponentialMovingAverage
+      - type: ExpAverageFilter
         parameters:
           alpha: 0.2
-  action_filters:
-    motor.cmd:
-      - type: RateLimiter
-        parameters:
-          max_rate: 0.1
+  action_filters: {}
 ```
 
 ### Rules

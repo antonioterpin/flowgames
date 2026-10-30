@@ -37,7 +37,7 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
   - Not in `REQUIRED_CONFIG_KEYS`, but hard-indexed by the launcher, so omitting it raises `KeyError` at startup rather than the `ValueError` above.
 
 #### Optional
-- `publish` (dict[str, bool]): Per-stream publish flags. For `image` and `flow`, publishing records summary statistics (min/mean/max) for each channel rather than the full payload. For `seeding_density`, the payload value itself is published.
+- `publish` (dict[str, bool]): Per-stream publish flags. For `image` and `flow`, publishing sends the full image pair or flow tensor. For `seeding_density`, the payload value itself is published.
 - `log` (dict[str, bool]): Per-stream log flags. For `image` and `flow`, logging records summary statistics (min/mean/max) for each channel rather than the full payload. For `seeding_density`, the payload value itself is logged.
 - `log_full_s` (dict[str, float | None]): Full payload logging periods in seconds for `image` and `flow`. When enabled, the full tensor is logged periodically in addition to the statistics recorded by `log`.
   - The interval is checked after the corresponding stream has been computed and logged, so the effective logging time depends on the stream's `sampling_hz`. As a result, the actual logging time may be slightly larger than the configured period and is aligned with the stream sampling schedule.
