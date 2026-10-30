@@ -63,7 +63,7 @@ obs_specs = {
 
 Topics are strings that match the topics published by your nodes (defined in the network config).
 
-Each `AgentSpec` also has a `reward_spec` field, defaulting to an empty list, for topics required at least once per episode before an observation cycle can complete. Pass the optional `reward_specs` mapping (agent ID → list of topic names) to `AgentsConfig.make()` to set it; omitted agents use an empty list. Declare each reward dependency explicitly, even if the topic is already in `obs_spec`.
+Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)` mapping (agent ID → topic list). Declare reward dependencies explicitly, even when already in `obs_spec`.
 
 ### Example from drag_control
 

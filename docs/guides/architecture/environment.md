@@ -181,7 +181,7 @@ The mixed configurations (sync actions + async observations, or vice versa) foll
 
 The semantics of synchronous and asynchronous actions and observations are defined at the workflow level in [communication.md](communication.md). At the environment level, they are enforced exclusively through FSM transitions and permissions.
 
-Every topic in an agent's `reward_spec` must be received at least once per episode before an observation cycle can complete. Unlike `obs_spec` topics, reward topics do not need to arrive again in every cycle; this requirement resets at the start of each episode. Missing reward topics keep sync-obs agents waiting (and hold the observation barrier when enabled). Async-obs agents can still poll partial observations, but receive `complete=false` and no reward until both the observation and reward requirements are met.
+Observations can complete only after every `reward_spec` topic has arrived at least once per episode; `obs_spec` requires fresh measurements each cycle.
 
 ### Thread safety
 
