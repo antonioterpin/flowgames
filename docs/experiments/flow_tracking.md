@@ -71,8 +71,7 @@ pair and bounding the storage backlog still need physical validation
 ([#328](https://github.com/antonioterpin/flowgames/issues/328)).
 
 Runs are stored under `results/experiments/flow_tracking/`. Existing
-`experiments.drag_control.setup_v1.run` presets continue to control drag;
-the unmerged tracking preset from #324 is replaced by this entry point.
+`experiments.drag_control.setup_v1.run` presets continue to control drag.
 Configuration checks (`--cfg job --resolve`) and unit tests start no devices.
 The simulated camera is useful for lifecycle checks; this experiment does
 not supply a simulation of the physical pinball flow response.

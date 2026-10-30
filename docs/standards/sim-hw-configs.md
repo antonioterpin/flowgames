@@ -64,8 +64,7 @@ home directory, a training workspace). Two cases cover what it needs:
 - **Model weights** are W&B model artifacts, referenced by a
   `wandb://entity/project/name:version[/subpath]` URI in the estimator's
   `load_from`; FlowGym downloads them on first use. Pin an explicit
-  version, not `latest`, so a run is reproducible. The weights move to
-  Hugging Face once the project is open-sourced.
+  version, not `latest`, so a run is reproducible.
 - **Machine-specific paths** (vendor libraries, device nodes) are
   `local.yaml` values, with a `null` sentinel in the committed config as
   above.
