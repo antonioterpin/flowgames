@@ -12,10 +12,11 @@ thread that calls ``stop()``. It attempts a bounded return to neutral before
 braking the joints. The TX thread
 (:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's next
 setpoint as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()``
-only stores targets; each tick, the joint's online trajectory generator
-(:mod:`flowgames.actuation.shared.trajectory`) steps the setpoint toward its
-target within the joint's velocity and acceleration limits, however the
-targets jump.
+only stores targets; each tick, the online trajectory generator
+(:mod:`flowgames.actuation.shared.trajectory`) steps every joint's setpoint
+toward its target within that joint's velocity and acceleration limits,
+however the targets jump, the joints together, at one pace. With the soft
+wall, each tick's pose is kept within it too.
 
 Lifecycle
 ---------
@@ -130,7 +131,7 @@ class ActuatorKstx06Plus(Actuator):
     ``joint_signs[i]``. Feedback reverses the sign, so commands and
     feedback share one geometric frame. The setpoints sent move toward each
     target within ``max_velocity_deg_s[i]`` and
-    ``max_acceleration_deg_s2[i]``.
+    ``max_acceleration_deg_s2[i]``, the joints together.
     """
 
     hw: bool = True
@@ -640,27 +641,58 @@ class ActuatorKstx06Plus(Actuator):
                     )
 
     def _next_setpoints(self) -> list[tuple[int, float]]:
-        """Steps every active joint's generator one tick toward its target.
+        """Steps the active joints' generators one tick, together.
 
-        Must be called with ``_state`` held. Waiters are notified, since a
-        generator landing on its target is part of a joint reaching it.
+        The joints move at one pace (:func:`trajectory.step_together`), so
+        the foil keeps the shapes between its poses. With the soft wall,
+        the pose sent is kept within it: the generators' own states are
+        left as they are. Must be called with ``_state`` held. Waiters are
+        notified, since a generator landing on its target is part of a
+        joint reaching it.
 
         Returns:
             (node, wire angle) of each active joint's next setpoint; none
             before the joints are activated.
         """
-        setpoints = []
-        for node, target in self._targets.items():
-            motion = trajectory.step(
-                self._motion[node],
-                target,
-                self._motion_limits[node],
-                SETPOINT_PERIOD_S,
-            )
-            self._motion[node] = motion
-            setpoints.append((node, motion.position))
+        nodes = list(self._targets)
+        motions = trajectory.step_together(
+            [self._motion[node] for node in nodes],
+            [self._targets[node] for node in nodes],
+            [self._motion_limits[node] for node in nodes],
+            SETPOINT_PERIOD_S,
+        )
+        self._motion.update(zip(nodes, motions))
+        setpoints = {
+            node: motion.position for node, motion in zip(nodes, motions)
+        }
+        if self._soft_wall is not None and setpoints:
+            setpoints = self._guard_wall(self._soft_wall, setpoints)
         self._state.notify_all()
-        return setpoints
+        return list(setpoints.items())
+
+    def _guard_wall(
+        self, wall: SoftWall, setpoints: dict[int, float]
+    ) -> dict[int, float]:
+        """Keeps the pose one tick's setpoints make within the soft wall.
+
+        Args:
+            wall: The driver's soft wall.
+            setpoints: Node -> wire angle, for every joint.
+
+        Returns:
+            Node -> wire angle: the setpoints as they are when the pose
+            fits, else scaled.
+        """
+        pose = [
+            setpoints[node] * self._signs[node] for node in FOIL_JOINT_NODES
+        ]
+        guarded, factor = wall.guard(pose)
+        if factor == 1.0:
+            return setpoints
+        by_node = dict(zip(FOIL_JOINT_NODES, guarded, strict=True))
+        return {
+            node: float(by_node[node]) * self._signs[node] for node in setpoints
+        }
 
     def _write(self, node: int, payload: bytes) -> None:
         """Writes one unpadded command frame to ``node``."""

@@ -3,9 +3,10 @@
 In simulation the KSTX06plus is replaced by this twin. It takes the same
 config and commands as the hardware driver and moves the same way: each
 command sets a target, and every ``SETPOINT_PERIOD_S`` a tick thread steps
-each joint's online trajectory generator toward its target, within that
-joint's velocity and acceleration limits. Its feedback is the generator's
-angles, a servo that tracks its setpoint perfectly.
+the joints' online trajectory generator toward their targets, together,
+within each joint's velocity and acceleration limits; with the soft wall,
+each tick's pose is kept within it. Its feedback is the angles sent, a
+servo that tracks its setpoint perfectly.
 
 The twin works in geometric degrees throughout, the kinematics' frame, so
 it never applies the joints' direction signs; its config, shared with the
@@ -89,6 +90,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         self._motion = [
             trajectory.MotionState(position=0.0, velocity=0.0)
         ] * N_JOINTS
+        # The angles last sent, the generator's kept within the soft wall.
+        self._angles = (0.0,) * N_JOINTS
         self._stopped = False
 
         # The neutral foil, pushed before the tick starts so that no
@@ -258,11 +261,12 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     # The tick
     # ------------------------------------------------------------------ #
     def _tick_loop(self) -> None:
-        """Steps every joint once per setpoint period; pushes when one moved.
+        """Steps the joints once per setpoint period; pushes when one moved.
 
         Ticks are scheduled against a running deadline, as the hardware's
         TX thread is, so the motion does not drift; each tick is one
-        generator step.
+        generator step, the joints together, and its pose is kept within
+        the soft wall, as on the hardware.
         """
         consecutive_errors = 0
         next_tick = time.perf_counter()
@@ -273,13 +277,20 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             if self._tick_stop.wait(next_tick - now):
                 return
             with self._state:
-                self._motion = [
-                    trajectory.step(motion, target, limits, SETPOINT_PERIOD_S)
-                    for motion, target, limits in zip(
-                        self._motion, self._targets, self._limits
+                self._motion = list(
+                    trajectory.step_together(
+                        self._motion,
+                        self._targets,
+                        self._limits,
+                        SETPOINT_PERIOD_S,
                     )
-                ]
+                )
                 angles = tuple(motion.position for motion in self._motion)
+                if self._soft_wall is not None:
+                    guarded, factor = self._soft_wall.guard(angles)
+                    if factor < 1.0:
+                        angles = tuple(float(angle) for angle in guarded)
+                self._angles = angles
                 self._state.notify_all()
             if angles == self._pushed_angles:
                 continue
@@ -317,9 +328,9 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     # Feedback, mode, lifecycle
     # ------------------------------------------------------------------ #
     def _get_feedback(self) -> np.ndarray:
-        """Each joint's angle, geometric degrees, shape ``(7,)``."""
+        """Each joint's angle as last sent, in geometric degrees, shape (7,)."""
         with self._state:
-            return np.array([motion.position for motion in self._motion])
+            return np.array(self._angles)
 
     def set_mode(self, mode: str) -> None:
         """Sets the actuation mode.
