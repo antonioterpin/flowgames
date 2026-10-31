@@ -2,7 +2,9 @@
 
 Cover startup, motion limits, target validation, feedback, bus ownership and
 shutdown. Over-current tests check both policies, per-joint trip limits and
-fault-triggered shutdown without changing the feedback shape.
+fault-triggered shutdown without changing the feedback shape. Wall tests
+check that the joints move together and that no streamed pose takes link 7's
+tip past the wall, with poses changing every step.
 """
 
 import re
@@ -38,6 +40,7 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     parse_arbitration_id,
 )
 from flowgames.actuation.shared import kstx06plus_wall as wall_module
+from flowgames.actuation.shared.kstx06plus import link_tip_mm
 from flowgames.actuation.shared.kstx06plus_wall import (
     project_into_wall,
     scale_into_wall,
@@ -504,9 +507,10 @@ def test_setpoints_ramp_within_each_joints_own_limits(
 ) -> None:
     """Each joint's setpoints move within that joint's dynamic limits.
 
-    Joint 101 gets tighter limits than joint 102 and both get the same
-    move, so each stream must keep to its own joint's limits: 101 reaching
-    its lower velocity limit, 102 going faster than 101 may.
+    Joint 101 gets tighter limits than joint 102, and joint 102 twice the
+    move. Moving together, 101 still has the most to do and sets the pace,
+    reaching its own lower velocity limit; 102 goes twice as fast, faster
+    than 101 may, within its own limits; and both land together.
     """
     tight_velocity, tight_acceleration = 5.0, 20.0
     actuator = make_actuator(
@@ -516,13 +520,24 @@ def test_setpoints_ramp_within_each_joints_own_limits(
         + (JOINT_ACCELERATION_LIMIT_DEG_S2,) * 6,
     )
 
-    actuator.apply({0: 0.5, 1: 0.5})
+    actuator.apply({0: 0.5, 1: 1.0})
 
     _wait_until(
         lambda: _settled_on(firmware, 101, 2.5)
-        and _settled_on(firmware, 102, -2.5),
+        and _settled_on(firmware, 102, -5.0),
         "both joints to settle on their targets",
     )
+    landed = {
+        node: next(
+            i
+            for i, angle in enumerate(firmware.setpoints[node])
+            if angle == pytest.approx(target)
+        )
+        for node, target in ((101, 2.5), (102, -5.0))
+    }
+    assert (
+        landed[101] == landed[102]
+    ), f"Joints 101 and 102 must land on the same tick, got {landed}"
     peaks = {}
     for node, v_max, a_max in (
         (101, tight_velocity, tight_acceleration),
@@ -1627,6 +1642,124 @@ def test_wait_waits_for_the_scaled_pose(
     assert "timed out" not in _warnings(
         spy_logger
     ), "wait=True must return via the reached condition, not the timeout"
+
+
+# An agent's step at 30 Hz.
+_AGENT_PERIOD_S = 1 / 30
+# Where Dreamer pushed on the setup at a 10 deg box, as a command: a pose
+# past the wall, which every command, with its noise, is scaled into.
+_PUSHING = np.array([0.8, 0.7, 0.5, -0.3, 0.5, 0.1, 0.6])
+# A pose's tip from the float32 angles on the wire, past what the wall
+# computes from float64 ones: well under a micrometre.
+_WIRE_TIP_SLACK_MM = 1e-3
+
+
+def _streamed_poses(firmware: FakeKstx06PlusBus) -> np.ndarray:
+    """Every whole tick's streamed pose, in the foil's degrees, oldest first.
+
+    Each tick sends every joint one setpoint, so a joint's k-th setpoint
+    belongs with every other joint's k-th; a tick still being sent is left
+    out.
+    """
+    sent = [list(firmware.setpoints[node]) for node in NODES]
+    ticks = min(len(setpoints) for setpoints in sent)
+    return np.array(
+        [
+            [setpoints[tick] * sign for setpoints, sign in zip(sent, SIGNS)]
+            for tick in range(ticks)
+        ]
+    )
+
+
+def _tips_mm(poses: np.ndarray) -> np.ndarray:
+    """How far link 7's tip is from the centreline in each pose, mm."""
+    return np.abs(link_tip_mm(poses)[:, 1])
+
+
+def test_the_joints_move_together(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """From the hold at 0, every pose streamed is on the line to the target.
+
+    Every joint has done the same share of its move at each tick, rather
+    than the joints with less to do arriving first.
+    """
+    actuator = make_actuator(max_angle_deg=10.0, wall_limit_mm=25.0)
+
+    actuator.apply(_command(_INSIDE_WALL, 10.0), wait=True)
+
+    shares = _streamed_poses(firmware) / np.array(_INSIDE_WALL)
+    spread = float(np.max(np.ptp(shares, axis=1)))
+    assert (
+        spread <= 1e-4
+    ), f"The joints have done different shares of their moves, by {spread}"
+
+
+@pytest.mark.parametrize("wall_violation", ["scale", "project"])
+def test_poses_changing_every_step_never_stream_the_tip_past_the_wall(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    wall_violation: str,
+) -> None:
+    """An agent pushing past the wall at 30 Hz, in a 10 deg box: never past.
+
+    Noisy poses round one past the wall, as Dreamer sent on the setup: the
+    joints chase targets they never reach. Every target is scaled into the
+    wall, and so must every pose streamed on the way be.
+    """
+    actuator = make_actuator(
+        max_angle_deg=10.0, wall_limit_mm=25.0, wall_violation=wall_violation
+    )
+    rng = np.random.default_rng(0)
+
+    for _ in range(60):
+        command = np.clip(_PUSHING + rng.normal(0.0, 0.4, len(NODES)), -1, 1)
+        actuator.apply({i: float(u) for i, u in enumerate(command)})
+        time.sleep(_AGENT_PERIOD_S)
+
+    tips = _tips_mm(_streamed_poses(firmware))
+    assert len(tips) > 100, f"Expected a pose per tick, got {len(tips)}"
+    assert tips.max() <= 25.0 + _WIRE_TIP_SLACK_MM, (
+        f"Link 7's tip reached {tips.max():.2f} mm, past the 25 mm wall, on "
+        f"{np.mean(tips > 25.0):.0%} of the poses streamed"
+    )
+
+
+def test_a_pose_past_the_wall_in_the_joints_motion_is_never_streamed(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    firmware: FakeKstx06PlusBus,
+    spy_logger: MagicMock,
+) -> None:
+    """Each tick's pose is guarded too, not only each command's target.
+
+    Here the targets are set past the wall directly, as the joints' own
+    motion between targets can carry a pose: every tick streams the pose
+    scaled into the wall instead, the joints settle there, and the first
+    pose held back is said once.
+    """
+    actuator = make_actuator(max_angle_deg=10.0, wall_limit_mm=25.0)
+    expected, _ = scale_into_wall(_PAST_WALL, 25.0)
+
+    with actuator._state:
+        actuator._targets.update(
+            {
+                node: angle * sign
+                for node, sign, angle in zip(NODES, SIGNS, _PAST_WALL)
+            }
+        )
+    _wait_until(
+        lambda: _settled_on_pose(firmware, expected),
+        "every joint to settle on the pose scaled into the wall",
+    )
+
+    tips = _tips_mm(_streamed_poses(firmware))
+    assert (
+        tips.max() <= 25.0 + _WIRE_TIP_SLACK_MM
+    ), f"Link 7's tip was streamed at {tips.max():.2f} mm, past the wall"
+    said = [str(c[0][0]) for c in spy_logger.info.call_args_list]
+    held = [line for line in said if "setpoint" in line]
+    assert len(held) == 1, f"The first pose held back is said once: {said}"
 
 
 @pytest.mark.parametrize("nodes", [NODES, tuple(reversed(NODES))])

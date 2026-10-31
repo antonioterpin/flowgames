@@ -2,6 +2,7 @@
 
 Check joint limits, waits and shutdown, plus geometry updates through an
 in-process water channel. Clearance checks share the hardware constraint.
+The joints move together, and no streamed pose takes the tip past the wall.
 """
 
 import time
@@ -28,7 +29,7 @@ from flowgames.actuation.sim.kstx06plus.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
 )
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.actuation.sim.kstx06plus.foil import foil_shape, link_tip_mm
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
@@ -205,8 +206,10 @@ def test_each_joint_ramps_within_its_own_limits(
     """The pushed angles move within each joint's own dynamic limits.
 
     One push per tick while moving, so consecutive pushes are consecutive
-    generator steps. Joint 1 gets tighter limits than joint 2 and the same
-    move, so each must keep to its own, and only joint 1 is held back.
+    generator steps. Joint 1 gets tighter limits than joint 2, and joint 2
+    twice the move. Moving together, joint 1 still has the most to do and
+    sets the pace at its own velocity limit; joint 2 goes twice as fast,
+    faster than joint 1 may, within its own limits.
     """
     tight_velocity, tight_acceleration = 5.0, 20.0
     twin = make_twin(
@@ -216,7 +219,7 @@ def test_each_joint_ramps_within_its_own_limits(
         + (JOINT_ACCELERATION_LIMIT_DEG_S2,) * 6,
     )
 
-    twin.apply({0: 0.5, 1: 0.5}, wait=True)
+    twin.apply({0: 0.5, 1: 1.0}, wait=True)
 
     # From rest at neutral, then one row per tick while moving.
     rest = [0.0] * len(NODES)
@@ -513,6 +516,99 @@ def test_disabled_tip_limit_leaves_targets_unchanged(
     assert np.array_equal(
         feedback, np.full(len(NODES), 5.0)
     ), f"At 5 deg every joint must settle on +5 deg, got {feedback}"
+
+
+# Joints past 5 deg bending opposite ways: link 7's tip at -7.9 mm.
+_INSIDE_WALL = (8.0, -9.0, 9.0, -8.0, 7.0, -6.0, 5.0)
+# An agent's step at 30 Hz.
+_AGENT_PERIOD_S = 1 / 30
+# Where Dreamer pushed on the setup at a 10 deg box, as a command: a pose
+# past the wall, which every command, with its noise, is scaled into.
+_PUSHING = np.array([0.8, 0.7, 0.5, -0.3, 0.5, 0.1, 0.6])
+
+
+def _tips_mm(poses: list[dict[str, Any]]) -> np.ndarray:
+    """How far link 7's tip is from the centreline in each pushed pose, mm."""
+    angles = np.array([pose["joint_angles_deg"] for pose in poses])
+    return np.abs(link_tip_mm(angles)[:, 1])
+
+
+def test_the_twin_moves_its_joints_together(
+    pushes: list[dict[str, Any]],
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """From neutral, every pose pushed is on the straight line to the target.
+
+    Every joint has done the same share of its move at each tick, rather
+    than the joints with less to do arriving first.
+    """
+    twin = make_twin(max_angle_deg=10.0, wall_limit_mm=25.0)
+
+    twin.apply({i: a / 10.0 for i, a in enumerate(_INSIDE_WALL)}, wait=True)
+
+    moving = [pose["joint_angles_deg"] for pose in pushes[1:]]
+    assert moving, "The twin must have pushed the move"
+    shares = np.array(moving) / np.array(_INSIDE_WALL)
+    spread = float(np.max(np.ptp(shares, axis=1)))
+    assert (
+        spread <= 1e-9
+    ), f"The joints have done different shares of their moves, by {spread}"
+
+
+@pytest.mark.parametrize("wall_violation", ["scale", "project"])
+def test_poses_changing_every_step_never_take_the_tip_past_the_wall(
+    pushes: list[dict[str, Any]],
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+    wall_violation: str,
+) -> None:
+    """An agent pushing past the wall at 30 Hz, in a 10 deg box: never past.
+
+    Noisy poses round one past the wall, as Dreamer sent on the setup: the
+    joints chase targets they never reach. Every target is scaled into the
+    wall, and so must every pose the joints pass through be.
+    """
+    twin = make_twin(
+        max_angle_deg=10.0, wall_limit_mm=25.0, wall_violation=wall_violation
+    )
+    rng = np.random.default_rng(0)
+
+    for _ in range(60):
+        command = np.clip(_PUSHING + rng.normal(0.0, 0.4, len(NODES)), -1, 1)
+        twin.apply({i: float(u) for i, u in enumerate(command)})
+        time.sleep(_AGENT_PERIOD_S)
+
+    tips = _tips_mm(list(pushes))
+    assert len(tips) > 100, f"Expected a push per tick, got {len(tips)}"
+    assert tips.max() <= 25.0 + 1e-6, (
+        f"Link 7's tip reached {tips.max():.2f} mm, past the 25 mm wall, on "
+        f"{np.mean(tips > 25.0):.0%} of the poses pushed"
+    )
+
+
+def test_a_pose_past_the_wall_in_the_joints_motion_is_never_pushed(
+    pushes: list[dict[str, Any]],
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """Each tick's pose is guarded too, not only each command's target.
+
+    Here the targets are set past the wall directly, as the joints' own
+    motion between targets can carry a pose: the twin pushes the pose
+    scaled into the wall instead, every tick, and settles there.
+    """
+    twin = make_twin(max_angle_deg=10.0, wall_limit_mm=25.0)
+    expected, _ = scale_into_wall(_PAST_WALL, 25.0)
+
+    with twin._state:
+        twin._targets = list(_PAST_WALL)
+    _wait_until(
+        lambda: np.allclose(twin.get_feedback()[: len(NODES)], expected),
+        "the twin to settle on the pose scaled into the wall",
+    )
+
+    tips = _tips_mm(list(pushes))
+    assert (
+        tips.max() <= 25.0 + 1e-6
+    ), f"Link 7's tip was pushed to {tips.max():.2f} mm, past the wall"
 
 
 def test_projection_at_default_range_matches_hardware_geometry(

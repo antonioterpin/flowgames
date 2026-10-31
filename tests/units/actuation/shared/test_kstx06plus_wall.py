@@ -1,7 +1,8 @@
 """Shared foil target scaling and episode logging.
 
 Cover valid and invalid targets, uniform scaling, boundary precision,
-mirrored poses and malformed inputs.
+mirrored poses and malformed inputs. ``SoftWall.guard`` scales each tick's
+pose the same way, quietly, saying only the first pose it holds back.
 """
 
 import math
@@ -253,3 +254,41 @@ def test_the_first_scaled_pose_is_logged_once(
     assert (
         "foil/wall_scale" in lines[0]
     ), f"The line must say where the factors go: {lines[0]}"
+
+
+def test_a_drivers_wall_guards_each_ticks_pose_quietly(
+    logged_values: list[dict[str, Any]],
+) -> None:
+    """Scaled as fit scales it, with no value logged per 10 ms tick.
+
+    The first pose held back is said once, apart from fit's own line.
+    """
+    logger = MagicMock()
+    soft_wall = SoftWall("foil", WALL_MM, logger)
+
+    inside, factor_inside = soft_wall.guard(ALTERNATING)
+    assert not logger.info.called, "A pose inside must not be announced"
+    outside, factor_outside = soft_wall.guard(OUTSIDE)
+    soft_wall.guard(OUTSIDE)
+    soft_wall.fit(OUTSIDE)
+
+    np.testing.assert_array_equal(
+        inside, ALTERNATING, err_msg="A pose inside must be sent as it is"
+    )
+    expected, expected_factor = scale_into_wall(OUTSIDE, WALL_MM)
+    np.testing.assert_allclose(
+        outside, expected, err_msg="A pose outside must be scaled into the wall"
+    )
+    assert (factor_inside, factor_outside) == (
+        1.0,
+        expected_factor,
+    ), f"Unexpected factors {factor_inside}, {factor_outside}"
+    assert len(logged_values) == 1, (
+        "Only fit logs a factor; guarding each tick must log none, got "
+        f"{logged_values}"
+    )
+    lines = [str(call.args[0]) for call in logger.info.call_args_list]
+    held = [line for line in lines if "setpoint" in line]
+    assert len(held) == 1, f"The first pose held back is said once: {lines}"
+    assert "25 mm" in held[0], f"The line must name the wall: {held[0]}"
+    assert len(lines) == 2, f"fit must still say its own line: {lines}"
