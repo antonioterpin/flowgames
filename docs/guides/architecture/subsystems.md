@@ -114,11 +114,17 @@ kstx06plus:
   wall_violation: project
 ```
 
+From rest, the moving joints advance by the same fraction of their remaining
+travel and reach their targets together. The common rate is limited by each
+joint's velocity, acceleration and braking distance. Both backends use the
+same trajectory update and scale each streamed pose to keep the final link
+tip within the wall limit, including after a target changes during motion.
+
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 
 The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.
 
-**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps.
+**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps. The KSTX06plus driver and its twin move the foil's joints together (`step_together`): at one pace, set by the joint with the most to do, so from rest the pose moves on the straight line to its target and every joint lands on the same tick, while each joint keeps its own limits and the range of its own targets.
 
 ---
 
