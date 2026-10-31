@@ -1,4 +1,4 @@
-"""Tests for the online trajectory generator, one joint and one tick at a time.
+"""Tests for the online trajectory generator, one tick at a time.
 
 The generator turns a stream of targets into setpoints that never break the
 velocity and acceleration limits, however the targets jump. These tests pin
@@ -7,6 +7,14 @@ the setpoint never leaves the range of the targets it was given, lands
 exactly on a fixed target and stays there, bends smoothly when the target
 changes mid-move, and draws the textbook LSPB profile when the target never
 changes. Limits that no motion could honour are refused.
+
+Joints that shape one foil move together (``step_together``): one joint
+alone moves as ``step`` moves it; every joint keeps its own limits and
+stays within the range of its own targets, however the poses jump; from
+rest, every joint moves on the straight line to its target and all land on
+the same tick, when the joint with the most to do would land alone; a joint
+already on its target stays still; and states, targets and limits must
+come one per joint.
 """
 
 import itertools
@@ -19,6 +27,7 @@ from flowgames.actuation.shared.trajectory import (
     MotionLimits,
     MotionState,
     step,
+    step_together,
 )
 
 # The joints' limits, 0.6 rad/s and 0.8 rad/s^2, in degrees.
@@ -188,6 +197,246 @@ def test_a_fixed_target_from_rest_follows_the_lspb_profile(
     assert (
         abs(max(s.velocity for s in states) - peak) <= a_max * DT
     ), "The move's top speed differs from the LSPB profile's"
+
+
+# --- Moving together --------------------------------------------------------
+
+N_JOINTS = 7
+# Joint 2 at half the others' limits, the rest as the KSTX06plus joints'.
+MIXED_LIMITS = tuple(
+    (
+        MotionLimits(
+            max_velocity=LIMITS.max_velocity / 2,
+            max_acceleration=LIMITS.max_acceleration / 2,
+        )
+        if joint == 1
+        else LIMITS
+    )
+    for joint in range(N_JOINTS)
+)
+POSE_AT_REST = (AT_REST,) * N_JOINTS
+
+
+def _run_together(
+    poses: list[tuple[float, ...]],
+    start: tuple[MotionState, ...] = POSE_AT_REST,
+    limits: tuple[MotionLimits, ...] = (LIMITS,) * N_JOINTS,
+    dt: float = DT,
+) -> list[tuple[MotionState, ...]]:
+    """Steps the joints together once per target pose; returns each tick's."""
+    ticks: list[tuple[MotionState, ...]] = []
+    states = start
+    for pose in poses:
+        states = step_together(states, pose, limits, dt)
+        ticks.append(states)
+    return ticks
+
+
+def _random_pose_streams(
+    rate: int, amplitude: float, n_streams: int = 10, n_ticks: int = 400
+) -> list[list[tuple[float, ...]]]:
+    """Seeded random poses, as an agent acting every ``rate`` ticks sends.
+
+    Each joint's target is drawn from [-amplitude, amplitude], and each pose
+    held ``rate`` ticks.
+    """
+    rng = random.Random(rate)
+    streams = []
+    for _ in range(n_streams):
+        stream: list[tuple[float, ...]] = []
+        while len(stream) < n_ticks:
+            pose = tuple(
+                rng.uniform(-amplitude, amplitude) for _ in range(N_JOINTS)
+            )
+            stream += [pose] * rate
+        streams.append(stream[:n_ticks])
+    return streams
+
+
+def _landing_tick(
+    ticks: list[tuple[MotionState, ...]], joint: int, target: float
+) -> int | None:
+    """The first tick from which ``joint`` rests on ``target`` for good."""
+    landed = MotionState(position=target, velocity=0.0)
+    if not ticks or ticks[-1][joint] != landed:
+        return None
+    tick = len(ticks) - 1
+    while tick > 0 and ticks[tick - 1][joint] == landed:
+        tick -= 1
+    return tick
+
+
+@pytest.mark.parametrize("rate", [1, 3, 10, 100])
+def test_one_joint_together_moves_as_step_moves_it(rate: int) -> None:
+    """With a single joint, moving together is the one-joint generator."""
+    for targets in _random_streams(rate, amplitude=50.0):
+        alone = _run(targets)
+        together = [
+            states[0]
+            for states in _run_together(
+                [(t,) for t in targets], start=(AT_REST,), limits=(LIMITS,)
+            )
+        ]
+        for one, other in zip(alone, together):
+            assert one.position == pytest.approx(
+                other.position, abs=1e-9
+            ), "One joint moving together left the one-joint path"
+            assert one.velocity == pytest.approx(
+                other.velocity, abs=1e-9
+            ), "One joint moving together left the one-joint velocity"
+
+
+@pytest.mark.parametrize(
+    "limits", [(LIMITS,) * N_JOINTS, MIXED_LIMITS], ids=["same", "mixed"]
+)
+@pytest.mark.parametrize("dt", [0.002, DT])
+@pytest.mark.parametrize("rate", [1, 3, 10, 100])
+def test_random_poses_never_break_any_joints_limits(
+    rate: int, dt: float, limits: tuple[MotionLimits, ...]
+) -> None:
+    """Whatever the poses do, every joint keeps its own speed and acceleration.
+
+    The targets span +/-50, so moves are long enough to reach the velocity
+    limit as well as the acceleration limit.
+    """
+    for poses in _random_pose_streams(rate, amplitude=50.0):
+        previous = POSE_AT_REST
+        for states in _run_together(poses, limits=limits, dt=dt):
+            for joint, (before, after) in enumerate(zip(previous, states)):
+                own = limits[joint]
+                assert abs(after.velocity) <= own.max_velocity * (
+                    1 + _SLACK
+                ), f"Joint {joint} moved faster than its velocity limit"
+                assert abs(
+                    after.velocity - before.velocity
+                ) <= own.max_acceleration * dt * (
+                    1 + _SLACK
+                ), f"Joint {joint}'s velocity changed faster than a_max allows"
+            previous = states
+
+
+@pytest.mark.parametrize(
+    "limits", [(LIMITS,) * N_JOINTS, MIXED_LIMITS], ids=["same", "mixed"]
+)
+@pytest.mark.parametrize("rate", [1, 3, 10, 25])
+def test_no_joint_ever_leaves_the_range_of_its_targets(
+    rate: int, limits: tuple[MotionLimits, ...]
+) -> None:
+    """Each joint stays between its own lowest and highest target so far.
+
+    This is what keeps every joint inside its box, since every target is,
+    however the joints are made to move together.
+    """
+    for poses in _random_pose_streams(rate, amplitude=5.0):
+        low = [AT_REST.position] * N_JOINTS
+        high = [AT_REST.position] * N_JOINTS
+        for pose, states in zip(poses, _run_together(poses, limits=limits)):
+            for joint, (target, state) in enumerate(zip(pose, states)):
+                low[joint] = min(low[joint], target)
+                high[joint] = max(high[joint], target)
+                assert (
+                    low[joint] - _POSITION_SLACK
+                    <= state.position
+                    <= high[joint] + _POSITION_SLACK
+                ), f"Joint {joint} left the range of the targets it was given"
+
+
+# Start and target poses, deg; joints 4 and 7 are already on their targets.
+# From 0, joint 5 has the farthest to go, but joint 2, at half the limits
+# in MIXED_LIMITS, has the most to do there.
+_MOVES = [
+    ((0.0,) * N_JOINTS, (5.0, -6.0, 1.0, 0.0, 9.5, -0.2, 0.0)),
+    (
+        (2.0, 2.0, -1.0, 4.0, 0.0, -6.0, 3.0),
+        (-8.0, 2.5, 6.0, 4.0, 1.0, 10.0, 3.0),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "limits", [(LIMITS,) * N_JOINTS, MIXED_LIMITS], ids=["same", "mixed"]
+)
+@pytest.mark.parametrize(("start", "target"), _MOVES, ids=["from-0", "between"])
+def test_from_rest_every_joint_moves_on_the_line_to_its_target(
+    start: tuple[float, ...],
+    target: tuple[float, ...],
+    limits: tuple[MotionLimits, ...],
+) -> None:
+    """From rest, every joint has done the same share of its move each tick.
+
+    So the pose moves on the straight line from the start to the target,
+    and keeps the shapes in between, rather than some joints arriving
+    while others have barely set off. Joints already on their targets do
+    not move at all.
+    """
+    rest = tuple(MotionState(position=p, velocity=0.0) for p in start)
+    for states in _run_together([target] * 600, start=rest, limits=limits):
+        shares = [
+            (state.position - s) / (t - s)
+            for state, s, t in zip(states, start, target)
+            if t != s
+        ]
+        assert max(shares) - min(shares) <= 1e-9, (
+            "The joints have done different shares of their moves: "
+            f"{[round(share, 4) for share in shares]}"
+        )
+        for state, s, t in zip(states, start, target):
+            if t == s:
+                assert state == MotionState(
+                    position=s, velocity=0.0
+                ), "A joint already on its target moved"
+
+
+@pytest.mark.parametrize(
+    "limits", [(LIMITS,) * N_JOINTS, MIXED_LIMITS], ids=["same", "mixed"]
+)
+@pytest.mark.parametrize(("start", "target"), _MOVES, ids=["from-0", "between"])
+def test_every_joint_lands_when_the_one_with_most_to_do_would_alone(
+    start: tuple[float, ...],
+    target: tuple[float, ...],
+    limits: tuple[MotionLimits, ...],
+) -> None:
+    """All joints land on the same tick, and stay; no move takes longer.
+
+    That tick is when the slowest joint, moving alone, would land: the
+    joint with the farthest to go or, at the mixed limits from 0, joint 2
+    at half the others' limits.
+    """
+    rest = tuple(MotionState(position=p, velocity=0.0) for p in start)
+    ticks = _run_together([target] * 600, start=rest, limits=limits)
+    landings = {
+        joint: _landing_tick(ticks, joint, t)
+        for joint, t in enumerate(target)
+        if t != start[joint]
+    }
+    assert None not in landings.values(), "A joint never landed"
+    assert (
+        len(set(landings.values())) == 1
+    ), f"The joints landed on different ticks: {landings}"
+
+    def alone(joint: int) -> int | None:
+        states: list[MotionState] = []
+        state = rest[joint]
+        for _ in range(600):
+            state = step(state, target[joint], limits[joint], DT)
+            states.append(state)
+        return _arrival_tick(states, target[joint])
+
+    slowest = max(alone(joint) or 0 for joint in landings)
+    assert next(iter(landings.values())) == slowest, (
+        "Moving together must take as long as the slowest joint alone, "
+        "no longer"
+    )
+
+
+def test_poses_states_and_limits_come_one_per_joint() -> None:
+    """A missing joint in any of the three is refused, not zipped away."""
+    with pytest.raises(ValueError, match="one per joint"):
+        step_together(
+            POSE_AT_REST, (1.0,) * (N_JOINTS - 1), (LIMITS,) * N_JOINTS, DT
+        )
+    with pytest.raises(ValueError, match="one per joint"):
+        step_together(POSE_AT_REST, (1.0,) * N_JOINTS, (LIMITS,) * 2, DT)
 
 
 # --- The limits themselves --------------------------------------------------
