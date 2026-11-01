@@ -1,0 +1,25 @@
+# Search settings shared by the solver and experiment agent presets.
+budget: 500
+init_size: 40
+candidate_pool_size: 5000
+novelty_k: 5
+gp_n_iter: 100
+gp_lr: 0.1
+grid_step: 0.2
+seed: 0
+
+numerics:
+  # Attempts to obtain distinct admissible initial points.
+  lhs_max_attempts: 20
+  # Separates random streams for fitting, selection and sampling.
+  seed_stride: 1000003
+  # Standardization threshold for nearly constant outputs.
+  min_spread: 1.0e-8
+  grid_decimals: 10
+  # Noise variance floor in standardized output units.
+  noise_floor: 1.0e-4
+  # Increasing diagonal jitter for posterior Cholesky factorization.
+  draw_jitter: [1.0e-8, 1.0e-6, 1.0e-4]
+  # Array padding multiples, limiting JAX recompilation.
+  fit_bucket: 32
+  pool_bucket: 512

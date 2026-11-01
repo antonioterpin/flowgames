@@ -1,44 +1,41 @@
-"""BEACON solver: fill a two-output space in as few measurements as possible.
+"""BEACON novelty search for systems with two measured outputs.
 
 BEACON (Tang, Chakrabarty & Paulson, "BEACON: a Bayesian optimization
 inspired strategy for efficient novelty search", Digital Discovery, 2026)
-searches for novelty rather than an optimum: it spreads its measurements
-over the space of outcomes, so the region a system can reach fills
-quickly and its boundary can be drawn around them.
+selects measurements to explore the range of achievable outcomes.
 
-A campaign measures a Latin-hypercube start, then one point at a time:
+After evaluating an initial Latin-hypercube sample, each iteration:
 
-1. fit a Gaussian process to both outputs of every measurement so far: a
-   Matern-5/2 kernel with one lengthscale per parameter, times a learned
-   rank-1 covariance between the two outputs;
-2. replace each measured outcome by the process's mean there, so that
-   measurement noise never passes for a distinct outcome;
-3. draw ``candidate_pool_size`` random points on the grid, keep the
-   admissible ones not yet measured, and draw one joint sample of both
-   outputs over them from the process;
-4. measure the candidate whose sampled outcome lies farthest, on average,
-   from its ``novelty_k`` nearest measured outcomes, each output divided
-   by its spread.
+1. Fits a Gaussian process to both outputs of the valid measurements.
+   The model uses a Matern-5/2 kernel with one lengthscale per parameter
+   and a learned output covariance with rank-one and diagonal terms.
+2. Estimates denoised outcomes using the posterior mean at measured points.
+3. Draws ``candidate_pool_size`` random grid points, removes inadmissible
+   and previously measured points, then samples both outputs jointly
+   from the posterior at the remaining candidates.
+4. Evaluates the candidate with the largest mean distance to its
+   ``novelty_k`` nearest denoised outcomes. Distances are scaled by the
+   standard deviation of each measured output.
 
-The model is fitted and sampled with JAX, in float64 inside BEACON's own
-calls only, so the process's JAX precision is left as it was. Every point
-lies on a grid over the named parameters' box, and none is measured
-twice. The evaluator returns the two outputs under the names
-``outputs`` gives; a measurement without both, finite, is recorded but
-kept out of the model. The solver is built in code with its evaluator,
-which measures one point at a time in a running session, so it is not in
-the subprocess-per-trial registry.
+Fitting and sampling use JAX float64 within local precision contexts.
+Each parameter is restricted to a bounded grid, and points are evaluated
+at most once. Evaluations missing a finite value for either configured
+output are logged but excluded from the model. Instantiate the solver
+with any evaluator for simulation or hardware; it is
+also available through the shared solver registry.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
+import goggles as gg
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -51,35 +48,59 @@ from experiments.open_loop_optimization.shared.solvers._io import (
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
+    Params,
     SolverResult,
+    TeamScores,
     Trial,
 )
+from experiments.shared.composition import load_shared_config
 
 Admissible = Callable[[np.ndarray], np.ndarray]
-"""Maps points, shape ``(n, n_params)``, to whether each may be measured."""
+"""Map points of shape ``(n, n_params)`` to a boolean admissibility mask."""
 
 _N_OUTPUTS = 2
-# Redraw rounds for a start whose points are inadmissible or repeat.
-_LHS_MAX_ATTEMPTS = 20
-# Separates the fit's, the pool's and the sample's random streams per
-# point, so changing one setting does not reshuffle the others.
-_SEED_STRIDE = 1_000_003
-# An output that did not vary is not standardized by a zero spread.
-_MIN_SPREAD = 1e-8
-# Grid values are rounded to this many decimals, so low + k * step is the
-# grid's own number rather than one with float error.
-_GRID_DECIMALS = 10
-# Each noise term's floor, in standardized units: it keeps the fit's
-# covariance positive definite.
-_NOISE_FLOOR = 1e-4
-# Jitter tried in turn on the diagonal of the draw's covariance, in
-# standardized units, until the covariance factors.
-_DRAW_JITTER = (1e-8, 1e-6, 1e-4)
-# Measured and candidate points are padded to a multiple of these, so the
-# compiled model is reused from one pick to the next rather than compiled
-# again for every new count.
-_FIT_BUCKET = 32
-_POOL_BUCKET = 512
+_DEFAULTS = load_shared_config("beacon")
+
+
+@dataclass(frozen=True)
+class BeaconNumerics:
+    """Numerical settings loaded from the shared BEACON configuration."""
+
+    lhs_max_attempts: int = _DEFAULTS["numerics"]["lhs_max_attempts"]
+    seed_stride: int = _DEFAULTS["numerics"]["seed_stride"]
+    min_spread: float = _DEFAULTS["numerics"]["min_spread"]
+    grid_decimals: int = _DEFAULTS["numerics"]["grid_decimals"]
+    noise_floor: float = _DEFAULTS["numerics"]["noise_floor"]
+    draw_jitter: tuple[float, ...] = tuple(_DEFAULTS["numerics"]["draw_jitter"])
+    fit_bucket: int = _DEFAULTS["numerics"]["fit_bucket"]
+    pool_bucket: int = _DEFAULTS["numerics"]["pool_bucket"]
+
+    def __post_init__(self) -> None:
+        """Reject invalid counts, tolerances and factorization settings."""
+        for name in (
+            "lhs_max_attempts",
+            "seed_stride",
+            "fit_bucket",
+            "pool_bucket",
+        ):
+            if (
+                not isinstance(getattr(self, name), int)
+                or getattr(self, name) < 1
+            ):
+                raise ValueError(f"{name} must be a positive integer.")
+        if not isinstance(self.grid_decimals, int) or self.grid_decimals < 0:
+            raise ValueError("grid_decimals must be a nonnegative integer.")
+        for name in ("min_spread", "noise_floor"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive.")
+        if not self.draw_jitter or any(
+            not math.isfinite(v) or v <= 0 for v in self.draw_jitter
+        ):
+            raise ValueError("draw_jitter must contain finite positive values.")
+
+
+_NUMERICS = BeaconNumerics()
 
 
 @dataclass
@@ -87,42 +108,47 @@ class BeaconSolverConfig:
     """Settings for :class:`BeaconSolver`.
 
     Attributes:
-        params: Each parameter's box, ``{name: {"low": ..., "high": ...}}``,
+        params: Parameter bounds, ``{name: {"low": ..., "high": ...}}``,
             in the order points are given to the evaluator.
         outputs: The two score names the evaluator returns and BEACON
             models, such as ``["lift_mn", "drag_mn"]``.
         artifacts_dir: Where ``trials.jsonl`` is written.
-        budget: Points to measure, the start included.
-        init_size: Latin-hypercube points measured first.
-        candidate_pool_size: Random grid points drawn for each pick.
-        novelty_k: Measured outcomes the novelty score averages over.
-        gp_n_iter: Adam steps per fit of the process.
+        budget: Maximum number of evaluations, including the initial sample.
+        init_size: Number of initial Latin-hypercube evaluations.
+        candidate_pool_size: Random grid points drawn per iteration.
+        novelty_k: Nearest denoised outcomes used to compute novelty.
+        gp_n_iter: Adam steps per Gaussian process fit.
         gp_lr: Adam's learning rate.
         grid_step: Grid spacing, the same for every parameter.
-        seed: Seeds the start, the fits, the pools and the samples.
+        seed: Random seed for initialization, fitting and sampling.
+        numerics: Padding sizes, sampling limits and numerical tolerances.
     """
 
     params: dict[str, dict[str, float]]
     outputs: list[str]
     artifacts_dir: Path
-    budget: int = 500
-    init_size: int = 40
-    candidate_pool_size: int = 5000
-    novelty_k: int = 5
-    gp_n_iter: int = 100
-    gp_lr: float = 0.1
-    grid_step: float = 0.2
-    seed: int = 0
+    budget: int = _DEFAULTS["budget"]
+    init_size: int = _DEFAULTS["init_size"]
+    candidate_pool_size: int = _DEFAULTS["candidate_pool_size"]
+    novelty_k: int = _DEFAULTS["novelty_k"]
+    gp_n_iter: int = _DEFAULTS["gp_n_iter"]
+    gp_lr: float = _DEFAULTS["gp_lr"]
+    grid_step: float = _DEFAULTS["grid_step"]
+    seed: int = _DEFAULTS["seed"]
+
+    numerics: BeaconNumerics = field(default_factory=BeaconNumerics)
 
     def __post_init__(self) -> None:
-        """Validates the settings.
+        """Validate solver settings.
 
         Raises:
-            ValueError: If there are not two outputs, a box is empty or
-                not a whole number of grid steps, ``init_size`` is not
-                between 2 and ``budget``, or a count or rate is not
-                positive.
+            ValueError: If the configuration does not specify two outputs,
+                parameter bounds are empty or misaligned with the grid,
+                ``init_size`` is outside ``[2, budget]``, or a count or
+                rate is nonpositive.
         """
+        if isinstance(self.numerics, dict):
+            self.numerics = BeaconNumerics(**self.numerics)
         if len(self.outputs) != _N_OUTPUTS:
             raise ValueError(
                 f"BEACON models two outputs, got {list(self.outputs)}."
@@ -162,13 +188,13 @@ class BeaconSolverConfig:
 def novelty_score(
     sampled: np.ndarray, archive: np.ndarray, spread: np.ndarray, k: int
 ) -> np.ndarray:
-    """Each sampled outcome's mean distance to its ``k`` nearest archived.
+    """Compute mean distance to the ``k`` nearest archived outcomes.
 
     Args:
         sampled: Sampled outcomes, shape ``(n, 2)``.
-        archive: Measured outcomes, shape ``(m, 2)``.
-        spread: Each output's spread; distances are taken after dividing
-            by it, so neither output dominates by its units.
+        archive: Reference outcomes, shape ``(m, 2)``; BEACON uses denoised
+            estimates at the measured points.
+        spread: Standard deviation of each output, used to scale distances.
         k: Neighbours to average over, at most ``m``.
 
     Returns:
@@ -212,7 +238,7 @@ def _matern52(
         + (b**2).sum(axis=1)[None, :]
         - 2.0 * a @ b.T
     )
-    # Floored before the root, whose gradient at 0 is infinite.
+    # Avoid the infinite square-root gradient at zero.
     scaled = math.sqrt(5.0) * jnp.sqrt(jnp.maximum(squared, 1e-30))
     return (1.0 + scaled + scaled**2 / 3.0) * jnp.exp(-scaled)
 
@@ -237,31 +263,32 @@ def _prior(params: _Params, x1: jax.Array, x2: jax.Array) -> jax.Array:
     return jnp.kron(_matern52(x1, x2, lengthscale), outputs)
 
 
-def _noise(params: _Params, n: int) -> jax.Array:
-    """Each measured value's noise variance, an output's plus a shared one.
+def _noise(params: _Params, n: int, noise_floor: float) -> jax.Array:
+    """Combine per-output and shared measurement noise variances.
 
     Args:
         params: The model's parameters.
         n: Measured points.
+        noise_floor: Minimum noise variance.
 
     Returns:
         The variances, ``(n * 2,)``, in the order of :func:`_prior`.
     """
-    per_output = jax.nn.softplus(params["raw_output_noise"]) + _NOISE_FLOOR
-    shared = jax.nn.softplus(params["raw_noise"]) + _NOISE_FLOOR
+    per_output = jax.nn.softplus(params["raw_output_noise"]) + noise_floor
+    shared = jax.nn.softplus(params["raw_noise"]) + noise_floor
     return jnp.tile(per_output, n) + shared
 
 
 def _padded(values: np.ndarray, bucket: int) -> tuple[np.ndarray, np.ndarray]:
-    """``values`` with zero rows after them, up to a multiple of ``bucket``.
+    """Pad rows with zeros to the next multiple of ``bucket``.
 
     Args:
         values: One row per point.
-        bucket: The padded length is a multiple of it.
+        bucket: Row-count multiple used for padding.
 
     Returns:
-        The padded rows, and which of their outputs' values are real,
-        ``(n_padded * 2,)`` in the order of :func:`_prior`.
+        Padded rows and a boolean mask identifying unpadded output values,
+        of shape ``(n_padded * 2,)`` in the order of :func:`_prior`.
     """
     size = bucket * math.ceil(len(values) / bucket)
     padding = np.zeros((size - len(values), *values.shape[1:]))
@@ -270,14 +297,14 @@ def _padded(values: np.ndarray, bucket: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _masked(covariance: jax.Array, real: jax.Array) -> jax.Array:
-    """``covariance`` with every padded value's row and column the identity's.
+    """Replace covariance rows and columns for padding with identity entries.
 
-    The padding comes after the real values, so the Cholesky factor of the
-    result is the real values' own factor, then the identity.
+    Padding follows the observations, so the Cholesky factor contains
+    the observation factor followed by an identity block.
 
     Args:
-        covariance: Over real and padded values.
-        real: Which values are real.
+        covariance: Covariance matrix including padded values.
+        real: Boolean mask identifying unpadded output values.
 
     Returns:
         The masked covariance.
@@ -287,28 +314,39 @@ def _masked(covariance: jax.Array, real: jax.Array) -> jax.Array:
 
 
 def _factorised(
-    params: _Params, x: jax.Array, y: jax.Array, real: jax.Array
+    params: _Params,
+    x: jax.Array,
+    y: jax.Array,
+    real: jax.Array,
+    noise_floor: float,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """The measurements' covariance, factored, and their residuals.
+    """Factor the observation covariance and solve for the residual weights.
 
     Args:
         params: The model's parameters.
         x: Measured points, padded, ``(n, n_params)``.
         y: Their standardized outcomes, padded, ``(n, 2)``.
-        real: Which values are real.
+        real: Boolean mask identifying unpadded output values.
+        noise_floor: Minimum noise variance.
 
     Returns:
-        The covariance's Cholesky factor, the residuals from the mean (0
-        where padded), and the covariance's solve against them.
+        The Cholesky factor, mean residuals with zeros at padded entries,
+        and the solution of the covariance system for those residuals.
     """
-    covariance = _prior(params, x, x) + jnp.diag(_noise(params, len(x)))
+    covariance = _prior(params, x, x) + jnp.diag(
+        _noise(params, len(x), noise_floor)
+    )
     chol = jnp.linalg.cholesky(_masked(covariance, real))
     residual = jnp.where(real, (y - params["mean"]).reshape(-1), 0.0)
     return chol, residual, cho_solve((chol, True), residual)
 
 
 def _loss(
-    params: _Params, x: jax.Array, y: jax.Array, real: jax.Array
+    params: _Params,
+    x: jax.Array,
+    y: jax.Array,
+    real: jax.Array,
+    noise_floor: float,
 ) -> jax.Array:
     """The negative log marginal likelihood, per measured value.
 
@@ -316,12 +354,13 @@ def _loss(
         params: The model's parameters.
         x: Measured points, padded, ``(n, n_params)``.
         y: Their standardized outcomes, padded, ``(n, 2)``.
-        real: Which values are real.
+        real: Boolean mask identifying unpadded output values.
+        noise_floor: Minimum noise variance.
 
     Returns:
         The loss, a scalar.
     """
-    chol, residual, solved = _factorised(params, x, y, real)
+    chol, residual, solved = _factorised(params, x, y, real, noise_floor)
     count = real.sum()
     log_likelihood = (
         -0.5 * residual @ solved
@@ -339,16 +378,18 @@ def _optimise(
     real: jax.Array,
     n_iter: int,
     lr: float,
+    noise_floor: float,
 ) -> _Params:
-    """``n_iter`` Adam steps down the loss.
+    """Minimize negative log marginal likelihood with ``n_iter`` Adam steps.
 
     Args:
         params: The starting parameters.
         x: Measured points, padded, ``(n, n_params)``.
         y: Their standardized outcomes, padded, ``(n, 2)``.
-        real: Which values are real.
+        real: Boolean mask identifying unpadded output values.
         n_iter: Adam steps.
         lr: Adam's learning rate.
+        noise_floor: Minimum noise variance.
 
     Returns:
         The fitted parameters.
@@ -359,7 +400,7 @@ def _optimise(
         _: int, carry: tuple[_Params, optax.OptState]
     ) -> tuple[_Params, optax.OptState]:
         current, state = carry
-        gradient = jax.grad(_loss)(current, x, y, real)
+        gradient = jax.grad(_loss)(current, x, y, real, noise_floor)
         updates, state = optimiser.update(gradient, state)
         return cast(_Params, optax.apply_updates(current, updates)), state
 
@@ -370,16 +411,16 @@ def _optimise(
 
 
 class _Fit(NamedTuple):
-    """A fitted model and its standardization.
+    """Fitted model parameters, cached factors and output scaling.
 
     Attributes:
         params: The fitted parameters.
         x: The measured points, padded.
-        real: Which of their values are real.
+        real: Boolean mask identifying unpadded output values.
         chol: The Cholesky factor of their covariance.
-        solved: The covariance's solve against their residuals.
+        solved: Solution of the covariance system for the residuals.
         mean: Each output's mean, in its units.
-        spread: Each output's spread, in its units.
+        spread: Output standard deviations, with 1 for near-constant outputs.
     """
 
     params: _Params
@@ -392,9 +433,15 @@ class _Fit(NamedTuple):
 
 
 def _fit(
-    x: np.ndarray, y: np.ndarray, *, n_iter: int, lr: float, seed: int
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    n_iter: int,
+    lr: float,
+    seed: int,
+    numerics: BeaconNumerics = _NUMERICS,
 ) -> _Fit:
-    """Fits the model by maximizing its marginal likelihood.
+    """Fit the model by maximizing its marginal likelihood.
 
     Each lengthscale, output variance and noise starts at ``softplus(0)``,
     each output's mean at 0, and the outputs' covariance factor at random.
@@ -404,17 +451,18 @@ def _fit(
         y: Their outcomes, ``(n, 2)``.
         n_iter: Adam steps.
         lr: Adam's learning rate.
-        seed: Seeds the outputs' covariance factor.
+        seed: Random seed for the output covariance factor.
+        numerics: Padding, standardization and noise settings.
 
     Returns:
-        The fitted model, with what every prediction reuses, and the
-        outcomes' mean and spread, recomputed from ``y``.
+        Fitted parameters, cached covariance factors and output scaling
+        computed from ``y``.
     """
     mean = y.mean(axis=0)
-    spread = np.where(y.std(axis=0) < _MIN_SPREAD, 1.0, y.std(axis=0))
+    spread = np.where(y.std(axis=0) < numerics.min_spread, 1.0, y.std(axis=0))
     factor = np.random.default_rng(seed).standard_normal((_N_OUTPUTS, 1))
-    padded_x, real = _padded(x, _FIT_BUCKET)
-    padded_y, _ = _padded((y - mean) / spread, _FIT_BUCKET)
+    padded_x, real = _padded(x, numerics.fit_bucket)
+    padded_y, _ = _padded((y - mean) / spread, numerics.fit_bucket)
     with jax.enable_x64(True):
         train = (
             jnp.asarray(padded_x),
@@ -429,8 +477,16 @@ def _fit(
             "raw_output_noise": jnp.zeros(_N_OUTPUTS),
             "raw_noise": jnp.zeros(()),
         }
-        params = _optimise(start, *train, n_iter=n_iter, lr=lr)
-        chol, _, solved = _factorised(params, *train)
+        params = _optimise(
+            start,
+            *train,
+            n_iter=n_iter,
+            lr=lr,
+            noise_floor=numerics.noise_floor,
+        )
+        chol, _, solved = _factorised(
+            params, *train, noise_floor=numerics.noise_floor
+        )
         return _Fit(
             params=params,
             x=train[0],
@@ -445,7 +501,7 @@ def _fit(
 def _mean_and_cross(
     fit: _Fit, points: jax.Array
 ) -> tuple[jax.Array, jax.Array]:
-    """The model's mean at ``points``, and their prior covariance with it.
+    """Compute posterior means and cross-covariance with training points.
 
     Args:
         fit: The fitted model.
@@ -475,18 +531,18 @@ def _draw(
     normals: jax.Array,
     jitter: float,
 ) -> tuple[jax.Array, jax.Array]:
-    """One exact joint draw over ``points``, standardized.
+    """Draw a joint posterior sample in standardized output units.
 
     Args:
         fit: The fitted model.
         points: Candidate points, padded, ``(n, n_params)``.
-        real: Which of their values are real.
+        real: Boolean mask identifying unpadded output values.
         normals: Standard normals, ``(n * 2,)``.
-        jitter: Added to the covariance's diagonal before it is factored.
+        jitter: Value added to the covariance diagonal before factorization.
 
     Returns:
-        The draw, ``(n * 2,)`` in the order of :func:`_prior`, and whether
-        the covariance factored.
+        The sample, ``(n * 2,)`` in the order of :func:`_prior`, and whether
+        Cholesky factorization succeeded.
     """
     mean, cross = _mean_and_cross(fit, points)
     explained = solve_triangular(fit.chol, cross.T, lower=True)
@@ -497,37 +553,42 @@ def _draw(
     return mean + factor @ normals, jnp.isfinite(factor).all()
 
 
-def _denoised(fit: _Fit, x: np.ndarray) -> np.ndarray:
-    """The model's mean outcome at the measured points ``x``.
+def _denoised(
+    fit: _Fit, x: np.ndarray, numerics: BeaconNumerics = _NUMERICS
+) -> np.ndarray:
+    """Return posterior mean outcomes at the measured points ``x``.
 
     Args:
         fit: The fitted model.
         x: The points it was fitted on, in the unit cube.
+        numerics: Training-array padding settings.
 
     Returns:
         Outcomes, ``(n, 2)``, in the outputs' units.
     """
-    padded, _ = _padded(x, _FIT_BUCKET)
+    padded, _ = _padded(x, numerics.fit_bucket)
     with jax.enable_x64(True):
         mean = np.asarray(_posterior_mean(fit, jnp.asarray(padded)))
     standardized = mean[: len(x) * _N_OUTPUTS].reshape(len(x), _N_OUTPUTS)
     return standardized * fit.spread + fit.mean
 
 
-def _thompson_sample(fit: _Fit, x: np.ndarray, seed: int) -> np.ndarray:
-    """One joint draw of both noise-free outputs over the points ``x``.
+def _thompson_sample(
+    fit: _Fit, x: np.ndarray, seed: int, numerics: BeaconNumerics = _NUMERICS
+) -> np.ndarray:
+    """Sample both latent outputs jointly at the candidate points ``x``.
 
-    Drawn jointly, so nearby points get coherent values and the argmax
-    over them is a Thompson sample. The draw is exact: the mean plus the
-    Cholesky factor of the model's covariance over ``x`` times standard
-    normals. Thousands of nearby points make that covariance nearly
-    singular, so the smallest jitter on its diagonal that lets it factor
-    is added first.
+    Joint sampling preserves posterior correlations between candidates.
+    Samples use the posterior mean and a Cholesky factor of the full
+    posterior covariance. Closely spaced candidates can make this matrix
+    nearly singular, so diagonal jitter is increased until factorization
+    succeeds.
 
     Args:
         fit: The fitted model.
         x: Candidate points in the unit cube.
-        seed: Seeds the draw.
+        seed: Random seed for sampling.
+        numerics: Candidate padding and factorization jitter.
 
     Returns:
         Sampled outcomes, ``(n, 2)``, in the outputs' units.
@@ -537,41 +598,86 @@ def _thompson_sample(fit: _Fit, x: np.ndarray, seed: int) -> np.ndarray:
             largest jitter.
     """
     n_values = len(x) * _N_OUTPUTS
-    padded, real = _padded(x, _POOL_BUCKET)
+    padded, real = _padded(x, numerics.pool_bucket)
     normals = np.zeros(len(real))
     normals[:n_values] = np.random.default_rng(seed).standard_normal(n_values)
     with jax.enable_x64(True):
         args = (jnp.asarray(padded), jnp.asarray(real), jnp.asarray(normals))
-        for jitter in _DRAW_JITTER:
+        for jitter in numerics.draw_jitter:
             values, factored = _draw(fit, *args, jitter)
             if bool(factored):
                 break
         else:
             raise RuntimeError(
                 "The model's covariance over the candidates does not factor, "
-                f"even with a jitter of {_DRAW_JITTER[-1]}."
+                f"even with a jitter of {numerics.draw_jitter[-1]}."
             )
         draw = np.asarray(values)[:n_values].reshape(len(x), _N_OUTPUTS)
     return draw * fit.spread + fit.mean
 
 
+@dataclass(frozen=True)
+class Proposal:
+    """A candidate awaiting evaluation, independent of experiment execution."""
+
+    trial_id: str
+    params: Params
+    extra: dict[str, Any]
+
+
+def observe(
+    proposal: Proposal, scores: TeamScores, status: dict[str, Any] | None = None
+) -> Trial:
+    """Combine a proposal and its measured scores without changing either.
+
+    Args:
+        proposal: Candidate returned by ``suggest``.
+        scores: Named evaluator outputs.
+        status: Optional evaluation metadata.
+
+    Returns:
+        A completed trial to include in subsequent suggestion history.
+    """
+    return Trial(
+        proposal.trial_id,
+        dict(proposal.params),
+        dict(scores),
+        {**proposal.extra, **(status or {})},
+    )
+
+
 class BeaconSolver:
-    """Fills the space of two outputs, one measurement at a time."""
+    """Select sequential measurements to explore a two-output space."""
 
     name: str = "beacon"
 
     def __init__(
-        self, cfg: BeaconSolverConfig, admissible: Admissible | None = None
+        self,
+        cfg: BeaconSolverConfig,
+        admissible: Admissible | None = None,
+        *,
+        logger: gg.GogglesLogger | None = None,
     ) -> None:
-        """Stores the settings; the campaign runs in :meth:`run`.
+        """Store the configuration and construct the parameter grids.
 
         Args:
-            cfg: The campaign's settings.
+            cfg: Solver configuration.
             admissible: Which grid points may be measured; every point
                 when ``None``.
+            logger: Destination for trial metrics and artifacts. Handlers
+                are configured by the caller.
         """
         self.cfg = cfg
         self.admissible = admissible
+        self.logger = (
+            logger
+            if logger is not None
+            else gg.get_logger(
+                __name__,
+                scope="flowgames.experiments.open_loop_optimization",
+                with_metrics=True,
+            )
+        )
         self.names = list(cfg.params)
         self.lows = np.array([float(cfg.params[n]["low"]) for n in self.names])
         self.highs = np.array(
@@ -582,121 +688,167 @@ class BeaconSolver:
                 low
                 + cfg.grid_step
                 * np.arange(round((high - low) / cfg.grid_step) + 1),
-                _GRID_DECIMALS,
+                self.cfg.numerics.grid_decimals,
             )
             for low, high in zip(self.lows, self.highs)
         ]
 
-    def run(self, evaluator: Evaluator) -> SolverResult:
-        """Measures the start, then BEACON's picks, until the budget.
+    def suggest(
+        self, trials: Sequence[Trial], pending: Sequence[Proposal] = ()
+    ) -> Proposal | None:
+        """Select a candidate from completed trials and pending proposals.
 
-        Stops early once no admissible point is left unmeasured.
-        ``trials.jsonl`` is rewritten after every trial, so a campaign
-        that stops keeps what it measured.
+        This method does not evaluate candidates, update history or write
+        files. Given the same configuration and history, it returns the same
+        proposal. Pending points count toward the budget and cannot be
+        suggested again. Initial measurements must finish before model-based
+        selection can begin.
 
         Args:
-            evaluator: Maps one point, ``{name: value}``, to its scores,
-                which include the two outputs. Its ``last_status``, if
-                any, is recorded on each trial.
+            trials: All completed evaluations, in any completion order.
+            pending: Proposals dispatched but not yet observed.
 
         Returns:
-            Every trial, no objective value, and the artifacts directory.
+            A proposal, or None when the budget is allocated, no sampled
+            candidates remain, or initial measurements are still pending.
 
         Raises:
-            RuntimeError: If fewer than two measurements have both
-                outputs when the process must be fitted.
+            RuntimeError: If the completed initial sample has fewer than two
+                finite output pairs, or initial sampling fails.
         """
         cfg = self.cfg
-        cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        log_path = cfg.artifacts_dir / "trials.jsonl"
-        trials: list[Trial] = []
-        tested: set[tuple[int, ...]] = set()
-        good_x: list[np.ndarray] = []
-        good_y: list[list[float]] = []
-
-        def measure(point: np.ndarray, extra: dict[str, Any]) -> None:
-            params = {n: float(v) for n, v in zip(self.names, point)}
-            scores = evaluator(params)
-            trials.append(
-                Trial(
-                    trial_id=f"beacon_{len(trials):04d}",
-                    params=params,
-                    scores=scores,
-                    extra={
-                        **extra,
-                        **dict(getattr(evaluator, "last_status", {})),
-                    },
-                )
-            )
-            tested.add(self._key(point))
-            outcome = [scores.get(o) for o in cfg.outputs]
-            if all(
-                isinstance(v, int | float) and math.isfinite(v) for v in outcome
-            ):
-                good_x.append(self._unit(point))
-                good_y.append([float(cast(float, v)) for v in outcome])
-            write_trials_jsonl(log_path, trials)
-
-        start = {
+        count = len(trials) + len(pending)
+        if count >= cfg.budget:
+            return None
+        tested = {
+            self._key(np.array([t.params[n] for n in self.names]))
+            for t in (*trials, *pending)
+        }
+        extra: dict[str, Any] = {
             "acquisition_mode": "init",
             "acquisition": None,
             "predicted": None,
             "n_candidates": None,
         }
-        for point in self._start():
-            measure(point, start)
-
-        while len(trials) < cfg.budget:
-            iteration = len(trials) + 1
-            pool = self._pool(iteration, tested)
-            if len(pool) == 0:
-                break
-            if len(good_x) < 2:
+        if count < cfg.init_size:
+            point = next(p for p in self._start() if self._key(p) not in tested)
+        else:
+            if any(p.extra["acquisition_mode"] == "init" for p in pending):
+                return None
+            pool = self._pool(count + 1, tested)
+            if not len(pool):
+                return None
+            good = [
+                t
+                for t in sorted(trials, key=lambda t: t.trial_id)
+                if all(
+                    isinstance(t.scores.get(o), int | float)
+                    and math.isfinite(t.scores[o])
+                    for o in cfg.outputs
+                )
+            ]
+            if len(good) < 2:
                 raise RuntimeError(
                     "BEACON needs two measurements with both outputs to fit "
-                    f"its model, got {len(good_x)}."
+                    f"its model, got {len(good)}."
                 )
-            base = cfg.seed * _SEED_STRIDE + iteration
-            x = np.array(good_x)
+            x = self._unit(
+                np.array([[t.params[n] for n in self.names] for t in good])
+            )
+            y = np.array([[t.scores[o] for o in cfg.outputs] for t in good])
+            base = cfg.seed * cfg.numerics.seed_stride + count + 1
             fit = _fit(
                 x,
-                np.array(good_y),
+                y,
                 n_iter=cfg.gp_n_iter,
                 lr=cfg.gp_lr,
                 seed=base,
+                numerics=cfg.numerics,
             )
-            sampled = _thompson_sample(fit, self._unit(pool), seed=base + 1)
+            sampled = _thompson_sample(
+                fit, self._unit(pool), seed=base + 1, numerics=cfg.numerics
+            )
             novelty = novelty_score(
-                sampled, _denoised(fit, x), fit.spread, cfg.novelty_k
+                sampled,
+                _denoised(fit, x, cfg.numerics),
+                fit.spread,
+                cfg.novelty_k,
             )
             best = int(np.argmax(novelty))
-            measure(
-                pool[best],
-                {
-                    "acquisition_mode": "novelty",
-                    "acquisition": float(novelty[best]),
-                    "predicted": dict(zip(cfg.outputs, sampled[best].tolist())),
-                    "n_candidates": len(pool),
-                },
-            )
+            point = pool[best]
+            extra = {
+                "acquisition_mode": "novelty",
+                "acquisition": float(novelty[best]),
+                "predicted": dict(zip(cfg.outputs, sampled[best].tolist())),
+                "n_candidates": len(pool),
+            }
+        return Proposal(
+            f"beacon_{count:04d}",
+            {n: float(v) for n, v in zip(self.names, point)},
+            extra,
+        )
 
+    def run(self, evaluator: Evaluator) -> SolverResult:
+        """Adapt suggestion and observation to the shared solver interface.
+
+        Args:
+            evaluator: Evaluate one proposal and return its named scores.
+                Optional ``last_status`` metadata is recorded with each trial.
+
+        Returns:
+            Completed trials and their artifact directory, with no scalar
+            objective value. Each trial is saved before the next suggestion.
+        """
+        started = time.monotonic()
+        self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        trials: list[Trial] = []
+        while (proposal := self.suggest(trials)) is not None:
+            trial = observe(
+                proposal,
+                evaluator(proposal.params),
+                dict(getattr(evaluator, "last_status", {})),
+            )
+            trials.append(trial)
+            write_trials_jsonl(self.cfg.artifacts_dir / "trials.jsonl", trials)
+            step = len(trials)
+            self.logger.dictionary("parameters", trial.params, step=step)
+            self.logger.dictionary("scores", trial.scores, step=step)
+            self.logger.dictionary(
+                "search", {"elapsed_s": time.monotonic() - started}, step=step
+            )
+            if trial.extra.get("acquisition") is not None:
+                self.logger.dictionary(
+                    "acquisition",
+                    {
+                        "novelty": trial.extra["acquisition"],
+                        "candidates": trial.extra["n_candidates"],
+                    },
+                    step=step,
+                )
+            self.logger.artifact(
+                asdict(trial), step=step, name="trial", format="json"
+            )
+            self.logger.info(f"Completed evaluation {step}/{self.cfg.budget}.")
         return SolverResult(
-            trials=trials, objective_value=None, artifacts_dir=cfg.artifacts_dir
+            trials=trials,
+            objective_value=None,
+            artifacts_dir=self.cfg.artifacts_dir,
         )
 
     def _start(self) -> np.ndarray:
-        """``init_size`` distinct, admissible Latin-hypercube grid points.
+        """Generate distinct admissible points using a Latin hypercube.
 
         Returns:
-            The start, ``(init_size, n_params)``.
+            Initial points, shape ``(init_size, n_params)``.
 
         Raises:
-            RuntimeError: If the box holds too few such points.
+            RuntimeError: If sampling does not yield enough distinct
+                admissible points within the attempt limit.
         """
         cfg = self.cfg
         kept: list[np.ndarray] = []
         seen: set[tuple[int, ...]] = set()
-        for attempt in range(_LHS_MAX_ATTEMPTS):
+        for attempt in range(cfg.numerics.lhs_max_attempts):
             lhs = LatinHypercube(
                 d=len(self.names), rng=np.random.default_rng(cfg.seed + attempt)
             )
@@ -711,14 +863,14 @@ class BeaconSolver:
                     return np.array(kept)
         raise RuntimeError(
             f"Could not place {cfg.init_size} distinct admissible start "
-            f"points in {_LHS_MAX_ATTEMPTS} attempts."
+            f"points in {cfg.numerics.lhs_max_attempts} attempts."
         )
 
     def _pool(self, iteration: int, tested: set[tuple[int, ...]]) -> np.ndarray:
-        """Random grid points for one pick, admissible and unmeasured.
+        """Sample admissible grid candidates that have not been measured.
 
         Args:
-            iteration: The number of the point being picked.
+            iteration: Current evaluation number, used to seed sampling.
             tested: The keys of every point measured so far.
 
         Returns:
@@ -745,18 +897,19 @@ class BeaconSolver:
         return np.asarray(self.admissible(points), dtype=bool)
 
     def _snap(self, points: np.ndarray) -> np.ndarray:
-        """Each point moved to its nearest grid point, inside the box."""
+        """Snap points to the nearest grid values within parameter bounds."""
         steps = np.round((points - self.lows) / self.cfg.grid_step)
         snapped = np.round(
-            self.lows + steps * self.cfg.grid_step, _GRID_DECIMALS
+            self.lows + steps * self.cfg.grid_step,
+            self.cfg.numerics.grid_decimals,
         )
         return np.clip(snapped, self.lows, self.highs)
 
     def _key(self, point: np.ndarray) -> tuple[int, ...]:
-        """A point's grid indices, which name it whatever its float error."""
+        """Return integer grid indices, allowing for floating-point error."""
         steps = np.round((point - self.lows) / self.cfg.grid_step)
         return tuple(int(s) for s in steps)
 
     def _unit(self, points: np.ndarray) -> np.ndarray:
-        """Points mapped from their box to the unit cube."""
+        """Map parameter values to the unit cube using their bounds."""
         return (points - self.lows) / (self.highs - self.lows)
