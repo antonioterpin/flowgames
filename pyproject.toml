@@ -45,7 +45,7 @@ dependencies = [
     "robo-goggles[wandb,jax]>=0.3.7",
     "jax",
     "tinyros>=0.2.1",
-    "portal>=3.7.3,<3.8",
+    "portal>=3.7.3,<3.9",
     "python-dotenv>=1.0.0",
     "ruamel-yaml>=0.18.16",
     "numpy>=2.2.6",
