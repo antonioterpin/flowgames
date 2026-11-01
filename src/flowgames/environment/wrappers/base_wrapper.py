@@ -110,6 +110,7 @@ class FlowGamesWrapperBase(ABC):
         # State tracking for final step when episode/run ends
         self._last_observation: dict[str, ObservationValue] | None = None
         self._last_reward: float | None = None
+        self._run_done = False
 
         # Create spaces (subclass-specific)
         self.action_space, self._action_encoders = self._create_action_space(
@@ -337,6 +338,20 @@ class FlowGamesWrapperBase(ABC):
 
         return new_observation
 
+    def finish_run(self) -> None:
+        """End the whole experiment run and acknowledge its shutdown.
+
+        A finite search can finish before the configured episode budget is
+        exhausted. This explicitly requests shutdown without resetting or
+        sending another action. Multi-agent experiments should call this only
+        when the coordinated run is complete.
+        """
+        if self._run_done:
+            return
+        self._rpc_result(self._client.finish_run(), timeout=self.action_timeout)
+        while not self.poll_observations(only_wait_for_ready=False).run_done:
+            pass
+
     def close(self) -> None:
         """Close the RPC client connection."""
         self._client.close(timeout=self.close_timeout)
@@ -379,6 +394,7 @@ class FlowGamesWrapperBase(ABC):
         while True:
             obs = self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
             observation = FlowGamesFeedback.from_dict(obs)
+            self._run_done = self._run_done or bool(observation.run_done)
 
             complete = bool(observation.ready) and bool(observation.complete)
             if only_wait_for_ready:

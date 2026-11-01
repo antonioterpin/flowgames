@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.types import FlowGamesFeedback
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -751,3 +752,41 @@ def test_reset_raises_run_done_when_the_run_is_over(
     env.reset()
     with pytest.raises(FlowGamesRunDoneError):
         env.reset()
+
+
+def test_finish_run_acknowledges_shutdown_without_reset_or_action(
+    monkeypatched_env: Any,
+) -> None:
+    """A finite agent stops explicitly, even before its episode budget ends."""
+    env = monkeypatched_env
+    env._client.finish_run = MagicMock(return_value=None)
+    env._rpc_result = MagicMock(return_value=None)
+    env.poll_observations = MagicMock(
+        side_effect=[
+            FlowGamesFeedback(
+                ready=False, observation=None, reward=None, episode_done=True
+            ),
+            FlowGamesFeedback(
+                ready=False, observation=None, reward=None, run_done=True
+            ),
+        ]
+    )
+    env.reset = MagicMock()
+    env.finish_run()
+    env._client.finish_run.assert_called_once_with()
+    assert (
+        env.poll_observations.call_count == 2
+    ), "Acknowledge run_done, not just episode_done"
+    env.reset.assert_not_called()
+    assert env._client.actions == [], "Completion does not move actuators"
+
+
+def test_finish_after_observed_shutdown_does_not_repeat_rpc(
+    monkeypatched_env: Any,
+) -> None:
+    """The server may already be closing after run_done was acknowledged."""
+    env = monkeypatched_env
+    env._run_done = True
+    env._client.finish_run = MagicMock()
+    env.finish_run()
+    env._client.finish_run.assert_not_called()

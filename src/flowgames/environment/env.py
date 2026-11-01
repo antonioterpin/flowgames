@@ -302,6 +302,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
         self.agent_server.bind("perform_action", self.perform_action)
         self.agent_server.bind("get_obs", self.get_obs)
+        self.agent_server.bind("finish_run", self.finish_run)
         self.agent_server.start(block=False)
         logger.info(f"Agent server started on port {self.agents_port}.")
 
@@ -3190,6 +3191,14 @@ class FlowGamesEnvironment(FlowGamesNode):
             # already be finalizing after the component clients disconnected;
             # gg.finish() owns the ordered drain and handler close lifecycle.
             self._shutdown_completed.set()
+
+    def finish_run(self) -> None:
+        """Request normal shutdown when an agent has completed its run.
+
+        This RPC ends the whole run. Agents must continue polling until they
+        receive ``run_done`` so shutdown can acknowledge delivery.
+        """
+        self.request_shutdown(wait=False)
 
     def request_shutdown(
         self, *, wait: bool = False, timeout: float | None = None
