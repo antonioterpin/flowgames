@@ -56,6 +56,25 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
+@pytest.mark.parametrize("direction", [-1.0, 1.0])
+def test_tip_limit_rejects_partial_command_without_changing_targets(
+    direction: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The simulated node applies the same full-pose constraint as hardware."""
+    monkeypatch.setattr(settings, "CHANNEL_RPC", None)
+    actuator = ActuatorSimKstx06Plus(_config(wall_limit_mm=25.0))
+    try:
+        actuator.apply({0: direction})
+        before = list(actuator._targets)
+        with pytest.raises(ValueError, match="wall_limit_mm"):
+            actuator.apply({node: direction for node in NODES[1:]})
+        assert actuator._targets == before, "Rejected commands must be atomic"
+        actuator.apply(dict.fromkeys(NODES, 0.0))
+        assert all(t == 0.0 for t in actuator._targets), "Neutral is valid"
+    finally:
+        actuator.stop()
+
+
 def _wait_until(
     predicate: Callable[[], bool], what: str, timeout: float = 3.0
 ) -> None:

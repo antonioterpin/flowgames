@@ -13,3 +13,5 @@ bitrate: "1M"
 joint_nodes: [101, 102, 103, 104, 105, 106, 107]
 publish_feedback: true
 sampling_hz: 30
+# Maximum lateral displacement of the final link tip for a target pose, in mm.
+wall_limit_mm: 25.0

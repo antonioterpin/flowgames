@@ -4,23 +4,26 @@ The joint chain, the links' drawing scales and outline points, and the
 skin's span.
 """
 
+from flowgames.actuation.shared.kstx06plus import (
+    CHAIN_LENGTH_MM,
+    JOINT_FRACTIONS,
+)
+
+__all__ = [
+    "CHAIN_LENGTH_MM",
+    "JOINT_FRACTIONS",
+    "LINK_LOWER_POINTS",
+    "LINK_SVG_SCALES",
+    "LINK_UPPER_POINTS",
+    "NEUTRAL_CHORD_MM",
+    "NOSE_SKIN_MM",
+    "PROFILE_PIXEL_SCALE",
+    "ROOT_LINK_LENGTH_MM",
+    "SPAN_M",
+]
+
 SPAN_M = 0.086
 """The skin's spanwise width, m: 86 mm since 2026-10-04 (88 mm before)."""
-
-CHAIN_LENGTH_MM = 101.71
-"""Joint 1 to the kinematic tip of link 7, mm."""
-
-JOINT_FRACTIONS: tuple[float, ...] = (
-    0.0,
-    0.116660048,
-    0.233320095,
-    0.349980143,
-    0.466640191,
-    0.583300238,
-    0.699960286,
-    1.0,
-)
-"""Joints 1 to 7, then the tip, as fractions of ``CHAIN_LENGTH_MM``."""
 
 ROOT_LINK_LENGTH_MM = 20.73
 """Link 0, the fixed root: joint 1 to the front of its rib, mm."""

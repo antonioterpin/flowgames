@@ -38,6 +38,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared import trajectory
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -139,8 +140,15 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         """
         targets = self._to_targets(command)
         with self._state:
+            candidate = list(self._targets)
             for joint, target in targets.items():
-                self._targets[joint] = target
+                candidate[joint] = target
+            if not tip_within_limit(candidate, self.config.wall_limit_mm):
+                raise ValueError(
+                    "Requested foil pose exceeds wall_limit_mm "
+                    f"({self.config.wall_limit_mm} mm)."
+                )
+            self._targets = candidate
         if wait and targets:
             self._wait_until_landed(targets)
         return {}

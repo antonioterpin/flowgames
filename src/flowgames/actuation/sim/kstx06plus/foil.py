@@ -24,10 +24,19 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
+
 from . import foil_geometry as geometry
 from .spline import sample_closed_spline
 
-N_JOINTS = 7
+__all__ = [
+    "N_JOINTS",
+    "PROFILE_POINTS",
+    "FoilShape",
+    "foil_shape",
+    "link_tip_mm",
+]
+
 PROFILE_POINTS = 101
 
 _N_LINKS = N_JOINTS + 1
@@ -93,44 +102,6 @@ def foil_shape(joint_angles_deg: Sequence[float] | np.ndarray) -> FoilShape:
         chord_m=_chord_mm(angles) / 1000.0,
         span_m=geometry.SPAN_M,
         coordinates=coordinates,
-    )
-
-
-def link_tip_mm(joint_angles_deg: Sequence[float] | np.ndarray) -> np.ndarray:
-    """Where link 7's tip sits relative to joint 1, mm, for one pose or many.
-
-    From the chain the shape is built from: x along the neutral foil
-    toward the trailing edge, y across it. The trailing edge's skin ends
-    about 1.56 mm past this tip.
-
-    Args:
-        joint_angles_deg: Joint angles in geometric degrees, joint 1 first:
-            shape ``(7,)`` for one pose or ``(n, 7)`` for many.
-
-    Returns:
-        Shape ``(2,)`` for one pose, else ``(n, 2)``.
-
-    Raises:
-        ValueError: If a pose is not 7 finite angles, or the angles are
-            more than two-dimensional.
-    """
-    angles = np.asarray(joint_angles_deg, dtype=float)
-    if (
-        angles.ndim not in (1, 2)
-        or angles.shape[-1] != N_JOINTS
-        or not np.all(np.isfinite(angles))
-    ):
-        raise ValueError(
-            f"link_tip_mm needs {N_JOINTS} finite joint angles in degrees "
-            f"per pose, got shape {angles.shape}."
-        )
-    theta = np.cumsum(np.deg2rad(_link_turns_deg(angles)), axis=-1)
-    return np.stack(
-        [
-            (np.cos(theta) * _LINK_LENGTHS_MM).sum(axis=-1),
-            (np.sin(theta) * _LINK_LENGTHS_MM).sum(axis=-1),
-        ],
-        axis=-1,
     )
 
 
