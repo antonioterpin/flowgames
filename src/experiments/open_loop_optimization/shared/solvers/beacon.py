@@ -1,4 +1,4 @@
-"""BEACON novelty search for systems with two measured outputs.
+"""BEACON novelty search over one or more measured outputs.
 
 BEACON (Tang, Chakrabarty & Paulson, "BEACON: a Bayesian optimization
 inspired strategy for efficient novelty search", Digital Discovery, 2026)
@@ -6,12 +6,12 @@ selects measurements to explore the range of achievable outcomes.
 
 After evaluating an initial Latin-hypercube sample, each iteration:
 
-1. Fits a Gaussian process to both outputs of the valid measurements.
+1. Fits a Gaussian process to all configured outputs of valid measurements.
    The model uses a Matern-5/2 kernel with one lengthscale per parameter
    and a learned output covariance with rank-one and diagonal terms.
 2. Estimates denoised outcomes using the posterior mean at measured points.
 3. Draws ``candidate_pool_size`` random grid points, removes inadmissible
-   and previously measured points, then samples both outputs jointly
+   and previously measured points, then samples all outputs jointly
    from the posterior at the remaining candidates.
 4. Evaluates the candidate with the largest mean distance to its
    ``novelty_k`` nearest denoised outcomes. Distances are scaled by the
@@ -19,10 +19,9 @@ After evaluating an initial Latin-hypercube sample, each iteration:
 
 Fitting and sampling use JAX float64 within local precision contexts.
 Each parameter is restricted to a bounded grid, and points are evaluated
-at most once. Evaluations missing a finite value for either configured
-output are logged but excluded from the model. Instantiate the solver
-with any evaluator for simulation or hardware; it is
-also available through the shared solver registry.
+at most once. Evaluations missing a finite value for any configured
+output are logged but excluded from the model. The solver accepts any
+evaluator for simulation or hardware through the shared solver registry.
 """
 
 from __future__ import annotations
@@ -58,7 +57,6 @@ from experiments.shared.composition import load_shared_config
 Admissible = Callable[[np.ndarray], np.ndarray]
 """Map points of shape ``(n, n_params)`` to a boolean admissibility mask."""
 
-_N_OUTPUTS = 2
 _DEFAULTS = load_shared_config("beacon")
 
 
@@ -110,8 +108,9 @@ class BeaconSolverConfig:
     Attributes:
         params: Parameter bounds, ``{name: {"low": ..., "high": ...}}``,
             in the order points are given to the evaluator.
-        outputs: The two score names the evaluator returns and BEACON
-            models, such as ``["lift_mn", "drag_mn"]``.
+        outputs: Nonempty, distinct score names returned by the evaluator,
+            such as ``["drag_mn"]`` or ``["lift_mn", "drag_mn"]``. Their
+            order defines the output coordinates of the model.
         artifacts_dir: Where ``trials.jsonl`` is written.
         budget: Maximum number of evaluations, including the initial sample.
         init_size: Number of initial Latin-hypercube evaluations.
@@ -142,17 +141,26 @@ class BeaconSolverConfig:
         """Validate solver settings.
 
         Raises:
-            ValueError: If the configuration does not specify two outputs,
+            ValueError: If output names are empty, invalid or repeated,
                 parameter bounds are empty or misaligned with the grid,
                 ``init_size`` is outside ``[2, budget]``, or a count or
                 rate is nonpositive.
         """
         if isinstance(self.numerics, dict):
             self.numerics = BeaconNumerics(**self.numerics)
-        if len(self.outputs) != _N_OUTPUTS:
-            raise ValueError(
-                f"BEACON models two outputs, got {list(self.outputs)}."
+        if (
+            not self.outputs
+            or isinstance(self.outputs, str)
+            or any(
+                not isinstance(name, str) or not name.strip()
+                for name in self.outputs
             )
+        ):
+            raise ValueError(
+                "outputs must contain at least one nonempty score name."
+            )
+        if len(set(self.outputs)) != len(self.outputs):
+            raise ValueError("outputs must contain unique score names.")
         if not self.params:
             raise ValueError("BEACON needs at least one parameter.")
         if not self.grid_step > 0:
@@ -191,9 +199,9 @@ def novelty_score(
     """Compute mean distance to the ``k`` nearest archived outcomes.
 
     Args:
-        sampled: Sampled outcomes, shape ``(n, 2)``.
-        archive: Reference outcomes, shape ``(m, 2)``; BEACON uses denoised
-            estimates at the measured points.
+        sampled: Sampled outcomes, shape ``(n, n_outputs)``.
+        archive: Reference outcomes, shape ``(m, n_outputs)``; BEACON uses
+            denoised estimates at the measured points.
         spread: Standard deviation of each output, used to scale distances.
         k: Neighbours to average over, at most ``m``.
 
@@ -244,7 +252,7 @@ def _matern52(
 
 
 def _prior(params: _Params, x1: jax.Array, x2: jax.Array) -> jax.Array:
-    """Both outputs' prior covariance between two sets of points.
+    """Joint output prior covariance between two sets of points.
 
     Args:
         params: The model's parameters.
@@ -252,8 +260,8 @@ def _prior(params: _Params, x1: jax.Array, x2: jax.Array) -> jax.Array:
         x2: Points, ``(n2, n_params)``.
 
     Returns:
-        The covariance, ``(n1 * 2, n2 * 2)``: each point's two outputs
-        side by side.
+        The covariance, ``(n1 * n_outputs, n2 * n_outputs)``, with each
+        point's outputs adjacent in the flattened order.
     """
     factor = params["output_factor"]
     outputs = factor @ factor.T + jnp.diag(
@@ -272,7 +280,7 @@ def _noise(params: _Params, n: int, noise_floor: float) -> jax.Array:
         noise_floor: Minimum noise variance.
 
     Returns:
-        The variances, ``(n * 2,)``, in the order of :func:`_prior`.
+        The variances, ``(n * n_outputs,)``, in the order of :func:`_prior`.
     """
     per_output = jax.nn.softplus(params["raw_output_noise"]) + noise_floor
     shared = jax.nn.softplus(params["raw_noise"]) + noise_floor
@@ -287,12 +295,12 @@ def _padded(values: np.ndarray, bucket: int) -> tuple[np.ndarray, np.ndarray]:
         bucket: Row-count multiple used for padding.
 
     Returns:
-        Padded rows and a boolean mask identifying unpadded output values,
-        of shape ``(n_padded * 2,)`` in the order of :func:`_prior`.
+        Padded rows and a boolean mask of shape ``(n_padded,)`` identifying
+        real rows. Model operations repeat this mask for each output.
     """
     size = bucket * math.ceil(len(values) / bucket)
     padding = np.zeros((size - len(values), *values.shape[1:]))
-    real = np.repeat(np.arange(size) < len(values), _N_OUTPUTS)
+    real = np.arange(size) < len(values)
     return np.concatenate([values, padding]), real
 
 
@@ -325,7 +333,7 @@ def _factorised(
     Args:
         params: The model's parameters.
         x: Measured points, padded, ``(n, n_params)``.
-        y: Their standardized outcomes, padded, ``(n, 2)``.
+        y: Their standardized outcomes, padded, ``(n, n_outputs)``.
         real: Boolean mask identifying unpadded output values.
         noise_floor: Minimum noise variance.
 
@@ -353,7 +361,7 @@ def _loss(
     Args:
         params: The model's parameters.
         x: Measured points, padded, ``(n, n_params)``.
-        y: Their standardized outcomes, padded, ``(n, 2)``.
+        y: Their standardized outcomes, padded, ``(n, n_outputs)``.
         real: Boolean mask identifying unpadded output values.
         noise_floor: Minimum noise variance.
 
@@ -385,7 +393,7 @@ def _optimise(
     Args:
         params: The starting parameters.
         x: Measured points, padded, ``(n, n_params)``.
-        y: Their standardized outcomes, padded, ``(n, 2)``.
+        y: Their standardized outcomes, padded, ``(n, n_outputs)``.
         real: Boolean mask identifying unpadded output values.
         n_iter: Adam steps.
         lr: Adam's learning rate.
@@ -448,7 +456,7 @@ def _fit(
 
     Args:
         x: Measured points in the unit cube, ``(n, n_params)``.
-        y: Their outcomes, ``(n, 2)``.
+        y: Their outcomes, ``(n, n_outputs)``.
         n_iter: Adam steps.
         lr: Adam's learning rate.
         seed: Random seed for the output covariance factor.
@@ -458,11 +466,13 @@ def _fit(
         Fitted parameters, cached covariance factors and output scaling
         computed from ``y``.
     """
+    n_outputs = y.shape[1]
     mean = y.mean(axis=0)
     spread = np.where(y.std(axis=0) < numerics.min_spread, 1.0, y.std(axis=0))
-    factor = np.random.default_rng(seed).standard_normal((_N_OUTPUTS, 1))
+    factor = np.random.default_rng(seed).standard_normal((n_outputs, 1))
     padded_x, real = _padded(x, numerics.fit_bucket)
     padded_y, _ = _padded((y - mean) / spread, numerics.fit_bucket)
+    real = np.repeat(real, n_outputs)
     with jax.enable_x64(True):
         train = (
             jnp.asarray(padded_x),
@@ -470,11 +480,11 @@ def _fit(
             jnp.asarray(real),
         )
         start: _Params = {
-            "mean": jnp.zeros(_N_OUTPUTS),
+            "mean": jnp.zeros(n_outputs),
             "raw_lengthscale": jnp.zeros(x.shape[1]),
             "output_factor": jnp.asarray(factor),
-            "raw_output_var": jnp.zeros(_N_OUTPUTS),
-            "raw_output_noise": jnp.zeros(_N_OUTPUTS),
+            "raw_output_var": jnp.zeros(n_outputs),
+            "raw_output_noise": jnp.zeros(n_outputs),
             "raw_noise": jnp.zeros(()),
         }
         params = _optimise(
@@ -508,7 +518,7 @@ def _mean_and_cross(
         points: Points in the unit cube, ``(n, n_params)``.
 
     Returns:
-        The standardized mean of both noise-free outputs, ``(n * 2,)`` in
+        The standardized mean of all noise-free outputs, ``(n * n_outputs,)`` in
         the order of :func:`_prior`, and the prior covariance between
         ``points`` and the measured points, 0 against the padding.
     """
@@ -537,12 +547,12 @@ def _draw(
         fit: The fitted model.
         points: Candidate points, padded, ``(n, n_params)``.
         real: Boolean mask identifying unpadded output values.
-        normals: Standard normals, ``(n * 2,)``.
+        normals: Standard normals, ``(n * n_outputs,)``.
         jitter: Value added to the covariance diagonal before factorization.
 
     Returns:
-        The sample, ``(n * 2,)`` in the order of :func:`_prior`, and whether
-        Cholesky factorization succeeded.
+        The sample, ``(n * n_outputs,)`` in the order of :func:`_prior`, and
+        whether Cholesky factorization succeeded.
     """
     mean, cross = _mean_and_cross(fit, points)
     explained = solve_triangular(fit.chol, cross.T, lower=True)
@@ -564,19 +574,20 @@ def _denoised(
         numerics: Training-array padding settings.
 
     Returns:
-        Outcomes, ``(n, 2)``, in the outputs' units.
+        Outcomes, ``(n, n_outputs)``, in the outputs' units.
     """
     padded, _ = _padded(x, numerics.fit_bucket)
     with jax.enable_x64(True):
         mean = np.asarray(_posterior_mean(fit, jnp.asarray(padded)))
-    standardized = mean[: len(x) * _N_OUTPUTS].reshape(len(x), _N_OUTPUTS)
+    n_outputs = len(fit.mean)
+    standardized = mean[: len(x) * n_outputs].reshape(len(x), n_outputs)
     return standardized * fit.spread + fit.mean
 
 
 def _thompson_sample(
     fit: _Fit, x: np.ndarray, seed: int, numerics: BeaconNumerics = _NUMERICS
 ) -> np.ndarray:
-    """Sample both latent outputs jointly at the candidate points ``x``.
+    """Sample all latent outputs jointly at the candidate points ``x``.
 
     Joint sampling preserves posterior correlations between candidates.
     Samples use the posterior mean and a Cholesky factor of the full
@@ -591,14 +602,16 @@ def _thompson_sample(
         numerics: Candidate padding and factorization jitter.
 
     Returns:
-        Sampled outcomes, ``(n, 2)``, in the outputs' units.
+        Sampled outcomes, ``(n, n_outputs)``, in the outputs' units.
 
     Raises:
         RuntimeError: If the covariance does not factor even with the
             largest jitter.
     """
-    n_values = len(x) * _N_OUTPUTS
+    n_outputs = len(fit.mean)
+    n_values = len(x) * n_outputs
     padded, real = _padded(x, numerics.pool_bucket)
+    real = np.repeat(real, n_outputs)
     normals = np.zeros(len(real))
     normals[:n_values] = np.random.default_rng(seed).standard_normal(n_values)
     with jax.enable_x64(True):
@@ -612,7 +625,7 @@ def _thompson_sample(
                 "The model's covariance over the candidates does not factor, "
                 f"even with a jitter of {numerics.draw_jitter[-1]}."
             )
-        draw = np.asarray(values)[:n_values].reshape(len(x), _N_OUTPUTS)
+        draw = np.asarray(values)[:n_values].reshape(len(x), n_outputs)
     return draw * fit.spread + fit.mean
 
 
@@ -647,7 +660,7 @@ def observe(
 
 
 class BeaconSolver:
-    """Select sequential measurements to explore a two-output space."""
+    """Select sequential measurements to explore the configured output space."""
 
     name: str = "beacon"
 
@@ -714,7 +727,7 @@ class BeaconSolver:
 
         Raises:
             RuntimeError: If the completed initial sample has fewer than two
-                finite output pairs, or initial sampling fails.
+                complete finite output vectors, or initial sampling fails.
         """
         cfg = self.cfg
         count = len(trials) + len(pending)
@@ -749,7 +762,7 @@ class BeaconSolver:
             ]
             if len(good) < 2:
                 raise RuntimeError(
-                    "BEACON needs two measurements with both outputs to fit "
+                    "BEACON needs two measurements with all outputs to fit "
                     f"its model, got {len(good)}."
                 )
             x = self._unit(

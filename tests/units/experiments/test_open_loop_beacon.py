@@ -3,7 +3,8 @@
 The evaluator maps parameters ``a`` and ``b`` in [-1, 1] to ``a + b``
 and ``a - b``, giving a known output region with area 8. Tests compare
 BEACON coverage with the initial sample and a random search, and check
-grid constraints, reproducibility, logging and posterior sampling.
+grid constraints, reproducibility, logging and posterior sampling. Scalar
+and higher-dimensional cases check independent input and output dimensions.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from scipy.spatial import ConvexHull
 from experiments.open_loop_optimization.shared.runner import run_solver
 from experiments.open_loop_optimization.shared.solvers import beacon
 from experiments.open_loop_optimization.shared.solvers.beacon import (
+    BeaconNumerics,
     BeaconSolver,
     BeaconSolverConfig,
     _denoised,
@@ -67,7 +69,12 @@ def _square(params: dict[str, Any]) -> dict[str, float]:
     return {"lift_mn": a + b, "drag_mn": a - b}
 
 
-def test_beacon_preset_uses_the_standard_solver_group() -> None:
+@pytest.mark.parametrize(
+    "outputs", [["drag_mn"], ["lift_mn", "drag_mn", "torque_mnm"]]
+)
+def test_beacon_preset_uses_the_standard_solver_group(
+    outputs: list[str],
+) -> None:
     """The existing entry point accepts a BEACON solver configuration."""
     with initialize_config_dir(
         config_dir=str(Path(beacon.__file__).parents[2] / "setup_v1/configs"),
@@ -78,15 +85,18 @@ def test_beacon_preset_uses_the_standard_solver_group() -> None:
             overrides=[
                 "solver=beacon",
                 "solver.params={x:{low:0,high:1}}",
-                "solver.outputs=[a,b]",
+                f"solver.outputs={json.dumps(outputs)}",
             ],
         )
     assert config.solver.name == "beacon", "Standard solver selection"
-    assert config.solver.outputs == ["a", "b"], "Named evaluator outputs"
+    assert config.solver.outputs == outputs, "Named evaluator outputs"
     assert config.solver.params.x.high == 1, "Parameter bounds"
 
 
-def test_beacon_runs_through_the_shared_dispatcher(tmp_path: Path) -> None:
+@pytest.mark.parametrize("outputs", [["drag_mn"], _OUTPUTS])
+def test_beacon_runs_through_the_shared_dispatcher(
+    tmp_path: Path, outputs: list[str]
+) -> None:
     """Registered BEACON uses the same evaluator contract as other solvers."""
     cfg = OmegaConf.create(
         {
@@ -96,9 +106,12 @@ def test_beacon_runs_through_the_shared_dispatcher(tmp_path: Path) -> None:
                     "a": {"low": -1, "high": 1},
                     "b": {"low": -1, "high": 1},
                 },
-                "outputs": _OUTPUTS,
+                "outputs": outputs,
                 "init_size": 4,
-                "budget": 4,
+                "budget": 5,
+                "candidate_pool_size": 20,
+                "gp_n_iter": 3,
+                "numerics": {"fit_bucket": 4, "pool_bucket": 4},
             }
         }
     )
@@ -113,7 +126,7 @@ def test_beacon_runs_through_the_shared_dispatcher(tmp_path: Path) -> None:
     ]
     assert result is None, "Novelty search has no scalar objective optimum"
     assert (
-        len(records) == 4
+        len(records) == 5
     ), "The dispatcher must execute the configured budget"
     assert all(
         r["scores"] == _square(r["params"]) for r in records
@@ -489,7 +502,11 @@ def test_novelty_is_the_mean_distance_to_the_k_nearest_outcomes() -> None:
     [
         ({"init_size": 1}, "init_size"),
         ({"init_size": 30}, "init_size"),
-        ({"outputs": ["lift_mn"]}, "two outputs"),
+        ({"outputs": []}, "at least one"),
+        ({"outputs": ["drag", "drag"]}, "unique"),
+        ({"outputs": ["drag", " "]}, "nonempty"),
+        ({"outputs": ["drag", 3]}, "score name"),
+        ({"outputs": "drag"}, "score name"),
         ({"novelty_k": 0}, "novelty_k"),
         ({"params": {"a": {"low": -1.0, "high": 1.05}}}, "grid step"),
         ({"params": {"a": {"low": 1.0, "high": -1.0}}}, "low"),
@@ -497,7 +514,11 @@ def test_novelty_is_the_mean_distance_to_the_k_nearest_outcomes() -> None:
     ids=[
         "init-small",
         "init-past-budget",
-        "one-output",
+        "no-outputs",
+        "duplicate-outputs",
+        "blank-output",
+        "nonstring-output",
+        "string-not-list",
         "k",
         "off-grid",
         "box",
@@ -604,3 +625,179 @@ def test_invalid_numerical_settings_are_rejected(
     """Invalid numerical settings fail before fitting starts."""
     with pytest.raises(ValueError, match="must"):
         _config(tmp_path, numerics=numerics)
+
+
+@pytest.mark.parametrize(
+    ("n_params", "n_outputs"), [(1, 1), (3, 1), (1, 3), (4, 5)]
+)
+def test_search_supports_independent_parameter_and_output_dimensions(
+    tmp_path: Path, n_params: int, n_outputs: int
+) -> None:
+    """Run model-based selection for scalar and vector measurements."""
+    outputs = (
+        ["drag"]
+        if n_outputs == 1
+        else [f"output_{i}" for i in reversed(range(n_outputs))]
+    )
+    cfg = _config(
+        tmp_path,
+        params={
+            f"control_{i}": {"low": 0.0, "high": 1.0} for i in range(n_params)
+        },
+        outputs=outputs,
+        budget=6,
+        init_size=4,
+        candidate_pool_size=40,
+        gp_n_iter=5,
+        numerics={"fit_bucket": 8, "pool_bucket": 8},
+    )
+
+    def evaluate(params: dict[str, Any]) -> dict[str, float]:
+        position = sum(params.values()) / n_params
+        scores = {
+            name: float((i + 1) * np.sin(position + i))
+            for i, name in enumerate(outputs)
+        }
+        if n_outputs > 1:
+            scores[outputs[-1]] = 7.0
+        # Extra diagnostics are logged, but do not add a model dimension.
+        return {"confidence": 0.9, **dict(reversed(list(scores.items())))}
+
+    solver = BeaconSolver(cfg)
+    trials = solver.run(evaluate).trials
+    assert (
+        trials == solver.run(evaluate).trials
+    ), "Repeatable for each dimension"
+    assert len(trials) == cfg.budget, "Complete the evaluation budget"
+    assert (
+        len({tuple(t.params.values()) for t in trials}) == cfg.budget
+    ), "No repeated inputs"
+    for trial in trials[cfg.init_size :]:
+        assert (
+            trial.extra["acquisition_mode"] == "novelty"
+        ), "Fit the model after initialization"
+        assert (
+            list(trial.extra["predicted"]) == outputs
+        ), "Preserve configured output order"
+        assert np.isfinite(
+            list(trial.extra["predicted"].values())
+        ).all(), "Finite predictions, including constant outputs"
+        assert math.isfinite(trial.extra["acquisition"]), "Finite novelty score"
+        assert trial.scores == evaluate(
+            trial.params
+        ), "Preserve measurements and diagnostics"
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
+    ]
+    assert [r["scores"] for r in records] == [
+        t.scores for t in trials
+    ], "Persist all measured outputs"
+
+
+@pytest.mark.parametrize("n_outputs", [1, 3, 5])
+def test_posterior_matches_dense_conditioning_in_each_dimension(
+    n_outputs: int,
+) -> None:
+    """Padding and output flattening preserve Gaussian conditioning."""
+    rng = np.random.default_rng(31)
+    x = rng.uniform(size=(11, 2))
+    y = np.column_stack(
+        [
+            (i + 1) * np.sin((i + 1) * x[:, 0]) + x[:, 1] + 10 * i
+            for i in range(n_outputs)
+        ]
+    )
+    numerics = BeaconNumerics(fit_bucket=8, pool_bucket=8)
+    fit = _fit(x, y, n_iter=10, lr=0.1, seed=4, numerics=numerics)
+    params = {name: np.asarray(value) for name, value in fit.params.items()}
+    lengthscale = np.logaddexp(0, params["raw_lengthscale"])
+    output_covariance = params["output_factor"] @ params[
+        "output_factor"
+    ].T + np.diag(np.logaddexp(0, params["raw_output_var"]))
+
+    def covariance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        distance = np.sqrt(5) * np.linalg.norm(
+            (a[:, None, :] - b[None, :, :]) / lengthscale, axis=-1
+        )
+        kernel = (1 + distance + distance**2 / 3) * np.exp(-distance)
+        return np.kron(kernel, output_covariance)
+
+    noise = (
+        np.logaddexp(0, params["raw_output_noise"])
+        + np.logaddexp(0, params["raw_noise"])
+        + 2 * numerics.noise_floor
+    )
+    training_covariance = covariance(x, x) + np.diag(np.tile(noise, len(x)))
+    residual = ((y - fit.mean) / fit.spread - params["mean"]).reshape(-1)
+    solved = np.linalg.solve(training_covariance, residual)
+    expected_mean = (
+        np.tile(params["mean"], len(x)) + covariance(x, x) @ solved
+    ).reshape(len(x), n_outputs) * fit.spread + fit.mean
+    np.testing.assert_allclose(
+        _denoised(fit, x, numerics), expected_mean, atol=1e-7, rtol=1e-7
+    )
+
+    candidates = np.array([[0.1, 0.9], [0.2, 0.3], [0.8, 0.7]])
+    cross = covariance(candidates, x)
+    mean = np.tile(params["mean"], len(candidates)) + cross @ solved
+    posterior = covariance(candidates, candidates) - cross @ np.linalg.solve(
+        training_covariance, cross.T
+    )
+    factor = np.linalg.cholesky(
+        posterior + numerics.draw_jitter[0] * np.eye(len(mean))
+    )
+    expected_draw = (
+        mean + factor @ np.random.default_rng(13).standard_normal(len(mean))
+    ).reshape(len(candidates), n_outputs) * fit.spread + fit.mean
+    np.testing.assert_allclose(
+        _thompson_sample(fit, candidates, seed=13, numerics=numerics),
+        expected_draw,
+        atol=1e-7,
+        rtol=1e-7,
+    )
+
+
+@pytest.mark.parametrize("n_outputs", [1, 3, 5])
+def test_novelty_uses_every_configured_coordinate(n_outputs: int) -> None:
+    """Standardized distances include every output coordinate."""
+    spread = np.arange(1, n_outputs + 1, dtype=float)
+    archive = np.array([np.zeros(n_outputs), spread])
+    sampled = np.array([2.5 * spread, np.zeros(n_outputs)])
+    assert novelty_score(sampled, archive, spread, k=2) == pytest.approx(
+        [2 * math.sqrt(n_outputs), 0.5 * math.sqrt(n_outputs)]
+    ), "Mean distances in the full output space"
+
+
+def test_an_invalid_later_output_excludes_the_measurement(
+    tmp_path: Path,
+) -> None:
+    """Filtering validates all outputs, including those after the first pair."""
+    cfg = _config(
+        tmp_path,
+        outputs=["lift", "drag", "torque"],
+        budget=5,
+        init_size=3,
+        candidate_pool_size=30,
+        gp_n_iter=5,
+        numerics={"fit_bucket": 4, "pool_bucket": 4},
+    )
+    calls = 0
+
+    def evaluate(params: dict[str, Any]) -> dict[str, float]:
+        nonlocal calls
+        calls += 1
+        return {
+            "lift": params["a"],
+            "drag": params["b"],
+            "torque": math.nan if calls == 1 else params["a"] + params["b"],
+        }
+
+    trials = BeaconSolver(cfg).run(evaluate).trials
+    assert math.isnan(
+        trials[0].scores["torque"]
+    ), "Preserve invalid measurements in the log"
+    assert len(trials) == cfg.budget, "Failed measurements count toward budget"
+    assert np.isfinite(
+        list(trials[-1].extra["predicted"].values())
+    ).all(), "Exclude incomplete vectors from fitting"
