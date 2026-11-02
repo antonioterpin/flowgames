@@ -5,6 +5,7 @@
 
 | File | Covers |
 |------|--------|
+| `test_shared_composition.py` | Shared, machine-local and component configuration precedence, nested overrides, explicit nulls, and independent channels for instances of the same device type. |
 | `test_quieting_physics.py` | Quieting shear decay, incompressibility, material displacement, actuator coupling, PID feedback, paired random seeds and split isolation. |
 | `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, ART and baseline rescoring, and rejection of corrupted or mismatched campaign episodes and checkpoints. |
 | `test_quieting_logging.py` | Caller-owned logging: metadata reaches the supplied handler without configuring or shutting down logging, and an unattached logger creates no files. |

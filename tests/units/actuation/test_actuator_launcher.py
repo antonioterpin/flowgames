@@ -50,6 +50,24 @@ def test_channel_detection_resolves_a_kstx06plus_channel(
     ), f"The detected channel must be used, got {config.get('channel')}"
 
 
+@pytest.mark.parametrize("model", ["KSTX06plus", "MyActuator"])
+@pytest.mark.parametrize("channel", [0, 1])
+def test_launcher_keeps_explicit_component_channel(
+    monkeypatch: pytest.MonkeyPatch, model: str, channel: int
+) -> None:
+    """Hardware launch must keep the selected bus when detection is disabled."""
+    monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
+    config = {
+        "actuator_model": model,
+        "channel": channel,
+        "detect_channel": False,
+    }
+
+    actuator_launcher._resolve_actuator_port(config)
+
+    assert config["channel"] == channel, "The launcher must preserve the bus"
+
+
 def test_port_detection_resolves_the_multielementwing_data_port(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

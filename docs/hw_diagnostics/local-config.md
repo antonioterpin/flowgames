@@ -202,9 +202,14 @@ also override the crop keys if yours differs from the committed defaults.
 - **`null` means unset.** After the merge, keys whose value is still `null`
   are dropped, so consumers see them as absent -- and the ones they require
   fail with the error above.
-- **The overlay always applies**, including when a script is run with an
-  explicit `--config`: the local values belong to the machine, not to the
-  chosen base config, and the overlay wins on conflict.
+- **The overlay applies to the loaded base file**, including when a diagnostic
+  selects that file with `--config`.
+- **Experiment component overrides apply last.**
+  `load_shared_config(name, overrides=component_settings)` merges a component's
+  explicit settings after the shared file and local overlay. Components in
+  one experiment can select different channels, even when they use the same
+  device type. Explicit null overrides are preserved for settings that accept
+  them. See [CAN channels](can-channels.md#runs-and-operator-tools).
 
 The merge rules and the template are pinned by
 `tests/units/hw_diagnostics/test_local_config.py`; in particular, every

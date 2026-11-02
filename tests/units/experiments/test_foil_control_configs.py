@@ -361,6 +361,7 @@ def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
     assert propellers == {
         "prop_ids": [19, 22],
         "prop_speeds_rpm": [-300.0, 300.0],
+        "actuator": {},
     }, f"The propellers must be 19 and 22 at -/+300 RPM, got {propellers}"
 
 

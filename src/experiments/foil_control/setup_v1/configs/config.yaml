@@ -13,6 +13,9 @@ obs_polling_freq: 90.0
 # Optional overrides to the shared device configs, e.g. +foil.wall_limit_mm.
 foil: {}
 load_cell: {}
+# Driver settings for this propeller component, including its CAN channel.
+propellers:
+  actuator: {}
 
 storage:
   enabled: true

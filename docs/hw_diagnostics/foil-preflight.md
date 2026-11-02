@@ -24,8 +24,10 @@ use [`release`](kstx06plus-operator.md#release-brake-every-joint).
 Identify the CAN channels using [CAN channels](can-channels.md). In the
 commands below, set `FOIL_CHANNEL` to the verified channel index. If the load
 cell or propellers use a different bus, use that bus's channel for their tools.
-Runs read the device sections in `local.yaml`; operator tools take `--channel`
-explicitly. Run one tool at a time on each bus.
+Runs combine shared and local defaults with each component's experiment
+settings. Foil-control exposes these as `foil`, `load_cell` and
+`propellers.actuator`, so the components can use different channels.
+Operator tools take `--channel` explicitly. Run one tool at a time on each bus.
 
 ## Check the joints
 

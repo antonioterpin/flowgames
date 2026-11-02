@@ -1,8 +1,9 @@
 # CAN channels with several Kvaser adapters
 
-Each CAN device opens the channel selected by its configuration. Map adapter
-identities to channels before using a machine with several adapters. Store
-that mapping in the machine's git-ignored [`local.yaml`](local-config.md).
+Each component opens the channel selected by its configuration. One experiment
+can use several CAN channels, including for instances of the same device type.
+The machine's git-ignored [`local.yaml`](local-config.md) supplies defaults;
+explicit component settings in the experiment take precedence.
 
 Channel indices may change after reconnecting adapters or rebooting. Check
 the mapping before starting a run.
@@ -72,6 +73,38 @@ See [local configuration](local-config.md#layering-semantics) for how overlays
 merge with shared files.
 
 ## Runs and operator tools
+
+Experiment component settings are resolved in this order:
+
+1. The shared device configuration.
+2. The matching device-type section in `local.yaml`.
+3. The experiment's settings for that component instance.
+
+For example, a foil-control run can use one channel for the joints and load
+cell and another for the propellers:
+
+```yaml
+foil:
+  channel: 0
+  detect_channel: false
+load_cell:
+  channel: 0
+propellers:
+  actuator:
+    channel: 1
+    detect_channel: false
+```
+
+These channel indices are examples; use the verified adapter mapping. The
+equivalent command-line overrides are `+foil.channel`, `+load_cell.channel`
+and `+propellers.actuator.channel`. Disable `detect_channel` for an explicit
+selection if automatic detection was enabled in a lower configuration layer.
+
+Experiment builders can resolve separate instances of any shared device type
+with `load_shared_config(name, overrides=component_settings)`. Call it for
+each component, then pass the result as that component's launcher config.
+Two MyActuator components can therefore use different channels even though
+they share the `myactuator` defaults in `local.yaml`.
 
 | Caller | Channel selection |
 |---|---|

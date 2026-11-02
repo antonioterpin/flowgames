@@ -177,12 +177,16 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
     training_run_name = f"{agent_type}_foil_{timestamp}"
-    foil_config = {**load_shared_config("kstx06plus"), **config.get("foil", {})}
+    foil_config = load_shared_config(
+        "kstx06plus", overrides=config.get("foil", {})
+    )
     foil = ActuatorConfigKstx06Plus.from_config(foil_config)
-    load_cell_config = {
-        **load_shared_config("load_cell"),
-        **config.get("load_cell", {}),
-    }
+    load_cell_config = load_shared_config(
+        "load_cell", overrides=config.get("load_cell", {})
+    )
+    propeller_config = load_shared_config(
+        "myactuator", overrides=config["propellers"].get("actuator", {})
+    )
     obs_polling_freq = float(config["obs_polling_freq"])
     sample_hz = min(
         float(foil_config["sampling_hz"]),
@@ -223,6 +227,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
             foil_config=foil_config,
             load_cell_config=load_cell_config,
+            propeller_config=propeller_config,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,

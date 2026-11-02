@@ -292,6 +292,49 @@ def test_the_runs_over_current_settings_reach_the_foil(
     ), f"The foil must carry on through 2 trips a joint, got {foil}"
 
 
+def test_components_select_channels_over_local_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One experiment can put the foil and propellers on different buses."""
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "kstx06plus:\n  channel: 4\n"
+        "load_cell:\n  channel: 5\n"
+        "myactuator:\n  channel: 6\n  detect_channel: true\n"
+        "  read_timeout_ms: 25\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    config = _composed(
+        "agent=beacon",
+        "+foil.channel=0",
+        "+load_cell.channel=0",
+        "+propellers.actuator.channel=1",
+        "+propellers.actuator.detect_channel=false",
+    )
+
+    run = build_run(config, output_dir=str(tmp_path))
+    processes = run.process_configs
+    assert [
+        processes[node]["config"]["channel"]
+        for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS)
+    ] == [0, 0, 1], "Component channels must override machine defaults"
+    motors = processes[Nodes.PROPELLERS]["config"]
+    assert motors["detect_channel"] is False, "Explicit detection override"
+    assert motors["read_timeout_ms"] == 25, "Retain other local defaults"
+    assert (
+        motors["motor_ids"] == config["propellers"]["prop_ids"]
+    ), "The selected layout must still supply the motor IDs"
+    assert (
+        processes[Agents.AGENT_0]["config"]["foil"]["channel"] == 0
+    ), "BEACON must receive the same foil config as the launcher"
+
+    defaults = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+    assert [
+        defaults.process_configs[node]["config"]["channel"]
+        for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS)
+    ] == [4, 5, 6], "Without overrides, each component uses its local default"
+
+
 @pytest.mark.parametrize("agent", ["beacon", "oracle"])
 @pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
 def test_joint_limits_reach_the_driver_agent_and_run_metadata(

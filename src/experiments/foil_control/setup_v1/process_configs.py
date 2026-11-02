@@ -21,18 +21,25 @@ _AGENT_LAUNCHERS: dict[str, str] = {
 }
 
 
-def _propellers_config(propellers: MotorLayout) -> dict[str, Any]:
+def _propellers_config(
+    propellers: MotorLayout, device_config: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The shared MyActuator config, with the propellers' IDs and speeds.
 
     Args:
         propellers: The propellers that drive the flow.
+        device_config: Resolved actuator settings, or shared defaults.
 
     Returns:
         ``myactuator.yaml`` with ``motor_ids`` and ``max_actuation_speed``
         set, and its feedback logged but not published: no one observes
         the propellers' speeds.
     """
-    config = load_shared_config("myactuator")
+    config = (
+        load_shared_config("myactuator")
+        if device_config is None
+        else dict(device_config)
+    )
     config["motor_ids"] = list(propellers.motor_ids)
     config["max_actuation_speed"] = list(propellers.max_actuation_speed)
     config["publish_feedback"] = False
@@ -46,6 +53,7 @@ def build_process_configs(
     propellers: MotorLayout,
     foil_config: dict[str, Any] | None = None,
     load_cell_config: dict[str, Any] | None = None,
+    propeller_config: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -56,6 +64,8 @@ def build_process_configs(
             ``build_motor_layout`` lays them out with no cylinders.
         foil_config: Resolved foil settings, or the shared config if omitted.
         load_cell_config: Resolved load-cell settings, or the shared config.
+        propeller_config: Resolved actuator settings for the propellers,
+            or the shared config if omitted.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -93,7 +103,7 @@ def build_process_configs(
         Nodes.PROPELLERS: {
             "type": "propellers",
             "launch_fn_name": "launch_actuator",
-            "config": _propellers_config(propellers),
+            "config": _propellers_config(propellers, propeller_config),
         },
         Agents.AGENT_0: {
             "type": "agent",
