@@ -43,7 +43,7 @@ from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
-from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 
@@ -68,8 +68,7 @@ class FoilRun:
         process_configs: The foil, the load cell and the agent.
         env_config: The environment's config.
         agents_config: The agent's observations and reward.
-        wandb_extras: The run's agent, mode, over-current routine and
-            joint range, for W&B.
+        wandb_extras: Agent, reward mode and actuator settings for W&B.
         store_locally: Whether the run keeps its log, every event, in its
             output folder's ``log.jsonl``.
     """
@@ -90,7 +89,6 @@ def _agent_config(
     obs_polling_freq: float,
     sample_hz: float,
     foil_config: Mapping[str, Any],
-    joint_range_deg: float,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -137,7 +135,7 @@ def _agent_config(
         return build_pose_oracle_config(
             obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
-            joint_range_deg=joint_range_deg,
+            foil_config=foil_config,
             summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
     if agent_type == "beacon":
@@ -170,24 +168,17 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         identity and whether it stores its log locally.
 
     Raises:
-        ValueError: If the joint range is not above 0 and at most the
-            joints' ceiling.
+        ValueError: If the actuator configuration is invalid.
     """
     agent = config["agent"]
     agent_type = str(agent["type"])
     mode = str(config["mode"])
-    on_overcurrent = str(config["on_overcurrent"])
-    joint_range_deg = float(config["joint_range_deg"])
-    if not 0 < joint_range_deg <= JOINT_ANGLE_LIMIT_DEG:
-        raise ValueError(
-            "joint_range_deg must be above 0 and at most the joints' "
-            f"{JOINT_ANGLE_LIMIT_DEG:g} deg ceiling, got {joint_range_deg}."
-        )
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
     training_run_name = f"{agent_type}_foil_{timestamp}"
     foil_config = {**load_shared_config("kstx06plus"), **config.get("foil", {})}
+    foil = ActuatorConfigKstx06Plus.from_config(foil_config)
     load_cell_config = {
         **load_shared_config("load_cell"),
         **config.get("load_cell", {}),
@@ -206,7 +197,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         sample_hz=sample_hz,
         foil_config=foil_config,
-        joint_range_deg=joint_range_deg,
     )
     if agent_type == "beacon":
         # Each candidate runs one episode. The terminal step repeats the
@@ -233,9 +223,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
             foil_config=foil_config,
             load_cell_config=load_cell_config,
-            on_overcurrent=on_overcurrent,
-            max_overcurrent_trips=int(config["max_overcurrent_trips"]),
-            joint_range_deg=joint_range_deg,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -249,8 +236,12 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
-            "on_overcurrent": on_overcurrent,
-            "joint_range_deg": joint_range_deg,
+            "foil": {
+                "on_overcurrent": foil.on_overcurrent,
+                "max_overcurrent_trips": foil.max_overcurrent_trips,
+                "max_angle_deg": foil.max_angle_deg,
+                "wall_limit_mm": foil.wall_limit_mm,
+            },
         },
         store_locally=bool(config["storage"]["enabled"]),
     )
@@ -266,17 +257,13 @@ def main(cfg: DictConfig) -> None:
     config = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
     output_dir = HydraConfig.get().runtime.output_dir
     run = build_run(config, output_dir=output_dir)
-    if config["storage"]["enabled"]:
+    if run.store_locally:
         attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
     print(
         f"[{_LOG_TAG}] agent={run.wandb_extras['agent']} "
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"
     )
 
-    if run.store_locally:
-        attach_run_storage(
-            HydraConfig.get().runtime.output_dir, experiment=EXPERIMENT_NAME
-        )
     channel = maybe_start_channel(config)
     try:
         run_flowgames_experiment(

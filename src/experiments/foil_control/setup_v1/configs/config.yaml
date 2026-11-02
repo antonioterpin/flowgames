@@ -23,25 +23,6 @@ max_steps_per_episode: 300
 # starts the flow, after the load cell's startup tare.
 reset_settle_s: 60.0
 
-# What a joint's over-current trip (_OC_) does. stop: it is a fault, so
-# every joint goes home and is braked, and the run ends. continue: it is
-# logged and counted and the run carries on, while the joint's firmware
-# brakes it until it cools, until one joint trips more than
-# max_overcurrent_trips times in the run, which is a fault.
-on_overcurrent: stop
-max_overcurrent_trips: 3
-
-# Store the run's log in its output folder: log.jsonl with every metric
-# (each step's reward, joint angles and forces), so the run can be read
-# without W&B.
-storage:
-  enabled: true
-
-# How far each joint may turn either way, deg: an action of +/-1 is this
-# angle, and an agent that picks angles itself keeps within it. 5 by
-# default, as the offline search; at most the joints' 10 deg ceiling.
-joint_range_deg: 5.0
-
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
 # where the load cell reads them. The water speed is the one at 300 RPM,

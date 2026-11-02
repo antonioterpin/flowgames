@@ -2,10 +2,9 @@
 
 One agent, ``agent0``, sees the foil's measured joint angles (7, degrees)
 and the load cell's lift and drag (2, mN), and commands the 7 joint
-targets, each in [-1, 1]: +/-1 is the run's joint range, 5 deg by
-default. It does not see
-its previous action: the measured angles already show where the joints
-are going. The run's ``mode`` names the reward it is scored by.
+targets, each in [-1, 1], scaled by the actuator's per-joint angle limits.
+The observation omits the previous action and includes the measured angles.
+The run's ``mode`` selects the reward function.
 
 Each builder below makes ``agent0``'s process config for one agent type,
 and every type sees and commands the same.
@@ -15,10 +14,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.agents.types import AgentsConfig
 
 
@@ -241,17 +243,15 @@ def build_pose_oracle_config(
     *,
     pose_deg: Sequence[float],
     obs_polling_freq: float,
-    joint_range_deg: float,
+    foil_config: Mapping[str, Any],
     summary_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the pose oracle's config: one pose, held every step.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
-        pose_deg: The 7 joint angles to hold, FlowGames' degrees, each
-            within ``joint_range_deg``.
-        joint_range_deg: The joints' range, the foil's ``max_angle_deg``,
-            which the pose is sent as a fraction of.
+        pose_deg: Geometric joint angles in degrees.
+        foil_config: Actuator settings used to validate and normalize the pose.
         summary_path: File each episode's summary is appended to, as one
             JSON line; none when ``None``.
 
@@ -259,19 +259,24 @@ def build_pose_oracle_config(
         The pose oracle's config dict consumed by the agent process.
 
     Raises:
-        ValueError: If the pose is not 7 finite angles within the range.
+        ValueError: If the pose or actuator configuration is invalid.
     """
+    foil = ActuatorConfigKstx06Plus.from_config(dict(foil_config))
+    if foil.joint_nodes != FOIL_JOINT_NODES:
+        raise ValueError("The pose oracle requires all joints in joint order.")
+    limits = cast(tuple[float, ...], foil.max_angle_deg)
     pose = [float(angle) for angle in pose_deg]
     if len(pose) != _N_JOINTS or not all(
-        math.isfinite(angle) and abs(angle) <= joint_range_deg for angle in pose
+        math.isfinite(angle) and abs(angle) <= limit
+        for angle, limit in zip(pose, limits, strict=True)
     ):
         raise ValueError(
             f"pose_deg must be {_N_JOINTS} finite angles within "
-            f"+/-{joint_range_deg} deg, got {list(pose_deg)}."
+            f"max_angle_deg={limits}, got {list(pose_deg)}."
         )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "pose_deg": pose,
-        "joint_range_deg": joint_range_deg,
+        "max_angle_deg": limits,
         "summary_path": summary_path,
     }

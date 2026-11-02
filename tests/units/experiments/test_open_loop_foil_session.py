@@ -125,7 +125,7 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
         forces_topic=_FORCES,
         settle_steps=3,
         window_steps=4,
-        joint_range_deg=5.0,
+        max_angle_deg=[5.0] * 7,
     )
 
     scores = evaluate(_pose(5.0, -2.5, 0.0, 1.0, -5.0, 2.0, 0.5))
@@ -197,7 +197,7 @@ def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
         forces_topic=_FORCES,
         settle_steps=3,
         window_steps=4,
-        joint_range_deg=5.0,
+        max_angle_deg=[5.0] * 7,
     )
 
     with pytest.raises(IncompleteEpisodeError, match="measurement window"):
@@ -241,9 +241,16 @@ def test_a_campaign_searches_the_runs_joint_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """At 10 deg, poses fill the wider box and go out as fractions of it."""
-    env = _FakeEnv(episode_steps=4 * 5)
+    env = _FakeEnv(episode_steps=5)
 
-    _launch(monkeypatch, env, _config(tmp_path, joint_range_deg=10.0))
+    _launch(
+        monkeypatch,
+        env,
+        _config(
+            tmp_path,
+            foil={**load_shared_config("kstx06plus"), "max_angle_deg": 10.0},
+        ),
+    )
 
     records = [
         json.loads(line)

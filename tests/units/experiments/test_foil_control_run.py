@@ -29,6 +29,7 @@ from experiments.foil_control.setup_v1.run import (
     build_run,
 )
 from experiments.shared.composition import load_shared_config
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 
 # One episode is 10 s, plus the reset and every process's startup.
 _RUN_TIMEOUT_S = 300.0
@@ -243,12 +244,17 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     assert (
         run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
     ), "agent0 must be scored by the run's mode"
-    assert run.wandb_extras == {
-        "agent": "oracle",
-        "mode": "lift_to_drag",
-        "on_overcurrent": "stop",
-        "joint_range_deg": 5.0,
-    }, f"W&B must know the agent, mode, trips' routine and range, got {run}"
+    assert run.wandb_extras["agent"] == "oracle", "Log the selected agent"
+    assert run.wandb_extras["mode"] == "lift_to_drag", "Log the reward mode"
+    foil = ActuatorConfigKstx06Plus.from_config(
+        run.process_configs[Nodes.FOIL]["config"]
+    )
+    assert run.wandb_extras["foil"] == {
+        "on_overcurrent": foil.on_overcurrent,
+        "max_overcurrent_trips": foil.max_overcurrent_trips,
+        "max_angle_deg": foil.max_angle_deg,
+        "wall_limit_mm": foil.wall_limit_mm,
+    }, "Log the resolved actuator settings"
 
 
 @pytest.mark.parametrize(
@@ -273,8 +279,8 @@ def test_the_runs_over_current_settings_reach_the_foil(
     """Carrying on through trips: 2 a joint on the foil."""
     config = _composed(
         "agent=oracle",
-        "on_overcurrent=continue",
-        "max_overcurrent_trips=2",
+        "+foil.on_overcurrent=continue",
+        "+foil.max_overcurrent_trips=2",
     )
 
     run = build_run(config, output_dir=str(tmp_path))
@@ -287,41 +293,55 @@ def test_the_runs_over_current_settings_reach_the_foil(
 
 
 @pytest.mark.parametrize("agent", ["beacon", "oracle"])
-def test_the_runs_joint_range_reaches_the_foil_and_its_agent(
-    tmp_path: Path, agent: str
+@pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
+def test_joint_limits_reach_the_driver_agent_and_run_metadata(
+    tmp_path: Path, agent: str, limits: float | list[float]
 ) -> None:
-    """joint_range_deg=10: the joints' travel, BEACON's box, the oracle's.
-
-    The foil turns an action into ``action * range``, so the agent that
-    picks angles must divide by the same range: one setting gives both.
-    """
-    run = build_run(
-        _composed(f"agent={agent}", "joint_range_deg=10"),
-        output_dir=str(tmp_path),
-    )
-
+    """Bounds and action normalization use the same per-joint configuration."""
+    config = _composed(f"agent={agent}")
+    config["foil"]["max_angle_deg"] = limits
+    run = build_run(config, output_dir=str(tmp_path))
     foil = run.process_configs[Nodes.FOIL]["config"]
+    expected = tuple(limits) if isinstance(limits, list) else (limits,) * 7
+    assert foil["max_angle_deg"] == limits, "Preserve actuator limits"
+    agent_config = run.process_configs[Agents.AGENT_0]["config"]
+    if agent == "beacon":
+        assert (
+            agent_config["foil"] == foil
+        ), "BEACON must use the driver's configuration"
+    else:
+        assert (
+            agent_config["max_angle_deg"] == expected
+        ), "Normalize each oracle joint by its configured limit"
     assert (
-        foil["max_angle_deg"] == 10.0
-    ), f"The joints must travel up to 10 deg, got {foil}"
-    config = run.process_configs[Agents.AGENT_0]["config"]
-    assert (
-        config["joint_range_deg"] == 10.0
-    ), f"agent={agent} must work in the same 10 deg, got {config}"
-    assert (
-        run.wandb_extras["joint_range_deg"] == 10.0
-    ), f"W&B must know the run's joint range, got {run.wandb_extras}"
+        run.wandb_extras["foil"]["max_angle_deg"] == expected
+    ), "Log the resolved limits"
 
 
-@pytest.mark.parametrize("range_deg", [0.0, -1.0, math.nan, 10.5])
-def test_a_joint_range_outside_the_joints_travel_is_refused(
-    range_deg: float,
+@pytest.mark.parametrize("agent", ["beacon", "oracle", "ppo", "dreamer"])
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"max_angle_deg": 0.0},
+        {"max_angle_deg": -1.0},
+        {"max_angle_deg": math.nan},
+        {"max_angle_deg": 10.5},
+        {"on_overcurrent": "invalid"},
+        {"on_overcurrent": True},
+        {"max_overcurrent_trips": True},
+        {"max_overcurrent_trips": 1.5},
+        {"max_overcurrent_trips": 0},
+    ],
+)
+def test_invalid_actuator_settings_are_refused_before_startup(
+    agent: str, settings: dict[str, Any]
 ) -> None:
-    """Above 0 and at most the 10 deg ceiling, before any process starts."""
-    config = _composed("agent=beacon")
-    config["joint_range_deg"] = range_deg
-
-    with pytest.raises(ValueError, match="joint_range_deg"):
+    """All agents reject invalid actuator settings before starting processes."""
+    config = _composed(f"agent={agent}")
+    config["foil"].update(settings)
+    with pytest.raises(
+        ValueError, match=r"max_angle_deg|on_overcurrent|max_overcurrent_trips"
+    ):
         build_run(config, output_dir="out")
 
 

@@ -65,9 +65,8 @@ def launch_pose_oracle(
 
     Args:
         config: The pose oracle's config: ``env_wrapper_config``,
-            ``pose_deg`` (7 angles, FlowGames' degrees), ``joint_range_deg``
-            (the foil's ``max_angle_deg``) and an optional
-            ``summary_path``.
+            ``pose_deg`` and ``max_angle_deg`` (per-joint degrees),
+            and an optional ``summary_path``.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -78,8 +77,8 @@ def launch_pose_oracle(
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     (action_topic,) = env_wrapper_config["action_descriptions"]
     # The joints take each target as a fraction of their range.
-    action = np.asarray(config["pose_deg"], dtype=np.float32) / float(
-        config["joint_range_deg"]
+    action = np.asarray(config["pose_deg"], dtype=np.float32) / np.asarray(
+        config["max_angle_deg"], dtype=np.float32
     )
     summary_path = config.get("summary_path")
 

@@ -54,7 +54,9 @@ def test_a_campaign_may_search_any_range_up_to_the_ceiling(
     tmp_path: Path, range_deg: float
 ) -> None:
     """The box follows the run's joint range, up to the 10 deg ceiling."""
-    config = campaign.beacon_config(tmp_path, joint_range_deg=range_deg)
+    config = campaign.beacon_config(
+        tmp_path, foil=campaign.load_foil_config(max_angle_deg=range_deg)
+    )
 
     assert config.params == {
         f"joint_{i}": {"low": -range_deg, "high": range_deg}
@@ -69,8 +71,10 @@ def test_a_range_outside_the_joints_travel_is_refused(
     tmp_path: Path, range_deg: float
 ) -> None:
     """Above 0 and at most the ceiling: the joints could not go further."""
-    with pytest.raises(ValueError, match="joint_range_deg"):
-        campaign.beacon_config(tmp_path, joint_range_deg=range_deg)
+    with pytest.raises(ValueError, match="max_angle_deg"):
+        campaign.beacon_config(
+            tmp_path, foil=campaign.load_foil_config(max_angle_deg=range_deg)
+        )
 
 
 @pytest.mark.parametrize(

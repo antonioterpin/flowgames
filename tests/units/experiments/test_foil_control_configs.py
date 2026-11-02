@@ -1,14 +1,7 @@
-"""Tests for the foil experiment's wiring (foil_control, setup_v1).
+"""Tests for foil-control process and environment configuration.
 
-The experiment's skeleton, before its agent: four nodes, the environment,
-the foil, the load cell and the propellers that drive the flow; the device
-processes, the foil and the load cell built from their shared configs, the
-propellers from the shared MyActuator config with their IDs and speeds;
-the environment's config, whose reset brings every joint home and holds
-the propellers at their speeds, then lets the flow and the forces settle;
-and the run's config: its propellers, its settle, and the simulation block
-that runs the foil_force law where the load cell reads it, under the foil
-node's name, at the offline search's water speed.
+Cover shared device overrides, topics, launchers, propeller commands, reset
+behavior and simulation settings.
 """
 
 from __future__ import annotations
@@ -33,7 +26,11 @@ from experiments.foil_control.setup_v1.process_configs import (
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.actuation import launch_actuator
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    JOINT_ANGLE_DEFAULT_DEG,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.loadcell.load_cell import LoadCellConfig
 from flowgames.loadcell.load_cell_launcher import (
     launch_load_cell,
@@ -86,9 +83,12 @@ def _processes() -> dict[str, dict[str, Any]]:
         agent_type="ppo",
         agent_config={"policy": "MlpPolicy"},
         propellers=_PROPELLERS,
-        on_overcurrent="continue",
-        max_overcurrent_trips=2,
-        joint_range_deg=7.5,
+        foil_config={
+            **load_shared_config("kstx06plus"),
+            "on_overcurrent": "continue",
+            "max_overcurrent_trips": 2,
+            "max_angle_deg": 7.5,
+        },
     )
 
 
@@ -336,27 +336,22 @@ def test_the_run_keeps_its_log_in_its_output_folder() -> None:
     }, f"Unexpected storage settings {config['storage']}"
 
 
-def test_a_trip_is_a_fault_unless_the_run_carries_on_through_it() -> None:
-    """Stop by default; carrying on, 3 trips a joint, and no penalty."""
+def test_run_defaults_use_the_shared_actuator_configuration() -> None:
+    """The experiment leaves joint limits and trip policy to the actuator."""
     config = _composed()
-
-    got = {
-        key: config[key] for key in ("on_overcurrent", "max_overcurrent_trips")
-    }
-    assert got == {
-        "on_overcurrent": "stop",
-        "max_overcurrent_trips": 3,
-    }, f"Unexpected over-current settings {got}"
-    assert "trip_penalty" not in config, "A trip costs the reward nothing"
-
-
-def test_the_joints_range_is_5_deg_unless_the_run_widens_it() -> None:
-    """joint_range_deg: 5 by default, as the offline search; up to 10."""
-    config = _composed()
-
-    assert (
-        config["joint_range_deg"] == 5.0
-    ), f"The joints' range defaults to 5 deg, got {config['joint_range_deg']}"
+    foil = ActuatorConfigKstx06Plus.from_config(
+        {**load_shared_config("kstx06plus"), **config["foil"]}
+    )
+    assert foil.on_overcurrent == "stop", "Trips must stop by default"
+    assert foil.max_angle_deg == (JOINT_ANGLE_DEFAULT_DEG,) * len(
+        FOIL_JOINT_NODES
+    ), "Default joint limits"
+    assert not {
+        "on_overcurrent",
+        "max_overcurrent_trips",
+        "joint_range_deg",
+        "trip_penalty",
+    }.intersection(config), "Device defaults belong to the actuator"
 
 
 def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
