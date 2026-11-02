@@ -1,14 +1,8 @@
-"""Tests for the foil experiment's agent and reward (foil_control, setup_v1).
+"""Tests for foil-control agent configuration and rewards.
 
-The agent sees the foil's measured joint angles and the load cell's lift
-and drag, and commands the 7 joint targets; PPO trains on whole episodes
-for the run's length, and so does Dreamer, through the shared Dreamer
-agent. The reward is lift over drag by the very function the offline
-optimum scores poses with, and refuses a step it has no finite forces for.
-The agent's process launches through its registered launcher, and the
-shipped config trains PPO on a mode the reward registry knows; Dreamer's
-presets run on two GPUs, or on the CPU. BEACON sees and commands the
-same, holding each pose for its settle and then its averaging window.
+Check shared observations and actions, PPO and Dreamer training settings,
+reward calculation, launcher selection and shipped presets. BEACON tests
+cover the shared interface, pose timing and default search settings.
 """
 
 from __future__ import annotations
@@ -37,6 +31,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState
 
@@ -51,6 +46,7 @@ _PROPELLERS = build_motor_layout(
 def _ppo(**overrides: Any) -> dict[str, Any]:
     """PPO's config, with test settings unless overridden."""
     settings: dict[str, Any] = {
+        "obs_polling_freq": 90.0,
         "max_episodes": 4,
         "max_steps_per_episode": 300,
         "train_epochs_per_episode": 10,
@@ -63,6 +59,7 @@ def _ppo(**overrides: Any) -> dict[str, Any]:
 def _dreamer(**overrides: Any) -> dict[str, Any]:
     """Dreamer's config, with test settings unless overridden."""
     settings: dict[str, Any] = {
+        "obs_polling_freq": 90.0,
         "max_episodes": 4,
         "max_steps_per_episode": 300,
         "model_save_path": "run/model",
@@ -73,11 +70,13 @@ def _dreamer(**overrides: Any) -> dict[str, Any]:
 
 
 def _beacon(**overrides: Any) -> dict[str, Any]:
-    """BEACON's config, with test settings unless overridden."""
+    """Build a BEACON agent configuration with test defaults."""
     settings: dict[str, Any] = {
+        "obs_polling_freq": 90.0,
         "settle_s": 5.0,
         "window_s": 10.0,
-        "wall_limit_mm": 25.0,
+        "sample_hz": 30.0,
+        "foil_config": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
     }
@@ -222,21 +221,38 @@ def test_dreamers_config_passes_the_shared_agents_checks() -> None:
 
 
 def test_beacon_sees_and_commands_what_ppo_does() -> None:
-    """One bridge for every agent: same observation, same action."""
+    """BEACON and PPO use the same observation and action configuration."""
     assert (
         _beacon()["env_wrapper_config"] == _ppo()["env_wrapper_config"]
     ), "BEACON must see and command exactly what PPO does"
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"sample_hz": 0},
+        {"sample_hz": float("nan")},
+        {"settle_s": -1},
+        {"window_s": 0},
+        {"window_s": 0.001},
+        {"obs_polling_freq": -1},
+    ],
+)
+def test_beacon_rejects_invalid_timing(overrides: dict[str, float]) -> None:
+    """Reject timing that cannot produce a valid force-averaging window."""
+    with pytest.raises(ValueError, match=r"timing|window_s|obs_polling_freq"):
+        _beacon(**overrides)
+
+
 def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
-    """5 s and 10 s are 150 and 300 steps at the 30 Hz the devices publish."""
+    """At 30 Hz, the 5 s and 10 s durations become 150 and 300 steps."""
     config = _beacon()
 
     expected = {
         "settle_steps": 150,
         "window_steps": 300,
         "forces_topic": Topics.LOADCELL_FORCES,
-        "wall_limit_mm": 25.0,
+        "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
     }
@@ -320,12 +336,16 @@ def test_dreamer_is_imported_only_when_launched() -> None:
         "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
     )
 
-    loaded = subprocess.run(
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    loaded = (
+        subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        .stdout.strip()
+        .splitlines()[-1]
+    )
 
     assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
 
@@ -413,18 +433,11 @@ def test_the_dreamer_cpu_preset_runs_on_the_cpu() -> None:
     ), "The CPU preset must resolve to the fork's size1m model"
 
 
-def test_the_beacon_preset_fills_500_poses_of_5_s_and_10_s() -> None:
-    """agent=beacon: one episode, the 25 mm wall, a 40-point start, seed 0."""
+def test_the_beacon_preset_uses_shared_solver_settings() -> None:
+    """The agent composes the same solver settings as the registry preset."""
     agent = _composed("agent=beacon")["agent"]
-
-    expected = {
-        "type": "beacon",
-        "max_episodes": 1,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "wall_limit_mm": 25.0,
-        "budget": 500,
-        "init_size": 40,
-        "seed": 0,
-    }
-    assert agent == expected, f"The preset must be {expected}, got {agent}"
+    defaults = load_shared_config("beacon")
+    assert all(
+        agent[k] == v for k, v in defaults.items()
+    ), "Shared solver settings"
+    assert agent["max_episodes"] == agent["budget"], "One candidate per episode"

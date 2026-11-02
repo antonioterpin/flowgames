@@ -1,9 +1,9 @@
 """Process configs builder for foil_control (setup_v1).
 
-The foil and the load cell run on the shared device configs as they are
+The foil and the load cell use the shared device configs
 (``shared/configs/kstx06plus.yaml`` and ``load_cell.yaml``): the foil's
 joints, signs and limits, and the load cell's node and noise, are the
-devices', not the experiment's. The propellers run on the shared
+devices', with optional run-specific overrides. The propellers run on the shared
 MyActuator config (``myactuator.yaml``) with the run's IDs and full-scale
 speeds. The agent runs on the config built for it (see
 ``configs/agents.py``), through its type's launcher.
@@ -50,6 +50,8 @@ def build_process_configs(
     agent_type: str,
     agent_config: dict[str, Any],
     propellers: MotorLayout,
+    foil_config: dict[str, Any] | None = None,
+    load_cell_config: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -58,6 +60,8 @@ def build_process_configs(
         agent_config: The agent's process config.
         propellers: The propellers that drive the flow, as drag_control's
             ``build_motor_layout`` lays them out with no cylinders.
+        foil_config: Resolved foil settings, or the shared config if omitted.
+        load_cell_config: Resolved load-cell settings, or the shared config.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -77,12 +81,20 @@ def build_process_configs(
         Nodes.FOIL: {
             "type": "foil",
             "launch_fn_name": "launch_actuator",
-            "config": load_shared_config("kstx06plus"),
+            "config": (
+                load_shared_config("kstx06plus")
+                if foil_config is None
+                else foil_config
+            ),
         },
         Nodes.LOADCELL: {
             "type": "loadcell",
             "launch_fn_name": "launch_load_cell",
-            "config": load_shared_config("load_cell"),
+            "config": (
+                load_shared_config("load_cell")
+                if load_cell_config is None
+                else load_cell_config
+            ),
         },
         Nodes.PROPELLERS: {
             "type": "propellers",

@@ -1,137 +1,89 @@
-"""The foil's BEACON campaign: its box, its wall and its offline evaluator.
+"""Foil parameter bounds and outputs for BEACON.
 
-The parameters are the KSTX06plus foil's seven joint angles, ``joint_1``
-to ``joint_7``, in geometric degrees, each within the joints' ceiling;
-the outputs are the load cell's ``lift_mn`` and ``drag_mn``. A pose is
-admissible while link 7's tip stays within ``WALL_LIMIT_MM`` of the
-centreline, either side. Offline, a pose is scored with the
-``foil_force`` law, as the offline optimum scores it.
+The search parameters are the seven joint angles, ``joint_1`` to
+``joint_7``, in geometric degrees within the actuator limits. The outputs
+are ``lift_mn`` and ``drag_mn``. Pose limits come from the shared actuator
+configuration. The experiment environment supplies the measurements.
 """
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-import numpy as np
-
-from experiments.foil_control.setup_v1 import optimum
-from experiments.open_loop_optimization.shared.solvers.base import (
-    Evaluator,
-    Params,
-    TeamScores,
-)
+from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
 from experiments.open_loop_optimization.shared.solvers.beacon import (
-    Admissible,
     BeaconSolverConfig,
 )
-from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
-from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS, link_tip_mm
+from experiments.shared.composition import load_shared_config
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    ActuatorConfigKstx06Plus,
+)
+from flowgames.actuation.shared.kstx06plus import N_JOINTS
 
 JOINTS: tuple[str, ...] = tuple(f"joint_{i + 1}" for i in range(N_JOINTS))
 OUTPUTS: tuple[str, str] = ("lift_mn", "drag_mn")
-# How far link 7's tip may reach across the channel, either side of the
-# centreline, mm.
-WALL_LIMIT_MM = 25.0
 
 
-def joint_box() -> dict[str, dict[str, float]]:
-    """Each joint's range: its ceiling, either way.
+def load_foil_config(**overrides: Any) -> ActuatorConfigKstx06Plus:
+    """Load the shared foil actuator configuration with optional overrides.
+
+    Args:
+        **overrides: Actuator settings replacing the shared configuration.
+
+    Returns:
+        Validated actuator configuration for the complete foil.
+    """
+    return ActuatorConfigKstx06Plus.from_config(
+        {**load_shared_config("kstx06plus"), **overrides}
+    )
+
+
+def joint_box(
+    foil: ActuatorConfigKstx06Plus | None = None,
+) -> dict[str, dict[str, float]]:
+    """Return the configured angle limits for each joint.
+
+    Args:
+        foil: Actuator configuration; load the shared config when omitted.
 
     Returns:
         ``{joint: {"low": ..., "high": ...}}``, joint 1 first.
+
+    Raises:
+        ValueError: If the configuration does not list all joints in order.
     """
+    foil = foil or load_foil_config()
+    if foil.joint_nodes != FOIL_JOINT_NODES:
+        raise ValueError("The foil search requires all joints in joint order.")
     return {
-        joint: {"low": -JOINT_ANGLE_LIMIT_DEG, "high": JOINT_ANGLE_LIMIT_DEG}
-        for joint in JOINTS
+        joint: {"low": -limit, "high": limit}
+        for joint, limit in zip(
+            JOINTS, cast(tuple[float, ...], foil.max_angle_deg)
+        )
     }
 
 
-def beacon_config(artifacts_dir: Path, **overrides: Any) -> BeaconSolverConfig:
-    """The campaign's BEACON settings: the joints' box, lift and drag.
+def beacon_config(
+    artifacts_dir: Path,
+    *,
+    foil: ActuatorConfigKstx06Plus | None = None,
+    **overrides: Any,
+) -> BeaconSolverConfig:
+    """Configure BEACON to search joint angles for lift and drag.
 
     Args:
-        artifacts_dir: Where the campaign's files are written.
-        **overrides: Any other setting of :class:`BeaconSolverConfig`.
+        artifacts_dir: Output directory for the search results.
+        foil: Actuator configuration used for the joint bounds.
+        **overrides: Overrides for :class:`BeaconSolverConfig` defaults.
 
     Returns:
-        The settings, the solver's defaults where not overridden.
+        The solver configuration with the requested overrides.
     """
-    return BeaconSolverConfig(
-        params=joint_box(),
+    return SOLVER_CONFIGS["beacon"](
+        params=joint_box(foil),
         outputs=list(OUTPUTS),
         artifacts_dir=artifacts_dir,
         **overrides,
     )
-
-
-def trailing_edge_clear(wall_limit_mm: float = WALL_LIMIT_MM) -> Admissible:
-    """Admits the poses whose link 7 tip stays within the wall.
-
-    Args:
-        wall_limit_mm: How far the tip may reach either side of the
-            centreline, mm.
-
-    Returns:
-        A filter from poses, ``(n, 7)`` in joint order, to whether each
-        is admissible.
-    """
-
-    def clear(poses: np.ndarray) -> np.ndarray:
-        return np.abs(link_tip_mm(poses)[:, 1]) <= wall_limit_mm
-
-    return clear
-
-
-def offline_evaluator(
-    water_speed_m_s: float = optimum.WATER_SPEED_M_S,
-) -> Evaluator:
-    """Scores each pose with the ``foil_force`` law.
-
-    Args:
-        water_speed_m_s: The water speed the law is run at.
-
-    Returns:
-        An evaluator from a pose, ``{joint: angle}``, to its ``lift_mn``,
-        ``drag_mn`` and the model's ``confidence``.
-    """
-    settings = optimum.law_settings(water_speed_m_s)
-
-    def evaluate(params: Params) -> TeamScores:
-        pose = optimum.evaluate(settings, [float(params[j]) for j in JOINTS])
-        return {
-            "lift_mn": pose.lift_mn,
-            "drag_mn": pose.drag_mn,
-            "confidence": pose.confidence,
-        }
-
-    return evaluate
-
-
-def reporting(evaluator: Evaluator, budget: int) -> Evaluator:
-    """The evaluator, printing one line per pose as it is scored.
-
-    Args:
-        evaluator: The evaluator to wrap.
-        budget: The campaign's budget, for the count.
-
-    Returns:
-        The same evaluator, reporting.
-    """
-    start = time.monotonic()
-    count = 0
-
-    def evaluate(params: Params) -> TeamScores:
-        nonlocal count
-        scores = evaluator(params)
-        count += 1
-        print(
-            f"[beacon] {count}/{budget}: lift {scores['lift_mn']:.1f} mN, "
-            f"drag {scores['drag_mn']:.1f} mN, "
-            f"{time.monotonic() - start:.0f} s",
-            flush=True,
-        )
-        return scores
-
-    return evaluate

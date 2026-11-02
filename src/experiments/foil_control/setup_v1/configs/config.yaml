@@ -8,7 +8,15 @@ defaults:
 # Reward mode: lift_to_drag
 mode: lift_to_drag
 
-# One episode is 10 s at the 30 Hz env rate.
+# Observation polling rate; device publication rates come from their configs.
+obs_polling_freq: 90.0
+# Optional overrides to the shared device configs, e.g. +foil.wall_limit_mm.
+foil: {}
+load_cell: {}
+
+storage:
+  enabled: true
+
 max_steps_per_episode: 300
 # Seconds the reset waits, once every joint is home and the propellers have
 # their speeds, for the flow and the forces to settle. The first reset

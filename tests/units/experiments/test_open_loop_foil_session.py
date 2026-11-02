@@ -1,12 +1,8 @@
-"""Tests for BEACON's session on the foil (open_loop_optimization, foil_v1).
+"""Tests for BEACON pose measurement and experiment lifecycle.
 
-In a run, BEACON is the foil experiment's agent: it measures one pose at
-a time through the environment, holding the pose's targets for its
-settle steps, then averaging the load cell's forces over its window,
-while the flow keeps running. The campaign writes its trials as it goes,
-draws the boundary, and takes the one spare step that ends the episode.
-These tests drive it with a fake environment whose lift is the step's
-number and whose drag is its square.
+A fake environment returns the step number as lift and its square as
+drag. Tests check settling, force averaging, episode completion and
+preservation of completed measurements when a run ends early.
 """
 
 from __future__ import annotations
@@ -20,6 +16,13 @@ import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.foil_v1 import session
+from experiments.open_loop_optimization.shared.episode import (
+    IncompleteEpisodeError,
+)
+from experiments.open_loop_optimization.shared.solvers.beacon import (
+    BeaconSolver,
+)
+from experiments.shared.composition import load_shared_config
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 _ACTION = "foil.target_angles"
@@ -27,27 +30,32 @@ _FORCES = "loadcell.forces"
 
 
 class _FakeEnv:
-    """An environment whose lift is the step's number, its drag the square.
+    """Return deterministic forces from the current step number.
 
-    Its episode ends on the step after ``episode_steps``; after that a
-    reset finds the run over.
+    Each episode ends after ``episode_steps``. Resets beyond the episode
+    budget raise the run-complete exception.
     """
 
-    def __init__(self, episode_steps: int) -> None:
+    def __init__(self, episode_steps: int, max_episodes: int = 4) -> None:
         self.episode_steps = episode_steps
+        self.max_episodes = max_episodes
+        self.steps = 0
+        self.finished = False
         self.actions: list[np.ndarray] = []
         self.resets = 0
         self.closed = False
 
     def reset(self) -> tuple[dict[str, Any], dict[str, Any]]:
         self.resets += 1
-        if self.resets > 1:
+        if self.resets > self.max_episodes:
             raise FlowGamesRunDoneError("The run is over.")
+        self.steps = 0
         return {}, {}
 
     def step(
         self, action: dict[str, np.ndarray]
     ) -> tuple[dict[str, Any], float, bool, bool, dict[str, Any]]:
+        self.steps += 1
         self.actions.append(np.asarray(action[_ACTION]))
         n = float(len(self.actions))
         observation = {
@@ -57,28 +65,31 @@ class _FakeEnv:
         return (
             observation,
             0.0,
-            len(self.actions) > self.episode_steps,
+            self.steps > self.episode_steps,
             False,
             {},
         )
+
+    def finish_run(self) -> None:
+        self.finished = True
 
     def close(self) -> None:
         self.closed = True
 
 
 def _pose(*angles: float) -> dict[str, float]:
-    """A pose as BEACON hands it to its evaluator."""
+    """Build a joint-angle mapping for the pose evaluator."""
     return {f"joint_{i + 1}": angle for i, angle in enumerate(angles)}
 
 
 def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
-    """A short campaign's agent config."""
+    """Build an agent configuration for a short search."""
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "settle_steps": 2,
         "window_steps": 3,
         "forces_topic": _FORCES,
-        "wall_limit_mm": 25.0,
+        "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
         "beacon": {
             "budget": 4,
@@ -106,8 +117,8 @@ def _launch(
 # One pose
 # --------------------------------------------------------------------- #
 def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
-    """Settle steps are discarded; the window gives the mean and spread."""
-    env = _FakeEnv(episode_steps=100)
+    """Compute force statistics from the averaging window only."""
+    env = _FakeEnv(episode_steps=7)
     evaluate = session.pose_evaluator(
         env,
         action_topic=_ACTION,
@@ -119,9 +130,7 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
     scores = evaluate(_pose(5.0, -2.5, 0.0, 1.0, -5.0, 2.0, 0.5))
 
     expected_action = np.array([1.0, -0.5, 0.0, 0.2, -1.0, 0.4, 0.1])
-    assert (
-        len(env.actions) == 7
-    ), f"Settle 3 + window 4 steps, got {env.actions}"
+    assert len(env.actions) == 8, "Settling, measurement and a terminal step"
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
@@ -137,8 +146,25 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
     ), f"Expected the window's {expected}, got {scores}"
 
 
+def test_pose_actions_use_configured_joint_scales() -> None:
+    """Narrowed actuator limits must not change the requested geometric pose."""
+    env = _FakeEnv(episode_steps=10)
+    evaluator = session.pose_evaluator(
+        env,
+        action_topic=_ACTION,
+        forces_topic=_FORCES,
+        settle_steps=0,
+        window_steps=1,
+        max_angle_deg=[2.0] * 7,
+    )
+    evaluator({f"joint_{i + 1}": 1.0 for i in range(7)})
+    assert np.allclose(
+        env.actions[0], 0.5
+    ), "Normalize by configured angle limits"
+
+
 def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
-    """The environment ended the run: there is nothing left to measure."""
+    """Episode termination interrupts the current pose evaluation."""
     env = _FakeEnv(episode_steps=4)
     evaluate = session.pose_evaluator(
         env,
@@ -148,18 +174,18 @@ def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
         window_steps=4,
     )
 
-    with pytest.raises(session.RunOverError):
+    with pytest.raises(IncompleteEpisodeError, match="measurement window"):
         evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 
 # --------------------------------------------------------------------- #
 # The campaign
 # --------------------------------------------------------------------- #
-def test_a_campaign_measures_its_poses_then_ends_the_episode(
+def test_a_campaign_measures_each_pose_in_its_own_episode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """4 poses of 5 steps, the spare step, the boundary, then it closes."""
-    env = _FakeEnv(episode_steps=4 * 5)
+    """A completed search writes reports, terminates the episode and closes."""
+    env = _FakeEnv(episode_steps=5)
 
     _launch(monkeypatch, env, _config(tmp_path))
 
@@ -167,28 +193,44 @@ def test_a_campaign_measures_its_poses_then_ends_the_episode(
         json.loads(line)
         for line in (tmp_path / "trials.jsonl").read_text().splitlines()
     ]
-    assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
-    assert (
-        len(env.actions) == 4 * 5 + 1
-    ), f"4 poses of 5 steps, then the spare step, got {len(env.actions)}"
+    assert len(records) == 4, f"Expected 4 completed evaluations, got {records}"
+    assert len(env.actions) == 4 * (
+        5 + 1
+    ), "Each pose has its own measurement and terminal step"
     assert (
         tmp_path / "boundary.csv"
-    ).exists(), "The campaign draws its boundary"
-    assert env.closed, "The agent closes its environment"
+    ).exists(), "The search must write a boundary report"
+    assert env.closed, "The agent closes"
+    assert env.finished, "The agent requests shutdown"
+    assert env.resets == len(records), "Exactly one reset per evaluated pose"
     poses = np.array(
         [[r["params"][f"joint_{i}"] for i in range(1, 8)] for r in records]
     )
-    assert np.all(np.abs(poses) <= 5.0 + 1e-9), "Every pose stays in the box"
+    assert np.all(
+        np.abs(poses) <= 5.0 + 1e-9
+    ), "Joint angles must stay within actuator limits"
 
 
 def test_a_run_that_ends_early_keeps_what_was_measured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two poses done, the third cut short: two trials kept, env closed."""
-    env = _FakeEnv(episode_steps=2 * 5 + 2)
+    """Interruption preserves completed trials and closes the environment."""
+    env = _FakeEnv(episode_steps=5, max_episodes=2)
 
     _launch(monkeypatch, env, _config(tmp_path))
 
     lines = (tmp_path / "trials.jsonl").read_text().splitlines()
     assert len(lines) == 2, f"The two finished poses are kept, got {lines}"
     assert env.closed, "The agent closes its environment"
+
+
+def test_candidate_exhaustion_finishes_without_extra_episodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No extra reset is needed when selection ends before the budget."""
+    monkeypatch.setattr(BeaconSolver, "_pool", lambda *_: np.empty((0, 7)))
+    env = _FakeEnv(episode_steps=5)
+    _launch(monkeypatch, env, _config(tmp_path))
+    assert env.resets == 3, "Only the initial sample was evaluated"
+    assert env.finished, "Request shutdown with unused episode budget"
+    assert env.closed, "Release the environment connection"

@@ -38,8 +38,10 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
@@ -50,9 +52,9 @@ _LOG_TAG: str = "foil_control"
 # The pose oracle's per-episode summary, in the run's output folder.
 ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
 
-# The beacon preset's keys that set up the run; the rest go to BEACON.
+# Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
-    {"type", "max_episodes", "settle_s", "window_s", "wall_limit_mm"}
+    {"type", "max_episodes", "settle_s", "window_s"}
 )
 
 
@@ -76,7 +78,13 @@ class FoilRun:
 
 
 def _agent_config(
-    agent: Mapping[str, Any], *, max_steps_per_episode: int, output_dir: str
+    agent: Mapping[str, Any],
+    *,
+    max_steps_per_episode: int,
+    output_dir: str,
+    obs_polling_freq: float,
+    sample_hz: float,
+    foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -84,6 +92,9 @@ def _agent_config(
         agent: The run config's ``agent`` section.
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
+        obs_polling_freq: Configured observation polling rate.
+        sample_hz: Rate of the slowest observed publisher, capped by polling.
+        foil_config: Resolved actuator settings shared with the foil node.
 
     Returns:
         The agent's process config.
@@ -95,6 +106,7 @@ def _agent_config(
     if agent_type == "ppo":
         load_model = agent.get("load_model")
         return build_ppo_agent_config(
+            obs_polling_freq=obs_polling_freq,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             train_epochs_per_episode=int(agent["train_epochs_per_episode"]),
@@ -106,6 +118,7 @@ def _agent_config(
     if agent_type == "dreamer":
         load_model = agent.get("load_model")
         return build_dreamer_agent_config(
+            obs_polling_freq=obs_polling_freq,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             model_save_path=os.path.join(output_dir, "model"),
@@ -116,14 +129,17 @@ def _agent_config(
         )
     if agent_type == "oracle":
         return build_pose_oracle_config(
+            obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
     if agent_type == "beacon":
         return build_beacon_agent_config(
+            obs_polling_freq=obs_polling_freq,
             settle_s=float(agent["settle_s"]),
             window_s=float(agent["window_s"]),
-            wall_limit_mm=float(agent["wall_limit_mm"]),
+            sample_hz=sample_hz,
+            foil_config=foil_config,
             artifacts_dir=output_dir,
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
@@ -153,19 +169,34 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
     training_run_name = f"{agent_type}_foil_{timestamp}"
+    foil_config = {**load_shared_config("kstx06plus"), **config.get("foil", {})}
+    load_cell_config = {
+        **load_shared_config("load_cell"),
+        **config.get("load_cell", {}),
+    }
+    obs_polling_freq = float(config["obs_polling_freq"])
+    sample_hz = min(
+        float(foil_config["sampling_hz"]),
+        float(load_cell_config["sampling_hz"]),
+        obs_polling_freq,
+    )
 
     agent_config = _agent_config(
         agent,
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
+        obs_polling_freq=obs_polling_freq,
+        sample_hz=sample_hz,
+        foil_config=foil_config,
     )
     if agent_type == "beacon":
-        # One episode holds the whole campaign: every pose's steps, then
-        # the step that ends it.
+        # Each candidate runs one episode. The terminal step repeats the
+        # last observation and is excluded from measurement.
         steps_per_pose = (
             agent_config["settle_steps"] + agent_config["window_steps"]
         )
-        max_steps_per_episode = int(agent["budget"]) * steps_per_pose + 1
+        max_steps_per_episode = steps_per_pose + 1
+        max_episodes = int(agent["budget"])
     # The propellers alone: the agent commands the foil, not cylinders.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
@@ -181,6 +212,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             agent_type=agent_type,
             agent_config=agent_config,
             propellers=propellers,
+            foil_config=foil_config,
+            load_cell_config=load_cell_config,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -203,7 +236,10 @@ def main(cfg: DictConfig) -> None:
         cfg: Hydra config selecting the agent and the reward mode.
     """
     config = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
-    run = build_run(config, output_dir=HydraConfig.get().runtime.output_dir)
+    output_dir = HydraConfig.get().runtime.output_dir
+    run = build_run(config, output_dir=output_dir)
+    if config["storage"]["enabled"]:
+        attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
     print(
         f"[{_LOG_TAG}] agent={run.wandb_extras['agent']} "
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"

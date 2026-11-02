@@ -1,14 +1,8 @@
-"""Tests for the foil experiment's run (foil_control, setup_v1).
+"""Tests for foil-control run configuration and simulated experiments.
 
-``build_run`` turns the shipped config into everything a run hands the
-environment, with no process started: the agent its type asks for, built
-from its preset, saving under the run's output folder; the environment's
-config and the agents' config, scored by the run's mode; and the run's
-W&B identity. A BEACON run is one episode of its poses' steps. The
-opt-in integration tests then run the whole chain in simulation: the
-pose oracle holding the offline optimum, every episode's settled reward
-checked against the optimum's lift over drag; and a short BEACON
-campaign, every pose measured and the boundary drawn.
+Check agent selection, output paths, rewards and episode lengths. The
+integration tests compare the pose oracle with the offline optimum and
+verify that a short BEACON run records forces and boundary reports.
 """
 
 from __future__ import annotations
@@ -177,8 +171,49 @@ def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
     ), f"Dreamer must resume from the given checkpoint, got {loaded}"
 
 
-def test_a_beacon_run_is_one_episode_of_its_poses(tmp_path: Path) -> None:
-    """500 poses of 450 steps each, plus the step that ends the episode."""
+@pytest.mark.parametrize(
+    ("foil_hz", "force_hz", "poll_hz", "settle_steps", "window_steps"),
+    [(60, 60, 180, 300, 600), (60, 20, 90, 100, 200), (60, 60, 10, 50, 100)],
+)
+def test_beacon_uses_resolved_device_rates_and_pose_limits(
+    tmp_path: Path,
+    foil_hz: int,
+    force_hz: int,
+    poll_hz: int,
+    settle_steps: int,
+    window_steps: int,
+) -> None:
+    """Device overrides reach the node, evaluator and episode timing."""
+    config = _composed(
+        "agent=beacon",
+        f"obs_polling_freq={poll_hz}",
+        f"+foil.sampling_hz={foil_hz}",
+        f"+load_cell.sampling_hz={force_hz}",
+        "+foil.wall_limit_mm=18",
+        "+foil.max_angle_deg=2",
+    )
+    run = build_run(config, output_dir=str(tmp_path))
+    agent = run.process_configs[Agents.AGENT_0]["config"]
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert agent["foil"] == foil, "Node and search must use the same limits"
+    assert foil["wall_limit_mm"] == 18, "Clearance override must reach the node"
+    assert foil["max_angle_deg"] == 2, "Angle override must reach the node"
+    assert (
+        agent["env_wrapper_config"]["obs_polling_freq"] == poll_hz
+    ), "Polling rate"
+    assert (
+        agent["settle_steps"] == settle_steps
+    ), "Settling must use the device rate"
+    assert (
+        agent["window_steps"] == window_steps
+    ), "Averaging must use the device rate"
+    assert run.env_config["max_steps_per_episode"] == (
+        settle_steps + window_steps + 1
+    ), "Episode length must follow the resolved pose timing"
+
+
+def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
+    """Derive each episode length and count from the agent configuration."""
     run = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
@@ -191,7 +226,10 @@ def test_a_beacon_run_is_one_episode_of_its_poses(tmp_path: Path) -> None:
     assert (
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
-    ) == (1, 500 * 450 + 1), f"Unexpected episode settings {run.env_config}"
+    ) == (
+        agent["config"]["beacon"]["budget"],
+        agent["config"]["settle_steps"] + agent["config"]["window_steps"] + 1,
+    ), f"Unexpected episode settings {run.env_config}"
     assert run.training_run_name.startswith(
         "beacon_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
@@ -286,7 +324,7 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
 def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
     tmp_path: Path,
 ) -> None:
-    """Tare, flow, then each pose held and averaged; then the boundary."""
+    """A simulated BEACON run records each pose and writes boundary reports."""
     pytest.importorskip("neuralfoil")
 
     run_dir = _run_in_simulation(
@@ -310,3 +348,10 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
             for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
         ), f"Every pose must be measured, got {scores}"
     assert (run_dir / "boundary.csv").exists(), "The run draws its boundary"
+    assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
+    assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
+        records
+    ), "Goggles stores each trial"
+    assert (
+        run_dir / "images" / f"boundary_{len(records)}.png"
+    ).is_file(), "Goggles stores report figures"

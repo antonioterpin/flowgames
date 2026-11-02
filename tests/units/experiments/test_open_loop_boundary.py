@@ -1,12 +1,8 @@
-"""Tests for the boundary of a measured cloud (open_loop_optimization).
+"""Tests for boundary estimation and reporting.
 
-``find_boundary`` rolls a ball round a cloud of two-output outcomes:
-both outputs are scaled to unit spread, the cloud is Delaunay
-triangulated, triangles wider than the ball are dropped and the edges
-left on one triangle are the boundary. The ball is the smallest whose
-boundary is one closed loop holding every convex-hull point, or the
-convex hull when none is. ``write_boundary_report`` writes the boundary,
-its growth trial by trial and two figures.
+Known square and half-ring geometries check vertex order, enclosed area
+and concavity. Additional tests cover invalid inputs, boundary checks,
+CSV contents and plot generation.
 """
 
 from __future__ import annotations
@@ -14,7 +10,9 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import goggles as gg
 import numpy as np
 import pytest
 
@@ -24,6 +22,38 @@ from experiments.open_loop_optimization.shared.boundary import (
     write_boundary_report,
 )
 from experiments.open_loop_optimization.shared.solvers.base import Trial
+
+
+def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
+    """Tables, area statistics and figures reach the caller's logger."""
+    logger = MagicMock(spec=gg.GogglesLogger)
+    trials = _trials(np.array([[0, 0], [1, 0], [1, 1], [0, 1]]))
+    write_boundary_report(
+        trials=trials,
+        outputs=["lift_mn", "drag_mn"],
+        out_dir=tmp_path,
+        start_size=3,
+        logger=logger,
+    )
+    artifacts = {
+        c.kwargs["name"]: c.args[0] for c in logger.artifact.call_args_list
+    }
+    assert {t["trial_id"] for t in artifacts["boundary"]} == {
+        t.trial_id for t in trials
+    }, "Boundary trials"
+    assert artifacts["boundary_growth"][-1]["boundary_area"] == pytest.approx(
+        1
+    ), "Reported area"
+    assert {c.kwargs["name"] for c in logger.image.call_args_list} == {
+        "boundary",
+        "boundary_growth",
+    }, "Report images"
+    assert all(
+        c.args[0].shape[-1] == 3 for c in logger.image.call_args_list
+    ), "RGB image data"
+    assert logger.dictionary.call_args.kwargs["step"] == len(
+        trials
+    ), "Final trial count"
 
 
 def _grid_square() -> np.ndarray:
@@ -57,7 +87,7 @@ def _trials(points: np.ndarray) -> list[Trial]:
 # The boundary
 # --------------------------------------------------------------------- #
 def test_a_filled_square_is_bounded_by_its_perimeter() -> None:
-    """The 40 points on the square's edge, in order round the loop."""
+    """The boundary contains all 40 perimeter points in loop order."""
     points = _grid_square()
 
     boundary = find_boundary(points)
@@ -78,7 +108,7 @@ def test_a_filled_square_is_bounded_by_its_perimeter() -> None:
 
 
 def test_a_half_ring_is_bounded_on_its_inner_arc_too() -> None:
-    """Unlike a convex hull, the ball follows the hollow inside."""
+    """The estimated boundary follows both arcs of the half ring."""
     points = _half_ring()
 
     boundary = find_boundary(points)
@@ -95,10 +125,10 @@ def test_a_half_ring_is_bounded_on_its_inner_arc_too() -> None:
 
 
 def test_a_ball_too_small_breaks_the_loop_and_says_so() -> None:
-    """Given a fixed ball, the boundary reports whether it is one loop."""
+    """An open boundary produced by a fixed radius fails validation."""
     boundary = find_boundary(_half_ring(), alpha=0.01)
 
-    assert not boundary.closed, "A ball smaller than the spacing cannot close"
+    assert not boundary.closed, "This radius must produce an open boundary"
     assert not boundary.trusted, "An open boundary must not be trusted"
 
 
@@ -117,17 +147,21 @@ def test_a_ball_too_small_breaks_the_loop_and_says_so() -> None:
 def test_a_cloud_with_no_inside_is_refused(
     points: np.ndarray, match: str
 ) -> None:
-    """A boundary needs three points not on one line, in two outputs."""
+    """Reject inputs without at least three noncollinear two-output points."""
     with pytest.raises(ValueError, match=match):
         find_boundary(points)
 
 
 def test_the_area_of_a_loop_does_not_depend_on_its_direction() -> None:
-    """The unit square, clockwise or not."""
+    """Reversing polygon vertex order preserves the computed area."""
     square = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
 
-    assert polygon_area(square) == pytest.approx(1.0), "Anticlockwise"
-    assert polygon_area(square[::-1]) == pytest.approx(1.0), "Clockwise"
+    assert polygon_area(square) == pytest.approx(
+        1.0
+    ), "Counterclockwise vertices must give unit area"
+    assert polygon_area(square[::-1]) == pytest.approx(
+        1.0
+    ), "Clockwise vertices must give unit area"
 
 
 # --------------------------------------------------------------------- #
@@ -187,7 +221,7 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
     ), "One row per trial count from 3"
     assert float(rows[-1]["boundary_area"]) == pytest.approx(
         1.0
-    ), "The last row is the whole cloud's boundary"
+    ), "The last row must include all valid outcomes"
     assert set(rows[0]) == {
         "n",
         "boundary_points",
@@ -213,7 +247,7 @@ def test_the_report_draws_the_cloud_and_its_growth(tmp_path: Path) -> None:
 def test_trials_without_both_outputs_are_left_out_of_the_report(
     tmp_path: Path,
 ) -> None:
-    """A failed measurement has no place on the boundary."""
+    """Exclude evaluations missing either output from the boundary report."""
     trials = _trials(_grid_square())
     trials[0] = Trial(
         trial_id="beacon_0000", params=trials[0].params, scores={"lift_mn": 1.0}
@@ -228,4 +262,6 @@ def test_trials_without_both_outputs_are_left_out_of_the_report(
 
     with (tmp_path / "boundary.csv").open() as f:
         ids = [r["trial_id"] for r in csv.DictReader(f)]
-    assert "beacon_0000" not in ids, "A trial missing drag cannot be on it"
+    assert (
+        "beacon_0000" not in ids
+    ), "Trials missing drag must be excluded from the boundary"

@@ -109,6 +109,7 @@ def _run_oracle(
     client = FakePortalClient(feedbacks, exhausted_feedback=_RUN_OVER)
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
     config = build_pose_oracle_config(
+        obs_polling_freq=90.0,
         pose_deg=_POSE,
         summary_path=None if summary_path is None else str(summary_path),
     )
@@ -193,7 +194,7 @@ def test_each_episode_is_summed_up_in_the_file(
 def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
     """A pose the joints cannot take is refused when the run is built."""
     with pytest.raises(ValueError, match="pose_deg"):
-        build_pose_oracle_config(pose_deg=pose)
+        build_pose_oracle_config(pose_deg=pose, obs_polling_freq=90.0)
 
 
 # --------------------------------------------------------------------- #
@@ -201,7 +202,7 @@ def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
 # --------------------------------------------------------------------- #
 def test_the_oracle_launches_through_its_registered_launcher() -> None:
     """agent=oracle runs the pose oracle on the config it is given."""
-    config = build_pose_oracle_config(pose_deg=_POSE)
+    config = build_pose_oracle_config(pose_deg=_POSE, obs_polling_freq=90.0)
 
     process = build_process_configs(
         agent_type="oracle",

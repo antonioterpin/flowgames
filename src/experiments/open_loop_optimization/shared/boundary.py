@@ -1,21 +1,19 @@
-"""The boundary of a cloud of two-output outcomes, by a rolling ball.
+"""Estimate boundaries of two-dimensional outcomes using alpha shapes.
 
-Roll a ball round the outside of the cloud; the points it touches are
-the boundary. Computed the equivalent way: scale both outputs to unit
-spread, so the ball is round whatever their units, Delaunay-triangulate
-the cloud, drop every triangle whose circumradius exceeds the ball's
-radius ``alpha``, and keep the edges left on exactly one triangle. A
-hollow or crescent-shaped cloud keeps its inner edge, which a convex
-hull would miss.
+Both outputs are standardized before Delaunay triangulation. Triangles
+with circumradius greater than ``alpha`` are removed. Edges belonging to
+exactly one remaining triangle form the boundary, which can follow
+concave regions of the data.
 
-The ball is not guessed: it is the smallest whose boundary is a single
-closed loop and holds every point of the convex hull, the outermost
-points by definition. When no ball manages both, the convex hull is the
-boundary, flagged as not closed. One distant outlier can force a large
-ball and so a coarser boundary; ``alpha`` is reported to show it.
+Automatic selection uses the smallest ``alpha`` that produces a single
+closed loop containing every convex-hull vertex on the boundary. If no
+such value exists, the function returns the convex hull with
+``closed=False`` to indicate that selection failed. Outliers can require
+a larger ``alpha`` and reduce boundary detail; the report includes the
+selected value.
 
-``write_boundary_report`` writes a campaign's boundary, its growth trial
-by trial, and two figures.
+``write_boundary_report`` saves boundary vertices, area estimates as
+measurements accumulate, and plots of the outcomes and area estimates.
 """
 
 from __future__ import annotations
@@ -23,11 +21,13 @@ from __future__ import annotations
 import csv
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TypedDict
 
+import goggles as gg
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from scipy.spatial import ConvexHull, Delaunay, QhullError
 
@@ -37,7 +37,7 @@ _EDGES = ((0, 1), (1, 2), (2, 0))
 
 
 class _GrowthRow(TypedDict):
-    """The boundary of a campaign's first ``n`` trials."""
+    """Boundary statistics for the first ``n`` valid trials."""
 
     n: int
     boundary_points: int
@@ -48,16 +48,16 @@ class _GrowthRow(TypedDict):
 
 @dataclass(frozen=True)
 class Boundary:
-    """A cloud's boundary, and whether it can be trusted.
+    """Boundary vertices and checks for a closed loop covering the hull.
 
     Attributes:
-        indices: The boundary points, as indices into the cloud, in order
-            round the loop when it is closed.
-        alpha: The ball's radius, in units of each output's spread;
+        indices: Indices into the input points, ordered along the boundary
+            when it is closed.
+        alpha: Circumradius threshold in standardized output units;
             infinite for the convex-hull fallback.
         closed: Whether the boundary is a single closed loop.
-        holds_hull: Whether every convex-hull point is on it.
-        n_points: The size of the cloud.
+        holds_hull: Whether every convex-hull vertex is on the boundary.
+        n_points: Number of input points.
     """
 
     indices: list[int]
@@ -68,30 +68,31 @@ class Boundary:
 
     @property
     def trusted(self) -> bool:
-        """Whether it is one closed loop holding every hull point."""
+        """Whether the boundary is one closed loop with all hull vertices."""
         return self.closed and self.holds_hull
 
 
 def find_boundary(points: np.ndarray, alpha: float | None = None) -> Boundary:
-    """The cloud's boundary, by a rolling ball.
+    """Compute an alpha-shape boundary for two-dimensional outcomes.
 
     Args:
-        points: The cloud, shape ``(n, 2)``: one row per outcome.
-        alpha: The ball's radius in units of each output's spread; the
-            smallest trusted one when ``None``.
+        points: Outcomes of shape ``(n, 2)``, one row per measurement.
+        alpha: Circumradius threshold in standardized output units.
+            ``None`` selects the smallest value passing both boundary
+            checks.
 
     Returns:
-        The boundary. When no ball gives a trusted one, the convex hull,
-        with ``closed`` False.
+        The boundary and its checks. If automatic selection fails,
+        return the convex hull with ``closed=False``.
 
     Raises:
-        ValueError: If the cloud is not two outputs, has fewer than three
-            points, or lies on one line.
+        ValueError: If the input does not have two outputs, has fewer
+            than three points, or is collinear.
     """
     points = np.asarray(points, dtype=np.float64)
     if points.ndim != 2 or points.shape[1] != 2:
         raise ValueError(
-            f"A boundary is drawn round two outputs, got shape {points.shape}."
+            f"Boundary input must have two outputs, got shape {points.shape}."
         )
     if len(points) < 3:
         raise ValueError(
@@ -104,7 +105,7 @@ def find_boundary(points: np.ndarray, alpha: float | None = None) -> Boundary:
         hull = {int(v) for v in ConvexHull(scaled).vertices}
     except QhullError as error:
         raise ValueError(
-            "The cloud lies on one line, so it has no inside to bound."
+            "Cannot estimate a boundary when all points lie on one line."
         ) from error
     radii = _circumradii(scaled, triangles)
 
@@ -138,7 +139,7 @@ def find_boundary(points: np.ndarray, alpha: float | None = None) -> Boundary:
 
 
 def polygon_area(loop: np.ndarray) -> float:
-    """The area a loop encloses, whichever way round it runs.
+    """Compute polygon area independently of vertex orientation.
 
     Args:
         loop: The loop's points in order, shape ``(n, 2)``.
@@ -156,26 +157,38 @@ def write_boundary_report(
     outputs: Sequence[str],
     out_dir: Path,
     start_size: int,
+    logger: gg.GogglesLogger | None = None,
 ) -> None:
-    """Writes a campaign's boundary, its growth and two figures.
+    """Save boundary vertices, area estimates and plots for a search.
 
-    Only trials with both outputs, finite, take part.
+    Include only trials with finite values for both outputs.
 
-    - ``boundary.csv``: the boundary's trials in loop order, with their
-      outputs and parameters.
-    - ``boundary_growth.csv``: for every count of trials from 3, the
-      boundary's size, area, ball and whether it is trusted.
-    - ``boundary.png``: the cloud, coloured by trial, the second output
-      across and the first up, with the boundary of the first
-      ``start_size`` trials dashed and the final one solid.
-    - ``boundary_growth.png``: the boundary's area as trials arrive.
+    - ``boundary.csv``: boundary trials with their outputs and parameters,
+      ordered along the boundary when it is closed.
+    - ``boundary_growth.csv``: vertex count, area, ``alpha`` and boundary
+      checks for each prefix of at least three valid trials.
+    - ``boundary.png``: outcomes colored by trial order, with the second
+      output on the horizontal axis and the first on the vertical axis.
+      The initial boundary is dashed and the final boundary is solid.
+    - ``boundary_growth.png``: estimated area versus valid trial count.
 
     Args:
         trials: The campaign's trials, in the order measured.
         outputs: The two outputs, as named in each trial's scores.
         out_dir: Where the files are written.
-        start_size: How many trials made the campaign's start.
+        start_size: Number of initial evaluations used for comparison.
+        logger: Goggles destination for metrics, tables and figures.
+            Handlers remain owned by the caller.
     """
+    logger = (
+        logger
+        if logger is not None
+        else gg.get_logger(
+            __name__,
+            scope="flowgames.experiments.open_loop_optimization",
+            with_metrics=True,
+        )
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     kept = [t for t in trials if _has_outputs(t, outputs)]
     points = np.array([[t.scores[o] for o in outputs] for t in kept])
@@ -211,25 +224,49 @@ def write_boundary_report(
         writer.writeheader()
         writer.writerows(growth)
 
-    _draw_cloud(points, boundary, start_size, outputs, out_dir / "boundary.png")
-    _draw_growth(growth, out_dir / "boundary_growth.png")
+    logger.artifact(
+        [asdict(kept[i]) for i in boundary.indices],
+        step=len(kept),
+        name="boundary",
+        format="json",
+    )
+    logger.artifact(
+        growth, step=len(kept), name="boundary_growth", format="json"
+    )
+    logger.dictionary("boundary", dict(growth[-1]), step=len(kept))
+    figures = {
+        "boundary": _draw_cloud(
+            points, boundary, start_size, outputs, out_dir / "boundary.png"
+        ),
+        "boundary_growth": _draw_growth(
+            growth, out_dir / "boundary_growth.png"
+        ),
+    }
+    for name, figure in figures.items():
+        canvas = FigureCanvasAgg(figure)
+        canvas.draw()
+        logger.image(
+            np.asarray(canvas.buffer_rgba())[..., :3],
+            step=len(kept),
+            name=name,
+        )
 
 
 def _has_outputs(trial: Trial, outputs: Sequence[str]) -> bool:
-    """Whether the trial has both outputs, finite."""
+    """Check that a trial has finite values for both outputs."""
     values = [trial.scores.get(o) for o in outputs]
     return all(isinstance(v, int | float) and math.isfinite(v) for v in values)
 
 
 def _growth_row(points: np.ndarray, n: int) -> _GrowthRow:
-    """The boundary of the first ``n`` outcomes, as one growth row.
+    """Compute boundary statistics for the first ``n`` outcomes.
 
     Args:
         points: The first ``n`` outcomes.
         n: Their count.
 
     Returns:
-        The row; an empty boundary while the outcomes lie on one line.
+        Boundary statistics, with zero vertices and area for collinear data.
     """
     try:
         boundary = find_boundary(points)
@@ -256,8 +293,8 @@ def _draw_cloud(
     start_size: int,
     outputs: Sequence[str],
     path: Path,
-) -> None:
-    """The cloud, coloured by trial, with the start's and final boundary."""
+) -> Figure:
+    """Plot outcomes by trial order with the initial and final boundaries."""
     figure = Figure(figsize=(7, 6))
     axes = figure.subplots()
     order = np.arange(len(points))
@@ -278,10 +315,11 @@ def _draw_cloud(
     axes.set_ylabel(outputs[0])
     axes.legend()
     figure.savefig(path, dpi=120)
+    return figure
 
 
-def _draw_growth(growth: list[_GrowthRow], path: Path) -> None:
-    """The boundary's area against the number of trials."""
+def _draw_growth(growth: list[_GrowthRow], path: Path) -> Figure:
+    """Plot estimated boundary area against valid trial count."""
     figure = Figure(figsize=(7, 4))
     axes = figure.subplots()
     axes.plot(
@@ -292,10 +330,11 @@ def _draw_growth(growth: list[_GrowthRow], path: Path) -> None:
     axes.set_xlabel("trials")
     axes.set_ylabel("boundary area")
     figure.savefig(path, dpi=120)
+    return figure
 
 
 def _circumradii(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
-    """Every triangle's circumradius; infinite for a flat one."""
+    """Compute triangle circumradii with a positive floor on triangle area."""
     a, b, c = (points[triangles[:, i]] for i in range(3))
     ab = np.linalg.norm(a - b, axis=1)
     bc = np.linalg.norm(b - c, axis=1)
@@ -308,7 +347,7 @@ def _circumradii(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
 def _boundary_edges(
     triangles: np.ndarray, keep: np.ndarray
 ) -> dict[int, list[int]]:
-    """The neighbours of each point along edges on one kept triangle."""
+    """Build adjacency from edges belonging to exactly one retained triangle."""
     counts: dict[tuple[int, int], int] = {}
     for triangle in triangles[keep]:
         for i, j in _EDGES:
@@ -324,7 +363,7 @@ def _boundary_edges(
 
 
 def _is_one_loop(adjacency: dict[int, list[int]]) -> bool:
-    """Whether the edges make exactly one cycle."""
+    """Check whether the boundary graph forms exactly one cycle."""
     if not adjacency or any(len(n) != 2 for n in adjacency.values()):
         return False
     seen: set[int] = set()
@@ -338,7 +377,7 @@ def _is_one_loop(adjacency: dict[int, list[int]]) -> bool:
 
 
 def _walk(adjacency: dict[int, list[int]]) -> list[int]:
-    """One closed loop's points in order, from its smallest index."""
+    """Order vertices along a closed loop, starting at the smallest index."""
     start = min(adjacency)
     loop = [start]
     previous, node = None, start
@@ -353,22 +392,22 @@ def _walk(adjacency: dict[int, list[int]]) -> list[int]:
 def _smallest_trusted_alpha(
     triangles: np.ndarray, radii: np.ndarray, hull: set[int], n_points: int
 ) -> tuple[float, dict[int, list[int]]] | None:
-    """The smallest ball whose boundary is trusted, and its edges.
+    """Find the smallest alpha that passes the boundary checks.
 
-    Adds triangles by circumradius, ties together, and keeps running
-    counts of the points whose boundary degree is not 0 or 2 and of the
-    hull points on the boundary; only when both allow it is the
-    boundary rebuilt and checked for being one loop. Rebuilding for
-    every candidate instead costs the square of the cloud.
+    Add triangles in order of circumradius, processing ties together.
+    Track vertex degrees and hull coverage incrementally. Rebuild the
+    boundary and check connectivity only when all boundary vertices have
+    degree two and all hull vertices are present. This avoids rebuilding
+    the boundary for every candidate radius.
 
     Args:
         triangles: The triangulation.
         radii: Each triangle's circumradius.
         hull: The convex hull's points.
-        n_points: The size of the cloud.
+        n_points: Number of input points.
 
     Returns:
-        ``(alpha, adjacency)``, or ``None`` if no ball gives one.
+        ``(alpha, adjacency)``, or ``None`` if no candidate passes.
     """
     counts: dict[tuple[int, int], int] = {}
     degree = np.zeros(n_points, dtype=np.int64)
@@ -387,7 +426,7 @@ def _smallest_trusted_alpha(
                 a, b = int(triangle[i]), int(triangle[j])
                 edge = (min(a, b), max(a, b))
                 counts[edge] = counts.get(edge, 0) + 1
-                # One triangle makes an edge boundary, a second inside.
+                # An edge is on the boundary until a second triangle uses it.
                 step = 1 if counts[edge] == 1 else -1
                 for vertex in edge:
                     before = int(degree[vertex])
