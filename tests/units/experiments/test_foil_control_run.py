@@ -281,7 +281,7 @@ def test_beacon_reads_every_load_cell_reading_from_its_raw_log(
 
 
 def _beacon_folder(tmp_path: Path) -> Path:
-    """A BEACON run's folder, its best pose inside the 5 deg box."""
+    """Create a measured pose within the default actuator limits."""
     run = tmp_path / "beacon_run"
     run.mkdir()
     trial = {
@@ -302,12 +302,7 @@ def test_a_repeatability_test_needs_a_beacon_run(tmp_path: Path) -> None:
 def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
     tmp_path: Path,
 ) -> None:
-    """One episode of 20 trials of 600 steps, plus the step that ends it.
-
-    Its report goes in the BEACON run's repeatability/ folder, under the
-    test's own run folder's name; the load cell logs every reading to the
-    test's run folder, where the test reads them.
-    """
+    """Each trial has an episode; reports are grouped under the source run."""
     beacon_run = _beacon_folder(tmp_path)
     out = tmp_path / "2026-10-28_15-40-12"
 
@@ -333,7 +328,13 @@ def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
     assert (
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
-    ) == (1, 20 * 600 + 1), f"Unexpected episode settings {run.env_config}"
+    ) == (
+        config["trials"],
+        sum(
+            config[k] for k in ("settle_steps", "window_steps", "neutral_steps")
+        )
+        + 1,
+    ), f"Unexpected episode settings {run.env_config}"
     assert run.training_run_name.startswith(
         "repeatability_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
@@ -738,11 +739,7 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
 def test_a_repeatability_test_measures_beacons_best_pose_again(
     tmp_path: Path,
 ) -> None:
-    """BEACON's campaign, then 2 trials of its best pose, in simulation.
-
-    Each trial keeps every load cell reading of its window, far more than
-    the window's steps, and the report lands in the BEACON run's folder.
-    """
+    """Run BEACON, repeat its best pose and verify raw readings and reports."""
     pytest.importorskip("neuralfoil")
     (tmp_path / "beacon").mkdir()
     (tmp_path / "test").mkdir()
@@ -780,3 +777,36 @@ def test_a_repeatability_test_measures_beacons_best_pose_again(
     assert (
         test_run / "loadcell_raw.csv"
     ).stat().st_size > 0, "The test's run keeps every reading"
+
+
+def test_repeatability_uses_component_limits_and_effective_rate(
+    tmp_path: Path,
+) -> None:
+    """Device overrides control normalization and all phase durations."""
+    beacon_run = _beacon_folder(tmp_path)
+    limits = [2, 3, 4, 5, 6, 7, 8]
+    run = build_run(
+        _composed(
+            "agent=repeatability",
+            f"agent.beacon_run={beacon_run}",
+            "agent.trials=3",
+            "+foil.max_angle_deg=[2,3,4,5,6,7,8]",
+            "+foil.sampling_hz=20",
+            "+load_cell.sampling_hz=12",
+            "obs_polling_freq=10",
+            "agent.settle_s=0.5",
+            "agent.window_s=1.0",
+            "agent.neutral_s=0.2",
+        ),
+        output_dir=str(tmp_path / "run"),
+    )
+    agent = run.process_configs[Agents.AGENT_0]["config"]
+    assert list(agent["max_angle_deg"]) == limits, "Normalize each joint"
+    assert agent["env_wrapper_config"]["obs_polling_freq"] == 10, "Poll rate"
+    assert (
+        agent["settle_steps"],
+        agent["window_steps"],
+        agent["neutral_steps"],
+    ) == (5, 10, 2), "All durations use the slowest configured rate"
+    assert run.env_config["max_episodes"] == 3, "One episode per trial"
+    assert run.env_config["max_steps_per_episode"] == 18, "Include termination"

@@ -55,6 +55,7 @@ _LOG_TAG: str = "foil_control"
 
 # The pose oracle's per-episode summary, in the run's output folder.
 ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
+RAW_LOADCELL_LOG = "loadcell_raw.csv"
 _MEASURING_AGENTS = frozenset({"beacon", "repeatability"})
 
 
@@ -105,6 +106,7 @@ def _agent_config(
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Rate of the slowest observed publisher, capped by polling.
         foil_config: Resolved actuator settings shared with the foil node.
+        raw_log_path: Optional CSV of unfiltered load-cell readings.
 
     Returns:
         The agent's process config.
@@ -159,7 +161,12 @@ def _agent_config(
         )
     if agent_type == "repeatability":
         return _repeatability_config(
-            agent, output_dir, joint_range_deg, wall_limit_mm, raw_log_path
+            agent,
+            output_dir,
+            foil_config,
+            obs_polling_freq,
+            sample_hz,
+            raw_log_path,
         )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
@@ -170,17 +177,19 @@ def _agent_config(
 def _repeatability_config(
     agent: Mapping[str, Any],
     output_dir: str,
-    joint_range_deg: float,
-    wall_limit_mm: float | None,
+    foil_config: Mapping[str, Any],
+    obs_polling_freq: float,
+    sample_hz: float,
     raw_log_path: str | None,
 ) -> dict[str, Any]:
-    """The repeatability test's config, its report in the BEACON run's.
+    """Build repeatability settings and paths under the source BEACON run.
 
     Args:
         agent: The run config's ``agent`` section.
         output_dir: The run's output folder.
-        joint_range_deg: The joints' range.
-        wall_limit_mm: The soft wall when it acts, else None.
+        foil_config: Resolved actuator settings.
+        obs_polling_freq: Configured observation polling rate.
+        sample_hz: Effective observation rate for phase durations.
         raw_log_path: The load cell's raw log.
 
     Returns:
@@ -203,8 +212,9 @@ def _repeatability_config(
         window_s=float(agent["window_s"]),
         neutral_s=float(agent["neutral_s"]),
         rpm=float(agent["rpm"]),
-        joint_range_deg=joint_range_deg,
-        wall_limit_mm=wall_limit_mm,
+        foil_config=foil_config,
+        obs_polling_freq=obs_polling_freq,
+        sample_hz=sample_hz,
         raw_log_path=raw_log_path,
         out_dir=os.path.join(str(beacon_run), REPEATABILITY_DIR, test_name),
         run_dir=output_dir,
@@ -214,10 +224,9 @@ def _repeatability_config(
 def _propeller_speeds(
     config: Mapping[str, Any], agent: Mapping[str, Any]
 ) -> list[float]:
-    """The propellers' signed speeds: the preset's, or the test's rpm.
+    """Resolve propeller speeds, preserving the preset's rotation directions.
 
-    The repeatability test runs both at its ``rpm``, each turning the way
-    the propellers preset turns it.
+    Repeatability uses ``agent.rpm`` as the magnitude for each propeller.
 
     Args:
         config: The resolved run config.
@@ -239,7 +248,6 @@ def _propeller_speeds(
             "propellers preset sets which way each turns."
         )
     return [math.copysign(rpm, s) for s in speeds]
-
 
 
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:

@@ -1,29 +1,16 @@
-r"""The foil's L/D-max repeatability test: one pose, measured again and again.
+r"""Repeat measurements of the BEACON pose with the highest lift-to-drag ratio.
 
-The pose is the one with the highest lift over drag in a BEACON run
-(:func:`ldmax_pose`). The test runs as the foil experiment's agent
-(``agent=repeatability``), so the run tares the load cell with the flow
-off, starts the propellers and lets the flow settle first. Then it sends
-the pose ``trials`` times, each time holding it, keeping every load cell
-reading over a window (from the load cell's raw log), then resting at
-neutral. Its report goes in the BEACON run's ``repeatability/<test>/``
-folder, so each BEACON campaign keeps the tests of its best pose:
+The agent runs one trial per episode, recording raw load-cell readings after
+settling at the selected pose, then resting at neutral. Tables are saved
+after each completed trial under ``<beacon_run>/repeatability/<run>/``.
+Figures show force dispersion and variation across repeated measurements.
 
-- ``ldmax_repeatability_raw.csv``: every reading of every trial;
-- ``ldmax_repeatability_summary.csv``: each trial's means and spreads of
-  lift, drag and each reading's lift over drag;
-- ``test.json``: the pose, the BEACON run and the test's settings;
-- ``ldmax_repeatability.png``: drag across and lift up, BEACON's boundary
-  as an outline, each trial at its means with its 1 sigma ellipse;
-- ``ldmax_repeatability_ld.png``: each trial's lift over drag with its
-  readings' spread, and the trials' mean and spread.
-
-The figures can be drawn again from a test's tables:
+Regenerate figures from the saved tables with:
 
 .. code-block:: console
 
     $ uv run python -m experiments.foil_control.setup_v1.repeatability \
-        <beacon run>/repeatability/<test>
+        <beacon_run>/repeatability/<run>
 """
 
 from __future__ import annotations
@@ -52,8 +39,10 @@ from experiments.foil_control.setup_v1.optimum import (
 )
 from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
 from experiments.open_loop_optimization.foil_v1.session import (
-    RunOverError,
     pose_evaluator,
+)
+from experiments.open_loop_optimization.shared.episode import (
+    IncompleteEpisodeError,
 )
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -86,7 +75,7 @@ __all__ = [
     "write_tables",
 ]
 
-# The folder, inside a BEACON run's, that holds its repeatability tests.
+# Repeatability reports are grouped under the source BEACON run.
 REPEATABILITY_DIR = "repeatability"
 RAW_CSV = "ldmax_repeatability_raw.csv"
 SUMMARY_CSV = "ldmax_repeatability_summary.csv"
@@ -109,14 +98,14 @@ _BEACON = "crimson"
 
 @dataclass(frozen=True)
 class LdMaxPose:
-    """BEACON's trial with the highest lift over drag.
+    """Recorded trial with the highest ratio of mean lift to mean drag.
 
     Attributes:
         trial_id: The trial's id in ``trials.jsonl``.
-        pose_deg: Its 7 joint angles, joint 1 first, FlowGames' degrees.
+        pose_deg: Joint angles in geometric order, degrees.
         lift_mn: The lift BEACON measured, mN.
         drag_mn: The drag BEACON measured, mN.
-        lift_to_drag: Their ratio, drag floored at 1 mN.
+        lift_to_drag: Ratio of means, using the reward's drag floor.
     """
 
     trial_id: str
@@ -148,11 +137,9 @@ def _finite(value: object) -> TypeGuard[float]:
 
 
 def ldmax_pose(beacon_run: Path) -> LdMaxPose:
-    """The trial with the highest lift over drag in a BEACON run.
+    """Select the recorded pose with the highest ratio of mean lift to drag.
 
-    Lift over drag as the reward computes it, drag floored at 1 mN. A
-    trial without a finite lift and drag (one the load cell could not
-    measure) is skipped.
+    Use the reward's drag floor and skip trials with nonfinite forces.
 
     Args:
         beacon_run: The BEACON run's output folder, holding
@@ -197,11 +184,10 @@ def ldmax_pose(beacon_run: Path) -> LdMaxPose:
 
 
 def trial_summary(readings: np.ndarray) -> dict[str, float]:
-    """One trial's means and spreads, from every good reading.
+    """Compute means and population deviations from finite force pairs.
 
-    A reading the load cell lost (NaN) is left out. Each reading's lift
-    over drag has its drag floored at 1 mN, as the reward does. The
-    spreads are the readings' own (population) standard deviations.
+    Average per-reading L/D using the reward's drag floor. This can differ
+    from the ratio of mean forces used to select the BEACON pose.
 
     Args:
         readings: Rows of (time since the window opened, lift, drag), s
@@ -229,7 +215,7 @@ def trial_summary(readings: np.ndarray) -> dict[str, float]:
 
 
 def std_ellipse(points: np.ndarray) -> tuple[float, float, float]:
-    """The 1 sigma ellipse of a cloud of points.
+    """Compute a population standard-deviation ellipse.
 
     Args:
         points: Rows of (x, y).
@@ -307,7 +293,9 @@ def draw_report(out_dir: Path) -> None:
     out_dir = Path(out_dir)
     test = json.loads((out_dir / TEST_JSON).read_text())
     ldmax = LdMaxPose.from_dict(test["ldmax"])
-    windows = _read_windows(out_dir / RAW_CSV)
+    with (out_dir / SUMMARY_CSV).open(newline="") as f:
+        trial_ids = [int(row["trial"]) for row in csv.DictReader(f)]
+    windows = _read_windows(out_dir / RAW_CSV, trial_ids)
     boundary = read_boundary(Path(test["beacon_run"]))
     forces_figure(boundary, windows, ldmax).savefig(
         out_dir / FORCES_PNG, dpi=120
@@ -317,9 +305,9 @@ def draw_report(out_dir: Path) -> None:
     )
 
 
-def _read_windows(path: Path) -> list[np.ndarray]:
+def _read_windows(path: Path, trial_ids: Sequence[int]) -> list[np.ndarray]:
     """Each trial's readings back from the raw CSV, in trial order."""
-    trials: dict[int, list[list[float]]] = {}
+    trials: dict[int, list[list[float]]] = {trial: [] for trial in trial_ids}
     with path.open(newline="") as f:
         for row in csv.DictReader(f):
             trials.setdefault(int(row["trial"]), []).append(
@@ -329,7 +317,7 @@ def _read_windows(path: Path) -> list[np.ndarray]:
                     float(row["drag_mn"]),
                 ]
             )
-    return [np.array(trials[t]) for t in sorted(trials)]
+    return [np.array(trials[t]).reshape(-1, 3) for t in sorted(trials)]
 
 
 def read_boundary(beacon_run: Path) -> np.ndarray | None:
@@ -339,8 +327,8 @@ def read_boundary(beacon_run: Path) -> np.ndarray | None:
         beacon_run: The BEACON run's output folder.
 
     Returns:
-        Rows of (lift, drag) in loop order, or None when the campaign drew
-        no boundary.
+        Rows of (lift, drag) in loop order, or None when no boundary was
+        exported.
     """
     path = Path(beacon_run) / "boundary.csv"
     if not path.is_file():
@@ -357,12 +345,10 @@ def forces_figure(
     windows: Sequence[np.ndarray],
     ldmax: LdMaxPose,
 ) -> Figure:
-    """Drag across, lift up: BEACON's boundary and the test's trials.
+    """Plot mean forces and their dispersion against the BEACON boundary.
 
-    The boundary is drawn as a closed outline, without BEACON's points.
-    Each trial is a point at its means with a translucent 1 sigma ellipse
-    of its readings, coloured from early to late; BEACON's own
-    measurement of the pose is a star.
+    Ellipses show one population standard deviation. Colors indicate trial
+    order; a star marks the source BEACON measurement.
 
     Args:
         boundary: BEACON's boundary, rows of (lift, drag) in loop order,
@@ -393,6 +379,8 @@ def forces_figure(
     for rows, summary, colour in zip(windows, summaries, colours, strict=True):
         good = np.asarray(rows, dtype=float).reshape(-1, 3)
         good = good[np.isfinite(good[:, 1:]).all(axis=1)]
+        if not len(good):
+            continue
         width, height, angle = std_ellipse(good[:, [2, 1]])
         axes.add_patch(
             Ellipse(
@@ -411,7 +399,7 @@ def forces_figure(
         c=colours,
         s=20,
         zorder=3,
-        label="trial, with its readings' 1 std ellipse",
+        label="Trial means and reading standard deviations",
     )
     axes.plot(
         [ldmax.drag_mn],
@@ -432,11 +420,11 @@ def forces_figure(
 def lift_to_drag_figure(
     summaries: Sequence[Mapping[str, float]], ldmax: LdMaxPose
 ) -> Figure:
-    """Each trial's lift over drag, and how repeatable it is.
+    """Plot mean per-reading L/D and its dispersion for each trial.
 
-    Each trial is a point at its readings' mean L/D with their 1 sigma.
-    The trials' mean, with a band of their 1 sigma, says how repeatable
-    the pose is; BEACON's own L/D is drawn dashed for comparison.
+    A band shows one standard deviation across trial means. The dashed
+    reference is BEACON's ratio of mean forces, which can differ from the
+    mean of per-reading ratios.
 
     Args:
         summaries: Each trial's :func:`trial_summary`, in trial order.
@@ -450,8 +438,9 @@ def lift_to_drag_figure(
     trials = np.arange(1, len(summaries) + 1)
     ratios = np.array([s["lift_to_drag"] for s in summaries], dtype=float)
     spreads = np.array([s["lift_to_drag_std"] for s in summaries], dtype=float)
-    mean = float(np.nanmean(ratios)) if len(ratios) else math.nan
-    spread = float(np.nanstd(ratios)) if len(ratios) else math.nan
+    valid = ratios[np.isfinite(ratios)]
+    mean = float(valid.mean()) if len(valid) else math.nan
+    spread = float(valid.std()) if len(valid) else math.nan
     axes.axhspan(
         mean - spread,
         mean + spread,
@@ -472,13 +461,13 @@ def lift_to_drag_figure(
         fmt="o",
         color="C0",
         capsize=3,
-        label="trial, ±1 std of its readings",
+        label="Mean per-reading L/D ±1 std",
     )
     axes.axhline(
         ldmax.lift_to_drag,
         color=_BEACON,
         linestyle="--",
-        label="BEACON's measurement",
+        label="BEACON ratio of mean forces",
     )
     axes.set_xlabel("trial")
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
@@ -498,17 +487,13 @@ def launch_repeatability_agent(
 ) -> None:
     """Run the L/D-max repeatability test as the foil experiment's agent.
 
-    By the first step, the run has tared the load cell with the flow off,
-    started the propellers and let the flow settle. Each trial then holds
-    the pose for ``settle_steps``, takes every load cell reading of the
-    next ``window_steps`` from the raw log, and rests at neutral for
-    ``neutral_steps``. The tables are written again after every trial, so
-    a test cut short keeps its finished trials; the figures are drawn at
-    the end. The foil then rests at neutral until the run is over.
+    Each episode resets normally, holds the pose through settling and raw
+    measurement, then rests at neutral. Save tables after every completed
+    trial and draw figures when the run ends.
 
     Args:
         config: The test's config: ``env_wrapper_config``,
-            ``forces_topic``, ``pose_deg``, ``joint_range_deg``,
+            ``forces_topic``, ``pose_deg``, ``max_angle_deg``,
             ``settle_steps``, ``window_steps``, ``neutral_steps``,
             ``trials``, ``raw_log_path``, ``out_dir`` and ``test``, what
             ``test.json`` records.
@@ -529,40 +514,39 @@ def launch_repeatability_agent(
 
     env = make_env(env_wrapper_config, agents_config, network_config)
     try:
-        env.reset()
         evaluator = pose_evaluator(
             env,
             action_topic=action_topic,
             forces_topic=config["forces_topic"],
             settle_steps=int(config["settle_steps"]),
             window_steps=int(config["window_steps"]),
-            joint_range_deg=float(config["joint_range_deg"]),
+            max_angle_deg=config["max_angle_deg"],
+            neutral_steps=int(config["neutral_steps"]),
             readings=RawReadings(config["raw_log_path"]),
         )
         windows: list[np.ndarray] = []
-        ended = False
         try:
             for trial in range(1, trials + 1):
                 windows.append(evaluator.measure(pose))
                 write_tables(out_dir, windows, config["test"])
                 _log_trial(trial, trials, trial_summary(windows[-1]))
-                evaluator.rest(int(config["neutral_steps"]))
-        except RunOverError:
+        except (
+            IncompleteEpisodeError,
+            FlowGamesRunDoneError,
+            TimeoutError,
+        ) as error:
             logger.warning(
-                "The run ended before the test did; the trials measured are "
-                "kept."
+                f"Repeatability stopped: {error}. "
+                "Completed trials have been saved."
             )
-            ended = True
         if windows:
             draw_report(out_dir)
             logger.info(f"[repeatability] The report is in {out_dir}.")
-        while not ended:
-            ended = evaluator.hold()
-        env.reset()
-    except FlowGamesRunDoneError:
-        logger.info("The repeatability test's run is over.")
     finally:
-        env.close()
+        try:
+            env.finish_run()
+        finally:
+            env.close()
 
 
 def _log_trial(trial: int, trials: int, summary: Mapping[str, float]) -> None:

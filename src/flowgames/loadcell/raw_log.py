@@ -1,12 +1,7 @@
-"""The load cell's raw log: every reading the node gets, as it gets it.
+"""Record unfiltered load-cell readings and read timed measurement windows.
 
-When its config names a ``raw_log_path``, the load cell node appends each
-reading its driver hands on, NaN included, to that CSV: one row per
-reading, the time it arrived on the machine's monotonic clock
-(``time.monotonic()``, the same in every process on the machine), then
-lift and drag in mN. An agent on the same machine notes that clock around
-a measurement window and takes every reading in it with
-:class:`RawReadings`, at the load cell's own rate rather than the agent's.
+Rows contain monotonic arrival time, lift and drag in mN, including NaNs.
+The reader and writer must use the same machine's monotonic clock and file.
 """
 
 from __future__ import annotations
@@ -62,10 +57,10 @@ class RawLogWriter:
 
 
 class RawReadings:
-    """A raw log, read as it grows: every reading of each window, in turn.
+    """Read successive measurement windows from a growing raw log.
 
-    Windows are taken in order: once a window is taken, the readings up to
-    its end are let go.
+    Windows must be chronological and nonoverlapping. Readings through a
+    completed window's end are discarded; a timed-out window can be retried.
     """
 
     def __init__(self, path: str | Path, *, wait_s: float = 1.0) -> None:
@@ -99,12 +94,18 @@ class RawReadings:
         Returns:
             Rows of (time since ``start_s``, lift, drag), s and mN, NaN
             kept.
+
+        Raises:
+            TimeoutError: If the log does not reach the end of the window.
         """
         deadline = time.monotonic() + self.wait_s
         self._read_new()
         while not (self._rows and self._rows[-1][0] > end_s):
             if time.monotonic() >= deadline:
-                break
+                raise TimeoutError(
+                    f"Raw log {self.path} did not reach {end_s} within "
+                    f"{self.wait_s} seconds."
+                )
             time.sleep(_POLL_S)
             self._read_new()
         window = [

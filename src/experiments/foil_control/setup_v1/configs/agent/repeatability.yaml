@@ -1,12 +1,8 @@
-# The L/D-max repeatability test: the pose with the highest lift over drag
-# in a BEACON run (beacon_run, that run's output folder, named on the
-# command line), measured `trials` times. Each trial holds the pose
-# settle_s, keeps every load cell reading over window_s, then rests at
-# neutral neutral_s. Both propellers run at rpm, their turning ways as the
-# propellers preset sets them. The report goes in
-# <beacon_run>/repeatability/<this run's folder name>/.
+# Repeat the pose with the highest measured lift-to-drag ratio.
+# Set beacon_run to its source run. Each trial settles, records raw forces,
+# then rests at neutral. Propeller signs come from the propeller preset.
 type: repeatability
-max_episodes: 1
+max_episodes: ${.trials}
 beacon_run: null
 rpm: 300.0
 trials: 20

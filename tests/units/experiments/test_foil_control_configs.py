@@ -224,11 +224,9 @@ def test_an_agent_that_measures_gives_the_load_cell_its_raw_log() -> None:
         agent_type="beacon",
         agent_config={},
         propellers=_PROPELLERS,
-        on_overcurrent="stop",
-        max_overcurrent_trips=3,
-        joint_range_deg=5.0,
-        wall_limit_mm=25.0,
-        load_cell_raw_log="out/loadcell_raw.csv",
+        load_cell_config=load_shared_config(
+            "load_cell", overrides={"raw_log_path": "out/loadcell_raw.csv"}
+        ),
     )[Nodes.LOADCELL]
 
     expected = {

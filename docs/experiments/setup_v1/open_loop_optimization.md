@@ -446,11 +446,13 @@ same limit to select feasible poses. The pose oracle
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 
-The load-cell component applies its configured filter before BEACON receives
-forces. BEACON's force means and standard deviations therefore describe the
-filtered observations. Account for that filter's history when choosing
-`agent.settle_s` and `agent.window_s`; see
-[load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
+BEACON records unfiltered load-cell readings in `loadcell_raw.csv` and
+computes force statistics from the readings received during each measurement
+window. The log includes NaNs; force statistics use only finite lift/drag
+pairs. The node continues publishing filtered forces for environment
+observations and rewards. See [load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
+The agent and load-cell node must run on the same machine: window timestamps
+use a shared monotonic clock, and the agent reads the local CSV.
 
 Simulation and hardware use the same entry point:
 
@@ -502,7 +504,10 @@ images. The following files are also exported for analysis:
 
 - `trials.jsonl`: one record per pose, saved after each evaluation, with
   the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
-  Records also include force standard deviations.
+  Records also include force standard deviations and the valid reading
+  count, `n_readings`.
+- `loadcell_raw.csv`: unfiltered readings with monotonic timestamps,
+  including readings outside the measurement windows.
 - `boundary.csv`: poses on the estimated boundary, ordered along the loop
   when it is closed.
 - `boundary_growth.csv`: boundary vertex count, area, `alpha` and validity
@@ -513,51 +518,57 @@ images. The following files are also exported for analysis:
 
 ### Repeating the best pose
 
-A BEACON campaign measures each pose once. The L/D-max repeatability
-test measures again and again the pose with the highest lift over drag
-(drag floored at 1 mN, as the reward floors it), to show how repeatable
-that measurement is. It runs as the foil experiment's agent:
+The repeatability agent selects the recorded BEACON pose with the highest
+lift-to-drag ratio and measures it over several trials:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
-    agent.beacon_run=results/experiments/foil_control/<BEACON run> \
-    agent.rpm=300 agent.trials=20
+    agent.beacon_run=results/experiments/foil_control/<BEACON run>
 ```
 
-1. The run starts as every foil run does: the load cell tares with the
-   flow off and settles 5 s, then the first reset starts both propellers
-   at `agent.rpm` and the flow settles `reset_settle_s` (60 s).
-2. Each trial sends the pose, holds it `agent.settle_s` (5 s), keeps
-   every load cell reading of the next `agent.window_s` (10 s, about
-   1,000 readings), then sends every joint to 0 and rests
-   `agent.neutral_s` (5 s).
-3. After `agent.trials` trials (20 by default, about 7 minutes), the foil
-   rests at neutral until the run ends.
+The [repeatability preset](../../../src/experiments/foil_control/setup_v1/configs/agent/repeatability.yaml)
+defines the trial count, propeller speed and phase durations. Override them
+with `agent.trials`, `agent.rpm`, `agent.settle_s`, `agent.window_s` and
+`agent.neutral_s`. Propeller rotation directions come from the propeller preset.
 
-`agent.beacon_run` is required. The run's joint range must hold the pose:
-use the BEACON run's `joint_range_deg` (or the same `local.yaml`). Each
-propeller keeps the turning way the propellers preset gives it.
+Each trial runs in its own episode. The standard reset returns the foil to
+neutral, sets the propeller speeds and waits `reset_settle_s`. The agent then
+holds the selected pose for `agent.settle_s`, records raw forces during
+`agent.window_s`, and rests at neutral for `agent.neutral_s`. Durations use
+the configured observation rate. The load cell tares at startup, not between
+trials. Completed trials are saved if a run ends early; an incomplete raw-log
+window is reported instead of being scored.
 
-**Files**, in the BEACON run's `repeatability/<the test's run folder>/`,
-so each campaign keeps the tests of its best pose:
-- `ldmax_repeatability_raw.csv`: every reading of every trial (trial,
-  time from the window's start, lift, drag), a lost reading kept as NaN.
-- `ldmax_repeatability_summary.csv`: per trial, the number of good
-  readings and the mean and standard deviation of lift, drag and each
-  reading's lift over drag.
-- `test.json`: the BEACON run, the pose and BEACON's measurement of it,
-  the speed, the timings and the test's own run folder.
-- `ldmax_repeatability.png`: drag across, lift up. BEACON's boundary is
-  an outline only, each trial a point at its means with a translucent 1
-  sigma ellipse of its readings, and BEACON's measurement a star.
-- `ldmax_repeatability_ld.png`: each trial's lift over drag with its
-  readings' 1 sigma, the trials' mean with a band of their 1 sigma (how
-  repeatable the pose is), and BEACON's lift over drag dashed.
+Use the same resolved actuator settings as the source BEACON run, including
+`foil.max_angle_deg` and `foil.wall_limit_mm`. The launcher rejects a selected
+pose that exceeds these limits. Settings in `local.yaml` can be overridden
+per component in the experiment configuration.
 
-The test's own run folder keeps `log.jsonl` and the load cell's
-`loadcell_raw.csv`. To draw the figures again from a test's tables:
-`uv run python -m experiments.foil_control.setup_v1.repeatability
-<BEACON run>/repeatability/<test>`.
+Reports are saved in `<BEACON run>/repeatability/<repeatability run>/`:
+
+- `ldmax_repeatability_raw.csv`: trial number, elapsed window time, lift
+  and drag for each reading, including NaNs.
+- `ldmax_repeatability_summary.csv`: valid reading counts, means and
+  population standard deviations for lift, drag and per-reading L/D.
+- `test.json`: selected pose, source measurement, actuator settings,
+  propeller speed, timing and run paths.
+- `ldmax_repeatability.png`: trial mean forces and standard-deviation
+  ellipses, with the BEACON boundary and source measurement for comparison.
+- `ldmax_repeatability_ld.png`: per-trial mean L/D with reading deviations,
+  plus the mean and deviation across trial means.
+
+The deviations describe measurement dispersion, not uncertainty in the mean.
+BEACON selects the pose using the ratio of mean lift to mean drag; the repeat
+plot averages per-reading ratios. These quantities can differ when drag
+fluctuates. Both use the drag floor defined by the experiment's reward.
+
+The new run also stores `loadcell_raw.csv` and, when storage is enabled,
+`log.jsonl`. To regenerate the figures:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.repeatability \
+    <BEACON run>/repeatability/<repeatability run>
+```
 
 ## Relevant files
 

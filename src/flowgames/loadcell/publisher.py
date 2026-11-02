@@ -21,16 +21,13 @@ VALID_CMDS = [
 
 
 class LoadCellPublisher(ComponentNode):
-    """The load cell node: the latest good filtered lift and drag.
+    """Publish the latest valid, filtered lift and drag.
 
-    The driver hands every reading to :meth:`_on_reading`. With a
-    ``raw_log_path``, every reading, NaN included, is first appended to
-    that raw log. A reading with a NaN is skipped; a good one goes through
-    the filter chain and becomes the value the launcher publishes, held
-    between readings, so the environment never sees NaN.
-    :meth:`check_health` ends the run on a driver fault, a raw log that
-    could not be written, or a node gone silent, and :meth:`tare` makes
-    sure the next episode can only start on the new zero.
+    Incoming readings are logged before filtering when ``raw_log_path`` is
+    set, including NaNs. Only finite force pairs enter the filter; the last
+    filtered value is held between updates. Health checks detect device
+    faults, missing readings and raw-log write failures. Tare completes
+    before the next episode can start.
     """
 
     _summary_logger: gg.GogglesLogger
@@ -82,7 +79,7 @@ class LoadCellPublisher(ComponentNode):
             info_topic=load_cell_config.info_topic,
         )
         try:
-            # Opened first: the driver hands on a reading as it opens.
+            # Open first because the driver can emit readings during startup.
             if load_cell_config.raw_log_path is not None:
                 self._raw_log = RawLogWriter(load_cell_config.raw_log_path)
             self.load_cell = get_load_cell(
@@ -115,10 +112,9 @@ class LoadCellPublisher(ComponentNode):
             self._state.notify_all()
 
     def _log_raw(self, reading: np.ndarray) -> None:
-        """Appends a reading to the raw log, with when it arrived.
+        """Log a reading with its monotonic arrival time.
 
-        A failed write stops the raw log and is kept for the next health
-        check, which ends the run: the readings it asked for are missing.
+        Retain write failures for the next health check, which ends the run.
         """
         raw_log = self._raw_log
         if raw_log is None:
@@ -284,7 +280,7 @@ class LoadCellPublisher(ComponentNode):
             self.load_cell.close()
         except Exception as exc:
             self._summary_logger.error(f"Failed to close the load cell: {exc}")
-        # The load cell is closed, so no reading comes any more.
+        # Close the log after the driver stops emitting readings.
         raw_log, self._raw_log = self._raw_log, None
         if raw_log is not None:
             raw_log.close()

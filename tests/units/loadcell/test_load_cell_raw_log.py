@@ -1,11 +1,7 @@
-"""Tests for the load cell's raw log (``flowgames.loadcell.raw_log``).
+"""Tests for raw load-cell recording and timed window retrieval.
 
-A run that names a ``raw_log_path`` has its load cell node append every
-reading, NaN included, to a CSV with the time it arrived on the machine's
-monotonic clock. An agent on the same machine takes every reading of a
-measurement window from it, at the load cell's own rate. These tests pin
-the file's rows and how a window is read as the file grows: in order,
-waiting for the window's last reading, a half-written line left for later.
+Cover CSV append behavior, NaN preservation, growing files, window timing,
+partial lines and timeout errors.
 """
 
 from __future__ import annotations
@@ -17,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
 from flowgames.loadcell.raw_log import (
     RAW_LOG_COLUMNS,
     RawLogWriter,
@@ -111,23 +108,22 @@ def test_a_window_waits_for_its_last_reading(tmp_path: Path) -> None:
 
 
 def test_a_window_stops_waiting_after_wait_s(tmp_path: Path) -> None:
-    """A load cell gone silent leaves the window with what arrived."""
+    """An incomplete window must not be scored as a complete measurement."""
     path = tmp_path / "raw.csv"
     _write(path, [(1.0, 1.0, 1.0)])
 
     started = time.monotonic()
-    window = RawReadings(path, wait_s=0.05).window(0.0, 2.0)
+    with pytest.raises(TimeoutError, match="did not reach"):
+        RawReadings(path, wait_s=0.05).window(0.0, 2.0)
     waited = time.monotonic() - started
 
-    assert window[:, 1].tolist() == [1.0], f"What arrived: {window}"
     assert 0.05 <= waited < 1.0, f"It waits wait_s, took {waited} s"
 
 
-def test_a_log_not_yet_written_has_no_readings(tmp_path: Path) -> None:
-    """No file yet: an empty window of three columns, after waiting."""
-    window = RawReadings(tmp_path / "missing.csv", wait_s=0.01).window(0.0, 1.0)
-
-    assert window.shape == (0, 3), f"No readings, got {window}"
+def test_a_missing_log_times_out(tmp_path: Path) -> None:
+    """A missing raw log is reported instead of returning an empty score."""
+    with pytest.raises(TimeoutError, match=r"missing\.csv"):
+        RawReadings(tmp_path / "missing.csv", wait_s=0.01).window(0.0, 1.0)
 
 
 def test_a_half_written_line_is_left_for_the_next_window(
@@ -140,13 +136,16 @@ def test_a_half_written_line_is_left_for_the_next_window(
         f.write("2.0,2.0")
     readings = RawReadings(path, wait_s=0.01)
 
-    first = readings.window(0.0, 1.5)
+    with pytest.raises(TimeoutError):
+        readings.window(0.0, 1.5)
     with path.open("a") as f:
         f.write(",2.0\n3.0,3.0,3.0\n")
-    second = readings.window(1.5, 2.5)
+    second = readings.window(0.0, 2.5)
 
-    assert first[:, 1].tolist() == [1.0], f"Got {first}"
-    assert second[:, 1].tolist() == [2.0], f"The line, now whole: {second}"
+    assert second[:, 1].tolist() == [
+        1.0,
+        2.0,
+    ], "Retry keeps earlier rows and reads the completed line"
 
 
 @pytest.mark.parametrize("wait_s", [0.0, -1.0, math.inf, math.nan])

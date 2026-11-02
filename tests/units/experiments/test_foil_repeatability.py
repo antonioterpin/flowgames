@@ -1,13 +1,7 @@
-"""Tests for the foil's L/D-max repeatability test (foil_control, setup_v1).
+"""Tests for repeated foil measurements and report generation.
 
-The test takes the pose with the highest lift over drag from a BEACON
-run's ``trials.jsonl`` and measures it again and again. These tests pin
-how the pose is picked, how each trial's readings are summed up, the 1
-sigma ellipse of a trial's readings, and the report written into the
-BEACON run's ``repeatability/<test>/`` folder: the raw readings, the
-per-trial summary, ``test.json`` and the two figures, the boundary drawn
-as an outline only, without BEACON's points. The test's agent is driven
-with a fake environment and a stand-in for the load cell's raw log.
+Cover pose selection, force and L/D statistics, dispersion ellipses, saved
+reports, episode actions and interrupted runs using fake devices.
 """
 
 from __future__ import annotations
@@ -314,7 +308,7 @@ def test_the_lift_to_drag_figure_shows_each_trial_and_their_spread(
         for label in labels
     ), f"The trials' mean, with its value: {labels}"
     assert "±1 std across the trials" in labels, labels
-    assert "BEACON's measurement" in labels, labels
+    assert "BEACON ratio of mean forces" in labels, labels
 
 
 def test_the_figures_can_be_drawn_again_from_a_tests_folder(
@@ -336,7 +330,7 @@ def test_the_figures_can_be_drawn_again_from_a_tests_folder(
 def test_a_beacon_run_without_a_boundary_still_gets_its_figures(
     tmp_path: Path,
 ) -> None:
-    """A campaign too small for a boundary: the trials are drawn alone."""
+    """Draw repeated measurements even when no boundary is available."""
     beacon_run = _beacon_run(tmp_path, _TRIALS)
     out = beacon_run / "repeatability" / "t"
 
@@ -358,30 +352,39 @@ _FORCES = "loadcell.forces"
 
 
 class _FakeEnv:
-    """An environment that ends its episode after ``episode_steps``.
+    """Bounded episodes with optional interruption during a trial."""
 
-    A reset after that finds the run over.
-    """
-
-    def __init__(self, episode_steps: int) -> None:
+    def __init__(
+        self, episode_steps: int, stop_after: int | None = None
+    ) -> None:
         self.episode_steps = episode_steps
+        self.stop_after = stop_after
+        self.steps = 0
+        self.finished = False
         self.actions: list[np.ndarray] = []
         self.resets = 0
         self.closed = False
 
     def reset(self) -> tuple[dict[str, Any], dict[str, Any]]:
         self.resets += 1
-        if self.resets > 1:
+        if self.resets > 3:
             raise FlowGamesRunDoneError("The run is over.")
+        self.steps = 0
         return {}, {}
 
     def step(
         self, action: dict[str, np.ndarray]
     ) -> tuple[dict[str, Any], float, bool, bool, dict[str, Any]]:
+        if self.stop_after is not None and len(self.actions) >= self.stop_after:
+            raise FlowGamesRunDoneError("Interrupted")
+        self.steps += 1
         self.actions.append(np.asarray(action[_ACTION]))
         observation = {_FORCES: np.array([1.0, 1.0])}
-        ended = len(self.actions) > self.episode_steps
+        ended = self.steps > self.episode_steps
         return observation, 0.0, ended, False, {}
+
+    def finish_run(self) -> None:
+        self.finished = True
 
     def close(self) -> None:
         self.closed = True
@@ -424,7 +427,7 @@ def _run_test(
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
         "pose_deg": list(_POSE),
-        "joint_range_deg": 5.0,
+        "max_angle_deg": [5.0] * 7,
         "settle_steps": 2,
         "window_steps": 3,
         "neutral_steps": 2,
@@ -442,26 +445,23 @@ def _run_test(
 def test_each_trial_holds_the_pose_then_rests_at_neutral(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pose, settle, window, then neutral; N times, then the spare step.
-
-    The pose goes out as a fraction of the run's joint range, as every
-    agent's does; each window's readings come from the load cell's raw
-    log the run names.
-    """
-    env = _FakeEnv(episode_steps=3 * (2 + 3 + 2))
+    """Hold and measure a normalized pose, then rest, once per episode."""
+    env = _FakeEnv(episode_steps=7)
 
     _, _, readings = _run_test(tmp_path, monkeypatch, env)
 
     pose = np.array(_POSE) / 5.0
     for trial in range(3):
-        steps = env.actions[7 * trial : 7 * (trial + 1)]
+        steps = env.actions[8 * trial : 8 * (trial + 1)]
         assert all(
             np.allclose(a, pose) for a in steps[:5]
         ), f"Trial {trial + 1} holds the pose 2 + 3 steps: {steps[:5]}"
         assert all(
             np.allclose(a, 0.0) for a in steps[5:]
         ), f"Then rests at neutral 2 steps: {steps[5:]}"
-    assert len(env.actions) == 3 * 7 + 1, f"Then the spare step: {env.actions}"
+    assert len(env.actions) == 3 * 8, "Each episode has its own terminal step"
+    assert env.resets == 3, "Each trial starts a fresh episode"
+    assert env.finished, "The run finishes without an extra reset"
     assert (
         readings.windows == 3
     ), f"One window per trial, got {readings.windows}"
@@ -475,7 +475,7 @@ def test_the_test_writes_its_report_in_the_beacon_runs_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every reading of the 3 trials, their summary, test.json, figures."""
-    env = _FakeEnv(episode_steps=3 * 7)
+    env = _FakeEnv(episode_steps=7)
 
     beacon_run, out, _ = _run_test(tmp_path, monkeypatch, env)
 
@@ -495,7 +495,7 @@ def test_a_test_cut_short_keeps_its_finished_trials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The run ends during trial 3: trials 1 and 2 are reported, drawn."""
-    env = _FakeEnv(episode_steps=2 * 7 + 3)
+    env = _FakeEnv(episode_steps=7, stop_after=2 * 8 + 3)
 
     _, out, _ = _run_test(tmp_path, monkeypatch, env)
 
@@ -506,3 +506,15 @@ def test_a_test_cut_short_keeps_its_finished_trials(
         out / repeatability.FORCES_PNG
     ).stat().st_size > 0, "The finished trials are drawn"
     assert env.closed, "The agent closes its environment"
+
+
+def test_redrawing_preserves_empty_trials(tmp_path: Path) -> None:
+    """Empty and invalid windows remain in the report without warnings."""
+    beacon_run = _beacon_run(tmp_path, _TRIALS, _BOUNDARY)
+    out = tmp_path / "report"
+    windows = [np.empty((0, 3)), np.array([[0.0, np.nan, np.nan]])]
+    repeatability.write_report(out, windows, _test_info(beacon_run))
+    restored = repeatability._read_windows(out / repeatability.RAW_CSV, [1, 2])
+    assert len(restored) == 2, "Both trials must survive regeneration"
+    assert restored[0].shape == (0, 3), "The empty trial retains its position"
+    assert (out / repeatability.LD_PNG).is_file(), "Invalid data can be plotted"

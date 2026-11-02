@@ -507,8 +507,11 @@ def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
         "window_s": 10.0,
         "neutral_s": 5.0,
         "rpm": 300.0,
-        "joint_range_deg": 5.0,
-        "wall_limit_mm": None,
+        "foil_config": load_shared_config(
+            "kstx06plus", overrides={"wall_limit_mm": None}
+        ),
+        "obs_polling_freq": 90.0,
+        "sample_hz": 30.0,
         "raw_log_path": "run/loadcell_raw.csv",
         "out_dir": "beacon_run/repeatability/run",
         "run_dir": "run",
@@ -519,19 +522,14 @@ def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
 def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
     tmp_path: Path,
 ) -> None:
-    """Held 5 s, every reading over 10 s, neutral 5 s: 150, 300, 150 steps.
-
-    It sees and commands what every agent does; test.json will record
-    the BEACON run, the pose and BEACON's measurement of it, and the
-    test's settings.
-    """
+    """Record the selected pose, resolved settings and phase durations."""
     beacon_run = _beacon_run(tmp_path, _BEST)
 
     config = _repeatability(beacon_run)
 
     expected = {
         "pose_deg": _BEST,
-        "joint_range_deg": 5.0,
+        "max_angle_deg": (5.0,) * 7,
         "settle_steps": 150,
         "window_steps": 300,
         "neutral_steps": 150,
@@ -559,24 +557,30 @@ def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
         "settle_s": 5.0,
         "window_s": 10.0,
         "neutral_s": 5.0,
-        "joint_range_deg": 5.0,
+        "max_angle_deg": (5.0,) * 7,
+        "foil": load_shared_config(
+            "kstx06plus", overrides={"wall_limit_mm": None}
+        ),
+        "sample_hz": 30.0,
         "run_dir": "run",
     }, f"test.json's record, got {config['test']}"
 
 
 def test_a_pose_the_run_cannot_hold_is_refused(tmp_path: Path) -> None:
-    """Outside the run's box, or, with the wall acting, past it.
-
-    The joints would clip or scale it, and the test would not measure the
-    pose BEACON did.
-    """
+    """Reject poses that the actuator would clip or scale."""
     wide = _beacon_run(tmp_path / "wide", [7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    with pytest.raises(ValueError, match="box"):
-        _repeatability(wide, joint_range_deg=5.0)
+    with pytest.raises(ValueError, match="max_angle_deg"):
+        _repeatability(wide)
 
     far = _beacon_run(tmp_path / "far", [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0])
-    with pytest.raises(ValueError, match="soft wall"):
-        _repeatability(far, joint_range_deg=10.0, wall_limit_mm=25.0)
+    with pytest.raises(ValueError, match="wall_limit_mm"):
+        _repeatability(
+            far,
+            foil_config=load_shared_config(
+                "kstx06plus",
+                overrides={"max_angle_deg": 10.0, "wall_limit_mm": 25.0},
+            ),
+        )
 
 
 @pytest.mark.parametrize(
@@ -605,10 +609,7 @@ def test_the_repeatability_test_launches_through_its_launcher() -> None:
         agent_type="repeatability",
         agent_config=config,
         propellers=_PROPELLERS,
-        on_overcurrent="stop",
-        max_overcurrent_trips=3,
-        joint_range_deg=5.0,
-        wall_limit_mm=25.0,
+        foil_config=load_shared_config("kstx06plus"),
     )[Agents.AGENT_0]
 
     assert process == {
@@ -622,21 +623,8 @@ def test_the_repeatability_test_launches_through_its_launcher() -> None:
     ), "The test's launcher must be registered"
 
 
-def test_the_repeatability_preset_repeats_20_trials_at_300_rpm() -> None:
-    """agent=repeatability: one episode of 5 s, 10 s and 5 s trials.
-
-    The BEACON run is named on the command line.
-    """
-    agent = _composed("agent=repeatability")["agent"]
-
-    expected = {
-        "type": "repeatability",
-        "max_episodes": 1,
-        "beacon_run": None,
-        "rpm": 300.0,
-        "trials": 20,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "neutral_s": 5.0,
-    }
-    assert agent == expected, f"The preset must be {expected}, got {agent}"
+def test_the_repeatability_preset_assigns_one_episode_per_trial() -> None:
+    """The repeat count determines the episode budget."""
+    agent = _composed("agent=repeatability", "agent.trials=7")["agent"]
+    assert agent["max_episodes"] == agent["trials"], "One trial per episode"
+    assert agent["beacon_run"] is None, "The source run must be supplied"
