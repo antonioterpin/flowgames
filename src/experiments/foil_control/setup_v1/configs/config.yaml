@@ -20,6 +20,7 @@ propellers:
 storage:
   enabled: true
 
+# Episode length in environment steps.
 max_steps_per_episode: 1800
 # Seconds the reset waits, once every joint is home and the propellers have
 # their speeds, for the flow and the forces to settle. The first reset

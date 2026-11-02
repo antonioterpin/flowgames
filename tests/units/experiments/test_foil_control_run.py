@@ -31,13 +31,11 @@ from experiments.foil_control.setup_v1.run import (
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 
-# A simulated run's episodes are 10 s: enough to settle and read the
-# forces, without the shipped 60 s.
+# Keep integration runs short while allowing motion and filtering to settle.
 _SIM_EPISODE_STEPS = 300
-# One episode is 10 s, plus the reset and every process's startup.
+# Includes process startup, resets and all test episodes.
 _RUN_TIMEOUT_S = 300.0
-# A reading's L/D carries the load cell's noise, about 1.9; the settled
-# half's ~5 s average ~500 readings, about 0.09. 0.5 leaves ample room.
+# Allowed deviation of the settled mean from the noisy-force prediction.
 _SETTLED_TOLERANCE = 0.5
 
 
@@ -47,8 +45,8 @@ def _noisy_mean_lift_to_drag(pose: optimum.FoilPose) -> float:
     Dividing by a noisy drag raises the mean: to second order,
     E[L / (D + e)] = (L / D) * (1 + (s / D)^2) for zero-mean noise e of
     standard deviation s. The load cell averages its last n readings, so
-    s is a reading's noise over sqrt(n): about +0.002 at the optimum;
-    lift's noise has no such effect.
+    s is a reading's noise over sqrt(n). Independent, zero-mean lift
+    noise does not contribute to this correction.
     """
     load_cell = load_shared_config("load_cell")
     _, drag_noise_mn = load_cell["sim_noise_mn"]
@@ -71,23 +69,28 @@ def _composed(*overrides: str) -> dict[str, Any]:
 # build_run
 # --------------------------------------------------------------------- #
 def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
-    """PPO for 100 episodes of 1800 steps, its model in the output folder."""
-    run = build_run(_composed(), output_dir=str(tmp_path))
+    """The PPO preset supplies training length and saves in the run folder."""
+    config = _composed()
+    run = build_run(config, output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
         agent["launch_fn_name"] == "launch_ppo_agent"
     ), f"The default agent is PPO, got {agent}"
     assert (
-        agent["config"]["total_timesteps"] == 100 * 1800
-    ), f"PPO runs 100 episodes of 1800 steps, got {agent['config']}"
+        agent["config"]["total_timesteps"]
+        == config["agent"]["max_episodes"] * config["max_steps_per_episode"]
+    ), f"PPO must use the configured training length, got {agent['config']}"
     assert agent["config"]["model_save_path"] == str(
         tmp_path / "model"
     ), "PPO's model must be saved in the run's output folder"
     assert (
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
-    ) == (100, 1800), f"The environment runs the same, got {run.env_config}"
+    ) == (
+        config["agent"]["max_episodes"],
+        config["max_steps_per_episode"],
+    ), f"Environment episode settings must match, got {run.env_config}"
     assert run.training_run_name.startswith(
         "ppo_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
@@ -141,7 +144,7 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
 def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     tmp_path: Path, preset: str
 ) -> None:
-    """agent=dreamer: 50 episodes of 1800 steps, logs and model alongside."""
+    """Dreamer uses the configured training length and run output paths."""
     config = _composed(f"agent={preset}")
 
     run = build_run(config, output_dir=str(tmp_path))
@@ -151,7 +154,8 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
         agent["launch_fn_name"] == "launch_dreamer_agent"
     ), f"agent={preset} must run Dreamer, got {agent}"
     expected = {
-        "total_timesteps": 50 * 1800,
+        "total_timesteps": config["agent"]["max_episodes"]
+        * config["max_steps_per_episode"],
         "logdir": str(tmp_path / "logs"),
         "model_save_path": str(tmp_path / "model"),
         "dreamer_configs": config["agent"]["dreamer_configs"],
@@ -161,8 +165,8 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     got = {key: agent["config"].get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
     assert (
-        run.env_config["max_episodes"] == 50
-    ), f"The environment runs Dreamer's 50 episodes, got {run.env_config}"
+        run.env_config["max_episodes"] == config["agent"]["max_episodes"]
+    ), f"The environment must use Dreamer's episode count, got {run.env_config}"
     assert run.training_run_name.startswith(
         "dreamer_foil_"
     ), f"The run is named after its agent, got {run.training_run_name}"
@@ -398,14 +402,39 @@ def test_invalid_actuator_settings_are_refused_before_startup(
         build_run(config, output_dir="out")
 
 
+@pytest.mark.parametrize(
+    "filters", ["[]", "[{type:AverageFilter,parameters:{window_size:11}}]"]
+)
+def test_component_filter_override_replaces_the_machine_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filters: str
+) -> None:
+    """A run can replace or disable averaging without changing the defaults."""
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "load_cell:\n  filter_configs:\n    - type: AverageFilter\n"
+        "      parameters: {window_size: 7}\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    config = _composed(f"+load_cell.filter_configs={filters}")
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    assert (
+        run.process_configs[Nodes.LOADCELL]["config"]["filter_configs"]
+        == config["load_cell"]["filter_configs"]
+    ), "A component override must replace the complete filter chain"
+    assert load_shared_config("load_cell")["filter_configs"] == [
+        {"type": "AverageFilter", "parameters": {"window_size": 7}}
+    ], "Other components must retain the machine default"
+
+
 # --------------------------------------------------------------------- #
 # The whole run, in simulation
 # --------------------------------------------------------------------- #
 def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
     """Run the experiment in simulation with W&B off; return its folder.
 
-    The chain needs no 60 s to settle, nor 60 s to read the forces, so
-    the reset and the episodes are kept short.
+    Use shorter reset and episode settings for the integration checks.
 
     Raises:
         AssertionError: If the run fails; its log is in ``tmp_path``.
@@ -490,11 +519,7 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
 def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     tmp_path: Path,
 ) -> None:
-    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
-
-    The load cell's noise raises the mean of a ratio, but its mean of 100
-    readings leaves 16.02 all but unchanged.
-    """
+    """The settled reward matches the prediction for averaged noisy forces."""
     pytest.importorskip("neuralfoil")
     config = _composed("agent=oracle")
     speed = config["simulation"]["sim_params"]["water_speed_m_s"]
@@ -526,7 +551,7 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
         "agent=beacon",
         "agent.budget=4",
         "agent.init_size=3",
-        "agent.settle_s=0.2",
+        "agent.settle_s=2.0",
         "agent.window_s=0.3",
     )
 

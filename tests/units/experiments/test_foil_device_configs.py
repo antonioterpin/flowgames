@@ -121,19 +121,14 @@ def test_the_load_cell_tares_at_startup_for_5_s() -> None:
     ), f"The startup tare settles for 5 s, got {load_cell.tare_settle_s}"
 
 
-def test_the_load_cell_averages_its_last_100_readings() -> None:
-    """About the last second of forces: the node sends 100 a second.
-
-    The agent sees the forces 30 times a second; each is the mean of the
-    node's last 100 readings, so one reading's noise does not set a step's
-    lift over drag.
-    """
+def test_shared_load_cell_uses_a_moving_average() -> None:
+    """The shared preset enables averaging over valid device readings."""
     load_cell = _load_cell()
 
     assert load_cell.filter_configs == [
         gg.filters.FilterConfig("AverageFilter", {"window_size": 100})
     ], (
-        "The load cell must average its last 100 readings, got"
+        "The shared moving-average configuration must reach the parser, got"
         f" {load_cell.filter_configs}"
     )
 

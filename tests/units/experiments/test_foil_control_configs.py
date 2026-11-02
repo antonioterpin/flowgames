@@ -315,8 +315,8 @@ def test_the_episode_settings_reach_the_environment() -> None:
 # --------------------------------------------------------------------- #
 # The run's config
 # --------------------------------------------------------------------- #
-def test_an_episode_is_60_s_at_30_hz_after_a_60_s_settle() -> None:
-    """1800 steps; each reset gives the flow and the forces 60 s."""
+def test_default_episode_length_and_reset_settle() -> None:
+    """Pin the default episode step budget and reset settling duration."""
     config = _composed()
 
     assert (

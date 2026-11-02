@@ -1,14 +1,10 @@
-# The lift/drag load cell under the KSTX06plus foil: CAN node 108, on the
-# joints' Kvaser channel and bitrate (kstx06plus.yaml). Its signs are set
-# on the node itself (docs/hw_diagnostics/load-cell.md), never in
-# filter_configs.
-# sim_noise_mn: in simulation, the noise added to lift and drag, in mN;
-# the physical setup's own, measured at rest.
-# tare_settle_s: the startup tare's settle. The node tares when it starts,
-# before it reports ready; a run starts the flow only once every device is
-# ready, so the tare is taken with the flow off.
-# filter_configs: the mean of the node's last 100 readings, about the last
-# second at its 100 Hz; a tare resets it.
+# Shared defaults for the foil's lift/drag load cell. Each experiment can
+# override the channel and other settings for its load-cell component.
+# Signs are configured on the device, not in filter_configs.
+# sim_noise_mn describes force noise measured at rest, in mN.
+# Startup tare completes before the run starts the flow.
+# The averaging window counts valid device readings. sampling_hz controls
+# publication, not the filter's input rate. A tare resets the filter.
 channel: 0
 bitrate: "1M"
 node: 108
