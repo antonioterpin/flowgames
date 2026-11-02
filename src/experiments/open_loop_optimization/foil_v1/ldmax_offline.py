@@ -1,35 +1,8 @@
-r"""Search the foil's best lift over drag offline.
+r"""Search the simulated foil's lift-to-drag objective.
 
-The search measures ``--init-size`` Latin-hypercube poses (the
-campaign's 40 by default), then spends the rest of its budget on lift
-over drag: BEACON's model and Thompson draw, with lift over drag (drag
-floored at 1 mN, as the reward floors it) as the objective instead of
-novelty, and the grid neighbours of the best poses so far among the
-candidates (see ``shared/solvers/beacon.py``). It searches
-``--joint-range`` (±5 deg by default, up to 10), only the poses inside
-the wall that NeuralFoil is sure of (``--confidence-floor``, 0.9 by
-default). Every pose is scored with the ``foil_force`` law at the given
-water speed (NeuralFoil, the ``sim-foil`` extra).
-
-Its files go in a timestamped folder under ``RESULTS_DIR``, unless
-``--out`` names another:
-
-- ``trials.jsonl``: every pose, the random ones first, in BEACON's
-  format;
-- ``progress.csv``: per pose, its forces, its lift over drag, the best
-  measured so far and the best by the model's mean;
-- ``ldmax_progress.png``: lift over drag against pose;
-- ``ldmax_forces.png``: drag across and lift up, every pose, and the
-  line from the origin through the best.
-
-Usage:
-
-.. code-block:: console
-
-    $ uv run --extra sim-foil python -m \
-        experiments.open_loop_optimization.foil_v1.ldmax_offline \
-        [--budget 100] [--init-size 40] [--seed 0] [--joint-range 5] \
-        [--confidence-floor 0.9] [--out DIR]
+Use the shared BEACON solver with actuator bounds, tip clearance and a
+NeuralFoil confidence threshold. Save trials, objective progress and figures
+under ``RESULTS_DIR`` or the directory supplied with ``--out``.
 """
 
 from __future__ import annotations
@@ -38,6 +11,7 @@ import argparse
 import csv
 import time
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -49,7 +23,8 @@ from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
-from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_DEFAULT_DEG
+from experiments.shared.composition import load_shared_config
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
 
 # Where a search's folder goes, without --out.
 RESULTS_DIR = Path("results/experiments/open_loop_optimization/foil_ldmax")
@@ -82,6 +57,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     Args:
         argv: Command-line arguments; ``sys.argv`` when ``None``.
     """
+    defaults = load_shared_config("beacon")
+    foil_defaults = campaign.load_foil_config()
     parser = argparse.ArgumentParser(
         description=(
             "The foil's best lift over drag, offline: random poses, then "
@@ -91,12 +68,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--budget",
         type=int,
-        default=100,
+        default=defaults["budget"],
         help="Poses to measure, the random ones included (default: "
         "%(default)s).",
     )
     parser.add_argument(
-        "--seed", type=int, default=0, help="Seed (default: %(default)s)."
+        "--seed",
+        type=int,
+        default=defaults["seed"],
+        help="Seed (default: %(default)s).",
     )
     for setting in _SETTINGS:
         parser.add_argument(
@@ -114,16 +94,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--wall-limit",
         type=float,
-        default=campaign.WALL_LIMIT_MM,
+        default=foil_defaults.wall_limit_mm,
         help="How far link 7's tip may reach, mm (default: %(default)s).",
     )
     parser.add_argument(
         "--joint-range",
         type=float,
-        default=JOINT_ANGLE_DEFAULT_DEG,
+        default=None,
         help=(
             "How far each joint may turn either way, deg (default: "
-            "%(default)s; at most 10)."
+            "the resolved actuator limits)."
         ),
     )
     parser.add_argument(
@@ -147,9 +127,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     overrides = {
         s: getattr(args, s) for s in _SETTINGS if getattr(args, s) is not None
     }
+    foil = campaign.load_foil_config(
+        **(
+            {"max_angle_deg": args.joint_range}
+            if args.joint_range is not None
+            else {}
+        ),
+        wall_limit_mm=args.wall_limit,
+    )
     config = campaign.beacon_config(
         out,
-        joint_range_deg=args.joint_range,
+        foil=foil,
         budget=args.budget,
         seed=args.seed,
         **overrides,
@@ -157,7 +145,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     solver = BeaconSolver(
         config,
         admissible=campaign.all_of(
-            campaign.trailing_edge_clear(args.wall_limit),
+            partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
             campaign.confident(
                 args.confidence_floor, water_speed_m_s=args.water_speed
             ),

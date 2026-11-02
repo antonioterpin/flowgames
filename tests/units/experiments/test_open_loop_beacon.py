@@ -821,7 +821,7 @@ def _true_draws(
     """
     pools: list[np.ndarray] = []
 
-    def truth(fit: Any, x: np.ndarray, seed: int) -> np.ndarray:
+    def truth(fit: Any, x: np.ndarray, seed: int, **kwargs: Any) -> np.ndarray:
         points = -1.0 + 2.0 * np.asarray(x)
         pools.append(points)
         return np.column_stack(
@@ -980,3 +980,40 @@ def test_an_objective_pick_records_the_best_point_by_the_models_mean(
     assert leader["objective"] == pytest.approx(
         best.params["a"] + best.params["b"], abs=0.25
     ), f"Its mean near its value, got {leader}"
+
+
+@pytest.mark.parametrize("n_outputs", [1, 3])
+def test_objective_suggestions_support_dimensions_and_pending_work(
+    tmp_path: Path, n_outputs: int
+) -> None:
+    """Objective selection keeps the generic output and scheduling contract."""
+    outputs = [f"y{i}" for i in range(n_outputs)]
+    cfg = _config(
+        tmp_path,
+        outputs=outputs,
+        budget=6,
+        init_size=3,
+        candidate_pool_size=20,
+        gp_n_iter=2,
+    )
+    solver = BeaconSolver(cfg, objective=lambda y: -np.sum(y**2, axis=1))
+    history = []
+    for _ in range(cfg.init_size):
+        proposal = solver.suggest(history)
+        assert proposal is not None, "Initial proposal"
+        scores = {
+            name: proposal.params["a"] + i for i, name in enumerate(outputs)
+        }
+        history.append(beacon.observe(proposal, scores))
+    proposal = solver.suggest(history)
+    assert proposal is not None, "Objective proposal"
+    assert list(proposal.extra["predicted"]) == outputs, "All output dimensions"
+    assert proposal.extra["acquisition_mode"] == "objective", "Objective mode"
+    assert proposal == solver.suggest(
+        list(reversed(history))
+    ), "Order independent"
+    next_proposal = solver.suggest(history, [proposal])
+    assert next_proposal is not None, "Another candidate is available"
+    assert (
+        next_proposal.params != proposal.params
+    ), "Pending points are excluded"

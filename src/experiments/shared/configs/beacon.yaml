@@ -23,3 +23,6 @@ numerics:
   # Array padding multiples, limiting JAX recompilation.
   fit_bucket: 32
   pool_bucket: 512
+
+# Measured points used to generate local candidates for objective searches.
+local_centres: 5

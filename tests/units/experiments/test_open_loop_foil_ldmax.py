@@ -1,13 +1,6 @@
-"""Tests for the foil's L/D search, offline (open_loop_optimization, foil_v1).
+"""Test offline objective search with synthetic forces and confidence scores.
 
-The search measures its own Latin-hypercube poses, then spends the rest
-of its budget on the pose with the highest lift over drag: BEACON's model
-and Thompson draw, with lift over drag as the objective instead of
-novelty. It never starts from another run's measurements. It searches
-the box it is given, and only the poses inside the wall that the model is
-sure of. Its files go in a timestamped folder under the results, or
-where ``--out`` says. These tests run it on a toy law in place of the
-foil_force law, and a toy confidence, so they need no NeuralFoil.
+Cover search initialization, bounds, admissibility, progress tables and plots.
 """
 
 from __future__ import annotations
@@ -85,7 +78,8 @@ def test_the_search_measures_its_own_random_poses_then_lift_over_drag(
     poses = _poses(out)
     assert np.all(np.abs(poses) <= 5.0 + 1e-9), f"In the box: {poses}"
     assert np.all(
-        np.abs(link_tip_mm(poses)[:, 1]) <= campaign.WALL_LIMIT_MM
+        np.abs(link_tip_mm(poses)[:, 1])
+        <= campaign.load_foil_config().wall_limit_mm
     ), "Inside the wall"
     assert len({tuple(p) for p in poses.tolist()}) == 6, "Each pose once"
 

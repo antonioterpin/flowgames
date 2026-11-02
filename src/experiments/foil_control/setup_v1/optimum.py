@@ -1,24 +1,8 @@
-"""The foil's best pose for lift over drag, found offline.
+"""Find a reference foil pose using the steady simulated force law.
 
-The ``foil_force`` law has no dynamics, so at a fixed water speed its
-lift over drag depends on the pose alone, and the best pose can be
-searched for directly. Each pose is scored with the law's own numbers:
-the pose's shape (``shape_payload``) through ``shape_forces``, as lift
-over drag with drag floored at 1 mN, as the reward computes it.
-
-The search is SciPy's differential evolution over the 7 joint angles,
-each within the box (±5 deg by default, up to the joints' 10 deg
-ceiling), with link 7's tip kept within the wall (the setup's 25 mm by
-default) and NeuralFoil's confidence at least a floor (0.9 by default:
-where it is unsure, an optimiser finds lift over drag it cannot trust),
-run for its whole budget of generations, then polished. The law's
-default model, NeuralFoil, is the ``sim-foil`` extra:
-
-.. code-block:: console
-
-    $ uv run python -m experiments.foil_control.setup_v1.optimum \
-        [--water-speed 0.21312] [--seed 0] [--joint-limit 5] \
-        [--wall-limit 25] [--confidence-floor 0.9]
+Differential evolution maximizes lift-to-drag subject to joint bounds,
+optional tip clearance and a model-confidence threshold. NeuralFoil is
+provided by the ``sim-foil`` extra. Use ``--help`` for search settings.
 """
 
 from __future__ import annotations
@@ -31,10 +15,10 @@ from typing import Any
 import numpy as np
 from scipy.optimize import NonlinearConstraint, differential_evolution
 
+from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_DEFAULT_DEG,
     JOINT_ANGLE_LIMIT_DEG,
-    WALL_LIMIT_DEFAULT_MM,
 )
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS, link_tip_mm
@@ -131,7 +115,7 @@ def search(
         seed: The search's random seed; the same seed, the same pose.
         maxiter: How many generations the search runs.
         joint_limit_deg: How far each joint may turn either way, deg; at
-            most the joints' 10 deg ceiling.
+            most the actuator ceiling.
         wall_limit_mm: How far link 7's tip may reach either side of the
             centreline, mm; ``None``, no wall.
         confidence: A pose's confidence, 0 to 1; ``None``, every pose is
@@ -225,7 +209,7 @@ def describe(
     wall_limit_mm: float | None = None,
     confidence_floor: float | None = None,
 ) -> str:
-    """The best pose, its box, wall, floor and forces, for the console."""
+    """Format the selected pose, constraints and predicted forces."""
     angles = " ".join(f"{angle:+.2f}" for angle in pose.joint_angles_deg)
     wall = "no wall" if wall_limit_mm is None else f"{wall_limit_mm:g} mm wall"
     floor = (
@@ -280,7 +264,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--wall-limit",
         type=float,
-        default=WALL_LIMIT_DEFAULT_MM,
+        default=load_shared_config("kstx06plus")["wall_limit_mm"],
         help=(
             "How far link 7's tip may reach either side of the centreline, "
             "mm (default: %(default)s, the setup's)."

@@ -17,6 +17,11 @@ After evaluating an initial Latin-hypercube sample, each iteration:
    ``novelty_k`` nearest denoised outcomes. Distances are scaled by the
    standard deviation of each measured output.
 
+An optional objective maps each output vector to a scalar to maximize.
+Objective searches add local candidates around the best measured points and
+choose the highest-scoring posterior sample. Output dimensionality remains
+independent of the objective.
+
 Fitting and sampling use JAX float64 within local precision contexts.
 Each parameter is restricted to a bounded grid, and points are evaluated
 at most once. Evaluations missing a finite value for any configured
@@ -121,6 +126,7 @@ class BeaconSolverConfig:
         grid_step: Grid spacing, the same for every parameter.
         seed: Random seed for initialization, fitting and sampling.
         numerics: Padding sizes, sampling limits and numerical tolerances.
+        local_centres: Best measured points used for objective-search neighbors.
     """
 
     params: dict[str, dict[str, float]]
@@ -134,6 +140,7 @@ class BeaconSolverConfig:
     gp_lr: float = _DEFAULTS["gp_lr"]
     grid_step: float = _DEFAULTS["grid_step"]
     seed: int = _DEFAULTS["seed"]
+    local_centres: int = _DEFAULTS["local_centres"]
 
     numerics: BeaconNumerics = field(default_factory=BeaconNumerics)
 
@@ -184,7 +191,12 @@ class BeaconSolverConfig:
                 f"init_size must be between 2 and budget ({self.budget}), "
                 f"got {self.init_size}."
             )
-        for name in ("novelty_k", "candidate_pool_size", "gp_n_iter"):
+        for name in (
+            "novelty_k",
+            "candidate_pool_size",
+            "gp_n_iter",
+            "local_centres",
+        ):
             if getattr(self, name) < 1:
                 raise ValueError(
                     f"{name} must be at least 1, got {getattr(self, name)}."
@@ -659,6 +671,9 @@ def observe(
     )
 
 
+Objective = Callable[[np.ndarray], np.ndarray]
+
+
 class BeaconSolver:
     """Select sequential measurements to explore the configured output space."""
 
@@ -670,6 +685,8 @@ class BeaconSolver:
         admissible: Admissible | None = None,
         *,
         logger: gg.GogglesLogger | None = None,
+        objective: Objective | None = None,
+        objective_name: str = "objective",
     ) -> None:
         """Store the configuration and construct the parameter grids.
 
@@ -677,11 +694,16 @@ class BeaconSolver:
             cfg: Solver configuration.
             admissible: Which grid points may be measured; every point
                 when ``None``.
+            objective: Map output vectors to scalar scores to maximize;
+                use novelty when omitted.
+            objective_name: Acquisition label for objective-based proposals.
             logger: Destination for trial metrics and artifacts. Handlers
                 are configured by the caller.
         """
         self.cfg = cfg
         self.admissible = admissible
+        self.objective = objective
+        self.objective_name = objective_name
         self.logger = (
             logger
             if logger is not None
@@ -748,8 +770,6 @@ class BeaconSolver:
             if any(p.extra["acquisition_mode"] == "init" for p in pending):
                 return None
             pool = self._pool(count + 1, tested)
-            if not len(pool):
-                return None
             good = [
                 t
                 for t in sorted(trials, key=lambda t: t.trial_id)
@@ -764,10 +784,15 @@ class BeaconSolver:
                     "BEACON needs two measurements with all outputs to fit "
                     f"its model, got {len(good)}."
                 )
-            x = self._unit(
-                np.array([[t.params[n] for n in self.names] for t in good])
-            )
+            points = np.array([[t.params[n] for n in self.names] for t in good])
+            x = self._unit(points)
             y = np.array([[t.scores[o] for o in cfg.outputs] for t in good])
+            if self.objective is not None:
+                pool = self._with_neighbours(
+                    self.objective, pool, count + 1, points, y.tolist(), tested
+                )
+            if not len(pool):
+                return None
             base = cfg.seed * cfg.numerics.seed_stride + count + 1
             fit = _fit(
                 x,
@@ -780,22 +805,39 @@ class BeaconSolver:
             sampled = _thompson_sample(
                 fit, self._unit(pool), seed=base + 1, numerics=cfg.numerics
             )
-            novelty = novelty_score(
-                sampled,
-                _denoised(fit, x, cfg.numerics),
-                fit.spread,
-                cfg.novelty_k,
-            )
-            best = int(np.argmax(novelty))
+            if self.objective is None:
+                scores = novelty_score(
+                    sampled,
+                    _denoised(fit, x, cfg.numerics),
+                    fit.spread,
+                    cfg.novelty_k,
+                )
+                extra = {"acquisition_mode": "novelty"}
+            else:
+                scores = np.asarray(self.objective(sampled), dtype=float)
+                if (
+                    scores.shape != (len(pool),)
+                    or not np.isfinite(scores).all()
+                ):
+                    raise ValueError(
+                        "objective must return one finite score per outcome."
+                    )
+                extra = {
+                    "acquisition_mode": self.objective_name,
+                    "best_by_mean": self._best_by_mean(
+                        self.objective, fit, x, points
+                    ),
+                }
+            best = int(np.argmax(scores))
             point = pool[best]
             extra = {
-                "acquisition_mode": "novelty",
-                "acquisition": float(novelty[best]),
+                **extra,
+                "acquisition": float(scores[best]),
                 "predicted": dict(zip(cfg.outputs, sampled[best].tolist())),
                 "n_candidates": len(pool),
             }
         return Proposal(
-            f"beacon_{count:04d}",
+            f"{self._prefix}_{count:04d}",
             {n: float(v) for n, v in zip(self.names, point)},
             extra,
         )
@@ -846,6 +888,96 @@ class BeaconSolver:
             objective_value=None,
             artifacts_dir=self.cfg.artifacts_dir,
         )
+
+    @property
+    def _prefix(self) -> str:
+        """The trials' ids' prefix: BEACON's, or its objective's."""
+        return self.name if self.objective is None else self.objective_name
+
+    def _best_by_mean(
+        self,
+        objective: Objective,
+        fit: _Fit,
+        x: np.ndarray,
+        points: np.ndarray,
+    ) -> dict[str, Any]:
+        """Select the measured point with the highest posterior-mean objective.
+
+        Args:
+            objective: The search's objective.
+            fit: The fitted model.
+            x: The measured points it was fitted on, in the unit cube.
+            points: The same points, in their box.
+
+        Returns:
+            The point (``params``) and its score by the mean
+            (``objective``).
+        """
+        by_mean = np.asarray(
+            objective(_denoised(fit, x, self.cfg.numerics)), dtype=float
+        )
+        leader = int(np.argmax(by_mean))
+        return {
+            "params": {n: float(v) for n, v in zip(self.names, points[leader])},
+            "objective": float(by_mean[leader]),
+        }
+
+    def _with_neighbours(
+        self,
+        objective: Objective,
+        pool: np.ndarray,
+        iteration: int,
+        points: np.ndarray,
+        outcomes: list[list[float]],
+        tested: set[tuple[int, ...]],
+    ) -> np.ndarray:
+        """The pool, plus the grid neighbours of the best measured points.
+
+        For each of the ``local_centres`` best points by their measured
+        score: each parameter one grid step either way, and at either end
+        of its box; plus as many random nudges, each parameter moved up to
+        two steps. Only admissible, unmeasured ones are added, so a search
+        can walk to an optimum on the box's edge, which random grid points
+        seldom reach.
+
+        Args:
+            objective: The search's objective.
+            pool: The pick's random candidates.
+            iteration: The number of the point being picked.
+            points: The measured points with all outputs, in their box.
+            outcomes: Their outputs.
+            tested: The keys of every point measured so far.
+
+        Returns:
+            The candidates, ``(n, n_params)``, each once.
+        """
+        scores = np.asarray(objective(np.array(outcomes)), dtype=float)
+        centres = points[np.argsort(scores)[::-1][: self.cfg.local_centres]]
+        step = self.cfg.grid_step
+        moves = []
+        for centre in centres:
+            for i in range(len(self.names)):
+                for value in (
+                    centre[i] - step,
+                    centre[i] + step,
+                    self.lows[i],
+                    self.highs[i],
+                ):
+                    moved = centre.copy()
+                    moved[i] = value
+                    moves.append(moved)
+        rng = np.random.default_rng(
+            np.random.SeedSequence([self.cfg.seed, iteration, 1])
+        )
+        nudges = centres.repeat(len(moves) // max(len(centres), 1), axis=0)
+        nudges = nudges + step * rng.integers(-2, 3, size=nudges.shape)
+        near = self._snap(np.vstack([np.array(moves), nudges]))
+        near = np.unique(near, axis=0)
+        near = near[self._admit(near)]
+        fresh = np.array([self._key(p) not in tested for p in near], dtype=bool)
+        near = near[fresh] if len(near) else near
+        candidates = np.vstack([pool, near]) if len(pool) else near
+        return np.unique(candidates, axis=0) if len(candidates) else candidates
 
     def _start(self) -> np.ndarray:
         """Generate distinct admissible points using a Latin hypercube.
