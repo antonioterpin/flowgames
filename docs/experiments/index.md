@@ -132,7 +132,7 @@ Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
 |---|---|
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
-| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Open-loop team optimization with grid / optuna / nested-optuna / grid×optuna solvers; BEACON fills the morphing foil's lift and drag and draws their boundary |
+| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Team optimization with grid, Optuna and bilevel solvers; BEACON search for achievable foil lift and drag |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
 Each experiment has dedicated documentation with the setup-specific hardware table, Hydra config schema, and example commands.

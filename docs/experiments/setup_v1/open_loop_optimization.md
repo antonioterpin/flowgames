@@ -147,10 +147,28 @@ Registered solvers:
 | `optuna`        | Single-level Optuna optimisation of the objective team. |
 | `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
 | `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
+| `beacon` | Novelty search over bounded grid parameters and one or more named evaluator outputs. |
 
-BEACON (`shared/solvers/beacon.py`) shares the `Solver` interface but not
-this registry: it measures one point at a time in a running session rather
-than one subprocess per trial. See [BEACON on the morphing foil](#beacon-on-the-morphing-foil).
+BEACON uses the same `run(evaluator)` interface and solver registry.
+The `beacon` preset requires parameter bounds (`solver.params`) and the
+score names to explore (`solver.outputs`). Output names must be nonempty
+and distinct. The evaluator controls whether each measurement uses a
+subprocess or an existing experiment session. The foil agent uses a persistent session
+so the load cell tares once before the flow starts. See
+[BEACON on the morphing foil](#beacon-on-the-morphing-foil).
+
+For a drag-only search, set `solver.outputs=[drag_mn]` and provide an
+evaluator returning `{"drag_mn": measured_drag}`. Add other measurement
+names to explore their joint outcomes. The model dimension follows this
+list; parameter and output dimensions are independent. Every configured
+output must be finite for a trial to enter the model. An incomplete trial
+is still recorded and counts toward the budget.
+
+The foil's boundary report is specific to two-dimensional outcomes. It is
+separate from the solver; searches in other dimensions still produce trial
+records, predictions and Goggles metrics. Joint posterior sampling builds
+a covariance matrix over candidates and outputs, so larger output spaces
+may require a smaller `candidate_pool_size` to fit available memory.
 
 All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
@@ -404,54 +422,86 @@ dispatchable until its `run()` is done.
 
 ## BEACON on the morphing foil
 
-BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) fills the
-space of the load cell's lift and drag over the KSTX06plus foil's seven
-joint angles in as few poses as possible, then draws the boundary of what
-it measured.
+BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) varies the
+seven joint angles of the KSTX06plus foil to explore achievable lift and
+drag. It selects poses by predicted novelty and estimates the boundary
+of the sampled force values.
 
-- **The campaign:** a 40-pose Latin-hypercube start, then one pose at a
-  time:
-  1. a Gaussian process is fitted to lift and drag, in JAX;
-  2. one Thompson sample, exact and joint, is drawn over 5,000 random
-     grid poses: about 4 s and 3 GB of memory on a CPU;
-  3. the pose whose sampled outcome lies farthest from its 5 nearest
-     measured outcomes is measured next.
-- **The box:** each joint within its 5 deg ceiling, on a 0.2 deg grid.
-- **The wall:** a pose is admissible only while link 7's tip stays within
-  25 mm of the centreline, either side.
-- **The budget:** 500 poses.
+The search starts with `init_size` Latin-hypercube poses and evaluates up
+to `budget` poses in total. Each subsequent iteration:
 
-The campaign runs in two ways, with the same solver:
+1. Fits a two-output Gaussian process to lift and drag using JAX.
+2. Samples the joint posterior over admissible, unmeasured candidates
+   from a pool of `candidate_pool_size` random grid poses.
+3. Evaluates the pose with the largest average distance to its `novelty_k`
+   nearest denoised outcomes, scaled by each output's standard deviation.
 
-| | Command | Scores a pose with |
-|---|---|---|
-| Offline | `uv run --extra sim-foil python -m experiments.open_loop_optimization.foil_v1.offline [--budget N] [--seed S]` | the `foil_control` `foil_force` law, directly |
-| In a run | `uv run python -m experiments.foil_control.setup_v1.run agent=beacon` | the load cell, through the foil experiment's devices |
+Joint angles follow the actuator's `max_angle_deg` configuration, with
+grid spacing set by `grid_step` in degrees. The shared
+[`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
+sets `wall_limit_mm`, the maximum lateral distance from the final link tip
+to the channel centerline. Both actuator backends validate requested poses
+against this limit, and BEACON uses the same check to filter candidates.
+This checks target poses, not the motion path between them.
 
-**In a run**, BEACON is the foil experiment's agent, so the run keeps
-that experiment's devices and start-up order:
-1. The load cell tares with the flow off.
-2. The first reset starts the propellers and settles `reset_settle_s`.
-3. The whole campaign is one episode, and poses follow one another
-   directly. Each is held `agent.settle_s` (5 s), then the forces are
-   averaged over `agent.window_s` (10 s), about 16 s per pose. While
-   BEACON picks the next pose, the foil holds the last and the flow keeps
-   running.
+Simulation and hardware use the same entry point:
 
-**Settings:** `agent.budget`, `agent.init_size`, `agent.seed` and
-`agent.wall_limit_mm` are in the preset. Any other BEACON setting can be
-added with `+agent.<name>=<value>`, for example
-`+agent.candidate_pool_size=2000`.
+```bash
+# Simulation
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run agent=beacon
 
-**Files**, in the output folder:
-- `trials.jsonl`: one pose per line, written as the campaign goes. Each
-  line has the 7 angles, `lift_mn`, `drag_mn` (plus their spreads in a
-  run), and why the pose was picked.
-- `boundary.csv`: the boundary's poses, in order round it.
-- `boundary_growth.csv`: the boundary's size and area as poses arrive.
-- `boundary.png`: drag across, lift up, coloured by pose order, with the
-  start's boundary dashed.
-- `boundary_growth.png`: the boundary's area as poses arrive.
+# Hardware
+FLOWGAMES_SIM=false uv run python -m \
+  experiments.foil_control.setup_v1.run agent=beacon
+```
+
+Each proposed pose runs as an open-loop policy for one episode. The load
+cell tares at startup. The normal episode reset returns the joints to neutral,
+sets the propeller speeds and waits `reset_settle_s`. The policy then holds
+the proposed pose for `agent.settle_s` before averaging forces over
+`agent.window_s`. Durations are converted to steps using the configured
+device publication rates and observation polling rate. Terminal observations
+repeat the last sample and are excluded from the measurement window.
+
+`BeaconSolver.suggest(trials, pending)` selects a candidate without running
+an experiment or changing history. `observe(proposal, scores)` returns a
+completed trial. Pending proposals are excluded from later suggestions and
+count toward the budget; model-based selection waits for the initial sample.
+This allows callers to schedule evaluations independently. The standard
+`run(evaluator)` method uses these functions sequentially and logs each result.
+The shared `EpisodeEvaluator` accepts a parameterized policy and a function
+that summarizes observations, so other experiments can supply their own
+actions and scores.
+
+Search and numerical defaults are defined in the shared
+[`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
+which both the solver and agent presets compose. Pose timing is defined in the
+[`agent preset`](../../../src/experiments/foil_control/setup_v1/configs/agent/beacon.yaml).
+Override settings with `agent.<name>=<value>`, including
+`agent.candidate_pool_size=<count>` and `agent.numerics.pool_bucket=<count>`.
+Device overrides such as `+foil.wall_limit_mm=<distance>` and
+`+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
+The run's `obs_polling_freq` sets the observation polling rate.
+
+Measurements, acquisition data, boundary statistics and report figures go
+through Goggles. Runs use local storage when `storage.enabled` is true,
+alongside the environment's configured W&B handler. The entry point owns
+handler setup and shutdown.
+
+The output directory contains `log.jsonl` and the Goggles artifacts and
+images. The following files are also exported for analysis:
+
+- `trials.jsonl`: one record per pose, saved after each evaluation, with
+  the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
+  Records also include force standard deviations.
+- `boundary.csv`: poses on the estimated boundary, ordered along the loop
+  when it is closed.
+- `boundary_growth.csv`: boundary vertex count, area, `alpha` and validity
+  checks as measurements accumulate.
+- `boundary.png`: drag on the horizontal axis and lift on the vertical
+  axis, colored by evaluation order. The initial boundary is dashed.
+- `boundary_growth.png`: estimated boundary area versus evaluation count.
 
 ## Relevant files
 
@@ -464,6 +514,6 @@ added with `+agent.<name>=<value>`, for example
 - [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/shared/solvers/)--`Solver` protocol and implementations.
 - [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
 - [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
-- [`solvers/beacon.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/solvers/beacon.py)--the BEACON solver.
-- [`shared/boundary.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/boundary.py)--the boundary of a two-output cloud and its report.
-- [`foil_v1/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/foil_v1/)--BEACON on the foil: the campaign, the offline run and the run's session.
+- [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
+- [`shared/boundary.py`](../../../src/experiments/open_loop_optimization/shared/boundary.py)--Boundary estimation and reporting for two outputs.
+- [`foil_v1/`](../../../src/experiments/open_loop_optimization/foil_v1/)--Foil search configuration and experiment agent.

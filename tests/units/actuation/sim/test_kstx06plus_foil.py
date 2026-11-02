@@ -1,16 +1,9 @@
-"""Tests for the KSTX06plus foil geometry: seven joint angles to a shape.
+"""Tests for KSTX06plus foil geometry and link-tip positions.
 
-The simulated KSTX06plus turns its joint angles into the foil's shape -- the
-chord, the span and 101 profile points at unit chord -- which the water
-channel's force law reads. These tests pin it to reference shapes, pose
-by pose, from ``tests/support/kstx06plus_foil_reference.py``. They then
-pin what the rest of the chain relies on: the setup's 125 mm neutral
-chord, the skin's 86 mm span, and 101 points closing at the trailing
-edge. Anything but seven finite angles is refused. And they pin which
-way a positive angle turns: every joint at +5 deg lifts the leading edge
-above the trailing edge. Last, link 7's tip: straight ahead of joint 1 at
-the neutral pose, 38.675 mm to either side with every joint at its 5 deg
-ceiling, the same for a batch of poses as for each alone.
+Compare chord and profile coordinates with reference shapes. Check the
+neutral chord, span, profile closure, joint-angle validation and sign
+convention. Verify link 7 tip positions for neutral and joint-limit poses,
+and agreement between single-pose and batch calculations.
 """
 
 import math
@@ -124,7 +117,7 @@ def test_a_positive_angle_lifts_the_leading_edge(
 # Link 7's tip
 # --------------------------------------------------------------------- #
 def test_link_7s_tip_is_straight_ahead_at_the_neutral_pose() -> None:
-    """The chain's 101.71 mm, joint 1 to link 7's tip, on the centreline."""
+    """The neutral tip is 101.71 mm from joint 1 along the centerline."""
     tip = link_tip_mm([0.0] * 7)
 
     assert tip == pytest.approx(
@@ -138,7 +131,7 @@ def test_link_7s_tip_is_straight_ahead_at_the_neutral_pose() -> None:
 def test_link_7s_tip_reaches_38_675_mm_at_the_ceiling(
     angle: float, side: float
 ) -> None:
-    """Every joint at +5 deg drops the tip; at -5 deg it rises as far."""
+    """Joint-limit poses give equal and opposite lateral tip displacements."""
     tip = link_tip_mm([angle] * 7)
 
     assert tip[1] == pytest.approx(side * 38.675, abs=0.001), (
@@ -148,7 +141,7 @@ def test_link_7s_tip_reaches_38_675_mm_at_the_ceiling(
 
 
 def test_a_batch_of_poses_gives_each_poses_tip() -> None:
-    """One call over many poses, as an offline search filters a pool."""
+    """Batch tip positions match individual pose calculations."""
     poses = np.random.default_rng(0).uniform(-5.0, 5.0, size=(50, 7))
 
     tips = link_tip_mm(poses)
@@ -166,6 +159,6 @@ def test_a_batch_of_poses_gives_each_poses_tip() -> None:
 def test_link_7s_tip_refuses_what_is_not_seven_finite_angles(
     angles: Any,
 ) -> None:
-    """One pose of 7, or a batch of them; nothing else."""
+    """Reject invalid single-pose and batch angle arrays."""
     with pytest.raises(ValueError, match="7 finite joint angles"):
         link_tip_mm(angles)
