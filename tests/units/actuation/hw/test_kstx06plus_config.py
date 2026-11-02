@@ -408,9 +408,17 @@ def test_tip_limit_accepts_the_configured_ceiling() -> None:
 def test_projection_is_opt_in_and_checks_every_joint_range() -> None:
     """Projection is explicit and checks clearance at every joint range."""
     assert _config().wall_violation == "scale", "Keep radial scaling by default"
-    assert _config(wall_violation="project", wall_limit_mm=20.0).wall_limit_mm == 20.0, "Projection uses the configured clearance"
+    assert (
+        _config(wall_violation="project", wall_limit_mm=20.0).wall_limit_mm
+        == 20.0
+    ), "Projection uses the configured clearance"
     with pytest.raises(ValueError, match="all foil joints"):
-        _config(joint_nodes=(101,), joint_signs=None, wall_violation="project", wall_limit_mm=20.0)
+        _config(
+            joint_nodes=(101,),
+            joint_signs=None,
+            wall_violation="project",
+            wall_limit_mm=20.0,
+        )
 
 
 @pytest.mark.parametrize("method", ["clip", "projection", "", None, True])

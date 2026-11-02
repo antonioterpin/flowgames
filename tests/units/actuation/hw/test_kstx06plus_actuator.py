@@ -17,7 +17,6 @@ import numpy as np
 import pytest
 
 from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
-from flowgames.actuation.hw.kstx06plus import wall as wall_module
 from flowgames.actuation.hw.kstx06plus.actuator import (
     SETPOINT_PERIOD_S,
     ActuatorKstx06Plus,
@@ -38,7 +37,11 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     arbitration_id,
     parse_arbitration_id,
 )
-from flowgames.actuation.shared.kstx06plus_wall import (project_into_wall, scale_into_wall)
+from flowgames.actuation.shared import kstx06plus_wall as wall_module
+from flowgames.actuation.shared.kstx06plus_wall import (
+    project_into_wall,
+    scale_into_wall,
+)
 from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     EXT,
@@ -1637,6 +1640,7 @@ def test_projection_uses_joint_limits_and_mounting_signs_in_joint_order(
         joint_nodes=nodes,
         max_angle_deg=tuple(by_node[n] for n in nodes),
         wall_violation="project",
+        wall_limit_mm=25.0,
     )
 
     actuator.apply(dict.fromkeys(nodes, 1.0), wait=True)
@@ -1656,7 +1660,9 @@ def test_partial_command_projects_the_complete_pose(
     make_actuator: Callable[..., ActuatorKstx06Plus],
 ) -> None:
     """Projection of a partial command can adjust uncommanded joints."""
-    actuator = make_actuator(max_angle_deg=10.0, wall_violation="project")
+    actuator = make_actuator(
+        max_angle_deg=10.0, wall_violation="project", wall_limit_mm=25.0
+    )
     first = (0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0)
     actuator.apply(_command(first, 10.0), wait=True)
 
@@ -1674,7 +1680,7 @@ def test_projection_failure_leaves_hardware_targets_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed solve rejects the command before changing any target."""
-    actuator = make_actuator(wall_violation="project")
+    actuator = make_actuator(wall_violation="project", wall_limit_mm=25.0)
     actuator.apply({0: 0.2})
     before = dict(actuator._targets)
     monkeypatch.setattr(

@@ -71,8 +71,7 @@ def scale_into_wall(
         The pose to send, a new array, and the factor it was scaled by: 1.0
         when the pose fits. Otherwise, bisect an inside/outside interval
         until its width is at most ``WALL_SCALE_TOLERANCE`` and return its
-        inside endpoint. This finds a boundary, not necessarily the largest
-        feasible factor.
+        inside endpoint of the final bracket.
 
     Raises:
         ValueError: If the pose is not 7 finite angles, or the wall is not a
@@ -104,7 +103,7 @@ def project_into_wall(
 
     Minimize half the squared Euclidean distance in geometric joint degrees.
     SLSQP starts from a feasible scaled pose. Because the clearance constraint
-    is nonlinear, convergence does not certify a globally nearest solution.
+    is nonlinear, the result is a local solution.
 
     Args:
         joint_angles_deg: Requested pose, in joint order.
@@ -113,7 +112,8 @@ def project_into_wall(
 
     Returns:
         A new feasible pose, unchanged when the input already satisfies both
-        constraints. The accepted correction is no larger than radial scaling.
+        constraints. The accepted correction is no larger than the feasible
+        starting correction, within the optimization tolerance.
 
     Raises:
         ValueError: If the input pose, clearance or joint limits are invalid.

@@ -367,6 +367,7 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
         "max_overcurrent_trips": foil.max_overcurrent_trips,
         "max_angle_deg": foil.max_angle_deg,
         "wall_limit_mm": foil.wall_limit_mm,
+        "wall_violation": foil.wall_violation,
     }, "Log the resolved actuator settings"
 
 
@@ -1106,10 +1107,17 @@ def test_wall_violation_method_reaches_the_actuator(
 
 
 @pytest.mark.parametrize("method", ["scale", "project"])
-def test_component_wall_violation_overrides_machine_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+def test_component_wall_violation_overrides_machine_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
     """Each foil component can select its own correction method."""
     local = tmp_path / "local.yaml"
     local.write_text("kstx06plus:\n  wall_violation: scale\n")
     monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
-    run = build_run(_composed("agent=oracle", f"+foil.wall_violation={method}"), output_dir=str(tmp_path))
-    assert run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method, "Component setting takes precedence"
+    run = build_run(
+        _composed("agent=oracle", f"+foil.wall_violation={method}"),
+        output_dir=str(tmp_path),
+    )
+    assert (
+        run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
+    ), "Component setting takes precedence"

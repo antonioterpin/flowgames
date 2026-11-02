@@ -321,6 +321,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
                 "max_overcurrent_trips": foil.max_overcurrent_trips,
                 "max_angle_deg": foil.max_angle_deg,
                 "wall_limit_mm": foil.wall_limit_mm,
+                "wall_violation": foil.wall_violation,
             },
         },
         store_locally=bool(config["storage"]["enabled"]),
