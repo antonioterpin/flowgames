@@ -1,17 +1,8 @@
-"""Tests for the foil's best pose for lift over drag, found offline.
+"""Reference pose search and force scoring tests.
 
-NeuralFoil has no dynamics, so at a fixed water speed the foil's lift over
-drag depends on its pose alone, and the best pose can be searched for
-directly; the first foil experiment checks its agent against it. These
-tests pin the search on a bowl whose top is known: found, within the
-joints' ±5 deg, repeatable with its seed. They pin how a pose is scored:
-with the run's own forces, the simulated KSTX06plus's push through the
-foil_force law, as lift over drag with drag floored at 1 mN, as the
-reward will; and that the best pose is the search over that score. They
-pin the command line's settings and what it prints. And with NeuralFoil
-installed (the ``sim-foil`` extra), they pin the best pose it found at
-the physical setup's 0.21312 m/s: L/D 16.02, where the neutral foil
-gives about 0.
+Check bounded optimization and reproducibility against a known objective,
+then compare scoring with the simulated force law. NeuralFoil tests require
+the simulation extra.
 """
 
 from __future__ import annotations

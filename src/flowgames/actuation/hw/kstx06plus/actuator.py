@@ -5,12 +5,11 @@ Threading model
 Two daemon threads share the CAN channel. The RX thread
 (:meth:`ActuatorKstx06Plus._rx_loop`) turns ``_AA_`` telemetry into
 timestamped joint angles, collects the replies the startup handshake waits
-for, counts every ``_OC_``, and latches a fault on an ``_OC_`` (when the
-config carries on through them, only on a joint's trip past its cap) or a
-refused command. Once the joints
-are active, a latched fault also starts ``stop()`` on a thread of its own:
-the fault ends the run, so every joint goes home and is braked at once
-rather than when the run's processes are torn down. The TX thread
+for, and counts ``_OC_`` trips. A trip latches a fault under the ``stop``
+policy or when a joint exceeds its configured trip limit. A refused command
+also latches a fault. Once the joints are active, a fault starts a separate
+thread that calls ``stop()``. It attempts a bounded return to neutral before
+braking the joints. The TX thread
 (:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's next
 setpoint as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()``
 only stores targets; each tick, the joint's online trajectory generator
@@ -278,7 +277,7 @@ class ActuatorKstx06Plus(Actuator):
     def _activate_joints(self) -> None:
         """Waits for every joint's telemetry, sends _DIAG_ and _ACTIVE_.
 
-        Then the joints count as active, so a fault from now on stops them.
+        Enable fault-triggered shutdown after activation.
 
         Each _ACTIVE_ is followed at once by an _SA_ at the joint's angle,
         measured while _DIAG_ holds it braked. Each joint's generator then
@@ -565,13 +564,10 @@ class ActuatorKstx06Plus(Actuator):
             self._stop_on_fault()
 
     def _stop_on_fault(self) -> None:
-        """Starts ``stop()`` on its own thread, once the joints are active.
+        """Schedule fault shutdown once, after joint activation.
 
-        A latched fault ends the run, so every joint goes home and is
-        braked at once. ``stop()`` runs on a thread of its own because it
-        waits on the telemetry the RX thread, which latches faults,
-        delivers. It runs once; a later ``stop()`` or ``close()`` finds the
-        joints already braked.
+        The RX thread must remain available while ``stop()`` waits for
+        telemetry, so shutdown runs on a separate thread.
         """
         with self._state:
             if not self._active or self._fault_stop_thread is not None:
@@ -585,9 +581,9 @@ class ActuatorKstx06Plus(Actuator):
         thread.start()
 
     def _fault_stop(self) -> None:
-        """Sends every joint home and brakes it, after a fault."""
+        """Attempt a bounded return to neutral, then brake the joints."""
         self._summary_logger.warning(
-            "After the fault, every KSTX06plus joint goes home and is braked."
+            "Starting KSTX06plus fault shutdown: return to neutral, then brake."
         )
         try:
             self.stop()

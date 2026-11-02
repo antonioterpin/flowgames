@@ -1,220 +1,186 @@
-# Foil preflight checks
+# Foil checks before a run
 
-The checks to run on the setup before a foil run, and before a BEACON campaign above all: a campaign takes about 2½ to 3 hours, tares the load cell once, and cannot be resumed. They take about 30 minutes. Each check reuses an operator tool, so the details are on its own page: the [joints](kstx06plus-operator.md), the [load cell](load-cell-operator.md) and [MyActuator](myactuator.md).
+Use this procedure before running `experiments.foil_control.setup_v1.run`
+on hardware. Device and search defaults are defined in
+`src/experiments/shared/configs/kstx06plus.yaml`,
+`src/flowgames/actuation/hw/kstx06plus/config.py`, and the foil experiment's
+`configs/agent/beacon.yaml` preset.
+Use the intended run's joint limits, flow settings and measurement durations
+throughout these checks.
 
-The order matters: listening first, then the joints, then the load cell with the water still, then the propellers, and last a short BEACON run that goes through every step of the real one.
+## Prepare the setup
 
-| # | Check | Moves something? | Pass when |
-|---|---|---|---|
-| 1 | The adapter and the bus | No | Every joint and the load cell are heard |
-| 2 | The joints | **The foil** | 7 of 7 joints pass the self-test both ways, out to the run's range |
-| 3 | The load cell | No | Quiet at rest, near 0 after a tare, the right sign and size under a known mass |
-| 4 | The propellers | **The flow** | Both motors answer and hold their speeds; the bus guard refuses a tool |
-| 5 | A 6-pose BEACON run | **Both** | The run goes start to finish on the right channel and writes its files; everything ends stopped |
-| 6 | The campaign | **Both** | 500 lines in `trials.jsonl`, and the boundary files |
-
-Fill in the [record sheet](#record-sheet) as you go.
-
-## Before you start
-
-- **Powered:** the seven joints, the load cell and the two propellers; the Kvaser adapter plugged in.
-- **Clear:** the foil free to move, the propellers free to turn, hands and tools away from both, the water channel filled.
-- **Nothing else on the bus:** no run and no other CAN tool. Check that no FlowGames process is left from an earlier session:
-
-  ```bash
-  uv run --no-sync flowgames-pids list
-  ```
-
-  If a live process is listed, stop it with `uv run --no-sync flowgames-pids kill`, then run [`release`](kstx06plus-operator.md#release-brake-every-joint) on the joints.
-- **The PC:** BEACON needs about 3 GB of free memory (`free -h`). For the campaign, W&B logged in, or `FLOWGAMES_USE_WANDB=false`.
-- **Several Kvaser adapters:** the commands below use channel 0. On a machine with more than one adapter, first find the foil's channel and write it in `local.yaml`, as [CAN channels](can-channels.md) shows, then put `--channel N` in front of every tool command below (after `cli` or `flowgames-myactuator`). Runs take the channel from `local.yaml`.
-
-Each tool takes the bus for itself and gives it back when it ends, so run them one at a time, unless a step says otherwise.
-
-## 1. The adapter and the bus
-
-Nothing here sends a command.
+Check power, wiring and mechanical clearance. Fill the water channel and
+keep hands and tools clear of the foil and propellers. Check for processes
+left by an earlier run:
 
 ```bash
-uv run --no-sync flowgames-myactuator channels
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli scan --seconds 5
-```
-
-**Expect:** the foil's adapter among the physical Kvaser channels; then all seven joints sending `_AA_ angle` at about 100 Hz, and node 108 sending `untagged` at about 100 Hz: *"All 7 joints heard."* The propellers send nothing until they are asked, so they are not listed here.
-
-A joint sending `_TP_` or `_ADC_` instead of `_AA_` is uncalibrated or in assembly mode: see [scan](kstx06plus-operator.md#scan-what-is-on-the-bus).
-
-## 2. The joints
-
-The first two commands only listen (`params` brakes each joint first, which is harmless).
-
-```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli params
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli watch --seconds 10
-```
-
-**Expect:** every joint answers `params`; note its current trip, dead band and travel limit. The travel limit must be at least the run's range. `watch` shows each joint still, with a standard deviation of a few thousandths of a degree.
-
-Then the self-test, gentle first, then out to the range the run will use: ±5° by default. **The foil moves.**
-
-```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli test --angle 1
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli test --both-directions
-```
-
-For a run with `joint_range_deg` above 5, test out to that angle too, for example 10°:
-
-```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli test --angle 10 --both-directions
-```
-
-**Expect:** *"7 of 7 joints passed."* each time, and every joint back at 0° and braked at the end. The middle joints (103 to 106) overshoot by up to about 1° and take up to about 2.5 s to settle at 5°; that passes.
-
-A joint that stops just outside the 0.2° tolerance can fail when its dead band (in `params`) is as wide as the tolerance: run the test again on that joint alone (`test --both-directions --node N`). A joint that fails again, or an over-current trip (`_OC_`), means the joint is not moving freely: look at it before going on.
-
-## 3. The load cell
-
-**The water still:** if the propellers have run, wait 60 s after they stop.
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run --no-sync python -m \
-    flowgames.loadcell.hw.cli params
-GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run --no-sync python -m \
-    flowgames.loadcell.hw.cli watch --seconds 60
-```
-
-**Expect:** the whole parameter dump, signs and last proof mass included. Then about 100 readings a second, with lift's std near 0.3 mN and drag's near 0.7 mN at rest. If `params` reports an incomplete dump, the node's firmware is not resending frames lost on the bus: see the [load cell's troubleshooting](load-cell.md#troubleshooting).
-
-Tare, and check the new zero:
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run --no-sync python -m \
-    flowgames.loadcell.hw.cli tare
-GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run --no-sync python -m \
-    flowgames.loadcell.hw.cli watch
-```
-
-**Expect:** both means within about 1 mN of 0.
-
-The signs and the size, with a known mass (say 100 g): hang it on the **lift** pulley and `watch`, then take it off, hang it on the **drag** pulley and `watch` again.
-
-**Expect:** the channel loaded reads **positive**, about the mass in grams × 9.81 mN (100 g: about 981 mN), and the other stays small, about 1% of it. A channel reading negative has the wrong sign: fix it once on the node with [`signs`](load-cell-operator.md), never anywhere else. A size off by more than a few percent calls for a [calibration](load-cell.md#calibrate). Take the mass off at the end.
-
-This tare is only a check: the run tares again by itself when it starts, with the flow off.
-
-## 4. The propellers and the flow
-
-The propellers' IDs and speeds are the run's own: 19 at −300 RPM and 22 at +300 RPM by default. Test them at the speeds the campaign will use. First, check both answer. `scan` sends them zero-speed commands:
-
-```bash
-uv run --no-sync flowgames-myactuator --channel 0 scan --motor-id 19 --motor-id 22
-```
-
-**Expect:** *"Responding motor IDs: 19, 22"*.
-
-Then the flow for 30 s, through the run's own driver. **The propellers turn.**
-
-```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myactuator-test \
-    --motor 19=-300 --motor 22=300 --seconds 30 --no-wandb
-```
-
-For a campaign at 100 RPM, use `--motor 19=-100 --motor 22=100`.
-
-**Expect:** both motors' feedback follows their speeds, the flow runs as in a run, and both stop after 30 s.
-
-**The bus guard**, while the propellers turn: in a second terminal, try a joints tool.
-
-```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli scan
-```
-
-**Expect:** refused with *"A FlowGames run is using CAN channel 0"*, exit code 1, and the propellers carry on.
-
-Once they stop, **wait 60 s** for the water to settle before step 5: the run tares the load cell as it starts.
-
-## 5. A 6-pose BEACON run
-
-A run with everything the campaign has, made short: 4 starting poses and 2 BEACON picks. W&B is left out. Give it the same settings as the campaign, for example its `joint_range_deg` and propeller speeds.
-
-```bash
-FLOWGAMES_USE_WANDB=false uv run --no-sync python -m \
-    experiments.foil_control.setup_v1.run agent=beacon agent.budget=6 agent.init_size=4
-```
-
-**Expect,** in about 5 minutes:
-
-1. The first lines name the foil's channel for all three devices: *Connecting to KSTX06plus on CAN channel N*, *Connecting to the load cell, node 108, on CAN channel N* and *Connecting to MyActuator on CAN channel N*. If one names another channel, stop with Ctrl+C before the propellers start.
-2. The load cell tares with the flow off, and every device reports ready.
-3. The first reset sends the joints to 0° and starts the propellers, then waits 60 s.
-4. Six poses, each held 5 s then averaged over 10 s. Before each of the last two, BEACON takes a few seconds to pick; the foil holds still meanwhile.
-5. The run resets once more and ends by itself: the joints at 0° and braked, the propellers stopped.
-
-Warnings that *MyActuator feedback timed out* for motor 22, or 19, are harmless: the run does not use the propellers' feedback. A larger `read_timeout_ms` in the `myactuator` section of `local.yaml` (say 30) quiets them.
-
-The files are in the run's folder, `results/experiments/foil_control/<date>_<time>/`:
-
-- `trials.jsonl`: 6 lines, each with 7 angles within the run's range, and finite `lift_mn`, `drag_mn`, `lift_std_mn` and `drag_std_mn`. The spreads are the noise with the flow on: larger than step 3's at rest, not hundreds of mN.
-- `boundary.csv`, `boundary_growth.csv`, `boundary.png` and `boundary_growth.png`.
-
-Then check that everything stopped:
-
-```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli release
 uv run --no-sync flowgames-pids list
 ```
 
-**Expect:** every joint *"already braked."*, and no live process.
+Stop any earlier run before using an operator tool. If it left joints active,
+use [`release`](kstx06plus-operator.md#release-brake-every-joint).
 
-## 6. The campaign
+Identify the CAN channels using [CAN channels](can-channels.md). In the
+commands below, set `FOIL_CHANNEL` to the verified channel index. If the load
+cell or propellers use a different bus, use that bus's channel for their tools.
+Runs read the device sections in `local.yaml`; operator tools take `--channel`
+explicitly. Run one tool at a time on each bus.
 
-Wait 60 s after the rehearsal's propellers stop. Over SSH, start a `tmux` session first (`tmux new -s beacon`), so the run survives a dropped connection; Ctrl+B then D leaves it running, and `tmux attach -t beacon` returns to it. Then:
+## Check the joints
+
+Listen for the configured joints, then inspect their firmware settings:
 
 ```bash
-PYTHONUNBUFFERED=1 JAX_PLATFORMS=cpu uv run --no-sync python -m \
-    experiments.foil_control.setup_v1.run agent=beacon on_overcurrent=continue \
-    2>&1 | tee -i results/beacon-campaign-$(date +%Y-%m-%d_%H-%M).log
+uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" scan
+uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" params
+uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" watch
 ```
 
-Add the campaign's own settings, for example `joint_range_deg=10` or `'propellers.prop_speeds_rpm=[-100.0,100.0]'`.
+`scan` and `watch` only listen. **`params` brakes each joint before reading it.**
+Check that every configured joint responds with angle telemetry and that its
+firmware travel limit covers the intended run's range. `_TP_` or `_ADC_`
+telemetry indicates an uncalibrated joint or assembly mode; see the
+[operator guide](kstx06plus-operator.md#scan-what-is-on-the-bus).
 
-- `JAX_PLATFORMS=cpu` keeps BEACON off the GPUs, which matters on a shared machine.
-- `tee -i` keeps the console, and with it every over-current warning, in `results/`.
-- **`on_overcurrent=continue`:** with the default `stop`, a single trip ends a campaign that cannot be resumed. With `continue`, a trip is logged (*Over-current trip on joint node N (n of 3 allowed)*) and the run carries on, but the tripped joint is braked by its firmware until it cools while BEACON records that pose as if the joint held its angle: treat a pose with a trip during it as suspect. A joint's fourth trip still ends the run (`max_overcurrent_trips`, 3 by default), to spare its winding.
+Run the self-test at a small angle, then at the intended operating range in
+both directions. Set `TEST_ANGLE_DEG` for each check:
 
-500 poses: about 15 s each plus BEACON's pick of a few seconds, so 2½ to 3 hours. `trials.jsonl` grows by one line a pose, so `wc -l` on it shows the progress, and `grep "Over-current trip"` on the log shows the trips. Every operator tool is refused while the run goes, the load cell's `watch` included.
+```bash
+uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" test --angle "$TEST_ANGLE_DEG" --both-directions
+```
 
-A joint that keeps tripping holds a pose that needs more current than its trip allows: on 2026-10-27, at a 10° range and 100 RPM, joint 103 tripped four times in 51 poses, each time while holding a pose. Try a new range or flow speed with the 6-pose run before a campaign.
+The test activates the joints. Check its settling results and confirm that
+all joints return to neutral and brake. Investigate a failed check or an
+over-current trip before increasing the range. The tool's `--help` lists
+its angle limit and settling defaults.
 
-## If something goes wrong
+## Check the load cell
 
-| What happens | What to do |
+With the propellers stopped, wait for the water to settle. Read the load
+cell's settings and watch its readings:
+
+```bash
+uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" params
+uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+```
+
+Check the parameter dump, signs, calibration mass, sampling rate and noise
+against the setup's calibration record. Tare and verify the zero:
+
+```bash
+uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" tare
+uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+```
+
+Apply a known mass to each measurement axis in turn. Check the sign, force
+magnitude and response on the unloaded axis using the
+[load-cell calibration procedure](load-cell.md#calibrate). Remove the mass
+when finished. The experiment tares again during startup, before starting
+the flow.
+
+## Check the propellers
+
+Use the motor IDs and signed speeds from the selected propeller config.
+With the motors idle, run `flowgames-myactuator --channel "$FOIL_CHANNEL"
+scan`, supplying each ID with `--motor-id`. The scan sends zero-speed commands.
+
+Use `flowgames-myactuator-test` to check motion at the intended speeds; its
+`--motor ID=RPM` option accepts each motor's ID and signed speed. This diagnostic
+reads the `myactuator` section of `local.yaml`. Confirm that feedback follows
+the commands and that all propellers stop when the diagnostic finishes.
+See the [MyActuator guide](myactuator.md#first-checks-and-expected-results)
+for the command options.
+
+While the diagnostic holds the bus, a joints tool on the same channel must
+be refused by the bus lock. When the diagnostic ends, wait for the water to
+settle before another tare. Investigate repeated feedback timeouts rather
+than treating them as confirmation that a motor is running correctly.
+
+## Run a short BEACON search
+
+Choose a small trial budget and an initial sample smaller than that budget
+so the check exercises both initialization and model-based proposals. Set
+`TRIAL_BUDGET` and `INITIAL_POSES` accordingly:
+
+```bash
+FLOWGAMES_USE_WANDB=false uv run --no-sync python -m \
+    experiments.foil_control.setup_v1.run agent=beacon \
+    agent.budget="$TRIAL_BUDGET" agent.init_size="$INITIAL_POSES"
+```
+
+Apply the same device overrides planned for the full run. For example,
+`+foil.max_angle_deg` changes the actuator limits used by BEACON, and
+`+foil.wall_limit_mm` changes the target-pose clearance. These are actuator
+settings; see the [open-loop guide](../experiments/setup_v1/open_loop_optimization.md).
+
+Check the following sequence:
+
+1. Each device logs the expected CAN channel. Stop before the propellers
+   start if a channel is wrong.
+2. The load cell tares with the flow off, then the devices report ready.
+3. Each candidate runs in its own episode. Reset brings the joints to
+   neutral, sets the propeller speeds and waits for `reset_settle_s`.
+4. The candidate is held for `agent.settle_s`, then measured for
+   `agent.window_s`.
+5. The agent finishes the run after its last evaluation, without an extra
+   reset. Shutdown stops the propellers and returns and brakes the joints.
+
+In the run's output folder, check `trials.jsonl` for the completed evaluations
+and finite force measurements. The boundary report requires enough
+nondegenerate outcomes; a small or interrupted run may not provide them.
+With `storage.enabled`, Goggles also writes events to `log.jsonl` in that
+folder, including warnings and measurements.
+
+Confirm shutdown with `flowgames-pids list` and the joints' `release` tool.
+The latter should report that the joints were already braked.
+
+## Start the full run
+
+Use the same verified configuration with the intended search budget:
+
+```bash
+uv run --no-sync python -m experiments.foil_control.setup_v1.run agent=beacon
+```
+
+For a remote session, use a terminal multiplexer so a lost SSH connection
+does not interrupt the run. Set `FLOWGAMES_USE_WANDB=false` if W&B logging is
+unwanted; local Goggles storage is controlled separately by `storage.enabled`.
+
+`on_overcurrent` belongs to the actuator configuration. Its default, `stop`,
+latches a fault on a trip and starts shutdown. If the experiment calls for
+continued operation, `+foil.on_overcurrent=continue` logs and counts trips
+while the firmware handles the affected joint. A joint exceeding
+`max_overcurrent_trips` still causes a fault. These settings can also be
+supplied through the shared `kstx06plus` configuration or its local overlay.
+
+Continued operation does not prove that a joint held its requested angle.
+Review force measurements recorded during trips against the joint feedback.
+The solver does not automatically exclude those measurements.
+
+Estimate duration from the configured budget, reset, settling and averaging
+times, allowing for proposal computation and startup. Follow completed
+trials in `trials.jsonl` and inspect trip warnings in the run log.
+
+## Troubleshooting
+
+| Symptom | Action |
 |---|---|
-| You need to stop | Ctrl+C once in the run's terminal, and wait: it sends the joints to 0°, brakes them and stops the propellers. The poses done so far stay in `trials.jsonl` |
-| A joint trips (`_OC_`) under `stop`, a joint's trips pass the cap under `continue`, or another fault | The run sends every joint to 0° and brakes it at once, then ends; it can take about two minutes to exit. BEACON keeps the poses done and draws their boundary. Check the joint moves freely before another run |
-| A joint stays active after a run | `uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli release` |
-| A propeller keeps turning | `uv run --no-sync flowgames-myactuator --channel 0 stop --motor-id 19 --motor-id 22` |
-| A tool is refused although no run is going | A FlowGames process is still alive: `uv run --no-sync flowgames-pids list`, then `kill` |
-| The run refuses to start: *"An operator tool is using CAN channel 0"* | Close the tool |
-| A run's first lines name an unexpected channel | See [CAN channels](can-channels.md): the adapters' numbers may have swapped |
+| The run needs to stop | Press Ctrl+C and wait for shutdown. Completed evaluations remain in `trials.jsonl`. |
+| A trip or another fault stops the run | The driver starts a bounded return to neutral, then brakes the joints. Inspect shutdown warnings and the affected hardware before restarting. |
+| A joint remains active | Use the joints' `release` command on its verified channel. |
+| A propeller remains active | Use `flowgames-myactuator stop` with its channel and motor ID. |
+| The bus lock refuses a tool | Check for a live run or another tool on that channel. |
+| A device uses the wrong channel | Recheck adapter identities and `local.yaml`; see [CAN channels](can-channels.md). |
 
-A campaign stopped early cannot be resumed: a new run starts again from its first pose.
+A new BEACON run starts a new search; resuming a previous run is not supported.
 
-## Record sheet
+## Record the checks
 
-| Check | Value | Last measured |
-|---|---|---|
-| Joints heard, rate | | 7, about 100 Hz |
-| Joints' current trip, dead band, travel limit | | 0.200 A, ±0.2°, ±10° on every joint (2026-10-27) |
-| Joints' noise (std) | | 0.003 to 0.006° (2026-10-18) |
-| Self-test, ±1° | / 7 | |
-| Self-test, ±5° both ways | / 7 | 7 / 7 (2026-10-27) |
-| Self-test at the run's range, if above 5° | / 7 | |
-| Load cell readings per second | | about 100 (2026-10-27) |
-| Load cell noise at rest, lift / drag (std) | | 0.32 / 0.73 mN (2026-10-27) |
-| Load cell signs and last proof mass (`params`) | | both negated, 43.2 g (2026-10-27) |
-| Known mass: lift / drag reading | | |
-| Propellers answering | | |
-| Bus guard refused the tool | | |
-| Rehearsal: lift / drag spread with the flow on | | 3 to 6 / 3 to 6 mN at 300 RPM (2026-10-27) |
-| Rehearsal: everything stopped afterwards | | |
+Keep these measurements with the setup's calibration record and run config:
+
+- adapter identities, channels and responding nodes;
+- joint travel limits, trip settings, settling results and noise;
+- load-cell calibration, zero, sampling rate and noise;
+- propeller commands, measured speeds and shutdown results;
+- short-run measurements, warnings and output directory.

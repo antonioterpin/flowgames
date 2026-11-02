@@ -207,7 +207,7 @@ def _coerce_joint_limit(
     object.__setattr__(config, field, per_joint)
 
 
-# What an over-current trip may do: end the run, or be counted and ridden.
+# Supported responses to an over-current trip.
 _OVERCURRENT_ROUTINES = ("stop", "continue")
 
 
@@ -252,10 +252,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             for a requested pose. ``None`` disables this constraint.
             Requires all foil joints so the full pose can be checked.
         on_overcurrent: What a joint's over-current trip (``_OC_``) does.
-            ``"stop"``: it is a fault, which ends the run with every joint
-            sent home and braked. ``"continue"``: it is logged and counted,
-            and the run carries on; the joint's firmware brakes it until it
-            cools, then it servos again by itself.
+            ``"stop"`` latches a fault and starts shutdown. ``"continue"``
+            logs and counts the trip while the firmware handles recovery.
         max_overcurrent_trips: Under ``"continue"``, how many trips each
             joint may have in a run; the next one is a fault.
     """

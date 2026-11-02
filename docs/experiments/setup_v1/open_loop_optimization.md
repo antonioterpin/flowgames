@@ -516,4 +516,4 @@ images. The following files are also exported for analysis:
 - [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
 - [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
 - [`shared/boundary.py`](../../../src/experiments/open_loop_optimization/shared/boundary.py)--Boundary estimation and reporting for two outputs.
-- [`foil_v1/`](../../../src/experiments/open_loop_optimization/foil_v1/)--Foil search configuration and experiment agent.
+- `src/experiments/open_loop_optimization/foil_v1/`: foil search configuration and experiment agent.

@@ -79,7 +79,7 @@ def _test_angle(value: str) -> float:
     """Parse the self-test's angle: a size above 0, at most the limit.
 
     Raises:
-        argparse.ArgumentTypeError: If it is not in (0, 10] deg.
+        argparse.ArgumentTypeError: If nonpositive or above the travel limit.
     """
     try:
         angle = float(value)
@@ -97,7 +97,7 @@ def _joint_angle(value: str) -> float:
     """Parse an angle a joint may be sent to: within the FlowGames limit.
 
     Raises:
-        argparse.ArgumentTypeError: If it is not within +/-10 deg.
+        argparse.ArgumentTypeError: If it exceeds the joint travel limit.
     """
     try:
         angle = float(value)
@@ -245,19 +245,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--angle",
         type=_joint_angle,
         required=True,
-        help="Its angle, in the foil's frame, within +/-10",
+        help=f"Geometric angle within +/-{JOINT_ANGLE_LIMIT_DEG:g} deg",
     )
     move.add_argument(
         "--tolerance",
         type=_positive_degrees,
         default=0.2,
-        help="How close counts as settled, in degrees (default: 0.2)",
+        help="How close counts as settled, in degrees (default: %(default)s)",
     )
     move.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=5.0,
-        help="How long it has to settle, in seconds (default: 5)",
+        help="How long it has to settle, in seconds (default: %(default)s)",
     )
     move.add_argument(
         "--stay",
@@ -280,19 +280,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--angle",
         type=_test_angle,
         default=JOINT_ANGLE_DEFAULT_DEG,
-        help="How far to send each joint, in degrees (default: 5)",
+        help="How far to send each joint, in degrees (default: %(default)s)",
     )
     test.add_argument(
         "--tolerance",
         type=_positive_degrees,
         default=0.2,
-        help="How close counts as settled, in degrees (default: 0.2)",
+        help="How close counts as settled, in degrees (default: %(default)s)",
     )
     test.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=5.0,
-        help="How long each joint has to settle, in seconds (default: 5)",
+        help="Settling timeout per joint, in seconds (default: %(default)s)",
     )
     test.add_argument(
         "--both-directions",

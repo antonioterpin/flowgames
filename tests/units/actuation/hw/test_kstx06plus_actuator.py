@@ -1,26 +1,8 @@
-"""KSTX06plus driver tests on a fake joint bus.
+"""KSTX06plus driver tests using a fake joint bus.
 
-The driver is the only code that turns an agent's normalized action into
-joint motion, so these tests pin its whole conversation with the firmware:
-the startup handshake (every joint heard, deactivated, then activated and
-held at once where it stands, and nothing activated when one is missing),
-the setpoint stream (the hold until the first command, then scaled and
-signed per joint, streamed every tick, ramped from the measured angle
-within each joint's own velocity and acceleration limits, refused for a
-joint that does not exist), the feedback (one geometric angle per joint,
-NaN once stale, untouched by other nodes' frames, and never the trips),
-carrying on through an over-current trip when the config says so, up to
-each joint's cap, the fault latch that turns an
-over-current trip or a refused setpoint into ``fatal()`` and sends every
-joint home and brakes it at once, the bus guard
-(the run lock on the channel, or the operator lock when the operator tool
-drives the joints, and the watchdog that stops the run when another sender
-commands a joint, directly or through the broadcast address), and the
-shutdown (neutral first, then every H-bridge off).
-
-The fake firmware (``tests/support/fake_kstx06plus.py``) answers like the
-real joints and pushes telemetry on events rather than on a clock, so a
-test can wait until every frame sent so far has been handled.
+Cover startup, motion limits, target validation, feedback, bus ownership and
+shutdown. Over-current tests check both policies, per-joint trip limits and
+fault-triggered shutdown without changing the feedback shape.
 """
 
 import re

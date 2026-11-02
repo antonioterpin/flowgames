@@ -1,13 +1,7 @@
-"""Tests for the morphing foil's shared device configs.
+"""Shared foil and load-cell configuration tests.
 
-Every foil experiment builds its joints and its load cell from
-``kstx06plus.yaml`` and ``load_cell.yaml`` in ``experiments.shared``. These
-tests pin what the two files give, through the parsers a run uses: the
-foil's 7 joints in order, in position mode, each with its mounting sign
-although the file names none, and the hard ceilings as their limits; the
-load cell at node 108 with the physical setup's measured noise; both
-publishing at the agent's 30 Hz, on one CAN bus; and no key either parser
-would drop.
+Parse the shipped settings through the runtime parsers and check joint
+identity, limits, calibration, feedback rates and unrecognized keys.
 """
 
 from __future__ import annotations

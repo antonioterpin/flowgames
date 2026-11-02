@@ -79,9 +79,16 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 
 `src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
 
-The KSTX06plus foil (`hw/kstx06plus/`) is one actuator for its 7 joints. Each feedback sample is the 7 joints' angles in degrees, each with its mounting sign applied, NaN when stale.
+The KSTX06plus foil (`hw/kstx06plus/`) reports one geometric angle per joint,
+with NaN for stale telemetry. Its actuator configuration owns joint limits,
+target-pose clearance and the over-current policy.
 
-A trip is a fault by default (`on_overcurrent: stop`): every joint goes home and is braked at once, and the run ends. With `on_overcurrent: continue`, a trip is logged and counted and the run carries on while the joint's firmware brakes it until it cools; a joint's trip past `max_overcurrent_trips` (3 by default) is a fault. The count stays in the driver: it is never in the feedback. The twin's joints never trip.
+`on_overcurrent: stop` latches a fault and starts a bounded return to neutral,
+then brakes the joints. `on_overcurrent: continue` logs and counts trips while
+the firmware handles recovery; exceeding `max_overcurrent_trips` on any joint
+still latches a fault. Counters stay in the driver, so the feedback shape is
+unchanged. The simulation backend uses the same configuration but does not
+simulate over-current trips.
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 

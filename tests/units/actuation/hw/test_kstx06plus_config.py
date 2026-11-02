@@ -1,16 +1,7 @@
-"""KSTX06plus config validation tests: required fields, coercion, limits.
+"""KSTX06plus configuration validation.
 
-The config decides which CAN nodes receive setpoints, which way each joint
-turns, how far it may move and how fast, so these tests pin that the joint
-nodes must be given explicitly; that each joint's direction sign comes from
-how the foil's joints are mounted (joint N is node 100+N: odd joints +1,
-even joints -1), as the default and as the only signs accepted, since a
-wrong sign silently mirrors a joint; that YAML lists and strings load,
-that every angle, velocity and acceleration limit stays under its hard
-ceiling, that a joint's travel defaults to 5 deg and may widen only up to
-its 10 deg ceiling, that an over-current trip stops the run unless the
-config says to carry on, and that every malformed value is refused before
-any frame can be sent.
+Cover joint addresses and signs, per-joint limits, YAML coercion, clearance,
+over-current policy and trip limits. Invalid settings fail before startup.
 """
 
 import math
