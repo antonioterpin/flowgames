@@ -6,19 +6,21 @@ in-process water channel. Clearance checks share the hardware constraint.
 
 import time
 from collections.abc import Callable, Generator
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
 from flowgames import settings
+from flowgames.actuation.hw.kstx06plus import wall as wall_module
 from flowgames.actuation.hw.kstx06plus.actuator import SETPOINT_PERIOD_S
 from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
+from flowgames.actuation.shared.kstx06plus_wall import (project_into_wall, scale_into_wall)
 from flowgames.actuation.sim.kstx06plus.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
@@ -508,3 +510,39 @@ def test_disabled_tip_limit_leaves_targets_unchanged(
     assert np.array_equal(
         feedback, np.full(len(NODES), 5.0)
     ), f"At 5 deg every joint must settle on +5 deg, got {feedback}"
+
+
+def test_projection_at_default_range_matches_hardware_geometry(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+) -> None:
+    """Projection remains active at narrow ranges and wait uses its result."""
+    twin = make_twin(wall_violation="project")
+    twin.apply(dict.fromkeys(NODES, 1.0), wait=True)
+    expected = project_into_wall(np.full(7, 5.0), 25.0, np.full(7, 5.0))
+    np.testing.assert_allclose(twin.get_feedback(), expected, atol=1e-9)
+
+
+def test_partial_projection_and_failure_are_atomic_in_simulation(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Complete partial poses and preserve targets when projection fails."""
+    twin = make_twin(max_angle_deg=10.0, wall_violation="project")
+    first = np.array([0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0])
+    twin.apply(dict(enumerate(first / 10.0)))
+    twin.apply({0: 1.0}, wait=True)
+    expected = project_into_wall((10.0, *first[1:]), 25.0, np.full(7, 10.0))
+    np.testing.assert_allclose(twin.get_feedback(), expected, atol=1e-9)
+    before = list(twin._targets)
+    monkeypatch.setattr(
+        wall_module,
+        "minimize",
+        lambda *args, **kwargs: SimpleNamespace(
+            success=False, x=np.zeros(7), message="iteration limit"
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="projection failed"):
+        twin.apply(dict.fromkeys(NODES, 1.0))
+
+    assert twin._targets == before, "Failed projection must not update targets"
