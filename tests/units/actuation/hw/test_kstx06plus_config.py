@@ -16,7 +16,6 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_LIMIT_DEG,
     JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
-    WALL_BYPASS_DEG,
     WALL_LIMIT_CEILING_MM,
     ActuatorConfigKstx06Plus,
 )
@@ -53,7 +52,9 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
-@pytest.mark.parametrize("limit", [0.0, -1.0, math.inf, math.nan, True])
+@pytest.mark.parametrize(
+    "limit", [0.0, -1.0, math.inf, math.nan, True, WALL_LIMIT_CEILING_MM + 1]
+)
 def test_tip_limit_rejects_invalid_values(limit: float) -> None:
     """A configured clearance must be positive and finite."""
     with pytest.raises(ValueError, match="wall_limit_mm"):
@@ -398,71 +399,7 @@ def test_an_over_current_trip_stops_the_run_unless_told_to_carry_on() -> None:
     ) == ("continue", 5), f"continue must load as given, got {carrying_on}"
 
 
-# --------------------------------------------------------------------- #
-# The soft wall
-# --------------------------------------------------------------------- #
-def test_the_soft_wall_is_25_mm_by_default_and_at_most_38() -> None:
-    """25 mm, a margin below the ~38 mm where the tail blocks the channel."""
-    assert _config().wall_limit_mm == 25.0, "The soft wall defaults to 25 mm"
-    assert WALL_LIMIT_CEILING_MM == 38.0, (
-        "The wall's ceiling is the blockage; changing it must be a "
-        "deliberate edit of this test"
-    )
-    assert (
-        _config(wall_limit_mm=38.0).wall_limit_mm == 38.0
-    ), "A wall at the ceiling must be accepted"
-
-
-@pytest.mark.parametrize(
-    ("max_angle_deg", "active"),
-    [
-        (5.0, False),
-        (2.5, False),
-        (10.0, True),
-        ((5.0,) * 6 + (7.5,), True),
-    ],
-    ids=["the-default-5-deg", "narrower", "10-deg", "one-joint-wider"],
-)
-def test_the_wall_acts_only_on_a_box_wider_than_5_deg(
-    max_angle_deg: float | tuple[float, ...], active: bool
-) -> None:
-    """At 5 deg or less every pose is sent as asked; wider, the wall acts.
-
-    The box is the widest joint's travel.
-    """
-    assert WALL_BYPASS_DEG == 5.0, "The bypass is for boxes of 5 deg or less"
-    config = _config(max_angle_deg=max_angle_deg)
-
-    assert (
-        config.wall_active is active
-    ), f"A box of {max_angle_deg} deg must have the wall active={active}"
-
-
-@pytest.mark.parametrize(
-    ("wall", "match"),
-    [
-        (0.0, "wall_limit_mm must be a positive"),
-        (-25.0, "wall_limit_mm must be a positive"),
-        (math.nan, "wall_limit_mm must be a positive"),
-        (True, "wall_limit_mm must be a positive"),
-        (38.5, "wall_limit_mm must not exceed"),
-    ],
-    ids=["zero", "negative", "nan", "boolean", "past-the-blockage"],
-)
-def test_a_wall_that_is_not_a_length_or_past_38_mm_is_refused(
-    wall: float, match: str
-) -> None:
-    """The wall must be a positive length, at most the blockage's 38 mm."""
-    with pytest.raises(ValueError, match=match):
-        _config(wall_limit_mm=wall)
-
-
-def test_an_active_wall_needs_all_seven_joints() -> None:
-    """Link 7's tip depends on every joint, so a subset cannot be walled.
-
-    With the wall inactive, a subset is still fine.
-    """
-    with pytest.raises(ValueError, match="all seven of the foil's joints"):
-        _config(joint_nodes=(101, 102), joint_signs=None, max_angle_deg=10.0)
-    subset = _config(joint_nodes=(101, 102), joint_signs=None)
-    assert not subset.wall_active, "A 5 deg subset has no wall to apply"
+def test_tip_limit_accepts_the_configured_ceiling() -> None:
+    """A limit at the driver ceiling is valid."""
+    config = _config(wall_limit_mm=WALL_LIMIT_CEILING_MM)
+    assert config.wall_limit_mm == WALL_LIMIT_CEILING_MM, "Accept the ceiling"

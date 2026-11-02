@@ -1,12 +1,7 @@
-"""The foil's soft wall: a pose scaled toward neutral until link 7's tip fits.
+"""Uniform target-pose scaling for both KSTX06plus backends.
 
-The soft wall keeps link 7's tip within ``wall_limit_mm`` of the foil's
-centreline, either side. A pose whose tip already fits is sent as it is. One
-past it is scaled toward neutral, every joint by the same factor: the largest
-factor that keeps the tip within the wall, so the pose keeps each joint's
-sign and the joints' proportions, and stays within its box. Neutral always
-fits, and as a pose is scaled up from neutral its tip crosses the wall once,
-so halving the factor finds where.
+Scaling preserves joint-angle signs and ratios. It constrains the final
+link tip at the target pose, not the path taken to reach it.
 """
 
 from __future__ import annotations
@@ -17,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
 from flowgames.logging import log_value, logging_state
 
 # The scale factor is found to within this, always on the wall's inside.
@@ -30,31 +25,26 @@ def scale_into_wall(
     """Scales a pose toward neutral until link 7's tip is within the wall.
 
     Args:
-        joint_angles_deg: The seven joint angles, joint 1 first, in the
-            foil's degrees, each joint's mounting sign already applied.
+        joint_angles_deg: Joint angles in geometric degrees, in joint order.
         wall_limit_mm: How far link 7's tip may reach either side of the
             centreline, mm.
 
     Returns:
         The pose to send, a new array, and the factor it was scaled by: 1.0
-        when the pose fits as it is, else the largest factor that fits, to
-        within ``WALL_SCALE_TOLERANCE``.
+        when the pose fits. Otherwise, bisect an interval whose endpoints
+        are inside and outside the limit, until its width is at most
+        ``WALL_SCALE_TOLERANCE``, and return the inside endpoint. The tip
+        need not move monotonically with scale; this finds a boundary,
+        without claiming the largest feasible factor.
 
     Raises:
         ValueError: If the pose is not 7 finite angles, or the wall is not a
             positive finite length.
     """
-    # The chain geometry lives with the simulated foil, whose package imports
-    # the joints' driver. Importing it at first use rather than with this
-    # module lets the driver import this module without an import cycle.
-    from flowgames.actuation.sim.kstx06plus.foil import (  # noqa: PLC0415
-        link_tip_mm,
-    )
-
     pose = np.array(joint_angles_deg, dtype=float)
-    if pose.shape != (len(FOIL_JOINT_NODES),) or not np.all(np.isfinite(pose)):
+    if pose.shape != (N_JOINTS,) or not np.all(np.isfinite(pose)):
         raise ValueError(
-            f"scale_into_wall needs {len(FOIL_JOINT_NODES)} finite joint "
+            f"scale_into_wall needs {N_JOINTS} finite joint "
             f"angles in degrees, got {joint_angles_deg!r}."
         )
     if (
@@ -84,11 +74,9 @@ def scale_into_wall(
 
 
 class SoftWall:
-    """One driver's soft wall: it fits each pose, and says when it scales.
+    """Scale target poses and log each factor during an episode.
 
-    Every pose's factor is logged as an episodic ``<name>/wall_scale``, 1
-    when the pose fits as it is, and the first pose the wall scales is said
-    once.
+    Log the first scaled target once through the driver's summary logger.
     """
 
     def __init__(self, name: str, wall_limit_mm: float, logger: Any) -> None:
@@ -98,7 +86,7 @@ class SoftWall:
             name: The driver's name, which prefixes the logged factor.
             wall_limit_mm: How far link 7's tip may reach either side of
                 the centreline, mm.
-            logger: Says the first scaled pose.
+            logger: Summary logger for the first scaled target.
         """
         self._name = name
         self._wall_limit_mm = wall_limit_mm
@@ -130,8 +118,8 @@ class SoftWall:
         if factor < 1.0 and not self._scaled_yet:
             self._scaled_yet = True
             self._logger.info(
-                f"The soft wall scaled a pose by {factor:.3f} to keep link "
-                f"7's tip within {self._wall_limit_mm:g} mm; every pose's "
-                f"factor is logged as {self._name}/wall_scale."
+                f"Scaled target pose by {factor:.3f} for "
+                f"wall_limit_mm={self._wall_limit_mm:g} mm. "
+                f"Episode metric: {self._name}/wall_scale."
             )
         return pose, factor

@@ -297,7 +297,11 @@ def test_oracle_requires_a_pose_within_the_configured_clearance() -> None:
     past = [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0]
     foil = load_shared_config("kstx06plus", overrides={"max_angle_deg": 10.0})
     with pytest.raises(ValueError, match="pose_deg"):
-        build_pose_oracle_config(pose_deg=past, foil_config=foil, obs_polling_freq=90.0)
+        build_pose_oracle_config(
+            pose_deg=past, foil_config=foil, obs_polling_freq=90.0
+        )
     foil["wall_limit_mm"] = None
-    config = build_pose_oracle_config(pose_deg=past, foil_config=foil, obs_polling_freq=90.0)
-    assert config["pose_deg"] == past
+    config = build_pose_oracle_config(
+        pose_deg=past, foil_config=foil, obs_polling_freq=90.0
+    )
+    assert config["pose_deg"] == past, "A disabled tip limit allows this pose"

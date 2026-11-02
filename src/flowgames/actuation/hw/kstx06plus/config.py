@@ -252,7 +252,9 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         startup_timeout_s: Upper bound on each wait during startup, such as
             for every joint's first telemetry.
         wall_limit_mm: Maximum lateral displacement of the final link tip
-            for a requested pose. ``None`` disables this constraint.
+            for a target pose, capped at ``WALL_LIMIT_CEILING_MM``. Targets
+            beyond the limit are scaled uniformly toward neutral. ``None``
+            disables this constraint.
             Requires all foil joints so the full pose can be checked.
         on_overcurrent: What a joint's over-current trip (``_OC_``) does.
             ``"stop"`` latches a fault and starts shutdown. ``"continue"``
@@ -278,11 +280,6 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     wall_limit_mm: float | None = None
     on_overcurrent: str = "stop"
     max_overcurrent_trips: int = 3
-
-    @property
-    def wall_active(self) -> bool:
-        """Whether a lateral tip limit is configured."""
-        return self.wall_limit_mm is not None
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters.

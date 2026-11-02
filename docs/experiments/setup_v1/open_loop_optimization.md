@@ -440,9 +440,11 @@ Joint angles follow the actuator's `max_angle_deg` configuration, with
 grid spacing set by `grid_step` in degrees. The shared
 [`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
 sets `wall_limit_mm`, the maximum lateral distance from the final link tip
-to the channel centerline. Both actuator backends validate requested poses
-against this limit, and BEACON uses the same check to filter candidates.
-Clearance is checked at each target pose.
+to the channel centerline. Both actuator backends scale targets that exceed
+this limit uniformly toward neutral. BEACON filters candidates using the
+same limit to select feasible poses. The pose oracle
+rejects a pose that would need scaling. During an episode, the actuator logs
+the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 
 Simulation and hardware use the same entry point:
 

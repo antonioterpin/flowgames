@@ -1,20 +1,7 @@
-"""Tests for the simulated KSTX06plus: the joints' twin and the foil it pushes.
+"""Simulated foil motion, target scaling and geometry publication.
 
-In simulation the KSTX06plus is a twin that moves like the real joints and
-tells the water channel what shape the foil is. These tests pin both
-halves. The motion: a command settles on the same target the hardware
-would aim for, in geometric degrees; each joint ramps there within its own
-velocity and acceleration limits, through the same online trajectory
-generator; ``wait=True`` and ``stop()`` behave as on the hardware; a
-pose past the soft wall settles scaled into it on a box wider than 5 deg,
-as on the hardware, and is sent as asked at 5 deg; and a flip mask unlike
-the foil's mounting is refused, since a wrong sign would otherwise go
-unseen. The push: once per 10 ms tick while the joints move,
-and only then, the twin pushes the joint angles and the foil's shape at
-those angles to a real in-process channel server, starting with the
-neutral foil. ``shape_payload`` gives that push
-for any pose without a twin or a channel, and every push is exactly it,
-so a pose scored offline is scored as in a run.
+Check joint limits, waits and shutdown, plus geometry updates through an
+in-process water channel. Clearance checks share the hardware constraint.
 """
 
 import time
@@ -31,7 +18,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.hw.kstx06plus.wall import scale_into_wall
+from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
 from flowgames.actuation.sim.kstx06plus.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
@@ -60,22 +47,30 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
 
 
 @pytest.mark.parametrize("direction", [-1.0, 1.0])
-def test_tip_limit_rejects_partial_command_without_changing_targets(
-    direction: float, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("limits", "wall_mm"),
+    [
+        ((2.5,) * 7, 10.0),
+        ((5.0,) * 7, 25.0),
+        ((2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0), 25.0),
+    ],
+    ids=["narrow", "default-range", "per-joint"],
+)
+def test_tip_limit_scales_partial_commands_at_every_joint_range(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+    direction: float,
+    limits: tuple[float, ...],
+    wall_mm: float,
 ) -> None:
-    """The simulated node applies the same full-pose constraint as hardware."""
-    monkeypatch.setattr(settings, "CHANNEL_RPC", None)
-    actuator = ActuatorSimKstx06Plus(_config(wall_limit_mm=25.0))
-    try:
-        actuator.apply({0: direction})
-        before = list(actuator._targets)
-        with pytest.raises(ValueError, match="wall_limit_mm"):
-            actuator.apply({node: direction for node in NODES[1:]})
-        assert actuator._targets == before, "Rejected commands must be atomic"
-        actuator.apply(dict.fromkeys(NODES, 0.0))
-        assert all(t == 0.0 for t in actuator._targets), "Neutral is valid"
-    finally:
-        actuator.stop()
+    """Scale the complete pose, including targets not named in the command."""
+    actuator = make_twin(max_angle_deg=limits, wall_limit_mm=wall_mm)
+    actuator.apply({0: direction})
+    actuator.apply({node: direction for node in NODES[1:]})
+    expected, factor = scale_into_wall(direction * np.array(limits), wall_mm)
+    assert factor < 1.0, "The test pose must need scaling"
+    np.testing.assert_allclose(actuator._targets, expected)
+    actuator.apply(dict.fromkeys(NODES, 0.0))
+    np.testing.assert_array_equal(actuator._targets, np.zeros(len(NODES)))
 
 
 def _wait_until(
@@ -485,8 +480,8 @@ _PAST_WALL = (9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0)
 def test_the_twin_scales_a_pose_past_the_wall(
     make_twin: Callable[..., ActuatorSimKstx06Plus],
 ) -> None:
-    """At a 10 deg box the twin settles on the pose scaled into 25 mm."""
-    twin = make_twin(max_angle_deg=10.0)
+    """The simulation settles on the scaled target pose."""
+    twin = make_twin(max_angle_deg=10.0, wall_limit_mm=25.0)
 
     twin.apply(
         {i: angle / 10.0 for i, angle in enumerate(_PAST_WALL)}, wait=True
@@ -501,11 +496,11 @@ def test_the_twin_scales_a_pose_past_the_wall(
     )
 
 
-def test_the_twin_sends_every_pose_as_asked_at_5_deg(
+def test_disabled_tip_limit_leaves_targets_unchanged(
     make_twin: Callable[..., ActuatorSimKstx06Plus],
 ) -> None:
-    """The bypass, as on the hardware: every joint at +5 deg, unscaled."""
-    twin = make_twin()
+    """Disabling the tip limit leaves the requested pose unchanged."""
+    twin = make_twin(wall_limit_mm=None)
 
     twin.apply({i: 1.0 for i in range(len(NODES))}, wait=True)
 

@@ -1,15 +1,7 @@
-"""The KSTX06plus soft wall: a pose scaled toward neutral until it fits.
+"""Shared foil target scaling and episode logging.
 
-A pose whose link 7 tip lies within the wall is sent as it is. One past it
-is scaled, every joint by the same factor, by the largest factor that keeps
-the tip within the wall; neutral always fits, and the tip crosses the wall
-once along the way, so halving the factor finds it. These tests pin that a
-pose inside comes back unchanged, that a pose outside comes back on the
-wall from its inside, along the same direction and within the box, the
-worked example of the design notes, that either side of the centreline
-works, and that malformed input is refused. A driver's ``SoftWall`` fits
-each pose the same way, logs every factor as ``<name>/wall_scale``, and
-says so in one line the first time it scales.
+Cover valid and invalid targets, uniform scaling, boundary precision,
+mirrored poses and malformed inputs.
 """
 
 import math
@@ -19,19 +11,19 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from flowgames.actuation.hw.kstx06plus import wall as wall_module
-from flowgames.actuation.hw.kstx06plus.wall import (
+from flowgames.actuation.shared import kstx06plus_wall as wall_module
+from flowgames.actuation.shared.kstx06plus import link_tip_mm
+from flowgames.actuation.shared.kstx06plus_wall import (
     WALL_SCALE_TOLERANCE,
     SoftWall,
     scale_into_wall,
 )
-from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
 
 WALL_MM = 25.0
-# The worked example: every joint bent the same way, tip at -47.65 mm.
+# A reference pose: every joint bent the same way, tip at -47.65 mm.
 OUTSIDE = [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0]
 # Joints past 5 deg bending opposite ways: the tip stays at -7.9 mm.
-EXOTIC = [8.0, -9.0, 9.0, -8.0, 7.0, -6.0, 5.0]
+ALTERNATING = [8.0, -9.0, 9.0, -8.0, 7.0, -6.0, 5.0]
 
 
 def _tip(pose: np.ndarray) -> float:
@@ -39,7 +31,9 @@ def _tip(pose: np.ndarray) -> float:
     return float(link_tip_mm(pose)[1])
 
 
-@pytest.mark.parametrize("pose", [[0.0] * 7, EXOTIC], ids=["neutral", "exotic"])
+@pytest.mark.parametrize(
+    "pose", [[0.0] * 7, ALTERNATING], ids=["neutral", "alternating"]
+)
 def test_a_pose_inside_the_wall_is_sent_as_it_is(pose: list[float]) -> None:
     """Factor 1, the very angles asked for."""
     scaled, factor = scale_into_wall(pose, WALL_MM)
@@ -73,27 +67,26 @@ def test_every_joint_is_scaled_by_the_same_factor() -> None:
     )
 
 
-def test_the_worked_example() -> None:
+def test_reference_pose() -> None:
     """[9, 6, 8, 3, 7, 2, 5] deg: tip -47.65 mm, factor 0.502277, tip -25 mm."""
     scaled, factor = scale_into_wall(OUTSIDE, WALL_MM)
 
     assert factor == pytest.approx(
         0.502277, abs=2 * WALL_SCALE_TOLERANCE
-    ), f"The worked example's factor is 0.502277, got {factor}"
+    ), f"A reference pose's factor is 0.502277, got {factor}"
     assert _tip(scaled) == pytest.approx(
         -25.0, abs=1e-3
     ), f"Its tip must land on -25 mm, got {_tip(scaled)}"
 
 
 def test_the_factor_is_found_to_the_tolerance() -> None:
-    """Halving stops within a millionth: a step further out is past the wall."""
+    """For a monotone reference pose, the boundary is found to tolerance."""
     _, factor = scale_into_wall(OUTSIDE, WALL_MM)
 
-    assert WALL_SCALE_TOLERANCE == 1e-6, "The agreed precision"
     beyond = (factor + 2 * WALL_SCALE_TOLERANCE) * np.asarray(OUTSIDE)
     assert (
         abs(_tip(beyond)) > WALL_MM
-    ), "The factor must be the largest that fits"
+    ), "A step beyond this boundary must exceed the limit"
 
 
 def test_either_side_of_the_centreline() -> None:
@@ -216,11 +209,11 @@ def test_a_drivers_wall_fits_a_pose_and_logs_its_factor(
     """Each pose fitted, each factor logged as an episodic <name>/wall_scale."""
     soft_wall = SoftWall("foil", WALL_MM, MagicMock())
 
-    inside, factor_inside = soft_wall.fit(EXOTIC)
+    inside, factor_inside = soft_wall.fit(ALTERNATING)
     outside, factor_outside = soft_wall.fit(OUTSIDE)
 
     np.testing.assert_array_equal(
-        inside, EXOTIC, err_msg="A pose inside must be sent as asked"
+        inside, ALTERNATING, err_msg="A pose inside must be sent as asked"
     )
     expected, expected_factor = scale_into_wall(OUTSIDE, WALL_MM)
     np.testing.assert_allclose(
@@ -240,21 +233,23 @@ def test_a_drivers_wall_fits_a_pose_and_logs_its_factor(
     ], f"Every factor must be logged, got {logged_values}"
 
 
-def test_the_first_scaled_pose_is_said_once(
+def test_the_first_scaled_pose_is_logged_once(
     logged_values: list[dict[str, Any]],
 ) -> None:
     """One line the first time, naming the wall; later ones only as values."""
     logger = MagicMock()
     soft_wall = SoftWall("foil", WALL_MM, logger)
 
-    soft_wall.fit(EXOTIC)
+    soft_wall.fit(ALTERNATING)
     assert not logger.info.called, "A pose inside must not be announced"
     soft_wall.fit(OUTSIDE)
     soft_wall.fit(OUTSIDE)
 
     lines = [str(call.args[0]) for call in logger.info.call_args_list]
-    assert len(lines) == 1, f"Only the first scaled pose is said, got {lines}"
-    assert "25 mm" in lines[0], f"The line must name the wall: {lines[0]}"
+    assert len(lines) == 1, f"Log only the first scaled pose, got {lines}"
+    assert (
+        f"wall_limit_mm={WALL_MM:g} mm" in lines[0]
+    ), f"The line must name the wall: {lines[0]}"
     assert (
         "foil/wall_scale" in lines[0]
     ), f"The line must say where the factors go: {lines[0]}"

@@ -38,9 +38,8 @@ from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.hw.kstx06plus.wall import SoftWall
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -131,7 +130,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         Args:
             command: Joint key -> normalized angle in [-1, 1]. Keys are
                 positions 0..6 or, when every key is a joint node, nodes;
-                unlisted joints keep their targets.
+                unlisted joints keep their targets unless the complete pose
+                needs scaling to satisfy the tip limit.
             wait: See :meth:`apply`.
 
         Returns:
@@ -141,27 +141,20 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             ValueError: If a key names no joint; then nothing is changed.
         """
         targets = self._to_targets(command)
-        if self._soft_wall is not None and targets:
-            targets = self._fit_wall(self._soft_wall, targets)
         with self._state:
-            candidate = list(self._targets)
+            if self._soft_wall is not None and targets:
+                targets = self._fit_wall(self._soft_wall, targets)
             for joint, target in targets.items():
-                candidate[joint] = target
-            if not tip_within_limit(candidate, self.config.wall_limit_mm):
-                raise ValueError(
-                    "Requested foil pose exceeds wall_limit_mm "
-                    f"({self.config.wall_limit_mm} mm)."
-                )
-            self._targets = candidate
+                self._targets[joint] = target
         if wait and targets:
             self._wait_until_landed(targets)
         return {}
 
     @functools.cached_property
     def _soft_wall(self) -> SoftWall | None:
-        """The soft wall, as on the hardware, when the box needs it."""
+        """The configured target-pose limit, shared with hardware."""
         config = cast(ActuatorConfigKstx06Plus, self.config)
-        if not config.wall_active:
+        if config.wall_limit_mm is None:
             return None
         return SoftWall(config.name, config.wall_limit_mm, self._summary_logger)
 
@@ -170,8 +163,9 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     ) -> dict[int, float]:
         """Scales the pose a command makes into the soft wall.
 
-        Link 7's tip depends on every joint, so the command's targets are
-        completed with the other joints' before the wall fits them.
+        Called while holding ``_state`` so fitting and target updates
+        are atomic. Complete the partial command with existing targets
+        before scaling.
 
         Args:
             wall: The twin's soft wall.
@@ -183,8 +177,7 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             else every joint's, scaled.
         """
         nodes = self.joint_nodes
-        with self._state:
-            completed = list(self._targets)
+        completed = list(self._targets)
         for joint, target in targets.items():
             completed[joint] = target
         pose = [completed[nodes.index(node)] for node in FOIL_JOINT_NODES]
