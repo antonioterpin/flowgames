@@ -40,6 +40,11 @@ class FlowGamesFSM:
         self._async_action_ids = frozenset(
             a for a in self._agent_ids if agents_config.agents[a].async_actions
         )
+        self._reuse_obs_ids = frozenset(
+            a
+            for a in self._agent_ids
+            if agents_config.agents[a].reuse_observations
+        )
         self._obs_sync_agent_ids = tuple(
             a for a in self._agent_ids if a not in self._async_obs_ids
         )
@@ -127,6 +132,9 @@ class FlowGamesFSM:
             # poll since its last complete delivery (drives pending).
             # (_obs_counts deliberately does NOT reset here: it is cumulative
             # for the FSM's lifetime.)
+            self._obs_available: dict[str, set[str]] = {
+                agent_id: set() for agent_id in self._reuse_obs_ids
+            }
             self._shown: dict[str, set[str]] = {
                 agent_id: set() for agent_id in self._agent_ids
             }
@@ -289,6 +297,15 @@ class FlowGamesFSM:
 
         return FSMOutcome(FSMOutcomeType.NO_OP)
 
+    def _record_async_observation(self, agent_id: str, topic: str) -> None:
+        """Record freshness and availability while holding the FSM lock."""
+        self._obs_received[agent_id].add(topic)
+        if agent_id in self._reuse_obs_ids:
+            self._obs_available[agent_id].add(topic)
+        self._shown[agent_id].discard(topic)
+        counts = self._obs_counts[agent_id]
+        counts[topic] = counts.get(topic, 0) + 1
+
     def on_observation_received(self, topic: str) -> list[FSMOutcome]:
         """Handle observation received event.
 
@@ -322,10 +339,7 @@ class FlowGamesFSM:
             # "shown", so the topic counts as fresh again on the next poll.
             for agent_id in self._async_obs_ids:
                 if topic in self._obs_required[agent_id]:
-                    self._obs_received[agent_id].add(topic)
-                    self._shown[agent_id].discard(topic)
-                    counts = self._obs_counts[agent_id]
-                    counts[topic] = counts.get(topic, 0) + 1
+                    self._record_async_observation(agent_id, topic)
 
             for agent_id, phase in self._phase.items():
                 if agent_id in self._async_obs_ids:
@@ -399,8 +413,13 @@ class FlowGamesFSM:
                 obs_received = self._obs_received[agent_id]
                 reward_received = self._reward_received[agent_id]
                 seen = self._shown[agent_id]
+                available = (
+                    self._obs_available[agent_id]
+                    if agent_id in self._reuse_obs_ids
+                    else obs_received
+                )
                 complete = (
-                    obs_received == self._obs_required[agent_id]
+                    available == self._obs_required[agent_id]
                     and self._reward_required[agent_id] == reward_received
                 )
                 fresh = tuple(sorted(obs_received - seen))

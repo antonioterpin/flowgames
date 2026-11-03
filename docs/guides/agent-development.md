@@ -265,3 +265,12 @@ When creating new workflows:
 1. Create the file in `docs/workflows/`
 2. Add a link to `docs/index.md`
 3. No need to create wrapper files in `.agent/workflows/` or `.github/prompts/` unless you're adding a new agent type
+
+## Computation-driven experiment timing
+
+The environment can enforce independent minimum intervals for observation
+requests and action dispatch, and optionally return a scalar age for each
+observation topic. Use async observations/actions with cached-observation
+delivery to run as fast as those intervals and the policy computation permit.
+See [agent configuration](../experiments/configs/agents.md) for a complete
+example, startup/reset behavior, wrapper shapes, and timeout settings.

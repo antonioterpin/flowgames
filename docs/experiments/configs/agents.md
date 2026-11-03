@@ -9,7 +9,7 @@ Agent configuration specifies how agents interact with the environment: their ob
 Agent configuration is built using `AgentsConfig.make()` (defined in `src/flowgames/agents/types.py`), which takes four main inputs:
 
 1. **Game config** -- Maps agent IDs to reward function identifiers
-2. **Observation specs** -- Maps agent IDs to lists of topic names they observe
+2. **Observation specs** -- Maps agent IDs to topic lists or topic-to-age-flag mappings
 3. **Filters config** (optional) -- Per-agent observation and action filters applied at runtime
 4. **Video logs** (optional) -- Topics to record as videos for visualization
 
@@ -64,6 +64,99 @@ obs_specs = {
 Topics are strings that match the topics published by your nodes (defined in the network config).
 
 Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)` mapping (agent ID → topic list). Declare reward dependencies explicitly, even when already in `obs_spec`.
+
+### Optional per-topic age observations
+
+A topic list keeps the existing observation layout. To include staleness, use
+an equivalent mapping with a boolean for each topic:
+
+```python
+obs_specs = {
+    "agent0": {"vision.flow": True, "motor.speed": False},
+}
+```
+
+`True` adds a scalar float under `<topic>_age_s` to `feedback["observation"]`.
+For example, `vision.flow_age_s = 0.12` means the environment received the
+cached flow value 120 ms before the observation snapshot. `False` emits only
+the value. Lists are equivalent to all flags being false.
+
+Ages use the environment's monotonic wall clock. They measure time since the
+**last accepted value for that topic**, not time since the agent's previous
+poll, and not sensor acquisition time or transport latency. Each value and its
+receipt timestamp belong to the same state snapshot. New samples reset their
+own ages; repeated reads do not. Action topics and the environment clock topic
+use the same mechanism. Episode reset clears both values and timestamps.
+Absent topics in partial observations have no value or age entry.
+
+Age keys cannot collide with real observation keys. They are derived values,
+so do not subscribe to them in the network config or include them in
+`reward_spec`. Existing `obs_freshness` and `obs_counts` metadata continue to
+refer only to source topics; elapsed age and per-agent freshness are distinct.
+Observation filters transform source values and leave the ages in seconds.
+
+For Gym/Gymnasium wrappers, explicitly add each enabled age to `obs_shapes`,
+for example `{"vision.flow": (64, 64, 2), "vision.flow_age_s": (),
+"motor.speed": (1,)}`. Scalar shape `()` contributes one number to flattened
+observations. Include every enabled age so the returned dictionary matches
+the advertised observation space.
+
+### Pace agents by elapsed time and computation
+
+Set independent per-agent minimum intervals (seconds, finite and non-negative):
+
+```python
+agents = AgentsConfig.make(
+    obs_barrier=False,
+    env_agent_rpc_port=2500,
+    env_agent_server_name="flowgames.agent.server",
+    game={"agent0": "zero_reward"},
+    obs_specs={"agent0": {"vision.flow": True, "motor.speed": True}},
+    async_obs_agents={"agent0"},
+    async_action_agents={"agent0"},
+    reuse_observations_agents={"agent0"},
+    min_obs_intervals_s={"agent0": 0.02},
+    min_action_intervals_s={"agent0": 0.05},
+)
+```
+
+The same options on `AgentConfig` are `min_obs_interval_s`,
+`min_action_interval_s`, and `reuse_observations`. `AgentConfig.update()` and
+`AgentSpec`/`build_agents_config()` preserve them. Omitted intervals default
+to zero, and omitted age flags/cached-observation mode retain existing behavior.
+
+An early `get_obs` call waits until its observation interval has elapsed.
+An early `perform_action` waits until its action interval has elapsed since
+that agent's previous action dispatch completed. The first call/action of an
+episode is immediate. Computation, transport, and environment processing count
+toward elapsed time: a policy that takes 80 ms to compute its next action needs
+no extra wait with a 50 ms action minimum. There is no fixed-rate scheduler or
+catch-up burst. Zero removes that interval's delay. Pending calls are serialized
+per agent and operation; observation and action RPCs have separate worker pools.
+Agents should keep at most one outstanding request per operation.
+
+`reuse_observations=True` requires `async_obs=True`. It waits for every
+observation and reward topic to arrive once after reset, then permits complete
+observations using the latest cached samples. Each complete poll computes a
+reward, even if every sample is stale. Before bootstrap, partial observations
+retain the usual no-reward behavior. A slow sensor therefore does not impose
+its rate on the policy once bootstrap finishes. Use age observations when the
+policy needs to distinguish old measurements.
+
+Without `reuse_observations`, the original fresh-topic requirement still
+applies. Synchronous observations also retain the FSM's observation/action
+cycle and optional cross-agent barrier. Synchronous actions still wait for the
+action barrier, so those settings can slow an agent further. The fully async,
+cached configuration above makes the intervals and actual computation/transport
+costs determine the pace. Existing clock-topic experiments keep their behavior;
+choose fresh observations when clock ticks should continue to gate each step.
+
+Episode transitions and shutdown interrupt pacing waits immediately and use the
+existing done/readiness handshake; waiting actions are rejected without being
+published. RPC timeouts in custom agents and wrappers must exceed the configured
+intervals plus processing/transport time. Wrapper polling frequency still
+controls retries for not-ready/partial feedback; it adds no sleep after a
+complete observation. No timing limit is imposed on sensor publishers.
 
 ### Example from drag_control
 
@@ -259,8 +352,8 @@ agents_config = AgentsConfig.make(
     # Configuration
     game: str | dict[str, str],            # Path to YAML file or dict mapping
                                            # agent IDs to reward fns
-    obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to
-                                           # observation topics
+    # Agent IDs to topic lists or per-topic age flags
+    obs_specs: dict[str, list[str] | dict[str, bool]],
     reward_specs: dict[str, list[str]] | None = None,  # Per-agent reward topics
     filters_config: dict | str | None = None,      # Path to YAML file or dict
                                                    # (optional)
@@ -271,6 +364,9 @@ agents_config = AgentsConfig.make(
     async_action_agents: set[str] | None = None,     # Agent IDs whose actions
                                                      # apply immediately
                                                      # (per-agent)
+    reuse_observations_agents: set[str] | None = None,
+    min_obs_intervals_s: dict[str, float] | None = None,
+    min_action_intervals_s: dict[str, float] | None = None,
 )
 ```
 

@@ -7,7 +7,7 @@ configurations from declarative configuration files (YAML or dict).
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -16,6 +16,37 @@ import goggles as gg
 from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
 
 load_configuration = gg.load_configuration
+
+# A topic list keeps the original behavior. A mapping opts individual topics
+# into a derived scalar age observation without changing topic iteration.
+ObservationSpec = list[str] | dict[str, bool]
+
+
+def observation_age_key(topic: str) -> str:
+    """Return the derived observation key for a topic's age in seconds."""
+    return f"{topic}_age_s"
+
+
+def _validate_obs_spec(spec: ObservationSpec) -> None:
+    """Reject invalid age flags and collisions with derived observation keys."""
+    if not isinstance(spec, (list, dict)):
+        raise ValueError(
+            "obs_spec must be a list or a topic-to-boolean mapping"
+        )
+    if not all(isinstance(topic, str) for topic in spec):
+        raise ValueError("All observation topics in obs_specs must be strings.")
+    if isinstance(spec, dict):
+        if not all(isinstance(flag, bool) for flag in spec.values()):
+            raise ValueError("obs_spec age flags must be booleans")
+        collisions = {
+            observation_age_key(topic)
+            for topic, enabled in spec.items()
+            if enabled and observation_age_key(topic) in spec
+        }
+        if collisions:
+            raise ValueError(
+                f"Observation age key collision: {sorted(collisions)}"
+            )
 
 
 @dataclass(frozen=True)
@@ -92,7 +123,15 @@ class AgentConfig:
     """Configuration for a single agent in FlowGames.
 
     Attributes:
-        obs_spec: The observation specification for the agent.
+        obs_spec: Topic names, or a topic-to-boolean mapping. True adds a
+            scalar ``<topic>_age_s`` observation, measured since env receipt.
+        min_obs_interval_s: Minimum wall seconds between observation requests.
+            Zero disables this pacing limit.
+        min_action_interval_s: Minimum wall seconds between applied actions.
+            Zero disables this pacing limit.
+        reuse_observations: For async observations, allow complete deliveries
+            using cached values after every required topic arrives once per
+            episode. Freshness metadata still distinguishes new/stale values.
         reward_fn: The reward function identifier for the agent.
         reward_spec: Topics required once per episode for reward.
         obs_filters:
@@ -123,7 +162,7 @@ class AgentConfig:
             observation derived from the environment's episode clock.
     """
 
-    obs_spec: list[str] = field(default_factory=list)
+    obs_spec: ObservationSpec = field(default_factory=list)
     reward_spec: list[str] = field(default_factory=list)
     reward_fn: str = "zero_reward"
     obs_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
@@ -134,9 +173,26 @@ class AgentConfig:
     async_obs: bool = False
     async_actions: bool = False
     phase_clock_hz: float | None = None
+    min_obs_interval_s: float = 0.0
+    min_action_interval_s: float = 0.0
+    reuse_observations: bool = False
 
     def __post_init__(self) -> None:
-        """Validate the optional phase-clock frequency."""
+        """Validate observation metadata, pacing, and phase-clock settings."""
+        _validate_obs_spec(self.obs_spec)
+        for name in ("min_obs_interval_s", "min_action_interval_s"):
+            interval = getattr(self, name)
+            if (
+                isinstance(interval, bool)
+                or not isinstance(interval, (int, float))
+                or not math.isfinite(interval)
+                or interval < 0.0
+            ):
+                raise ValueError(f"{name} must be a non-negative finite number")
+        if not isinstance(self.reuse_observations, bool):
+            raise ValueError("reuse_observations must be a boolean")
+        if self.reuse_observations and not self.async_obs:
+            raise ValueError("reuse_observations requires async_obs=True")
         frequency = self.phase_clock_hz
         if frequency is None:
             return
@@ -160,7 +216,7 @@ class AgentConfig:
     def update(
         self,
         *,
-        obs_spec: list[str] | None = None,
+        obs_spec: ObservationSpec | None = None,
         reward_spec: list[str] | None = None,
         reward_fn: str | None = None,
         obs_filters: dict[str, Callable[[Any], Any]] | None = None,
@@ -169,6 +225,9 @@ class AgentConfig:
         async_obs: bool | None = None,
         async_actions: bool | None = None,
         phase_clock_hz: float | None | Any = UNSPECIFIED,
+        min_obs_interval_s: float | None = None,
+        min_action_interval_s: float | None = None,
+        reuse_observations: bool | None = None,
     ) -> AgentConfig:
         """Update the AgentConfig with new values.
 
@@ -182,6 +241,9 @@ class AgentConfig:
             async_obs: New async-observations flag.
             async_actions: New async-actions flag.
             phase_clock_hz: New optional phase-clock frequency.
+            min_obs_interval_s: New minimum observation-request interval.
+            min_action_interval_s: New minimum applied-action interval.
+            reuse_observations: New cached-observation delivery flag.
 
         Returns:
             AgentConfig: A new instance of AgentConfig with updated values.
@@ -207,6 +269,21 @@ class AgentConfig:
                 if async_actions is not None
                 else self.async_actions
             ),
+            min_obs_interval_s=(
+                self.min_obs_interval_s
+                if min_obs_interval_s is None
+                else min_obs_interval_s
+            ),
+            min_action_interval_s=(
+                self.min_action_interval_s
+                if min_action_interval_s is None
+                else min_action_interval_s
+            ),
+            reuse_observations=(
+                self.reuse_observations
+                if reuse_observations is None
+                else reuse_observations
+            ),
             phase_clock_hz=(
                 phase_clock_hz
                 if phase_clock_hz is not UNSPECIFIED
@@ -217,7 +294,7 @@ class AgentConfig:
 
 def _validate_video_logs(
     video_logs: dict[str, dict[str, VideoLogSpec]] | None,
-    obs_specs: dict[str, list[str]],
+    obs_specs: Mapping[str, ObservationSpec],
 ) -> None:
     """Validate optional per-agent video logging specifications.
 
@@ -271,7 +348,7 @@ def _validate_video_logs(
 
 def _validate_reward_specs(
     reward_specs: dict[str, list[str]] | None,
-    obs_specs: dict[str, list[str]],
+    obs_specs: Mapping[str, ObservationSpec],
 ) -> None:
     """Validate reward topics and their agent references.
 
@@ -311,7 +388,7 @@ def _validate_agents_make_inputs(
     env_agent_rpc_port: int,
     env_agent_server_name: str,
     game: str | dict[str, str],
-    obs_specs: dict[str, list[str]],
+    obs_specs: Mapping[str, ObservationSpec],
     reward_specs: dict[str, list[str]] | None = None,
     filters_config: dict | str | None,
     video_logs: dict[str, dict[str, VideoLogSpec]] | None,
@@ -358,14 +435,8 @@ def _validate_agents_make_inputs(
         raise ValueError(
             f"obs_specs must be a dictionary, got {type(obs_specs)}"
         )
-    if not all(isinstance(value, list) for value in obs_specs.values()):
-        raise ValueError("All values in obs_specs must be lists.")
-    if not all(
-        isinstance(topic, str)
-        for topics in obs_specs.values()
-        for topic in topics
-    ):
-        raise ValueError("All observation topics in obs_specs must be strings.")
+    for spec in obs_specs.values():
+        _validate_obs_spec(spec)
     _validate_reward_specs(reward_specs, obs_specs)
     for arg_name, agent_set in (
         ("async_obs_agents", async_obs_agents),
@@ -388,7 +459,7 @@ def _validate_agents_make_inputs(
 
 def _load_filters_config(
     filters_config: dict | str | None,
-    obs_specs: dict[str, list[str]],
+    obs_specs: Mapping[str, ObservationSpec],
 ) -> dict[str, dict]:
     """Load and validate the optional filter configuration.
 
@@ -512,12 +583,15 @@ class AgentsConfig:
         env_agent_rpc_port: int,
         env_agent_server_name: str,
         game: str | dict[str, str],
-        obs_specs: dict[str, list[str]],
+        obs_specs: Mapping[str, ObservationSpec],
         reward_specs: dict[str, list[str]] | None = None,
         filters_config: dict | str | None = None,
         video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
         async_obs_agents: set[str] | None = None,
         async_action_agents: set[str] | None = None,
+        reuse_observations_agents: set[str] | None = None,
+        min_obs_intervals_s: dict[str, float] | None = None,
+        min_action_intervals_s: dict[str, float] | None = None,
     ) -> AgentsConfig:
         """Create an AgentsConfig from the provided parameters.
 
@@ -546,6 +620,10 @@ class AgentsConfig:
             AgentConfig).
             async_action_agents: Optional set of agent IDs with async
             actions.
+            reuse_observations_agents: Async-observation agents allowed to
+                reuse cached samples for complete steps.
+            min_obs_intervals_s: Optional minimum observation intervals by ID.
+            min_action_intervals_s: Optional minimum action intervals by ID.
 
         Returns:
             AgentsConfig: The loaded agents configuration.
@@ -562,6 +640,19 @@ class AgentsConfig:
             async_obs_agents=async_obs_agents,
             async_action_agents=async_action_agents,
         )
+        reuse_ids = reuse_observations_agents or set()
+        obs_intervals = min_obs_intervals_s or {}
+        action_intervals = min_action_intervals_s or {}
+        for name, ids in (
+            ("reuse_observations_agents", reuse_ids),
+            ("min_obs_intervals_s", obs_intervals),
+            ("min_action_intervals_s", action_intervals),
+        ):
+            unknown = set(ids) - obs_specs.keys()
+            if unknown:
+                raise ValueError(
+                    f"{name} contains unknown agent IDs: {sorted(unknown)}"
+                )
         reward_specs = reward_specs or {}
         async_obs_ids = async_obs_agents or set()
         async_action_ids = async_action_agents or set()
@@ -622,6 +713,9 @@ class AgentsConfig:
                 ),
                 async_obs=agent_id in async_obs_ids,
                 async_actions=agent_id in async_action_ids,
+                reuse_observations=agent_id in reuse_ids,
+                min_obs_interval_s=obs_intervals.get(agent_id, 0.0),
+                min_action_interval_s=action_intervals.get(agent_id, 0.0),
             )
 
         return cls(

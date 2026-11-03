@@ -5,7 +5,7 @@ types every launcher and the FSM are built from.
 
 | File | What it tests |
 |---|---|
-| `test_types.py` | `AgentsConfig.make` async-agent handling: async obs and/or actions per agent, sync defaults, unknown-agent rejection |
+| `test_types.py` | Per-agent pacing and cached-observation configuration, per-topic age flags, and factory/update preservation;  `AgentsConfig.make` async-agent handling: async obs and/or actions per agent, sync defaults, unknown-agent rejection |
 
 ## Coverage notes
 

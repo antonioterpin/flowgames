@@ -720,3 +720,25 @@ def test_force_kill_preserves_record_until_os_confirms_exit(
         if child.poll() is None:
             child.kill()
         child.wait(timeout=5)
+
+
+def test_agent_spec_preserves_timing_and_age_configuration() -> None:
+    """The shared experiment assembler keeps opt-in observation metadata."""
+    spec = AgentSpec(
+        agent_id="A",
+        config={},
+        obs_spec={"sensor": True},
+        is_async=True,
+        min_obs_interval_s=0.1,
+        min_action_interval_s=0.2,
+        reuse_observations=True,
+    )
+    config = build_agents_config([spec], rpc_port=0, server_name="test")
+    agent = config.agents["A"]
+    assert agent.obs_spec == {"sensor": True}, "Assembly must retain age flags"
+    assert agent.obs_spec is not spec.obs_spec, "Specs must remain independent"
+    assert agent.min_obs_interval_s == 0.1, "Assembly must retain obs pacing"
+    assert (
+        agent.min_action_interval_s == 0.2
+    ), "Assembly must retain action pacing"
+    assert agent.reuse_observations, "Assembly must retain cached delivery"

@@ -17,7 +17,7 @@ from typing import Any
 import psutil
 
 from flowgames import pids
-from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.agents.types import AgentConfig, AgentsConfig, ObservationSpec
 
 # Shared info/lifecycle topic. The env forces every component onto its own
 # info_topic (see FlowGamesEnvironment._create_process), so this is the single
@@ -88,13 +88,19 @@ class AgentSpec:
             barriers, takes anything that has arrived, never blocks other
             agents. A non-acting monitor (the viewer) is one such use case.
         launch_fn_name: Launcher key, or ``None`` for the caller's default.
+        min_obs_interval_s: Minimum wall seconds between observation requests.
+        min_action_interval_s: Minimum wall seconds between applied actions.
+        reuse_observations: Allow complete cached observations (async only).
     """
 
     agent_id: str
     config: dict[str, Any]
-    obs_spec: list[str] = field(default_factory=list)
+    obs_spec: ObservationSpec = field(default_factory=list)
     is_async: bool = False
     launch_fn_name: str | None = None
+    min_obs_interval_s: float = 0.0
+    min_action_interval_s: float = 0.0
+    reuse_observations: bool = False
 
 
 def build_network(
@@ -177,10 +183,13 @@ def build_agents_config(
         env_agent_server_name=server_name,
         agents={
             spec.agent_id: AgentConfig(
-                obs_spec=list(spec.obs_spec),
+                obs_spec=spec.obs_spec.copy(),
                 reward_fn="zero_reward",
                 async_obs=spec.is_async,
                 async_actions=spec.is_async,
+                min_obs_interval_s=spec.min_obs_interval_s,
+                min_action_interval_s=spec.min_action_interval_s,
+                reuse_observations=spec.reuse_observations,
             )
             for spec in agents
         },

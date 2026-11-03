@@ -870,3 +870,23 @@ def test_reset_submits_steps_before_polling(monkeypatched_env: Any) -> None:
     assert env._client.reset_steps == [
         ("agent_0", [[("foil", command.to_dict())]])
     ], "Serialize reset commands for RPC"
+
+
+def test_scalar_observation_age_roundtrips_through_wrapper(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """Both wrapper APIs expose configured age scalars in their spaces."""
+    obs_shapes["velocity_age_s"] = ()
+    feedback = make_ready_feedback()
+    feedback["observation"]["velocity_age_s"] = 0.125
+    env = build_env([feedback])
+    observation, _info = env.reset()
+    assert np.shape(observation["velocity_age_s"]) == (), "Age stays scalar"
+    assert observation["velocity_age_s"] == pytest.approx(
+        0.125
+    ), "The wrapper must preserve elapsed seconds"
+    assert env.observation_space.contains(
+        observation
+    ), "Age-bearing feedback must match the advertised observation space"

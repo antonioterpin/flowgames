@@ -166,7 +166,7 @@ def _validation_kwargs(**overrides: Any) -> dict[str, Any]:
         ({"env_agent_server_name": 1}, "env_agent_server_name"),
         ({"game": []}, "game must"),
         ({"obs_specs": []}, "obs_specs must"),
-        ({"obs_specs": {"A": "obs"}}, "must be lists"),
+        ({"obs_specs": {"A": "obs"}}, "must be a list or"),
         ({"obs_specs": {"A": [1]}}, "topics.*strings"),
         ({"filters_config": 1}, "filters_config must"),
     ],
@@ -295,3 +295,84 @@ def test_make_reward_specs_defaults_and_update() -> None:
     assert (
         cfg.agents["A"].update(reward_spec=[]).reward_spec == []
     ), "Allow clear."
+
+
+def test_factory_and_update_preserve_pacing_and_age_flags() -> None:
+    """Experiment builders expose the same options as direct configuration."""
+    config = AgentsConfig.make(
+        obs_barrier=False,
+        env_agent_rpc_port=0,
+        env_agent_server_name="test",
+        game={"A": "zero_reward"},
+        obs_specs={"A": {"sensor": True}},
+        async_obs_agents={"A"},
+        async_action_agents={"A"},
+        reuse_observations_agents={"A"},
+        min_obs_intervals_s={"A": 0.1},
+        min_action_intervals_s={"A": 0.2},
+    )
+    agent = config.agents["A"].update(reward_fn="other")
+    assert agent.obs_spec == {"sensor": True}, "Preserve age flags"
+    assert agent.reuse_observations, "Preserve cached delivery mode"
+    assert agent.min_obs_interval_s == 0.1, "Preserve observation pacing"
+    assert agent.min_action_interval_s == 0.2, "Preserve action pacing"
+    assert (
+        agent.update(min_obs_interval_s=0).min_obs_interval_s == 0
+    ), "Zero must explicitly disable pacing"
+
+
+@pytest.mark.parametrize(
+    "field", ["min_obs_interval_s", "min_action_interval_s"]
+)
+@pytest.mark.parametrize("value", [-1, float("inf"), float("nan"), True])
+def test_invalid_intervals_fail_before_experiment_start(field, value) -> None:
+    """Invalid intervals cannot silently disable throttling or hang RPCs."""
+    with pytest.raises(ValueError, match=field):
+        AgentConfig(**{field: value})
+
+
+def test_age_key_collision_rejected() -> None:
+    """Derived age observations cannot overwrite a real observation."""
+    with pytest.raises(ValueError, match="collision"):
+        AgentConfig(obs_spec={"sensor": True, "sensor_age_s": False})
+
+
+@pytest.mark.parametrize(
+    "options", [{"reuse_observations": True}, {"obs_spec": {"sensor": 1}}]
+)
+def test_cached_mode_and_age_flags_reject_ambiguous_configuration(
+    options: dict[str, Any],
+) -> None:
+    """Cached sync mode and non-boolean age flags must not silently apply."""
+    with pytest.raises(
+        ValueError, match=r"requires async_obs|must be booleans"
+    ):
+        AgentConfig(**options)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "min_obs_intervals_s",
+        "min_action_intervals_s",
+        "reuse_observations_agents",
+    ],
+)
+def test_timing_options_reject_unknown_agents(option: str) -> None:
+    """A misspelled agent ID must not silently disable its pacing settings."""
+    options: dict[str, Any] = {
+        option: (
+            {"missing"}
+            if option == "reuse_observations_agents"
+            else {"missing": 0.1}
+        )
+    }
+    with pytest.raises(ValueError, match="unknown agent IDs"):
+        AgentsConfig.make(
+            obs_barrier=False,
+            env_agent_rpc_port=0,
+            env_agent_server_name="test",
+            game={"A": "zero_reward"},
+            obs_specs={"A": []},
+            **options,
+        )
