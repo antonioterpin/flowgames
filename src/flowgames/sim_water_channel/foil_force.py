@@ -20,8 +20,9 @@ is logged once and gives no forces, and a model that fails keeps the last
 forces.
 
 Outside the channel, :func:`shape_forces` gives one shape's forces with
-the law's very numbers, and the model's confidence, for an offline search
-over poses; it raises where the law logs.
+the law's forces and model confidence for calibration and tests; it raises
+where the channel law logs. Experiment searches use the channel and load-cell
+observations through the standard environment.
 
 Settings (``sim_params``): ``actuator_key`` (the twin's name) and
 ``water_speed_m_s`` are required; ``aero_model`` (``"neuralfoil"`` by

@@ -20,7 +20,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
+from experiments.foil_control.setup_v1 import metrics
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -271,15 +271,15 @@ def test_beacon_searches_the_joint_range_it_is_given() -> None:
     [[159.0, 9.9], [-1.4, 9.8], np.array([50.0, 0.4])],
     ids=["optimum", "neutral", "drag-floored"],
 )
-def test_the_reward_is_the_optimums_lift_to_drag(forces: Any) -> None:
-    """The reward and the known answer agree on what lift over drag is."""
+def test_the_reward_uses_the_shared_lift_to_drag_metric(forces: Any) -> None:
+    """The reward uses the same force metric as search and reports."""
     lift, drag = (float(force) for force in forces)
 
     reward = reward_fns["lift_to_drag"](_state(forces))
 
-    assert reward == optimum.lift_to_drag(
+    assert reward == metrics.lift_to_drag(
         lift, drag
-    ), f"Forces {forces} must score {optimum.lift_to_drag(lift, drag)}"
+    ), f"Forces {forces} must score {metrics.lift_to_drag(lift, drag)}"
 
 
 def test_the_reward_floors_drag_at_1_mn() -> None:

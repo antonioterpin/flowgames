@@ -1,12 +1,11 @@
-r"""Closed-loop foil control experiment (setup v1).
+r"""Foil control and search through a shared hardware/simulation environment.
 
-An agent sets the KSTX06plus morphing foil's 7 joints and is scored by
-the load cell under it. ``optimum`` searches offline for the pose with
-the best lift over drag under the ``foil_force`` law.
-
-Usage:
+An agent commands the foil and measures the load cell. ``FLOWGAMES_SIM``
+selects device backends. Objective search uses the standard launcher:
 
 .. code-block:: console
 
-    $ uv run python -m experiments.foil_control.setup_v1.optimum
+    $ FLOWGAMES_SIM=true uv run python -m \
+        experiments.foil_control.setup_v1.run \
+        agent=beacon agent.objective=lift_to_drag
 """

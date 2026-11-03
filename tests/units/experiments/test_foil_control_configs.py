@@ -12,7 +12,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
@@ -382,14 +381,4 @@ def test_the_channel_runs_foil_force_where_the_load_cell_reads() -> None:
     assert simulation["sim_params"]["update_hz"] == load_cell.sim_rate_hz, (
         "The channel must tick as often as the load cell reads it, got"
         f" {simulation['sim_params']['update_hz']}"
-    )
-
-
-def test_the_run_and_its_known_answer_share_one_water_speed() -> None:
-    """The offline optimum is the run's only if found at the run's speed."""
-    speed = _composed()["simulation"]["sim_params"]["water_speed_m_s"]
-
-    assert speed == optimum.WATER_SPEED_M_S, (
-        f"The run's water speed {speed} must be the optimum's"
-        f" {optimum.WATER_SPEED_M_S}"
     )

@@ -18,7 +18,7 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.foil_v1 import campaign
+from experiments.open_loop_optimization.foil_v1 import campaign, ldmax
 from experiments.open_loop_optimization.shared.boundary import (
     write_boundary_report,
 )
@@ -115,12 +115,17 @@ def launch_beacon_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
+    objective = config.get("objective")
+    if objective is not None and objective not in campaign.OBJECTIVES:
+        raise ValueError(f"Unknown foil objective: {objective!r}")
     settings = campaign.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
         settings,
         admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
+        objective=None if objective is None else campaign.OBJECTIVES[objective],
+        objective_name=objective or "objective",
     )
 
     env = make_env(env_wrapper_config, agents_config, network_config)
@@ -138,7 +143,11 @@ def launch_beacon_agent(
                 "Run ended before the search completed. "
                 "Completed evaluations have been saved."
             )
-        _report(artifacts_dir)
+        if objective is None:
+            _report(artifacts_dir)
+        else:
+            rows = ldmax.write_report(artifacts_dir, _measured(artifacts_dir))
+            logger.info(ldmax.describe(rows, artifacts_dir))
     finally:
         try:
             env.finish_run()
@@ -152,11 +161,7 @@ def _report(artifacts_dir: Path) -> None:
     Args:
         artifacts_dir: Output directory containing ``trials.jsonl``.
     """
-    log = artifacts_dir / "trials.jsonl"
-    trials = [
-        Trial(**json.loads(line))
-        for line in (log.read_text().splitlines() if log.exists() else [])
-    ]
+    trials = _measured(artifacts_dir)
     try:
         write_boundary_report(
             trials=trials,
@@ -167,3 +172,12 @@ def _report(artifacts_dir: Path) -> None:
         logger.warning(
             f"Boundary report unavailable for {len(trials)} trials: {error}"
         )
+
+
+def _measured(artifacts_dir: Path) -> list[Trial]:
+    """Read completed measurements, including an interrupted search."""
+    log = artifacts_dir / "trials.jsonl"
+    return [
+        Trial(**json.loads(line))
+        for line in (log.read_text().splitlines() if log.exists() else [])
+    ]

@@ -1,7 +1,7 @@
 """Tests for foil-control run configuration and simulated experiments.
 
 Check agent selection, output paths, rewards and episode lengths. The
-integration tests compare the pose oracle with the offline optimum and
+integration tests compare the pose oracle with the simulated force law and
 verify that a short BEACON run records forces and boundary reports.
 They also check local reward logs with W&B disabled.
 """
@@ -21,14 +21,16 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
+from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.run import (
     build_run,
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
 
 # Keep integration runs short while allowing motion and filtering to settle.
 _SIM_EPISODE_STEPS = 300
@@ -38,7 +40,7 @@ _RUN_TIMEOUT_S = 300.0
 _SETTLED_TOLERANCE = 0.5
 
 
-def _noisy_mean_lift_to_drag(pose: optimum.FoilPose) -> float:
+def _noisy_mean_lift_to_drag(pose: ShapeForces) -> float:
     """The mean L/D of many noisy forces of ``pose``.
 
     Dividing by a noisy drag raises the mean: to second order,
@@ -51,7 +53,9 @@ def _noisy_mean_lift_to_drag(pose: optimum.FoilPose) -> float:
     _, drag_noise_mn = load_cell["sim_noise_mn"]
     (average,) = load_cell["filter_configs"]
     noise_mn = drag_noise_mn / math.sqrt(average["parameters"]["window_size"])
-    return pose.lift_to_drag * (1.0 + (noise_mn / pose.drag_mn) ** 2)
+    return lift_to_drag(pose.lift_mn, pose.drag_mn) * (
+        1.0 + (noise_mn / pose.drag_mn) ** 2
+    )
 
 
 def _composed(*overrides: str) -> dict[str, Any]:
@@ -600,16 +604,16 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
 
 
 @pytest.mark.integration
-def test_the_oracle_run_reads_the_optimums_lift_to_drag(
+def test_the_oracle_run_reads_the_simulated_lift_to_drag(
     tmp_path: Path,
 ) -> None:
     """The settled reward matches the prediction for averaged noisy forces."""
     pytest.importorskip("neuralfoil")
     config = _composed("agent=oracle")
-    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
     expected = _noisy_mean_lift_to_drag(
-        optimum.evaluate(
-            optimum.law_settings(speed), config["agent"]["pose_deg"]
+        shape_forces(
+            config["simulation"]["sim_params"],
+            shape_payload(config["agent"]["pose_deg"]),
         )
     )
     run_dir = _run_in_simulation(tmp_path, "agent=oracle")
@@ -770,3 +774,78 @@ def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
     assert (
         run.env_config["reset_spec"][1][0][1].data["values"] == expected
     ), "The reset reaches the same pose"
+
+
+@pytest.mark.parametrize("simulated", ["true", "false"])
+def test_objective_selection_keeps_the_foil_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, simulated: str
+) -> None:
+    """Only the objective changes when selecting a lift-to-drag search."""
+    monkeypatch.setenv("FLOWGAMES_SIM", simulated)
+    novelty = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+    objective = build_run(
+        _composed("agent=beacon", "agent.objective=lift_to_drag"),
+        output_dir=str(tmp_path),
+    )
+    assert (
+        objective.env_config == novelty.env_config
+    ), "Reuse reset, timing, actions and observations"
+    for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS):
+        assert (
+            objective.process_configs[node] == novelty.process_configs[node]
+        ), "Reuse device configuration"
+    agent = objective.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_beacon_agent"
+    ), "Reuse the search agent"
+    assert (
+        agent["config"]["objective"] == "lift_to_drag"
+    ), "Forward the selected objective"
+    assert (
+        "objective" not in agent["config"]["beacon"]
+    ), "Objective selection belongs to the experiment"
+
+
+def test_unknown_objective_fails_during_run_configuration(
+    tmp_path: Path,
+) -> None:
+    """Reject typos before the launcher starts any devices."""
+    with pytest.raises(ValueError, match="Unknown foil objective"):
+        build_run(
+            _composed("agent=beacon", "agent.objective=missing"),
+            output_dir=str(tmp_path),
+        )
+
+
+@pytest.mark.integration
+def test_objective_search_runs_through_the_simulated_channel(
+    tmp_path: Path,
+) -> None:
+    """Run the documented agent through actuator, channel and load cell."""
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=beacon",
+        "agent.objective=lift_to_drag",
+        "agent.budget=4",
+        "agent.init_size=3",
+        "agent.candidate_pool_size=100",
+        "agent.gp_n_iter=5",
+        "+simulation.sim_params.aero_model=constant",
+        "+simulation.sim_params.cl=0.5",
+        "+simulation.sim_params.cd=0.1",
+    )
+    records = [
+        json.loads(line)
+        for line in (run_dir / "trials.jsonl").read_text().splitlines()
+    ]
+    assert len(records) == 4, "Measure the complete search budget"
+    assert (
+        records[-1]["extra"]["acquisition_mode"] == "lift_to_drag"
+    ), "Select using the objective"
+    assert all(
+        row["scores"]["drag_mn"] > 0 for row in records
+    ), "Receive forces through the channel"
+    for name in ("progress.csv", "ldmax_progress.png", "ldmax_forces.png"):
+        assert (
+            run_dir / name
+        ).stat().st_size > 0, "Write reports from completed measurements"

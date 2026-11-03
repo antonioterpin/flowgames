@@ -62,7 +62,7 @@ _LOG_TAG: str = "foil_control"
 
 
 # Run configuration keys excluded from the BEACON solver settings.
-_BEACON_RUN_KEYS: frozenset[str] = frozenset({"type", "max_episodes"})
+_BEACON_RUN_KEYS: frozenset[str] = frozenset({"type", "max_episodes", "objective"})
 
 
 @dataclass(frozen=True)
@@ -140,6 +140,7 @@ def _agent_config(
             obs_polling_freq=obs_polling_freq,
             foil_config=foil_config,
             artifacts_dir=output_dir,
+            objective=agent.get("objective"),
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },

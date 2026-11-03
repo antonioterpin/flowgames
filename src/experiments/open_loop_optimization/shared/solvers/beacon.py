@@ -874,7 +874,9 @@ class BeaconSolver:
                 self.logger.dictionary(
                     "acquisition",
                     {
-                        "novelty": trial.extra["acquisition"],
+                        trial.extra["acquisition_mode"]: trial.extra[
+                            "acquisition"
+                        ],
                         "candidates": trial.extra["n_candidates"],
                     },
                     step=step,

@@ -10,7 +10,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -21,12 +20,15 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
+from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.replay.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
+from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.sim_water_channel.foil_force import shape_forces
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
@@ -230,22 +232,22 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
     ), "The pose oracle's launcher must be registered"
 
 
-def test_the_oracle_preset_holds_the_offline_optimum() -> None:
-    """Two episodes at F1's best pose: L/D 16.02 at the run's speed."""
+def test_the_oracle_preset_matches_its_reference_forces() -> None:
+    """The configured reference pose retains its calibrated model result."""
     pytest.importorskip("neuralfoil")
     config = _composed("agent=oracle")
-    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
 
-    pose = optimum.evaluate(
-        optimum.law_settings(speed), config["agent"]["pose_deg"]
+    forces = shape_forces(
+        config["simulation"]["sim_params"],
+        shape_payload(config["agent"]["pose_deg"]),
     )
 
     assert (
         config["agent"]["max_episodes"] == 2
     ), f"The oracle runs 2 episodes, got {config['agent']}"
-    assert pose.lift_to_drag == pytest.approx(
+    assert lift_to_drag(forces.lift_mn, forces.drag_mn) == pytest.approx(
         16.02, abs=0.05
-    ), f"The preset must hold the optimum, L/D 16.02, got {pose}"
+    ), f"The reference pose should retain L/D 16.02, got {forces}"
 
 
 def test_oracle_requires_a_pose_within_the_configured_clearance() -> None:

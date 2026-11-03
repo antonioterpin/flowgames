@@ -290,3 +290,50 @@ def test_candidate_exhaustion_finishes_without_extra_episodes(
     assert env.resets == 3, "Only the initial sample was evaluated"
     assert env.finished, "Request shutdown with unused episode budget"
     assert env.closed, "Release the environment connection"
+
+
+@pytest.mark.parametrize("simulated", ["true", "false"])
+def test_objective_search_uses_the_same_episode_evaluator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, simulated: str
+) -> None:
+    """Backend selection cannot replace observations with model predictions."""
+    monkeypatch.setenv("FLOWGAMES_SIM", simulated)
+    env = _FakeEnv(episode_steps=5)
+    _launch(monkeypatch, env, _config(tmp_path, objective="lift_to_drag"))
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
+    ]
+    assert [row["extra"]["acquisition_mode"] for row in records] == [
+        "init"
+    ] * 3 + ["lift_to_drag"], "Use objective acquisition after initialization"
+    assert records[0]["scores"]["lift_mn"] == pytest.approx(
+        4.0
+    ), "Scores come from the measurement window"
+    assert records[0]["scores"]["drag_mn"] == pytest.approx(
+        50 / 3
+    ), "Use measured drag"
+    assert env.resets == len(
+        records
+    ), "Measure each candidate in its own episode"
+    assert env.finished, "Request environment shutdown"
+    assert env.closed, "Close the shared environment"
+    assert (tmp_path / "progress.csv").exists(), "Export objective progress"
+    assert (tmp_path / "ldmax_forces.png").exists(), "Export measured forces"
+
+
+def test_invalid_objective_is_rejected_before_opening_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invalid objective cannot start device interaction."""
+
+    def unexpected(*args: Any) -> None:
+        pytest.fail("The environment must not open for an invalid objective")
+
+    monkeypatch.setattr(session, "make_env", unexpected)
+    with pytest.raises(ValueError, match="Unknown foil objective"):
+        session.launch_beacon_agent(
+            _config(tmp_path, objective="missing"),
+            cast(Any, None),
+            cast(Any, None),
+        )
