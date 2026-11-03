@@ -86,6 +86,7 @@ class LoadCellPublisher(ComponentNode):
                 load_cell_config, on_reading=self._on_reading
             )
         except Exception as exc:
+            self._close_raw_log()
             # The launcher gets no node to signal on, so say why here: the
             # run ends at once instead of at the environment's timeout.
             self.fatal(f"Load cell could not start: {exc}")
@@ -117,12 +118,11 @@ class LoadCellPublisher(ComponentNode):
         Retain write failures for the next health check, which ends the run.
         """
         raw_log = self._raw_log
-        if raw_log is None:
+        if raw_log is None or self._raw_log_error is not None:
             return
         try:
             raw_log.write(time.monotonic(), reading)
         except OSError as exc:
-            self._raw_log = None
             with self._state:
                 self._raw_log_error = exc
 
@@ -281,9 +281,18 @@ class LoadCellPublisher(ComponentNode):
         except Exception as exc:
             self._summary_logger.error(f"Failed to close the load cell: {exc}")
         # Close the log after the driver stops emitting readings.
+        self._close_raw_log()
+
+    def _close_raw_log(self) -> None:
+        """Release the writer, including after startup or write failures."""
         raw_log, self._raw_log = self._raw_log, None
         if raw_log is not None:
-            raw_log.close()
+            try:
+                raw_log.close()
+            except OSError as exc:
+                self._summary_logger.error(
+                    f"Failed to close the raw log: {exc}"
+                )
 
     def set_loggers(self) -> None:
         """Set the loggers for the node."""

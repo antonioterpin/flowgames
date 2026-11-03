@@ -584,3 +584,66 @@ def test_a_raw_log_that_cannot_be_opened_signals_fatal(
         fatal.call_args
     ), f"fatal must carry the reason, got {fatal.call_args}"
     get_load_cell.assert_not_called()
+
+
+def test_write_failure_keeps_the_log_available_for_cleanup(
+    make_publisher: Callable[..., Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop writing after an error and close the writer once at shutdown."""
+    node, load_cell, _ = make_publisher(raw_log_path=str(tmp_path / "raw.csv"))
+    writer = node._raw_log
+    assert writer is not None, "The run requested raw logging"
+    write = MagicMock(side_effect=OSError("disk full"))
+    close = MagicMock(wraps=writer.close)
+    monkeypatch.setattr(writer, "write", write)
+    monkeypatch.setattr(writer, "close", close)
+    load_cell.hand(1.0, 2.0)
+    load_cell.hand(3.0, 4.0)
+    with pytest.raises(RuntimeError, match="raw log"):
+        node.check_health()
+    node.stop()
+    node.stop()
+    assert write.call_count == 1, "A failed writer is not retried"
+    close.assert_called_once()
+
+
+def test_driver_startup_failure_closes_the_open_raw_log(
+    empty_network_config: TinyNetworkConfig, tmp_path: Path
+) -> None:
+    """Startup cleanup must release the writer before re-raising."""
+    config = LoadCellConfig.from_config(
+        {"name": "load_cell", "raw_log_path": str(tmp_path / "raw.csv")}
+    )
+    writer = MagicMock()
+    with (
+        patch(f"{_PUBLISHER}.ComponentNode.__init__", return_value=None),
+        patch(f"{_PUBLISHER}.RawLogWriter", return_value=writer),
+        patch(
+            f"{_PUBLISHER}.get_load_cell",
+            side_effect=RuntimeError("startup failed"),
+        ),
+        patch.object(LoadCellPublisher, "fatal"),
+        patch.object(LoadCellPublisher, "terminated"),
+        pytest.raises(RuntimeError, match="startup failed"),
+    ):
+        LoadCellPublisher(config, empty_network_config, topic=_TOPIC)
+    writer.close.assert_called_once()
+
+
+def test_raw_log_close_failure_does_not_interrupt_shutdown(
+    make_publisher: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flush error is logged while device shutdown still completes."""
+    node, load_cell, _ = make_publisher()
+    writer = MagicMock()
+    writer.close.side_effect = OSError("flush failed")
+    monkeypatch.setattr(node, "_raw_log", writer)
+    logger = MagicMock()
+    monkeypatch.setattr(node, "_summary_logger", logger)
+    node.stop()
+    node.stop()
+    assert load_cell.closes == 1, "The driver stops once"
+    writer.close.assert_called_once()
+    logger.error.assert_called_once()
