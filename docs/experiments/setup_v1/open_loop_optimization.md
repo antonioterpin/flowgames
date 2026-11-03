@@ -665,6 +665,25 @@ The run retains `artifacts/trial_<step>.json` for replay and warm starts.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
 
+### Neutral-force reference
+
+After neutral settling, collect load-cell readings for `force_reference.duration`
+seconds (3 by default). The aggregation uses every finite lift/drag pair in that
+interval to report count, means and population standard deviations. A reference
+with no finite pair fails instead of saving a fabricated baseline.
+
+Collection adds time after the settling wait. Without a selected reset pose,
+the neutral wait is `reset_settle_s`. For fixed or agent-supplied poses it is
+`reset_neutral_s`, followed by reference collection, movement to the pose and
+the full `reset_settle_s` wait. Episode-based searches that preserve the
+previous pose skip the neutral reference. Set `force_reference=null` to
+skip it in other runs.
+
+The aggregate count, means and standard deviations are retained in
+reset state and saved as `data_collection/force_reference_*` metrics in
+`log.jsonl`. The foil objective remains absolute lift-to-drag; the baseline
+is available for comparison and does not normalize the reward.
+
 ### Hold a static foil pose
 
 Use `agent=static` to hold the seven angles in `agent.pose_deg` for each

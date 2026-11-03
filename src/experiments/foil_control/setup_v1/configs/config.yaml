@@ -31,6 +31,8 @@ max_steps_per_episode: 1800
 reset_settle_s: 60.0
 # Optional neutral rest before a fixed-pose episode.
 reset_neutral_s: 0.0
+# Measure the final part of neutral rest through standard run storage.
+reset_record_s: 30.0
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them

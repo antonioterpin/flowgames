@@ -112,7 +112,7 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
         [19, 22],
         [300.0, 300.0],
     ), f"The run must drive propellers 19 and 22 at 300 RPM, got {propellers}"
-    first, settle = run.env_config["reset_spec"]
+    first, settle, reference = run.env_config["reset_spec"]
     flow = dict(first)[Nodes.PROPELLERS]
     assert flow.data["values"] == [
         -1.0,
@@ -121,7 +121,11 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
     ((_, sleep),) = settle
     assert sleep.data == {
         "duration": 60.0
-    }, f"The reset must settle for 60 s, got {sleep.data}"
+    }, "Wait for the full neutral settling period"
+    assert (
+        reference[0][1].data["duration"]
+        == _composed()["force_reference"]["duration"]
+    ), "Collect a timed reference after settling"
 
 
 def test_the_static_agent_run_sums_up_into_its_output_folder(
@@ -146,13 +150,40 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
     assert node == Nodes.FOIL, "Reset targets the foil"
     assert move.data["values"] == bias, "Reset and episode use the same pose"
     assert move.data["wait"], "Reset waits for joint arrival"
-    assert run.env_config["reset_spec"][1] == {
+    assert run.env_config["reset_spec"][2] == {
         "from_agent": Agents.AGENT_0
     }, "Insert the static agent's reset before settling"
 
     assert (
         run.env_config["max_episodes"] == 2
     ), f"The static agent runs 2 episodes, got {run.env_config}"
+
+
+def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
+    """Reset reaches the same pose the sinusoidal controller will hold."""
+    config = _composed(
+        "agent=static", "reset_neutral_s=0.2", "force_reference=null"
+    )
+    run = build_run(config, output_dir=str(tmp_path))
+    agent = run.process_configs[Agents.AGENT_0]
+    assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
+    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    assert agent["config"]["sine"] == {
+        "amp": 0.0,
+        "bias": bias,
+        "freq_hz": 0.0,
+    }, "Hold the normalized pose without oscillation"
+    reset = run.env_config["reset_spec"]
+    assert reset[0][0][1].data["values"] == [0.0] * 7, "Return to neutral"
+    assert reset[1][0][1].data == {"duration": 0.2}, "Rest at neutral"
+    assert reset[2] == {"from_agent": Agents.AGENT_0}, "Insert the static pose"
+    move = agent["config"]["reset_options"]["reset_steps"][0][0][1]
+    assert move.data["values"] == bias, "Reach the static pose"
+    assert move.data["wait"], "Wait for arrival"
+    assert reset[3][0][1].data == {
+        "duration": config["reset_settle_s"]
+    }, "Settle before measuring"
+    assert run.env_config["max_episodes"] == 2, "Use the preset episode budget"
 
 
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
@@ -306,6 +337,7 @@ def test_repeatability_uses_normal_episodes_and_reset_stages(
             "max_steps_per_episode=50",
             "reset_settle_s=0.5",
             "reset_neutral_s=0.2",
+            "force_reference=null",
         ),
         output_dir=str(tmp_path / "run"),
     )
@@ -562,6 +594,7 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
                 sys.executable,
                 "-m",
                 "experiments.foil_control.setup_v1.run",
+                "force_reference.duration=0.1",
                 *overrides,
                 "reset_settle_s=0.5",
                 f"max_steps_per_episode={_SIM_EPISODE_STEPS}",
@@ -786,7 +819,7 @@ def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
         events[0][1] for events in agent["events"].values()
     ] == expected, "Convert the recorded physical pose to normalized actions"
     assert (
-        run.env_config["reset_spec"][1][0][1].data["values"] == expected
+        run.env_config["reset_spec"][2][0][1].data["values"] == expected
     ), "The reset reaches the same pose"
 
 
@@ -958,10 +991,38 @@ def test_warm_start_search_runs_through_the_simulated_channel(
     _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(trials))
 
 
+@pytest.mark.integration
+def test_neutral_force_reference_uses_standard_run_storage(
+    tmp_path: Path,
+) -> None:
+    """Record the fixed-pose agent's neutral rest before each episode."""
+    run = _run_in_simulation(
+        tmp_path,
+        "agent=static",
+        "reset_neutral_s=0.4",
+        "force_reference.duration=0.2",
+    )
+    events = [
+        json.loads(line)
+        for line in (run / "log.jsonl").read_text().splitlines()
+    ]
+    counts = [
+        value
+        for event in events
+        if event.get("kind") == "metric"
+        for key, value in event["payload"].items()
+        if key.endswith("force_reference_n_readings")
+    ]
+    assert len(counts) == 2, "Record one neutral reference per reset"
+    assert all(
+        count > 0 for count in counts
+    ), "Log the finite samples collected during the interval"
+
+
 def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     """Hold neutral before accepting the static pose for measurement."""
     run = build_run(
-        _composed("agent=static", "reset_neutral_s=5"),
+        _composed("agent=static", "reset_neutral_s=5", "force_reference=null"),
         output_dir=str(tmp_path),
     )
     reset = run.env_config["reset_spec"]

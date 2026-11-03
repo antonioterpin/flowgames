@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
+from experiments.foil_control.setup_v1.metrics import force_reference_metrics
 from experiments.shared.motor_layout import MotorLayout
 from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.environment.types import FlowGamesCmd
+from flowgames.environment.utils import validate_reset_command
 
 
 def build_env_config(
@@ -25,6 +27,7 @@ def build_env_config(
     reset_neutral_s: float = 0.0,
     reset_agent: str | None = None,
     reset_home: bool = True,
+    force_reference: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -40,6 +43,8 @@ def build_env_config(
         reset_neutral_s: Rest at neutral before moving to the selected pose.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Move joints to neutral before the next episode.
+        force_reference: Duration in seconds for the neutral baseline;
+            None skips collection.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -51,30 +56,61 @@ def build_env_config(
     ):
         if not np.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
-    pose_stages: list = []
-    if (
-        reset_home
-        and reset_neutral_s
-        and (reset_foil_targets is not None or reset_agent is not None)
-    ):
-        pose_stages.append(
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="sleep", data={"duration": reset_neutral_s}
-                    ),
-                )
-            ]
-        )
+    if reset_agent is not None and reset_foil_targets is not None:
+        raise ValueError("Choose a fixed reset pose or an agent-supplied pose")
+    targets: Any = None
     if reset_foil_targets is not None:
         targets = list(reset_foil_targets)
         if len(targets) != len(FOIL_JOINT_NODES) or any(
             not np.isfinite(value) or abs(value) > 1 for value in targets
         ):
             raise ValueError("reset_foil_targets needs one action per joint")
-        pose_stages.append(
+    has_pose = targets is not None or reset_agent is not None
+    neutral_s = reset_neutral_s if has_pose else reset_settle_s
+    if has_pose and not reset_home:
+        neutral_s = 0.0
+    reference_command = None
+    if force_reference is not None:
+        if set(force_reference) != {"duration"}:
+            raise ValueError(
+                "force_reference requires only a duration in seconds"
+            )
+        reference_command = FlowGamesCmd(
+            command="data_collection",
+            data={
+                "topic": Topics.LOADCELL_FORCES,
+                "duration": force_reference["duration"],
+                "fn": force_reference_metrics,
+            },
+        )
+        validate_reset_command(reference_command, local=True)
+    settle_stages = []
+    if not has_pose or neutral_s:
+        settle_stages.append(
             [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="sleep",
+                        data={"duration": neutral_s},
+                    ),
+                )
+            ]
+        )
+    if reset_home and reference_command is not None:
+        settle_stages.append(
+            [
+                (
+                    Nodes.ENV,
+                    reference_command,
+                )
+            ]
+        )
+    if has_pose:
+        settle_stages.append(
+            {"from_agent": reset_agent}
+            if reset_agent is not None
+            else [
                 (
                     Nodes.FOIL,
                     FlowGamesCmd(
@@ -88,12 +124,16 @@ def build_env_config(
                 )
             ]
         )
-    if reset_agent is not None:
-        if reset_foil_targets is not None:
-            raise ValueError(
-                "Choose a fixed reset pose or an agent-supplied pose"
-            )
-        pose_stages.append({"from_agent": reset_agent})
+        settle_stages.append(
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="sleep", data={"duration": reset_settle_s}
+                    ),
+                )
+            ]
+        )
     home = (
         Nodes.FOIL,
         FlowGamesCmd(
@@ -125,16 +165,7 @@ def build_env_config(
         },
         "reset_spec": [
             [home, flow] if reset_home else [flow],
-            *pose_stages,
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="sleep",
-                        data={"duration": reset_settle_s},
-                    ),
-                ),
-            ],
+            *settle_stages,
         ],
         "info_topic": Topics.INFO,
         "first_episode_number": 0,
