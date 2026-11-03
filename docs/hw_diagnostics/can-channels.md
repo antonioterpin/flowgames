@@ -19,7 +19,7 @@ standard example directory:
 ```
 
 Use the serial number to distinguish adapters of the same model. Label each
-adapter with the bus it connects to. Virtual channels do not reach hardware.
+adapter with the bus it connects to. Select a physical channel for hardware.
 FlowGames can also list physical channel indices:
 
 ```bash
@@ -111,7 +111,7 @@ they share the `myactuator` defaults in `local.yaml`.
 | Experiments using shared device configs | The corresponding `local.yaml` section, followed by any run override |
 | `flowgames-myactuator-test` and `flowgames-myactuator-benchmark` | The `myactuator` section; `--detect-channel` instead selects a detected adapter |
 | Dashboard MyActuator entry | The configured channel when `detect_channel: false`; otherwise automatic detection |
-| Joint, load-cell and MyActuator operator tools | Explicit `--channel`; these tools do not read `local.yaml` |
+| Joint, load-cell and MyActuator operator tools | Explicit `--channel` |
 
 For operator tools, put `--channel` before the subcommand:
 
@@ -126,9 +126,8 @@ the verified adapter mapping and stop a misconfigured run before motion.
 ## Separate setups
 
 Bus locks are per channel. A run excludes operator tools on its channel;
-a different channel has a separate lock. A lock does not isolate the rest
-of an experiment: network ports, output paths and other devices must also
-be configured for separate runs.
+a different channel has a separate lock. Configure separate network ports,
+output paths and devices for each concurrent run.
 
 Each checkout has its own `local.yaml`. Configure each setup's device sections
 in the checkout used to run it.

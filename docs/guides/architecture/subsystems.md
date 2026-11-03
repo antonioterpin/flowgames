@@ -87,8 +87,7 @@ target-pose clearance and the over-current policy.
 then brakes the joints. `on_overcurrent: continue` logs and counts trips while
 the firmware handles recovery; exceeding `max_overcurrent_trips` on any joint
 still latches a fault. Counters stay in the driver, so the feedback shape is
-unchanged. The simulation backend uses the same configuration but does not
-simulate over-current trips.
+unchanged. Over-current trips originate in the hardware driver.
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 

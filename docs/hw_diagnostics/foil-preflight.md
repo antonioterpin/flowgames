@@ -125,8 +125,8 @@ Check the following sequence:
    neutral, sets the propeller speeds and waits for `reset_settle_s`.
 4. The candidate is held for `agent.settle_s`, then measured for
    `agent.window_s`.
-5. The agent finishes the run after its last evaluation, without an extra
-   reset. Shutdown stops the propellers and returns and brakes the joints.
+5. After the last evaluation, shutdown stops the propellers, returns the
+   joints to neutral and brakes them.
 
 In the run's output folder, check `trials.jsonl` for the completed evaluations
 and finite force measurements. The boundary report requires enough
@@ -145,8 +145,8 @@ Use the same verified configuration with the intended search budget:
 uv run --no-sync python -m experiments.foil_control.setup_v1.run agent=beacon
 ```
 
-For a remote session, use a terminal multiplexer so a lost SSH connection
-does not interrupt the run. Set `FLOWGAMES_USE_WANDB=false` if W&B logging is
+For remote sessions, use a terminal multiplexer to keep the run active
+across SSH disconnections. Set `FLOWGAMES_USE_WANDB=false` if W&B logging is
 unwanted; local Goggles storage is controlled separately by `storage.enabled`.
 
 `on_overcurrent` belongs to the actuator configuration. Its default, `stop`,
@@ -156,9 +156,8 @@ while the firmware handles the affected joint. A joint exceeding
 `max_overcurrent_trips` still causes a fault. These settings can also be
 supplied through the shared `kstx06plus` configuration or its local overlay.
 
-Continued operation does not prove that a joint held its requested angle.
-Review force measurements recorded during trips against the joint feedback.
-The solver does not automatically exclude those measurements.
+The solver includes measurements recorded during trips. Check the joint
+feedback against the requested angles when reviewing those measurements.
 
 Estimate duration from the configured budget, reset, settling and averaging
 times, allowing for proposal computation and startup. Follow completed

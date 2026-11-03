@@ -49,7 +49,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --help
 
 **Separate logs:** when tools on different buses need independent Goggles logs, set `GOGGLES_SOCKET` to a distinct socket path for each tool. Tools on the same bus still share its exclusive lock.
 
-The outputs below show the layout; their numbers are examples, not the setup's. Most were made against the test suite's fake joints, which follow every setpoint at once: real joints take longer to settle and overshoot a little.
+The outputs below use example measurements. Most were made against the test suite's fake joints, which follow every setpoint at once: real joints take longer to settle and overshoot a little.
 
 ## scan: what is on the bus
 
@@ -127,7 +127,7 @@ Joint 103:
   Front end:        gain 4.700 (Rf/Rin), DAC pivot 2048, INA219 at 0x40
 ```
 
-The values above are an example. The firmware clamps setpoints to its travel limit. Check that this covers the run's configured `max_angle_deg`; FlowGames separately enforces its driver ceiling. `ADC counts/deg: 0 (uncalibrated)` means the joint has no calibration and sends no angles. The current trip is where the joint stops with `_OC_`. A setting the tool does not know, from a newer firmware, is shown as the joint sends it.
+The values above are an example. The firmware clamps setpoints to its travel limit. Check that this covers the run's configured `max_angle_deg`; FlowGames separately enforces its driver ceiling. `ADC counts/deg: 0 (uncalibrated)` means the joint has no calibration and sends no angles. The current trip is where the joint stops with `_OC_`. Unrecognized firmware settings appear as received from the joint.
 
 ## release: brake every joint
 
