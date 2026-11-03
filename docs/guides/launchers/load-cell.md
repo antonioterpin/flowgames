@@ -51,13 +51,13 @@ The window duration therefore depends on the device's incoming reading
 rate, or `sim_rate_hz` in simulation.
 
 Averaging reduces noise and delays the response to a changed pose. A tare
-clears the filter; an episode boundary alone does not. Choose settling and
-measurement durations that account for the filter's history.
+clears the filter. Its history otherwise carries across episodes, so account
+for it when choosing settling and measurement durations.
 
 The `load_cell` section in `local.yaml` can replace the shared filter chain.
 Explicit experiment component settings take precedence. For a foil-control
 run, `'+load_cell.filter_configs=[]'` disables filtering for that component.
-A nonempty list replaces the chain instead of extending it.
+A nonempty list replaces the chain.
 
 ### Example: HW configuration
 

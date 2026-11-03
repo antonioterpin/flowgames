@@ -1,10 +1,10 @@
 # Shared defaults for the foil's lift/drag load cell. Each experiment can
 # override the channel and other settings for its load-cell component.
-# Signs are configured on the device, not in filter_configs.
+# Configure force signs on the device.
 # sim_noise_mn describes force noise measured at rest, in mN.
 # Startup tare completes before the run starts the flow.
 # The averaging window counts valid device readings. sampling_hz controls
-# publication, not the filter's input rate. A tare resets the filter.
+# the publication rate. A tare resets the filter.
 channel: 0
 bitrate: "1M"
 node: 108
