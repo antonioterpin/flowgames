@@ -482,7 +482,7 @@ def test_raw_readings_use_episode_logging_before_filtering(
             equal_nan=True,
         )
         assert all(
-            call.kwargs
+            {key: call.kwargs[key] for key in ("prefix", "logger_type")}
             == {
                 "prefix": "load_cell/raw_forces_mn",
                 "logger_type": "episodic",

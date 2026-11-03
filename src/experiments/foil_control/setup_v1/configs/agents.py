@@ -413,3 +413,78 @@ def build_ldmax_analysis_agent_config(
         "warm_start": warm_start,
         "beacon": {"init_size": 2, **beacon},
     }
+
+
+def build_unsteady_search_agent_config(
+    *,
+    reject_deg: float,
+    foil_config: Mapping[str, Any],
+    obs_polling_freq: float,
+    artifacts_dir: str,
+    log_path: str,
+    average_readings: int,
+    window_readings: int,
+    beacon: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Configure episode measurements of force fluctuations.
+
+    Args:
+        reject_deg: Maximum observed joint deviation for model inclusion.
+        foil_config: Resolved actuator settings and per-joint limits.
+        obs_polling_freq: Observation polling rate.
+        artifacts_dir: Destination for trials and reports.
+        log_path: Source of raw force readings.
+        average_readings: Samples in each preliminary moving average.
+        window_readings: Moving averages in each standard deviation.
+        beacon: Shared search settings.
+
+    Returns:
+        Agent process configuration.
+
+    Raises:
+        ValueError: If measurement or solver settings are invalid.
+    """
+    if not (np.isfinite(reject_deg) and reject_deg > 0):
+        raise ValueError(
+            f"reject_deg must be a positive angle, got {reject_deg!r}."
+        )
+    for name, value, least in (
+        ("average_readings", average_readings, 1),
+        ("window_readings", window_readings, 2),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < least
+        ):
+            raise ValueError(
+                f"{name} must be a whole number of at least {least}, got "
+                f"{value!r}."
+            )
+    budget = beacon.get("budget")
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 2:
+        raise ValueError(
+            f"budget must be a whole number of at least 2, got {budget!r}."
+        )
+    init_size = beacon.get("init_size")
+    if (
+        isinstance(init_size, bool)
+        or not isinstance(init_size, int)
+        or not 2 <= init_size <= budget
+    ):
+        raise ValueError(
+            f"init_size must be a whole number from 2 to the budget, "
+            f"{budget}, got {init_size!r}."
+        )
+    return {
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "joints_topic": Topics.FOIL_JOINT_ANGLES,
+        "reject_deg": reject_deg,
+        "foil": dict(foil_config),
+        "artifacts_dir": artifacts_dir,
+        "log_path": log_path,
+        "average_readings": average_readings,
+        "window_readings": window_readings,
+        "beacon": dict(beacon),
+    }

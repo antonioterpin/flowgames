@@ -854,10 +854,7 @@ def test_objective_search_runs_through_the_simulated_channel(
     assert all(
         row["scores"]["drag_mn"] > 0 for row in records
     ), "Receive forces through the channel"
-    for name in (f"artifacts/objective_progress_{len(records)}.json",):
-        assert (
-            run_dir / name
-        ).stat().st_size > 0, "Write reports from completed measurements"
+    _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(records))
 
 
 def test_an_ldmax_analysis_needs_a_warm_start(tmp_path: Path) -> None:
@@ -952,13 +949,110 @@ def test_warm_start_search_runs_through_the_simulated_channel(
         ), "Select from the fitted model"
         assert (
             trial["scores"]["n_readings"] == _SIM_EPISODE_STEPS
-        ), "Include the initial observation and exclude the terminal repeat"
+        ), "Score every episode observation, including reset's first sample"
         assert trial["scores"]["mean_reward"] == pytest.approx(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
+    _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(trials))
+
+
+@pytest.mark.integration
+def test_an_unsteady_search_runs_in_simulation(tmp_path: Path) -> None:
+    """Candidates are reached during reset and scored over whole episodes."""
+    pytest.importorskip("neuralfoil")
+
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=unsteady_search",
+        "agent.budget=3",
+        "agent.init_size=2",
+        "agent.candidate_pool_size=500",
+        "agent.gp_n_iter=20",
+    )
+
+    records = [asdict(trial) for trial in read_trials(run_dir)]
+    assert [r["extra"]["acquisition_mode"] for r in records] == [
+        "init",
+        "init",
+        "lift_spread",
+    ], f"2 random poses, then 1 for its lift spread: {records}"
+    for record in records:
+        scores = record["scores"]
+        assert (
+            scores["n_readings"] == _SIM_EPISODE_STEPS
+        ), f"An agent's episode of counted steps, got {scores}"
+        assert scores["joint_error_deg"] <= 0.5, f"Held: {scores}"
+        assert math.isfinite(scores["lift_log_spread"]), f"Modelled: {scores}"
+        assert math.isfinite(scores["drag_log_spread"]), f"Modelled: {scores}"
+        assert scores["lift_log_spread"] == pytest.approx(
+            math.log(scores["lift_spread_mn"])
+        ), f"The log of the spread: {scores}"
+    _assert_progress_metrics(run_dir, "spread/lift_spread_mn", len(records))
+
+
+def test_an_unsteady_search_runs_its_episodes_in_this_runs_folder(
+    tmp_path: Path,
+) -> None:
+    """100 episodes, each a 60 s rest at its pose, then the run's 60 s.
+
+    As the L/D analysis's: the reset leaves the joints where they are and
+    waits for nothing, and the load cell logs every reading in the run's
+    folder, where the search's files go. BEACON starts from its own 40
+    random poses, and the search watches the joints.
+    """
+    out = tmp_path / "2026-10-29_18-00-00"
+
+    run = build_run(_composed("agent=unsteady_search"), output_dir=str(out))
+
+    agent = run.process_configs[Agents.AGENT_0]
     assert (
-        run_dir / "artifacts" / f"objective_progress_{len(trials)}.json"
-    ).is_file(), "Export completed trials"
+        agent["launch_fn_name"] == "launch_unsteady_search_agent"
+    ), f"agent=unsteady_search must run the search, got {agent}"
+    config = agent["config"]
+    assert config["artifacts_dir"] == str(out), f"Got {config}"
+    assert (
+        config["beacon"]["budget"],
+        config["beacon"]["init_size"],
+        config["reject_deg"],
+        config["joints_topic"],
+    ) == (100, 40, 0.5, Topics.FOIL_JOINT_ANGLES), f"Got {config}"
+    assert (
+        config["log_path"],
+        config["average_readings"],
+        config["window_readings"],
+    ) == (
+        str(out / "log.jsonl"),
+        5,
+        100,
+    ), f"It scores from the run's raw log, 5 averaged, over 100: {config}"
+    assert not {"average_readings", "window_readings"} & set(
+        config["beacon"]
+    ), f"Its scoring is not BEACON's: {config['beacon']}"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (100, 1800), f"Unexpected episode settings {run.env_config}"
+    first, candidate, settle = run.env_config["reset_spec"]
+    assert Nodes.FOIL not in dict(
+        first
+    ), "Move directly from the previous candidate"
+    assert candidate == {
+        "from_agent": Agents.AGENT_0,
+    }, "Reset must run the candidate command steps supplied by the agent"
+    ((_, sleep),) = settle
+    assert sleep.data == {"duration": 60.0}, "Settle before the episode begins"
+    assert run.training_run_name.startswith(
+        "unsteady_search_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+def test_unsteady_scoring_requires_local_storage(tmp_path: Path) -> None:
+    """The evaluator reads its measurements from the standard run log."""
+    with pytest.raises(ValueError, match=r"storage\.enabled"):
+        build_run(
+            _composed("agent=unsteady_search", "storage.enabled=false"),
+            output_dir=str(tmp_path),
+        )
 
 
 def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
@@ -972,3 +1066,17 @@ def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     assert reset[1][0][1].data == {"duration": 5.0}, "Preserve neutral rest"
     assert reset[2] == {"from_agent": Agents.AGENT_0}, "Then insert agent steps"
     assert reset[3][0][1].command == "sleep", "Settle at the evaluation pose"
+
+
+def _assert_progress_metrics(run_dir: Path, metric: str, count: int) -> None:
+    """The standard run log stores one scalar per completed trial."""
+    events = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    steps = [
+        event["step"] for event in events if metric in event.get("payload", {})
+    ]
+    assert steps == list(
+        range(1, count + 1)
+    ), "Every completed trial has a scalar progress event"

@@ -486,6 +486,25 @@ def test_log_payload_off_wandb_goes_to_the_payload_scope(
     own.image.assert_not_called()
 
 
+def test_episode_completion_is_emitted_once_before_logging_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Readers can finish an episode after its final acquired sample."""
+    episodic = MagicMock()
+    flowgames_logging.logging_state.name = "loadcell"
+    flowgames_logging.set_loggers(MagicMock(), episodic)
+    flowgames_logging.start_episode_logging(episode_start_time=0.0)
+    monkeypatch.setattr(flowgames_logging.time, "monotonic", lambda: 12.0)
+    flowgames_logging.stop_episode_logging(create_next_logger=False)
+    flowgames_logging.stop_episode_logging(create_next_logger=False)
+    episodic.dictionary.assert_called_once()
+    assert episodic.dictionary.call_args.kwargs["data"] == {
+        "episode_end_s": 12.0
+    }, "Mark completion on the producer's clock"
+    flowgames_logging.log_value(1.0, "loadcell/raw_forces_mn", "episodic")
+    episodic.dictionary.assert_called_once()
+
+
 @pytest.mark.parametrize("create_next", [False, True])
 def test_episode_payload_loggers_are_released(
     monkeypatch: pytest.MonkeyPatch, create_next: bool

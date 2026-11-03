@@ -8,7 +8,6 @@ measurement settings.
 
 from __future__ import annotations
 
-import math
 import signal
 from collections.abc import Sequence
 from functools import partial
@@ -70,11 +69,11 @@ def episode_scores(rows: np.ndarray, rewards: np.ndarray) -> TeamScores:
         Reading count, force means and spreads, and mean reward.
         Empty measurements produce NaN statistics.
     """
-    mean_reward = float(rewards.mean()) if len(rewards) else math.nan
+    mean_reward = float(rewards.mean()) if len(rewards) else np.nan
     return {**force_statistics(rows[:, 1:]), "mean_reward": mean_reward}
 
 
-class EpisodeEvaluator:
+class EpisodeEvaluator(PolicyEpisodeEvaluator):
     """Measure filtered forces and rewards after settling at a pose."""
 
     def __init__(
@@ -85,6 +84,7 @@ class EpisodeEvaluator:
         actuator_node: str,
         forces_topic: str,
         max_angle_deg: Sequence[float],
+        joints_topic: str | None = None,
     ) -> None:
         """Configure pose normalization and episode measurements.
 
@@ -94,9 +94,11 @@ class EpisodeEvaluator:
             actuator_node: Component receiving candidate reset commands.
             forces_topic: Observed lift and drag topic.
             max_angle_deg: Per-joint actuator scales in degrees.
+            joints_topic: Optional topic for measured joint angles.
         """
         scales = np.asarray(max_angle_deg, dtype=float)
-        self._forces_topic = forces_topic
+        self.forces_topic = forces_topic
+        self.joints_topic = joints_topic
 
         def policy(params: Params) -> dict[str, np.ndarray]:
             return {
@@ -105,7 +107,7 @@ class EpisodeEvaluator:
                 ).astype(np.float32)
             }
 
-        self._episode = PolicyEpisodeEvaluator(
+        super().__init__(
             env,
             policy=policy,
             reset_steps=lambda params: [
@@ -146,11 +148,11 @@ class EpisodeEvaluator:
             Rows of elapsed time, lift and drag, and the corresponding rewards.
         """
         rows, rewards = [], []
-        for sample in self._episode.samples(params):
+        for sample in self.samples(params):
             rows.append(
                 (
                     sample.info["episode_elapsed_s"],
-                    *sample.observation[self._forces_topic],
+                    *sample.observation[self.forces_topic],
                 )
             )
             rewards.append(sample.reward)
@@ -224,5 +226,7 @@ def _report_search(artifacts_dir: Path, trials: Sequence[Trial]) -> None:
         artifacts_dir: The search's output folder.
         trials: Completed measurements from this search.
     """
-    rows = ldmax.log_report(trials)
-    logger.info(ldmax.describe(rows, artifacts_dir))
+    if not trials:
+        return
+    ldmax.log_report(trials)
+    logger.info(ldmax.describe(trials, artifacts_dir))

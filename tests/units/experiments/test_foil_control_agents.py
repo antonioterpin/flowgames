@@ -20,7 +20,11 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import ldmax_analysis, metrics
+from experiments.foil_control.setup_v1 import (
+    ldmax_analysis,
+    metrics,
+    unsteady_search,
+)
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -29,6 +33,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_ldmax_analysis_agent_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
+    build_unsteady_search_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -685,6 +690,131 @@ def test_the_ldmax_analysis_preset_searches_100_episodes() -> None:
         "type": "ldmax_analysis",
         "warm_start": None,
         "budget": 100,
+        "seed": 0,
+    }
+    assert {
+        key: agent[key] for key in expected
+    } == expected, f"The preset must be {expected}, got {agent}"
+
+
+def _unsteady(**overrides: Any) -> dict[str, Any]:
+    """The unsteady search's config, with test settings unless overridden."""
+    settings: dict[str, Any] = {
+        "reject_deg": 0.5,
+        "foil_config": load_shared_config(
+            "kstx06plus", overrides={"max_angle_deg": 10.0}
+        ),
+        "obs_polling_freq": 90.0,
+        "artifacts_dir": "run",
+        "log_path": "run/log.jsonl",
+        "average_readings": 5,
+        "window_readings": 100,
+        "beacon": {"budget": 100, "init_size": 40, "seed": 0},
+    }
+    return build_unsteady_search_agent_config(**{**settings, **overrides})
+
+
+def test_the_unsteady_search_measures_each_pose_as_an_episode() -> None:
+    """The search observes forces and joints throughout each episode.
+
+    It sees and commands what every agent does, scores from the run's raw
+    log (5 readings averaged, spread over 100), and hands BEACON its
+    settings as they are: its own random start, then its picks.
+    """
+    config = _unsteady()
+
+    expected = {
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "joints_topic": Topics.FOIL_JOINT_ANGLES,
+        "reject_deg": 0.5,
+        "foil": load_shared_config(
+            "kstx06plus", overrides={"max_angle_deg": 10.0}
+        ),
+        "artifacts_dir": "run",
+        "log_path": "run/log.jsonl",
+        "average_readings": 5,
+        "window_readings": 100,
+        "beacon": {"budget": 100, "init_size": 40, "seed": 0},
+    }
+    got = {key: config.get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+    assert (
+        config["env_wrapper_config"] == _ppo()["env_wrapper_config"]
+    ), "The search must see and command exactly what PPO does"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("reject_deg", 0.0),
+        ("reject_deg", -0.5),
+        ("reject_deg", math.nan),
+        ("budget", 1),
+        ("budget", 2.5),
+        ("init_size", 1),
+        ("init_size", 101),
+        ("init_size", 3.5),
+        ("average_readings", 0),
+        ("average_readings", 2.5),
+        ("average_readings", True),
+        ("window_readings", 1),
+        ("window_readings", 100.5),
+    ],
+)
+def test_the_unsteady_searchs_counts_and_limits_are_checked(
+    field: str, value: float
+) -> None:
+    """Require valid joint tolerances, budgets and filter sizes.
+
+    A reading or more averaged; a spread over 2 readings or more.
+    """
+    if field in ("budget", "init_size"):
+        beacon = {"budget": 100, "init_size": 40, "seed": 0, field: value}
+        overrides: dict[str, Any] = {"beacon": beacon}
+    else:
+        overrides = {field: value}
+
+    with pytest.raises(ValueError, match=field):
+        _unsteady(**overrides)
+
+
+def test_the_unsteady_search_launches_through_its_launcher() -> None:
+    """agent0 runs the unsteady search's agent on the config it is given."""
+    config = {"reject_deg": 0.5}
+
+    process = build_process_configs(
+        agent_type="unsteady_search",
+        agent_config=config,
+        propellers=_PROPELLERS,
+    )[Agents.AGENT_0]
+
+    assert process == {
+        "type": "agent",
+        "launch_fn_name": "launch_unsteady_search_agent",
+        "config": config,
+    }, f"agent0 must launch the unsteady search on its config, got {process}"
+    assert (
+        launcher_fns["launch_unsteady_search_agent"]
+        is unsteady_search.launch_unsteady_search_agent
+    ), "The unsteady search's launcher must be registered"
+
+
+def test_the_unsteady_search_preset_searches_100_episodes_blind() -> None:
+    """The unsteady preset configures initialization and candidate scoring.
+
+    A joint more than 0.5 deg off its pose leaves an episode out; inside
+    the 25 mm wall; seed 0. No warm start: the flow round the foil is not
+    the earlier searches'.
+    """
+    agent = _composed("agent=unsteady_search")["agent"]
+
+    expected = {
+        "type": "unsteady_search",
+        "reject_deg": 0.5,
+        "average_readings": 5,
+        "window_readings": 100,
+        "budget": 100,
+        "init_size": 40,
         "seed": 0,
     }
     assert {

@@ -8,6 +8,7 @@ configuration. The experiment environment supplies the measurements.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -32,6 +33,7 @@ from flowgames.actuation.shared.kstx06plus import N_JOINTS
 
 JOINTS: tuple[str, ...] = tuple(f"joint_{i + 1}" for i in range(N_JOINTS))
 OUTPUTS: tuple[str, str] = ("lift_mn", "drag_mn")
+SPREAD_OUTPUTS: tuple[str, str] = ("lift_log_spread", "drag_log_spread")
 
 
 def load_foil_config(**overrides: Any) -> ActuatorConfigKstx06Plus:
@@ -77,6 +79,7 @@ def beacon_config(
     artifacts_dir: Path,
     *,
     foil: ActuatorConfigKstx06Plus | None = None,
+    outputs: Sequence[str] = OUTPUTS,
     **overrides: Any,
 ) -> BeaconSolverConfig:
     """Configure BEACON to search joint angles for lift and drag.
@@ -84,6 +87,7 @@ def beacon_config(
     Args:
         artifacts_dir: Output directory for the search results.
         foil: Actuator configuration used for the joint bounds.
+        outputs: Names of the measured scores modeled by the solver.
         **overrides: Overrides for :class:`BeaconSolverConfig` defaults.
 
     Returns:
@@ -91,7 +95,7 @@ def beacon_config(
     """
     return SOLVER_CONFIGS["beacon"](
         params=joint_box(foil),
-        outputs=list(OUTPUTS),
+        outputs=list(outputs),
         artifacts_dir=artifacts_dir,
         **overrides,
     )
@@ -110,7 +114,23 @@ def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
     return rows[:, 0] / np.maximum(rows[:, 1], DRAG_FLOOR_MN)
 
 
-OBJECTIVES: dict[str, Objective] = {"lift_to_drag": lift_to_drag}
+def lift_spread(outcomes: np.ndarray) -> np.ndarray:
+    """Select the modeled log of lift spread as the objective.
+
+    Args:
+        outcomes: Rows of the logs of lift's and drag's spreads, in
+            ``SPREAD_OUTPUTS``' order.
+
+    Returns:
+        One log of lift's spread per row.
+    """
+    return np.asarray(outcomes, dtype=float).reshape(-1, 2)[:, 0]
+
+
+OBJECTIVES: dict[str, Objective] = {
+    "lift_to_drag": lift_to_drag,
+    "lift_spread": lift_spread,
+}
 
 
 def read_trials(run: Path) -> list[Trial]:

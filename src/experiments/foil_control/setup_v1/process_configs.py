@@ -19,6 +19,7 @@ _AGENT_LAUNCHERS: dict[str, str] = {
     "beacon": "launch_beacon_agent",
     "replay": "launch_replay_agent",
     "ldmax_analysis": "launch_ldmax_analysis_agent",
+    "unsteady_search": "launch_unsteady_search_agent",
     "static": "launch_oracle_agent",
 }
 

@@ -39,6 +39,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_ppo_agent_config,
     build_repeatability_agent_config,
     build_static_agent_config,
+    build_unsteady_search_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
@@ -63,6 +64,8 @@ EXPERIMENT_NAME: str = "foil_control"
 _LOG_TAG: str = "foil_control"
 
 
+_EPISODE_PER_POSE_AGENTS = frozenset({"ldmax_analysis", "unsteady_search"})
+
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
     {"type", "max_episodes", "objective"}
@@ -70,6 +73,17 @@ _BEACON_RUN_KEYS: frozenset[str] = frozenset(
 
 
 _LDMAX_ANALYSIS_RUN_KEYS = frozenset({"type", "warm_start", "max_episodes"})
+# The unsteady search preset's keys that set up the run; the rest go to
+# BEACON.
+_UNSTEADY_SEARCH_RUN_KEYS: frozenset[str] = frozenset(
+    {
+        "type",
+        "reject_deg",
+        "max_episodes",
+        "average_readings",
+        "window_readings",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -94,7 +108,7 @@ class FoilRun:
     store_locally: bool
 
 
-def _agent_config(  # noqa: PLR0911 - One return per supported agent.
+def _agent_config(  # noqa: PLR0911 - one return per supported agent type
     agent: Mapping[str, Any],
     *,
     max_steps_per_episode: int,
@@ -176,9 +190,49 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         return _ldmax_analysis_config(
             agent, output_dir, foil_config, obs_polling_freq
         )
+    if agent_type == "unsteady_search":
+        return _unsteady_search_config(
+            agent,
+            output_dir,
+            foil_config,
+            obs_polling_freq,
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'beacon', 'static', 'replay' and 'ldmax_analysis'."
+        "'dreamer', 'beacon', 'static', 'replay', "
+        "'ldmax_analysis' and 'unsteady_search'."
+    )
+
+
+def _unsteady_search_config(
+    agent: Mapping[str, Any],
+    output_dir: str,
+    foil_config: Mapping[str, Any],
+    obs_polling_freq: float,
+) -> dict[str, Any]:
+    """The config of an agent that measures one pose per episode.
+
+    Args:
+        agent: The run config's ``agent`` section: the L/D analysis's or
+            the unsteady search's.
+        output_dir: The run's output folder, where its files go.
+        foil_config: Resolved actuator configuration.
+        obs_polling_freq: Observation polling rate.
+
+    Returns:
+        The agent's process config.
+    """
+    return build_unsteady_search_agent_config(
+        reject_deg=float(agent["reject_deg"]),
+        foil_config=foil_config,
+        obs_polling_freq=obs_polling_freq,
+        artifacts_dir=output_dir,
+        log_path=os.path.join(output_dir, "log.jsonl"),
+        average_readings=int(agent["average_readings"]),
+        window_readings=int(agent["window_readings"]),
+        beacon={
+            k: v for k, v in agent.items() if k not in _UNSTEADY_SEARCH_RUN_KEYS
+        },
     )
 
 
@@ -235,6 +289,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     """
     agent = config["agent"]
     agent_type = str(agent["type"])
+    if agent_type == "unsteady_search" and not config["storage"]["enabled"]:
+        raise ValueError("unsteady_search requires storage.enabled=true")
     mode = str(config["mode"])
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
@@ -261,9 +317,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
-    reset_home = agent_type != "ldmax_analysis"
+    reset_home = agent_type not in _EPISODE_PER_POSE_AGENTS
     reset_settle_s = float(config["reset_settle_s"])
-    if agent_type == "ldmax_analysis":
+    if agent_type in _EPISODE_PER_POSE_AGENTS:
         max_episodes = int(agent["budget"])
     # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
@@ -295,7 +351,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             ),
             reset_agent=(
                 Agents.AGENT_0
-                if agent_type in {"beacon", "ldmax_analysis", "static"}
+                if agent_type in {"beacon", "static", *_EPISODE_PER_POSE_AGENTS}
                 else None
             ),
             reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
