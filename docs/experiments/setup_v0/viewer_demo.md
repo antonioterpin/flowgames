@@ -201,7 +201,7 @@ displayed rates. Flask serves the buffer to the browser, which refreshes at
 
 ### Asynchronous agent behavior
 
-The viewer does not call `perform_action` or advance an agent step counter.
+The viewer operates through observation requests.
 `async_actions` excludes it from the synchronized action barrier, and
 `async_obs` allows consecutive observation requests. It participates in
 episode-transition and shutdown acknowledgment barriers. A `run_done=True`

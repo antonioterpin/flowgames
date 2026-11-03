@@ -31,9 +31,8 @@ def pick_detected_device(
 ) -> str:
     """Select one device from a ``detect_port``/``detect_channel`` result.
 
-    Every caller that asks a driver to find its device resolves the answer
-    through here, so a device that is absent fails the same way everywhere
-    instead of silently falling back to a configured default.
+    Drivers use this helper to select a detected device and report a
+    consistent error when the requested device is missing.
 
     Args:
         detected: Identifiers the driver reported, in driver order.

@@ -34,17 +34,17 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
     naming the known fields, so a typo leaves the default in force rather
     than raising.
 - `first_episode_number` (int): First episode index for the episodic logger.
-  - Not in `REQUIRED_CONFIG_KEYS`, but hard-indexed by the launcher, so omitting it raises `KeyError` at startup rather than the `ValueError` above.
+  - The launcher accesses this key directly; a missing key raises `KeyError` at startup.
 
 #### Optional
 - `publish` (dict[str, bool]): Per-stream publish flags. For `image` and `flow`, publishing sends the full image pair or flow tensor. For `seeding_density`, the payload value itself is published.
-- `log` (dict[str, bool]): Per-stream log flags. For `image` and `flow`, logging records summary statistics (min/mean/max) for each channel rather than the full payload. For `seeding_density`, the payload value itself is logged.
+- `log` (dict[str, bool]): Per-stream log flags. For `image` and `flow`, logging records per-channel summary statistics (min/mean/max). For `seeding_density`, the payload value itself is logged.
 - `log_full_s` (dict[str, float | None]): Full payload logging periods in seconds for `image` and `flow`. When enabled, the full tensor is logged periodically in addition to the statistics recorded by `log`.
   - The interval is checked after the corresponding stream has been computed and logged, so the effective logging time depends on the stream's `sampling_hz`. As a result, the actual logging time may be slightly larger than the configured period and is aligned with the stream sampling schedule.
   - After a stall, one current payload is logged and the deadline is re-anchored
     one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
-- `log_full_wandb` (bool, default true): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which only handlers attached to it record -- a run's local storage (`experiments.shared.run_storage`) does, the environment's W&B handler does not.
+- `log_full_wandb` (bool, default true): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which is recorded by the run's local storage handler (`experiments.shared.run_storage`).
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 - `first_image_pair_timeout_s` (float): Maximum time to wait for the first
   valid pair before reporting `fatal` (default `60.0`). The wait also exits on

@@ -37,7 +37,7 @@ Continuous and quantized actions are normalized:
 - Discrete actions are quantized representations of values in `[-1, 1]`.
 
 > [!WARNING]
-> **No rescaling in wrapper**: The wrapper does not rescale actions. Rescaling to physical units (RPM, N*m, rad) is handled inside the actuator nodes, not in the wrappers.
+> Actuator nodes convert normalized actions to physical units such as RPM, N*m and radians.
 
 > [!NOTE]
 > **MoE actions exception**: Mixture-of-Experts actions represent categorical decisions (e.g. expert selection) and are not normalized. They are encoded as integer identifiers and forwarded as-is.

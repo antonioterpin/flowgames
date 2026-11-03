@@ -28,8 +28,7 @@ base configs in `src/experiments/shared/configs/` (`maxon.yaml` and
 `apisqueen.yaml`) carry the device settings, and the machine-local port
 values come from the git-ignored `local.yaml`
 ([local configuration](../../hw_diagnostics/local-config.md)).
-Replay is organized by *actuator group* (`props`, `motor`) rather than
-by individual motor id.
+Replay is organized by *actuator group* (`props`, `motor`).
 
 ## Control
 

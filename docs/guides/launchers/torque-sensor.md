@@ -44,7 +44,7 @@ keys listed above. Keys the environment injects when it spawns the node (e.g.
 `command_topic`, `env_node_name`) are recorded by the environment under
 `injected_keys` and accepted through that record. `parse_torque_config` drops
 anything else and logs a warning naming the known fields, so a typo leaves the
-default in force rather than raising.
+default in force.
 ```
 
 ### Example: SIM configuration

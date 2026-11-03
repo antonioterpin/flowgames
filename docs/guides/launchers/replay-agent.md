@@ -20,7 +20,7 @@ Two temporization modes are supported:
 
 ### Clock behavior
 
-The clock starts on the **first** `ready` tick (not at launch), so a warm-up pause does not cause the agent to skip part of the trajectory.
+Each episode starts the trajectory clock when replay begins, after the environment is ready.
 
 ### End-of-trajectory behavior
 

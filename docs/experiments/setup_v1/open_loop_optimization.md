@@ -150,10 +150,9 @@ Raising it shortens the episode, which is
 `max_steps_per_episode / clock.tick_hz` seconds -- raise the step budget
 with it to hold a duration.
 
-Two rates it does not touch. A device's own rate is not a publish rate:
-the torque amplifier's `measure_hz` stays whatever its config declares.
-And an agent's `command_hz` is a control-rate choice -- with none set an
-agent acts on every tick, which is already `topic_hz`.
+Device acquisition rates, such as the torque amplifier's `measure_hz`,
+come from device configuration. An agent's `command_hz` sets its control
+rate; by default the agent acts on every `topic_hz` tick.
 
 ### Solvers
 

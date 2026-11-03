@@ -29,7 +29,7 @@ _BROADCAST_ADDRESS = 0xFF
 
 
 def _is_positive_number(value: object) -> bool:
-    """Whether ``value`` is a positive finite number, not a flag."""
+    """Check that ``value`` is a positive finite numeric value."""
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
