@@ -641,7 +641,7 @@ class Proposal:
 def observe(
     proposal: Proposal, scores: TeamScores, status: dict[str, Any] | None = None
 ) -> Trial:
-    """Combine a proposal and its measured scores without changing either.
+    """Combine a proposal with its measured scores.
 
     Args:
         proposal: Candidate returned by ``suggest``.
@@ -711,8 +711,7 @@ class BeaconSolver:
     ) -> Proposal | None:
         """Select a candidate from completed trials and pending proposals.
 
-        This method does not evaluate candidates, update history or write
-        files. Given the same configuration and history, it returns the same
+        Given the same configuration and history, it returns the same
         proposal. Pending points count toward the budget and cannot be
         suggested again. Initial measurements must finish before model-based
         selection can begin.

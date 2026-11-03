@@ -342,8 +342,7 @@ class FlowGamesWrapperBase(ABC):
         """End the whole experiment run and acknowledge its shutdown.
 
         A finite search can finish before the configured episode budget is
-        exhausted. This explicitly requests shutdown without resetting or
-        sending another action. Multi-agent experiments should call this only
+        exhausted. Multi-agent experiments should call this
         when the coordinated run is complete.
         """
         if self._run_done:

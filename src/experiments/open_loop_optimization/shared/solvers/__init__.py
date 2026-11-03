@@ -42,7 +42,7 @@ def _beacon_config(**kwargs: Any) -> Any:
 
 
 def _beacon_solver(cfg: Any, **kwargs: Any) -> Solver:
-    """Construct BEACON without loading JAX for other solver selections."""
+    """Load BEACON when selected."""
     from .beacon import BeaconSolver  # noqa: PLC0415 - lazy JAX import
 
     return BeaconSolver(cfg, **kwargs)

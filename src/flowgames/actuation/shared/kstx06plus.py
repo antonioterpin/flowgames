@@ -65,8 +65,6 @@ def tip_within_limit(
 ) -> np.ndarray:
     """Check target poses against the configured lateral tip limit.
 
-    This checks requested poses, not the path between poses.
-
     Args:
         joint_angles_deg: One pose or a batch, in geometric degrees.
         wall_limit_mm: Maximum lateral tip displacement, or ``None`` to

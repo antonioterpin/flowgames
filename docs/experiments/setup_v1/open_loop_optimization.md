@@ -442,7 +442,7 @@ grid spacing set by `grid_step` in degrees. The shared
 sets `wall_limit_mm`, the maximum lateral distance from the final link tip
 to the channel centerline. Both actuator backends validate requested poses
 against this limit, and BEACON uses the same check to filter candidates.
-This checks target poses, not the motion path between them.
+Clearance is checked at each target pose.
 
 Simulation and hardware use the same entry point:
 
@@ -464,8 +464,8 @@ the proposed pose for `agent.settle_s` before averaging forces over
 device publication rates and observation polling rate. Terminal observations
 repeat the last sample and are excluded from the measurement window.
 
-`BeaconSolver.suggest(trials, pending)` selects a candidate without running
-an experiment or changing history. `observe(proposal, scores)` returns a
+`BeaconSolver.suggest(trials, pending)` selects the next candidate.
+`observe(proposal, scores)` returns a
 completed trial. Pending proposals are excluded from later suggestions and
 count toward the budget; model-based selection waits for the initial sample.
 This allows callers to schedule evaluations independently. The standard
