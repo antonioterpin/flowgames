@@ -12,7 +12,6 @@ import json
 import math
 import subprocess
 import sys
-from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,7 +20,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum, repeatability
+from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -491,147 +490,59 @@ def _beacon_run(tmp_path: Path, best: list[float]) -> Path:
 
 
 def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
-    """The test's config, with test settings unless overridden."""
-    settings: dict[str, Any] = {
-        "beacon_run": str(beacon_run),
-        "trials": 20,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "neutral_s": 5.0,
-        "rpm": 300.0,
-        "foil_config": load_shared_config(
-            "kstx06plus", overrides={"wall_limit_mm": None}
-        ),
-        "obs_polling_freq": 90.0,
-        "sample_hz": 30.0,
-        "out_dir": "beacon_run/repeatability/run",
-        "run_dir": "run",
-    }
-    return build_repeatability_agent_config(**{**settings, **overrides})
+    """Build the replay preset with configurable actuator limits."""
+    return build_repeatability_agent_config(
+        **{
+            "beacon_run": str(beacon_run),
+            "obs_polling_freq": 90.0,
+            "foil_config": load_shared_config("kstx06plus"),
+            **overrides,
+        }
+    )
 
 
-def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
+def test_repeatability_configures_the_existing_replay_agent(
     tmp_path: Path,
 ) -> None:
-    """Record the selected pose, resolved settings and phase durations."""
-    beacon_run = _beacon_run(tmp_path, _BEST)
-
-    config = _repeatability(beacon_run)
-
-    expected = {
-        "pose_deg": _BEST,
-        "max_angle_deg": (5.0,) * 7,
-        "settle_steps": 150,
-        "window_steps": 300,
-        "neutral_steps": 150,
-        "episodes": 20,
-        "action_format": "vector",
-        "clock": "steps",
-        "out_dir": "beacon_run/repeatability/run",
-    }
-    got = {key: config.get(key) for key in expected}
-    assert got == expected, f"Expected {expected}, got {got}"
-    assert (
-        config["env_wrapper_config"] == _ppo()["env_wrapper_config"]
-    ), "The test must see and command exactly what PPO does"
-    assert config["test"] == {
-        "beacon_run": str(beacon_run),
-        "ldmax": {
-            "trial_id": "beacon_0001",
-            "pose_deg": _BEST,
-            "lift_mn": 50.0,
-            "drag_mn": 10.0,
-            "lift_to_drag": 5.0,
-        },
-        "rpm": 300.0,
-        "trials": 20,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "neutral_s": 5.0,
-        "max_angle_deg": (5.0,) * 7,
-        "foil": load_shared_config(
-            "kstx06plus", overrides={"wall_limit_mm": None}
+    """Replay the selected physical pose for every step of an episode."""
+    config = _repeatability(_beacon_run(tmp_path, _BEST))
+    assert config["pose_deg"] == _BEST, "Select the trial with the best ratio"
+    assert config["on_exhausted"] == "hold", "Hold for the entire episode"
+    assert config["agent_id"] == Agents.AGENT_0, "Use the experiment's agent"
+    limits = config["max_angle_deg"]
+    assert config["events"] == {
+        f"joint_{i + 1}": [(0.0, angle / limits[i])]
+        for i, angle in enumerate(_BEST)
+    }, "Normalize physical angles using the actuator settings"
+    processes = build_process_configs(
+        agent_type="repeatability",
+        agent_config=config,
+        propellers=build_motor_layout(
+            prop_ids=[19, 20],
+            prop_speeds_rpm=[300.0, -300.0],
+            cylinder_ids=[],
+            cylinder_max_rpm=0.0,
         ),
-        "sample_hz": 30.0,
-        "run_dir": "run",
-    }, f"test.json's record, got {config['test']}"
+    )
+    assert (
+        processes[Agents.AGENT_0]["launch_fn_name"] == "launch_replay_agent"
+    ), "The preset uses the standard replay launcher"
+    assert (
+        launcher_fns["launch_replay_agent"] is launch_replay_agent
+    ), "Use the shared replay implementation"
 
 
-def test_a_pose_the_run_cannot_hold_is_refused(tmp_path: Path) -> None:
-    """Reject poses that the actuator would clip or scale."""
-    wide = _beacon_run(tmp_path / "wide", [7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+def test_repeatability_rejects_unreachable_poses(tmp_path: Path) -> None:
+    """Validate selected poses before launching devices."""
+    wide = _beacon_run(tmp_path / "wide", [7.0] + [0.0] * 6)
     with pytest.raises(ValueError, match="max_angle_deg"):
         _repeatability(wide)
-
-    far = _beacon_run(tmp_path / "far", [9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0])
+    far = _beacon_run(tmp_path / "far", [10.0] * 7)
     with pytest.raises(ValueError, match="wall_limit_mm"):
         _repeatability(
             far,
             foil_config=load_shared_config(
                 "kstx06plus",
-                overrides={"max_angle_deg": 10.0, "wall_limit_mm": 25.0},
+                overrides={"max_angle_deg": 10.0},
             ),
-        )
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("trials", 0),
-        ("trials", 2.5),
-        ("settle_s", 0.0),
-        ("window_s", -1.0),
-        ("neutral_s", math.nan),
-    ],
-)
-def test_the_tests_count_and_times_are_checked(
-    tmp_path: Path, field: str, value: float
-) -> None:
-    """A whole number of trials, each phase a positive time."""
-    with pytest.raises(ValueError, match=field):
-        _repeatability(_beacon_run(tmp_path, _BEST), **{field: value})
-
-
-def test_the_repeatability_test_launches_through_its_launcher() -> None:
-    """agent0 runs the test's agent on the config it is given."""
-    config = {"pose_deg": _BEST}
-
-    process = build_process_configs(
-        agent_type="repeatability",
-        agent_config=config,
-        propellers=_PROPELLERS,
-        foil_config=load_shared_config("kstx06plus"),
-    )[Agents.AGENT_0]
-
-    assert process == {
-        "type": "agent",
-        "launch_fn_name": "launch_repeatability_replay",
-        "config": config,
-    }, f"agent0 must launch the test on its config, got {process}"
-    launcher = launcher_fns["launch_repeatability_replay"]
-    assert isinstance(launcher, partial), "The preset binds a report observer"
-    assert (
-        launcher.func is launch_replay_agent
-    ), "Repeatability uses the shared replay launcher"
-    assert (
-        launcher.keywords["observer_factory"]
-        is repeatability.RepeatabilityReport
-    ), "Only measurement reporting is experiment-specific"
-
-
-def test_the_repeatability_preset_assigns_one_episode_per_trial() -> None:
-    """The repeat count determines the episode budget."""
-    agent = _composed("agent=repeatability", "agent.trials=7")["agent"]
-    assert agent["max_episodes"] == agent["trials"], "One trial per episode"
-    assert agent["beacon_run"] is None, "The source run must be supplied"
-
-
-@pytest.mark.parametrize("phase", ["settle_s", "window_s", "neutral_s"])
-def test_repeatability_phases_must_cover_an_observation_step(
-    tmp_path: Path, phase: str
-) -> None:
-    """Positive durations must not silently round to an empty phase."""
-    with pytest.raises(ValueError, match=phase):
-        _repeatability(
-            _beacon_run(tmp_path, _BEST), sample_hz=10.0, **{phase: 0.01}
         )

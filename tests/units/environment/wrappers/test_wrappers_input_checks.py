@@ -162,3 +162,12 @@ def test_input_checks_env_accepts_valid_inputs(
         "input_checks_env should return None (raise nothing) for valid "
         f"inputs, got {result!r}."
     )
+
+
+@pytest.mark.parametrize("motor_ids", [[7], [7, 7], [7, True], [7, "8"], 7])
+def test_continuous_motor_ids_identify_every_action(motor_ids: Any) -> None:
+    """Explicit addressing needs a unique integer ID per control."""
+    config = _valid_kwargs()
+    config["action_descriptions"]["cmd"]["motor_ids"] = motor_ids
+    with pytest.raises(ValueError, match="motor_ids"):
+        input_checks_env(**config)

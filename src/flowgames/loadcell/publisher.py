@@ -12,9 +12,7 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.loadcell.factory import get_load_cell
 from flowgames.loadcell.load_cell import LoadCellConfig
-from flowgames.logging import PAYLOAD_SCOPE, get_loggers
-
-RAW_FORCES_SCOPE = f"{PAYLOAD_SCOPE}.loadcell"
+from flowgames.logging import get_loggers, log_value
 
 VALID_CMDS = [
     "tare",  # Zero both channels on their present load
@@ -40,14 +38,16 @@ class LoadCellPublisher(ComponentNode):
         load_cell_config: LoadCellConfig,
         network_config: TinyNetworkConfig,
         topic: str | None = None,
+        *,
+        log_forces: bool = True,
     ) -> None:
         """Starts the node and opens the load cell.
 
         Args:
             load_cell_config: The load cell's configuration.
             network_config: The network configuration.
-            topic: Where the node publishes ``[lift, drag]``, or None when
-                it only logs.
+            topic: Topic publishing the force pair, when configured.
+            log_forces: Record raw readings through the episode logger.
 
         Raises:
             Exception: Whatever stops the load cell from opening (an
@@ -56,6 +56,7 @@ class LoadCellPublisher(ComponentNode):
         """
         self.config = load_cell_config
         self.topic = topic
+        self.log_forces = log_forces
         self.is_stopping = False
         self.episode_number = load_cell_config.first_episode_number
 
@@ -95,17 +96,12 @@ class LoadCellPublisher(ComponentNode):
 
         Called on the driver's read thread.
         """
-        # Storage policy belongs to the launcher; record before filtering.
-        now = time.monotonic()
-        self._raw_logger.push(
-            {
-                "time_s": now,
-                "lift_mn": float(reading[0]),
-                "drag_mn": float(reading[1]),
-            },
-            step=round(now * 1e9),
-            name="raw_forces",
-        )
+        if self.log_forces:
+            log_value(
+                reading,
+                prefix=f"{self.config.name}/raw_forces_mn",
+                logger_type="episodic",
+            )
         if not np.isfinite(reading).all():
             return
         with self._state:
@@ -273,10 +269,5 @@ class LoadCellPublisher(ComponentNode):
                 with_metrics=True,
             )
             episodic_logger = summary_logger
-        self._raw_logger = gg.get_logger(
-            __name__,
-            scope=f"{RAW_FORCES_SCOPE}.{self.config.name}",
-            with_metrics=True,
-        )
         self._summary_logger = summary_logger
         self._episodic_logger = episodic_logger

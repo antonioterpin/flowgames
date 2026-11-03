@@ -1,43 +1,21 @@
-"""Replay configured trajectories through the shared episode lifecycle."""
+"""Play recorded or configured actions in the experiment environment."""
 
 from __future__ import annotations
 
 import signal
 import time
-from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any
 
-import goggles as gg
 import numpy as np
-import portal
 from tinyros import TinyNetworkConfig
 
-from experiments.shared.episodes import (
-    IncompleteEpisodeError,
-    MeasurementWindow,
-    run_episode,
-)
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
+from flowgames.utils import POLLING_TIME_S
 
-from .environment import ReplayEnvironment
 from .loader import load_trajectory
 from .trajectory import ReplayTrajectory
-
-logger = gg.get_logger(__name__, scope="flowgames.experiments.replay")
-
-
-class ReplayObserver(Protocol):
-    """Experiment-owned processing of completed replay measurements."""
-
-    def record(self, episode: int, window: MeasurementWindow) -> None:
-        """Consume a completed measurement window."""
-        ...
-
-    def close(self) -> None:
-        """Finalize reports from completed episodes."""
-        ...
 
 
 class ReplayPolicy:
@@ -91,107 +69,64 @@ class ReplayPolicy:
                 t = 0.0
         commands = self.trajectory.command_at(t)
         values = [commands[name] for name in self.names]
-        action = (
-            np.asarray(values, dtype=np.float32)
-            if self.format == "vector"
-            else {
-                str(mid): value
-                for mid, value in zip(self.motor_ids, values, strict=True)
-            }
-        )
-        return {self.topic: action}
+        return {self.topic: np.asarray(values, dtype=np.float32)}
 
 
 def launch_replay_agent(
     config: dict[str, Any],
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
-    *,
-    observer_factory: Callable[[dict[str, Any]], ReplayObserver] | None = None,
 ) -> int:
-    """Play a trajectory each episode, with optional measurement reporting.
-
-    Existing replay configs use direct RPC and motor-ID actions. Experiments
-    can supply a Gym wrapper, vector actions, inline events, step timing and
-    an observer factory without adding another execution loop.
+    """Play a trajectory through the standard environment wrapper.
 
     Args:
-        config: Playback, transport and optional measurement settings.
+        config: Trajectory source, action format and environment settings.
         agents_config: Agent/environment RPC configuration.
-        network_config: Network configuration for the Gym wrapper.
-        observer_factory: Experiment-specific consumer of completed windows.
+        network_config: Network configuration supplied by the launcher.
 
     Returns:
-        Zero after playback ends and connections are closed.
+        Zero when the environment completes the run.
     """
     policy = ReplayPolicy(config)
-    wrapped = "env_wrapper_config" in config
-    episodes = _episode_budget(config, policy, observer_factory)
-    env: Any
-    if wrapped:
-        # The environment handles group SIGINT and signals run completion.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        env = make_env(
-            config["env_wrapper_config"], agents_config, network_config
-        )
-    else:
-        client = portal.Client(
-            f"127.0.0.1:{agents_config.env_agent_rpc_port}",
-            name=f"replay-agent-{config['agent_id']}",
-            logging=False,
-            maxinflight=1,
-        )
-        env = ReplayEnvironment(client, config["agent_id"])
-    observer = None
+    wrapper = config.get("env_wrapper_config") or {
+        "agent_id": config["agent_id"],
+        "env_node_name": config["env_node_name"],
+        "action_descriptions": {
+            policy.topic: {
+                "type": "continuous",
+                "size": len(policy.names),
+                **(
+                    {"motor_ids": policy.motor_ids}
+                    if policy.format == "motor_ids"
+                    else {}
+                ),
+            }
+        },
+        "obs_shapes": {},
+        "obs_polling_freq": config.get("obs_polling_freq", 1 / POLLING_TIME_S),
+    }
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    env = make_env(wrapper, agents_config, network_config)
     try:
-        if observer_factory is not None:
-            observer = observer_factory(config)
-        episode = 0
-        try:
-            while episodes is None or episode < episodes:
-                window = run_episode(
-                    env,
-                    policy,
-                    settle_steps=config.get("settle_steps", 0),
-                    window_steps=config.get("window_steps"),
-                    clock=time.monotonic,
-                )
-                episode += 1
-                if observer is not None:
-                    observer.record(episode, window)
-        except FlowGamesRunDoneError:
-            pass
-        except (IncompleteEpisodeError, TimeoutError) as error:
-            logger.warning(f"Replay stopped: {error}")
+        while True:
+            env.reset()
+            origin = time.monotonic()
+            step = 0
+            while True:
+                actions = policy(step, time.monotonic() - origin)
+                if actions is None:
+                    feedback = env.poll_observations(only_wait_for_ready=False)
+                    if feedback.run_done:
+                        return 0
+                    if feedback.episode_done:
+                        break
+                    time.sleep(POLLING_TIME_S)
+                    continue
+                _, _, terminated, truncated, _ = env.step(actions)
+                if terminated or truncated:
+                    break
+                step += 1
+    except FlowGamesRunDoneError:
+        return 0
     finally:
-        try:
-            if wrapped or episodes is not None:
-                env.finish_run()
-        finally:
-            try:
-                env.close()
-            finally:
-                if observer is not None:
-                    observer.close()
-    return 0
-
-
-def _episode_budget(
-    config: dict[str, Any],
-    policy: ReplayPolicy,
-    observer_factory: Callable[[dict[str, Any]], ReplayObserver] | None,
-) -> int | None:
-    """Validate episode settings before opening a connection."""
-    wrapped = "env_wrapper_config" in config
-    if wrapped and policy.on_exhausted == "stop":
-        raise ValueError("Gym replay requires on_exhausted='hold' or 'loop'")
-    episodes = config.get("episodes")
-    if episodes is not None and (
-        isinstance(episodes, bool)
-        or not isinstance(episodes, int)
-        or episodes < 1
-    ):
-        raise ValueError("episodes must be a positive integer")
-    if observer_factory is not None and config.get("window_steps") is None:
-        raise ValueError("A replay observer requires window_steps")
-    return episodes
+        env.close()

@@ -68,6 +68,20 @@ def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
                 f"action_descriptions['{topic}'] must have a positive integer "
                 f"'size'."
             )
+        motor_ids = desc.get("motor_ids")
+        if motor_ids is not None and (
+            action_type != "continuous"
+            or not isinstance(motor_ids, (list, tuple))
+            or len(motor_ids) != desc["size"]
+            or any(
+                isinstance(mid, bool) or not isinstance(mid, int)
+                for mid in motor_ids
+            )
+            or len(set(motor_ids)) != len(motor_ids)
+        ):
+            raise ValueError(
+                "motor_ids must identify each continuous action uniquely"
+            )
         if action_type == "discrete" and (
             "n_actions" not in desc
             or not isinstance(desc["n_actions"], int)

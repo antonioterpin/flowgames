@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -10,13 +9,10 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
     TeamScores,
 )
-from experiments.shared.episodes import (
-    IncompleteEpisodeError,
-    MeasurementWindow,
-    run_episode,
-)
 
-__all__ = ["EpisodeEvaluator", "IncompleteEpisodeError", "MeasurementWindow"]
+
+class IncompleteEpisodeError(Exception):
+    """An episode ended before its measurement window completed."""
 
 
 class EpisodeEvaluator:
@@ -35,7 +31,6 @@ class EpisodeEvaluator:
         summarize: Callable[[Sequence[dict[str, Any]]], TeamScores],
         settle_steps: int,
         window_steps: int,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Configure an episode's policy, measurement window and reduction.
 
@@ -45,7 +40,6 @@ class EpisodeEvaluator:
             summarize: Compute named scores from the measurement window.
             settle_steps: Steps before recording observations.
             window_steps: Number of observations to record.
-            clock: Monotonic clock shared with any external measurements.
 
         Raises:
             ValueError: If settling is negative or the window is empty.
@@ -59,7 +53,6 @@ class EpisodeEvaluator:
         self.summarize = summarize
         self.settle_steps = settle_steps
         self.window_steps = window_steps
-        self.clock = clock
 
     def __call__(self, params: Params) -> TeamScores:
         """Evaluate parameters in a fresh episode, returning measured scores.
@@ -73,26 +66,24 @@ class EpisodeEvaluator:
         Raises:
             IncompleteEpisodeError: If termination interrupts measurement.
         """
-        return self.summarize(self.measure(params).observations)
-
-    def measure(self, params: Params) -> MeasurementWindow:
-        """Run one episode and retain its measurement timing.
-
-        Args:
-            params: Parameters held fixed throughout the episode.
-
-        Returns:
-            The completed window, excluding the repeated terminal sample.
-            A run ending after measurement preserves the completed window.
-
-        Raises:
-            IncompleteEpisodeError: If termination interrupts measurement.
-            FlowGamesRunDoneError: If the run stops before measurement ends.
-        """
-        return run_episode(
-            self.env,
-            lambda step, elapsed: self.policy(params, step),
-            settle_steps=self.settle_steps,
-            window_steps=self.window_steps,
-            clock=self.clock,
-        )
+        self.env.reset()
+        observations: list[dict[str, Any]] = []
+        step = 0
+        while True:
+            observation, _, terminated, truncated, _ = self.env.step(
+                self.policy(params, step)
+            )
+            if terminated or truncated:
+                break
+            if (
+                self.settle_steps
+                <= step
+                < self.settle_steps + self.window_steps
+            ):
+                observations.append(observation)
+            step += 1
+        if len(observations) != self.window_steps:
+            raise IncompleteEpisodeError(
+                "The episode ended before the measurement window completed."
+            )
+        return self.summarize(observations)

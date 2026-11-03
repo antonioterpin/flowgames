@@ -68,45 +68,12 @@ All values must be normalised commands in $[-1, 1]$; physical amplitude scaling 
 ### Reuse from an experiment
 
 `action_format: vector` emits normalized arrays in `motor_names` order,
-which supports actuators such as the foil without a CAN-ID mapping.
+for actuators that accept joint vectors, such as the foil.
 `clock: steps` indexes event positions by observation step; the default,
 `clock: elapsed`, uses monotonic elapsed seconds.
 
-Supply `env_wrapper_config` to use the experiment's Gymnasium environment.
-This mode accepts `on_exhausted: hold` or `loop`; direct RPC replay also
-supports `stop`, which waits without sending actions. `episodes` optionally
-bounds playback and ends the run when that budget is reached. Multi-agent
-experiments should use the environment's shared budget instead. Without
-`episodes`, the environment's run budget controls playback.
-
-A launcher can supply `observer_factory` to process completed measurement
-windows. `settle_steps` and `window_steps` select the observations and their
-monotonic time interval. The observer receives `record(episode, window)` and
-`close()`; it does not control movement or episode resets. Terminal samples
-are excluded, incomplete windows are rejected, and a completed window is
-preserved when a run ends during the subsequent rest.
-
-The foil `agent=repeatability` preset uses this interface: it builds a
-pose/neutral trajectory and supplies an observer that emits measurement
-intervals through Goggles. The launcher attaches storage and generates reports
-after the run finishes. The shared runner also executes
-parameterized policies for open-loop search.
-
-### Examples
-
-#### Configuration example
-
-```python
-config = {
-    "agent_id": "replay_0",
-    "action_topic": "motors.action",
-    "trajectory_path": "trajectories/run1.csv",
-    "motor_names": ["cyl_0", "cyl_1"],
-    "motor_ids": [11, 12],  # CAN ids in setup_v1
-    "rate_hz": 30.0,
-}
-```
-
-## Source
-
-[`src/experiments/replay/shared/agents/replay/launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/agents/replay/launcher.py)
+Replay uses the standard environment wrapper. The environment controls
+episode resets, duration and run completion. The
+replay clock restarts at each episode. The foil `agent=repeatability` preset
+supplies one constant action selected from a recorded search; positioning
+and settling take place in the environment's reset stages.

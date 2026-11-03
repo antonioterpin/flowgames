@@ -16,7 +16,6 @@ import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, cast
 
 import goggles as gg
@@ -32,7 +31,6 @@ from omegaconf import DictConfig, OmegaConf
 
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
-    Agents,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
@@ -42,16 +40,10 @@ from experiments.foil_control.setup_v1.configs.agents import (
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
-    Nodes,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
-)
-from experiments.foil_control.setup_v1.repeatability import (
-    REPEATABILITY_DIR,
-    attach_repeatability_storage,
-    draw_report,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.composition import load_shared_config
@@ -166,13 +158,7 @@ def _agent_config(
             },
         )
     if agent_type == "repeatability":
-        return _repeatability_config(
-            agent,
-            output_dir,
-            foil_config,
-            obs_polling_freq,
-            sample_hz,
-        )
+        return _repeatability_config(agent, foil_config, obs_polling_freq)
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
         "'dreamer', 'oracle', 'beacon' and 'repeatability'."
@@ -181,45 +167,17 @@ def _agent_config(
 
 def _repeatability_config(
     agent: Mapping[str, Any],
-    output_dir: str,
     foil_config: Mapping[str, Any],
     obs_polling_freq: float,
-    sample_hz: float,
 ) -> dict[str, Any]:
-    """Build repeatability settings and paths under the source BEACON run.
-
-    Args:
-        agent: The run config's ``agent`` section.
-        output_dir: The run's output folder.
-        foil_config: Resolved actuator settings.
-        obs_polling_freq: Configured observation polling rate.
-        sample_hz: Effective observation rate for phase durations.
-
-    Returns:
-        The test's process config.
-
-    Raises:
-        ValueError: If no BEACON run is named.
-    """
+    """Resolve the source trial into the replay agent's configuration."""
     beacon_run = agent.get("beacon_run")
     if beacon_run is None:
-        raise ValueError(
-            "agent=repeatability needs agent.beacon_run=<a BEACON run's "
-            "output folder>, whose best pose it measures again."
-        )
-    test_name = os.path.basename(os.path.normpath(output_dir))
+        raise ValueError("agent=repeatability needs agent.beacon_run=<run>")
     return build_repeatability_agent_config(
         beacon_run=str(beacon_run),
-        trials=agent["trials"],
-        settle_s=float(agent["settle_s"]),
-        window_s=float(agent["window_s"]),
-        neutral_s=float(agent["neutral_s"]),
-        rpm=float(agent["rpm"]),
         foil_config=foil_config,
         obs_polling_freq=obs_polling_freq,
-        sample_hz=sample_hz,
-        out_dir=os.path.join(str(beacon_run), REPEATABILITY_DIR, test_name),
-        run_dir=output_dir,
     )
 
 
@@ -306,15 +264,17 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         )
         max_steps_per_episode = steps_per_pose + 1
         max_episodes = int(agent["budget"])
-    if agent_type == "repeatability":
-        # Each repeat runs in its own episode, including its neutral rest.
-        steps_per_trial = sum(
-            agent_config[k]
-            for k in ("settle_steps", "window_steps", "neutral_steps")
-        )
-        max_steps_per_episode = steps_per_trial + 1
-        max_episodes = int(agent["trials"])
-    # The propellers alone: the agent commands the foil, not cylinders.
+    reset_targets = None
+    if agent_type in {"repeatability", "oracle"}:
+        reset_targets = [
+            angle / scale
+            for angle, scale in zip(
+                agent_config["pose_deg"],
+                agent_config["max_angle_deg"],
+                strict=True,
+            )
+        ]
+    # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
         prop_speeds_rpm=_propeller_speeds(config, agent),
@@ -336,6 +296,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
+            reset_foil_targets=reset_targets,
+            reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
         ),
@@ -343,6 +305,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
+            **(
+                {"source_trial": agent_config["source_trial"]}
+                if "source_trial" in agent_config
+                else {}
+            ),
             "foil": {
                 "on_overcurrent": foil.on_overcurrent,
                 "max_overcurrent_trips": foil.max_overcurrent_trips,
@@ -367,13 +334,6 @@ def main(cfg: DictConfig) -> None:
     run = build_run(config, output_dir=output_dir)
     if run.store_locally:
         attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
-    report_config = None
-    if config["agent"]["type"] == "repeatability":
-        report_config = run.process_configs[Agents.AGENT_0]["config"]
-        attach_repeatability_storage(
-            report_config,
-            load_cell_name=Nodes.LOADCELL,
-        )
     progress.info(
         f"[{_LOG_TAG}] agent={run.wandb_extras['agent']} "
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"
@@ -396,8 +356,6 @@ def main(cfg: DictConfig) -> None:
     finally:
         if channel is not None:
             channel.close()
-    if report_config is not None:
-        draw_report(Path(report_config["out_dir"]))
 
 
 if __name__ == "__main__":

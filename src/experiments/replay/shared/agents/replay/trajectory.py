@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import bisect
-import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -44,7 +43,7 @@ class ReplayTrajectory:
         motor_names: tuple[str, ...] | None = None,
     ) -> ReplayTrajectory:
         """Build a fixed-rate trajectory from per-motor dense arrays."""
-        if not math.isfinite(rate_hz) or rate_hz <= 0:
+        if not np.isfinite(rate_hz) or rate_hz <= 0:
             raise ValueError("rate_hz must be positive and finite")
         names = (
             tuple(motor_names)
@@ -91,7 +90,7 @@ class ReplayTrajectory:
         initial: dict[str, float] = {}
         for name in names:
             evts = sorted(events[name], key=lambda e: e[0])
-            if any(not math.isfinite(t) or t < 0 for t, _ in evts):
+            if any(not np.isfinite(t) or t < 0 for t, _ in evts):
                 raise ValueError(
                     f"Motor '{name}': event times must be "
                     "finite and nonnegative"

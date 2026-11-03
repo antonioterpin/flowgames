@@ -9,9 +9,9 @@
 ## Logging vs. `print`
 
 - Components and experiment drivers emit measurements, progress and diagnostics through Goggles. Launchers attach the existing console and storage handlers before the first message and finish logging after their children stop.
-- Producers do not open log files or own storage handlers. A sensor emits readings; the experiment launcher decides where to save them. Reports derive tables and figures from those saved events.
+- Sensors emit readings; experiment launchers configure their storage handlers. Analysis tools consume the recorded data.
 - Keep stdout for command results, relayed subprocess output and machine-readable protocols such as the team-scores marker. These outputs are consumed directly by a user or another process.
-- Shutdown recovery may print when logging is unavailable. In particular, the reaper in [`assemble.py`](../../src/flowgames/environment/assemble.py) kills process trees that may contain the Goggles host. Do not start a new logging transport after `gg.finish()` merely to announce shutdown.
+- Shutdown recovery may print when logging is unavailable. In particular, the reaper in [`assemble.py`](../../src/flowgames/environment/assemble.py) kills process trees that may contain the Goggles host. Recovery messages after logging shuts down go directly to stderr.
 
 ## Console handlers
 

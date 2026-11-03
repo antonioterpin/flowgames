@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
-from experiments.foil_control.setup_v1.repeatability import ldmax_pose
+from experiments.foil_control.setup_v1.repeatability import ldmax_trial
 from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
@@ -290,110 +290,45 @@ def build_pose_oracle_config(
 def build_repeatability_agent_config(
     *,
     beacon_run: str,
-    trials: int,
-    settle_s: float,
-    window_s: float,
-    neutral_s: float,
-    rpm: float,
     obs_polling_freq: float,
-    sample_hz: float,
     foil_config: Mapping[str, Any],
-    out_dir: str,
-    run_dir: str,
 ) -> dict[str, Any]:
-    """Build replay and measurement settings for the repeatability preset.
-
-    Select the recorded pose with the highest ratio of mean lift to drag.
-    Convert settling, measurement and neutral-rest durations to steps at
-    the effective observation rate. Validate the pose against the resolved
-    actuator limits before starting any devices.
+    """Configure the replay agent to hold the best recorded foil pose.
 
     Args:
-        beacon_run: The BEACON run's output folder.
-        trials: How many times the pose is measured.
-        settle_s: Seconds the pose is held before its window.
-        window_s: Seconds of readings each trial keeps.
-        neutral_s: Seconds the foil rests at neutral after each window.
-        rpm: Propeller speed recorded in the report metadata.
-        obs_polling_freq: Configured observation polling rate.
-        sample_hz: Effective observation rate for phase durations.
-        foil_config: Resolved actuator settings for pose validation.
-        out_dir: The test's folder, in the BEACON run's.
-        run_dir: The test's own run folder.
+        beacon_run: Run folder containing measured trials.
+        obs_polling_freq: Environment observation polling rate.
+        foil_config: Resolved actuator settings used to validate the pose.
 
     Returns:
-        The test's config dict consumed by the agent process.
-
-    Raises:
-        ValueError: If the BEACON run has no measured trial, its pose is
-            outside the actuator limits, ``trials`` is
-            not a positive whole number, or a phase rounds to no steps.
+        Replay settings and the selected trial for the run metadata.
     """
-    if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
-        raise ValueError(
-            f"trials must be a positive whole number, got {trials!r}."
-        )
-    for name, value in (
-        ("settle_s", settle_s),
-        ("window_s", window_s),
-        ("neutral_s", neutral_s),
-    ):
-        if not (math.isfinite(value) and value > 0):
-            raise ValueError(f"{name} must be a positive time, got {value!r}.")
-    ldmax = ldmax_pose(Path(beacon_run))
-    pose = list(ldmax.pose_deg)
+    trial = ldmax_trial(Path(beacon_run))
+    pose = [float(trial.params[joint]) for joint in JOINTS]
     oracle = build_pose_oracle_config(
         pose_deg=pose,
         obs_polling_freq=obs_polling_freq,
         foil_config=foil_config,
     )
-    if not math.isfinite(sample_hz) or sample_hz <= 0:
-        raise ValueError("sample_hz must be positive and finite.")
-    steps = {
-        "settle_steps": round(settle_s * sample_hz),
-        "window_steps": round(window_s * sample_hz),
-        "neutral_steps": round(neutral_s * sample_hz),
-    }
-    for phase, count in steps.items():
-        if count < 1:
-            duration = phase.replace("_steps", "_s")
-            raise ValueError(
-                f"{duration} must cover at least one observation step."
-            )
     return {
+        "agent_id": Agents.AGENT_0,
         "env_wrapper_config": oracle["env_wrapper_config"],
-        "action_topic": next(
-            iter(oracle["env_wrapper_config"]["action_descriptions"])
-        ),
+        "action_topic": Topics.FOIL_TARGET_ANGLES,
         "motor_names": list(JOINTS),
         "action_format": "vector",
-        "clock": "steps",
         "on_exhausted": "hold",
         "events": {
-            joint: [
-                (0, angle / scale),
-                (steps["settle_steps"] + steps["window_steps"], 0.0),
-            ]
+            joint: [(0.0, angle / scale)]
             for joint, angle, scale in zip(
                 JOINTS, pose, oracle["max_angle_deg"], strict=True
             )
         },
         "pose_deg": pose,
         "max_angle_deg": oracle["max_angle_deg"],
-        **steps,
-        "episodes": trials,
-        "out_dir": out_dir,
-        "test": {
-            "beacon_run": beacon_run,
-            "ldmax": ldmax.as_dict(),
-            "rpm": rpm,
-            "trials": trials,
-            "settle_s": settle_s,
-            "window_s": window_s,
-            "neutral_s": neutral_s,
-            "max_angle_deg": oracle["max_angle_deg"],
-            "foil": dict(foil_config),
-            "sample_hz": sample_hz,
-            "run_dir": run_dir,
+        "source_trial": {
+            "run": beacon_run,
+            "trial_id": trial.trial_id,
+            "params": trial.params,
+            "scores": trial.scores,
         },
     }

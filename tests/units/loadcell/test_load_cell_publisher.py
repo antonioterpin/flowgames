@@ -92,12 +92,14 @@ class StandInLoadCell(LoadCell):
 @pytest.fixture
 def make_publisher(
     empty_network_config: TinyNetworkConfig,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[..., tuple[LoadCellPublisher, StandInLoadCell, MagicMock]]:
     """Build a node around a stand-in load cell, node runtime bypassed.
 
     Returns the node, its stand-in load cell, and one mock recording, in
     order, what the node publishes and whether it signals ready or fatal.
     """
+    monkeypatch.setattr(f"{_PUBLISHER}.log_value", MagicMock())
 
     def _make(
         **overrides: Any,
@@ -459,27 +461,33 @@ def test_stop_survives_a_load_cell_that_will_not_close(
     assert node.is_stopping, "stop() must mark the node stopping anyway"
 
 
-def test_raw_readings_use_the_callers_goggles_handlers(
-    make_publisher: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("enabled", [True, False])
+def test_raw_readings_use_episode_logging_before_filtering(
+    make_publisher: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
 ) -> None:
-    """The node emits timestamped raw metrics without creating storage."""
-
-    def unexpected(*args: Any, **kwargs: Any) -> None:
-        pytest.fail("A sensor must not attach recording handlers")
-
-    monkeypatch.setattr("flowgames.loadcell.publisher.gg.attach", unexpected)
+    """Record each force pair through the standard episode logger."""
     node, load_cell, _ = make_publisher(**_with_average(2))
-    raw = MagicMock()
-    monkeypatch.setattr(node, "_raw_logger", raw)
-    load_cell.hand(1.0, 2.0)
-    load_cell.hand(math.nan, math.nan)
-    load_cell.hand(3.0, 4.0)
-    assert raw.push.call_count == 3, "Every reading is emitted, including NaNs"
-    records = [call.args[0] for call in raw.push.call_args_list]
-    assert math.isnan(records[1]["lift_mn"]), "Missing readings remain NaN"
-    assert records[0]["lift_mn"] == 1.0, "Log before filtering"
-    assert records[2]["lift_mn"] == 3.0, "Log before averaging"
-    assert node.get_forces() == pytest.approx(
-        [2.0, 3.0]
-    ), "Published values remain filtered"
+    node.log_forces = enabled
+    logged = MagicMock()
+    monkeypatch.setattr(f"{_PUBLISHER}.log_value", logged)
+    for pair in [(1.0, 2.0), (math.nan, math.nan), (3.0, 4.0)]:
+        load_cell.hand(*pair)
+    assert logged.call_count == (3 if enabled else 0), "Honor log_forces"
+    if enabled:
+        np.testing.assert_allclose(
+            [call.args[0] for call in logged.call_args_list],
+            [[1.0, 2.0], [math.nan, math.nan], [3.0, 4.0]],
+            equal_nan=True,
+        )
+        assert all(
+            call.kwargs
+            == {
+                "prefix": "load_cell/raw_forces_mn",
+                "logger_type": "episodic",
+            }
+            for call in logged.call_args_list
+        ), "Use the node's episode scope"
+    np.testing.assert_allclose(node.get_forces(), [2.0, 3.0])
     node.stop()

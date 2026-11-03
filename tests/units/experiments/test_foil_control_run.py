@@ -8,7 +8,6 @@ They also check local reward logs with W&B disabled.
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
@@ -272,43 +271,34 @@ def test_a_repeatability_test_needs_a_beacon_run(tmp_path: Path) -> None:
         build_run(_composed("agent=repeatability"), output_dir=str(tmp_path))
 
 
-def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
+def test_repeatability_uses_normal_episodes_and_reset_stages(
     tmp_path: Path,
 ) -> None:
-    """Each trial has an episode; reports are grouped under the source run."""
+    """The selected pose is reached and settled before replay begins."""
     beacon_run = _beacon_folder(tmp_path)
-    out = tmp_path / "2026-10-28_15-40-12"
-
     run = build_run(
-        _composed("agent=repeatability", f"agent.beacon_run={beacon_run}"),
-        output_dir=str(out),
+        _composed(
+            "agent=repeatability",
+            f"agent.beacon_run={beacon_run}",
+            "agent.max_episodes=3",
+            "max_steps_per_episode=50",
+            "reset_settle_s=0.5",
+            "reset_neutral_s=0.2",
+        ),
+        output_dir=str(tmp_path / "run"),
     )
-
     agent = run.process_configs[Agents.AGENT_0]
-    assert (
-        agent["launch_fn_name"] == "launch_repeatability_replay"
-    ), f"agent=repeatability must run the test, got {agent}"
-    config = agent["config"]
-    assert config["out_dir"] == str(
-        beacon_run / "repeatability" / out.name
-    ), f"The report goes in the BEACON run's folder, got {config['out_dir']}"
-    assert (
-        "raw_log_path" not in run.process_configs[Nodes.LOADCELL]["config"]
-    ), "Storage belongs to the launcher"
-    assert config["test"]["run_dir"] == str(out), "test.json names the run"
-    assert (
-        run.env_config["max_episodes"],
-        run.env_config["max_steps_per_episode"],
-    ) == (
-        config["episodes"],
-        sum(
-            config[k] for k in ("settle_steps", "window_steps", "neutral_steps")
-        )
-        + 1,
-    ), f"Unexpected episode settings {run.env_config}"
-    assert run.training_run_name.startswith(
-        "repeatability_foil_"
-    ), f"The run is named after its agent, got {run.training_run_name}"
+    assert agent["launch_fn_name"] == "launch_replay_agent", "Reuse replay"
+    assert run.store_locally, "The run uses the configured storage handler"
+    assert run.env_config["max_episodes"] == 3, "Use the episode budget"
+    assert run.env_config["max_steps_per_episode"] == 50, "Use episode length"
+    reset = run.env_config["reset_spec"]
+    assert reset[0][0][1].data["values"] == [0.0] * 7, "Return to neutral"
+    assert reset[1][0][1].data == {"duration": 0.2}, "Rest at neutral"
+    targets = [events[0][1] for events in agent["config"]["events"].values()]
+    assert reset[2][0][1].data["values"] == targets, "Reach the replay pose"
+    assert reset[2][0][1].data["wait"], "Await joint arrival"
+    assert reset[3][0][1].data == {"duration": 0.5}, "Settle before the episode"
 
 
 def test_a_repeatability_test_runs_the_flow_at_its_rpm(tmp_path: Path) -> None:
@@ -329,14 +319,11 @@ def test_a_repeatability_test_runs_the_flow_at_its_rpm(tmp_path: Path) -> None:
         200.0,
         200.0,
     ], f"Both propellers at 200 RPM, got {propellers}"
-    first, _ = run.env_config["reset_spec"]
+    first = run.env_config["reset_spec"][0]
     assert dict(first)[Nodes.PROPELLERS].data["values"] == [
         -1.0,
         1.0,
     ], "19 still turns backward and 22 forward"
-    assert (
-        run.process_configs[Agents.AGENT_0]["config"]["test"]["rpm"] == 200.0
-    ), "test.json records the speed"
 
 
 @pytest.mark.parametrize("rpm", [0, -100])
@@ -714,81 +701,61 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
 
 
 @pytest.mark.integration
-def test_a_repeatability_test_measures_beacons_best_pose_again(
+def test_repeatability_records_whole_episodes_with_standard_storage(
     tmp_path: Path,
 ) -> None:
-    """Run BEACON, repeat its best pose and verify raw readings and reports."""
+    """Replay a recorded pose and store raw forces and rewards per episode."""
     pytest.importorskip("neuralfoil")
-    (tmp_path / "beacon").mkdir()
-    (tmp_path / "test").mkdir()
-    beacon_run = _run_in_simulation(
-        tmp_path / "beacon",
-        "agent=beacon",
-        "agent.budget=4",
-        "agent.init_size=3",
-        "agent.settle_s=0.2",
-        "agent.window_s=0.3",
-    )
-
+    beacon_run = _beacon_folder(tmp_path)
     test_run = _run_in_simulation(
-        tmp_path / "test",
+        tmp_path,
         "agent=repeatability",
         f"agent.beacon_run={beacon_run}",
-        "agent.trials=2",
-        "agent.settle_s=0.2",
-        "agent.window_s=0.5",
-        "agent.neutral_s=0.2",
+        "agent.max_episodes=2",
+        "reset_neutral_s=0.1",
     )
-
-    out = beacon_run / "repeatability" / test_run.name
-    with (out / "ldmax_repeatability_summary.csv").open() as f:
-        summary = list(csv.DictReader(f))
-    window_steps = round(0.5 * 30)
-    assert [s["trial"] for s in summary] == ["1", "2"], f"Got {summary}"
-    assert all(
-        int(s["n_readings"]) > window_steps for s in summary
-    ), f"Every reading of a window, past its {window_steps} steps: {summary}"
-    test = json.loads((out / "artifacts/test_0.json").read_text())
-    assert test["beacon_run"] == str(beacon_run), f"Got {test}"
-    for name in ("ldmax_repeatability.png", "ldmax_repeatability_ld.png"):
-        assert (out / name).stat().st_size > 0, f"{name} must be drawn"
+    assert _logged_rewards(test_run / "log.jsonl") == {
+        0: _SIM_EPISODE_STEPS,
+        1: _SIM_EPISODE_STEPS,
+    }, "Store each episode's complete reward sequence"
     records = [
         json.loads(line)
-        for line in (out / "log.jsonl").read_text().splitlines()
+        for line in (test_run / "log.jsonl").read_text().splitlines()
     ]
-    assert any(
-        event.get("extra.name") == "raw_forces" for event in records
-    ), "The report handler records raw forces"
+    for episode in range(2):
+        raw = [
+            event
+            for event in records
+            if event["scope"] == f"flowgames.episode{episode}.loadcell"
+            and isinstance(event["payload"], dict)
+            and "loadcell/raw_forces_mn_0" in event["payload"]
+        ]
+        assert len(raw) > _SIM_EPISODE_STEPS, "Record at the acquisition rate"
+        assert all(
+            "time" in event["extra.custom_step"] for event in raw
+        ), "Preserve episode timestamps for analysis"
 
 
-def test_repeatability_uses_component_limits_and_effective_rate(
-    tmp_path: Path,
-) -> None:
-    """Device overrides control normalization and all phase durations."""
+def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
+    """Replay and reset interpret the pose with the same per-joint limits."""
     beacon_run = _beacon_folder(tmp_path)
     limits = [2, 3, 4, 5, 6, 7, 8]
     run = build_run(
         _composed(
             "agent=repeatability",
             f"agent.beacon_run={beacon_run}",
-            "agent.trials=3",
             "+foil.max_angle_deg=[2,3,4,5,6,7,8]",
-            "+foil.sampling_hz=20",
-            "+load_cell.sampling_hz=12",
-            "obs_polling_freq=10",
-            "agent.settle_s=0.5",
-            "agent.window_s=1.0",
-            "agent.neutral_s=0.2",
         ),
         output_dir=str(tmp_path / "run"),
     )
     agent = run.process_configs[Agents.AGENT_0]["config"]
-    assert list(agent["max_angle_deg"]) == limits, "Normalize each joint"
-    assert agent["env_wrapper_config"]["obs_polling_freq"] == 10, "Poll rate"
+    assert list(agent["max_angle_deg"]) == limits, "Use per-joint limits"
+    expected = [
+        angle / limit for angle, limit in zip(agent["pose_deg"], limits)
+    ]
+    assert [
+        events[0][1] for events in agent["events"].values()
+    ] == expected, "Convert the recorded physical pose to normalized actions"
     assert (
-        agent["settle_steps"],
-        agent["window_steps"],
-        agent["neutral_steps"],
-    ) == (5, 10, 2), "All durations use the slowest configured rate"
-    assert run.env_config["max_episodes"] == 3, "One episode per trial"
-    assert run.env_config["max_steps_per_episode"] == 18, "Include termination"
+        run.env_config["reset_spec"][1][0][1].data["values"] == expected
+    ), "The reset reaches the same pose"

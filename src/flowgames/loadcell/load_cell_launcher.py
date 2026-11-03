@@ -255,7 +255,9 @@ def launch_load_cell(
     )
 
     try:
-        node = LoadCellPublisher(load_cell_config, network_config, topic=topic)
+        node = LoadCellPublisher(
+            load_cell_config, network_config, topic=topic, log_forces=should_log
+        )
     except Exception as e:
         summary_logger.error(f"Load cell node '{name}' could not start: {e}")
         gg.finish()

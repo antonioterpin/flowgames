@@ -166,7 +166,7 @@ is still recorded and counts toward the budget.
 
 The foil's boundary report is specific to two-dimensional outcomes. It is
 separate from the solver; searches in other dimensions still produce trial
-records, predictions and Goggles metrics. Joint posterior sampling builds
+records, predictions and metrics. Joint posterior sampling builds
 a covariance matrix over candidates and outputs, so larger output spaces
 may require a smaller `candidate_pool_size` to fit available memory.
 
@@ -446,12 +446,6 @@ same limit to select feasible poses. The pose oracle
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 
-BEACON evaluates the published force observations from the standard
-environment. The load-cell node also emits unfiltered readings through
-Goggles; attaching local storage records them without changing the device
-configuration or the evaluator. See
-[load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
-
 Simulation and hardware use the same entry point:
 
 ```bash
@@ -493,18 +487,16 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 The run's `obs_polling_freq` sets the observation polling rate.
 
 Measurements, acquisition data, boundary statistics and report figures go
-through Goggles. Runs use local storage when `storage.enabled` is true,
+through the configured logging handlers. Runs use local storage when `storage.enabled` is true,
 alongside the environment's configured W&B handler. The entry point owns
 handler setup and shutdown.
 
-The output directory contains `log.jsonl` and the Goggles artifacts and
-images. The following files are also exported for analysis:
+The output directory contains `log.jsonl`, artifacts and images. The following files are also exported for analysis:
 
 - `trials.jsonl`: one record per pose, saved after each evaluation, with
   the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
   Records also include force standard deviations.
-- `log.jsonl`, when local storage is enabled: Goggles events including raw
-  force readings, observations and rewards.
+- `log.jsonl`: recorded force readings, observations and rewards.
 - `boundary.csv`: poses on the estimated boundary, ordered along the loop
   when it is closed.
 - `boundary_growth.csv`: boundary vertex count, area, `alpha` and validity
@@ -515,70 +507,26 @@ images. The following files are also exported for analysis:
 
 ### Repeating the best pose
 
-The repeatability preset selects the recorded BEACON pose with the highest
-lift-to-drag ratio and replays it over several trials:
+The repeatability preset selects the measured BEACON trial with the highest
+lift-to-drag ratio and supplies its pose to the replay agent:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
-    agent.beacon_run=results/experiments/foil_control/<BEACON run>
+    agent.beacon_run=results/experiments/foil_control/<source-run>
 ```
 
-The [repeatability preset](../../../src/experiments/foil_control/setup_v1/configs/agent/repeatability.yaml)
-defines the trial count, propeller speed and phase durations. Override them
-with `agent.trials`, `agent.rpm`, `agent.settle_s`, `agent.window_s` and
-`agent.neutral_s`. Propeller rotation directions come from the propeller preset.
+Each reset returns the joints to neutral, waits `reset_neutral_s`, moves to
+the selected pose and waits `reset_settle_s`. The replay agent then holds
+that pose for the whole episode. Set the number and length of episodes with
+`agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
+configuration supplies joint limits and tip clearance; `agent.rpm` sets the
+propeller speed magnitude.
 
-The preset uses the shared replay agent with inline pose/neutral events and
-observation-step timing. The experiment supplies an observer that marks
-completed measurement intervals in Goggles. Replay and open-loop search share the episode runner.
-
-Each trial runs in its own episode. The standard reset returns the foil to
-neutral, sets the propeller speeds and waits `reset_settle_s`. The agent then
-holds the selected pose for `agent.settle_s`, records raw forces during
-`agent.window_s`, and rests at neutral for `agent.neutral_s`. Durations use
-the configured observation rate; each phase must round to at least one
-step. The load cell tares at startup, not between trials. Completed trials
-are saved if a run ends early; an incomplete raw-log window is reported
-instead of being scored.
-
-Use the same resolved actuator settings as the source BEACON run, including
-`foil.max_angle_deg` and `foil.wall_limit_mm`. The launcher rejects a selected
-pose that exceeds these limits. Settings in `local.yaml` can be overridden
-per component in the experiment configuration.
-
-Reports are saved in `<BEACON run>/repeatability/<repeatability run>/`:
-
-- `ldmax_repeatability_raw.csv`: trial number, elapsed window time, lift
-  and drag for each reading, including NaNs.
-- `ldmax_repeatability_summary.csv`: valid reading counts, means and
-  population standard deviations for lift, drag and per-reading L/D.
-- `log.jsonl`: raw-force metrics, completed measurement intervals and metadata
-  references, recorded by the launcher's Goggles handler.
-- `artifacts/test_0.json`: selected pose, source measurement, actuator settings,
-  propeller speed, timing and run paths. The source BEACON path is stored
-  as an absolute path so report regeneration works from another directory.
-- `ldmax_repeatability.png`: trial mean forces and standard-deviation
-  ellipses, with the BEACON boundary and source measurement for comparison.
-- `ldmax_repeatability_ld.png`: per-trial mean L/D with reading deviations,
-  plus the mean and deviation across trial means.
-
-The deviations describe measurement dispersion, not uncertainty in the mean.
-BEACON selects the pose using the ratio of mean lift to mean drag; the repeat
-plot averages per-reading ratios. These quantities can differ when drag
-fluctuates. Both use the drag floor defined by the experiment's reward.
-
-The sensor emits each raw reading once; the replay observer marks completed
-windows. After the experiment finishes and Goggles drains its handlers, the
-launcher extracts those windows and generates the CSV tables and figures.
-The sensor and replay processes must share the machine's monotonic clock.
-
-The report handler is attached even if general run storage is disabled.
-To regenerate the figures and CSV tables:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.repeatability \
-    <BEACON run>/repeatability/<repeatability run>
-```
+Use `storage.enabled=true` to record the run locally. The run's `log.jsonl`
+contains raw and filtered forces, actions, observations and rewards with
+episode timestamps. The selected trial is included in the run metadata.
+The same records can be sent to the configured remote storage handler and
+downloaded for analysis or replay.
 
 ## Relevant files
 
@@ -594,4 +542,4 @@ uv run python -m experiments.foil_control.setup_v1.repeatability \
 - [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
 - [`shared/boundary.py`](../../../src/experiments/open_loop_optimization/shared/boundary.py)--Boundary estimation and reporting for two outputs.
 - `src/experiments/open_loop_optimization/foil_v1/`: foil search configuration and experiment agent.
-- `src/experiments/foil_control/setup_v1/repeatability.py`: repeated measurements and reports for the selected pose.
+- `src/experiments/foil_control/setup_v1/repeatability.py`: selection of a measured pose for the replay preset.

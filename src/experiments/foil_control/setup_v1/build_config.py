@@ -1,19 +1,9 @@
-"""Environment configuration factory for foil_control (setup_v1).
-
-Builds the env config: the devices' command topics, the reset before every
-episode, and the run's identity and length.
-
-The reset brings every joint home, to 0 deg in position mode, waiting
-until each has landed, and sends each propeller its speed in the same
-stage; then the environment waits ``reset_settle_s`` for the flow and the
-forces to settle. The first reset comes only once every device is ready,
-the load cell's startup tare included, so the flow starts after the tare;
-later resets send the same speeds, so the flow keeps running. The load
-cell is not tared again: it keeps its zero.
-"""
+"""Build the foil experiment's reset stages and episode configuration."""
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import Any
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
@@ -30,6 +20,8 @@ def build_env_config(
     reset_settle_s: float,
     experiment_name: str,
     propellers: MotorLayout,
+    reset_foil_targets: Sequence[float] | None = None,
+    reset_neutral_s: float = 0.0,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -37,17 +29,56 @@ def build_env_config(
         training_run_name: Name identifying this training run.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Maximum number of steps per episode.
-        reset_settle_s: Seconds the reset waits, once every joint is home
-            and the propellers have their speeds, for the flow and the
-            forces to settle.
+        reset_settle_s: Wait after reaching the reset pose and setting
+            propeller speeds.
         experiment_name: Name of the experiment.
-        propellers: The propellers that drive the flow, as drag_control's
-            ``build_motor_layout`` lays them out with no cylinders.
+        propellers: Propeller layout and reset speeds.
+        reset_foil_targets: Normalized pose to reach before the episode.
+        reset_neutral_s: Rest at neutral before moving to the selected pose.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
         metadata for :class:`FlowGamesEnvironment`.
     """
+    for name, value in (
+        ("reset_settle_s", reset_settle_s),
+        ("reset_neutral_s", reset_neutral_s),
+    ):
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be finite and nonnegative")
+    pose_stages = []
+    if reset_foil_targets is not None:
+        targets = list(reset_foil_targets)
+        if len(targets) != len(FOIL_JOINT_NODES) or any(
+            not math.isfinite(value) or abs(value) > 1 for value in targets
+        ):
+            raise ValueError("reset_foil_targets needs one action per joint")
+        if reset_neutral_s:
+            pose_stages.append(
+                [
+                    (
+                        Nodes.ENV,
+                        FlowGamesCmd(
+                            command="sleep", data={"duration": reset_neutral_s}
+                        ),
+                    )
+                ]
+            )
+        pose_stages.append(
+            [
+                (
+                    Nodes.FOIL,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "position",
+                            "values": targets,
+                            "wait": True,
+                        },
+                    ),
+                )
+            ]
+        )
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": {
@@ -80,6 +111,7 @@ def build_env_config(
                     ),
                 ),
             ],
+            *pose_stages,
             [
                 (
                     Nodes.ENV,

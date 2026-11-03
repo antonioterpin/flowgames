@@ -22,6 +22,29 @@ from tests.support.fake_portal import FakePortalClient
 
 _LAUNCHER = "experiments.replay.shared.agents.replay.launcher"
 _MOTOR_ID = "7"
+_CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
+
+
+def _feedbacks(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Complete scripted RPC deliveries with the environment's fields."""
+    return [
+        {
+            "ready": False,
+            "observation": {},
+            "reward": 0.0,
+            "complete": True,
+            **record,
+        }
+        for record in records
+    ]
+
+
+def _runtime_configs() -> tuple[Any, Any]:
+    agents, network = MagicMock(), MagicMock()
+    agents.env_agent_rpc_port = 5555
+    agents.agents["replay"].phase_clock_hz = None
+    network.get_node_by_name.return_value.host = "127.0.0.1"
+    return agents, network
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -56,11 +79,14 @@ def _run(
     # The run_done exhaustion feedback is a safety net so no test can spin
     # forever if its script under-counts the launcher's polls.
     fake = FakePortalClient(
-        feedbacks, clock=clock, exhausted_feedback={"run_done": True}
+        _feedbacks(feedbacks),
+        clock=clock,
+        exhausted_feedback=_feedbacks([{"run_done": True}])[0],
     )
 
     config: dict[str, Any] = {
         "agent_id": "replay",
+        "env_node_name": "env",
         "action_topic": "/action",
         "trajectory_path": str(trajectory_path),
         "motor_names": ["m"],
@@ -68,17 +94,16 @@ def _run(
         "rate_hz": 1.0,
         "on_exhausted": mode,
     }
-    agents_config = MagicMock()
-    agents_config.env_agent_rpc_port = 5555
+    agents_config, network_config = _runtime_configs()
 
     with (
-        patch(f"{_LAUNCHER}.portal.Client", return_value=fake),
+        patch(_CLIENT, return_value=fake),
         patch(
             f"{_LAUNCHER}.time.monotonic", side_effect=lambda: clock["value"]
         ),
         patch(f"{_LAUNCHER}.time.sleep", return_value=None),
     ):
-        launch_replay_agent(config, agents_config, MagicMock())
+        launch_replay_agent(config, agents_config, network_config)
 
     return [a["actions"]["/action"][_MOTOR_ID] for a in fake.actions]
 
@@ -192,7 +217,7 @@ def test_polling_gaps_do_not_restart_until_episode_done(
     feedbacks = [
         {"ready": True, "_advance_to": 0.0},  # ep1 t=0 -> 0.0
         {"ready": False, "_advance_to": 0.25},  # ordinary polling gap
-        {"ready": False, "_advance_to": 0.75},  # another polling gap
+        {"ready": True, "complete": False, "_advance_to": 0.75},
         {"ready": True, "_advance_to": 1.0},  # still ep1 t=1 -> 0.5
         {
             "ready": False,
@@ -247,6 +272,7 @@ def test_unknown_on_exhausted_mode_raises(tmp_path: Path) -> None:
     """An unrecognized ``on_exhausted`` mode is rejected before launch."""
     config: dict[str, Any] = {
         "agent_id": "replay",
+        "env_node_name": "env",
         "action_topic": "/action",
         "trajectory_path": str(_trajectory(tmp_path)),
         "motor_names": ["m"],
@@ -262,6 +288,7 @@ def test_motor_names_ids_length_mismatch_raises(tmp_path: Path) -> None:
     """Mismatched motor_names/motor_ids lengths are rejected before launch."""
     config: dict[str, Any] = {
         "agent_id": "replay",
+        "env_node_name": "env",
         "action_topic": "/action",
         "trajectory_path": str(_trajectory(tmp_path)),
         "motor_names": ["m", "n"],
@@ -274,63 +301,46 @@ def test_motor_names_ids_length_mismatch_raises(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("dimensions", [1, 3])
-def test_inline_replay_supports_vector_actions_and_step_timing(
+def test_inline_vector_replay_uses_the_existing_rpc_loop(
     dimensions: int,
 ) -> None:
-    """Observation steps determine phase changes even when delivery is slow."""
+    """Configured controls repeat through the same episode boundaries."""
     names = [f"control_{i}" for i in range(dimensions)]
-    values = [(i + 1) / dimensions for i in range(dimensions)]
-    policy = ReplayPolicy(
-        {
-            "motor_names": names,
-            "action_topic": "/controls",
-            "action_format": "vector",
-            "clock": "steps",
-            "on_exhausted": "hold",
-            "events": {
-                name: [(0, value), (2, 0.0)]
-                for name, value in zip(names, values, strict=True)
-            },
-        }
+    fake = FakePortalClient(
+        _feedbacks(
+            [
+                {"ready": True},
+                {"ready": True},
+                {"episode_done": True},
+                {"ready": True},
+                {"run_done": True},
+            ]
+        ),
+        exhausted_feedback=_feedbacks([{"run_done": True}])[0],
     )
-    for step, elapsed in [(0, 0.0), (1, 30.0)]:
-        action = policy(step, elapsed)
-        assert action is not None, "Replay must produce an action"
-        np.testing.assert_allclose(action["/controls"], values)
-    action = policy(2, 40.0)
-    assert action is not None, "The final neutral action is held"
-    np.testing.assert_allclose(action["/controls"], np.zeros(dimensions))
-    restarted = policy(0, 0.0)
-    assert restarted is not None, "A new episode restarts the trajectory"
-    np.testing.assert_allclose(restarted["/controls"], values)
-
-
-def test_ready_episode_boundary_restarts_without_losing_first_command(
-    tmp_path: Path,
-) -> None:
-    """A ready response may also mark an episode boundary."""
-    values = _run(
-        "hold",
-        _trajectory(tmp_path),
-        [
-            {"ready": True, "_advance_to": 0.0},
-            {"ready": True, "_advance_to": 1.0},
-            {"ready": True, "episode_done": True, "_advance_to": 20.0},
-            {"ready": True, "_advance_to": 21.0},
-            {"run_done": True},
-        ],
+    config = {
+        "agent_id": "replay",
+        "env_node_name": "env",
+        "action_topic": "/controls",
+        "motor_names": names,
+        "action_format": "vector",
+        "clock": "steps",
+        "on_exhausted": "hold",
+        "events": {name: [(0, 0.25), (1, -0.5)] for name in names},
+    }
+    agents, network = _runtime_configs()
+    with patch(_CLIENT, return_value=fake):
+        launch_replay_agent(config, agents, network)
+    np.testing.assert_allclose(
+        [action["actions"]["/controls"] for action in fake.actions],
+        [[0.25] * dimensions, [-0.5] * dimensions, [0.25] * dimensions],
     )
-    assert values == [
-        0.0,
-        0.5,
-        0.0,
-        0.5,
-    ], "Each episode must start at its first command"
+    assert fake.closed, "Release the RPC connection at run completion"
 
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), 1.01])
-def test_inline_replay_rejects_invalid_actions(value: float) -> None:
-    """Inline events receive the same range checks as trajectory files."""
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 1.1])
+def test_invalid_inline_controls_are_rejected(value: float) -> None:
+    """Reject invalid commands before opening the RPC connection."""
     with pytest.raises(ValueError, match="finite and in"):
         ReplayPolicy(
             {
@@ -340,32 +350,3 @@ def test_inline_replay_rejects_invalid_actions(value: float) -> None:
                 "events": {"control": [(0, value)]},
             }
         )
-
-
-def test_explicit_replay_budget_finishes_the_run(tmp_path: Path) -> None:
-    """A bounded replay acknowledges shutdown instead of abandoning the env."""
-    fake = FakePortalClient(
-        [
-            {"ready": True},
-            {"episode_done": True},
-            {"run_done": True},
-        ]
-    )
-    client = MagicMock(wraps=fake)
-    client.finish_run = MagicMock()
-    agents = MagicMock()
-    agents.env_agent_rpc_port = 5555
-    config = {
-        "agent_id": "replay",
-        "action_topic": "/action",
-        "trajectory_path": str(_trajectory(tmp_path)),
-        "motor_names": ["m"],
-        "motor_ids": [7],
-        "rate_hz": 1.0,
-        "episodes": 1,
-    }
-    with patch(f"{_LAUNCHER}.portal.Client", return_value=client):
-        launch_replay_agent(config, agents, MagicMock())
-    client.finish_run.assert_called_once()
-    client.close.assert_called_once()
-    assert len(fake.actions) == 1, "No extra episode is started"

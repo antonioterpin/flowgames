@@ -137,6 +137,7 @@ def build_configs(
 
     agent_cfg: dict[str, Any] = {
         "agent_id": REPLAY_AGENT_ID,
+        "env_node_name": Nodes.ENV,
         "action_topic": Topics.MOTOR_ACTION,
         "trajectory_path": spec.trajectory_path,
         "motor_names": list(layout.motor_names),

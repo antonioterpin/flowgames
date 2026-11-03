@@ -1,13 +1,9 @@
 """Launcher function registry for foil_control (setup_v1)."""
 
 from collections.abc import Callable
-from functools import partial
 from typing import Any
 
 from experiments.foil_control.setup_v1.pose_oracle import launch_pose_oracle
-from experiments.foil_control.setup_v1.repeatability import (
-    RepeatabilityReport,
-)
 from experiments.open_loop_optimization.foil_v1.session import (
     launch_beacon_agent,
 )
@@ -44,7 +40,5 @@ launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": launch_beacon_agent,
     "launch_pose_oracle": launch_pose_oracle,
-    "launch_repeatability_replay": partial(
-        launch_replay_agent, observer_factory=RepeatabilityReport
-    ),
+    "launch_replay_agent": launch_replay_agent,
 }

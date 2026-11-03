@@ -6,7 +6,7 @@ whole chain, from the joints through the load cell to the reward, can be
 checked with no learning in the loop. Once the joints have arrived, every
 step's reward is the held pose's lift over drag.
 
-Episode summaries are Goggles metrics: step count, mean reward, and mean
+Episode summaries include step count, mean reward, and mean
 reward over the second half. The terminal sample repeats the preceding
 reward and is excluded.
 """

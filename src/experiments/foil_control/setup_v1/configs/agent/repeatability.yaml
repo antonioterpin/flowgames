@@ -1,11 +1,5 @@
-# Replay the pose with the highest measured lift-to-drag ratio.
-# Set beacon_run to its source run. Each trial settles, records raw forces,
-# then rests at neutral. Propeller signs come from the propeller preset.
+# Hold the best recorded pose with the replay agent.
 type: repeatability
-max_episodes: ${.trials}
+max_episodes: 20
 beacon_run: null
 rpm: 300.0
-trials: 20
-settle_s: 5.0
-window_s: 10.0
-neutral_s: 5.0

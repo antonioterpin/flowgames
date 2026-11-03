@@ -229,6 +229,7 @@ def _agent_config(
 ) -> dict[str, Any]:
     cfg: dict[str, Any] = {
         "agent_id": agent_id,
+        "env_node_name": Nodes.ENV,
         "action_topic": action_topic,
         "trajectory_path": spec.trajectory_path,
         "motor_names": list(spec.motor_names),

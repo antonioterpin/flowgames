@@ -169,6 +169,16 @@ class FlowGamesWrapperBase(ABC):
             )
 
             def encode_continuous(action: Any) -> dict[str, ActionValue]:
+                motor_ids = desc.get("motor_ids")
+                if motor_ids is not None:
+                    return {
+                        desc["topic"]: {
+                            str(motor_id): float(value)
+                            for motor_id, value in zip(
+                                motor_ids, action, strict=True
+                            )
+                        }
+                    }
                 return {desc["topic"]: action}
 
             encode = encode_continuous
