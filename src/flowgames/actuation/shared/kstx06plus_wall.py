@@ -1,7 +1,7 @@
 """Uniform target-pose scaling for both KSTX06plus backends.
 
 Scaling preserves joint-angle signs and ratios. It constrains the final
-link tip at the target pose, not the path taken to reach it.
+link tip at the target pose.
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ def scale_into_wall(
         when the pose fits. Otherwise, bisect an interval whose endpoints
         are inside and outside the limit, until its width is at most
         ``WALL_SCALE_TOLERANCE``, and return the inside endpoint. The tip
-        need not move monotonically with scale; this finds a boundary,
-        without claiming the largest feasible factor.
+        can cross the boundary several times as scale changes; the search
+        returns the inside endpoint of the final bracket.
 
     Raises:
         ValueError: If the pose is not 7 finite angles, or the wall is not a

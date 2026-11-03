@@ -154,7 +154,7 @@ See [CAN channels](can-channels.md) for channel selection and
 
 Defaults are defined in `src/experiments/shared/configs/kstx06plus.yaml` and
 `ActuatorConfigKstx06Plus`. The limit applies at every joint range and requires
-all foil joints. It constrains target poses, not the path between them.
+all foil joints. It checks clearance at each target pose.
 
 A foil-control run can override these defaults with `+foil.max_angle_deg=`
 and `+foil.wall_limit_mm=`. An explicit `+foil.wall_limit_mm=null` disables the

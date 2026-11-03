@@ -94,7 +94,7 @@ poses toward neutral until the final link tip satisfies the lateral limit.
 Every joint angle is multiplied by the same factor. A partial command is
 combined with the existing targets before scaling, so other joints may also
 move. During an episode, `<name>/wall_scale` records the factor, with 1 for
-an unchanged target. This constrains the target pose, not the motion path.
+an unchanged target. Clearance is checked at the target pose.
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 

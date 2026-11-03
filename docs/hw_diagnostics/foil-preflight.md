@@ -119,7 +119,7 @@ settings; see the [open-loop guide](../experiments/setup_v1/open_loop_optimizati
 With a tip limit configured, the actuator scales targets that exceed it
 uniformly toward neutral. This applies to every joint range and to partial
 commands, which can also change the other joints' targets. The limit checks
-the target pose; it does not guarantee clearance throughout the motion.
+the target pose. Check motion-path clearance separately.
 BEACON filters proposals using the same limit, and the pose oracle rejects
 poses that would need scaling. During an episode, `<name>/wall_scale` records
 the factor applied by the actuator; a value below one means it changed the
