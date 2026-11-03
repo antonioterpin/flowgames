@@ -30,6 +30,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 
@@ -254,12 +255,22 @@ def _pose_config(
             f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
             "the actuator would scale the requested pose."
         )
-    bias = [angle / limit for angle, limit in zip(pose, limits, strict=True)]
+    bias = (
+        JointActionMap(
+            limits,
+            action_mapping=foil.action_mapping,
+            wall_limit_mm=foil.wall_limit_mm,
+        )
+        .encode(pose)
+        .tolist()
+    )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "pose_deg": pose,
         "pose_action": bias,
         "max_angle_deg": limits,
+        "action_mapping": foil.action_mapping,
+        "wall_limit_mm": foil.wall_limit_mm,
     }
 
 

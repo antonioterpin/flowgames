@@ -220,6 +220,19 @@ names. The reference is available for comparison; rewards use the measured
 values directly. See [reset measurements](../../guides/architecture/environment.md#agent-supplied-reset-steps)
 for the collection command and aggregation callbacks.
 
+## Sequential joint controls
+
+Set `+foil.action_mapping=sequential` to map each normalized joint control
+into its feasible interval after earlier joints have been chosen. Every
+choice leaves a feasible completion for the remaining joints, within the
+configured joint limits and final-tip clearance. The default mapping is
+`independent`. Both hardware and simulation use the same mapping.
+
+Search and fixed-pose agents retain physical joint angles in their trial
+records. They encode those angles through the inverse mapping for actions,
+replay events and reset targets. See the [actuator guide](../../guides/launchers/actuator.md)
+for the mapping's geometric assumptions.
+
 ## Hold a static foil pose
 
 Use `agent=static` to hold the seven angles in `agent.pose_deg` for each

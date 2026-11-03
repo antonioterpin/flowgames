@@ -32,6 +32,7 @@ from experiments.foil_control.setup_v1.run import (
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
@@ -648,8 +649,10 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("action_mapping", ["independent", "sequential"])
 def test_the_static_agent_run_reads_the_simulated_lift_to_drag(
     tmp_path: Path,
+    action_mapping: str,
 ) -> None:
     """The settled reward matches the prediction for averaged noisy forces."""
     pytest.importorskip("neuralfoil")
@@ -660,7 +663,9 @@ def test_the_static_agent_run_reads_the_simulated_lift_to_drag(
             shape_payload(config["agent"]["pose_deg"]),
         )
     )
-    run_dir = _run_in_simulation(tmp_path, "agent=static")
+    run_dir = _run_in_simulation(
+        tmp_path, "agent=static", f"+foil.action_mapping={action_mapping}"
+    )
 
     records = [
         json.loads(line)
@@ -1169,6 +1174,40 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
         assert spread == pytest.approx(
             expected
         ), "Each environment receives the filter windows from its own run"
+
+
+@pytest.mark.parametrize("agent_type", ["static", "repeatability"])
+def test_fixed_pose_resets_and_replay_invert_sequential_controls(
+    tmp_path: Path, agent_type: str
+) -> None:
+    """Reset movement and episode actions reach the same physical pose."""
+    overrides = [f"agent={agent_type}", "+foil.action_mapping=sequential"]
+    if agent_type == "repeatability":
+        overrides.append(f"agent.beacon_run={_beacon_folder(tmp_path)}")
+    run = build_run(_composed(*overrides), output_dir=str(tmp_path / "run"))
+    agent = run.process_configs[Agents.AGENT_0]["config"]
+    foil = ActuatorConfigKstx06Plus.from_config(
+        run.process_configs[Nodes.FOIL]["config"]
+    )
+    mapper = JointActionMap(
+        np.asarray(foil.max_angle_deg),
+        action_mapping="sequential",
+        wall_limit_mm=foil.wall_limit_mm,
+    )
+    if agent_type == "static":
+        reset_action = agent["reset_options"]["reset_steps"][0][0][1].data[
+            "values"
+        ]
+        episode_action = agent["sine"]["bias"]
+    else:
+        reset_action = run.env_config["reset_spec"][2][0][1].data["values"]
+        episode_action = [events[0][1] for events in agent["events"].values()]
+    np.testing.assert_allclose(
+        mapper.decode(reset_action), agent["pose_deg"], atol=1e-8
+    )
+    np.testing.assert_allclose(
+        mapper.decode(episode_action), agent["pose_deg"], atol=1e-8
+    )
 
 
 @pytest.mark.parametrize("method", ["scale", "project"])

@@ -35,6 +35,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 )
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -60,6 +61,8 @@ def pose_evaluator(
     actuator_node: str,
     forces_topic: str,
     max_angle_deg: Sequence[float] | np.ndarray | None = None,
+    action_mapping: str = "independent",
+    wall_limit_mm: float | None = None,
 ) -> EpisodeEvaluator:
     """Adapt foil commands and force observations to an episode evaluator.
 
@@ -69,20 +72,26 @@ def pose_evaluator(
         actuator_node: Component receiving candidate reset commands.
         forces_topic: Observation topic carrying lift and drag in mN.
         max_angle_deg: Per-joint normalization scales from the actuator config.
+        action_mapping: Normalized-control mapping used by the foil.
+        wall_limit_mm: The foil's configured tip clearance.
 
     Returns:
         An evaluator holding one pose per episode and returning mean forces
         and their standard deviations.
     """
-    scales = np.asarray(
-        foil_config.load_foil_config().max_angle_deg
-        if max_angle_deg is None
-        else max_angle_deg
+    actions = JointActionMap(
+        (
+            np.asarray(foil_config.load_foil_config().max_angle_deg)
+            if max_angle_deg is None
+            else max_angle_deg
+        ),
+        action_mapping=action_mapping,
+        wall_limit_mm=wall_limit_mm,
     )
 
     def policy(params: Params) -> dict[str, Any]:
         angles = np.array([float(params[j]) for j in foil_config.JOINTS])
-        return {action_topic: (angles / scales).astype(np.float32)}
+        return {action_topic: actions.encode(angles).astype(np.float32)}
 
     def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
         forces = np.array(
@@ -175,6 +184,8 @@ def launch_beacon_agent(
             actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=np.asarray(foil.max_angle_deg),
+            action_mapping=foil.action_mapping,
+            wall_limit_mm=foil.wall_limit_mm,
         )
         try:
             solver.run(evaluator)

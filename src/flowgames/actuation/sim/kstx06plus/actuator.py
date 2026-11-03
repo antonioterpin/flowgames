@@ -40,6 +40,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared import trajectory
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
@@ -153,6 +154,18 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         return {}
 
     @functools.cached_property
+    def _action_map(self) -> JointActionMap:
+        """Use geometric joint order regardless of configured command order."""
+        return JointActionMap(
+            [
+                self._max_angle_deg[self.joint_nodes.index(node)]
+                for node in FOIL_JOINT_NODES
+            ],
+            action_mapping=self.config.action_mapping,
+            wall_limit_mm=self.config.wall_limit_mm,
+        )
+
+    @functools.cached_property
     def _soft_wall(self) -> SoftWall | None:
         """The configured target-pose limit, shared with hardware."""
         config = cast(ActuatorConfigKstx06Plus, self.config)
@@ -227,6 +240,18 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                         f"0..{len(nodes) - 1} or the joint nodes {nodes}."
                     )
                 by_joint[key] = value
+        if self.config.action_mapping == "sequential" and by_joint:
+            if len(by_joint) != len(FOIL_JOINT_NODES):
+                raise ValueError(
+                    "Sequential actions must command every foil joint"
+                )
+            angles = self._action_map.decode(
+                [by_joint[nodes.index(node)] for node in FOIL_JOINT_NODES]
+            )
+            return {
+                nodes.index(node): float(angle)
+                for node, angle in zip(FOIL_JOINT_NODES, angles, strict=True)
+            }
         return {
             joint: value * self._max_angle_deg[joint]
             for joint, value in by_joint.items()

@@ -25,6 +25,7 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
 from experiments.shared.composition import load_shared_config
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 pytestmark = pytest.mark.usefixtures("trial_storage")
@@ -369,6 +370,35 @@ def test_reward_objective_models_returned_rewards(
     }, "Model the scalar reward instead of substituting force outputs"
     assert env.finished, "Finish through the existing agent lifecycle"
     assert env.closed, "Close the existing environment connection"
+
+
+def test_pose_evaluator_inverts_sequential_controls() -> None:
+    """Search parameters remain physical angles with conditional controls."""
+    env = _FakeEnv(episode_steps=5)
+    mapper = JointActionMap(
+        [10.0] * 7, action_mapping="sequential", wall_limit_mm=25.0
+    )
+    requested = mapper.decode([0.8, -0.6, 0.4, 0.9, -0.7, 0.3, 0.1])
+    evaluate = agent.pose_evaluator(
+        env,
+        action_topic=_ACTION,
+        actuator_node="foil",
+        forces_topic=_FORCES,
+        max_angle_deg=[10.0] * 7,
+        action_mapping="sequential",
+        wall_limit_mm=25.0,
+    )
+    evaluate(_pose(*requested))
+    assert env.actions, "Send the pose to the environment"
+    np.testing.assert_allclose(
+        mapper.decode(
+            env.reset_options[0]["reset_steps"][0][0][1].data["values"]
+        ),
+        requested,
+        atol=2e-6,
+    )
+    for command in env.actions:
+        np.testing.assert_allclose(mapper.decode(command), requested, atol=2e-6)
 
 
 def test_evaluation_uses_rewards_and_environment_metadata() -> None:

@@ -20,6 +20,7 @@ from experiments.foil_control.setup_v1.ldmax_analysis import (
 )
 from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.shared.composition import load_shared_config
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 _ACTION = "foil.target_angles"
@@ -356,3 +357,29 @@ def test_the_search_finishes_without_extra_episodes(
     assert len(env.actions) == 3, "Only the requested episodes run"
     assert env.finished, "The agent signals completion"
     assert env.closed, "The agent closes its environment once the run is over"
+
+
+def test_episode_evaluator_preserves_pose_with_sequential_controls() -> None:
+    """Analysis and unsteady searches keep their physical pose parameters."""
+    env = _FakeEnv(episode_steps=3)
+    evaluator = EpisodeEvaluator(
+        env,
+        action_topic=_ACTION,
+        actuator_node="foil",
+        forces_topic=_FORCES,
+        max_angle_deg=[10.0] * 7,
+        action_mapping="sequential",
+        wall_limit_mm=25.0,
+    )
+    evaluator(_pose(_POSE))
+    mapper = JointActionMap(
+        [10.0] * 7, action_mapping="sequential", wall_limit_mm=25.0
+    )
+    assert env.actions, "The evaluator must send the pose"
+    np.testing.assert_allclose(
+        mapper.decode(env.reset_options["reset_steps"][0][0][1].data["values"]),
+        _POSE,
+        atol=2e-6,
+    )
+    for action in env.actions:
+        np.testing.assert_allclose(mapper.decode(action), _POSE, atol=2e-6)

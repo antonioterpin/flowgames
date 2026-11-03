@@ -29,6 +29,7 @@ from experiments.foil_control.setup_v1.process_configs import (
 from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.sim_water_channel.foil_force import shape_forces
 from tests.support.fake_portal import FakePortalClient
@@ -89,6 +90,7 @@ def _run_static(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
     max_angle_deg: float | list[float] = 5.0,
+    action_mapping: str = "independent",
 ) -> FakePortalClient:
     """Run the static agent through scripted episodes until the run is over.
 
@@ -106,6 +108,7 @@ def _run_static(
         foil_config={
             **load_shared_config("kstx06plus"),
             "max_angle_deg": max_angle_deg,
+            "action_mapping": action_mapping,
         },
     )
 
@@ -310,6 +313,21 @@ def test_static_requires_a_pose_within_the_configured_clearance() -> None:
     assert config["sine"]["bias"] == pytest.approx(
         np.asarray(past) / 10.0
     ), "A disabled tip limit allows this pose"
+
+
+def test_static_preserves_physical_pose_with_sequential_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node mapping reaches the static agent through the config builder."""
+    client = _run_static(
+        monkeypatch, [[1.0]], max_angle_deg=10.0, action_mapping="sequential"
+    )
+    mapper = JointActionMap(
+        [10.0] * 7, action_mapping="sequential", wall_limit_mm=25.0
+    )
+    for delivery in client.actions:
+        action = np.ravel(delivery["actions"][Topics.FOIL_TARGET_ANGLES])
+        np.testing.assert_allclose(mapper.decode(action), _POSE, atol=2e-6)
 
 
 @pytest.mark.parametrize("static", [False, True])

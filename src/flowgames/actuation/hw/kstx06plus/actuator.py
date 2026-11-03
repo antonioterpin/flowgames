@@ -60,6 +60,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.can import (
     EXTENDED_ID_FLAG,
@@ -702,6 +703,18 @@ class ActuatorKstx06Plus(Actuator):
                         f"0..{len(nodes) - 1} or the joint nodes {nodes}."
                     )
                 by_node[nodes[key]] = value
+        if self.config.action_mapping == "sequential" and by_node:
+            if set(by_node) != set(FOIL_JOINT_NODES):
+                raise ValueError(
+                    "Sequential actions must command every foil joint"
+                )
+            angles = self._action_map.decode(
+                [by_node[node] for node in FOIL_JOINT_NODES]
+            )
+            return {
+                node: float(angle) * self._signs[node]
+                for node, angle in zip(FOIL_JOINT_NODES, angles, strict=True)
+            }
         return {
             node: value * self._max_angle_deg[node] * self._signs[node]
             for node, value in by_node.items()
@@ -739,6 +752,15 @@ class ActuatorKstx06Plus(Actuator):
         if wait and targets:
             self._wait_until_reached(targets)
         return {}
+
+    @functools.cached_property
+    def _action_map(self) -> JointActionMap:
+        """Use geometric joint order regardless of configured command order."""
+        return JointActionMap(
+            [self._max_angle_deg[node] for node in FOIL_JOINT_NODES],
+            action_mapping=self.config.action_mapping,
+            wall_limit_mm=self.config.wall_limit_mm,
+        )
 
     @functools.cached_property
     def _soft_wall(self) -> SoftWall | None:

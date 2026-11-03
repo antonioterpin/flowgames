@@ -36,6 +36,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 )
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -84,6 +85,8 @@ class EpisodeEvaluator:
         actuator_node: str,
         forces_topic: str,
         max_angle_deg: Sequence[float],
+        action_mapping: str = "independent",
+        wall_limit_mm: float | None = None,
     ) -> None:
         """Configure pose normalization and episode measurements.
 
@@ -93,14 +96,20 @@ class EpisodeEvaluator:
             actuator_node: Component receiving candidate reset commands.
             forces_topic: Observed lift and drag topic.
             max_angle_deg: Per-joint actuator scales in degrees.
+            action_mapping: Normalized-control mapping used by the foil node.
+            wall_limit_mm: The same tip clearance used by the foil node.
         """
-        scales = np.asarray(max_angle_deg, dtype=float)
+        actions = JointActionMap(
+            max_angle_deg,
+            action_mapping=action_mapping,
+            wall_limit_mm=wall_limit_mm,
+        )
         self._forces_topic = forces_topic
 
         def policy(params: Params) -> dict[str, np.ndarray]:
             return {
-                action_topic: (
-                    np.array([params[j] for j in JOINTS]) / scales
+                action_topic: actions.encode(
+                    [params[j] for j in JOINTS]
                 ).astype(np.float32)
             }
 
@@ -200,6 +209,8 @@ def launch_ldmax_analysis_agent(
             actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=cast(tuple[float, ...], foil.max_angle_deg),
+            action_mapping=foil.action_mapping,
+            wall_limit_mm=foil.wall_limit_mm,
         )
         try:
             solver.run(evaluator)
