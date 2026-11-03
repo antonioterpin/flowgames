@@ -19,7 +19,10 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.repeatability import ldmax_trial
-from experiments.open_loop_optimization.foil_v1.campaign import JOINTS, OBJECTIVES
+from experiments.open_loop_optimization.foil_v1.campaign import (
+    JOINTS,
+    OBJECTIVES,
+)
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,

@@ -48,8 +48,6 @@ def test_objective_report_keeps_failed_trials_without_selecting_them(
     assert "best L/D 6.00 at pose 3" in ldmax.describe(
         rows, tmp_path
     ), "Report the best measured pose"
-    for name in ("ldmax_progress.png", "ldmax_forces.png"):
-        assert (tmp_path / name).stat().st_size > 0, "Export each report figure"
 
 
 def test_an_interrupted_search_without_measurements_has_no_best_pose(

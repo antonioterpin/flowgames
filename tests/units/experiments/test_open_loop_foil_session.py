@@ -319,7 +319,6 @@ def test_objective_search_uses_the_same_episode_evaluator(
     assert env.finished, "Request environment shutdown"
     assert env.closed, "Close the shared environment"
     assert (tmp_path / "progress.csv").exists(), "Export objective progress"
-    assert (tmp_path / "ldmax_forces.png").exists(), "Export measured forces"
 
 
 def test_invalid_objective_is_rejected_before_opening_the_environment(

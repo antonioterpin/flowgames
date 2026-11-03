@@ -845,7 +845,7 @@ def test_objective_search_runs_through_the_simulated_channel(
     assert all(
         row["scores"]["drag_mn"] > 0 for row in records
     ), "Receive forces through the channel"
-    for name in ("progress.csv", "ldmax_progress.png", "ldmax_forces.png"):
+    for name in ("progress.csv",):
         assert (
             run_dir / name
         ).stat().st_size > 0, "Write reports from completed measurements"

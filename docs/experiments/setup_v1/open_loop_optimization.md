@@ -505,7 +505,7 @@ The following files are exported for analysis:
 Use the same foil experiment for objective search in simulation and on hardware.
 The solver proposes joint angles, the actuator holds each pose, and the agent
 scores the load cell's observations after settling. `FLOWGAMES_SIM` selects the
-device backends; it does not select a different search or evaluator.
+device backends.
 
 Simulation, using the configured water-channel law:
 
@@ -521,7 +521,7 @@ FLOWGAMES_SIM=false uv run python -m experiments.foil_control.setup_v1.run \
     agent=beacon agent.objective=lift_to_drag
 ```
 
-Inspect the resolved configuration without starting a run:
+Inspect the resolved configuration:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run \
@@ -535,8 +535,8 @@ clearance come from the same `foil` configuration used by the actuator. Use
 
 The simulation law is selected in `simulation.law`; its parameters live under
 `simulation.sim_params`. NeuralFoil requires the `sim-foil` extra. Its confidence
-is a simulation diagnostic, not a candidate filter in the experiment. Hardware
-and simulation searches apply the same joint and clearance constraints.
+is logged as a simulation diagnostic. Searches apply the configured joint
+and clearance constraints.
 
 The objective maps each posterior force sample to lift-to-drag using the reward's
 drag floor. BEACON supplements its candidate pool with neighbors of promising
@@ -544,11 +544,9 @@ measured poses. It records the usual `trials.jsonl` and Goggles events, and expo
 
 - `progress.csv`: measured forces, lift-to-drag, best measured ratio so far and
   the solver's best posterior-mean estimate.
-- `ldmax_progress.png`: objective progress across evaluated poses.
-- `ldmax_forces.png`: measured forces and the best measured ratio.
 
-These results identify the best pose measured within the configured budget;
-they do not certify a global optimum. Use `agent=oracle` with
+These results identify the best pose measured within the configured budget.
+Use `agent=oracle` with
 `agent.pose_deg=[...]` to hold a selected pose, or the repeatability preset below
 to measure it across repeated episodes.
 
