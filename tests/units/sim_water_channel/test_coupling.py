@@ -15,7 +15,7 @@ import pytest
 
 from flowgames import settings
 from flowgames.actuation.actuator import ActuatorConfig
-from flowgames.actuation.sim.ideal import ActuatorSim
+from flowgames.actuation.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 from flowgames.torque.sim.sinusoid import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig

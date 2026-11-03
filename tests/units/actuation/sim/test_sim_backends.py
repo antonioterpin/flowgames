@@ -16,13 +16,13 @@ import numpy as np
 import pytest
 
 from flowgames.actuation.actuator import ActuatorConfig
-from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
-from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.sim.apisqueen import ActuatorSimApisqueen
-from flowgames.actuation.sim.ideal import ActuatorSim
-from flowgames.actuation.sim.maxon import ActuatorSimMaxon
-from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
+from flowgames.actuation.apisqueen.config import ActuatorConfigApisqueen
+from flowgames.actuation.apisqueen.sim import ActuatorSimApisqueen
+from flowgames.actuation.ideal import ActuatorSim
+from flowgames.actuation.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.sim import ActuatorSimMaxon
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.sim import ActuatorSimMyActuator
 
 
 @pytest.fixture

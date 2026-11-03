@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape, link_tip_mm
+from flowgames.actuation.kstx06plus.sim.foil import foil_shape, link_tip_mm
 from tests.support.kstx06plus_foil_reference import (
     POSES,
     SPAN_M,

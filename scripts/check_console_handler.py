@@ -27,7 +27,7 @@ PRINT_SCOPES = {
     "experiments/viewer_demo/setup_v1/run_one.py": {"run_one"},
     "experiments/rl_quieting/setup_v1/plot.py": {"main"},
     "experiments/flow_tracking/visualize.py": {"main"},
-    "flowgames/actuation/hw/kstx06plus/cli/commands.py": {"Terminal.say"},
+    "flowgames/actuation/kstx06plus/hw/cli/commands.py": {"Terminal.say"},
     "flowgames/loadcell/hw/cli/commands.py": {"Terminal.say"},
     # Recovery must report failures even after the logging host has stopped.
     "flowgames/environment/assemble.py": {

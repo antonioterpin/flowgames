@@ -5,12 +5,12 @@ from itertools import product
 import numpy as np
 import pytest
 
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.shared.kstx06plus import link_tip_mm
-from flowgames.actuation.shared.kstx06plus_actions import (
+from flowgames.actuation.kstx06plus.actions import (
     JointActionMap,
     offset_target,
 )
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.kstx06plus.kinematics import link_tip_mm
 
 
 @pytest.mark.parametrize(

@@ -17,8 +17,8 @@ from collections.abc import Callable
 import pytest
 
 from flowgames import settings
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.sim import ActuatorSimMyActuator
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 from flowgames.sim_water_channel.wake_coupled import wake_coupled_drag_law
 from flowgames.torque.sim.sinusoid import TorqueSensorSim

@@ -56,7 +56,7 @@ Controls motors, propellers, and cylinder drives.
 | `stop()` | Safe shutdown and cleanup |
 | `set_mode(mode)` | Switch between `"speed"`, `"current"`, `"position"` |
 
-**Hardware drivers** (`hw/`):
+**Actuator models** (drivers in `<model>/hw/`, simulation in `<model>/sim/`):
 
 | Driver | Protocol | Modes | Use case |
 |---|---|---|---|
@@ -65,7 +65,7 @@ Controls motors, propellers, and cylinder drives.
 | `myactuator/` | CAN bus (Kvaser `canlib`) | Speed, current, position | CAN-bus actuators for cylinder control |
 | `multielementwing/` | Binary serial protocol to a Teensy over USB | Position | The multielementwing setup: 12 servos set the position and angle of four elements, and 8 load cells measure their lift and drag |
 
-The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `hw/multielementwing/actuator.py`:
+The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `multielementwing/hw/actuator.py`:
 
 | Index | Name | Content |
 |---|---|---|
@@ -136,7 +136,7 @@ Captures images and publishes camera frames, seeding density, and flow-field est
 
 **Configuration**: `CameraConfig` (model, buffer size, frame rate, resolution, ROI, homography matrix, pixel format, trigger mode, sim config path).
 
-**Hardware drivers** (`hw/`):
+**Actuator models** (drivers in `<model>/hw/`, simulation in `<model>/sim/`):
 
 | Driver | Description |
 |---|---|

@@ -16,10 +16,10 @@ from typing import Any
 import goggles as gg
 import pytest
 
-from flowgames.actuation.hw.multielementwing.config import (
+from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
 )
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     N_COORDS,
     Flag,
     MsgType,

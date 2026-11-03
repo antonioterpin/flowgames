@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 import serial
 
-from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
-from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.hw.actuator import ActuatorMaxon
 from tests.support.fake_epos import FakeEpos, patch_epos
 
 _LIBRARY_PATH = "/fake/lib/libEposCmd.so"

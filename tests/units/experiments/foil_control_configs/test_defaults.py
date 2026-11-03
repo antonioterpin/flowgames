@@ -8,7 +8,7 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.shared.composition import load_shared_config
-from flowgames.actuation.hw.kstx06plus.config import (
+from flowgames.actuation.kstx06plus.config import (
     FOIL_JOINT_NODES,
     JOINT_ANGLE_DEFAULT_DEG,
     ActuatorConfigKstx06Plus,

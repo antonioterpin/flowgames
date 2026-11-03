@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import goggles as gg
 import pytest
 
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 from tests.support.fake_canlib import FakeCanlib, FakeChannel, patch_canlib
 
 
@@ -94,7 +94,7 @@ def make_actuator(
     channel, and every actuator built through the factory is closed even
     when the test body fails, so no RX thread outlives its test.
     """
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     created: list[Any] = []
 

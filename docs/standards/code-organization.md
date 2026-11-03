@@ -41,4 +41,15 @@ Examples:
 |---|---|
 | `flowgames/torque/hw/torque_sensor.py` | `flowgames.torque.hw` |
 | `flowgames/torque/sim/sin/actuator.py` | `flowgames.torque.sim` |
-| `flowgames/actuation/hw/myactuator/actuator.py` | `flowgames.actuation.hw` |
+| `flowgames/actuation/myactuator/hw/actuator.py` | `flowgames.actuation.myactuator.hw` |
+
+## Actuator modules
+
+Each motor has a package under `flowgames/actuation/<model>/`. Its
+`config.py` defines the settings used by both backends. `hw/` contains the
+driver, protocol, and device CLI; `sim/` contains the simulated actuator.
+Model-specific calculations live beside these directories. Shared motion
+planning lives in `flowgames/actuation/trajectory.py`.
+
+The actuator factory loads the selected model and backend. Public configuration
+classes remain available from `flowgames.actuation`.

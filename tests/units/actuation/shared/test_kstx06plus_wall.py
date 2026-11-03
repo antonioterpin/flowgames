@@ -12,9 +12,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from flowgames.actuation.shared import kstx06plus_wall as wall_module
-from flowgames.actuation.shared.kstx06plus import link_tip_mm
-from flowgames.actuation.shared.kstx06plus_wall import (
+from flowgames.actuation.kstx06plus import wall as wall_module
+from flowgames.actuation.kstx06plus.kinematics import link_tip_mm
+from flowgames.actuation.kstx06plus.wall import (
     WALL_SCALE_TOLERANCE,
     SoftWall,
     scale_into_wall,

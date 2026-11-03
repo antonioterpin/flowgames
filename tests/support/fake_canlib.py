@@ -215,7 +215,7 @@ class FakeCanlib:
 def patch_canlib(
     monkeypatch: pytest.MonkeyPatch,
     fake: FakeCanlib,
-    module: str = "flowgames.actuation.hw.myactuator.actuator",
+    module: str = "flowgames.actuation.myactuator.hw.actuator",
 ) -> FakeCanlib:
     """Patch a CAN driver's canlib refs to ``fake``.
 

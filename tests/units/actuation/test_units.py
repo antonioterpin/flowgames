@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import pytest
 
-from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.sim.maxon import ActuatorSimMaxon
-from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
+from flowgames.actuation.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.sim import ActuatorSimMaxon
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.sim import ActuatorSimMyActuator
 from flowgames.actuation.units import overlay_scales
 
 

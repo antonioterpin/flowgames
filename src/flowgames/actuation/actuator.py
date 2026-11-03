@@ -409,7 +409,9 @@ def get_actuator_config_from_dict(config_dict: dict) -> ActuatorConfig:
     """
     base_actuator_config = ActuatorConfig.from_config(config_dict)
     actuator_model_info = ACTUATOR_MODELS[base_actuator_config.actuator_model]
-    module = importlib.import_module("flowgames.actuation.hw")
+    module = importlib.import_module(
+        f"flowgames.actuation.{base_actuator_config.actuator_model.lower()}.config"
+    )
     actuator_config_class = getattr(
         module, actuator_model_info.config_class_name
     )
@@ -448,7 +450,9 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
 
     if RUN_ON_HARDWARE:
         actuator_model = ACTUATOR_MODELS[actuator_config.actuator_model]
-        actuator_module = importlib.import_module("flowgames.actuation.hw")
+        actuator_module = importlib.import_module(
+            f"flowgames.actuation.{actuator_config.actuator_model.lower()}.hw"
+        )
         actuator_class = getattr(actuator_module, actuator_model.class_name)
         actuator = actuator_class(actuator_config)
         assert actuator is not None, (
@@ -463,14 +467,16 @@ def get_actuator(actuator_config: ActuatorConfig) -> Actuator:
         # Select the appropriate simulation class based on actuator model
         if actuator_config.actuator_model in SIM_ACTUATOR_MODELS:
             sim_model = SIM_ACTUATOR_MODELS[actuator_config.actuator_model]
-            sim_module = importlib.import_module("flowgames.actuation.sim")
+            sim_module = importlib.import_module(
+                f"flowgames.actuation.{actuator_config.actuator_model.lower()}.sim"
+            )
             actuator_class = getattr(sim_module, sim_model.class_name)
             actuator = actuator_class(actuator_config)
         else:
             # Fallback to generic simulation. ActuatorSim subclasses
             # Actuator from this module, so importing it at module scope
             # would be circular.
-            from flowgames.actuation.sim.ideal import (  # noqa: PLC0415
+            from flowgames.actuation.ideal import (  # noqa: PLC0415
                 ActuatorSim,
             )
 

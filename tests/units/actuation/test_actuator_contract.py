@@ -6,6 +6,7 @@ public re-exports, and that every registered model resolves to exported
 classes.
 """
 
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -16,7 +17,7 @@ import pytest
 
 import flowgames.actuation as fa
 import flowgames.actuation.actuator as actuator_module
-import flowgames.actuation.sim as sim_module
+import flowgames.actuation.multielementwing.hw as wing_hw
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.actuator import (
     ActuatorConfig,
@@ -24,11 +25,11 @@ from flowgames.actuation.actuator import (
     get_actuator,
     get_actuator_config_from_dict,
 )
-from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
-from flowgames.actuation.hw.multielementwing.config import (
+from flowgames.actuation.ideal import ActuatorSim
+from flowgames.actuation.maxon.hw.actuator import ActuatorMaxon
+from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
 )
-from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.environment.types import INJECTED_KEYS_KEY
 
 LOCAL_EXAMPLE = Path(__file__).resolve().parents[3] / "local.yaml.example"
@@ -298,10 +299,7 @@ def test_get_actuator_config_warns_on_undeclared_orchestration_keys(
 
 
 def test_typed_configs_and_aliases_are_publicly_exported() -> None:
-    """Typed configs + command aliases are importable from the package.
-
-    Callers must not have to reach into flowgames.actuation.hw internals.
-    """
+    """Import configuration classes and command types from the package."""
     for name in (
         "ActuatorConfigApisqueen",
         "ActuatorConfigKstx06Plus",
@@ -319,38 +317,28 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
 def test_every_registered_model_resolves_to_its_classes(
     model: ActuatorModelName,
 ) -> None:
-    """Each registry entry names classes that flowgames.actuation.hw exports.
-
-    The registry holds class names as strings, resolved only when a config
-    is loaded, so a model registered but not exported would fail at launch
-    instead of here.
-    """
+    """Resolve configuration and hardware classes from the model package."""
     entry = actuator_module.ACTUATOR_MODELS[model]
-    for class_name in (entry.class_name, entry.config_class_name):
-        assert hasattr(
-            fa.hw, class_name
-        ), f"{model} names {class_name}, which flowgames.actuation.hw lacks"
+    for backend, name in (
+        ("config", entry.config_class_name),
+        ("hw", entry.class_name),
+    ):
+        module = importlib.import_module(
+            f"flowgames.actuation.{model.lower()}.{backend}"
+        )
+        assert hasattr(module, name), f"{model}.{backend} must provide {name}"
 
 
 @pytest.mark.parametrize("model", sorted(actuator_module.SIM_ACTUATOR_MODELS))
 def test_every_simulation_model_resolves_to_its_classes(
     model: ActuatorModelName,
 ) -> None:
-    """Each simulation entry names a class flowgames.actuation.sim exports.
-
-    Like the hardware registry, it holds class names as strings, so a twin
-    registered but not exported would fail at launch instead of here. Its
-    config class is the hardware one, which the twin shares.
-    """
+    """Resolve every registered simulation from the owning model package."""
     entry = actuator_module.SIM_ACTUATOR_MODELS[model]
-    assert hasattr(sim_module, entry.class_name), (
-        f"{model} names {entry.class_name}, which flowgames.actuation.sim"
-        " lacks"
-    )
-    assert hasattr(fa.hw, entry.config_class_name), (
-        f"{model} names {entry.config_class_name}, which"
-        " flowgames.actuation.hw lacks"
-    )
+    module = importlib.import_module(f"flowgames.actuation.{model.lower()}.sim")
+    assert hasattr(
+        module, entry.class_name
+    ), f"{model} must provide {entry.class_name}"
 
 
 def test_kstx06plus_has_its_own_simulated_twin() -> None:
@@ -435,7 +423,7 @@ def test_multielementwing_on_hardware_builds_its_driver(
     monkeypatch.setattr(
         actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
-    monkeypatch.setattr(fa.hw, "ActuatorMultiElementWing", driver)
+    monkeypatch.setattr(wing_hw, "ActuatorMultiElementWing", driver)
 
     actuator = get_actuator(config)
 

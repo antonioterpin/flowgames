@@ -15,9 +15,9 @@ import pytest
 from tinyros import TinyNetworkConfig
 
 from flowgames import settings
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.sim.kstx06plus.actuator import ActuatorSimKstx06Plus
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.kstx06plus.sim.actuator import ActuatorSimKstx06Plus
+from flowgames.actuation.kstx06plus.sim.foil import foil_shape
 from flowgames.loadcell.load_cell import LoadCellConfig
 from flowgames.loadcell.publisher import LoadCellPublisher
 from flowgames.loadcell.sim.sim_load_cell import SimLoadCell

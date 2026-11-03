@@ -105,9 +105,11 @@ def actuator_cls(name: str) -> type:
     """Return the concrete hardware actuator class for a dashboard node name."""
     # Hardware drivers (canlib, EPOS bindings) load lazily so the dashboard
     # never imports one for a node that is absent.
-    from flowgames.actuation.hw import (
+    from flowgames.actuation.apisqueen.hw import (
         ActuatorApisqueen,
-        ActuatorMaxon,
+    )
+    from flowgames.actuation.maxon.hw import ActuatorMaxon
+    from flowgames.actuation.myactuator.hw import (
         ActuatorMyActuator,
     )
 

@@ -76,12 +76,20 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
     if not (RUN_ON_HARDWARE and (wants_port or wants_channel)):
         return
 
-    # hardware-only device drivers (serial/CAN); not importable in sim
-    from flowgames.actuation.hw import (  # noqa: PLC0415
+    # Load device drivers when hardware discovery is requested.
+    from flowgames.actuation.apisqueen.hw import (  # noqa: PLC0415 - hardware discovery
         ActuatorApisqueen,
+    )
+    from flowgames.actuation.kstx06plus.hw import (  # noqa: PLC0415 - hardware discovery
         ActuatorKstx06Plus,
+    )
+    from flowgames.actuation.maxon.hw import (  # noqa: PLC0415 - hardware discovery
         ActuatorMaxon,
+    )
+    from flowgames.actuation.multielementwing.hw import (  # noqa: PLC0415 - hardware discovery
         ActuatorMultiElementWing,
+    )
+    from flowgames.actuation.myactuator.hw import (  # noqa: PLC0415 - hardware discovery
         ActuatorMyActuator,
     )
 

@@ -9,10 +9,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from flowgames.actuation import actuator_launcher
-from flowgames.actuation.hw import (
-    ActuatorKstx06Plus,
-    ActuatorMultiElementWing,
-)
+from flowgames.actuation.kstx06plus.hw import ActuatorKstx06Plus
+from flowgames.actuation.multielementwing.hw import ActuatorMultiElementWing
 
 
 def test_port_detection_rejects_non_string_actuator_model(

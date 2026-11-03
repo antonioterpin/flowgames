@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from flowgames.actuation.actuator import ActuatorConfig
-from flowgames.actuation.sim.ideal import ActuatorSim
+from flowgames.actuation.ideal import ActuatorSim
 
 
 @pytest.fixture

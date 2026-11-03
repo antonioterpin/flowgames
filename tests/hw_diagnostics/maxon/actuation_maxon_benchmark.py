@@ -14,7 +14,7 @@ from flowgames.actuation.actuator import (
     get_actuator,
     get_actuator_config_from_dict,
 )
-from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
+from flowgames.actuation.maxon.hw.actuator import ActuatorMaxon
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
 from tests.hw_diagnostics._harness import (

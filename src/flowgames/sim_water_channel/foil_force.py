@@ -46,7 +46,7 @@ from typing import Any
 import goggles as gg
 import numpy as np
 
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.actuation.kstx06plus.sim.foil import foil_shape
 from flowgames.validation import is_number
 
 TOPIC = "loadcell"
