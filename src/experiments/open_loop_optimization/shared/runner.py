@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+import goggles as gg
 from omegaconf import DictConfig, OmegaConf
 
 from experiments.open_loop_optimization.shared.report import summarize_result
@@ -19,7 +20,10 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     Solver,
     SolverResult,
 )
+from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 
 class ArtifactsDirFactory(Protocol):
@@ -63,6 +67,7 @@ def run_solver(
     Raises:
         ValueError: If the selected solver is unknown or not implemented.
     """
+    attach_console()
     run_timestamp: str = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     solver_name = cfg.solver.name
@@ -100,13 +105,13 @@ def run_solver(
         solver_name=solver_name,
     )
 
-    print(
+    progress.info(
         f"\n[run] solver={solver_name} "
         f"artifacts_dir={artifacts_dir} "
         f"timestamp={run_timestamp}"
     )
     result: SolverResult = solver.run(evaluator)
-    print(
+    progress.info(
         summarize_result(result, solver_name=solver_name, solver_cfg=report_cfg)
     )
     return result.objective_value

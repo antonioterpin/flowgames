@@ -30,7 +30,10 @@ from experiments.shared.viewer import (
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.logging import attach_console
 from flowgames.rates import pull_hz_for
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 __all__ = [
     "TEAM_SCORES_MARKER",
@@ -371,6 +374,7 @@ def run_trial(
         ValueError: If the trial config has no ``teams`` mapping, or asks
             for a viewer the setup cannot build one for.
     """
+    attach_console()
     cfg = OmegaConf.load(cfg_path)
     cfg_dict = cast("dict[str, Any]", OmegaConf.to_container(cfg, resolve=True))
 
@@ -392,12 +396,12 @@ def run_trial(
     max_steps_per_episode = int(cfg_dict.get("max_steps_per_episode", 1800))
     trial_id = cfg_dict.get("_trial_id", 0)
     if _missing:
-        print(
-            f"[olo run_one] WARNING: missing {_missing} in trial cfg; "
+        progress.warning(
+            f"[olo run_one] missing {_missing} in trial cfg; "
             f"using defaults n_episodes={n_episodes}, "
             f"max_steps_per_episode={max_steps_per_episode}."
         )
-    print(
+    progress.info(
         f"[olo run_one] trial={trial_id} n_episodes={n_episodes} "
         f"max_steps_per_episode={max_steps_per_episode} "
         f"teams={sorted(teams_cfg)}"
@@ -479,7 +483,9 @@ def run_trial(
         env.setup()
         successful = env.wait_for_shutdown()
         if not successful:
-            print("[olo run_one] Environment shutdown timed out or failed.")
+            progress.warning(
+                "[olo run_one] Environment shutdown timed out or failed."
+            )
     finally:
         try:
             if env is not None:
@@ -488,7 +494,7 @@ def run_trial(
             # Surface shutdown failures: a stuck actuator on shutdown
             # must not look identical to a clean exit in the parent's
             # relayed stdout.
-            print(f"[olo run_one] WARNING: shutdown error: {exc}")
+            progress.warning(f"[olo run_one] shutdown error: {exc}")
         # Drains this process's queue to the logging host completely (an
         # exact, naturally terminating handoff) without waiting for the
         # host itself: it deliberately outlives the trial to dispatch and

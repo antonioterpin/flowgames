@@ -26,7 +26,6 @@ from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.foil_control.setup_v1.run import (
-    ORACLE_SUMMARY,
     build_run,
 )
 from experiments.shared.composition import load_shared_config
@@ -133,12 +132,6 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
     assert (
         agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
     ), "The oracle must hold its preset's pose"
-    assert agent["config"]["summary_path"] == str(
-        tmp_path / ORACLE_SUMMARY
-    ), "The oracle must sum up into the run's output folder"
-    assert (
-        run.env_config["max_episodes"] == 2
-    ), f"The oracle runs 2 episodes, got {run.env_config}"
 
 
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
@@ -249,35 +242,15 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
-@pytest.mark.parametrize(
-    ("agent", "measures"),
-    [("beacon", True), ("ppo", False), ("dreamer", False), ("oracle", False)],
-)
-def test_beacon_reads_every_load_cell_reading_from_its_raw_log(
-    tmp_path: Path, agent: str, measures: bool
+@pytest.mark.parametrize("agent", ["beacon", "ppo", "dreamer", "oracle"])
+def test_agent_selection_does_not_change_load_cell_config(
+    tmp_path: Path, agent: str
 ) -> None:
-    """BEACON's windows hold every reading, at the load cell's 100 Hz.
-
-    The load cell logs them to the run's output folder, and BEACON reads
-    them there; the agents that learn from the published forces need no
-    raw log.
-    """
+    """Recording handlers must not add file management to device configs."""
     run = build_run(_composed(f"agent={agent}"), output_dir=str(tmp_path))
-
-    load_cell = run.process_configs[Nodes.LOADCELL]["config"]
-    agent_config = run.process_configs[Agents.AGENT_0]["config"]
-    raw_log = str(tmp_path / "loadcell_raw/log.jsonl")
-    if measures:
-        assert (
-            load_cell.get("raw_log_path") == raw_log
-        ), f"The load cell logs every reading in the run's folder: {load_cell}"
-        assert (
-            agent_config["raw_log_path"] == raw_log
-        ), f"{agent} reads them there, got {agent_config}"
-    else:
-        assert (
-            "raw_log_path" not in load_cell
-        ), f"{agent} needs no raw log, got {load_cell}"
+    assert run.process_configs[Nodes.LOADCELL]["config"] == load_shared_config(
+        "load_cell"
+    ), "All agents use the same load-cell configuration"
 
 
 def _beacon_folder(tmp_path: Path) -> Path:
@@ -319,11 +292,9 @@ def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
     assert config["out_dir"] == str(
         beacon_run / "repeatability" / out.name
     ), f"The report goes in the BEACON run's folder, got {config['out_dir']}"
-    raw_log = str(out / "loadcell_raw/log.jsonl")
-    load_cell = run.process_configs[Nodes.LOADCELL]["config"]
     assert (
-        load_cell.get("raw_log_path") == config["raw_log_path"] == raw_log
-    ), f"Every reading, logged and read in the run's folder: {load_cell}"
+        "raw_log_path" not in run.process_configs[Nodes.LOADCELL]["config"]
+    ), "Storage belongs to the launcher"
     assert config["test"]["run_dir"] == str(out), "test.json names the run"
     assert (
         run.env_config["max_episodes"],
@@ -668,8 +639,15 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     )
     run_dir = _run_in_simulation(tmp_path, "agent=oracle")
 
-    summary = run_dir / ORACLE_SUMMARY
-    episodes = [json.loads(line) for line in summary.read_text().splitlines()]
+    records = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    episodes = [
+        event["payload"]
+        for event in records
+        if event.get("extra.name") == "oracle_episode"
+    ]
     assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
     for episode in episodes:
         assert episode["settled_mean_reward"] == pytest.approx(
@@ -774,9 +752,13 @@ def test_a_repeatability_test_measures_beacons_best_pose_again(
     assert test["beacon_run"] == str(beacon_run), f"Got {test}"
     for name in ("ldmax_repeatability.png", "ldmax_repeatability_ld.png"):
         assert (out / name).stat().st_size > 0, f"{name} must be drawn"
-    assert (
-        test_run / "loadcell_raw/log.jsonl"
-    ).stat().st_size > 0, "The test's run keeps every reading"
+    records = [
+        json.loads(line)
+        for line in (out / "log.jsonl").read_text().splitlines()
+    ]
+    assert any(
+        event.get("extra.name") == "raw_forces" for event in records
+    ), "The report handler records raw forces"
 
 
 def test_repeatability_uses_component_limits_and_effective_rate(

@@ -29,7 +29,6 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `log_forces` (bool, default true): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
 - `tare_at_startup` (bool, default true): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
 - `filter_configs` (list[dict], default none): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
-- `raw_log_path` (str, default none): Goggles event file ending in `log.jsonl`, for example `loadcell_raw/log.jsonl`. The existing `LocalStorageHandler` records incoming readings as metrics with monotonic arrival time, lift and drag, including NaNs. Raw events use the local payload scope. An agent on the same machine reads windows with `flowgames.loadcell.raw_log.RawReadings`; incomplete delivery raises a timeout instead of producing a partial score.
 - `max_hold_s` (float, default 1.0): How long the node may go without a good reading, outside a tare, before the run ends.
 - `channel` (int, default 0), `bitrate` (str, default `"1M"`; one of 125K, 250K, 500K, 1M), `node` (int, default 108): Where the load cell is on the bus.
 - `startup_timeout_s` (2.0), `stale_after_s` (0.1), `reply_timeout_s` (1.0), `tare_settle_s` (2.0): The driver's times, in seconds.
@@ -60,9 +59,14 @@ Explicit experiment component settings take precedence. For a foil-control
 run, `'+load_cell.filter_configs=[]'` disables filtering for that component.
 A nonempty list replaces the chain.
 
-Raw logging happens before filtering. Foil BEACON and repeatability agents
-use raw readings for their measurements; environment observations and rewards
-continue to use published, filtered forces.
+Raw metrics are emitted before filtering, including NaNs and monotonic
+arrival times, under `flowgames_payloads.loadcell.<node name>`. The launcher
+can attach a Goggles `LocalStorageHandler` to that scope. The sensor owns no
+files or recording handlers.
+
+Repeatability reports select raw readings using the replay measurement
+intervals after the run. BEACON, environment observations and rewards use
+the published, filtered forces.
 
 ### Example: HW configuration
 

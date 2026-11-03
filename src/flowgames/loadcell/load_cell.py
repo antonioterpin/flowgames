@@ -76,9 +76,6 @@ class LoadCellConfig(gg.PrettyConfig):
         sim_noise_mn: In simulation, the standard deviation of the noise
             added to lift and drag, in mN; none by default. The setup at
             rest measured about 0.7 and 1.2.
-        raw_log_path: Optional Goggles event file of raw readings, with NaNs
-            and monotonic arrival timestamps. See
-            ``flowgames.loadcell.raw_log``.
     """
 
     name: str = "flowgames.load_cell"
@@ -97,7 +94,6 @@ class LoadCellConfig(gg.PrettyConfig):
     sim_topic: str = "loadcell"
     sim_rate_hz: float = 100.0
     sim_noise_mn: tuple[float, float] = (0.0, 0.0)
-    raw_log_path: str | None = None
 
     def __post_init__(self) -> None:
         """Validates every field and resolves a YAML bitrate string.
@@ -137,13 +133,6 @@ class LoadCellConfig(gg.PrettyConfig):
                 )
         if not isinstance(self.tare_at_startup, bool):
             raise ValueError("tare_at_startup must be true or false.")
-        if self.raw_log_path is not None and (
-            not isinstance(self.raw_log_path, str) or not self.raw_log_path
-        ):
-            raise ValueError(
-                "raw_log_path must be a file's path, or none, got "
-                f"{self.raw_log_path!r}."
-            )
         self._check_simulated_backend()
 
     def _check_simulated_backend(self) -> None:

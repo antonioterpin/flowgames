@@ -14,16 +14,13 @@ readings through the same callback the driver would call.
 
 from __future__ import annotations
 
-import json
 import math
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
-import goggles as gg
 import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
@@ -462,196 +459,27 @@ def test_stop_survives_a_load_cell_that_will_not_close(
     assert node.is_stopping, "stop() must mark the node stopping anyway"
 
 
-# --------------------------------------------------------------------- #
-# The raw log
-# --------------------------------------------------------------------- #
-def _raw_rows(path: Path) -> list[list[float]]:
-    """Read recorded Goggles metrics after draining the test transport."""
-    gg.finish()
-    return [
-        [
-            json.loads(line)["payload"][key]
-            for key in ("time_s", "lift_mn", "drag_mn")
-        ]
-        for line in path.read_text().splitlines()
-    ]
-
-
-def test_the_raw_log_keeps_every_reading_nan_included(
-    make_publisher: Callable[..., Any], tmp_path: Path
+def test_raw_readings_use_the_callers_goggles_handlers(
+    make_publisher: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every reading the driver hands on, as it arrives, filter or not.
+    """The node emits timestamped raw metrics without creating storage."""
 
-    The first is the one the driver hands on as it opens; the lost one is
-    kept as NaN, though the published value skips it. Each row carries
-    the time it arrived on the machine's monotonic clock.
-    """
-    path = tmp_path / "loadcell_raw/log.jsonl"
-    before = time.monotonic()
-    node, load_cell, _ = make_publisher(
-        raw_log_path=str(path), **_with_average(2)
-    )
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("A sensor must not attach recording handlers")
 
+    monkeypatch.setattr("flowgames.loadcell.publisher.gg.attach", unexpected)
+    node, load_cell, _ = make_publisher(**_with_average(2))
+    raw = MagicMock()
+    monkeypatch.setattr(node, "_raw_logger", raw)
     load_cell.hand(1.0, 2.0)
     load_cell.hand(math.nan, math.nan)
     load_cell.hand(3.0, 4.0)
-    after = time.monotonic()
-
-    rows = _raw_rows(path)
-    readings = [row[1:] for row in rows]
-    assert np.allclose(
-        readings,
-        [[0.5, 0.5], [1.0, 2.0], [np.nan, np.nan], [3.0, 4.0]],
-        equal_nan=True,
-    ), f"Every raw reading, in order, NaN kept: {readings}"
-    times = [row[0] for row in rows]
-    assert times == sorted(times), f"Arrival times in order, got {times}"
-    assert (
-        before <= times[0] <= times[-1] <= after
-    ), f"Arrival times on the monotonic clock, within the test: {times}"
+    assert raw.push.call_count == 3, "Every reading is emitted, including NaNs"
+    records = [call.args[0] for call in raw.push.call_args_list]
+    assert math.isnan(records[1]["lift_mn"]), "Missing readings remain NaN"
+    assert records[0]["lift_mn"] == 1.0, "Log before filtering"
+    assert records[2]["lift_mn"] == 3.0, "Log before averaging"
     assert node.get_forces() == pytest.approx(
         [2.0, 3.0]
-    ), "The published value still skips the NaN and averages the rest"
-
-
-def test_without_a_raw_log_path_nothing_is_written(
-    make_publisher: Callable[..., Any], tmp_path: Path
-) -> None:
-    """The raw log is off unless a run names its file."""
-    _, load_cell, _ = make_publisher()
-
-    load_cell.hand(1.0, 2.0)
-
-    assert not list(tmp_path.iterdir()), "No file is written"
-
-
-def test_stopping_the_node_closes_the_raw_log(
-    make_publisher: Callable[..., Any], tmp_path: Path
-) -> None:
-    """A reading after the stop is not written, and raises nothing."""
-    path = tmp_path / "loadcell_raw/log.jsonl"
-    node, load_cell, _ = make_publisher(raw_log_path=str(path))
-
+    ), "Published values remain filtered"
     node.stop()
-    load_cell.hand(9.0, 9.0)
-
-    assert [row[1:] for row in _raw_rows(path)] == [
-        [0.5, 0.5]
-    ], "Only the reading before the stop"
-
-
-def test_a_raw_log_that_cannot_be_written_ends_the_run(
-    make_publisher: Callable[..., Any],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The readings a run asked for are missing: the run must not go on.
-
-    The write fails on the driver's thread; the next health check says so.
-    """
-    node, load_cell, _ = make_publisher(
-        raw_log_path=str(tmp_path / "loadcell_raw/log.jsonl")
-    )
-
-    def _full(*_: Any) -> None:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(node._raw_log, "write", _full)
-    load_cell.hand(1.0, 2.0)
-
-    with pytest.raises(RuntimeError, match="raw log"):
-        node.check_health()
-
-
-def test_a_raw_log_that_cannot_be_opened_signals_fatal(
-    empty_network_config: TinyNetworkConfig, tmp_path: Path
-) -> None:
-    """A run that asked for the readings ends at once, saying why."""
-    (tmp_path / "taken").write_text("a file, not a folder")
-    config = LoadCellConfig.from_config(
-        {
-            "name": "load_cell",
-            "raw_log_path": str(tmp_path / "taken" / "log.jsonl"),
-        }
-    )
-    fatal = MagicMock()
-
-    with (
-        patch(f"{_PUBLISHER}.ComponentNode.__init__", return_value=None),
-        patch(f"{_PUBLISHER}.get_load_cell") as get_load_cell,
-        patch.object(LoadCellPublisher, "fatal", fatal),
-        patch.object(LoadCellPublisher, "terminated", MagicMock()),
-        pytest.raises(FileExistsError),
-    ):
-        LoadCellPublisher(config, empty_network_config, topic=_TOPIC)
-
-    assert fatal.call_args is not None, "The node must signal fatal"
-    assert "Load cell could not start" in str(
-        fatal.call_args
-    ), f"fatal must carry the reason, got {fatal.call_args}"
-    get_load_cell.assert_not_called()
-
-
-def test_write_failure_keeps_the_log_available_for_cleanup(
-    make_publisher: Callable[..., Any],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Stop writing after an error and close the writer once at shutdown."""
-    node, load_cell, _ = make_publisher(
-        raw_log_path=str(tmp_path / "log.jsonl")
-    )
-    writer = node._raw_log
-    assert writer is not None, "The run requested raw logging"
-    write = MagicMock(side_effect=OSError("disk full"))
-    close = MagicMock(wraps=writer.close)
-    monkeypatch.setattr(writer, "write", write)
-    monkeypatch.setattr(writer, "close", close)
-    load_cell.hand(1.0, 2.0)
-    load_cell.hand(3.0, 4.0)
-    with pytest.raises(RuntimeError, match="raw log"):
-        node.check_health()
-    node.stop()
-    node.stop()
-    assert write.call_count == 1, "A failed writer is not retried"
-    close.assert_called_once()
-
-
-def test_driver_startup_failure_closes_the_open_raw_log(
-    empty_network_config: TinyNetworkConfig, tmp_path: Path
-) -> None:
-    """Startup cleanup must release the writer before re-raising."""
-    config = LoadCellConfig.from_config(
-        {"name": "load_cell", "raw_log_path": str(tmp_path / "log.jsonl")}
-    )
-    writer = MagicMock()
-    with (
-        patch(f"{_PUBLISHER}.ComponentNode.__init__", return_value=None),
-        patch(f"{_PUBLISHER}.RawLogWriter", return_value=writer),
-        patch(
-            f"{_PUBLISHER}.get_load_cell",
-            side_effect=RuntimeError("startup failed"),
-        ),
-        patch.object(LoadCellPublisher, "fatal"),
-        patch.object(LoadCellPublisher, "terminated"),
-        pytest.raises(RuntimeError, match="startup failed"),
-    ):
-        LoadCellPublisher(config, empty_network_config, topic=_TOPIC)
-    writer.close.assert_called_once()
-
-
-def test_raw_log_close_failure_does_not_interrupt_shutdown(
-    make_publisher: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A flush error is logged while device shutdown still completes."""
-    node, load_cell, _ = make_publisher()
-    writer = MagicMock()
-    writer.close.side_effect = OSError("flush failed")
-    monkeypatch.setattr(node, "_raw_log", writer)
-    logger = MagicMock()
-    monkeypatch.setattr(node, "_summary_logger", logger)
-    node.stop()
-    node.stop()
-    assert load_cell.closes == 1, "The driver stops once"
-    writer.close.assert_called_once()
-    logger.error.assert_called_once()

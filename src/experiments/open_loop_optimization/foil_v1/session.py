@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import json
 import signal
-import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -38,7 +37,6 @@ from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
-from flowgames.loadcell.raw_log import RawReadings
 
 logger = gg.get_logger(
     "flowgames.experiments.open_loop_optimization.beacon",
@@ -48,103 +46,55 @@ logger = gg.get_logger(
 __all__ = ["launch_beacon_agent", "pose_evaluator"]
 
 
-class PoseEvaluator:
-    """Measure foil forces through the shared episode lifecycle."""
+def pose_evaluator(
+    env: Any,
+    *,
+    action_topic: str,
+    forces_topic: str,
+    settle_steps: int,
+    window_steps: int,
+    max_angle_deg: Sequence[float] | np.ndarray | None = None,
+) -> EpisodeEvaluator:
+    """Adapt foil commands and force observations to an episode evaluator.
 
-    def __init__(
-        self,
-        env: Any,
-        *,
-        action_topic: str,
-        forces_topic: str,
-        settle_steps: int,
-        window_steps: int,
-        max_angle_deg: Sequence[float] | np.ndarray | None = None,
-        neutral_steps: int = 0,
-        readings: RawReadings | None = None,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        """Configure a pose's settling, measurement and optional neutral rest.
+    Args:
+        env: The standard experiment environment.
+        action_topic: Topic accepting normalized joint angles.
+        forces_topic: Observation topic carrying lift and drag in mN.
+        settle_steps: Steps before recording force measurements.
+        window_steps: Number of force measurements to average.
+        max_angle_deg: Per-joint normalization scales from the actuator config.
 
-        Args:
-            env: Standard experiment environment.
-            action_topic: Topic accepting normalized joint angles.
-            forces_topic: Observation topic carrying lift and drag in mN.
-            settle_steps: Steps before the measurement window.
-            window_steps: Measurement duration in observation steps.
-            max_angle_deg: Per-joint scales from the actuator configuration.
-            neutral_steps: Neutral rest steps configured at the episode end.
-            readings: Raw load-cell log; otherwise use force observations.
-            clock: Monotonic clock shared with the raw log.
-        """
-        scales = np.asarray(
-            campaign.load_foil_config().max_angle_deg
-            if max_angle_deg is None
-            else max_angle_deg
-        )
+    Returns:
+        An evaluator holding one pose per episode and returning mean forces
+        and their standard deviations.
+    """
+    scales = np.asarray(
+        campaign.load_foil_config().max_angle_deg
+        if max_angle_deg is None
+        else max_angle_deg
+    )
 
-        def policy(params: Params, step: int) -> dict[str, Any]:
-            angles = np.array([float(params[j]) for j in campaign.JOINTS])
-            if neutral_steps and step >= settle_steps + window_steps:
-                angles = np.zeros_like(angles)
-            return {action_topic: (angles / scales).astype(np.float32)}
+    def policy(params: Params, _: int) -> dict[str, Any]:
+        angles = np.array([float(params[j]) for j in campaign.JOINTS])
+        return {action_topic: (angles / scales).astype(np.float32)}
 
-        self._episode = EpisodeEvaluator(
-            env,
-            policy=policy,
-            summarize=lambda _: {},
-            settle_steps=settle_steps,
-            window_steps=window_steps,
-            clock=clock,
-        )
-        self._readings = readings
-        self._forces_topic = forces_topic
-
-    def measure(self, params: Params) -> np.ndarray:
-        """Return (elapsed seconds, lift, drag) rows from one episode.
-
-        Args:
-            params: Joint angles in degrees.
-
-        Returns:
-            Every raw reading in the measurement window, or the received
-            force observations when no raw log is configured. NaNs remain.
-        """
-        window = self._episode.measure(params)
-        if self._readings is not None:
-            return self._readings.window(window.start_s, window.end_s)
-        return np.array(
-            [
-                [timestamp - window.start_s, *obs[self._forces_topic]]
-                for timestamp, obs in zip(
-                    window.timestamps, window.observations, strict=True
-                )
-            ]
-        )
-
-    def __call__(self, params: Params) -> TeamScores:
-        """Return force means, population deviations and valid reading count.
-
-        Args:
-            params: Joint angles in degrees.
-
-        Returns:
-            Named scores; NaN force statistics when no valid readings exist.
-        """
-        forces = self.measure(params)[:, 1:]
-        forces = forces[np.isfinite(forces).all(axis=1)]
-        mean = forces.mean(axis=0) if len(forces) else np.full(2, np.nan)
-        std = forces.std(axis=0) if len(forces) else np.full(2, np.nan)
+    def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
+        forces = np.array([obs[forces_topic] for obs in observations])
         return {
-            "lift_mn": float(mean[0]),
-            "drag_mn": float(mean[1]),
-            "lift_std_mn": float(std[0]),
-            "drag_std_mn": float(std[1]),
-            "n_readings": len(forces),
+            "lift_mn": float(forces[:, 0].mean()),
+            "drag_mn": float(forces[:, 1].mean()),
+            "lift_std_mn": float(forces[:, 0].std()),
+            "drag_std_mn": float(forces[:, 1].std()),
         }
 
-
-pose_evaluator = PoseEvaluator
+    return EpisodeEvaluator(
+        env,
+        policy=policy,
+        summarize=summarize,
+        settle_steps=settle_steps,
+        window_steps=window_steps,
+    )
 
 
 def launch_beacon_agent(
@@ -187,22 +137,13 @@ def launch_beacon_agent(
             settle_steps=int(config["settle_steps"]),
             window_steps=int(config["window_steps"]),
             max_angle_deg=np.asarray(foil.max_angle_deg),
-            readings=(
-                RawReadings(config["raw_log_path"])
-                if config.get("raw_log_path") is not None
-                else None
-            ),
         )
         try:
             solver.run(evaluator)
-        except (
-            IncompleteEpisodeError,
-            FlowGamesRunDoneError,
-            TimeoutError,
-        ) as error:
+        except (IncompleteEpisodeError, FlowGamesRunDoneError):
             logger.warning(
                 "Run ended before the search completed. "
-                f"Completed evaluations have been saved. {error}"
+                "Completed evaluations have been saved."
             )
         _report(artifacts_dir, settings.init_size)
     finally:

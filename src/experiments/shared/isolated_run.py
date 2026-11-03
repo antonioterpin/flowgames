@@ -18,9 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, NoReturn
 
+import goggles as gg
 from omegaconf import DictConfig, OmegaConf
 
 from flowgames import pids
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 _PORT_SCAN_LOW = 20000
 _PORT_SCAN_FALLBACK_HIGH = 32768
@@ -119,11 +122,9 @@ def kill_process_group(
     with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(timeout=0)
     if not confirmed:
-        print(
+        progress.warning(
             f"[isolated run] cleanup unconfirmed for group {proc.pid}; "
-            "PID record retained for recovery.",
-            file=sys.stderr,
-            flush=True,
+            "PID record retained for recovery."
         )
     return confirmed
 
@@ -228,7 +229,7 @@ def free_ports(
         finally:
             for candidate_socket in sockets:
                 candidate_socket.close()
-        print(
+        progress.info(
             f"[{message_prefix}] Only {len(ports)} of {count} ports free in "
             f"[{scan_low}, {high}); retrying in {retry_wait_s:.0f}s."
         )
@@ -295,7 +296,7 @@ def _reap_interrupted_child(
     if isinstance(error, KeyboardInterrupt):
         # Ctrl-C is the documented stop. Cleanup failures were reported
         # above; end without an interruption traceback.
-        print(f"[{label}] stopped", flush=True)
+        progress.info(f"[{label}] stopped")
         raise SystemExit(128 + signal.SIGINT) from None
     if isinstance(error, Signaled):
         raise SystemExit(128 + error.signum) from None
@@ -455,10 +456,9 @@ def run_resolved_config(
                 if cleanup_confirmed
                 else "cleanup unconfirmed; PID record retained"
             )
-            print(
+            progress.warning(
                 f"[{label}] child timed out after "
-                f"{(timeout_s or 0.0):.0f}s; {cleanup}.",
-                flush=True,
+                f"{(timeout_s or 0.0):.0f}s; {cleanup}."
             )
         result = IsolatedRunResult(
             returncode=returncode,

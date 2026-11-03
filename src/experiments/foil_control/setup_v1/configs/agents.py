@@ -196,7 +196,6 @@ def build_beacon_agent_config(
     foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
-    raw_log_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the BEACON agent configuration for foil_control.
 
@@ -212,7 +211,6 @@ def build_beacon_agent_config(
         foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
-        raw_log_path: Optional raw readings used instead of published forces.
 
     Returns:
         The agent config dict consumed by the agent process.
@@ -242,7 +240,6 @@ def build_beacon_agent_config(
         "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
         "beacon": dict(beacon),
-        "raw_log_path": raw_log_path,
     }
 
 
@@ -251,7 +248,6 @@ def build_pose_oracle_config(
     pose_deg: Sequence[float],
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
-    summary_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the pose oracle's config: one pose, held every step.
 
@@ -259,8 +255,6 @@ def build_pose_oracle_config(
         obs_polling_freq: Observation polling rate from the run configuration.
         pose_deg: Geometric joint angles in degrees.
         foil_config: Actuator settings used to validate and normalize the pose.
-        summary_path: File each episode's summary is appended to, as one
-            JSON line; none when ``None``.
 
     Returns:
         The pose oracle's config dict consumed by the agent process.
@@ -290,7 +284,6 @@ def build_pose_oracle_config(
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "pose_deg": pose,
         "max_angle_deg": limits,
-        "summary_path": summary_path,
     }
 
 
@@ -305,7 +298,6 @@ def build_repeatability_agent_config(
     obs_polling_freq: float,
     sample_hz: float,
     foil_config: Mapping[str, Any],
-    raw_log_path: str,
     out_dir: str,
     run_dir: str,
 ) -> dict[str, Any]:
@@ -326,7 +318,6 @@ def build_repeatability_agent_config(
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Effective observation rate for phase durations.
         foil_config: Resolved actuator settings for pose validation.
-        raw_log_path: The load cell's raw log, every reading it gets.
         out_dir: The test's folder, in the BEACON run's.
         run_dir: The test's own run folder.
 
@@ -391,7 +382,6 @@ def build_repeatability_agent_config(
         "max_angle_deg": oracle["max_angle_deg"],
         **steps,
         "episodes": trials,
-        "raw_log_path": raw_log_path,
         "out_dir": out_dir,
         "test": {
             "beacon_run": beacon_run,

@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from omegaconf import OmegaConf
@@ -167,7 +168,7 @@ class _InterruptedChild(_FakeChild):
 
 def test_ctrl_c_stops_the_demo_without_a_traceback(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    progress: MagicMock,
 ) -> None:
     """Ctrl-C tears the child down and exits as interrupted, quietly.
 
@@ -199,8 +200,8 @@ def test_ctrl_c_stops_the_demo_without_a_traceback(
     assert exit_info.value.code == 128 + int(
         signal.SIGINT
     ), f"the dispatcher must exit as interrupted, got {exit_info.value.code}"
-    assert (
-        "[isolated run] stopped" in capsys.readouterr().out
+    assert "[isolated run] stopped" in "".join(
+        str(call) for call in progress.mock_calls
     ), "the stop must be announced instead of a traceback"
 
 
@@ -451,7 +452,7 @@ def test_completed_leader_does_not_leave_its_descendant_running(
 def test_failed_dispatcher_cleanup_is_bounded_and_retains_record(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    progress: MagicMock,
     interrupted: bool,
 ) -> None:
     """A refused kill must not hang timeout or Ctrl-C cleanup."""
@@ -506,9 +507,17 @@ def test_failed_dispatcher_cleanup_is_bounded_and_retains_record(
         records = pids.load_records()
         assert len(records) == 1, "The live child must keep its record"
         assert records[0].pid == child.pid, "The record must identify the child"
-        assert (
-            "cleanup unconfirmed" in capsys.readouterr().err
+        assert "cleanup unconfirmed" in "".join(
+            str(call) for call in progress.mock_calls
         ), "A failed cleanup must be visible"
     finally:
         real_killpg(child.pid, signal.SIGKILL)
         real_wait(timeout=5)
+
+
+@pytest.fixture
+def progress(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Capture dispatcher messages emitted through Goggles."""
+    logger = MagicMock()
+    monkeypatch.setattr(isolated_run, "progress", logger)
+    return logger

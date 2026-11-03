@@ -12,6 +12,10 @@ from __future__ import annotations
 import os
 from typing import Any, cast
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -51,6 +55,8 @@ from experiments.shared.sim_channel import maybe_start_channel
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 EXPERIMENT_NAME: str = "drag_control"
 _LOG_TAG: str = "drag_control"
@@ -92,6 +98,7 @@ def main(cfg: DictConfig) -> None:
         cfg: Hydra config selecting the agent, reward mode, and motor
             layout (cylinders/propellers groups).
     """
+    attach_console()
     agent_type: str = str(cfg.agent.type)
     max_episodes: int = int(cfg.agent.max_episodes)
     observation_names: list[str] = [
@@ -152,7 +159,7 @@ def main(cfg: DictConfig) -> None:
 
     if storage_enabled:
         attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
-    print(
+    progress.info(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
         f"observations={sorted(observation_names)} estimator={estimator} "
         f"n_cylinders={layout.n_cylinders} n_props={layout.n_props}"

@@ -16,6 +16,10 @@ from __future__ import annotations
 import os
 from typing import Any, cast
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -52,6 +56,8 @@ from experiments.shared.run_storage import (
 from experiments.shared.sine import parse_sine
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.utils import main_process_timestamp
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 EXPERIMENT_NAME: str = "rl_quieting"
 _LOG_TAG: str = "rl_quieting"
@@ -253,6 +259,7 @@ def main(cfg: DictConfig) -> None:
     Args:
         cfg: Hydra config selecting the agent, reward, region and layout.
     """
+    attach_console()
     output_dir = HydraConfig.get().runtime.output_dir
     run = build_run(
         cfg,
@@ -261,7 +268,7 @@ def main(cfg: DictConfig) -> None:
     )
     if cfg.storage.enabled:
         attach_run_storage(output_dir, experiment="rl_quieting")
-    print(
+    progress.info(
         f"[{_LOG_TAG}] agent={cfg.agent.type} reward={dict(cfg.reward)} "
         f"region={list(cfg.region.boxes)} "
         f"estimator={cfg.agent.estimator} "

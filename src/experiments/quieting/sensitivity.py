@@ -176,8 +176,8 @@ def run_cases(
             logger.artifact(
                 result, step=0, name="results", format="json", async_mode=False
             )
+            logger.info(f"{phase}/{name}: {result['status']}")
         results[name] = result
-        print(f"{phase}/{name}: {result['status']}", flush=True)
         jax.clear_caches()
     return results
 

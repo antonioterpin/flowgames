@@ -18,6 +18,7 @@ import math
 from pathlib import Path
 from typing import Any, cast
 
+import goggles as gg
 import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
@@ -97,7 +98,6 @@ def _episode(rewards: list[float]) -> list[dict[str, Any]]:
 def _run_oracle(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
-    summary_path: Path | None = None,
     max_angle_deg: float | list[float] = 5.0,
 ) -> FakePortalClient:
     """Run the oracle through scripted episodes until the run is over.
@@ -117,7 +117,6 @@ def _run_oracle(
             **load_shared_config("kstx06plus"),
             "max_angle_deg": max_angle_deg,
         },
-        summary_path=None if summary_path is None else str(summary_path),
     )
 
     launch_pose_oracle(
@@ -178,11 +177,23 @@ def test_each_episode_is_summed_up_in_the_file(
     The step that ends an episode brings no reward of its own (the wrapper
     repeats the last one), so it is not counted.
     """
-    summary = tmp_path / "oracle_episodes.jsonl"
-
-    _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]], summary)
-
-    lines = [json.loads(line) for line in summary.read_text().splitlines()]
+    gg.attach(
+        gg.LocalStorageHandler(tmp_path, name=f"oracle:{tmp_path}"),
+        scopes=["flowgames.experiments.foil_control.pose_oracle"],
+    )
+    try:
+        _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]])
+    finally:
+        gg.finish()
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "log.jsonl").read_text().splitlines()
+    ]
+    lines = [
+        event["payload"]
+        for event in events
+        if event.get("extra.name") == "oracle_episode"
+    ]
     assert lines == [
         {
             "episode": 0,

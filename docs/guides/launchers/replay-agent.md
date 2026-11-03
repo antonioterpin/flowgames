@@ -87,8 +87,9 @@ are excluded, incomplete windows are rejected, and a completed window is
 preserved when a run ends during the subsequent rest.
 
 The foil `agent=repeatability` preset uses this interface: it builds a
-pose/neutral trajectory and supplies a force-measurement observer that stores
-Goggles records and generates reports. The shared runner also executes
+pose/neutral trajectory and supplies an observer that emits measurement
+intervals through Goggles. The launcher attaches storage and generates reports
+after the run finishes. The shared runner also executes
 parameterized policies for open-loop search.
 
 ### Examples

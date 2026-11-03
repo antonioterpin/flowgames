@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import sys
 
+import goggles as gg
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -25,7 +27,10 @@ from experiments.replay.setup_v0.build_config import (
 )
 from experiments.replay.setup_v0.configs.network import NETWORK_CONFIG
 from experiments.replay.shared.launcher import run_replay, section_as_dict
+from flowgames.logging import attach_console
 from flowgames.utils import main_process_timestamp
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 EXPERIMENT_NAME: str = "replay_v0"
 
@@ -45,6 +50,7 @@ def run_from_config(cfg: DictConfig) -> None:
         cfg: Fully resolved replay config (the dispatcher serialized it;
             same shape as the Hydra composition).
     """
+    attach_console()
     prop_spec: ReplaySpec | None = spec_from_section(
         section_as_dict(cfg, "props"), expected_n=_N_PROPS, kind="props"
     )
@@ -67,7 +73,7 @@ def run_from_config(cfg: DictConfig) -> None:
         experiment_name=EXPERIMENT_NAME,
     )
 
-    print(
+    progress.info(
         f"[replay_v0] prop={prop_spec is not None} "
         f"motor={motor_spec is not None} "
         f"episodes={n_episodes}"

@@ -12,6 +12,10 @@ from __future__ import annotations
 import os
 from typing import Any, cast
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -46,6 +50,8 @@ from experiments.shared.viewer import maybe_add_viewer
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
+
 EXPERIMENT_NAME: str = "drag_control_v0"
 _LOG_TAG: str = "drag_control_v0"
 
@@ -58,6 +64,7 @@ def main(cfg: DictConfig) -> None:
         cfg: Hydra config selecting the agent (PPO / Dreamer), reward
             mode, the agent's observations, and the flow estimator.
     """
+    attach_console()
     agent_type: str = str(cfg.agent.type)
     max_episodes: int = int(cfg.agent.max_episodes)
     observation_names: list[str] = [
@@ -111,7 +118,7 @@ def main(cfg: DictConfig) -> None:
     model_save_path: str = os.path.join(output_dir, "model")
     logdir: str = os.path.join(output_dir, "logs")
 
-    print(
+    progress.info(
         f"[{_LOG_TAG}] agent={agent_type} mode={reward_mode} "
         f"observations={sorted(observation_names)} estimator={estimator}"
     )

@@ -261,19 +261,9 @@ def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
-        "raw_log_path": None,
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
-
-
-def test_beacon_reads_the_load_cells_raw_log_when_given_one() -> None:
-    """Every reading of a window, from the raw log the run names."""
-    config = _beacon(raw_log_path="run/loadcell_raw/log.jsonl")
-
-    assert (
-        config["raw_log_path"] == "run/loadcell_raw/log.jsonl"
-    ), f"BEACON must carry the run's raw log, got {config}"
 
 
 def test_beacon_searches_the_joint_range_it_is_given() -> None:
@@ -514,7 +504,6 @@ def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
         ),
         "obs_polling_freq": 90.0,
         "sample_hz": 30.0,
-        "raw_log_path": "run/loadcell_raw/log.jsonl",
         "out_dir": "beacon_run/repeatability/run",
         "run_dir": "run",
     }
@@ -538,7 +527,6 @@ def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
         "episodes": 20,
         "action_format": "vector",
         "clock": "steps",
-        "raw_log_path": "run/loadcell_raw/log.jsonl",
         "out_dir": "beacon_run/repeatability/run",
     }
     got = {key: config.get(key) for key in expected}

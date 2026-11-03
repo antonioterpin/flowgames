@@ -24,7 +24,6 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
-from flowgames.loadcell.raw_log import RawLogWriter, RawReadings
 
 _ACTION = "foil.target_angles"
 _FORCES = "loadcell.forces"
@@ -138,7 +137,6 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
     window = [4.0, 5.0, 6.0, 7.0]
     expected = {
-        "n_readings": len(window),
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
         "lift_std_mn": statistics.pstdev(window),
@@ -293,75 +291,3 @@ def test_candidate_exhaustion_finishes_without_extra_episodes(
     assert env.resets == 3, "Only the initial sample was evaluated"
     assert env.finished, "Request shutdown with unused episode budget"
     assert env.closed, "Release the environment connection"
-
-
-@pytest.mark.parametrize("settle_steps", [0, 2])
-@pytest.mark.parametrize("invalid", [False, True])
-def test_raw_measurement_uses_the_whole_timed_window(
-    tmp_path: Path, settle_steps: int, invalid: bool
-) -> None:
-    """Measure the whole raw window, excluding neutral and terminal steps."""
-    path = tmp_path / "raw/log.jsonl"
-    writer = RawLogWriter(path)
-    times = np.arange(0, 10, 0.25)
-    for timestamp in times:
-        forces = [np.nan, np.nan] if invalid else [timestamp, 2 * timestamp]
-        writer.write(float(timestamp), np.array(forces))
-    writer.close()
-    env = _FakeEnv(episode_steps=settle_steps + 3 + 2)
-    evaluator = session.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        forces_topic=_FORCES,
-        settle_steps=settle_steps,
-        window_steps=3,
-        neutral_steps=2,
-        readings=RawReadings(path),
-        clock=lambda: float(len(env.actions)),
-    )
-
-    scores = evaluator(_pose(*([1.0] * 7)))
-
-    selected = times[(times >= settle_steps) & (times <= settle_steps + 3)]
-    if invalid:
-        assert scores["n_readings"] == 0, "Invalid readings are not counted"
-        assert np.isnan(scores["lift_mn"]), "Missing forces remain unknown"
-    else:
-        assert scores["n_readings"] == len(selected), "Use raw sampling rate"
-        assert scores["lift_mn"] == pytest.approx(selected.mean()), "Raw lift"
-        assert scores["drag_mn"] == pytest.approx(
-            2 * selected.mean()
-        ), "Raw drag"
-    assert all(
-        np.allclose(action, 0) for action in env.actions[-3:]
-    ), "The rest and terminal action are neutral"
-
-
-@pytest.mark.parametrize("stop_after", [2, 3])
-def test_interruption_preserves_only_complete_measurements(
-    monkeypatch: pytest.MonkeyPatch, stop_after: int
-) -> None:
-    """Stopping during rest preserves a window; stopping during it does not."""
-    env = _FakeEnv(episode_steps=6)
-    original_step = env.step
-
-    def interrupt(action: dict[str, np.ndarray]) -> Any:
-        if env.steps >= stop_after:
-            raise FlowGamesRunDoneError("Interrupted")
-        return original_step(action)
-
-    monkeypatch.setattr(env, "step", interrupt)
-    evaluator = session.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        forces_topic=_FORCES,
-        settle_steps=1,
-        window_steps=2,
-        neutral_steps=3,
-    )
-    pose = _pose(*([0.0] * 7))
-    if stop_after < 3:
-        with pytest.raises(FlowGamesRunDoneError):
-            evaluator(pose)
-    else:
-        assert evaluator(pose)["n_readings"] == 2, "Keep the completed window"

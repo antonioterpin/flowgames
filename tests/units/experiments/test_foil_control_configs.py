@@ -218,27 +218,6 @@ def test_each_device_runs_on_its_shared_config(
     ), f"{node} must run on {shared}.yaml plus {run_settings}, got {process}"
 
 
-def test_an_agent_that_measures_gives_the_load_cell_its_raw_log() -> None:
-    """The load cell's shared config, plus where to log every reading."""
-    process = build_process_configs(
-        agent_type="beacon",
-        agent_config={},
-        propellers=_PROPELLERS,
-        load_cell_config=load_shared_config(
-            "load_cell",
-            overrides={"raw_log_path": "out/loadcell_raw/log.jsonl"},
-        ),
-    )[Nodes.LOADCELL]
-
-    expected = {
-        **load_shared_config("load_cell"),
-        "raw_log_path": "out/loadcell_raw/log.jsonl",
-    }
-    assert (
-        process["config"] == expected
-    ), f"load_cell.yaml plus the raw log, got {process['config']}"
-
-
 def test_the_propellers_run_on_the_shared_myactuator_config() -> None:
     """Their IDs and full-scale speeds join myactuator.yaml; nothing else.
 

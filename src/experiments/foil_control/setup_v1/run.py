@@ -16,7 +16,12 @@ import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
+
+import goggles as gg
+
+from flowgames.logging import attach_console
 
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
@@ -27,6 +32,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
+    Agents,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
@@ -34,12 +40,19 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_ppo_agent_config,
     build_repeatability_agent_config,
 )
-from experiments.foil_control.setup_v1.configs.network import NETWORK_CONFIG
+from experiments.foil_control.setup_v1.configs.network import (
+    NETWORK_CONFIG,
+    Nodes,
+)
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.repeatability import REPEATABILITY_DIR
+from experiments.foil_control.setup_v1.repeatability import (
+    REPEATABILITY_DIR,
+    attach_repeatability_storage,
+    draw_report,
+)
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
@@ -50,13 +63,10 @@ from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
+
 EXPERIMENT_NAME: str = "foil_control"
 _LOG_TAG: str = "foil_control"
-
-# The pose oracle's per-episode summary, in the run's output folder.
-ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
-RAW_LOADCELL_LOG = "loadcell_raw/log.jsonl"
-_MEASURING_AGENTS = frozenset({"beacon", "repeatability"})
 
 
 # Run configuration keys excluded from the BEACON solver settings.
@@ -95,7 +105,6 @@ def _agent_config(
     obs_polling_freq: float,
     sample_hz: float,
     foil_config: Mapping[str, Any],
-    raw_log_path: str | None = None,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -106,7 +115,6 @@ def _agent_config(
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Rate of the slowest observed publisher, capped by polling.
         foil_config: Resolved actuator settings shared with the foil node.
-        raw_log_path: Optional Goggles event file of raw force readings.
 
     Returns:
         The agent's process config.
@@ -144,7 +152,6 @@ def _agent_config(
             obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             foil_config=foil_config,
-            summary_path=os.path.join(output_dir, ORACLE_SUMMARY),
         )
     if agent_type == "beacon":
         return build_beacon_agent_config(
@@ -154,7 +161,6 @@ def _agent_config(
             sample_hz=sample_hz,
             foil_config=foil_config,
             artifacts_dir=output_dir,
-            raw_log_path=raw_log_path,
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
@@ -166,7 +172,6 @@ def _agent_config(
             foil_config,
             obs_polling_freq,
             sample_hz,
-            raw_log_path,
         )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
@@ -180,7 +185,6 @@ def _repeatability_config(
     foil_config: Mapping[str, Any],
     obs_polling_freq: float,
     sample_hz: float,
-    raw_log_path: str | None,
 ) -> dict[str, Any]:
     """Build repeatability settings and paths under the source BEACON run.
 
@@ -190,7 +194,6 @@ def _repeatability_config(
         foil_config: Resolved actuator settings.
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Effective observation rate for phase durations.
-        raw_log_path: The load cell's raw log.
 
     Returns:
         The test's process config.
@@ -199,7 +202,7 @@ def _repeatability_config(
         ValueError: If no BEACON run is named.
     """
     beacon_run = agent.get("beacon_run")
-    if beacon_run is None or raw_log_path is None:
+    if beacon_run is None:
         raise ValueError(
             "agent=repeatability needs agent.beacon_run=<a BEACON run's "
             "output folder>, whose best pose it measures again."
@@ -215,7 +218,6 @@ def _repeatability_config(
         foil_config=foil_config,
         obs_polling_freq=obs_polling_freq,
         sample_hz=sample_hz,
-        raw_log_path=raw_log_path,
         out_dir=os.path.join(str(beacon_run), REPEATABILITY_DIR, test_name),
         run_dir=output_dir,
     )
@@ -278,10 +280,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     load_cell_config = load_shared_config(
         "load_cell", overrides=config.get("load_cell", {})
     )
-    raw_log_path = None
-    if agent_type in _MEASURING_AGENTS:
-        raw_log_path = os.path.join(output_dir, RAW_LOADCELL_LOG)
-        load_cell_config["raw_log_path"] = raw_log_path
     propeller_config = load_shared_config(
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
@@ -299,7 +297,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         sample_hz=sample_hz,
         foil_config=foil_config,
-        raw_log_path=raw_log_path,
     )
     if agent_type == "beacon":
         # Each candidate runs one episode. The terminal step repeats the
@@ -364,12 +361,20 @@ def main(cfg: DictConfig) -> None:
     Args:
         cfg: Hydra config selecting the agent and the reward mode.
     """
+    attach_console()
     config = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
     output_dir = HydraConfig.get().runtime.output_dir
     run = build_run(config, output_dir=output_dir)
     if run.store_locally:
         attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
-    print(
+    report_config = None
+    if config["agent"]["type"] == "repeatability":
+        report_config = run.process_configs[Agents.AGENT_0]["config"]
+        attach_repeatability_storage(
+            report_config,
+            load_cell_name=Nodes.LOADCELL,
+        )
+    progress.info(
         f"[{_LOG_TAG}] agent={run.wandb_extras['agent']} "
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"
     )
@@ -391,6 +396,8 @@ def main(cfg: DictConfig) -> None:
     finally:
         if channel is not None:
             channel.close()
+    if report_config is not None:
+        draw_report(Path(report_config["out_dir"]))
 
 
 if __name__ == "__main__":

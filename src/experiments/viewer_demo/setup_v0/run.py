@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import os
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import hydra
@@ -20,6 +24,8 @@ from experiments.viewer_demo.setup_v0.components import (
     TORQUE_PORT_ENV,
     VISION_PORT_ENV,
 )
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 _RUN_ONE_MODULE = "experiments.viewer_demo.setup_v0.run_one"
 _PORT_ENV_VARS = (
@@ -53,19 +59,20 @@ def _has_finite_stop(cfg: DictConfig) -> bool:
     )
 
 
-def _print_startup(cfg: DictConfig, *, multirun: bool) -> None:
+def _log_startup(cfg: DictConfig, *, multirun: bool) -> None:
     """Print startup guidance for a normal single run."""
     if multirun:
         return
 
-    print("[viewer-demo] starting setup-v0", flush=True)
+    progress.info("[viewer-demo] starting setup-v0")
     if not _has_finite_stop(cfg):
-        print("[viewer-demo] press Ctrl-C to stop", flush=True)
+        progress.info("[viewer-demo] press Ctrl-C to stop")
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg: DictConfig) -> None:
     """Dispatch one resolved viewer-demo configuration in isolation."""
+    attach_console()
     multirun = _is_multirun()
     if multirun and cfg.get("max_steps_per_episode") is None:
         raise ValueError(
@@ -76,7 +83,7 @@ def main(cfg: DictConfig) -> None:
         raise TypeError("Resolved viewer-demo config must be a dictionary.")
     child_cfg = DictConfig(resolved)
     child_cfg["_hydra_multirun"] = multirun
-    _print_startup(child_cfg, multirun=multirun)
+    _log_startup(child_cfg, multirun=multirun)
     run_resolved_config(
         child_cfg,
         run_one_module=_RUN_ONE_MODULE,

@@ -19,12 +19,11 @@ import argparse
 import csv
 import json
 import math
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, TypeGuard
-from uuid import uuid4
 
 import goggles as gg
 import numpy as np
@@ -39,13 +38,8 @@ from experiments.foil_control.setup_v1.optimum import (
 )
 from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
 from experiments.shared.episodes import MeasurementWindow
-from flowgames.loadcell.raw_log import RawReadings
+from flowgames.loadcell.publisher import RAW_FORCES_SCOPE
 from flowgames.logging import PAYLOAD_SCOPE
-
-logger = gg.get_logger(
-    "flowgames.experiments.foil_control.repeatability",
-    scope="flowgames.experiments.foil_control.repeatability",
-)
 
 __all__ = [
     "FORCES_PNG",
@@ -56,6 +50,7 @@ __all__ = [
     "TEST_JSON",
     "LdMaxPose",
     "RepeatabilityReport",
+    "attach_repeatability_storage",
     "draw_report",
     "forces_figure",
     "ldmax_pose",
@@ -243,12 +238,25 @@ def write_tables(
         test: Source BEACON run, selected pose and experiment settings
             saved as a Goggles metadata artifact.
     """
-    recording = _TrialRecording(out_dir, test)
+    scope = _report_scope(out_dir)
+    gg.attach(
+        gg.LocalStorageHandler(
+            out_dir, name=f"repeatability:{Path(out_dir).resolve()}"
+        ),
+        scopes=[scope],
+    )
+    recorded = gg.get_logger(__name__, scope=scope, with_metrics=True)
     try:
+        _record_metadata(recorded, test)
         for trial, rows in enumerate(windows, start=1):
-            recording.record(trial, rows)
+            recorded.artifact(
+                np.asarray(rows).reshape(-1, 3).tolist(),
+                step=trial,
+                name="readings",
+                format="json",
+            )
     finally:
-        recording.close()
+        gg.finish()
     _export_tables(Path(out_dir), windows)
 
 
@@ -270,84 +278,68 @@ def _export_tables(out_dir: Path, windows: Sequence[np.ndarray]) -> None:
             writer.writerow([trial, *(summary[k] for k in _SUMMARY_FIELDS)])
 
 
-class _TrialRecording:
-    """Persist metadata, raw windows and summaries with Goggles."""
+def _report_scope(out_dir: Path) -> str:
+    """Use the same report scope in the launcher and replay process."""
+    identity = sha256(str(Path(out_dir).resolve()).encode()).hexdigest()[:16]
+    return f"{PAYLOAD_SCOPE}.repeatability.{identity}"
 
-    def __init__(self, out_dir: Path, test: Mapping[str, Any]) -> None:
-        self.out_dir = Path(out_dir)
-        self.last_trial = 0
-        self.scope = f"{PAYLOAD_SCOPE}.repeatability.{uuid4().hex}"
-        self.name = f"repeatability:{Path(out_dir).resolve()}"
-        gg.attach(
-            gg.LocalStorageHandler(out_dir, name=self.name), scopes=[self.scope]
-        )
-        self.logger = gg.get_logger(
-            __name__, scope=self.scope, with_metrics=True
-        )
-        metadata = {
-            **test,
-            "beacon_run": str(Path(test["beacon_run"]).resolve()),
-        }
-        self.logger.artifact(
-            metadata, step=0, name="test", format="json", async_mode=False
-        )
 
-    def record(self, trial: int, rows: np.ndarray) -> None:
-        self.logger.artifact(
-            np.asarray(rows).reshape(-1, 3).tolist(),
-            step=trial,
-            name="readings",
-            format="json",
-            async_mode=False,
-        )
-        self.logger.push(
-            trial_summary(rows), step=trial, name="trial", async_mode=False
-        )
-        self.last_trial = trial
+def _record_metadata(
+    recorded: gg.GogglesLogger, test: Mapping[str, Any]
+) -> None:
+    metadata = {**test, "beacon_run": str(Path(test["beacon_run"]).resolve())}
+    recorded.artifact(metadata, step=0, name="test", format="json")
 
-    def close(self) -> None:
-        gg.detach(self.name, self.scope)
-        # Synchronous emission drains the sender but has no host-side ack.
-        # Wait for the final event before reading the handler's files.
-        deadline = time.monotonic() + 5.0
-        expected = "trial" if self.last_trial else "test"
-        while True:
-            manifest = self.out_dir / "log.jsonl"
-            content = manifest.read_text() if manifest.exists() else ""
-            lines = content[: content.rfind("\n") + 1].splitlines()
-            if any(
-                event.get("scope") == self.scope
-                and event.get("extra.name") == expected
-                and event.get("step") == self.last_trial
-                for event in map(json.loads, lines)
-            ):
-                return
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"Goggles did not finish saving {self.out_dir}"
-                )
-            time.sleep(0.005)
+
+def attach_repeatability_storage(
+    config: Mapping[str, Any], *, load_cell_name: str
+) -> None:
+    """Attach existing storage to the raw-force and replay-window scopes."""
+    out_dir = Path(config["out_dir"])
+    scope = _report_scope(out_dir)
+    gg.attach(
+        gg.LocalStorageHandler(
+            out_dir, name=f"repeatability:{out_dir.resolve()}"
+        ),
+        scopes=[scope, f"{RAW_FORCES_SCOPE}.{load_cell_name}"],
+    )
+    _record_metadata(
+        gg.get_logger(__name__, scope=scope, with_metrics=True), config["test"]
+    )
 
 
 def _recorded_windows(out_dir: Path) -> list[np.ndarray]:
-    """Restore completed trials using the Goggles event manifest."""
-    readings: dict[int, Path] = {}
-    completed: set[int] = set()
+    """Read completed windows from finalized Goggles records."""
+    readings: dict[int, np.ndarray] = {}
+    intervals: dict[int, tuple[float, float]] = {}
+    raw: list[list[float]] = []
     for line in (out_dir / "log.jsonl").read_text().splitlines():
         event = json.loads(line)
-        if (
-            event["kind"] == "artifact"
-            and event.get("extra.name") == "readings"
-        ):
-            readings[event["step"]] = out_dir / event["payload"]
-        if event["kind"] == "metric" and event.get("extra.name") == "trial":
-            completed.add(event["step"])
-    return [
-        np.asarray(
-            json.loads(readings[trial].read_text()), dtype=float
-        ).reshape(-1, 3)
-        for trial in sorted(completed)
-    ]
+        name = event.get("extra.name")
+        if event["kind"] == "artifact" and name == "readings":
+            readings[event["step"]] = np.asarray(
+                json.loads((out_dir / event["payload"]).read_text()),
+                dtype=float,
+            ).reshape(-1, 3)
+        elif event["kind"] == "metric" and name == "window":
+            payload = event["payload"]
+            intervals[event["step"]] = (payload["start_s"], payload["end_s"])
+        elif event["kind"] == "metric" and name == "raw_forces":
+            payload = event["payload"]
+            raw.append(
+                [payload[key] for key in ("time_s", "lift_mn", "drag_mn")]
+            )
+    samples = np.asarray(raw, dtype=float).reshape(-1, 3)
+    for trial, (start, end) in intervals.items():
+        if not len(samples) or samples[-1, 0] <= end:
+            raise ValueError(
+                f"Raw force records do not cover trial {trial}'s "
+                "measurement window"
+            )
+        rows = samples[(samples[:, 0] >= start) & (samples[:, 0] <= end)].copy()
+        rows[:, 0] -= start
+        readings[trial] = rows
+    return [readings[trial] for trial in sorted(readings)]
 
 
 def write_report(
@@ -545,40 +537,26 @@ def lift_to_drag_figure(
 # Measurement reporting for the replay preset
 # --------------------------------------------------------------------- #
 class RepeatabilityReport:
-    """Collect force measurements and reports for the replay preset."""
+    """Emit completed measurement intervals for the replay preset."""
 
     def __init__(self, config: dict[str, Any]) -> None:
-        """Open the configured raw readings and retain report settings."""
-        self.readings = RawReadings(config["raw_log_path"])
-        self.out_dir = Path(config["out_dir"])
-        self.test = config["test"]
-        self.trials = int(config["episodes"])
-        self.recording = _TrialRecording(self.out_dir, self.test)
-        self.completed = 0
+        """Use the report scope whose handler belongs to the launcher."""
+        self.logger = gg.get_logger(
+            __name__,
+            scope=_report_scope(Path(config["out_dir"])),
+            with_metrics=True,
+        )
 
     def record(self, episode: int, window: MeasurementWindow) -> None:
-        """Save raw forces from one completed replay measurement window."""
-        rows = self.readings.window(window.start_s, window.end_s)
-        self.recording.record(episode, rows)
-        self.completed += 1
-        _log_trial(episode, self.trials, trial_summary(rows))
+        """Mark one complete interval; raw readings are logged by the sensor."""
+        self.logger.push(
+            {"start_s": window.start_s, "end_s": window.end_s},
+            step=episode,
+            name="window",
+        )
 
     def close(self) -> None:
-        """Draw reports for completed trials, including interrupted runs."""
-        self.recording.close()
-        if self.completed:
-            draw_report(self.out_dir)
-            logger.info(f"[repeatability] Report saved to {self.out_dir}.")
-
-
-def _log_trial(trial: int, trials: int, summary: Mapping[str, float]) -> None:
-    """One line per trial: its lift, drag and lift over drag."""
-    logger.info(
-        f"[repeatability] {trial}/{trials}: lift {summary['lift_mn']:.1f} mN, "
-        f"drag {summary['drag_mn']:.1f} mN, L/D "
-        f"{summary['lift_to_drag']:.2f} ± {summary['lift_to_drag_std']:.2f}, "
-        f"from {summary['n_readings']:.0f} readings"
-    )
+        """Leave handler shutdown and report generation to the launcher."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:

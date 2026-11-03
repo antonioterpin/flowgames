@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 from typing import Any, cast
 
+import goggles as gg
 import numpy as np
 import pytest
 from matplotlib.container import ErrorbarContainer
@@ -391,16 +392,11 @@ class _FakeEnv:
         self.closed = True
 
 
-class _StandInReadings:
-    """A raw log whose every window holds the same readings."""
+class _RecordedReadings:
+    """Count the sensor windows emitted by a simulated replay observer."""
 
     def __init__(self) -> None:
         self.windows = 0
-        self.path: str | None = None
-
-    def window(self, start_s: float, end_s: float) -> np.ndarray:
-        self.windows += 1
-        return _windows()[0]
 
 
 def _run_test(
@@ -409,21 +405,16 @@ def _run_test(
     env: _FakeEnv,
     *,
     trials: int = 3,
-) -> tuple[Path, Path, _StandInReadings]:
+) -> tuple[Path, Path, _RecordedReadings]:
     """Run the test's agent on the fake environment and raw log.
 
     Returns the BEACON run, the test's folder and the raw log.
     """
     beacon_run = _beacon_run(tmp_path, _TRIALS, _BOUNDARY)
     out = beacon_run / "repeatability" / "2026-10-28_15-40-12"
-    readings = _StandInReadings()
-
-    def _open(path: str, **_: Any) -> _StandInReadings:
-        readings.path = path
-        return readings
+    readings = _RecordedReadings()
 
     monkeypatch.setattr(replay_launcher, "make_env", lambda *args: env)
-    monkeypatch.setattr(repeatability, "RawReadings", _open)
     config = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
@@ -442,16 +433,52 @@ def _run_test(
             str(i): [(0, angle / 5.0), (5, 0.0)]
             for i, angle in enumerate(_POSE)
         },
-        "raw_log_path": str(tmp_path / "loadcell_raw/log.jsonl"),
         "out_dir": str(out),
         "test": _test_info(beacon_run),
     }
-    replay_launcher.launch_replay_agent(
-        config,
-        agents_config=cast(Any, None),
-        network_config=cast(Any, None),
-        observer_factory=repeatability.RepeatabilityReport,
+    repeatability.attach_repeatability_storage(config, load_cell_name="test")
+    raw_logger = gg.get_logger(
+        __name__,
+        scope=f"{repeatability.RAW_FORCES_SCOPE}.test",
+        with_metrics=True,
     )
+
+    class ObservedReplay(repeatability.RepeatabilityReport):
+        def record(self, episode: int, window: Any) -> None:
+            rows = _windows()[0]
+            for timestamp, (_, lift, drag) in zip(
+                np.linspace(window.start_s, window.end_s, len(rows)),
+                rows,
+                strict=True,
+            ):
+                raw_logger.push(
+                    {
+                        "time_s": float(timestamp),
+                        "lift_mn": float(lift),
+                        "drag_mn": float(drag),
+                    },
+                    step=round(timestamp * 1e9),
+                    name="raw_forces",
+                )
+            timestamp = float(np.nextafter(window.end_s, np.inf))
+            raw_logger.push(
+                {"time_s": timestamp, "lift_mn": 0.0, "drag_mn": 0.0},
+                step=round(timestamp * 1e9),
+                name="raw_forces",
+            )
+            super().record(episode, window)
+            readings.windows += 1
+
+    try:
+        replay_launcher.launch_replay_agent(
+            config,
+            agents_config=cast(Any, None),
+            network_config=cast(Any, None),
+            observer_factory=ObservedReplay,
+        )
+    finally:
+        gg.finish()
+    repeatability.draw_report(out)
     return beacon_run, out, readings
 
 
@@ -478,9 +505,6 @@ def test_each_trial_holds_the_pose_then_rests_at_neutral(
     assert (
         readings.windows == 3
     ), f"One window per trial, got {readings.windows}"
-    assert readings.path == str(
-        tmp_path / "loadcell_raw/log.jsonl"
-    ), f"The run's raw log: {readings.path}"
     assert env.closed, "The agent closes its environment"
 
 

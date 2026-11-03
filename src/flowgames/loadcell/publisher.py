@@ -12,8 +12,9 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.loadcell.factory import get_load_cell
 from flowgames.loadcell.load_cell import LoadCellConfig
-from flowgames.loadcell.raw_log import RawLogWriter
-from flowgames.logging import get_loggers
+from flowgames.logging import PAYLOAD_SCOPE, get_loggers
+
+RAW_FORCES_SCOPE = f"{PAYLOAD_SCOPE}.loadcell"
 
 VALID_CMDS = [
     "tare",  # Zero both channels on their present load
@@ -21,13 +22,14 @@ VALID_CMDS = [
 
 
 class LoadCellPublisher(ComponentNode):
-    """Publish the latest valid, filtered lift and drag.
+    """The load cell node: the latest good filtered lift and drag.
 
-    Incoming readings are logged before filtering when ``raw_log_path`` is
-    set, including NaNs. Only finite force pairs enter the filter; the last
-    filtered value is held between updates. Health checks detect device
-    faults, missing readings and raw-log write failures. Tare completes
-    before the next episode can start.
+    The driver hands every reading to :meth:`_on_reading`. A reading with a
+    NaN is skipped; a good one goes through the filter chain and becomes the
+    value the launcher publishes, held between readings, so the environment
+    never sees NaN. :meth:`check_health` ends the run on a driver fault or
+    on a node gone silent, and :meth:`tare` makes sure the next episode can
+    only start on the new zero.
     """
 
     _summary_logger: gg.GogglesLogger
@@ -64,10 +66,6 @@ class LoadCellPublisher(ComponentNode):
         self._good_readings = 0
         self._last_good = time.perf_counter()
         self._taring = False
-        # Written on the driver's read thread; a failed write is kept for
-        # the next health check.
-        self._raw_log: RawLogWriter | None = None
-        self._raw_log_error: OSError | None = None
         self.filter = gg.filters.create_concat_filter(
             load_cell_config.filter_configs
         )
@@ -79,14 +77,10 @@ class LoadCellPublisher(ComponentNode):
             info_topic=load_cell_config.info_topic,
         )
         try:
-            # Open first because the driver can emit readings during startup.
-            if load_cell_config.raw_log_path is not None:
-                self._raw_log = RawLogWriter(load_cell_config.raw_log_path)
             self.load_cell = get_load_cell(
                 load_cell_config, on_reading=self._on_reading
             )
         except Exception as exc:
-            self._close_raw_log()
             # The launcher gets no node to signal on, so say why here: the
             # run ends at once instead of at the environment's timeout.
             self.fatal(f"Load cell could not start: {exc}")
@@ -99,11 +93,19 @@ class LoadCellPublisher(ComponentNode):
     def _on_reading(self, reading: np.ndarray) -> None:
         """Filters a good reading into the latest value; skips a NaN one.
 
-        Every reading, NaN included, first goes to the raw log, if any.
         Called on the driver's read thread.
         """
-        if self._raw_log is not None:
-            self._log_raw(reading)
+        # Storage policy belongs to the launcher; record before filtering.
+        now = time.monotonic()
+        self._raw_logger.push(
+            {
+                "time_s": now,
+                "lift_mn": float(reading[0]),
+                "drag_mn": float(reading[1]),
+            },
+            step=round(now * 1e9),
+            name="raw_forces",
+        )
         if not np.isfinite(reading).all():
             return
         with self._state:
@@ -111,20 +113,6 @@ class LoadCellPublisher(ComponentNode):
             self._good_readings += 1
             self._last_good = time.perf_counter()
             self._state.notify_all()
-
-    def _log_raw(self, reading: np.ndarray) -> None:
-        """Log a reading with its monotonic arrival time.
-
-        Retain write failures for the next health check, which ends the run.
-        """
-        raw_log = self._raw_log
-        if raw_log is None or self._raw_log_error is not None:
-            return
-        try:
-            raw_log.write(time.monotonic(), reading)
-        except OSError as exc:
-            with self._state:
-                self._raw_log_error = exc
 
     def get_forces(self) -> np.ndarray:
         """Returns the latest good filtered lift and drag, in mN.
@@ -151,8 +139,8 @@ class LoadCellPublisher(ComponentNode):
 
         Raises:
             RuntimeError: If the driver latched a fault (another sender on
-                the node), the raw log could not be written, or no good
-                reading arrived for ``max_hold_s`` outside a tare.
+                the node), or no good reading arrived for ``max_hold_s``
+                outside a tare.
         """
         # The readings keep coming after a driver fault, so ask the driver.
         self.load_cell.read()
@@ -160,12 +148,6 @@ class LoadCellPublisher(ComponentNode):
         with self._state:
             taring = self._taring
             silent_s = now - self._last_good
-            raw_log_error = self._raw_log_error
-        if raw_log_error is not None:
-            raise RuntimeError(
-                f"Load cell: could not write the raw log "
-                f"{self.config.raw_log_path}: {raw_log_error}"
-            )
         if not taring and silent_s > self.config.max_hold_s:
             raise RuntimeError(
                 f"Load cell: no good reading for {silent_s:.2f} s (max_hold_s "
@@ -280,19 +262,6 @@ class LoadCellPublisher(ComponentNode):
             self.load_cell.close()
         except Exception as exc:
             self._summary_logger.error(f"Failed to close the load cell: {exc}")
-        # Close the log after the driver stops emitting readings.
-        self._close_raw_log()
-
-    def _close_raw_log(self) -> None:
-        """Release the writer, including after startup or write failures."""
-        raw_log, self._raw_log = self._raw_log, None
-        if raw_log is not None:
-            try:
-                raw_log.close()
-            except OSError as exc:
-                self._summary_logger.error(
-                    f"Failed to close the raw log: {exc}"
-                )
 
     def set_loggers(self) -> None:
         """Set the loggers for the node."""
@@ -304,5 +273,10 @@ class LoadCellPublisher(ComponentNode):
                 with_metrics=True,
             )
             episodic_logger = summary_logger
+        self._raw_logger = gg.get_logger(
+            __name__,
+            scope=f"{RAW_FORCES_SCOPE}.{self.config.name}",
+            with_metrics=True,
+        )
         self._summary_logger = summary_logger
         self._episodic_logger = episodic_logger
