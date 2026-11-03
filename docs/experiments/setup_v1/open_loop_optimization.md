@@ -529,7 +529,7 @@ uv run python -m experiments.foil_control.setup_v1.run \
 ```
 
 Search settings remain under `agent`, including `agent.budget`, `agent.seed`,
-`agent.local_centres`, `agent.settle_s` and `agent.window_s`. Joint bounds and tip
+and `agent.local_centres`. Joint bounds and tip
 clearance come from the same `foil` configuration used by the actuator. Use
 `agent.objective=null` to explore the observed force range instead.
 

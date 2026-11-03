@@ -308,10 +308,10 @@ def test_objective_search_uses_the_same_episode_evaluator(
         "init"
     ] * 3 + ["lift_to_drag"], "Use objective acquisition after initialization"
     assert records[0]["scores"]["lift_mn"] == pytest.approx(
-        4.0
-    ), "Scores come from the measurement window"
+        2.5
+    ), "Scores use every episode observation"
     assert records[0]["scores"]["drag_mn"] == pytest.approx(
-        50 / 3
+        55 / 6
     ), "Use measured drag"
     assert env.resets == len(
         records
