@@ -133,3 +133,24 @@ def test_reference_tracks_the_sliding_window(clock: dict[str, float]) -> None:
     assert metric == {
         "ref": pytest.approx(2.0)
     }, f"The reference must be the last window's mean only, got {metric}"
+
+
+def test_unstable_readings_restart_the_reference_timer(
+    clock: dict[str, float],
+) -> None:
+    """Require a continuous stable interval after a disturbance."""
+    state = FlowGamesEnvironmentState(agents={})
+    settings = {**_KW, "window_size": 1}
+    for timestamp, value in ((0.0, 5.0), (0.8, 100.0), (1.2, 5.0), (1.9, 5.0)):
+        clock["t"] = timestamp
+        state, metrics = collect_torque_reference(state, value, **settings)
+        assert (
+            metrics == {}
+        ), "Restart the stable interval after the disturbance"
+    clock["t"] = 2.3
+    state, metrics = collect_torque_reference(state, 5.0, **settings)
+    assert metrics == {"ref": 5.0}, "Complete after a full stable interval"
+    assert state.extra == {
+        "ready": True,
+        "ref": 5.0,
+    }, "Release temporary sample state"

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from experiments.foil_control.setup_v1 import settle_forces
+from experiments.shared import data_collection
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 
@@ -19,7 +20,9 @@ def _record(
     state = state or FlowGamesEnvironmentState(agents={})
     metrics = []
     for timestamp, reading in samples:
-        monkeypatch.setattr(settle_forces.time, "monotonic", lambda: timestamp)
+        monkeypatch.setattr(
+            data_collection.time, "monotonic", lambda: timestamp
+        )
         state, scores = settle_forces.record_settle_forces(
             state, reading, duration_s=1.0
         )

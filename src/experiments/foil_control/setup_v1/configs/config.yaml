@@ -29,7 +29,7 @@ storage:
 max_steps_per_episode: 1800
 # Wait after the reset reaches its pose and sets propeller speeds.
 reset_settle_s: 60.0
-# Optional neutral rest before a fixed-pose episode.
+# Optional neutral rest before moving to a fixed or agent-supplied pose.
 reset_neutral_s: 0.0
 # Measure the final part of neutral rest through standard run storage.
 reset_record_s: 30.0
