@@ -12,7 +12,6 @@ Usage:
 
 from __future__ import annotations
 
-import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -139,12 +138,6 @@ def _agent_config(
             dreamer_overrides=dict(agent.get("dreamer_overrides") or {}),
             model_load_path=None if load_model is None else str(load_model),
         )
-    if agent_type == "oracle":
-        return build_pose_oracle_config(
-            obs_polling_freq=obs_polling_freq,
-            pose_deg=[float(angle) for angle in agent["pose_deg"]],
-            foil_config=foil_config,
-        )
     if agent_type == "beacon":
         return build_beacon_agent_config(
             obs_polling_freq=obs_polling_freq,
@@ -157,57 +150,25 @@ def _agent_config(
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
         )
-    if agent_type == "repeatability":
-        return _repeatability_config(agent, foil_config, obs_polling_freq)
+    if agent_type == "replay":
+        if "beacon_run" in agent:
+            beacon_run = agent["beacon_run"]
+            if beacon_run is None:
+                raise ValueError("agent.beacon_run must name a measured run")
+            return build_repeatability_agent_config(
+                beacon_run=str(beacon_run),
+                foil_config=foil_config,
+                obs_polling_freq=obs_polling_freq,
+            )
+        return build_pose_oracle_config(
+            obs_polling_freq=obs_polling_freq,
+            pose_deg=[float(angle) for angle in agent["pose_deg"]],
+            foil_config=foil_config,
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'oracle', 'beacon' and 'repeatability'."
+        "'dreamer', 'beacon' and 'replay'."
     )
-
-
-def _repeatability_config(
-    agent: Mapping[str, Any],
-    foil_config: Mapping[str, Any],
-    obs_polling_freq: float,
-) -> dict[str, Any]:
-    """Resolve the source trial into the replay agent's configuration."""
-    beacon_run = agent.get("beacon_run")
-    if beacon_run is None:
-        raise ValueError("agent=repeatability needs agent.beacon_run=<run>")
-    return build_repeatability_agent_config(
-        beacon_run=str(beacon_run),
-        foil_config=foil_config,
-        obs_polling_freq=obs_polling_freq,
-    )
-
-
-def _propeller_speeds(
-    config: Mapping[str, Any], agent: Mapping[str, Any]
-) -> list[float]:
-    """Resolve propeller speeds, preserving the preset's rotation directions.
-
-    Repeatability uses ``agent.rpm`` as the magnitude for each propeller.
-
-    Args:
-        config: The resolved run config.
-        agent: Its ``agent`` section.
-
-    Returns:
-        One signed speed per propeller, RPM.
-
-    Raises:
-        ValueError: If the test's rpm is not a positive speed.
-    """
-    speeds = [float(s) for s in config["propellers"]["prop_speeds_rpm"]]
-    if str(agent["type"]) != "repeatability":
-        return speeds
-    rpm = float(agent["rpm"])
-    if not (math.isfinite(rpm) and rpm > 0):
-        raise ValueError(
-            f"agent.rpm must be a positive speed, got {agent['rpm']!r}: the "
-            "propellers preset sets which way each turns."
-        )
-    return [math.copysign(rpm, s) for s in speeds]
 
 
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
@@ -264,20 +225,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         )
         max_steps_per_episode = steps_per_pose + 1
         max_episodes = int(agent["budget"])
-    reset_targets = None
-    if agent_type in {"repeatability", "oracle"}:
-        reset_targets = [
-            angle / scale
-            for angle, scale in zip(
-                agent_config["pose_deg"],
-                agent_config["max_angle_deg"],
-                strict=True,
-            )
-        ]
     # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
-        prop_speeds_rpm=_propeller_speeds(config, agent),
+        prop_speeds_rpm=config["propellers"]["prop_speeds_rpm"],
         cylinder_ids=[],
         cylinder_max_rpm=0.0,
     )
@@ -296,7 +247,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
-            reset_foil_targets=reset_targets,
+            reset_foil_targets=agent_config.get("pose_action"),
             reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,

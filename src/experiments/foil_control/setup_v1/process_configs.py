@@ -17,8 +17,7 @@ _AGENT_LAUNCHERS: dict[str, str] = {
     "ppo": "launch_ppo_agent",
     "dreamer": "launch_dreamer_agent",
     "beacon": "launch_beacon_agent",
-    "oracle": "launch_pose_oracle",
-    "repeatability": "launch_replay_agent",
+    "replay": "launch_replay_agent",
 }
 
 
@@ -32,9 +31,7 @@ def _propellers_config(
         device_config: Resolved actuator settings, or shared defaults.
 
     Returns:
-        ``myactuator.yaml`` with ``motor_ids`` and ``max_actuation_speed``
-        set, and its feedback logged but not published: no one observes
-        the propellers' speeds.
+        Device configuration with motor IDs, speed limits and feedback logging.
     """
     config = (
         load_shared_config("myactuator")

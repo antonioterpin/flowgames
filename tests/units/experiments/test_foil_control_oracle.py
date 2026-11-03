@@ -1,24 +1,10 @@
-"""Tests for the foil experiment's pose oracle (foil_control, setup_v1).
-
-The pose oracle holds one pose for every step of every episode, through
-the unchanged environment, reset and reward, so the whole chain can be
-checked against a known number with no learning in the loop. These tests
-pin that it sends the pose, as a fraction of the joints' 5 deg, on the
-foil's topic every step and leaves cleanly when the run is over; that it
-sums each episode up, over all its steps and over its settled second half,
-in a file; that its pose must be 7 angles within the joints' limits; that
-it launches through its registered launcher; and that its preset holds the
-offline optimum, which scores L/D 16.02 with NeuralFoil.
-"""
+"""Validate fixed-pose replay configuration and execution."""
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 from typing import Any, cast
 
-import goggles as gg
 import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
@@ -35,10 +21,10 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
-from experiments.foil_control.setup_v1.pose_oracle import launch_pose_oracle
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
+from experiments.replay.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from tests.support.fake_portal import FakePortalClient
@@ -119,7 +105,7 @@ def _run_oracle(
         },
     )
 
-    launch_pose_oracle(
+    launch_replay_agent(
         config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
     )
     return client
@@ -167,47 +153,6 @@ def test_oracle_actions_use_each_joints_configured_limit(
         assert np.ravel(action[Topics.FOIL_TARGET_ANGLES]) == pytest.approx(
             expected
         ), "Scale every joint by its own actuator limit"
-
-
-def test_each_episode_is_summed_up_in_the_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Steps, the mean reward, and the mean over the settled second half.
-
-    The step that ends an episode brings no reward of its own (the wrapper
-    repeats the last one), so it is not counted.
-    """
-    gg.attach(
-        gg.LocalStorageHandler(tmp_path, name=f"oracle:{tmp_path}"),
-        scopes=["flowgames.experiments.foil_control.pose_oracle"],
-    )
-    try:
-        _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]])
-    finally:
-        gg.finish()
-    events = [
-        json.loads(line)
-        for line in (tmp_path / "log.jsonl").read_text().splitlines()
-    ]
-    lines = [
-        event["payload"]
-        for event in events
-        if event.get("extra.name") == "oracle_episode"
-    ]
-    assert lines == [
-        {
-            "episode": 0,
-            "steps": 4,
-            "mean_reward": 7.5,
-            "settled_mean_reward": 15.0,
-        },
-        {
-            "episode": 1,
-            "steps": 2,
-            "mean_reward": 6.0,
-            "settled_mean_reward": 6.0,
-        },
-    ], f"Each episode must be summed up in order, got {lines}"
 
 
 @pytest.mark.parametrize(
@@ -267,7 +212,7 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
     )
 
     process = build_process_configs(
-        agent_type="oracle",
+        agent_type="replay",
         agent_config=config,
         propellers=build_motor_layout(
             prop_ids=[19, 22],
@@ -278,10 +223,10 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
     )[Agents.AGENT_0]
 
     assert (
-        process["launch_fn_name"] == "launch_pose_oracle"
+        process["launch_fn_name"] == "launch_replay_agent"
     ), f"agent=oracle must launch the pose oracle, got {process}"
     assert (
-        launcher_fns["launch_pose_oracle"] is launch_pose_oracle
+        launcher_fns["launch_replay_agent"] is launch_replay_agent
     ), "The pose oracle's launcher must be registered"
 
 

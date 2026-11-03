@@ -486,12 +486,12 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
 The run's `obs_polling_freq` sets the observation polling rate.
 
-Measurements, acquisition data, boundary statistics and report figures go
-through the configured logging handlers. Runs use local storage when `storage.enabled` is true,
+Measurements, acquisition data and boundary statistics go through the
+configured logging handlers. Runs use local storage when `storage.enabled` is true,
 alongside the environment's configured W&B handler. The entry point owns
 handler setup and shutdown.
 
-The output directory contains `log.jsonl`, artifacts and images. The following files are also exported for analysis:
+The following files are exported for analysis:
 
 - `trials.jsonl`: one record per pose, saved after each evaluation, with
   the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
@@ -501,9 +501,6 @@ The output directory contains `log.jsonl`, artifacts and images. The following f
   when it is closed.
 - `boundary_growth.csv`: boundary vertex count, area, `alpha` and validity
   checks as measurements accumulate.
-- `boundary.png`: drag on the horizontal axis and lift on the vertical
-  axis, colored by evaluation order. The initial boundary is dashed.
-- `boundary_growth.png`: estimated boundary area versus evaluation count.
 
 ### Repeating the best pose
 
@@ -519,8 +516,8 @@ Each reset returns the joints to neutral, waits `reset_neutral_s`, moves to
 the selected pose and waits `reset_settle_s`. The replay agent then holds
 that pose for the whole episode. Set the number and length of episodes with
 `agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
-configuration supplies joint limits and tip clearance; `agent.rpm` sets the
-propeller speed magnitude.
+configuration supplies joint limits and tip clearance. Propeller speeds
+come from `propellers.prop_speeds_rpm`, as for every other agent.
 
 Use `storage.enabled=true` to record the run locally. The run's `log.jsonl`
 contains raw and filtered forces, actions, observations and rewards with

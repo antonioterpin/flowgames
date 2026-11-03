@@ -1,4 +1,4 @@
-"""Evaluate an open-loop policy through the standard experiment environment."""
+"""Evaluate a policy through the standard experiment environment."""
 
 from __future__ import annotations
 
@@ -18,9 +18,8 @@ class IncompleteEpisodeError(Exception):
 class EpisodeEvaluator:
     """Run one parameterized policy per episode and reduce its observations.
 
-    The experiment supplies the policy and score calculation. The evaluator
-    owns episode timing and ignores the wrapper's repeated terminal sample.
-    It works with either backend and has no foil or solver dependencies.
+    The experiment supplies the policy and score calculation. Observations
+    collected during the configured measurement interval determine the score.
     """
 
     def __init__(

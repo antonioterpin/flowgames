@@ -145,7 +145,7 @@ def launch_beacon_agent(
                 "Run ended before the search completed. "
                 "Completed evaluations have been saved."
             )
-        _report(artifacts_dir, settings.init_size)
+        _report(artifacts_dir)
     finally:
         try:
             env.finish_run()
@@ -153,12 +153,11 @@ def launch_beacon_agent(
             env.close()
 
 
-def _report(artifacts_dir: Path, start_size: int) -> None:
+def _report(artifacts_dir: Path) -> None:
     """Write a boundary report when enough valid measurements are available.
 
     Args:
         artifacts_dir: Output directory containing ``trials.jsonl``.
-        start_size: Number of initial Latin-hypercube evaluations.
     """
     log = artifacts_dir / "trials.jsonl"
     trials = [
@@ -170,7 +169,6 @@ def _report(artifacts_dir: Path, start_size: int) -> None:
             trials=trials,
             outputs=list(campaign.OUTPUTS),
             out_dir=artifacts_dir,
-            start_size=start_size,
         )
     except ValueError as error:
         logger.warning(

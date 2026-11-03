@@ -515,7 +515,7 @@ def test_repeatability_configures_the_existing_replay_agent(
         for i, angle in enumerate(_BEST)
     }, "Normalize physical angles using the actuator settings"
     processes = build_process_configs(
-        agent_type="repeatability",
+        agent_type="replay",
         agent_config=config,
         propellers=build_motor_layout(
             prop_ids=[19, 20],

@@ -26,6 +26,9 @@ from typing import Any
 import numpy as np
 from scipy.optimize import differential_evolution
 
+from experiments.foil_control.setup_v1.metrics import (
+    lift_to_drag,
+)
 from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_DEFAULT_DEG
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS
@@ -35,7 +38,6 @@ from flowgames.sim_water_channel.foil_force import shape_forces
 JOINT_LIMIT_DEG = JOINT_ANGLE_DEFAULT_DEG
 # The water speed at 300 RPM, as calibrated.
 WATER_SPEED_M_S = 0.21312
-DRAG_FLOOR_MN = 1.0
 MAXITER = 150  # generations; seeds 0 and 1 agree on the best pose by then
 
 
@@ -59,11 +61,6 @@ class FoilPose:
     def lift_to_drag(self) -> float:
         """Lift over drag, drag floored at 1 mN."""
         return lift_to_drag(self.lift_mn, self.drag_mn)
-
-
-def lift_to_drag(lift_mn: float, drag_mn: float) -> float:
-    """Lift over drag, as the reward computes it: drag at least 1 mN."""
-    return lift_mn / max(drag_mn, DRAG_FLOOR_MN)
 
 
 def law_settings(water_speed_m_s: float) -> dict[str, Any]:

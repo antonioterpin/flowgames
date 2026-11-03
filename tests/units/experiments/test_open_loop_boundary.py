@@ -25,14 +25,13 @@ from experiments.open_loop_optimization.shared.solvers.base import Trial
 
 
 def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
-    """Tables, area statistics and figures reach the caller's logger."""
+    """Tables and area statistics reach the caller's logger."""
     logger = MagicMock(spec=gg.GogglesLogger)
     trials = _trials(np.array([[0, 0], [1, 0], [1, 1], [0, 1]]))
     write_boundary_report(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
         out_dir=tmp_path,
-        start_size=3,
         logger=logger,
     )
     artifacts = {
@@ -44,13 +43,6 @@ def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
     assert artifacts["boundary_growth"][-1]["boundary_area"] == pytest.approx(
         1
     ), "Reported area"
-    assert {c.kwargs["name"] for c in logger.image.call_args_list} == {
-        "boundary",
-        "boundary_growth",
-    }, "Report images"
-    assert all(
-        c.args[0].shape[-1] == 3 for c in logger.image.call_args_list
-    ), "RGB image data"
     assert logger.dictionary.call_args.kwargs["step"] == len(
         trials
     ), "Final trial count"
@@ -178,7 +170,6 @@ def test_the_report_lists_the_boundary_trials_in_loop_order(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
         out_dir=tmp_path,
-        start_size=10,
     )
 
     with (tmp_path / "boundary.csv").open() as f:
@@ -211,7 +202,6 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
         trials=_trials(points),
         outputs=["lift_mn", "drag_mn"],
         out_dir=tmp_path,
-        start_size=10,
     )
 
     with (tmp_path / "boundary_growth.csv").open() as f:
@@ -231,19 +221,6 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
     }, f"Unexpected columns {set(rows[0])}"
 
 
-def test_the_report_draws_the_cloud_and_its_growth(tmp_path: Path) -> None:
-    """boundary.png and boundary_growth.png, both written."""
-    write_boundary_report(
-        trials=_trials(_half_ring()),
-        outputs=["lift_mn", "drag_mn"],
-        out_dir=tmp_path,
-        start_size=40,
-    )
-
-    for name in ("boundary.png", "boundary_growth.png"):
-        assert (tmp_path / name).stat().st_size > 1000, f"{name} must be drawn"
-
-
 def test_trials_without_both_outputs_are_left_out_of_the_report(
     tmp_path: Path,
 ) -> None:
@@ -257,7 +234,6 @@ def test_trials_without_both_outputs_are_left_out_of_the_report(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
         out_dir=tmp_path,
-        start_size=10,
     )
 
     with (tmp_path / "boundary.csv").open() as f:

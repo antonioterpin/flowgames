@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from typing import Any
+
+import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.motor_layout import MotorLayout
@@ -44,13 +45,13 @@ def build_env_config(
         ("reset_settle_s", reset_settle_s),
         ("reset_neutral_s", reset_neutral_s),
     ):
-        if not math.isfinite(value) or value < 0:
+        if not np.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
     pose_stages = []
     if reset_foil_targets is not None:
         targets = list(reset_foil_targets)
         if len(targets) != len(FOIL_JOINT_NODES) or any(
-            not math.isfinite(value) or abs(value) > 1 for value in targets
+            not np.isfinite(value) or abs(value) > 1 for value in targets
         ):
             raise ValueError("reset_foil_targets needs one action per joint")
         if reset_neutral_s:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from experiments.foil_control.setup_v1.optimum import lift_to_drag
+from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 
 

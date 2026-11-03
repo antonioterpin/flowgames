@@ -3,7 +3,6 @@
 One agent, ``agent0``, sees the foil's measured joint angles (7, degrees)
 and the load cell's lift and drag (2, mN), and commands the 7 joint
 targets, each in [-1, 1], scaled by the actuator's per-joint angle limits.
-The observation omits the previous action and includes the measured angles.
 The run's ``mode`` selects the reward function.
 
 Each builder below makes ``agent0``'s process config for one agent type,
@@ -12,10 +11,11 @@ and every type sees and commands the same.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
+
+import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.repeatability import ldmax_trial
@@ -81,7 +81,7 @@ def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
     Raises:
         ValueError: If the polling rate is nonpositive or nonfinite.
     """
-    if not math.isfinite(obs_polling_freq) or obs_polling_freq <= 0:
+    if not np.isfinite(obs_polling_freq) or obs_polling_freq <= 0:
         raise ValueError("obs_polling_freq must be positive and finite.")
     return {
         "agent_id": Agents.AGENT_0,
@@ -220,11 +220,11 @@ def build_beacon_agent_config(
             is shorter than one observation step.
     """
     if (
-        not math.isfinite(sample_hz)
+        not np.isfinite(sample_hz)
         or sample_hz <= 0
-        or not math.isfinite(settle_s)
+        or not np.isfinite(settle_s)
         or settle_s < 0
-        or not math.isfinite(window_s)
+        or not np.isfinite(window_s)
         or window_s <= 0
     ):
         raise ValueError(
@@ -249,7 +249,7 @@ def build_pose_oracle_config(
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the pose oracle's config: one pose, held every step.
+    """Configure the replay agent to hold one physical pose.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
@@ -257,7 +257,7 @@ def build_pose_oracle_config(
         foil_config: Actuator settings used to validate and normalize the pose.
 
     Returns:
-        The pose oracle's config dict consumed by the agent process.
+        Replay settings and the normalized pose used during reset.
 
     Raises:
         ValueError: If the pose or actuator configuration is invalid.
@@ -268,7 +268,7 @@ def build_pose_oracle_config(
     limits = cast(tuple[float, ...], foil.max_angle_deg)
     pose = [float(angle) for angle in pose_deg]
     if len(pose) != _N_JOINTS or not all(
-        math.isfinite(angle) and abs(angle) <= limit
+        np.isfinite(angle) and abs(angle) <= limit
         for angle, limit in zip(pose, limits, strict=True)
     ):
         raise ValueError(
@@ -280,9 +280,20 @@ def build_pose_oracle_config(
             f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
             "the actuator would scale the requested pose."
         )
+    action = [angle / scale for angle, scale in zip(pose, limits, strict=True)]
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "agent_id": Agents.AGENT_0,
+        "action_topic": Topics.FOIL_TARGET_ANGLES,
+        "motor_names": list(JOINTS),
+        "action_format": "vector",
+        "on_exhausted": "hold",
+        "events": {
+            joint: [(0.0, value)]
+            for joint, value in zip(JOINTS, action, strict=True)
+        },
         "pose_deg": pose,
+        "pose_action": action,
         "max_angle_deg": limits,
     }
 
@@ -311,20 +322,7 @@ def build_repeatability_agent_config(
         foil_config=foil_config,
     )
     return {
-        "agent_id": Agents.AGENT_0,
-        "env_wrapper_config": oracle["env_wrapper_config"],
-        "action_topic": Topics.FOIL_TARGET_ANGLES,
-        "motor_names": list(JOINTS),
-        "action_format": "vector",
-        "on_exhausted": "hold",
-        "events": {
-            joint: [(0.0, angle / scale)]
-            for joint, angle, scale in zip(
-                JOINTS, pose, oracle["max_angle_deg"], strict=True
-            )
-        },
-        "pose_deg": pose,
-        "max_angle_deg": oracle["max_angle_deg"],
+        **oracle,
         "source_trial": {
             "run": beacon_run,
             "trial_id": trial.trial_id,

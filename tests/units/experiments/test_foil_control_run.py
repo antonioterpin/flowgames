@@ -116,17 +116,17 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
     }, f"The reset must settle for 60 s, got {sleep.data}"
 
 
-def test_the_oracle_run_sums_up_into_its_output_folder(
+def test_oracle_preset_uses_the_replay_launcher(
     tmp_path: Path,
 ) -> None:
-    """agent=oracle: 2 episodes at its pose, summed up next to the run."""
+    """The oracle preset selects a fixed pose for the shared replay agent."""
     config = _composed("agent=oracle")
 
     run = build_run(config, output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
-        agent["launch_fn_name"] == "launch_pose_oracle"
+        agent["launch_fn_name"] == "launch_replay_agent"
     ), f"agent=oracle must run the pose oracle, got {agent}"
     assert (
         agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
@@ -301,15 +301,17 @@ def test_repeatability_uses_normal_episodes_and_reset_stages(
     assert reset[3][0][1].data == {"duration": 0.5}, "Settle before the episode"
 
 
-def test_a_repeatability_test_runs_the_flow_at_its_rpm(tmp_path: Path) -> None:
-    """agent.rpm sets both propellers' speed; their turning ways stay."""
+def test_replay_uses_the_experiments_propeller_configuration(
+    tmp_path: Path,
+) -> None:
+    """Replay uses the same propeller settings as other agent presets."""
     beacon_run = _beacon_folder(tmp_path)
 
     run = build_run(
         _composed(
             "agent=repeatability",
             f"agent.beacon_run={beacon_run}",
-            "agent.rpm=200",
+            "propellers.prop_speeds_rpm=[-200,200]",
         ),
         output_dir=str(tmp_path / "run"),
     )
@@ -326,24 +328,6 @@ def test_a_repeatability_test_runs_the_flow_at_its_rpm(tmp_path: Path) -> None:
     ], "19 still turns backward and 22 forward"
 
 
-@pytest.mark.parametrize("rpm", [0, -100])
-def test_a_repeatability_test_needs_a_positive_rpm(
-    tmp_path: Path, rpm: int
-) -> None:
-    """The flow must run: the propellers' signs set its way, not rpm."""
-    beacon_run = _beacon_folder(tmp_path)
-
-    with pytest.raises(ValueError, match="rpm"):
-        build_run(
-            _composed(
-                "agent=repeatability",
-                f"agent.beacon_run={beacon_run}",
-                f"agent.rpm={rpm}",
-            ),
-            output_dir=str(tmp_path / "run"),
-        )
-
-
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
     run = build_run(_composed("agent=oracle"), output_dir="out")
@@ -351,7 +335,7 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     assert (
         run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
     ), "agent0 must be scored by the run's mode"
-    assert run.wandb_extras["agent"] == "oracle", "Log the selected agent"
+    assert run.wandb_extras["agent"] == "replay", "Log the selected agent"
     assert run.wandb_extras["mode"] == "lift_to_drag", "Log the reward mode"
     foil = ActuatorConfigKstx06Plus.from_config(
         run.process_configs[Nodes.FOIL]["config"]
@@ -630,20 +614,22 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
         json.loads(line)
         for line in (run_dir / "log.jsonl").read_text().splitlines()
     ]
-    episodes = [
-        event["payload"]
-        for event in records
-        if event.get("extra.name") == "oracle_episode"
-    ]
-    assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
-    for episode in episodes:
-        assert episode["settled_mean_reward"] == pytest.approx(
+    for episode in range(2):
+        rewards = [
+            event["payload"]["agent0/reward"]
+            for event in records
+            if event["scope"] == f"flowgames.episode{episode}.agent0"
+            and isinstance(event["payload"], dict)
+            and "agent0/reward" in event["payload"]
+        ]
+        assert len(rewards) == _SIM_EPISODE_STEPS, "Record the whole episode"
+        assert sum(rewards) / len(rewards) == pytest.approx(
             expected, abs=_SETTLED_TOLERANCE
-        ), f"A settled episode must read L/D {expected:.2f}, got {episode}"
+        ), "The episode's measured reward matches the simulated forces"
 
 
 @pytest.mark.integration
-def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
+def test_a_beacon_run_records_poses_and_boundary_data(
     tmp_path: Path,
 ) -> None:
     """A simulated BEACON run records each pose and writes boundary reports."""
@@ -663,24 +649,17 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
         for line in (run_dir / "trials.jsonl").read_text().splitlines()
     ]
     assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
-    window_steps = round(0.3 * 30)
-    assert all(
-        r["scores"]["n_readings"] > window_steps for r in records
-    ), f"Every reading of a window, past its {window_steps} steps: {records}"
     for record in records:
         scores = record["scores"]
         assert all(
             math.isfinite(scores[key])
             for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
         ), f"Every pose must be measured, got {scores}"
-    assert (run_dir / "boundary.csv").exists(), "The run draws its boundary"
+    assert (run_dir / "boundary.csv").exists(), "Export measured boundary data"
     assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
     assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
         records
     ), "Goggles stores each trial"
-    assert (
-        run_dir / "images" / f"boundary_{len(records)}.png"
-    ).is_file(), "Goggles stores report figures"
 
     events = [
         json.loads(line)

@@ -13,13 +13,12 @@ a larger ``alpha`` and reduce boundary detail; the report includes the
 selected value.
 
 ``write_boundary_report`` saves boundary vertices, area estimates as
-measurements accumulate, and plots of the outcomes and area estimates.
+measurements accumulate.
 """
 
 from __future__ import annotations
 
 import csv
-import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -27,8 +26,6 @@ from typing import TypedDict
 
 import goggles as gg
 import numpy as np
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
 from scipy.spatial import ConvexHull, Delaunay, QhullError
 
 from experiments.open_loop_optimization.shared.solvers.base import Trial
@@ -131,7 +128,7 @@ def find_boundary(points: np.ndarray, alpha: float | None = None) -> Boundary:
         )
     return Boundary(
         indices=[int(v) for v in ConvexHull(scaled).vertices],
-        alpha=math.inf,
+        alpha=np.inf,
         closed=False,
         holds_hull=True,
         n_points=len(points),
@@ -156,10 +153,9 @@ def write_boundary_report(
     trials: Sequence[Trial],
     outputs: Sequence[str],
     out_dir: Path,
-    start_size: int,
     logger: gg.GogglesLogger | None = None,
 ) -> None:
-    """Save boundary vertices, area estimates and plots for a search.
+    """Save boundary vertices and area estimates for a search.
 
     Include only trials with finite values for both outputs.
 
@@ -167,18 +163,12 @@ def write_boundary_report(
       ordered along the boundary when it is closed.
     - ``boundary_growth.csv``: vertex count, area, ``alpha`` and boundary
       checks for each prefix of at least three valid trials.
-    - ``boundary.png``: outcomes colored by trial order, with the second
-      output on the horizontal axis and the first on the vertical axis.
-      The initial boundary is dashed and the final boundary is solid.
-    - ``boundary_growth.png``: estimated area versus valid trial count.
 
     Args:
         trials: The campaign's trials, in the order measured.
         outputs: The two outputs, as named in each trial's scores.
         out_dir: Where the files are written.
-        start_size: Number of initial evaluations used for comparison.
-        logger: Goggles destination for metrics, tables and figures.
-            Handlers remain owned by the caller.
+        logger: Destination for boundary metrics and tables.
     """
     logger = (
         logger
@@ -234,28 +224,12 @@ def write_boundary_report(
         growth, step=len(kept), name="boundary_growth", format="json"
     )
     logger.dictionary("boundary", dict(growth[-1]), step=len(kept))
-    figures = {
-        "boundary": _draw_cloud(
-            points, boundary, start_size, outputs, out_dir / "boundary.png"
-        ),
-        "boundary_growth": _draw_growth(
-            growth, out_dir / "boundary_growth.png"
-        ),
-    }
-    for name, figure in figures.items():
-        canvas = FigureCanvasAgg(figure)
-        canvas.draw()
-        logger.image(
-            np.asarray(canvas.buffer_rgba())[..., :3],
-            step=len(kept),
-            name=name,
-        )
 
 
 def _has_outputs(trial: Trial, outputs: Sequence[str]) -> bool:
     """Check that a trial has finite values for both outputs."""
     values = [trial.scores.get(o) for o in outputs]
-    return all(isinstance(v, int | float) and math.isfinite(v) for v in values)
+    return all(isinstance(v, int | float) and np.isfinite(v) for v in values)
 
 
 def _growth_row(points: np.ndarray, n: int) -> _GrowthRow:
@@ -275,7 +249,7 @@ def _growth_row(points: np.ndarray, n: int) -> _GrowthRow:
             "n": n,
             "boundary_points": 0,
             "boundary_area": 0.0,
-            "alpha": math.nan,
+            "alpha": np.nan,
             "trusted": False,
         }
     return {
@@ -285,52 +259,6 @@ def _growth_row(points: np.ndarray, n: int) -> _GrowthRow:
         "alpha": boundary.alpha,
         "trusted": boundary.trusted,
     }
-
-
-def _draw_cloud(
-    points: np.ndarray,
-    boundary: Boundary,
-    start_size: int,
-    outputs: Sequence[str],
-    path: Path,
-) -> Figure:
-    """Plot outcomes by trial order with the initial and final boundaries."""
-    figure = Figure(figsize=(7, 6))
-    axes = figure.subplots()
-    order = np.arange(len(points))
-    dots = axes.scatter(
-        points[:, 1], points[:, 0], c=order, s=12, cmap="viridis"
-    )
-    figure.colorbar(dots, ax=axes, label="trial")
-    if start_size >= 3:
-        try:
-            start = find_boundary(points[:start_size])
-            loop = points[start.indices + start.indices[:1]]
-            axes.plot(loop[:, 1], loop[:, 0], "--", color="grey", label="start")
-        except ValueError:
-            pass
-    loop = points[boundary.indices + boundary.indices[:1]]
-    axes.plot(loop[:, 1], loop[:, 0], "-", color="crimson", label="boundary")
-    axes.set_xlabel(outputs[1])
-    axes.set_ylabel(outputs[0])
-    axes.legend()
-    figure.savefig(path, dpi=120)
-    return figure
-
-
-def _draw_growth(growth: list[_GrowthRow], path: Path) -> Figure:
-    """Plot estimated boundary area against valid trial count."""
-    figure = Figure(figsize=(7, 4))
-    axes = figure.subplots()
-    axes.plot(
-        [row["n"] for row in growth],
-        [row["boundary_area"] for row in growth],
-        color="crimson",
-    )
-    axes.set_xlabel("trials")
-    axes.set_ylabel("boundary area")
-    figure.savefig(path, dpi=120)
-    return figure
 
 
 def _circumradii(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
