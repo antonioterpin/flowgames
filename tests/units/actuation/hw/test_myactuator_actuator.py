@@ -1234,3 +1234,66 @@ def test_position_requires_initial_feedback(make_actuator, fake_ch):
         "Position control must request the starting angle without sending a "
         "target when feedback is unavailable"
     )
+
+
+def test_feedback_subset_never_queries_propellers(
+    make_actuator, fake_ch, monkeypatch
+) -> None:
+    """Silent propellers cannot block cylinder telemetry or prevent commands."""
+    act = make_actuator(
+        motor_ids=(3, 4, 5, 8, 20), feedback_motor_ids=[5, 3, 4]
+    )
+    original_write = fake_ch.write
+
+    def reply(frame):
+        original_write(frame)
+        if frame.data[0] == 0x9C:
+            mid = frame.id - 0x140
+            _feed(fake_ch, mid, mid * 60)
+
+    monkeypatch.setattr(fake_ch, "write", reply)
+    np.testing.assert_allclose(act.get_feedback(), [50, 30, 40])
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(5),
+        tx_id(3),
+        tx_id(4),
+    ], "Only selected cylinder IDs may receive status requests."
+
+    fake_ch.writes.clear()
+    act.apply({8: 1.0, 20: -1.0})
+    assert [f.id for f in fake_ch.writes] == [
+        tx_id(8),
+        tx_id(20),
+    ], "Unmonitored propellers must remain commandable."
+
+    fake_ch.writes.clear()
+    warning = MagicMock()
+    monkeypatch.setattr(act._episodic_logger, "warning", warning)
+    act.apply({3: 0.5}, wait=True)
+    warning.assert_not_called()
+    assert all(
+        f.id not in (tx_id(8), tx_id(20)) for f in fake_ch.writes
+    ), "Waiting for a cylinder must not query propellers."
+
+    fake_ch.writes.clear()
+    act.stop()
+    assert {f.id for f in fake_ch.writes} == {
+        tx_id(mid) for mid in (3, 4, 5, 8, 20)
+    }, "Stopping must still address every motor, including propellers."
+
+
+@pytest.mark.parametrize(
+    ("mode", "wait"), [("speed", True), ("position", False)]
+)
+def test_unmonitored_motor_cannot_claim_verified_motion(
+    make_actuator, fake_ch, mode, wait
+) -> None:
+    """Reject motion needing an excluded measurement before sending frames."""
+    act = make_actuator(
+        motor_ids=(3, 8), feedback_motor_ids=[3], actuation_mode=mode
+    )
+    with pytest.raises(ValueError, match="feedback_motor_ids"):
+        act.apply({8: 0.5}, wait=wait)
+    assert (
+        not fake_ch.writes
+    ), "Invalid feedback-dependent motion sends nothing."

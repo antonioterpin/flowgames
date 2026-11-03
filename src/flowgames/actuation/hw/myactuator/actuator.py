@@ -182,6 +182,9 @@ class ActuatorMyActuator(Actuator):
         self.motor_ids: list[int] = list(
             config.motor_ids  # pyright: ignore[reportArgumentType]
         )
+        self.feedback_motor_ids = list(
+            cast(tuple[int, ...], config.feedback_motor_ids)
+        )
         self._max_speed: dict[int, float] = dict(
             zip(
                 self.motor_ids,
@@ -289,7 +292,7 @@ class ActuatorMyActuator(Actuator):
         real bus/hardware error -- it is logged (rate-limited) and the
         loop backs off briefly instead of busy-spinning.
         """
-        rx_to_motor = {rx_id(mid): mid for mid in self.motor_ids}
+        rx_to_motor = {rx_id(mid): mid for mid in self.feedback_motor_ids}
         tx_to_motor = {tx_id(mid): mid for mid in self.motor_ids}
         consecutive_errors = 0
 
@@ -490,6 +493,14 @@ class ActuatorMyActuator(Actuator):
             (mid, command[mid]) for mid in self.motor_ids if mid in command
         ]
 
+        if (wait or self.mode == "position") and any(
+            mid not in self.feedback_motor_ids for mid, _ in motors
+        ):
+            raise ValueError(
+                "wait=True and position commands require feedback_motor_ids "
+                "to include every addressed motor."
+            )
+
         # Establish a fixed revolution from fresh feedback for each addressed
         # motor. Cached RX samples never initialize a position trajectory.
         if self.mode == "position" and any(
@@ -666,7 +677,7 @@ class ActuatorMyActuator(Actuator):
                 )
             self._raise_if_faulted()
             reached = True
-            for idx, mid in enumerate(self.motor_ids):
+            for idx, mid in enumerate(self.feedback_motor_ids):
                 if mid not in targets:
                     continue
                 measured = feedback[idx]
@@ -694,22 +705,22 @@ class ActuatorMyActuator(Actuator):
     # ------------------------------------------------------------------ #
     @synchronized
     def get_feedback(self) -> np.ndarray:
-        """Return a complete sample, failing startup until all motors reply.
+        """Return feedback only after all selected motors have replied.
 
         After the first successful read, return the last complete sample
         on communication failures.
 
         Returns:
-            Feedback in configured motor order and public mode units.
+            Feedback in feedback_motor_ids order and public mode units.
 
         Raises:
             FeedbackTimeoutError: If no complete sample has been acquired.
         """
         feedback = super().get_feedback()
-        if feedback.shape != (len(self.motor_ids),):
+        if feedback.shape != (len(self.feedback_motor_ids),):
             raise FeedbackTimeoutError(
                 "MyActuator has no complete feedback sample; "
-                "all configured motors must reply before startup."
+                "all selected feedback motors must reply before startup."
             )
         return feedback
 
@@ -739,7 +750,7 @@ class ActuatorMyActuator(Actuator):
             else self._last_feedback_ts
         )
         requested_at: dict[int, int] = {}
-        for mid in self.motor_ids:
+        for mid in self.feedback_motor_ids:
             try:
                 request = (
                     MyActuatorReadPositionCommand(mid)
@@ -769,12 +780,14 @@ class ActuatorMyActuator(Actuator):
             complete = self._fb_condition.wait_for(
                 lambda: (
                     generation != self._mode_generation
-                    or all(is_fresh(mid) for mid in self.motor_ids)
+                    or all(is_fresh(mid) for mid in self.feedback_motor_ids)
                 ),
                 timeout=self.read_timeout_ms / 1000.0,
             )
             if not complete:
-                missing = [mid for mid in self.motor_ids if not is_fresh(mid)]
+                missing = [
+                    mid for mid in self.feedback_motor_ids if not is_fresh(mid)
+                ]
                 raise FeedbackTimeoutError(
                     "MyActuator feedback timed out after "
                     f"{self.read_timeout_ms}ms "
@@ -787,17 +800,17 @@ class ActuatorMyActuator(Actuator):
             if mode == "position":
                 values = [
                     (self._last_position[mid] / 360.0) % 1.0
-                    for mid in self.motor_ids
+                    for mid in self.feedback_motor_ids
                 ]
             elif mode == "current":
                 values = [
                     self._last_feedback[mid].iq_a * 1000.0
-                    for mid in self.motor_ids
+                    for mid in self.feedback_motor_ids
                 ]
             else:
                 values = [
                     float(self._last_feedback[mid].speed_dps) / DEG_S_PER_RPM
-                    for mid in self.motor_ids
+                    for mid in self.feedback_motor_ids
                 ]
         return np.array(values, dtype=float)
 

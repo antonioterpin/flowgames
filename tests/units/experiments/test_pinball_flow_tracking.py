@@ -199,6 +199,11 @@ def test_entrypoint_runs_standalone_without_torque(
         8,
         20,
     ], "Cylinders 3-5 come before the propellers."
+    assert processes["motors"]["config"]["feedback_motor_ids"] == [
+        3,
+        4,
+        5,
+    ], "Only cylinders should be polled for feedback."
     agent_config = processes["agent0"]["config"]
     assert agent_config["dreamer_configs"] == [
         "flowgames",
