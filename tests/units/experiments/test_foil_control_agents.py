@@ -78,9 +78,6 @@ def _beacon(**overrides: Any) -> dict[str, Any]:
     """Build a BEACON agent configuration with test defaults."""
     settings: dict[str, Any] = {
         "obs_polling_freq": 90.0,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "sample_hz": 30.0,
         "foil_config": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
@@ -232,30 +229,18 @@ def test_beacon_sees_and_commands_what_ppo_does() -> None:
     ), "BEACON must see and command exactly what PPO does"
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"sample_hz": 0},
-        {"sample_hz": float("nan")},
-        {"settle_s": -1},
-        {"window_s": 0},
-        {"window_s": 0.001},
-        {"obs_polling_freq": -1},
-    ],
-)
-def test_beacon_rejects_invalid_timing(overrides: dict[str, float]) -> None:
-    """Reject timing that cannot produce a valid force-averaging window."""
-    with pytest.raises(ValueError, match=r"timing|window_s|obs_polling_freq"):
-        _beacon(**overrides)
+@pytest.mark.parametrize("poll_hz", [-1, 0, float("nan")])
+def test_beacon_rejects_invalid_timing(poll_hz: float) -> None:
+    """Validate the polling rate through the common agent interface."""
+    with pytest.raises(ValueError, match="obs_polling_freq"):
+        _beacon(obs_polling_freq=poll_hz)
 
 
-def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
-    """At 30 Hz, the 5 s and 10 s durations become 150 and 300 steps."""
+def test_beacon_uses_the_shared_environment_configuration() -> None:
+    """Carry the configured limits and solver settings into the agent."""
     config = _beacon()
 
     expected = {
-        "settle_steps": 150,
-        "window_steps": 300,
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",

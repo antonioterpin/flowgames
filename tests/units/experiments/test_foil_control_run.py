@@ -178,16 +178,14 @@ def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("foil_hz", "force_hz", "poll_hz", "settle_steps", "window_steps"),
-    [(60, 60, 180, 300, 600), (60, 20, 90, 100, 200), (60, 60, 10, 50, 100)],
+    ("foil_hz", "force_hz", "poll_hz"),
+    [(60, 60, 180), (60, 20, 90), (60, 60, 10)],
 )
 def test_beacon_uses_resolved_device_rates_and_pose_limits(
     tmp_path: Path,
     foil_hz: int,
     force_hz: int,
     poll_hz: int,
-    settle_steps: int,
-    window_steps: int,
 ) -> None:
     """Device overrides reach the node, evaluator and episode timing."""
     config = _composed(
@@ -208,14 +206,20 @@ def test_beacon_uses_resolved_device_rates_and_pose_limits(
         agent["env_wrapper_config"]["obs_polling_freq"] == poll_hz
     ), "Polling rate"
     assert (
-        agent["settle_steps"] == settle_steps
-    ), "Settling must use the device rate"
-    assert (
-        agent["window_steps"] == window_steps
-    ), "Averaging must use the device rate"
-    assert run.env_config["max_steps_per_episode"] == (
-        settle_steps + window_steps + 1
-    ), "Episode length must follow the resolved pose timing"
+        run.env_config["max_steps_per_episode"]
+        == config["max_steps_per_episode"]
+    ), "Use the configured full episode length"
+    commands = [
+        cmd
+        for stage in run.env_config["reset_spec"]
+        for node, cmd in stage
+        if node == Nodes.FOIL
+    ]
+    assert commands[-1].data["values"] == {
+        "from_agent": Agents.AGENT_0,
+        "key": "pose",
+    }, "Reach the proposed pose during reset"
+    assert commands[-1].data["wait"], "Wait for the foil to reach the pose"
 
 
 def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
@@ -234,7 +238,7 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
         run.env_config["max_steps_per_episode"],
     ) == (
         agent["config"]["beacon"]["budget"],
-        agent["config"]["settle_steps"] + agent["config"]["window_steps"] + 1,
+        _composed("agent=beacon")["max_steps_per_episode"],
     ), f"Unexpected episode settings {run.env_config}"
     assert run.training_run_name.startswith(
         "beacon_foil_"
@@ -640,8 +644,6 @@ def test_a_beacon_run_records_poses_and_boundary_data(
         "agent=beacon",
         "agent.budget=4",
         "agent.init_size=3",
-        "agent.settle_s=2.0",
-        "agent.window_s=0.3",
     )
 
     records = [
@@ -665,6 +667,36 @@ def test_a_beacon_run_records_poses_and_boundary_data(
         json.loads(line)
         for line in (run_dir / "log.jsonl").read_text().splitlines()
     ]
+    for episode, record in enumerate(records):
+        episode_events = [
+            e
+            for e in events
+            if e.get("scope") == f"flowgames.episode{episode}.agent0"
+            and e.get("kind") == "metric"
+        ]
+        for index, output in enumerate(("lift_mn", "drag_mn")):
+            readings = [
+                value
+                for event in episode_events
+                for key, value in event["payload"].items()
+                if key == f"agent0/loadcell.forces_{index}"
+            ]
+            assert (
+                len(readings) == _SIM_EPISODE_STEPS
+            ), "Score every recorded episode observation"
+            assert record["scores"][output] == pytest.approx(
+                sum(readings) / len(readings)
+            ), "Trial scores must match the full episode log"
+        for index, angle in enumerate(record["params"].values()):
+            readings = [
+                value
+                for event in episode_events
+                for key, value in event["payload"].items()
+                if key == f"agent0/foil.joint_angles_{index}"
+            ]
+            assert readings[0] == pytest.approx(
+                angle, abs=0.1
+            ), "Reach the candidate before the first observation"
     scales = [
         value
         for event in events

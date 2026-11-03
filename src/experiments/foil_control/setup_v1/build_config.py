@@ -23,6 +23,7 @@ def build_env_config(
     propellers: MotorLayout,
     reset_foil_targets: Sequence[float] | None = None,
     reset_neutral_s: float = 0.0,
+    reset_agent: str | None = None,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -36,6 +37,7 @@ def build_env_config(
         propellers: Propeller layout and reset speeds.
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_neutral_s: Rest at neutral before moving to the selected pose.
+        reset_agent: Agent supplying the candidate pose at each reset.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -75,6 +77,29 @@ def build_env_config(
                             "actuation_mode": "position",
                             "values": targets,
                             "wait": True,
+                        },
+                    ),
+                )
+            ]
+        )
+    if reset_agent is not None:
+        if reset_foil_targets is not None:
+            raise ValueError(
+                "Choose a fixed reset pose or an agent-supplied pose"
+            )
+        pose_stages.append(
+            [
+                (
+                    Nodes.FOIL,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "position",
+                            "wait": True,
+                            "values": {
+                                "from_agent": reset_agent,
+                                "key": "pose",
+                            },
                         },
                     ),
                 )

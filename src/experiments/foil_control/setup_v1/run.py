@@ -30,6 +30,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
+    Agents,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
@@ -61,9 +62,7 @@ _LOG_TAG: str = "foil_control"
 
 
 # Run configuration keys excluded from the BEACON solver settings.
-_BEACON_RUN_KEYS: frozenset[str] = frozenset(
-    {"type", "max_episodes", "settle_s", "window_s"}
-)
+_BEACON_RUN_KEYS: frozenset[str] = frozenset({"type", "max_episodes"})
 
 
 @dataclass(frozen=True)
@@ -94,7 +93,6 @@ def _agent_config(
     max_steps_per_episode: int,
     output_dir: str,
     obs_polling_freq: float,
-    sample_hz: float,
     foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
@@ -104,7 +102,6 @@ def _agent_config(
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
         obs_polling_freq: Configured observation polling rate.
-        sample_hz: Rate of the slowest observed publisher, capped by polling.
         foil_config: Resolved actuator settings shared with the foil node.
 
     Returns:
@@ -141,9 +138,6 @@ def _agent_config(
     if agent_type == "beacon":
         return build_beacon_agent_config(
             obs_polling_freq=obs_polling_freq,
-            settle_s=float(agent["settle_s"]),
-            window_s=float(agent["window_s"]),
-            sample_hz=sample_hz,
             foil_config=foil_config,
             artifacts_dir=output_dir,
             beacon={
@@ -203,27 +197,15 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
     obs_polling_freq = float(config["obs_polling_freq"])
-    sample_hz = min(
-        float(foil_config["sampling_hz"]),
-        float(load_cell_config["sampling_hz"]),
-        obs_polling_freq,
-    )
 
     agent_config = _agent_config(
         agent,
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
         obs_polling_freq=obs_polling_freq,
-        sample_hz=sample_hz,
         foil_config=foil_config,
     )
     if agent_type == "beacon":
-        # Each candidate runs one episode. The terminal step repeats the
-        # last observation and is excluded from measurement.
-        steps_per_pose = (
-            agent_config["settle_steps"] + agent_config["window_steps"]
-        )
-        max_steps_per_episode = steps_per_pose + 1
         max_episodes = int(agent["budget"])
     # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
@@ -248,6 +230,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
             reset_foil_targets=agent_config.get("pose_action"),
+            reset_agent=Agents.AGENT_0 if agent_type == "beacon" else None,
             reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,

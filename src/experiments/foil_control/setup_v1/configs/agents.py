@@ -190,24 +190,14 @@ def build_dreamer_agent_config(
 def build_beacon_agent_config(
     *,
     obs_polling_freq: float,
-    settle_s: float,
-    window_s: float,
-    sample_hz: float,
     foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Build the BEACON agent configuration for foil_control.
 
-    Use the shared observation and action configuration. Convert the
-    settling and averaging durations to steps at the device publication
-    rate.
-
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
-        settle_s: Settling time before force measurement, in seconds.
-        window_s: Force averaging duration, in seconds.
-        sample_hz: Effective observation rate used to convert durations.
         foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
@@ -215,27 +205,9 @@ def build_beacon_agent_config(
     Returns:
         The agent config dict consumed by the agent process.
 
-    Raises:
-        ValueError: If timing settings are invalid or the averaging window
-            is shorter than one observation step.
     """
-    if (
-        not np.isfinite(sample_hz)
-        or sample_hz <= 0
-        or not np.isfinite(settle_s)
-        or settle_s < 0
-        or not np.isfinite(window_s)
-        or window_s <= 0
-    ):
-        raise ValueError(
-            "BEACON requires valid sample and pose timing settings."
-        )
-    if round(window_s * sample_hz) < 1:
-        raise ValueError("window_s must cover at least one observation step.")
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "settle_steps": round(settle_s * sample_hz),
-        "window_steps": round(window_s * sample_hz),
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,

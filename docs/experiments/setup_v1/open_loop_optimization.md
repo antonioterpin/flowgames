@@ -458,13 +458,11 @@ FLOWGAMES_SIM=false uv run python -m \
   experiments.foil_control.setup_v1.run agent=beacon
 ```
 
-Each proposed pose runs as an open-loop policy for one episode. The load
-cell tares at startup. The normal episode reset returns the joints to neutral,
-sets the propeller speeds and waits `reset_settle_s`. The policy then holds
-the proposed pose for `agent.settle_s` before averaging forces over
-`agent.window_s`. Durations are converted to steps using the configured
-device publication rates and observation polling rate. Terminal observations
-repeat the last sample and are excluded from the measurement window.
+Each proposed pose runs for one episode. The reset returns the joints to
+neutral, sets the propeller speeds, moves to the candidate, and waits
+`reset_settle_s`. Episode timing and recording start after this sequence.
+`max_steps_per_episode` sets the measurement length. Scores use every episode
+observation, including the initial observation returned by reset.
 
 `BeaconSolver.suggest(trials, pending)` selects the next candidate.
 `observe(proposal, scores)` returns a

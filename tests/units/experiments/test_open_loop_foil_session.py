@@ -17,6 +17,7 @@ import pytest
 
 from experiments.open_loop_optimization.foil_v1 import session
 from experiments.open_loop_optimization.shared.episode import (
+    EpisodeEvaluator,
     IncompleteEpisodeError,
 )
 from experiments.open_loop_optimization.shared.solvers.beacon import (
@@ -44,13 +45,17 @@ class _FakeEnv:
         self.actions: list[np.ndarray] = []
         self.resets = 0
         self.closed = False
+        self.reset_options: list[dict[str, Any]] = []
 
-    def reset(self) -> tuple[dict[str, Any], dict[str, Any]]:
+    def reset(
+        self, *, options: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        self.reset_options.append(options or {})
         self.resets += 1
         if self.resets > self.max_episodes:
             raise FlowGamesRunDoneError("The run is over.")
         self.steps = 0
-        return {}, {}
+        return {_FORCES: np.array([0.0, 0.0])}, {"reward": 0.0}
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -86,8 +91,6 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     """Build an agent configuration for a short search."""
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
-        "settle_steps": 2,
-        "window_steps": 3,
         "forces_topic": _FORCES,
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
@@ -116,15 +119,13 @@ def _launch(
 # --------------------------------------------------------------------- #
 # One pose
 # --------------------------------------------------------------------- #
-def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
-    """Compute force statistics from the averaging window only."""
+def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
+    """Include the initial reset observation and every subsequent sample."""
     env = _FakeEnv(episode_steps=7)
     evaluate = session.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
-        settle_steps=3,
-        window_steps=4,
         max_angle_deg=[5.0] * 7,
     )
 
@@ -135,7 +136,8 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
-    window = [4.0, 5.0, 6.0, 7.0]
+    np.testing.assert_allclose(env.reset_options[0]["pose"], expected_action)
+    window = list(range(8))
     expected = {
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
@@ -154,8 +156,6 @@ def test_pose_actions_use_configured_joint_scales() -> None:
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
-        settle_steps=0,
-        window_steps=1,
         max_angle_deg=[2.0] * 7,
     )
     evaluator({f"joint_{i + 1}": 1.0 for i in range(7)})
@@ -175,8 +175,6 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
-        settle_steps=1,
-        window_steps=1,
         max_angle_deg=[10.0] * 7,
     )
 
@@ -188,20 +186,21 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     ), f"Each joint as a fraction of 10 deg, got {env.actions}"
 
 
-def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
-    """Episode termination interrupts the current pose evaluation."""
-    env = _FakeEnv(episode_steps=4)
-    evaluate = session.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        forces_topic=_FORCES,
-        settle_steps=3,
-        window_steps=4,
-        max_angle_deg=[5.0] * 7,
-    )
+def test_an_episode_without_observations_is_rejected() -> None:
+    """Reject an empty episode instead of writing a fabricated score."""
 
-    with pytest.raises(IncompleteEpisodeError, match="measurement window"):
-        evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    class EmptyEnv:
+        def reset(self, **kwargs: Any) -> tuple[dict, dict]:
+            return {}, {}
+
+        def step(self, action: dict) -> tuple:
+            return {}, 0.0, True, False, {}
+
+    evaluate = EpisodeEvaluator(
+        EmptyEnv(), policy=lambda *_: {}, summarize=lambda _: {}
+    )
+    with pytest.raises(IncompleteEpisodeError, match="no observations"):
+        evaluate({})
 
 
 # --------------------------------------------------------------------- #
