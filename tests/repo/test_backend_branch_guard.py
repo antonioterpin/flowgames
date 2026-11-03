@@ -1,16 +1,7 @@
-"""Guard against backend branching outside component code.
+"""Require experiment code to select hardware and simulation through configs.
 
-The backend split lives in one place: a component's factory or launcher in
-``src/flowgames`` consults ``RUN_ON_HARDWARE`` once, at load time, to pick
-which backend consumes the config. Experiment code composes configs and
-never branches on the backend -- a node config carries the hardware fields
-and the ``sim_config`` adjunct side by side, and overrides are edits to
-config values. See ``docs/standards/sim-hw-configs.md``.
-
-This guard flags any ``RUN_ON_HARDWARE`` reference under ``src/experiments``
-so a new branch fails here instead of surviving review. Files that predate
-the rule are allowlisted until their scheduled refactor lands; the list only
-shrinks.
+Component factories own backend selection. Existing experiment exceptions
+are allowlisted until refactored; see docs/standards/sim-hw-configs.md.
 """
 
 from __future__ import annotations

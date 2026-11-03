@@ -1,18 +1,6 @@
-"""Unit tests for the FlowGames logging conventions (``flowgames.logging``).
+"""Check logger scopes, metric keys, episode rotation, and console attachment.
 
-These assert the observability contract WITHOUT going through goggles'
-transport. goggles runs handlers in a separate bus process, so a value logged
-in a test cannot be captured in-process; instead we spy on the calls FlowGames
-makes TO goggles -- the logger scopes and ``config_wandb`` grouping, the
-``<node>/<topic>`` key layout, the ``time`` custom-step axis, and episodic
-gating / rotation. This pins exactly what docs/guides/observability.md promises
-(and would have caught a botched ``general -> summary`` rename).
-
-The console-handler tests pin the other half of that contract: goggles
-deduplicates handlers by name alone, first writer wins, so every attach in the
-repo must build the *same* handler under ``CONSOLE_HANDLER_NAME``. Divergent
-names duplicated console output; a divergent level silently decided the
-verbosity of every process sharing the socket.
+Spies capture calls before the logging transport forwards them to its host.
 """
 
 from __future__ import annotations

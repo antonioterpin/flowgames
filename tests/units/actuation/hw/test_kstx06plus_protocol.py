@@ -1,18 +1,7 @@
-"""Tests for the KSTX06plus joint CAN protocol: IDs and frame bytes.
+"""Check joint CAN IDs, payloads, telemetry, and replies against firmware bytes.
 
-The joint firmware parses frames exactly, so these tests pin the layout the
-FlowGames driver relies on: 29-bit IDs built from the message type and the
-node address; ASCII-tagged payloads sent at exactly their length, because
-the firmware answers a padded frame with ``_E1_``; little-endian float32
-angles in degrees; and the reply codes the driver has to recognise. The
-expected bytes come from the firmware spec, including its own telemetry
-example.
-
-The operator tool adds the settings messages, pinned from the firmware's
-source (``main.cpp``): the parameter dump and its keys, a new node address
-or bitrate, the raw ADC telemetry of an uncalibrated joint or one in
-assembly mode, and ``_E2_`` for a value out of range. The motor test,
-``_MT_``, is never defined: it is too aggressive for the foil.
+Expected bytes come from the firmware spec and main.cpp, including its
+telemetry example. Commands use their exact payload length.
 """
 
 import math

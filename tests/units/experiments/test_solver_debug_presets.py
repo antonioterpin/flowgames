@@ -1,18 +1,7 @@
-"""Both open-loop setups ship a drop-in ``solver=grid_debug`` fast sweep.
+"""Check debug grids against each setup's default team configuration.
 
-A dense ``solver=grid`` run costs one subprocess trial per grid point, so
-validating a wiring change (CAN bus, torque sensor, W&B, the reward
-plumbing) against it is slow. Each setup therefore ships a
-``configs/solver/grid_debug.yaml``: the same grid solver over a handful of
-points, selectable with a single ``solver=grid_debug`` override.
-
-"Drop-in" is the contract under test. A debug preset that sweeps a dotted
-path the setup's *default* team preset does not define, or that names an
-objective team that preset does not contain, only fails once the run
-reaches the solver -- and a preset whose grid is not meaningfully smaller
-than the dense one defeats its own purpose. These tests pin all three
-against every shipped setup, so a debug preset stays runnable with no
-extra overrides.
+Swept paths and objective teams must exist, and debug grids must be smaller
+than the regular grids.
 """
 
 from __future__ import annotations

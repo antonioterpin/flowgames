@@ -1,17 +1,4 @@
-"""Tests for ``ReplayTrajectory`` temporization.
-
-A trajectory answers one question -- what command does each motor hold at
-elapsed time ``t`` -- and it answers it differently per mode:
-
-- **Fixed-rate**: every motor shares a sample grid, so ``t`` indexes it
-  as ``floor(t * rate_hz)`` and past the end the last sample is held.
-- **Per-event**: each motor advances on its own event stream, so a query
-  at ``t`` returns that motor's latest event with timestamp ``<= t``.
-
-``duration`` and ``is_exhausted`` mark where the recording ends -- which
-is what the launcher's ``on_exhausted`` handling keys off. Which file
-formats produce these trajectories is covered by ``test_loader.py``.
-"""
+"""Check fixed-rate and per-event replay timing, duration, and exhaustion."""
 
 from __future__ import annotations
 

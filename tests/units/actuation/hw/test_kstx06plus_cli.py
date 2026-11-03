@@ -1,35 +1,7 @@
-"""Tests for the KSTX06plus joints' operator tool, on a fake joint bus.
+"""Exercise joint operator commands on a fake CAN bus and scripted console.
 
-``python -m flowgames.actuation.hw.kstx06plus.cli <command>`` is for the
-jobs that need a person at the setup, never during a run. It holds the
-operator lock while open, so it is refused while a run uses the bus, and
-every failure (a busy bus, no Kvaser driver, a silent joint) ends it with
-one line saying why and exit code 1. These tests cover the tool and its
-commands that never activate a joint: ``scan``, which lists every node
-heard and what it sends; ``watch``, the joints' live angles and then each
-one's mean and spread; ``params``, each joint's settings decoded; and
-``release``, which brakes every joint and says which were active. They
-also cover the commands that move joints through the run's driver:
-``move``, which takes one joint to an angle while the others hold where
-they stand, says how it settled, and holds it until Enter before
-returning every joint to 0 deg (or, with ``--stay``, brakes them where
-they are); and ``neutral``, which returns every joint to 0 deg and says
-where each one ended up; and ``test``, the self-test, which sends each
-joint in turn to the angle and back to 0 deg, checks each settles, and
-ends with a table and how many joints passed. Whatever happens,
-``Ctrl+C`` included, every joint ends braked. Last, the settings:
-``set-node`` and ``set-bitrate`` listen first, refusing a joint not
-heard and an address already taken, ask for the new value typed again,
-save it, then check: the joint heard at its new address, or gone quiet
-at the old bitrate.
-
-Every angle the tool takes or shows is in the foil's frame, as a run's:
-odd joints turn positive their own way, even joints the other way, so the
-tool sends an even joint the negative of the angle asked for.
-
-The tool talks through a console; a scripted one stands in for the
-terminal, recording what is said, and lets a test send frames as soon as
-the tool starts listening.
+Angles use the foil frame, with alternating joint signs. Console callbacks
+inject telemetry when a command starts listening.
 """
 
 from __future__ import annotations

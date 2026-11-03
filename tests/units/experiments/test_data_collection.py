@@ -44,12 +44,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
 def test_becomes_ready_after_stable_for_stable_after(
     clock: dict[str, float],
 ) -> None:
-    """Reference = window mean once stable for stable_after seconds.
-
-    Args:
-        clock: the mutable monotonic-clock fixture, advanced to drive the
-            stability timer past ``stable_after``.
-    """
+    """Reference = window mean once stable for stable_after seconds."""
     state = FlowGamesEnvironmentState(agents={})
     # Fill the window with in-range samples; not ready until the timer elapses.
     for t in (0.0, 0.1, 0.2):
@@ -85,12 +80,7 @@ def test_becomes_ready_after_stable_for_stable_after(
 
 
 def test_out_of_range_never_becomes_ready(clock: dict[str, float]) -> None:
-    """A mean outside the stability range never sets the reference.
-
-    Args:
-        clock: the mutable monotonic-clock fixture, advanced across samples that
-            all stay outside the stability range.
-    """
+    """A mean outside the stability range never sets the reference."""
     state = FlowGamesEnvironmentState(agents={})
     for t in (0.0, 0.5, 1.0, 1.5, 2.0):
         clock["t"] = t
@@ -104,12 +94,7 @@ def test_out_of_range_never_becomes_ready(clock: dict[str, float]) -> None:
 
 
 def test_reference_tracks_the_sliding_window(clock: dict[str, float]) -> None:
-    """Eviction works: the reference is the mean of the last window only.
-
-    Args:
-        clock: the mutable monotonic-clock fixture, advanced as samples are fed
-            through the sliding window.
-    """
+    """Eviction works: the reference is the mean of the last window only."""
     kw = {
         **_KW,
         "window_size": 2,

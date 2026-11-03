@@ -1,20 +1,7 @@
-"""Every ported experiment module imports cleanly.
+"""Import experiment modules to catch missing symbols and dependencies.
 
-A breadth-first guard against API drift: the experiments were ported from a
-different branch, so a renamed/removed symbol referenced at import or class-
-definition time would break a launcher only when it is run. Importing every
-module surfaces that immediately. (Runtime wiring -- e.g. AgentsConfig.make
-signatures called inside functions -- is covered by the per-experiment tests.)
-
-One subtree gets special handling so this stays green under CI, which
-installs ``uv sync --extra dev`` only (no ``stable-baselines3`` extra):
-modules importing a distribution that ships only in an **optional extra**
-(``stable-baselines3``) are turned into a ``skip`` naming the extra, rather
-than a hard failure, when that extra is absent.
-
-The Dreamer launcher package imports the DreamerV3 submodule (JAX, ninjax)
-at import time; ``conftest.py`` makes the submodule importable, so it walks
-like any other package.
+Modules needing absent optional extras are skipped. conftest.py adds the
+Dreamer submodule to the import path.
 """
 
 from __future__ import annotations
@@ -76,11 +63,7 @@ def _all_modules() -> list[str]:
 
 @pytest.mark.parametrize("module_name", _all_modules())
 def test_experiment_module_imports(module_name: str) -> None:
-    """Importing the module raises nothing (or skips on a missing extra).
-
-    Args:
-        module_name: Dotted name of the experiments submodule to import.
-    """
+    """Importing the module raises nothing (or skips on a missing extra)."""
     try:
         importlib.import_module(module_name)
     except ModuleNotFoundError as exc:

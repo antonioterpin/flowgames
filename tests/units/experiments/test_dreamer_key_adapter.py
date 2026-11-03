@@ -17,14 +17,7 @@ from experiments.shared.agents.dreamer.key_adapter import (
 
 
 def _keys(space: Any) -> set[str]:
-    """Return the keys of a Gym ``Dict`` space.
-
-    Args:
-        space: A ``gym.spaces.Dict`` (typed as the generic ``Space`` by gym).
-
-    Returns:
-        The space's key set.
-    """
+    """Return the keys of a Gym ``Dict`` space."""
     return set(space.spaces)
 
 
@@ -47,67 +40,31 @@ class _FakeFlowGamesEnv(gym.Env):
     )
 
     def __init__(self) -> None:
-        """Initialize action capture for boundary assertions.
-
-        Args:
-            None.
-
-        Returns:
-            None.
-        """
+        """Initialize action capture for boundary assertions."""
         self.received_action: dict[str, Any] | None = None
 
     def _observation(self) -> dict[str, np.ndarray]:
-        """Return one zero-valued observation in the original key namespace.
-
-        Args:
-            None.
-
-        Returns:
-            An observation keyed by original FlowGames topic names.
-        """
+        """Return one zero-valued observation in the original key namespace."""
         return {
             key: np.zeros(space.shape, space.dtype)
             for key, space in self.observation_space.spaces.items()  # type: ignore
         }
 
     def reset(self, **kwargs: Any) -> tuple[dict[str, np.ndarray], dict]:
-        """Return an initial observation using original FlowGames keys.
-
-        Args:
-            **kwargs: Unused Gym reset options.
-
-        Returns:
-            The initial observation and an empty info dictionary.
-        """
+        """Return an initial observation using original FlowGames keys."""
         del kwargs
         return self._observation(), {}
 
     def step(
         self, action: dict[str, Any]
     ) -> tuple[dict, float, bool, bool, dict]:
-        """Record the action received below the Dreamer adapter boundary.
-
-        Args:
-            action: Action dictionary passed to the raw environment.
-
-        Returns:
-            A Gym step tuple containing the next observation.
-        """
+        """Record the action received below the Dreamer adapter boundary."""
         self.received_action = action
         return self._observation(), 0.0, False, False, {}
 
 
 def _dict_env(*, observations: list[str], actions: list[str]) -> gym.Env:
-    """Create a fake environment with caller-selected dictionary keys.
-
-    Args:
-        observations: Observation-space keys to expose.
-        actions: Action-space keys to expose.
-
-    Returns:
-        A fake Gym environment with the requested spaces.
-    """
+    """Create a fake environment with caller-selected dictionary keys."""
     env = _FakeFlowGamesEnv()
     box = gym.spaces.Box(-1, 1, (1,), np.float32)  # type: ignore
     env.observation_space = gym.spaces.Dict({key: box for key in observations})  # type: ignore
@@ -116,14 +73,7 @@ def _dict_env(*, observations: list[str], actions: list[str]) -> gym.Env:
 
 
 def test_adapter_translates_spaces_observations_and_actions() -> None:
-    """Keep dotted topics below the adapter without changing array objects.
-
-    Args:
-        None.
-
-    Returns:
-        None.
-    """
+    """Keep dotted topics below the adapter without changing array objects."""
     raw = _FakeFlowGamesEnv()
     env = DreamerKeyAdapter(raw)
 
@@ -164,14 +114,7 @@ def test_adapter_translates_spaces_observations_and_actions() -> None:
 
 @pytest.mark.parametrize("namespace", ["observation", "action"])
 def test_adapter_rejects_sanitized_key_collisions(namespace: str) -> None:
-    """Reject ambiguous mappings independently in each key namespace.
-
-    Args:
-        namespace: Dictionary namespace selected by pytest parametrization.
-
-    Returns:
-        None.
-    """
+    """Reject ambiguous mappings independently in each key namespace."""
     kwargs = {
         "observations": ["ok"],
         "actions": ["ok_action"],
@@ -193,29 +136,13 @@ def test_adapter_rejects_sanitized_key_collisions(namespace: str) -> None:
 def test_adapter_rejects_reserved_keys(
     observations: list[str], actions: list[str], reserved: str
 ) -> None:
-    """Prevent source keys from shadowing Dreamer's synthetic dictionary keys.
-
-    Args:
-        observations: Raw observation keys selected by parametrization.
-        actions: Raw action keys selected by parametrization.
-        reserved: Expected reserved Dreamer key in the error message.
-
-    Returns:
-        None.
-    """
+    """Reject keys that shadow Dreamer's synthetic keys."""
     with pytest.raises(ValueError, match=rf"reserved key '{reserved}'"):
         DreamerKeyAdapter(_dict_env(observations=observations, actions=actions))
 
 
 def test_from_gym_exposes_only_ninjax_safe_keys() -> None:
-    """Expose identifier-safe keys after Dreamer's generic Gym wrapper.
-
-    Args:
-        None.
-
-    Returns:
-        None.
-    """
+    """Expose identifier-safe keys after Dreamer's generic Gym wrapper."""
     env = FromGym(DreamerKeyAdapter(_FakeFlowGamesEnv()))
     valid_name = re.compile(r"^[A-Za-z0-9_]+$")
 

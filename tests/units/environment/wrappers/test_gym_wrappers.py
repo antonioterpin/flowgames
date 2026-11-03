@@ -1,13 +1,7 @@
-"""Tests for the Gym and Gymnasium wrappers with monkeypatched RPC.
+"""Check Gym and Gymnasium wrappers through a stub RPC client.
 
-Both wrappers derive from ``FlowGamesWrapperBase`` and differ only in the
-spaces library they build against and in the arity of ``step``'s return:
-Gym yields ``(obs, reward, done, info)``, Gymnasium the 5-tuple
-``(obs, reward, terminated, truncated, info)``. Every shared contract --
-action/observation spaces, reset/step shapes, done propagation, close
-forwarding -- is therefore parametrized over both classes; the return
-arity is normalized by :func:`_unpack_step` and pinned by two
-API-specific tests.
+Shared behavior is parametrized over both wrappers. API-specific tests
+check their four- and five-element step results.
 """
 
 from __future__ import annotations

@@ -1,15 +1,4 @@
-"""Tests for the load cell's operator tool, on a fake node 108.
-
-``python -m flowgames.loadcell.hw.cli <command>`` is for the jobs that need
-a person at the setup, never during a run. It opens the node through the
-run's driver with the operator lock, so it is refused while a run uses the
-bus, and every failure (a busy bus, a silent node, a refusal) ends it with
-one line saying why and exit code 1. These tests cover the tool and its
-simple commands: ``tare``, ``signs``, ``params`` and ``watch``.
-
-The tool talks through a console; a scripted one stands in for the
-terminal, recording what is said and answering what is asked.
-"""
+"""Exercise load-cell commands with a fake node and scripted console."""
 
 from __future__ import annotations
 

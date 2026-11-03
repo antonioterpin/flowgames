@@ -1,17 +1,4 @@
-"""Tests for the simulated load cell, against a real channel server.
-
-In simulation the load cell reads the channel instead of CAN node 108: a
-thread pulls the channel's state at the load cell's rate (100 Hz, as the
-real one sends) and hands each ``[lift, drag]`` in mN to the publisher,
-exactly as the CAN driver's read thread does. These tests pin that it
-reads what the law gives and follows it; that it pulls at its rate; that
-no forces from the law means no reading, and a reading goes stale when
-the law stops giving forces; that a tare changes nothing, since the
-simulated cell has no zero drift; that noise has the spread set, and none
-by default; that the topic is a setting; that without a channel it reads
-zeros, so a run without physics still runs; that a failed pull is
-survived; and that closing ends its thread.
-"""
+"""Exercise simulated load-cell acquisition against a real channel server."""
 
 from __future__ import annotations
 

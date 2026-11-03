@@ -1,16 +1,4 @@
-"""Tests for the machine-local config overlay in the diagnostics harness.
-
-The values identifying the tabletop water channel and the machine driving
-it (device serials, calibration results, vendor install paths) live in a
-git-ignored ``local.yaml``, layered
-over the committed configs by ``load_local_config``: the overlay section named
-after the config deep-merges over the base file, keys still ``null`` after
-the merge are dropped, and a consumer's required keys fail at load time with
-an error that names the dotted key and points at ``local.yaml.example`` and
-the setup walkthrough. A consistency test pins the fresh-install guarantee:
-every ``null`` sentinel in the committed configs has a filled-in counterpart
-in ``local.yaml.example``, so the template can never drift.
-"""
+"""Check local config merging, required keys, and example-file completeness."""
 
 from collections.abc import Callable, Iterator
 from pathlib import Path

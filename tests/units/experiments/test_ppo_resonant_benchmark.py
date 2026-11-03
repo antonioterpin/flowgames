@@ -1,26 +1,10 @@
-"""PPO learns the resonant benchmark's known optimum: drive the motor at 1 Hz.
+"""Train PPO on the resonant benchmark and check its learned frequency.
 
-The RL counterpart of test_open_loop_optimizer. Both target the same benchmark
-(``resonant_drag_law``, torque = the command's Fourier amplitude at 1 Hz) and
-the same known optimum (oscillate at the resonant frequency at maximum
-amplitude). The open-loop test searches sine parameters with a GridSolver; here
-a PPO agent *learns* a closed-loop policy that produces it.
+A phase observation makes periodic control possible. The dense reward is
+the matched-filter integrand; validation uses the real resonant_drag_law
+against constant, wrong-frequency, and random-action baselines.
 
-A lightweight in-process Gymnasium env exposes a phase clock as observation (a
-Markov policy can only produce a periodic command if it observes phase) and a
-dense per-step reward ``2*u*sin(2*pi*f0*t)`` -- the instantaneous integrand of
-the law's matched filter, whose optimum coincides with the law's (a 1 Hz,
-maximum-amplitude command). The test trains PPO, then verifies the *learned*
-policy against the real ``resonant_drag_law``: its command's dominant frequency
-is 1 Hz and its windowed torque is near the optimum, far above zero-, wrong-
-frequency-, and random-action baselines.
-
-Requires the optional ``stable-baselines3`` extra (stable-baselines3 + torch),
-which is *not* installed by CI's ``uv sync --extra dev``. Install it with
-``uv sync --extra dev --extra stable-baselines3``; the module-level
-shared collection guard skips the whole module when it is absent. The
-module carries the ``rl`` marker so these tests can be selected (or excluded)
-with ``-m rl``.
+Requires the stable-baselines3 extra and carries the rl marker.
 """
 
 from __future__ import annotations

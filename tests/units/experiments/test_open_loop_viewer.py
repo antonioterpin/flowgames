@@ -79,20 +79,9 @@ def _env_topics(network: TinyNetworkConfig, env_node: str) -> set[str]:
 def test_panels_only_plot_topics_the_env_serves(
     module: Any, preset: str, network: TinyNetworkConfig, env_node: str
 ) -> None:
-    """Every panel topic is one the trial's environment holds.
+    """Resolve panel topics through the viewer parser and environment config.
 
-    The viewer reads through ``get_obs``, so a panel may only name a topic
-    the environment subscribes to (a measurement) or publishes itself (an
-    agent action it caches as it dispatches it). Anything else is delivered
-    by nobody and plots an empty panel for the whole sweep. The topics are
-    read through ``build_stream_config``, the viewer's own parser, so a
-    panel with an unknown series kind fails here too.
-
-    Args:
-        module: The setup's config factory module.
-        preset: Team preset the viewer config is built for.
-        network: The setup's tiny network config.
-        env_node: Name of the environment node in that network.
+    Each panel needs a subscribed measurement or a cached action topic.
     """
     viewer_config = module.build_viewer_config(_teams(module, preset))
 
@@ -332,10 +321,6 @@ def test_trial_wires_the_viewer_as_an_async_agent(
     The viewer must observe exactly the topics its config plots, and must be
     async on both obs and actions even in a synchronized trial -- a display
     loop that joined a barrier would stall every team it displays.
-
-    Args:
-        tmp_path: pytest temporary directory for the trial config.
-        fake_env: Recording environment installed by the fixture.
     """
     _run(_trial_cfg(tmp_path, viewer=True), build_viewer_config=_viewer_config)
 
@@ -369,12 +354,7 @@ def test_trial_wires_the_viewer_as_an_async_agent(
 def test_trial_leaves_the_viewer_out_by_default(
     tmp_path: pathlib.Path, fake_env: type[_FakeEnv]
 ) -> None:
-    """Without ``viewer: true`` no viewer process or agent is created.
-
-    Args:
-        tmp_path: pytest temporary directory for the trial config.
-        fake_env: Recording environment installed by the fixture.
-    """
+    """Without ``viewer: true`` no viewer process or agent is created."""
     _run(_trial_cfg(tmp_path, viewer=False), build_viewer_config=_viewer_config)
 
     assert (
@@ -388,11 +368,6 @@ def test_trial_leaves_the_viewer_out_by_default(
 def test_trial_rejects_the_viewer_when_the_setup_cannot_build_one(
     tmp_path: pathlib.Path, fake_env: type[_FakeEnv]
 ) -> None:
-    """``viewer: true`` on a setup without a viewer config fails loudly.
-
-    Args:
-        tmp_path: pytest temporary directory for the trial config.
-        fake_env: Recording environment installed by the fixture.
-    """
+    """``viewer: true`` on a setup without a viewer config fails loudly."""
     with pytest.raises(ValueError, match="viewer"):
         _run(_trial_cfg(tmp_path, viewer=True), build_viewer_config=None)

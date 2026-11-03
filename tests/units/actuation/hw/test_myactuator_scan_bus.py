@@ -1,15 +1,4 @@
-"""Tests for the MyActuator bus scan (motor auto-detection).
-
-``scan_bus`` probes a range of CAN ids and reports which motors answer,
-so the dashboard can drop configured ids that are not on the bus. It has
-to be robust to firmware that ignores the first probe after bus-on, to
-error frames shaped like replies, and to read faults at either read site
--- and when it finds nothing it must say whether the bus was dead or
-merely quiet, since "motors powered" and "scan heard nothing" can both be
-true when the wiring is broken. Its zero-speed probes would brake motors a
-run is driving, so it takes the operator lock: refused during a run, and
-keeping a run off the channel while it probes.
-"""
+"""Check CAN motor discovery, probe retries, faults, and operator locking."""
 
 from typing import Any
 from unittest.mock import MagicMock

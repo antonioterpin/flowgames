@@ -1,21 +1,4 @@
-"""Tests for ``JointBus``, the KSTX06plus operator tool's passive bus.
-
-The tool's settings commands go through ``JointBus``, which never
-activates a joint, so these tests pin its whole conversation with the
-firmware on a fake joint bus: the operator lock it holds while open (a run
-is refused, and it is refused during a run, sending nothing); ``frames()``,
-which only listens and reports every extended frame heard, raw, with its
-node and type, including another sender's commands; ``diag()``, which
-answers whether a joint was active (``_OK_``) or already in DIAG mode
-(``_ACK_``), and takes a joint out of assembly mode; ``read_parameters()``,
-which sends ``_DIAG_`` first and asks again, up to three times, for a dump
-that arrives incomplete; and ``set_node_address()`` and ``set_bitrate()``,
-which save a new setting and fail with the joint's reason when it is not
-saved. A silent joint or another sender's command to the joint, or to the
-broadcast address, stops a request with an error naming it; the bus only
-ever sends ``_DIAG_``, ``_PARAM_``, ``_CANID_`` or ``_CAN_``, to one joint
-at a time, never to the broadcast address.
-"""
+"""Exercise passive JointBus commands, locking, and faults on a fake bus."""
 
 import struct
 from collections.abc import Callable, Iterable

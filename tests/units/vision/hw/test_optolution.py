@@ -1,13 +1,6 @@
-"""Tests for the Optolution camera's laser handling.
+"""Check laser construction and port discovery with a fake laser.
 
-``OptolutionCamera`` owns the laser that fires in step with acquisition,
-so it -- not the config -- decides whether a laser exists at all: only a
-triggered camera builds one, and ``detect_laser_port`` resolves the port
-at build time instead of trusting the configured value.
-
-The driver is imported through ``importorskip`` because it pulls in the
-vendor acquisition SDK, which is absent on machines without the camera.
-The laser itself is faked, so nothing here touches a device.
+Importing the camera driver requires the optional vendor acquisition SDK.
 """
 
 from __future__ import annotations

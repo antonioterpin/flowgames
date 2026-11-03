@@ -1,16 +1,7 @@
-"""Runtime tests for a single MyActuator on a fake CAN bus.
+"""Exercise MyActuator commands, feedback, locking, faults, and shutdown.
 
-Covers command routing & exact payloads, the background RX thread,
-fresh-feedback timeouts, malformed-frame handling, real-vs-timeout read
-errors, lifecycle/close, the run lock that keeps operator tools off the
-channel while the motors are driven, and the watchdog that stops the run
-when another sender commands its motors. Bus-wide motor discovery lives in
-``test_myactuator_scan_bus.py`` and channel discovery in
-``test_myactuator_discovery.py``.
-
-The fake canlib stack (``tests/support/fake_canlib.py``) exposes a *real*
-``CanNoMsg`` exception class (not a generic ``Exception``) so the
-actuator's "only a timeout is benign" contract is actually exercised.
+The fake CAN library provides distinct timeout and read-error exceptions
+so tests exercise the driver's error classification.
 """
 
 import struct

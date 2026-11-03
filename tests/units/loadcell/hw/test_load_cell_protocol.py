@@ -1,15 +1,4 @@
-"""Tests for the load cell's CAN protocol: IDs, telemetry and commands.
-
-The load cell's firmware parses frames exactly, so these tests pin the
-layout the driver and operator tool rely on, from the firmware
-source: the joints' 29-bit ID
-scheme on node 108; converted telemetry, lift then drag as little-endian
-float32 in mN, NaN for a stale channel; every command FlowGames sends, at
-exactly its length (tare, the guided calibration, the sign flips, the
-parameter dump, the node address and the bitrate); the replies, including
-tare's bare ``Ack``/``Nack``; the unsolicited ``_CAL_`` stage pushes; and
-the parameter dump reassembled from the 8-byte frames it arrives in.
-"""
+"""Check load-cell CAN frames against firmware bytes."""
 
 import math
 import struct

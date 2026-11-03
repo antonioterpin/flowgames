@@ -60,42 +60,17 @@ def test_sync_actions_concurrent_barrier_releases_once(
     make_agents_config: Callable[..., AgentsConfig],
     lock_strategy: LockStrategies,
 ) -> None:
-    """Sync-actions barrier releases exactly once under concurrency.
+    """Release the action barrier once when agents submit concurrently.
 
-    Goal:
-    - In sync_actions=True, when all agents submit, exactly one caller should
-    observe
-      the barrier completion and emit APPLY_ACTION outcomes (one per agent).
-    - A missing lock can allow *two* threads to both observe the barrier
-    completed and
-      both return APPLY_ACTION (double release).
-
-    Method:
-    - Start both threads at the same time using `threading.Barrier` (like a
-    race starting line).
-    Each thread waits at the barrier, and only when all threads are ready they
-    are released
-    together, so `on_action_received()` is called concurrently.
-
-    - Make race conditions easier to trigger by using "yielding" dict/set
-    containers.
-    These containers call a tiny `sleep(0)` after writes, which encourages the
-    scheduler to
-    switch to another thread in the middle of the FSM update. If the FSM is not
-    properly
-    locked, this increases the chance of hitting the bad interleaving (e.g.
-    double barrier release).
+    A thread barrier aligns submissions; yielding containers increase the
+    chance of a switch during the FSM update.
     """
     cfg = make_agents_config(
         sync_actions=True, sync_obs=False, obs_specs={"A": [], "B": []}
     )
     fsm = FlowGamesFSM(cfg, lock_strategy=lock_strategy)
 
-    # Amplify thread switches inside on_action_received without touching
-    # production code.
-    # This is done by replacing internal containers with versions that yield on
-    # writes
-    # (the autouse fixture already sets a very low thread switch interval).
+    # Yield during FSM writes to expose races inside the update.
     fsm._phase = YieldingDict(fsm._phase)
     fsm._pending_actions = YieldingDict(fsm._pending_actions)
     fsm._obs_ready_agents = YieldingDict(fsm._obs_ready_agents)
@@ -200,32 +175,10 @@ def test_sync_obs_concurrent_release_happens_once(
     make_agents_config: Callable[..., AgentsConfig],
     lock_strategy: LockStrategies,
 ) -> None:
-    """Sync-obs barrier must be released exactly once under concurrent delivery.
+    """Release the observation barrier once under concurrent arrivals.
 
-    Goal:
-    - With sync_obs=True, when the last required observation arrives, exactly
-    one caller
-      should trigger the "release all agents" transition and emit RETURN_OBS
-      outcomes.
-    - If the FSM is not properly locked, two threads can both observe the
-    barrier as satisfied
-      and both release (double release).
-
-    Method:
-    - Start both threads at the same time using `threading.Barrier` (like a
-    race starting line).
-      Each thread waits at the barrier, and only when all threads are ready
-      they are released
-      together, so `on_observation_received()` is called concurrently.
-
-    - Make race conditions easier to trigger by using "yielding" dict/set
-    containers.
-      These containers call a tiny `sleep(0)` after writes, which encourages
-      the scheduler to
-      switch to another thread in the middle of the FSM update. If the FSM is
-      not properly
-      locked, this increases the chance of hitting the bad interleaving (e.g.
-      double release).
+    A thread barrier aligns calls; yielding containers expose races during
+    readiness updates.
     """
     cfg = make_agents_config(sync_actions=False, sync_obs=True)
 

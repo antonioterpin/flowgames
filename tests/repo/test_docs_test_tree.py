@@ -1,23 +1,7 @@
-"""Guard against the test documentation drifting from the test tree.
+"""Keep test files, package descriptions, and docs/tests tables consistent.
 
-``docs/tests/`` describes the suite as a set of file tables, and the tables
-are maintained by hand. Both halves of that contract have already broken
-once: pages listed ``solvers/test_*.py`` files that never existed, and test
-files landed with no row anywhere. Neither is visible from the diff that
-causes it -- adding a test file does not touch the docs, and renaming one
-does not touch the page that names it.
-
-Three checks, one per way the two can diverge:
-
-- every ``.py`` path the pages name exists (catches renames and phantoms),
-- every test file has a row somewhere (catches undocumented additions),
-- every test package ``__init__.py`` states what its folder covers.
-
-A reference is matched by path suffix, because the tables name files
-relative to the folder the page documents (``wrappers/test_gym_wrapper.py``)
-rather than from the repository root. Two files with the same name in
-different folders therefore satisfy each other's reference. That is a known
-limitation of matching by suffix; both files still need their own row.
+References match path suffixes. Identically named files in separate folders
+can satisfy the same reference; each still needs its own table entry.
 """
 
 from __future__ import annotations

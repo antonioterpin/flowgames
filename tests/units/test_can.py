@@ -1,26 +1,6 @@
-"""Tests for the CAN plumbing shared by the Kvaser drivers.
+"""Check shared CAN framing, discovery, locks, and parameter-dump parsing.
 
-Actuators and sensors on the same Kvaser bus share one vocabulary: the
-bitrate names a YAML config uses, their canlib constants, and the frame
-flags canlib sets. These tests pin that vocabulary in its shared home, so
-every driver on the bus resolves a bitrate and reads a flag the same way.
-
-They also cover channel discovery: ``detect_channels`` lists the usable
-Kvaser channels, physical ones first so a caller taking the first entry
-does not land on a virtual channel. When it finds none,
-``diagnose_missing_channels`` reads sysfs to say *why* -- an adapter
-claimed by the in-kernel driver, an unbound adapter, a canlib/linuxcan
-version skew, or no Kvaser hardware at all -- because "zero channels"
-alone is not actionable.
-
-The bus lock keeps operator tools off a channel while a run uses it: a
-run's drivers share the lock, an operator tool needs it alone, a refusal
-is immediate and says who holds it, and the lock ends with its process.
-Every test here keeps its locks in its own directory, never the real one.
-
-Last, the parameter dump: the joints and the load cell answer ``_PARAM_``
-with the same text, which one reassembler rebuilds from its 8-byte frames,
-parsing what is left of a dump that lost frames rather than raising.
+Tests isolate lock files in temporary directories.
 """
 
 import os

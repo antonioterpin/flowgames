@@ -1,13 +1,6 @@
-"""Tests for the Maxon EPOS driver against a fake command library.
+"""Exercise the Maxon EPOS driver through a fake vendor library.
 
-``__init__`` loads the EPOS shared library and opens the controller, so a
-real actuator needs a stand-in for both. These build one on
-:mod:`tests.support.fake_epos` and exercise construction, port resolution,
-mode dispatch, setpoint scaling and the wait-for-setpoint loop.
-
-The fake is an ideal controller -- a commanded value is the value read
-back -- which is what makes the wait path meaningful: it converges, so a
-test can tell "reached the setpoint" apart from "timed out".
+The fake reads back commanded values, allowing the setpoint wait to converge.
 """
 
 from __future__ import annotations

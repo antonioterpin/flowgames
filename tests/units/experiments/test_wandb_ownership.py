@@ -1,16 +1,6 @@
-"""Tests that experiment entry points leave the W&B handler to the env.
+"""Check that experiment drivers pass run identity to the environment.
 
-Both shared drivers -- ``run_flowgames_experiment`` (replay and friends) and
-``run_trial`` (open-loop optimization) -- used to attach a ``WandBHandler`` of
-their own to the ``flowgames`` scope before constructing the environment,
-which attaches one too. Two handlers on one scope are two W&B runs receiving
-every metric, in two different projects once ``FLOWGAMES_WANDB_PROJECT`` is
-set; a single handler that skipped the drivers' run-identifying fields would
-be just as wrong. So each driver must attach nothing and instead hand the env
-its run identity and extras through ``env_config``.
-
-The environment itself is faked out: these tests are about what the drivers
-put in ``env_config`` and what they ask goggles for, not about running a node.
+A fake environment captures configs; logger spies detect duplicate handlers.
 """
 
 from __future__ import annotations

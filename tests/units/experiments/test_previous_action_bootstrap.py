@@ -1,14 +1,4 @@
-"""The previous-action relay's first value has the action's width.
-
-The filter bank relays the commanded action back to the agent as its
-``agent.previous_action`` observation; at episode start, before any
-action, it publishes the identity filter's bootstrap value. The agents
-check every observation against its declared shape, and a scalar passes
-only for a width-1 action -- so with 3 cylinders a scalar bootstrap
-crashed every agent at its first step on the setup. These tests pin the
-bootstrap's width from the filter factory through the shared launcher to
-the process configs of drag_control (both setups) and rl_quieting.
-"""
+"""Check previous-action bootstrap values against the action width."""
 
 from __future__ import annotations
 

@@ -1,14 +1,6 @@
-"""Tests that the environment always wires the shared console handler.
+"""Check shared console attachment with W&B enabled and disabled.
 
-Console output must not depend on Weights & Biases: the attach used to sit
-inside ``if self.use_wandb:``, so a run with W&B disabled printed nothing. The
-handler must also be the shared ``flowgames.logging.attach_console`` one --
-goggles deduplicates handlers by name alone (first writer wins), so an attach
-that spelled the name or the level differently would either duplicate console
-output or silently fix the verbosity for every process on the socket.
-
-Like ``test_wandb_handler_project``, this drives the ``_init_loggers`` seam
-with a lightweight stub ``self`` and spies on the goggles calls it makes.
+A stub environment and logger spies exercise _init_loggers directly.
 """
 
 from __future__ import annotations

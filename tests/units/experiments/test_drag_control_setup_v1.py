@@ -1,22 +1,7 @@
-"""Contract tests for drag_control setup_v1 cylinder-only actuation.
+"""Check cylinder actuation while propellers retain their reset baseline.
 
-Pins the design that the RL agent commands **only the cylinders** while the
-propellers hold their reset baseline:
-
-- ``build_motor_layout`` orders motors cylinders-then-propellers, so the
-  agent's width-``n_cylinders`` action (applied positionally by the unified
-  MyActuator node) addresses exactly the cylinders.
-- The PPO / Dreamer agent configs advertise an action of size
-  ``n_cylinders`` (not ``n_props + n_cylinders``), a matching
-  previous-action observation, and a motor-speed observation as wide as
-  the unified node's published array (one entry per motor).
-- End-to-end through the real sim MyActuator: after the reset baseline is
-  applied and the agent then sends a width-``n_cylinders`` command, the
-  propeller channels remain at their baseline RPM (only the cylinders move).
-
-Without this contract a fresh policy would drive the propellers toward 0 RPM
-and reward-hack ``drag_reduction`` by slowing propellers instead of actuating
-the cylinders.
+Motor ordering and action widths keep the policy from increasing its reward
+by slowing the propellers.
 """
 
 from __future__ import annotations
