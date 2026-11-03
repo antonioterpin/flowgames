@@ -687,6 +687,7 @@ class BeaconSolver:
         logger: gg.GogglesLogger | None = None,
         objective: Objective | None = None,
         objective_name: str = "objective",
+        start: Sequence[Trial] = (),
     ) -> None:
         """Store the configuration and construct the parameter grids.
 
@@ -697,6 +698,8 @@ class BeaconSolver:
             objective: Map output vectors to scalar scores to maximize;
                 use novelty when omitted.
             objective_name: Acquisition label for objective-based proposals.
+            start: Earlier trials used for fitting, excluded from the
+                new budget.
             logger: Destination for trial metrics and artifacts. Handlers
                 are configured by the caller.
         """
@@ -728,6 +731,26 @@ class BeaconSolver:
             for low, high in zip(self.lows, self.highs)
         ]
 
+        self.start = tuple(sorted(start, key=lambda trial: trial.trial_id))
+        for trial in self.start:
+            if set(trial.params) != set(self.names):
+                raise ValueError(
+                    "Warm-start parameters must match the search parameters."
+                )
+            point = np.array(
+                [trial.params[name] for name in self.names], dtype=float
+            )
+            if (
+                not np.isfinite(point).all()
+                or np.any(point < self.lows)
+                or np.any(point > self.highs)
+                or not len(self._admit(point[None, :]))
+            ):
+                raise ValueError(
+                    f"Warm-start trial {trial.trial_id} is outside "
+                    "the search constraints."
+                )
+
     def suggest(
         self, trials: Sequence[Trial], pending: Sequence[Proposal] = ()
     ) -> Proposal | None:
@@ -754,9 +777,11 @@ class BeaconSolver:
         count = len(trials) + len(pending)
         if count >= cfg.budget:
             return None
+        history = (*self.start, *trials)
+        iteration = len(self.start) + count + 1
         tested = {
             self._key(np.array([t.params[n] for n in self.names]))
-            for t in (*trials, *pending)
+            for t in (*history, *pending)
         }
         extra: dict[str, Any] = {
             "acquisition_mode": "init",
@@ -764,15 +789,15 @@ class BeaconSolver:
             "predicted": None,
             "n_candidates": None,
         }
-        if count < cfg.init_size:
+        if not self.start and count < cfg.init_size:
             point = next(p for p in self._start() if self._key(p) not in tested)
         else:
             if any(p.extra["acquisition_mode"] == "init" for p in pending):
                 return None
-            pool = self._pool(count + 1, tested)
+            pool = self._pool(iteration, tested)
             good = [
                 t
-                for t in sorted(trials, key=lambda t: t.trial_id)
+                for t in sorted(history, key=lambda t: t.trial_id)
                 if all(
                     isinstance(t.scores.get(o), int | float)
                     and math.isfinite(t.scores[o])
@@ -789,11 +814,11 @@ class BeaconSolver:
             y = np.array([[t.scores[o] for o in cfg.outputs] for t in good])
             if self.objective is not None:
                 pool = self._with_neighbours(
-                    self.objective, pool, count + 1, points, y.tolist(), tested
+                    self.objective, pool, iteration, points, y.tolist(), tested
                 )
             if not len(pool):
                 return None
-            base = cfg.seed * cfg.numerics.seed_stride + count + 1
+            base = cfg.seed * cfg.numerics.seed_stride + iteration
             fit = _fit(
                 x,
                 y,

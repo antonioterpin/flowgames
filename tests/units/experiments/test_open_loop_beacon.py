@@ -27,6 +27,7 @@ from scipy.spatial import ConvexHull
 
 from experiments.open_loop_optimization.shared.runner import run_solver
 from experiments.open_loop_optimization.shared.solvers import beacon
+from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconNumerics,
     BeaconSolver,
@@ -937,7 +938,7 @@ def test_novelty_keeps_its_pool_of_random_points_only(
 def test_an_objective_search_measures_its_own_latin_hypercube_first(
     tmp_path: Path,
 ) -> None:
-    """init_size points, then picks; another campaign's trials are refused."""
+    """Without a start: init_size points, then picks."""
     trials = (
         BeaconSolver(
             _config(tmp_path / "search", budget=10),
@@ -950,9 +951,46 @@ def test_an_objective_search_measures_its_own_latin_hypercube_first(
 
     modes = [t.extra["acquisition_mode"] for t in trials]
     assert modes == ["init"] * 8 + ["lift"] * 2, f"Got {modes}"
-    previous: dict[str, Any] = {"start": trials}
-    with pytest.raises(TypeError, match="start"):
-        BeaconSolver(_config(tmp_path / "again"), **previous)
+
+
+def test_a_start_seeds_the_model_and_is_not_measured_again(
+    tmp_path: Path,
+) -> None:
+    """A previous campaign's trials replace the Latin hypercube.
+
+    The budget counts the new points only, none of them a point the start
+    measured, and trials.jsonl holds only the new ones.
+    """
+    first = BeaconSolver(_config(tmp_path / "first", budget=10)).run(_square)
+    asked: list[dict[str, Any]] = []
+
+    def counting(params: dict[str, Any]) -> dict[str, float]:
+        asked.append(params)
+        return _square(params)
+
+    second = (
+        BeaconSolver(
+            # init_size is unused with a start; 2 keeps the config valid.
+            _config(tmp_path / "second", budget=5, init_size=2),
+            objective=_lift,
+            objective_name="lift",
+            start=first.trials,
+        )
+        .run(counting)
+        .trials
+    )
+
+    assert len(second) == len(asked) == 5, f"5 new points, got {asked}"
+    assert all(
+        t.extra["acquisition_mode"] == "lift" for t in second
+    ), "No start of its own: every point is a pick"
+    old = _keys(
+        np.array([[t.params["a"], t.params["b"]] for t in first.trials])
+    )
+    new = _keys(np.array([[t.params["a"], t.params["b"]] for t in second]))
+    assert not old & new, f"No point is measured again: {old & new}"
+    lines = (tmp_path / "second" / "trials.jsonl").read_text().splitlines()
+    assert len(lines) == 5, f"trials.jsonl holds the new points: {lines}"
 
 
 def test_an_objective_pick_records_the_best_point_by_the_models_mean(
@@ -1017,3 +1055,57 @@ def test_objective_suggestions_support_dimensions_and_pending_work(
     assert (
         next_proposal.params != proposal.params
     ), "Pending points are excluded"
+
+
+@pytest.mark.parametrize("n_outputs", [1, 3])
+def test_warm_start_supports_output_dimensions_and_pending_work(
+    tmp_path: Path, n_outputs: int
+) -> None:
+    """Source trials fit the model without spending the new proposal budget."""
+    outputs = [f"y{i}" for i in range(n_outputs)]
+    cfg = _config(
+        tmp_path,
+        outputs=outputs,
+        budget=3,
+        init_size=2,
+        candidate_pool_size=20,
+        gp_n_iter=2,
+    )
+    start = [
+        Trial(
+            str(i),
+            {"a": value, "b": 0.0},
+            {name: value + j for j, name in enumerate(outputs)},
+            {},
+        )
+        for i, value in enumerate([-1.0, 1.0])
+    ]
+    solver = BeaconSolver(cfg, start=start)
+    proposal = solver.suggest([])
+    assert proposal is not None, "A model-based proposal is available"
+    assert (
+        proposal.extra["acquisition_mode"] == "novelty"
+    ), "Warm start skips initialization"
+    assert (
+        list(proposal.extra["predicted"]) == outputs
+    ), "Every output is fitted"
+    second = solver.suggest([], [proposal])
+    assert second is not None, "Another proposal is available"
+    assert second.params != proposal.params, "Pending points are excluded"
+    assert (
+        solver.suggest([], [proposal, second, second]) is None
+    ), "Budget counts only new proposals"
+
+
+@pytest.mark.parametrize(
+    "params", [{"a": math.nan, "b": 0.0}, {"a": 2.0, "b": 0.0}, {"other": 0.0}]
+)
+def test_warm_start_rejects_incompatible_parameters(
+    tmp_path: Path, params: dict[str, float]
+) -> None:
+    """Invalid source controls fail before model fitting or evaluation."""
+    with pytest.raises(ValueError, match="Warm-start"):
+        BeaconSolver(
+            _config(tmp_path),
+            start=[Trial("source", params, {"u": 0.0, "v": 0.0}, {})],
+        )

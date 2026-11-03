@@ -1,0 +1,203 @@
+"""Search from earlier trials and measure each new pose in an episode.
+
+Scores use all filtered force observations and rewards from the episode.
+Reset moves directly from the last pose to the next candidate and settles
+there. Warm-start measurements should use comparable conditions and
+measurement settings.
+"""
+
+from __future__ import annotations
+
+import math
+import signal
+import time
+from collections.abc import Callable, Sequence
+from functools import partial
+from pathlib import Path
+from typing import Any, cast
+
+import goggles as gg
+import numpy as np
+from tinyros import TinyNetworkConfig
+
+from experiments.foil_control.setup_v1.metrics import force_statistics
+from experiments.open_loop_optimization.foil_v1 import campaign, ldmax
+from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
+from experiments.open_loop_optimization.shared.episode import (
+    EpisodeEvaluator as PolicyEpisodeEvaluator,
+)
+from experiments.open_loop_optimization.shared.episode import (
+    IncompleteEpisodeError,
+)
+from experiments.open_loop_optimization.shared.solvers import SOLVERS
+from experiments.open_loop_optimization.shared.solvers.base import (
+    Params,
+    TeamScores,
+)
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+from flowgames.environment.wrappers.gymnasium_env import make_env
+
+logger = gg.get_logger(
+    "flowgames.experiments.foil_control.ldmax_analysis",
+    scope="flowgames.experiments.foil_control.ldmax_analysis",
+)
+
+__all__ = [
+    "EpisodeEvaluator",
+    "episode_scores",
+    "launch_ldmax_analysis_agent",
+]
+
+
+def episode_scores(rows: np.ndarray, rewards: np.ndarray) -> TeamScores:
+    """An episode's scores, from all its observations and rewards.
+
+    Args:
+        rows: The episode observations, rows of (time, lift, drag).
+        rewards: Their rewards.
+
+    Returns:
+        Reading count, force means and spreads, and mean reward.
+        Empty measurements produce NaN statistics.
+    """
+    mean_reward = float(rewards.mean()) if len(rewards) else math.nan
+    return {**force_statistics(rows[:, 1:]), "mean_reward": mean_reward}
+
+
+class EpisodeEvaluator:
+    """Measure filtered forces and rewards after settling at a pose."""
+
+    def __init__(
+        self,
+        env: Any,
+        *,
+        action_topic: str,
+        forces_topic: str,
+        max_angle_deg: Sequence[float],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Configure pose normalization and episode measurements.
+
+        Args:
+            env: Experiment environment.
+            action_topic: Joint command topic.
+            forces_topic: Observed lift and drag topic.
+            max_angle_deg: Per-joint actuator scales in degrees.
+            clock: Monotonic measurement clock.
+        """
+        scales = np.asarray(max_angle_deg, dtype=float)
+        self._forces_topic = forces_topic
+
+        def policy(params: Params, _: int) -> dict[str, np.ndarray]:
+            return {
+                action_topic: (
+                    np.array([params[j] for j in JOINTS]) / scales
+                ).astype(np.float32)
+            }
+
+        self._episode = PolicyEpisodeEvaluator(
+            env,
+            policy=policy,
+            summarize=lambda _: {},
+            reset_options=lambda params: {
+                "pose": policy(params, 0)[action_topic]
+            },
+            clock=clock,
+        )
+
+    def __call__(self, params: Params) -> TeamScores:
+        """Return force statistics and mean reward for one pose.
+
+        Args:
+            params: Geometric joint angles in degrees.
+
+        Returns:
+            Episode scores, with NaN statistics when no steps were counted.
+        """
+        return episode_scores(*self.measure(params))
+
+    def measure(self, params: Params) -> tuple[np.ndarray, np.ndarray]:
+        """Measure all observations, excluding the repeated terminal sample.
+
+        Args:
+            params: Geometric joint angles in degrees.
+
+        Returns:
+            Rows of elapsed time, lift and drag, and the corresponding rewards.
+        """
+        rows, rewards = [], []
+        for elapsed, obs, reward in self._episode.samples(params):
+            rows.append((elapsed, *obs[self._forces_topic]))
+            rewards.append(reward)
+        return np.asarray(rows, dtype=float).reshape(-1, 3), np.asarray(rewards)
+
+
+def launch_ldmax_analysis_agent(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Run an episode-based L/D search initialized from earlier trials.
+
+    Args:
+        config: Resolved actuator, measurement and solver settings.
+        agents_config: FlowGames agents configuration.
+        network_config: FlowGames network configuration.
+    """
+    # A terminal Ctrl-C hits the whole process group; the environment
+    # drives this agent's exit through the run-done signal instead.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
+    (action_topic,) = env_wrapper_config["action_descriptions"]
+    artifacts_dir = Path(config["artifacts_dir"])
+    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
+    settings = campaign.beacon_config(
+        artifacts_dir, foil=foil, **config["beacon"]
+    )
+    solver = SOLVERS["beacon"](
+        settings,
+        admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
+        objective=campaign.OBJECTIVES[ldmax.OBJECTIVE],
+        objective_name=ldmax.OBJECTIVE,
+        start=campaign.read_trials(Path(config["warm_start"])),
+    )
+
+    env = make_env(env_wrapper_config, agents_config, network_config)
+    try:
+        evaluator = EpisodeEvaluator(
+            env,
+            action_topic=action_topic,
+            forces_topic=config["forces_topic"],
+            max_angle_deg=cast(tuple[float, ...], foil.max_angle_deg),
+        )
+        try:
+            solver.run(evaluator)
+        finally:
+            _report_search(artifacts_dir)
+    except (FlowGamesRunDoneError, IncompleteEpisodeError) as error:
+        logger.warning(
+            f"Analysis interrupted; completed trials are saved. {error}"
+        )
+    finally:
+        try:
+            env.finish_run()
+        finally:
+            env.close()
+
+
+def _report_search(artifacts_dir: Path) -> None:
+    """Write progress from completed trials.
+
+    Args:
+        artifacts_dir: The search's folder, holding its ``trials.jsonl``.
+    """
+    if not (artifacts_dir / "trials.jsonl").is_file():
+        return
+    rows = ldmax.write_report(
+        artifacts_dir, campaign.read_trials(artifacts_dir)
+    )
+    logger.info(ldmax.describe(rows, artifacts_dir))

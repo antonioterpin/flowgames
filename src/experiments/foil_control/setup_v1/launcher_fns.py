@@ -3,6 +3,9 @@
 from collections.abc import Callable
 from typing import Any
 
+from experiments.foil_control.setup_v1.ldmax_analysis import (
+    launch_ldmax_analysis_agent,
+)
 from experiments.open_loop_optimization.foil_v1.session import (
     launch_beacon_agent,
 )
@@ -35,5 +38,6 @@ launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": launch_beacon_agent,
+    "launch_ldmax_analysis_agent": launch_ldmax_analysis_agent,
     "launch_replay_agent": launch_replay_agent,
 }

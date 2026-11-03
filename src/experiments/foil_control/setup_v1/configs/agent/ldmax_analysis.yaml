@@ -1,0 +1,10 @@
+# Initialize from compatible earlier measurements; budget counts new episodes.
+defaults:
+  - /beacon@_here_
+  - _self_
+
+type: ldmax_analysis
+max_episodes: ${.budget}
+warm_start: null
+budget: 100
+init_size: 2

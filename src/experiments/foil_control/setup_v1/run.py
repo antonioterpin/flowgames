@@ -34,6 +34,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
+    build_ldmax_analysis_agent_config,
     build_pose_oracle_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
@@ -65,6 +66,9 @@ _LOG_TAG: str = "foil_control"
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
     {"type", "max_episodes", "objective"}
 )
+
+
+_LDMAX_ANALYSIS_RUN_KEYS = frozenset({"type", "warm_start", "max_episodes"})
 
 
 @dataclass(frozen=True)
@@ -162,9 +166,50 @@ def _agent_config(
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             foil_config=foil_config,
         )
+    if agent_type == "ldmax_analysis":
+        return _ldmax_analysis_config(
+            agent, output_dir, foil_config, obs_polling_freq
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'beacon' and 'replay'."
+        "'dreamer', 'beacon', 'replay' and 'ldmax_analysis'."
+    )
+
+
+def _ldmax_analysis_config(
+    agent: Mapping[str, Any],
+    output_dir: str,
+    foil_config: Mapping[str, Any],
+    obs_polling_freq: float,
+) -> dict[str, Any]:
+    """The L/D analysis's config, its files in the run's own folder.
+
+    Args:
+        agent: The run config's ``agent`` section.
+        output_dir: The run's output folder.
+        foil_config: Resolved actuator settings.
+        obs_polling_freq: Configured polling rate.
+
+    Returns:
+        The analysis's process config.
+
+    Raises:
+        ValueError: If no warm start is named.
+    """
+    warm_start = agent.get("warm_start")
+    if warm_start is None:
+        raise ValueError(
+            "agent=ldmax_analysis needs agent.warm_start=<an earlier L/D "
+            "search's output folder>, whose trials BEACON starts from."
+        )
+    return build_ldmax_analysis_agent_config(
+        warm_start=str(warm_start),
+        foil_config=foil_config,
+        obs_polling_freq=obs_polling_freq,
+        artifacts_dir=output_dir,
+        beacon={
+            k: v for k, v in agent.items() if k not in _LDMAX_ANALYSIS_RUN_KEYS
+        },
     )
 
 
@@ -210,6 +255,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
+    reset_home = agent_type != "ldmax_analysis"
+    reset_settle_s = float(config["reset_settle_s"])
+    if agent_type == "ldmax_analysis":
+        max_episodes = int(agent["budget"])
     # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
@@ -231,9 +280,14 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             training_run_name=training_run_name,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
-            reset_settle_s=float(config["reset_settle_s"]),
+            reset_settle_s=reset_settle_s,
+            reset_home=reset_home,
             reset_foil_targets=agent_config.get("pose_action"),
-            reset_agent=Agents.AGENT_0 if agent_type == "beacon" else None,
+            reset_agent=(
+                Agents.AGENT_0
+                if agent_type in {"beacon", "ldmax_analysis"}
+                else None
+            ),
             reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,

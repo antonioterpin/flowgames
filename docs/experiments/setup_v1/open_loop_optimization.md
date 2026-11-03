@@ -576,6 +576,41 @@ episode timestamps. The selected trial is included in the run metadata.
 The same records can be sent to the configured remote storage handler and
 downloaded for analysis or replay.
 
+### Episode-based L/D search
+
+Use `agent=ldmax_analysis` to initialize BEACON from earlier trials and
+measure new poses through the same observations and rewards as a learning
+agent:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
+    agent.warm_start=results/experiments/foil_control/<earlier-search>
+```
+
+The source folder must contain `trials.jsonl` with enough complete force
+measurements to fit the model. Source poses must satisfy the resolved
+`foil.max_angle_deg` and `foil.wall_limit_mm` constraints. BEACON excludes
+those poses from new proposals; `agent.budget` counts only new episodes.
+
+Reset moves directly from the previous pose to the next candidate, keeps the
+propellers running and waits `reset_settle_s`. The whole settled episode is
+scored, including its initial observation and excluding the repeated terminal
+observation. `max_steps_per_episode` controls its length. The agent ends the
+run when its search finishes.
+
+Scores include mean lift and drag, their population standard deviations,
+per-step L/D statistics and `mean_reward`. They use the filtered forces
+observed by the environment. Use compatible measurement settings and flow
+conditions for the source trials so their scores remain comparable.
+
+The [analysis preset](../../../src/experiments/foil_control/setup_v1/configs/agent/ldmax_analysis.yaml)
+sets the default budget and inherits the shared
+BEACON settings. Override solver settings with `agent.<setting>=<value>`.
+
+The run exports `trials.jsonl` and `progress.csv`. Raw forces, observations
+and rewards use the standard run storage. Use `agent=repeatability` to
+measure a selected pose again.
+
 ## Relevant files
 
 - [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.

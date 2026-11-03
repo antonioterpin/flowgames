@@ -8,6 +8,7 @@ configuration. The experiment environment supplies the measurements.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +16,7 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.metrics import DRAG_FLOOR_MN
 from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
+from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
     Objective,
@@ -107,3 +109,27 @@ def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
 
 
 OBJECTIVES: dict[str, Objective] = {"lift_to_drag": lift_to_drag}
+
+
+def read_trials(run: Path) -> list[Trial]:
+    """A BEACON run's trials, in the order measured.
+
+    Args:
+        run: The run's output folder, holding ``trials.jsonl``.
+
+    Returns:
+        Its trials.
+
+    Raises:
+        ValueError: If the folder has no ``trials.jsonl``.
+    """
+    log = Path(run) / "trials.jsonl"
+    if not log.is_file():
+        raise ValueError(
+            f"{run} has no trials.jsonl: name a BEACON run's output folder."
+        )
+    return [
+        Trial(**json.loads(line))
+        for line in log.read_text().splitlines()
+        if line.strip()
+    ]

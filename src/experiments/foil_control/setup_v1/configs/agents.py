@@ -22,6 +22,8 @@ from experiments.foil_control.setup_v1.repeatability import ldmax_trial
 from experiments.open_loop_optimization.foil_v1.campaign import (
     JOINTS,
     OBJECTIVES,
+    OUTPUTS,
+    read_trials,
 )
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
@@ -309,4 +311,68 @@ def build_repeatability_agent_config(
             "params": trial.params,
             "scores": trial.scores,
         },
+    }
+
+
+def build_ldmax_analysis_agent_config(
+    *,
+    warm_start: str,
+    foil_config: Mapping[str, Any],
+    obs_polling_freq: float,
+    artifacts_dir: str,
+    beacon: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate earlier measurements and configure an episode-based search.
+
+    Args:
+        warm_start: Folder containing the source trials.jsonl.
+        foil_config: Resolved actuator limits and connection settings.
+        obs_polling_freq: Observation polling rate.
+        artifacts_dir: Destination for new trials and reports.
+        beacon: Shared solver settings; budget counts new measurements.
+
+    Returns:
+        Agent process configuration.
+
+    Raises:
+        ValueError: If source trials or measurement settings are invalid.
+    """
+    budget = beacon.get("budget")
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 2:
+        raise ValueError(
+            f"budget must be a whole number of at least 2, got {budget!r}."
+        )
+    trials = read_trials(Path(warm_start))
+    measured = [
+        t
+        for t in trials
+        if all(
+            isinstance(t.scores.get(o), (int, float))
+            and np.isfinite(t.scores[o])
+            for o in OUTPUTS
+        )
+    ]
+    if len(measured) < 2:
+        raise ValueError(
+            f"The warm start has {len(measured)} measured poses; "
+            "at least 2 are required."
+        )
+    for trial in trials:
+        if set(trial.params) != set(JOINTS):
+            raise ValueError(
+                f"Warm-start trial {trial.trial_id} "
+                "must contain all joint angles."
+            )
+        build_pose_oracle_config(
+            pose_deg=[trial.params[joint] for joint in JOINTS],
+            obs_polling_freq=obs_polling_freq,
+            foil_config=foil_config,
+        )
+    return {
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "foil": dict(foil_config),
+        "artifacts_dir": artifacts_dir,
+        "warm_start": warm_start,
+        "beacon": {"init_size": 2, **beacon},
     }

@@ -5,6 +5,7 @@ Check joint limits, shared solver settings and target clearance.
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -136,3 +137,33 @@ def test_lift_to_drag_floors_drag_at_1_mn_as_the_reward_does() -> None:
 
     assert ratio == pytest.approx([16.0, 5.0, -5.0]), f"Got {ratio}"
     assert ratio[1] == metrics.lift_to_drag(5.0, 0.2), "As the reward floors it"
+
+
+def test_a_beacon_runs_trials_are_read_back_in_order(tmp_path: Path) -> None:
+    """Every trial of a run's trials.jsonl, as BEACON wrote it."""
+    records = [
+        {
+            "trial_id": f"beacon_000{i}",
+            "params": {f"joint_{j}": float(i) for j in range(1, 8)},
+            "scores": {"lift_mn": 10.0 * i, "drag_mn": 5.0},
+            "extra": {"acquisition_mode": "init"},
+        }
+        for i in range(3)
+    ]
+    (tmp_path / "trials.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in records)
+    )
+
+    trials = campaign.read_trials(tmp_path)
+
+    assert [t.trial_id for t in trials] == [
+        r["trial_id"] for r in records
+    ], f"Every trial, in order, got {trials}"
+    assert trials[2].params == records[2]["params"], f"Got {trials[2]}"
+    assert trials[2].scores == records[2]["scores"], f"Got {trials[2]}"
+
+
+def test_a_folder_without_trials_is_not_a_start(tmp_path: Path) -> None:
+    """Not a BEACON run: there is nothing to start from."""
+    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+        campaign.read_trials(tmp_path)

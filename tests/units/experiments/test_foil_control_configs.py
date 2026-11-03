@@ -295,6 +295,26 @@ def test_the_reset_brings_the_joints_home_holds_the_flow_then_settles() -> None:
     ), f"The environment must then wait reset_settle_s, got {settle}"
 
 
+def test_a_reset_may_leave_the_joints_where_they_are() -> None:
+    """Without reset_home, only the propellers' speeds; then the settle.
+
+    The next episode then starts from the pose the last one left.
+    """
+    reset = _env_config(reset_home=False, reset_settle_s=0.0)["reset_spec"]
+
+    assert len(reset) == 2, f"The reset is two stages, got {reset}"
+    commands = dict(reset[0])
+    assert set(commands) == {
+        Nodes.PROPELLERS
+    }, f"The first stage commands the propellers alone, got {commands}"
+    ((node, settle),) = reset[1]
+    assert (node, settle.command, settle.data) == (
+        Nodes.ENV,
+        "sleep",
+        {"duration": 0.0},
+    ), f"The environment then waits reset_settle_s, got {settle}"
+
+
 def test_the_episode_settings_reach_the_environment() -> None:
     """The run's identity and length, as the environment reads them."""
     config = _env_config(max_episodes=4, max_steps_per_episode=123)
