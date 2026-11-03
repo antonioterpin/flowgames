@@ -502,6 +502,9 @@ The following files are exported for analysis:
 
 ### Maximizing lift-to-drag
 
+The `agent=beacon_ldmax` preset selects the lift-to-drag objective and inherits
+the shared BEACON settings. Set its evaluation budget with `agent.budget`.
+
 Use the same foil experiment for objective search in simulation and on hardware.
 The solver proposes joint angles, the actuator holds each pose, and the agent
 scores the load cell's observations after settling. `FLOWGAMES_SIM` selects the

@@ -1,0 +1,6 @@
+defaults:
+  - beacon
+  - _self_
+
+objective: lift_to_drag
+budget: 100
