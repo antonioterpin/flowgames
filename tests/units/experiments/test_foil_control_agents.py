@@ -628,3 +628,14 @@ def test_the_repeatability_preset_assigns_one_episode_per_trial() -> None:
     agent = _composed("agent=repeatability", "agent.trials=7")["agent"]
     assert agent["max_episodes"] == agent["trials"], "One trial per episode"
     assert agent["beacon_run"] is None, "The source run must be supplied"
+
+
+@pytest.mark.parametrize("phase", ["settle_s", "window_s", "neutral_s"])
+def test_repeatability_phases_must_cover_an_observation_step(
+    tmp_path: Path, phase: str
+) -> None:
+    """Positive durations must not silently round to an empty phase."""
+    with pytest.raises(ValueError, match=phase):
+        _repeatability(
+            _beacon_run(tmp_path, _BEST), sample_hz=10.0, **{phase: 0.01}
+        )

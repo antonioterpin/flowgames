@@ -251,7 +251,7 @@ def test_the_forces_figure_outlines_beacons_boundary_without_its_points(
 
     (axes,) = figure.axes
     lines = {line.get_label(): line for line in axes.lines}
-    outline = lines["BEACON's boundary"]
+    outline = lines["BEACON boundary"]
     expected = np.array(_BOUNDARY + _BOUNDARY[:1])
     assert np.allclose(
         outline.get_xydata(), expected[:, ::-1]
@@ -267,7 +267,7 @@ def test_the_forces_figure_outlines_beacons_boundary_without_its_points(
     assert all(
         0 < (e.get_alpha() or 1.0) < 1 for e in ellipses
     ), "The ellipses are translucent"
-    beacon = lines["BEACON's measurement"]
+    beacon = lines["BEACON measurement"]
     assert isinstance(beacon, Line2D), f"BEACON's point is a marker: {beacon}"
     assert np.allclose(beacon.get_xydata(), [[12.0, 60.0]]), "BEACON's point"
 
@@ -304,10 +304,10 @@ def test_the_lift_to_drag_figure_shows_each_trial_and_their_spread(
     _, labels = axes.get_legend_handles_labels()
     ld = [s["lift_to_drag"] for s in summaries]
     assert any(
-        label.startswith("mean of the trials") and f"{np.mean(ld):.2f}" in label
+        label.startswith("Mean across trials") and f"{np.mean(ld):.2f}" in label
         for label in labels
     ), f"The trials' mean, with its value: {labels}"
-    assert "±1 std across the trials" in labels, labels
+    assert "±1 std across trial means" in labels, labels
     assert "BEACON ratio of mean forces" in labels, labels
 
 
@@ -518,3 +518,34 @@ def test_redrawing_preserves_empty_trials(tmp_path: Path) -> None:
     assert len(restored) == 2, "Both trials must survive regeneration"
     assert restored[0].shape == (0, 3), "The empty trial retains its position"
     assert (out / repeatability.LD_PNG).is_file(), "Invalid data can be plotted"
+
+
+def test_redrawing_from_another_directory_keeps_the_source_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative source path is resolved when the measurements are saved."""
+    source = _beacon_run(tmp_path, _TRIALS, _BOUNDARY)
+    test = _test_info(source)
+    test["beacon_run"] = source.name
+    out = tmp_path / "report"
+    monkeypatch.chdir(tmp_path)
+    repeatability.write_tables(out, _windows(), test)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    boundaries: list[np.ndarray | None] = []
+    original = repeatability.forces_figure
+
+    def capture(boundary: np.ndarray | None, *args: Any) -> Any:
+        boundaries.append(boundary)
+        return original(boundary, *args)
+
+    monkeypatch.setattr(repeatability, "forces_figure", capture)
+    repeatability.draw_report(out)
+    assert (
+        boundaries[0] is not None
+    ), "Changing directories must not hide the source boundary"
+    np.testing.assert_allclose(boundaries[0], _BOUNDARY)
+    assert (
+        test["beacon_run"] == source.name
+    ), "Saving must not mutate caller metadata"

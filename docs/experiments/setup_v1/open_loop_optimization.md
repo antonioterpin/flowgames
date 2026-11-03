@@ -535,9 +535,10 @@ Each trial runs in its own episode. The standard reset returns the foil to
 neutral, sets the propeller speeds and waits `reset_settle_s`. The agent then
 holds the selected pose for `agent.settle_s`, records raw forces during
 `agent.window_s`, and rests at neutral for `agent.neutral_s`. Durations use
-the configured observation rate. The load cell tares at startup, not between
-trials. Completed trials are saved if a run ends early; an incomplete raw-log
-window is reported instead of being scored.
+the configured observation rate; each phase must round to at least one
+step. The load cell tares at startup, not between trials. Completed trials
+are saved if a run ends early; an incomplete raw-log window is reported
+instead of being scored.
 
 Use the same resolved actuator settings as the source BEACON run, including
 `foil.max_angle_deg` and `foil.wall_limit_mm`. The launcher rejects a selected
@@ -551,7 +552,8 @@ Reports are saved in `<BEACON run>/repeatability/<repeatability run>/`:
 - `ldmax_repeatability_summary.csv`: valid reading counts, means and
   population standard deviations for lift, drag and per-reading L/D.
 - `test.json`: selected pose, source measurement, actuator settings,
-  propeller speed, timing and run paths.
+  propeller speed, timing and run paths. The source BEACON path is stored
+  as an absolute path so report regeneration works from another directory.
 - `ldmax_repeatability.png`: trial mean forces and standard-deviation
   ellipses, with the BEACON boundary and source measurement for comparison.
 - `ldmax_repeatability_ld.png`: per-trial mean L/D with reading deviations,

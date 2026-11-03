@@ -336,7 +336,7 @@ def build_repeatability_agent_config(
     Raises:
         ValueError: If the BEACON run has no measured trial, its pose is
             outside the actuator limits, ``trials`` is
-            not a positive whole number, or a time is not positive.
+            not a positive whole number, or a phase rounds to no steps.
     """
     if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
         raise ValueError(
@@ -358,16 +358,23 @@ def build_repeatability_agent_config(
     )
     if not math.isfinite(sample_hz) or sample_hz <= 0:
         raise ValueError("sample_hz must be positive and finite.")
-    if round(window_s * sample_hz) < 1:
-        raise ValueError("window_s must cover at least one observation step.")
+    steps = {
+        "settle_steps": round(settle_s * sample_hz),
+        "window_steps": round(window_s * sample_hz),
+        "neutral_steps": round(neutral_s * sample_hz),
+    }
+    for phase, count in steps.items():
+        if count < 1:
+            duration = phase.replace("_steps", "_s")
+            raise ValueError(
+                f"{duration} must cover at least one observation step."
+            )
     return {
         "env_wrapper_config": oracle["env_wrapper_config"],
         "forces_topic": Topics.LOADCELL_FORCES,
         "pose_deg": pose,
         "max_angle_deg": oracle["max_angle_deg"],
-        "settle_steps": round(settle_s * sample_hz),
-        "window_steps": round(window_s * sample_hz),
-        "neutral_steps": round(neutral_s * sample_hz),
+        **steps,
         "trials": trials,
         "raw_log_path": raw_log_path,
         "out_dir": out_dir,

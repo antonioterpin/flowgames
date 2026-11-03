@@ -115,14 +115,14 @@ class LdMaxPose:
     lift_to_drag: float
 
     def as_dict(self) -> dict[str, Any]:
-        """The pose as ``test.json`` records it."""
+        """Serialize the selected pose for ``test.json``."""
         record = asdict(self)
         record["pose_deg"] = list(self.pose_deg)
         return record
 
     @classmethod
     def from_dict(cls, record: Mapping[str, Any]) -> LdMaxPose:
-        """The pose from ``test.json``'s record of it."""
+        """Restore a selected pose from report metadata."""
         return cls(
             trial_id=str(record["trial_id"]),
             pose_deg=tuple(float(a) for a in record["pose_deg"]),
@@ -241,7 +241,7 @@ def std_ellipse(points: np.ndarray) -> tuple[float, float, float]:
 def write_tables(
     out_dir: Path, windows: Sequence[np.ndarray], test: Mapping[str, Any]
 ) -> None:
-    """Writes the readings, the per-trial summary and ``test.json``.
+    """Save raw readings, trial summaries and report metadata.
 
     Args:
         out_dir: The test's folder; made if missing.
@@ -267,13 +267,14 @@ def write_tables(
         for trial, rows in enumerate(windows, start=1):
             summary = trial_summary(rows)
             writer.writerow([trial, *(summary[k] for k in _SUMMARY_FIELDS)])
-    (out_dir / TEST_JSON).write_text(json.dumps(dict(test), indent=2) + "\n")
+    metadata = {**test, "beacon_run": str(Path(test["beacon_run"]).resolve())}
+    (out_dir / TEST_JSON).write_text(json.dumps(metadata, indent=2) + "\n")
 
 
 def write_report(
     out_dir: Path, windows: Sequence[np.ndarray], test: Mapping[str, Any]
 ) -> None:
-    """Writes the tables (see :func:`write_tables`), then both figures.
+    """Save measurement tables and draw both report figures.
 
     Args:
         out_dir: The test's folder; made if missing.
@@ -285,7 +286,7 @@ def write_report(
 
 
 def draw_report(out_dir: Path) -> None:
-    """Draws both figures from a test's readings and ``test.json``.
+    """Regenerate figures from saved measurements and metadata.
 
     Args:
         out_dir: The test's folder, as :func:`write_tables` left it.
@@ -306,7 +307,7 @@ def draw_report(out_dir: Path) -> None:
 
 
 def _read_windows(path: Path, trial_ids: Sequence[int]) -> list[np.ndarray]:
-    """Each trial's readings back from the raw CSV, in trial order."""
+    """Read measurements in trial order, including empty trials."""
     trials: dict[int, list[list[float]]] = {trial: [] for trial in trial_ids}
     with path.open(newline="") as f:
         for row in csv.DictReader(f):
@@ -321,7 +322,7 @@ def _read_windows(path: Path, trial_ids: Sequence[int]) -> list[np.ndarray]:
 
 
 def read_boundary(beacon_run: Path) -> np.ndarray | None:
-    """BEACON's boundary, from its ``boundary.csv``.
+    """Read the estimated outcome boundary from ``boundary.csv``.
 
     Args:
         beacon_run: The BEACON run's output folder.
@@ -369,7 +370,7 @@ def forces_figure(
             "-",
             color="0.45",
             linewidth=1.2,
-            label="BEACON's boundary",
+            label="BEACON boundary",
         )
     summaries = [trial_summary(w) for w in windows]
     colours = [
@@ -408,11 +409,11 @@ def forces_figure(
         markersize=14,
         linestyle="none",
         color=_BEACON,
-        label="BEACON's measurement",
+        label="BEACON measurement",
     )
     axes.set_xlabel("drag (mN)")
     axes.set_ylabel("lift (mN)")
-    axes.set_title(f"L/D-max pose ({ldmax.trial_id}), {len(windows)} trials")
+    axes.set_title(f"Selected pose ({ldmax.trial_id}), {len(windows)} trials")
     axes.legend()
     return figure
 
@@ -446,13 +447,13 @@ def lift_to_drag_figure(
         mean + spread,
         color="C0",
         alpha=0.15,
-        label="±1 std across the trials",
+        label="±1 std across trial means",
     )
     axes.axhline(
         mean,
         color="C0",
         linewidth=1.2,
-        label=f"mean of the trials: {mean:.2f} ± {spread:.2f}",
+        label=f"Mean across trials: {mean:.2f} ± {spread:.2f}",
     )
     axes.errorbar(
         trials,
@@ -472,7 +473,7 @@ def lift_to_drag_figure(
     axes.set_xlabel("trial")
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
     axes.set_ylabel("lift over drag")
-    axes.set_title(f"L/D-max pose ({ldmax.trial_id}): lift over drag")
+    axes.set_title(f"Selected pose ({ldmax.trial_id}): lift over drag")
     axes.legend()
     return figure
 
@@ -541,7 +542,7 @@ def launch_repeatability_agent(
             )
         if windows:
             draw_report(out_dir)
-            logger.info(f"[repeatability] The report is in {out_dir}.")
+            logger.info(f"[repeatability] Report saved to {out_dir}.")
     finally:
         try:
             env.finish_run()
@@ -560,7 +561,7 @@ def _log_trial(trial: int, trials: int, summary: Mapping[str, float]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Draws a test's figures again from its tables.
+    """Regenerate repeatability figures from saved tables.
 
     Args:
         argv: The command line's arguments, without the program's name.
@@ -569,12 +570,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         0, the exit status.
     """
     parser = argparse.ArgumentParser(
-        description="Draw an L/D-max repeatability test's figures again."
+        description="Regenerate repeatability figures from saved measurements."
     )
     parser.add_argument(
         "test_dir",
         type=Path,
-        help="The test's folder: <beacon run>/repeatability/<test>.",
+        help="Report directory: <beacon run>/repeatability/<run>.",
     )
     args = parser.parse_args(argv)
     draw_report(args.test_dir)
