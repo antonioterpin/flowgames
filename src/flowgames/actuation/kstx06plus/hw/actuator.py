@@ -54,12 +54,12 @@ from typing import Any, cast
 
 import numpy as np
 
+from flowgames.actuation import trajectory
 from flowgames.actuation.actuator import (
     ActuationCommand,
     ActuationMode,
     Actuator,
 )
-from flowgames.actuation import trajectory
 from flowgames.actuation.kstx06plus.actions import (
     JointActionMap,
     offset_target,
@@ -74,7 +74,7 @@ from flowgames.can import (
 )
 from flowgames.utils import synchronized
 
-from .config import FOIL_JOINT_NODES, ActuatorConfigKstx06Plus
+from ..config import FOIL_JOINT_NODES, ActuatorConfigKstx06Plus
 from .protocol import (
     ANGLE_TAG,
     BROADCAST_ADDRESS,

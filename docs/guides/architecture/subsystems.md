@@ -79,7 +79,7 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 
 `src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
 
-The KSTX06plus foil (`hw/kstx06plus/`) reports one geometric angle per joint,
+The KSTX06plus foil reports one geometric angle per joint,
 with NaN for stale telemetry. Its actuator configuration owns joint limits,
 target-pose clearance and the over-current policy.
 
@@ -120,11 +120,16 @@ joint's velocity, acceleration and braking distance. Both backends use the
 same trajectory update and scale each streamed pose to keep the final link
 tip within the wall limit, including after a target changes during motion.
 
-**In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
+Each actuator model provides hardware and simulation backends with a shared
+configuration. Simulation selects its backend from the same component
+settings. The multielementwing simulator echoes commanded values for wiring
+checks.
 
-The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.
-
-**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint toward its latest target within velocity and acceleration limits. The KSTX06plus driver and its twin move the foil's joints together (`step_together`): with a common rate constrained by every joint's velocity and acceleration limits. From rest, joints advance by the same fraction of their travel and reach their targets together.
+The simulated KSTX06plus sends the foil's chord, span and profile at each
+updated pose to the water channel. Both backends use the same joint limits,
+pose constraints and trajectory update. The hardware configuration also
+validates mounting signs so commanded and measured angles use the same
+geometric convention.
 
 ---
 

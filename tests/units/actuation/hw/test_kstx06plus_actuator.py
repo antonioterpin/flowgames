@@ -19,14 +19,16 @@ import numpy as np
 import pytest
 
 from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
-from flowgames.actuation.kstx06plus.hw.actuator import (
-    SETPOINT_PERIOD_S,
-    ActuatorKstx06Plus,
-)
+from flowgames.actuation.kstx06plus import wall as wall_module
+from flowgames.actuation.kstx06plus.actions import JointActionMap
 from flowgames.actuation.kstx06plus.config import (
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
+)
+from flowgames.actuation.kstx06plus.hw.actuator import (
+    SETPOINT_PERIOD_S,
+    ActuatorKstx06Plus,
 )
 from flowgames.actuation.kstx06plus.hw.protocol import (
     SET_ANGLE_TAG,
@@ -39,9 +41,7 @@ from flowgames.actuation.kstx06plus.hw.protocol import (
     arbitration_id,
     parse_arbitration_id,
 )
-from flowgames.actuation.shared import kstx06plus_wall as wall_module
 from flowgames.actuation.kstx06plus.kinematics import link_tip_mm
-from flowgames.actuation.kstx06plus.actions import JointActionMap
 from flowgames.actuation.kstx06plus.wall import (
     project_into_wall,
     scale_into_wall,

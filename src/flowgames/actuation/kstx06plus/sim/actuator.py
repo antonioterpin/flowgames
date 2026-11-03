@@ -30,22 +30,22 @@ from typing import Any, cast
 import numpy as np
 
 from flowgames import settings
+from flowgames.actuation import trajectory
 from flowgames.actuation.actuator import (
     ActuationCommand,
     Actuator,
 )
-from flowgames.actuation.kstx06plus.hw.actuator import SETPOINT_PERIOD_S
-from flowgames.actuation.kstx06plus.config import (
-    FOIL_JOINT_NODES,
-    ActuatorConfigKstx06Plus,
-)
-from flowgames.actuation import trajectory
+from flowgames.actuation.ideal import ActuatorSim
 from flowgames.actuation.kstx06plus.actions import (
     JointActionMap,
     offset_target,
 )
+from flowgames.actuation.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    ActuatorConfigKstx06Plus,
+)
+from flowgames.actuation.kstx06plus.hw.actuator import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.wall import SoftWall, step_pose
-from flowgames.actuation.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
 from .foil import N_JOINTS, foil_shape
