@@ -11,6 +11,7 @@ per-app code stays a thin description of *what* runs, not *how* it is wired.
 from __future__ import annotations
 
 import socket
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -297,21 +298,25 @@ def force_kill_spawned(env: Any, *, tag: str) -> None:
 
     Args:
         env: The environment whose spawned processes to reap.
-        tag: Short entry-point label prefixed to the stdout reap messages.
+        tag: Short entry-point label prefixed to the stderr recovery messages.
     """
     processes = getattr(getattr(env, "state", None), "processes", {}) or {}
     if not processes:
         return
-    # stdout, not goggles: the reap below SIGKILLs process trees that can
-    # contain the goggles host, and ``gg.finish()`` runs right after. See
-    # the logging rule in docs/standards/code-organization.md.
-    print(f"[{tag}] reaping {len(processes)} spawned process(es)...")
+    # The reaper can kill the logging host; write directly to stderr.
+    print(
+        f"[{tag}] reaping {len(processes)} spawned process(es)...",
+        file=sys.stderr,
+    )
     for name, process in processes.items():
         pid = getattr(process, "pid", None)
         try:
             process.kill()
         except Exception as exc:  # never let cleanup raise out of finally
-            print(f"[{tag}] portal kill of '{name}' failed: {exc}")
+            print(
+                f"[{tag}] portal kill of '{name}' failed: {exc}",
+                file=sys.stderr,
+            )
         if pid:
             _sigkill_tree(pid, name, tag=tag)
             # Unregister verifies exit; an attempted SIGKILL alone is not proof.
@@ -325,7 +330,9 @@ def _sigkill_tree(pid: int, name: str, *, tag: str) -> None:
     except psutil.NoSuchProcess:
         return  # already gone; nothing to kill
     except psutil.Error as exc:
-        print(f"[{tag}] accessing process '{name}' failed: {exc}")
+        print(
+            f"[{tag}] accessing process '{name}' failed: {exc}", file=sys.stderr
+        )
         return  # no valid process handle; let the outer reap continue
 
     try:
@@ -337,7 +344,10 @@ def _sigkill_tree(pid: int, name: str, *, tag: str) -> None:
     except psutil.NoSuchProcess:
         return  # exited after lookup; nothing remains to kill
     except psutil.Error as exc:  # AccessDenied/Zombie: still kill the root
-        print(f"[{tag}] enumerating tree of '{name}' failed: {exc}")
+        print(
+            f"[{tag}] enumerating tree of '{name}' failed: {exc}",
+            file=sys.stderr,
+        )
         children = []
     for victim in [*children, proc]:
         try:
@@ -346,5 +356,6 @@ def _sigkill_tree(pid: int, name: str, *, tag: str) -> None:
             pass
         except Exception as exc:
             print(
-                f"[{tag}] SIGKILL of '{name}' (pid {victim.pid}) failed: {exc}"
+                f"[{tag}] SIGKILL of '{name}' (pid {victim.pid}) failed: {exc}",
+                file=sys.stderr,
             )

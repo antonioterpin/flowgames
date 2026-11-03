@@ -39,7 +39,7 @@ repos:
         additional_dependencies: ["prettier@3.4.2"]
         types_or: [javascript, css, html]
       - id: no-console-handler-outside-logging
-        name: no-console-handler-outside-logging
+        name: logging-conventions
         # language: script (not system + `uv run`) so the check also runs in
         # the code-style CI job, which installs pre-commit only. The scanner
         # is stdlib-only, so it needs no project environment.

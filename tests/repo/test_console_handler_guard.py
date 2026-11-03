@@ -49,6 +49,76 @@ def test_repository_has_no_stray_console_handler(checker: ModuleType) -> None:
     )
 
 
+def test_repository_routes_runtime_diagnostics_to_loggers(
+    checker: ModuleType,
+) -> None:
+    """Keep direct output within the reviewed CLI and recovery functions."""
+    assert not checker.find_print_violations(
+        checker.default_paths()
+    ), "Runtime diagnostics must use the existing logger"
+
+
+@pytest.mark.parametrize(
+    ("relative", "source", "lines"),
+    [
+        ("src/flowgames/node.py", "print('status')", [1]),
+        ("src/flowgames/node.py", "builtins.print('status')", [1]),
+        ("src/flowgames/node.py", "text = 'print(status)'", []),
+        ("scripts/report.py", "print('result')", []),
+        ("src/flowgames/pids.py", "def main():\n    print('result')", []),
+        ("src/flowgames/pids.py", "def watch():\n    print('status')", [2]),
+        (
+            "src/flowgames/node.py",
+            "def main():\n    print('status')",
+            [2],
+        ),
+        (
+            "src/flowgames/loadcell/hw/cli/commands.py",
+            "class Terminal:\n    def say(self):\n        print('result')",
+            [],
+        ),
+        (
+            "src/flowgames/pids.py",
+            "def main():\n    async def watch():\n        print('status')",
+            [3],
+        ),
+    ],
+)
+def test_print_exceptions_are_scoped(
+    checker: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative: str,
+    source: str,
+    lines: list[int],
+) -> None:
+    """Exceptions apply to specific paths and functions, including methods."""
+    monkeypatch.setattr(checker, "REPO_ROOT", tmp_path)
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+    assert checker.find_print_violations([path]) == [
+        (path, line) for line in lines
+    ], "Only reviewed output functions may print"
+
+
+def test_runtime_print_fails_the_hook(
+    checker: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The hook reports runtime printing as an error with its location."""
+    monkeypatch.setattr(checker, "REPO_ROOT", tmp_path)
+    path = tmp_path / "src" / "node.py"
+    path.parent.mkdir()
+    path.write_text("print('progress')", encoding="utf-8")
+
+    assert checker.main([str(path)]) == 1, "A runtime print must fail the hook"
+    assert f"{path}:1:" in capsys.readouterr().err, "Report the offending line"
+
+
 def test_canonical_module_is_exempt_and_still_builds_one(
     checker: ModuleType,
 ) -> None:
