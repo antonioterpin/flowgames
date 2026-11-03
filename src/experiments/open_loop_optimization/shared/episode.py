@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from experiments.open_loop_optimization.shared.solvers.base import (
+from experiments.open_loop_optimization.shared.solver_types import (
     Params,
     TeamScores,
 )
+from experiments.shared.agents.episode import Policy, episode_steps
 
 
 class IncompleteEpisodeError(Exception):
@@ -27,7 +28,7 @@ class EpisodeEvaluator:
         self,
         env: Any,
         *,
-        policy: Callable[[Params, int], dict[str, Any]],
+        policy: Callable[[Params], Policy],
         summarize: Callable[[Sequence[dict[str, Any]]], TeamScores],
         settle_steps: int,
         window_steps: int,
@@ -36,7 +37,7 @@ class EpisodeEvaluator:
 
         Args:
             env: Gymnasium experiment environment.
-            policy: Map parameters and episode step index to an action.
+            policy: Build an open-loop policy from trial parameters.
             summarize: Compute named scores from the measurement window.
             settle_steps: Steps before recording observations.
             window_steps: Number of observations to record.
@@ -66,22 +67,16 @@ class EpisodeEvaluator:
         Raises:
             IncompleteEpisodeError: If termination interrupts measurement.
         """
-        self.env.reset()
         observations: list[dict[str, Any]] = []
-        step = 0
-        while True:
-            observation, _, terminated, truncated, _ = self.env.step(
-                self.policy(params, step)
-            )
-            if terminated or truncated:
-                break
+        for step, sample in enumerate(
+            episode_steps(self.env, self.policy(params))
+        ):
             if (
                 self.settle_steps
                 <= step
                 < self.settle_steps + self.window_steps
             ):
-                observations.append(observation)
-            step += 1
+                observations.append(sample.observation)
         if len(observations) != self.window_steps:
             raise IncompleteEpisodeError(
                 "The episode ended before the measurement window completed."

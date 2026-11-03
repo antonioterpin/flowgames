@@ -153,8 +153,9 @@ BEACON uses the same `run(evaluator)` interface and solver registry.
 The `beacon` preset requires parameter bounds (`solver.params`) and the
 score names to explore (`solver.outputs`). Output names must be nonempty
 and distinct. The evaluator controls whether each measurement uses a
-subprocess or an existing experiment session. The foil agent uses a persistent session
-so the load cell tares once before the flow starts. See
+new experiment process or another episode in the running experiment.
+The foil agent keeps the devices running between evaluations, so the load
+cell tares once before the flow starts. See
 [BEACON on the morphing foil](#beacon-on-the-morphing-foil).
 
 For a drag-only search, set `solver.outputs=[drag_mn]` and provide an
@@ -164,10 +165,15 @@ list; parameter and output dimensions are independent. Every configured
 output must be finite for a trial to enter the model. An incomplete trial
 is still recorded and counts toward the budget.
 
-The foil's boundary report is specific to two-dimensional outcomes. It is
-separate from the solver; searches in other dimensions still produce trial
-records, predictions and Goggles metrics. Joint posterior sampling builds
-a covariance matrix over candidates and outputs, so larger output spaces
+Boundary geometry is available independently through
+`flowgames.geometry.boundary.find_boundary(points)`, for point clouds in two
+or more dimensions. It returns boundary faces, enclosed area or volume in
+the input units, and connectivity and convex-hull checks. In two dimensions,
+vertices follow the boundary loop; in higher dimensions, faces describe the
+surface. The foil report adds lift/drag plots and trial metadata. Searches
+in other dimensions also produce trial records, predictions and Goggles
+metrics. Joint posterior sampling builds a covariance matrix over candidates
+and outputs, so larger output spaces
 may require a smaller `candidate_pool_size` to fit available memory.
 
 All solvers share the same `Evaluator` interface
@@ -470,9 +476,12 @@ completed trial. Pending proposals are excluded from later suggestions and
 count toward the budget; model-based selection waits for the initial sample.
 This allows callers to schedule evaluations independently. The standard
 `run(evaluator)` method uses these functions sequentially and logs each result.
-The shared `EpisodeEvaluator` accepts a parameterized policy and a function
-that summarizes observations, so other experiments can supply their own
-actions and scores.
+The shared `EpisodeEvaluator` builds a policy from each proposal and
+summarizes its measurement window. It uses the same `episode_steps` runner
+as the fixed-pose and sinusoidal oracle agents: one reset, actions until
+episode completion, and exclusion of the repeated terminal sample. A foil
+pose uses `constant_policy`; time-varying policies receive the episode step
+index. Other experiments supply their own actions and score reduction.
 
 Search and numerical defaults are defined in the shared
 [`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
@@ -515,5 +524,8 @@ images. The following files are also exported for analysis:
 - [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
 - [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
 - [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
-- [`shared/boundary.py`](../../../src/experiments/open_loop_optimization/shared/boundary.py)--Boundary estimation and reporting for two outputs.
-- [`foil_v1/`](../../../src/experiments/open_loop_optimization/foil_v1/)--Foil search configuration and experiment agent.
+- [`geometry/boundary.py`](../../../src/flowgames/geometry/boundary.py)--Boundary faces and enclosed volume for multidimensional point clouds.
+- [`shared/boundary_report.py`](../../../src/experiments/open_loop_optimization/shared/boundary_report.py)--Lift/drag tables and plots.
+- [`agents/episode.py`](../../../src/experiments/shared/agents/episode.py)--Episode execution shared by open-loop evaluators and oracle agents.
+- [`foil_v1/config.py`](../../../src/experiments/open_loop_optimization/foil_v1/config.py)--Foil parameter bounds and solver configuration.
+- [`foil_v1/agent.py`](../../../src/experiments/open_loop_optimization/foil_v1/agent.py)--Foil actions, score reduction and agent launcher.

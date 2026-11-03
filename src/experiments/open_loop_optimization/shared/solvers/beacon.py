@@ -161,36 +161,66 @@ class BeaconSolverConfig:
             )
         if len(set(self.outputs)) != len(self.outputs):
             raise ValueError("outputs must contain unique score names.")
+        self._validate_grid()
+        self._validate_counts()
+        if not math.isfinite(self.gp_lr) or self.gp_lr <= 0:
+            raise ValueError(
+                f"gp_lr must be finite and positive, got {self.gp_lr}."
+            )
+
+    def _validate_grid(self) -> None:
+        """Require finite, increasing bounds aligned with the grid spacing."""
         if not self.params:
             raise ValueError("BEACON needs at least one parameter.")
-        if not self.grid_step > 0:
+        if not math.isfinite(self.grid_step) or self.grid_step <= 0:
             raise ValueError(
-                f"grid_step must be positive, got {self.grid_step}."
+                f"grid_step must be finite and positive, got {self.grid_step}."
             )
         for name, box in self.params.items():
             low, high = float(box["low"]), float(box["high"])
-            if not low < high:
+            if not (math.isfinite(low) and math.isfinite(high) and low < high):
                 raise ValueError(
-                    f"{name}: low must be below high, got {low} and {high}."
+                    f"{name}: bounds must be finite and low below high, "
+                    f"got {low} and {high}."
                 )
             steps = (high - low) / self.grid_step
-            if not math.isclose(steps, round(steps), abs_tol=1e-9):
+            if not math.isfinite(steps) or not math.isclose(
+                steps, round(steps), abs_tol=1e-9
+            ):
                 raise ValueError(
                     f"{name}: [{low}, {high}] is not a whole number of grid "
                     f"steps of {self.grid_step}."
+                )
+
+    def _validate_counts(self) -> None:
+        """Require integer evaluation counts and a reproducible seed."""
+        for name in (
+            "budget",
+            "init_size",
+            "novelty_k",
+            "candidate_pool_size",
+            "gp_n_iter",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 1
+            ):
+                raise ValueError(
+                    f"{name} must be a positive integer, got {value}."
                 )
         if not 2 <= self.init_size <= self.budget:
             raise ValueError(
                 f"init_size must be between 2 and budget ({self.budget}), "
                 f"got {self.init_size}."
             )
-        for name in ("novelty_k", "candidate_pool_size", "gp_n_iter"):
-            if getattr(self, name) < 1:
-                raise ValueError(
-                    f"{name} must be at least 1, got {getattr(self, name)}."
-                )
-        if not self.gp_lr > 0:
-            raise ValueError(f"gp_lr must be positive, got {self.gp_lr}.")
+        if (
+            isinstance(self.seed, bool)
+            or not isinstance(self.seed, int)
+            or self.seed < 0
+        ):
+            raise ValueError("seed must be a nonnegative integer.")
 
 
 def novelty_score(

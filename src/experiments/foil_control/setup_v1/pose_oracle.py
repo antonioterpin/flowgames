@@ -24,6 +24,7 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
+from experiments.shared.agents.episode import constant_policy, episode_steps
 from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -86,30 +87,20 @@ def launch_pose_oracle(
     env = make_env(env_wrapper_config, agents_config, network_config)
     episode = 0
     try:
-        env.reset()
-        rewards: list[float] = []
+        policy = constant_policy({action_topic: action})
         while True:
-            _, reward, terminated, truncated, _ = env.step(
-                {action_topic: action.copy()}
+            rewards = [sample.reward for sample in episode_steps(env, policy)]
+            summary = episode_summary(episode, rewards)
+            logger.info(
+                f"pose oracle episode {episode}: mean reward "
+                f"{summary['mean_reward']:+.3f}, settled "
+                f"{summary['settled_mean_reward']:+.3f}, over "
+                f"{summary['steps']} steps"
             )
-            if not (terminated or truncated):
-                rewards.append(float(reward))
-            else:
-                # The step that ends an episode brings no new reward: the
-                # wrapper repeats the last one, so it is not counted.
-                summary = episode_summary(episode, rewards)
-                logger.info(
-                    f"pose oracle episode {episode}: mean reward "
-                    f"{summary['mean_reward']:+.3f}, settled "
-                    f"{summary['settled_mean_reward']:+.3f}, over "
-                    f"{summary['steps']} steps"
-                )
-                if summary_path is not None:
-                    with Path(summary_path).open("a") as file:
-                        file.write(json.dumps(summary) + "\n")
-                episode += 1
-                env.reset()
-                rewards = []
+            if summary_path is not None:
+                with Path(summary_path).open("a") as file:
+                    file.write(json.dumps(summary) + "\n")
+            episode += 1
     except FlowGamesRunDoneError:
         logger.info(f"pose oracle run over after {episode} episode(s).")
     finally:

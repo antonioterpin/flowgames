@@ -328,12 +328,15 @@ def test_the_agent_launches_through_its_registered_launcher(
     ), f"{agent_type}'s launcher must be registered"
 
 
-def test_dreamer_is_imported_only_when_launched() -> None:
-    """Building a run's launchers must not load the DreamerV3 fork."""
+def test_solver_and_learners_are_imported_only_when_launched() -> None:
+    """Building launchers must not load the solvers or learning backends."""
     probe = (
         "import sys\n"
         "import experiments.foil_control.setup_v1.launcher_fns\n"
-        "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
+        "print(sorted({'dreamerv3', 'embodied', "
+        "'experiments.open_loop_optimization.shared.solvers.beacon', "
+        "'experiments.open_loop_optimization.shared.boundary_report'} "
+        "& set(sys.modules)))\n"
     )
 
     loaded = (
@@ -347,7 +350,9 @@ def test_dreamer_is_imported_only_when_launched() -> None:
         .splitlines()[-1]
     )
 
-    assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
+    assert (
+        loaded == "[]"
+    ), f"Agent dependencies load only at launch, got {loaded}"
 
 
 def test_an_unknown_agent_type_is_refused() -> None:

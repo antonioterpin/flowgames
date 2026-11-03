@@ -15,7 +15,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-from experiments.open_loop_optimization.foil_v1 import session
+from experiments.open_loop_optimization.foil_v1 import agent
 from experiments.open_loop_optimization.shared.episode import (
     IncompleteEpisodeError,
 )
@@ -106,9 +106,9 @@ def _launch(
     monkeypatch: pytest.MonkeyPatch, env: _FakeEnv, config: dict[str, Any]
 ) -> None:
     """Run the agent on the fake environment."""
-    monkeypatch.setattr(session, "make_env", lambda *args: env)
+    monkeypatch.setattr(agent, "make_env", lambda *args: env)
     # The fake environment ignores both configs.
-    session.launch_beacon_agent(
+    agent.launch_beacon_agent(
         config, agents_config=cast(Any, None), network_config=cast(Any, None)
     )
 
@@ -119,7 +119,7 @@ def _launch(
 def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
     """Compute force statistics from the averaging window only."""
     env = _FakeEnv(episode_steps=7)
-    evaluate = session.pose_evaluator(
+    evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -149,7 +149,7 @@ def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
 def test_pose_actions_use_configured_joint_scales() -> None:
     """Narrowed actuator limits must not change the requested geometric pose."""
     env = _FakeEnv(episode_steps=10)
-    evaluator = session.pose_evaluator(
+    evaluator = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -163,10 +163,10 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     ), "Normalize by configured angle limits"
 
 
-def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
+def test_an_episode_that_ends_mid_pose_ends_the_search() -> None:
     """Episode termination interrupts the current pose evaluation."""
     env = _FakeEnv(episode_steps=4)
-    evaluate = session.pose_evaluator(
+    evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -179,9 +179,9 @@ def test_an_episode_that_ends_mid_pose_ends_the_campaign() -> None:
 
 
 # --------------------------------------------------------------------- #
-# The campaign
+# The search
 # --------------------------------------------------------------------- #
-def test_a_campaign_measures_each_pose_in_its_own_episode(
+def test_a_search_measures_each_pose_in_its_own_episode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A completed search writes reports, terminates the episode and closes."""

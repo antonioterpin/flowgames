@@ -18,8 +18,8 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.foil_v1 import campaign
-from experiments.open_loop_optimization.shared.boundary import (
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.shared.boundary_report import (
     write_boundary_report,
 )
 from experiments.open_loop_optimization.shared.episode import (
@@ -32,6 +32,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     TeamScores,
     Trial,
 )
+from experiments.shared.agents.episode import Policy, constant_policy
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
@@ -70,14 +71,16 @@ def pose_evaluator(
         and their standard deviations.
     """
     scales = np.asarray(
-        campaign.load_foil_config().max_angle_deg
+        foil_config.load_foil_config().max_angle_deg
         if max_angle_deg is None
         else max_angle_deg
     )
 
-    def policy(params: Params, _: int) -> dict[str, Any]:
-        angles = np.array([float(params[j]) for j in campaign.JOINTS])
-        return {action_topic: (angles / scales).astype(np.float32)}
+    def policy(params: Params) -> Policy:
+        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
+        return constant_policy(
+            {action_topic: (angles / scales).astype(np.float32)}
+        )
 
     def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
         forces = np.array([obs[forces_topic] for obs in observations])
@@ -120,7 +123,7 @@ def launch_beacon_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
@@ -168,7 +171,7 @@ def _report(artifacts_dir: Path, start_size: int) -> None:
     try:
         write_boundary_report(
             trials=trials,
-            outputs=list(campaign.OUTPUTS),
+            outputs=list(foil_config.OUTPUTS),
             out_dir=artifacts_dir,
             start_size=start_size,
         )
