@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.replay.shared.agents.replay.launcher import ReplayPolicy
 from tests.support.fake_portal import FakePortalClient
 
 _LAUNCHER = "experiments.replay.shared.agents.replay.launcher"
@@ -270,3 +271,101 @@ def test_motor_names_ids_length_mismatch_raises(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="'motor_names' length"):
         launch_replay_agent(config, MagicMock(), MagicMock())
+
+
+@pytest.mark.parametrize("dimensions", [1, 3])
+def test_inline_replay_supports_vector_actions_and_step_timing(
+    dimensions: int,
+) -> None:
+    """Observation steps determine phase changes even when delivery is slow."""
+    names = [f"control_{i}" for i in range(dimensions)]
+    values = [(i + 1) / dimensions for i in range(dimensions)]
+    policy = ReplayPolicy(
+        {
+            "motor_names": names,
+            "action_topic": "/controls",
+            "action_format": "vector",
+            "clock": "steps",
+            "on_exhausted": "hold",
+            "events": {
+                name: [(0, value), (2, 0.0)]
+                for name, value in zip(names, values, strict=True)
+            },
+        }
+    )
+    for step, elapsed in [(0, 0.0), (1, 30.0)]:
+        action = policy(step, elapsed)
+        assert action is not None, "Replay must produce an action"
+        np.testing.assert_allclose(action["/controls"], values)
+    action = policy(2, 40.0)
+    assert action is not None, "The final neutral action is held"
+    np.testing.assert_allclose(action["/controls"], np.zeros(dimensions))
+    restarted = policy(0, 0.0)
+    assert restarted is not None, "A new episode restarts the trajectory"
+    np.testing.assert_allclose(restarted["/controls"], values)
+
+
+def test_ready_episode_boundary_restarts_without_losing_first_command(
+    tmp_path: Path,
+) -> None:
+    """A ready response may also mark an episode boundary."""
+    values = _run(
+        "hold",
+        _trajectory(tmp_path),
+        [
+            {"ready": True, "_advance_to": 0.0},
+            {"ready": True, "_advance_to": 1.0},
+            {"ready": True, "episode_done": True, "_advance_to": 20.0},
+            {"ready": True, "_advance_to": 21.0},
+            {"run_done": True},
+        ],
+    )
+    assert values == [
+        0.0,
+        0.5,
+        0.0,
+        0.5,
+    ], "Each episode must start at its first command"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 1.01])
+def test_inline_replay_rejects_invalid_actions(value: float) -> None:
+    """Inline events receive the same range checks as trajectory files."""
+    with pytest.raises(ValueError, match="finite and in"):
+        ReplayPolicy(
+            {
+                "motor_names": ["control"],
+                "action_topic": "/controls",
+                "action_format": "vector",
+                "events": {"control": [(0, value)]},
+            }
+        )
+
+
+def test_explicit_replay_budget_finishes_the_run(tmp_path: Path) -> None:
+    """A bounded replay acknowledges shutdown instead of abandoning the env."""
+    fake = FakePortalClient(
+        [
+            {"ready": True},
+            {"episode_done": True},
+            {"run_done": True},
+        ]
+    )
+    client = MagicMock(wraps=fake)
+    client.finish_run = MagicMock()
+    agents = MagicMock()
+    agents.env_agent_rpc_port = 5555
+    config = {
+        "agent_id": "replay",
+        "action_topic": "/action",
+        "trajectory_path": str(_trajectory(tmp_path)),
+        "motor_names": ["m"],
+        "motor_ids": [7],
+        "rate_hz": 1.0,
+        "episodes": 1,
+    }
+    with patch(f"{_LAUNCHER}.portal.Client", return_value=client):
+        launch_replay_agent(config, agents, MagicMock())
+    client.finish_run.assert_called_once()
+    client.close.assert_called_once()
+    assert len(fake.actions) == 1, "No extra episode is started"

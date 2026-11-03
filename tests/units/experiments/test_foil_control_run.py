@@ -266,7 +266,7 @@ def test_beacon_reads_every_load_cell_reading_from_its_raw_log(
 
     load_cell = run.process_configs[Nodes.LOADCELL]["config"]
     agent_config = run.process_configs[Agents.AGENT_0]["config"]
-    raw_log = str(tmp_path / "loadcell_raw.csv")
+    raw_log = str(tmp_path / "loadcell_raw/log.jsonl")
     if measures:
         assert (
             load_cell.get("raw_log_path") == raw_log
@@ -313,13 +313,13 @@ def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
-        agent["launch_fn_name"] == "launch_repeatability_agent"
+        agent["launch_fn_name"] == "launch_repeatability_replay"
     ), f"agent=repeatability must run the test, got {agent}"
     config = agent["config"]
     assert config["out_dir"] == str(
         beacon_run / "repeatability" / out.name
     ), f"The report goes in the BEACON run's folder, got {config['out_dir']}"
-    raw_log = str(out / "loadcell_raw.csv")
+    raw_log = str(out / "loadcell_raw/log.jsonl")
     load_cell = run.process_configs[Nodes.LOADCELL]["config"]
     assert (
         load_cell.get("raw_log_path") == config["raw_log_path"] == raw_log
@@ -329,7 +329,7 @@ def test_a_repeatability_test_reports_into_its_beacon_runs_folder(
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
     ) == (
-        config["trials"],
+        config["episodes"],
         sum(
             config[k] for k in ("settle_steps", "window_steps", "neutral_steps")
         )
@@ -770,12 +770,12 @@ def test_a_repeatability_test_measures_beacons_best_pose_again(
     assert all(
         int(s["n_readings"]) > window_steps for s in summary
     ), f"Every reading of a window, past its {window_steps} steps: {summary}"
-    test = json.loads((out / "test.json").read_text())
+    test = json.loads((out / "artifacts/test_0.json").read_text())
     assert test["beacon_run"] == str(beacon_run), f"Got {test}"
     for name in ("ldmax_repeatability.png", "ldmax_repeatability_ld.png"):
         assert (out / name).stat().st_size > 0, f"{name} must be drawn"
     assert (
-        test_run / "loadcell_raw.csv"
+        test_run / "loadcell_raw/log.jsonl"
     ).stat().st_size > 0, "The test's run keeps every reading"
 
 

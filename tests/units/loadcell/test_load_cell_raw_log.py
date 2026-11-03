@@ -1,16 +1,18 @@
 """Tests for raw load-cell recording and timed window retrieval.
 
-Cover CSV append behavior, NaN preservation, growing files, window timing,
+Cover Goggles records, NaN preservation, growing files, window timing,
 partial lines and timeout errors.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
 from pathlib import Path
 
+import goggles as gg
 import numpy as np
 import pytest
 
@@ -27,31 +29,39 @@ def _write(path: Path, rows: list[tuple[float, float, float]]) -> None:
     for time_s, lift, drag in rows:
         writer.write(time_s, np.array([lift, drag]))
     writer.close()
+    gg.finish()
 
 
-def test_the_log_has_a_header_then_one_row_per_reading(tmp_path: Path) -> None:
-    """Time, lift, drag; a lost reading kept as NaN; reopening appends."""
-    path = tmp_path / "run" / "loadcell_raw.csv"
+def test_the_log_appends_one_metric_event_per_reading(tmp_path: Path) -> None:
+    """Goggles retains timestamps and NaNs across recorder reopenings."""
+    path = tmp_path / "run" / "loadcell_raw/log.jsonl"
 
     _write(path, [(10.5, 1.25, -2.0), (10.51, math.nan, math.nan)])
     _write(path, [(10.52, 3.0, 4.0)])
 
-    lines = path.read_text().splitlines()
-    assert (
-        lines[0] == ",".join(RAW_LOG_COLUMNS) == "time_s,lift_mn,drag_mn"
-    ), f"One header, the columns' names, got {lines[0]!r}"
-    assert lines[1:] == [
-        "10.5,1.25,-2.0",
-        "10.51,nan,nan",
-        "10.52,3.0,4.0",
-    ], f"One row per reading, in order, the lost one as NaN: {lines}"
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    rows = [
+        [event["payload"][key] for key in RAW_LOG_COLUMNS] for event in events
+    ]
+    np.testing.assert_allclose(
+        rows,
+        [
+            [10.5, 1.25, -2.0],
+            [10.51, math.nan, math.nan],
+            [10.52, 3.0, 4.0],
+        ],
+        equal_nan=True,
+    )
+    assert all(
+        event["kind"] == "metric" for event in events
+    ), "Use Goggles metric records"
 
 
 def test_a_window_holds_every_reading_that_arrived_in_it(
     tmp_path: Path,
 ) -> None:
     """From its start to its end, both included, timed from its start."""
-    path = tmp_path / "raw.csv"
+    path = tmp_path / "raw/log.jsonl"
     _write(path, [(float(t), float(t), 10.0 * t) for t in range(10)])
 
     window = RawReadings(path, wait_s=0.1).window(3.0, 6.0)
@@ -69,7 +79,7 @@ def test_a_window_holds_every_reading_that_arrived_in_it(
 
 def test_windows_are_read_in_order_as_the_log_grows(tmp_path: Path) -> None:
     """Each window reads only what the log gained since the last."""
-    path = tmp_path / "raw.csv"
+    path = tmp_path / "raw/log.jsonl"
     _write(path, [(1.0, 1.0, 1.0), (2.0, 2.0, 2.0), (3.0, 3.0, 3.0)])
     readings = RawReadings(path, wait_s=0.1)
 
@@ -87,17 +97,25 @@ def test_a_window_waits_for_its_last_reading(tmp_path: Path) -> None:
     The window is complete once a reading from after its end is in the
     log: the readings arrive in order.
     """
-    path = tmp_path / "raw.csv"
-    _write(path, [(1.0, 1.0, 1.0), (2.0, 2.0, 2.0)])
-    late = threading.Timer(
-        0.05, _write, args=(path, [(3.5, 3.5, 3.5), (4.5, 4.5, 4.5)])
-    )
-    late.start()
+    path = tmp_path / "raw/log.jsonl"
+    writer = RawLogWriter(path)
+    writer.write(1.0, np.array([1.0, 1.0]))
+    writer.write(2.0, np.array([2.0, 2.0]))
 
+    def append_late() -> None:
+        writer.write(3.5, np.array([3.5, 3.5]))
+        writer.write(4.5, np.array([4.5, 4.5]))
+
+    late = threading.Timer(0.05, append_late)
+    late.start()
     started = time.monotonic()
-    window = RawReadings(path, wait_s=2.0).window(1.0, 4.0)
-    waited = time.monotonic() - started
-    late.join()
+    try:
+        window = RawReadings(path, wait_s=2.0).window(1.0, 4.0)
+        waited = time.monotonic() - started
+    finally:
+        late.join()
+        writer.close()
+        gg.finish()
 
     assert window[:, 1].tolist() == [
         1.0,
@@ -109,7 +127,7 @@ def test_a_window_waits_for_its_last_reading(tmp_path: Path) -> None:
 
 def test_a_window_stops_waiting_after_wait_s(tmp_path: Path) -> None:
     """An incomplete window must not be scored as a complete measurement."""
-    path = tmp_path / "raw.csv"
+    path = tmp_path / "raw/log.jsonl"
     _write(path, [(1.0, 1.0, 1.0)])
 
     started = time.monotonic()
@@ -122,24 +140,41 @@ def test_a_window_stops_waiting_after_wait_s(tmp_path: Path) -> None:
 
 def test_a_missing_log_times_out(tmp_path: Path) -> None:
     """A missing raw log is reported instead of returning an empty score."""
-    with pytest.raises(TimeoutError, match=r"missing\.csv"):
-        RawReadings(tmp_path / "missing.csv", wait_s=0.01).window(0.0, 1.0)
+    with pytest.raises(TimeoutError, match=r"missing/log\.jsonl"):
+        RawReadings(tmp_path / "missing/log.jsonl", wait_s=0.01).window(
+            0.0, 1.0
+        )
 
 
 def test_a_half_written_line_is_left_for_the_next_window(
     tmp_path: Path,
 ) -> None:
     """A line read before its end is written is read once it is whole."""
-    path = tmp_path / "raw.csv"
+    path = tmp_path / "raw/log.jsonl"
     _write(path, [(1.0, 1.0, 1.0)])
+    event = json.dumps(
+        {
+            "kind": "metric",
+            "payload": {"time_s": 2.0, "lift_mn": 2.0, "drag_mn": 2.0},
+        }
+    )
     with path.open("a") as f:
-        f.write("2.0,2.0")
+        f.write(event[:20])
     readings = RawReadings(path, wait_s=0.01)
 
     with pytest.raises(TimeoutError):
         readings.window(0.0, 1.5)
     with path.open("a") as f:
-        f.write(",2.0\n3.0,3.0,3.0\n")
+        f.write(event[20:] + "\n")
+        f.write(
+            json.dumps(
+                {
+                    "kind": "metric",
+                    "payload": {"time_s": 3.0, "lift_mn": 3.0, "drag_mn": 3.0},
+                }
+            )
+            + "\n"
+        )
     second = readings.window(0.0, 2.5)
 
     assert second[:, 1].tolist() == [
@@ -154,4 +189,4 @@ def test_the_wait_must_be_a_positive_time(
 ) -> None:
     """A window must be able to wait for its last reading, but not forever."""
     with pytest.raises(ValueError, match="wait_s"):
-        RawReadings(tmp_path / "raw.csv", wait_s=wait_s)
+        RawReadings(tmp_path / "raw/log.jsonl", wait_s=wait_s)

@@ -76,8 +76,8 @@ class LoadCellConfig(gg.PrettyConfig):
         sim_noise_mn: In simulation, the standard deviation of the noise
             added to lift and drag, in mN; none by default. The setup at
             rest measured about 0.7 and 1.2.
-        raw_log_path: Optional CSV of unfiltered readings, including NaNs,
-            with monotonic arrival timestamps. See
+        raw_log_path: Optional Goggles event file of raw readings, with NaNs
+            and monotonic arrival timestamps. See
             ``flowgames.loadcell.raw_log``.
     """
 

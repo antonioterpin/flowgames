@@ -4,35 +4,19 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
     TeamScores,
 )
-from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+from experiments.shared.episodes import (
+    IncompleteEpisodeError,
+    MeasurementWindow,
+    run_episode,
+)
 
-
-class IncompleteEpisodeError(Exception):
-    """An episode ended before its measurement window completed."""
-
-
-@dataclass(frozen=True)
-class MeasurementWindow:
-    """Observations and monotonic timestamps from a completed window.
-
-    Attributes:
-        observations: Nonterminal observations from measurement steps.
-        timestamps: Time each observation was received.
-        start_s: Time immediately before the first measurement step.
-        end_s: Time immediately after the last measurement step.
-    """
-
-    observations: list[dict[str, Any]]
-    timestamps: list[float]
-    start_s: float
-    end_s: float
+__all__ = ["EpisodeEvaluator", "IncompleteEpisodeError", "MeasurementWindow"]
 
 
 class EpisodeEvaluator:
@@ -105,35 +89,10 @@ class EpisodeEvaluator:
             IncompleteEpisodeError: If termination interrupts measurement.
             FlowGamesRunDoneError: If the run stops before measurement ends.
         """
-        self.env.reset()
-        observations: list[dict[str, Any]] = []
-        timestamps: list[float] = []
-        start_s = end_s = self.clock()
-        step = 0
-        while True:
-            if step == self.settle_steps:
-                start_s = self.clock()
-            try:
-                observation, _, terminated, truncated, _ = self.env.step(
-                    self.policy(params, step)
-                )
-            except FlowGamesRunDoneError:
-                if len(observations) == self.window_steps:
-                    break
-                raise
-            if terminated or truncated:
-                break
-            if (
-                self.settle_steps
-                <= step
-                < self.settle_steps + self.window_steps
-            ):
-                observations.append(observation)
-                end_s = self.clock()
-                timestamps.append(end_s)
-            step += 1
-        if len(observations) != self.window_steps:
-            raise IncompleteEpisodeError(
-                "The episode ended before the measurement window completed."
-            )
-        return MeasurementWindow(observations, timestamps, start_s, end_s)
+        return run_episode(
+            self.env,
+            lambda step, elapsed: self.policy(params, step),
+            settle_steps=self.settle_steps,
+            window_steps=self.window_steps,
+            clock=self.clock,
+        )

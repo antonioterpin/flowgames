@@ -19,6 +19,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse
 
 from experiments.foil_control.setup_v1 import repeatability
+from experiments.replay.shared.agents.replay import launcher as replay_launcher
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 _JOINTS = [f"joint_{i}" for i in range(1, 8)]
@@ -421,7 +422,7 @@ def _run_test(
         readings.path = path
         return readings
 
-    monkeypatch.setattr(repeatability, "make_env", lambda *args: env)
+    monkeypatch.setattr(replay_launcher, "make_env", lambda *args: env)
     monkeypatch.setattr(repeatability, "RawReadings", _open)
     config = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
@@ -431,13 +432,25 @@ def _run_test(
         "settle_steps": 2,
         "window_steps": 3,
         "neutral_steps": 2,
-        "trials": trials,
-        "raw_log_path": str(tmp_path / "loadcell_raw.csv"),
+        "episodes": trials,
+        "action_topic": _ACTION,
+        "motor_names": [str(i) for i in range(len(_POSE))],
+        "action_format": "vector",
+        "clock": "steps",
+        "on_exhausted": "hold",
+        "events": {
+            str(i): [(0, angle / 5.0), (5, 0.0)]
+            for i, angle in enumerate(_POSE)
+        },
+        "raw_log_path": str(tmp_path / "loadcell_raw/log.jsonl"),
         "out_dir": str(out),
         "test": _test_info(beacon_run),
     }
-    repeatability.launch_repeatability_agent(
-        config, agents_config=cast(Any, None), network_config=cast(Any, None)
+    replay_launcher.launch_replay_agent(
+        config,
+        agents_config=cast(Any, None),
+        network_config=cast(Any, None),
+        observer_factory=repeatability.RepeatabilityReport,
     )
     return beacon_run, out, readings
 
@@ -466,7 +479,7 @@ def test_each_trial_holds_the_pose_then_rests_at_neutral(
         readings.windows == 3
     ), f"One window per trial, got {readings.windows}"
     assert readings.path == str(
-        tmp_path / "loadcell_raw.csv"
+        tmp_path / "loadcell_raw/log.jsonl"
     ), f"The run's raw log: {readings.path}"
     assert env.closed, "The agent closes its environment"
 
@@ -514,7 +527,7 @@ def test_redrawing_preserves_empty_trials(tmp_path: Path) -> None:
     out = tmp_path / "report"
     windows = [np.empty((0, 3)), np.array([[0.0, np.nan, np.nan]])]
     repeatability.write_report(out, windows, _test_info(beacon_run))
-    restored = repeatability._read_windows(out / repeatability.RAW_CSV, [1, 2])
+    restored = repeatability._recorded_windows(out)
     assert len(restored) == 2, "Both trials must survive regeneration"
     assert restored[0].shape == (0, 3), "The empty trial retains its position"
     assert (out / repeatability.LD_PNG).is_file(), "Invalid data can be plotted"
@@ -549,3 +562,41 @@ def test_redrawing_from_another_directory_keeps_the_source_boundary(
     assert (
         test["beacon_run"] == source.name
     ), "Saving must not mutate caller metadata"
+
+
+def test_reports_regenerate_from_goggles_records_without_csv_exports(
+    tmp_path: Path,
+) -> None:
+    """CSV tables are derived output; Goggles retains each completed trial."""
+    beacon_run = _beacon_run(tmp_path, _TRIALS, _BOUNDARY)
+    out = tmp_path / "report"
+    repeatability.write_report(out, _windows(), _test_info(beacon_run))
+    for name in (
+        repeatability.RAW_CSV,
+        repeatability.SUMMARY_CSV,
+        repeatability.FORCES_PNG,
+        repeatability.LD_PNG,
+    ):
+        (out / name).unlink()
+    repeatability.draw_report(out)
+    restored = repeatability._recorded_windows(out)
+    for actual, expected in zip(restored, _windows(), strict=True):
+        np.testing.assert_allclose(actual, expected, equal_nan=True)
+    assert (
+        out / repeatability.SUMMARY_CSV
+    ).is_file(), "Summary CSV is recreated"
+    assert (out / repeatability.FORCES_PNG).is_file(), "Figure is recreated"
+
+
+def test_completed_trial_is_saved_when_run_stops_during_neutral_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop after measurement retains that window without another reset."""
+    env = _FakeEnv(episode_steps=7, stop_after=5)
+    _, out, readings = _run_test(tmp_path, monkeypatch, env)
+    assert readings.windows == 1, "The completed measurement survives"
+    assert (
+        len(repeatability._recorded_windows(out)) == 1
+    ), "Goggles stores the trial"
+    assert env.closed, "Replay closes its connection"
+    assert env.finished, "Replay completes shutdown"

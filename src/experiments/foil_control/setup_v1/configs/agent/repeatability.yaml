@@ -1,4 +1,4 @@
-# Repeat the pose with the highest measured lift-to-drag ratio.
+# Replay the pose with the highest measured lift-to-drag ratio.
 # Set beacon_run to its source run. Each trial settles, records raw forces,
 # then rests at neutral. Propeller signs come from the propeller preset.
 type: repeatability

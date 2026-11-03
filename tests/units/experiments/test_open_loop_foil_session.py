@@ -301,7 +301,7 @@ def test_raw_measurement_uses_the_whole_timed_window(
     tmp_path: Path, settle_steps: int, invalid: bool
 ) -> None:
     """Measure the whole raw window, excluding neutral and terminal steps."""
-    path = tmp_path / "raw.csv"
+    path = tmp_path / "raw/log.jsonl"
     writer = RawLogWriter(path)
     times = np.arange(0, 10, 0.25)
     for timestamp in times:

@@ -225,13 +225,14 @@ def test_an_agent_that_measures_gives_the_load_cell_its_raw_log() -> None:
         agent_config={},
         propellers=_PROPELLERS,
         load_cell_config=load_shared_config(
-            "load_cell", overrides={"raw_log_path": "out/loadcell_raw.csv"}
+            "load_cell",
+            overrides={"raw_log_path": "out/loadcell_raw/log.jsonl"},
         ),
     )[Nodes.LOADCELL]
 
     expected = {
         **load_shared_config("load_cell"),
-        "raw_log_path": "out/loadcell_raw.csv",
+        "raw_log_path": "out/loadcell_raw/log.jsonl",
     }
     assert (
         process["config"] == expected

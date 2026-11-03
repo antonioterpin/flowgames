@@ -18,7 +18,7 @@ _AGENT_LAUNCHERS: dict[str, str] = {
     "dreamer": "launch_dreamer_agent",
     "beacon": "launch_beacon_agent",
     "oracle": "launch_pose_oracle",
-    "repeatability": "launch_repeatability_agent",
+    "repeatability": "launch_repeatability_replay",
 }
 
 

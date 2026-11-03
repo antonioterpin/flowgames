@@ -55,7 +55,7 @@ _LOG_TAG: str = "foil_control"
 
 # The pose oracle's per-episode summary, in the run's output folder.
 ORACLE_SUMMARY: str = "oracle_episodes.jsonl"
-RAW_LOADCELL_LOG = "loadcell_raw.csv"
+RAW_LOADCELL_LOG = "loadcell_raw/log.jsonl"
 _MEASURING_AGENTS = frozenset({"beacon", "repeatability"})
 
 
@@ -106,7 +106,7 @@ def _agent_config(
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Rate of the slowest observed publisher, capped by polling.
         foil_config: Resolved actuator settings shared with the foil node.
-        raw_log_path: Optional CSV of unfiltered load-cell readings.
+        raw_log_path: Optional Goggles event file of raw force readings.
 
     Returns:
         The agent's process config.

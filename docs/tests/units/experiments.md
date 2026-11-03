@@ -66,7 +66,8 @@
 | `test_foil_control_optimum.py` | Reference pose search against a known objective, bounded by the default joint travel. Checks reproducibility, scoring through the simulated force law and command-line output; NeuralFoil checks run when the simulation extra is installed. |
 | `test_foil_control_oracle.py` | Pose validation and per-joint action scaling, episode summaries, shutdown, launcher registration and the reference-pose preset. Oracle poses must satisfy the actuator tip limit. |
 | `test_foil_control_run.py` | Agent selection, device configuration, timing and output paths. Checks consistent joint limits across the driver and agents, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover oracle, BEACON and repeatability runs, including raw measurement windows and local reward logs with W&B disabled. |
-| `test_foil_repeatability.py` | Best-pose selection, repeat measurements, per-trial statistics, report tables and figures, and interrupted runs. |
+| `test_shared_episodes.py` | Playback starts at zero elapsed time, and measurement windows exclude repeated terminal observations. |
+| `test_foil_repeatability.py` | Best-pose selection, shared replay execution, Goggles trial records, report exports, and interrupted runs. |
 | `test_foil_device_configs.py` | Shared foil and load-cell settings through their runtime parsers: joint addresses and signs, travel and motion limits, load-cell calibration settings, feedback rates, startup tare and force averaging. Rejects unrecognized configuration keys. |
 | `test_wandb_ownership.py` | Neither shared driver (`run_flowgames_experiment`, `run_trial`) attaches a W&B handler of its own: each hands the environment its run identity and extras through `env_config`, so a run has exactly one handler and one W&B run. |
 

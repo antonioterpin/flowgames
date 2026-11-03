@@ -14,6 +14,7 @@ readings through the same callback the driver would call.
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
+import goggles as gg
 import numpy as np
 import pytest
 from tinyros import TinyNetworkConfig
@@ -464,10 +466,14 @@ def test_stop_survives_a_load_cell_that_will_not_close(
 # The raw log
 # --------------------------------------------------------------------- #
 def _raw_rows(path: Path) -> list[list[float]]:
-    """The raw log's readings: time, lift, drag."""
+    """Read recorded Goggles metrics after draining the test transport."""
+    gg.finish()
     return [
-        [float(v) for v in line.split(",")]
-        for line in path.read_text().splitlines()[1:]
+        [
+            json.loads(line)["payload"][key]
+            for key in ("time_s", "lift_mn", "drag_mn")
+        ]
+        for line in path.read_text().splitlines()
     ]
 
 
@@ -480,7 +486,7 @@ def test_the_raw_log_keeps_every_reading_nan_included(
     kept as NaN, though the published value skips it. Each row carries
     the time it arrived on the machine's monotonic clock.
     """
-    path = tmp_path / "loadcell_raw.csv"
+    path = tmp_path / "loadcell_raw/log.jsonl"
     before = time.monotonic()
     node, load_cell, _ = make_publisher(
         raw_log_path=str(path), **_with_average(2)
@@ -523,7 +529,7 @@ def test_stopping_the_node_closes_the_raw_log(
     make_publisher: Callable[..., Any], tmp_path: Path
 ) -> None:
     """A reading after the stop is not written, and raises nothing."""
-    path = tmp_path / "loadcell_raw.csv"
+    path = tmp_path / "loadcell_raw/log.jsonl"
     node, load_cell, _ = make_publisher(raw_log_path=str(path))
 
     node.stop()
@@ -544,7 +550,7 @@ def test_a_raw_log_that_cannot_be_written_ends_the_run(
     The write fails on the driver's thread; the next health check says so.
     """
     node, load_cell, _ = make_publisher(
-        raw_log_path=str(tmp_path / "loadcell_raw.csv")
+        raw_log_path=str(tmp_path / "loadcell_raw/log.jsonl")
     )
 
     def _full(*_: Any) -> None:
@@ -565,7 +571,7 @@ def test_a_raw_log_that_cannot_be_opened_signals_fatal(
     config = LoadCellConfig.from_config(
         {
             "name": "load_cell",
-            "raw_log_path": str(tmp_path / "taken" / "raw.csv"),
+            "raw_log_path": str(tmp_path / "taken" / "log.jsonl"),
         }
     )
     fatal = MagicMock()
@@ -592,7 +598,9 @@ def test_write_failure_keeps_the_log_available_for_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stop writing after an error and close the writer once at shutdown."""
-    node, load_cell, _ = make_publisher(raw_log_path=str(tmp_path / "raw.csv"))
+    node, load_cell, _ = make_publisher(
+        raw_log_path=str(tmp_path / "log.jsonl")
+    )
     writer = node._raw_log
     assert writer is not None, "The run requested raw logging"
     write = MagicMock(side_effect=OSError("disk full"))
@@ -614,7 +622,7 @@ def test_driver_startup_failure_closes_the_open_raw_log(
 ) -> None:
     """Startup cleanup must release the writer before re-raising."""
     config = LoadCellConfig.from_config(
-        {"name": "load_cell", "raw_log_path": str(tmp_path / "raw.csv")}
+        {"name": "load_cell", "raw_log_path": str(tmp_path / "log.jsonl")}
     )
     writer = MagicMock()
     with (

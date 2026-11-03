@@ -446,13 +446,13 @@ same limit to select feasible poses. The pose oracle
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 
-BEACON records unfiltered load-cell readings in `loadcell_raw.csv` and
+BEACON records unfiltered load-cell readings in `loadcell_raw/log.jsonl` and
 computes force statistics from the readings received during each measurement
 window. The log includes NaNs; force statistics use only finite lift/drag
 pairs. The node continues publishing filtered forces for environment
 observations and rewards. See [load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
 The agent and load-cell node must run on the same machine: window timestamps
-use a shared monotonic clock, and the agent reads the local CSV.
+use a shared monotonic clock, and the agent reads the local Goggles event stream.
 
 Simulation and hardware use the same entry point:
 
@@ -506,7 +506,7 @@ images. The following files are also exported for analysis:
   the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
   Records also include force standard deviations and the valid reading
   count, `n_readings`.
-- `loadcell_raw.csv`: unfiltered readings with monotonic timestamps,
+- `loadcell_raw/log.jsonl`: unfiltered readings with monotonic timestamps,
   including readings outside the measurement windows.
 - `boundary.csv`: poses on the estimated boundary, ordered along the loop
   when it is closed.
@@ -518,8 +518,8 @@ images. The following files are also exported for analysis:
 
 ### Repeating the best pose
 
-The repeatability agent selects the recorded BEACON pose with the highest
-lift-to-drag ratio and measures it over several trials:
+The repeatability preset selects the recorded BEACON pose with the highest
+lift-to-drag ratio and replays it over several trials:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
@@ -530,6 +530,10 @@ The [repeatability preset](../../../src/experiments/foil_control/setup_v1/config
 defines the trial count, propeller speed and phase durations. Override them
 with `agent.trials`, `agent.rpm`, `agent.settle_s`, `agent.window_s` and
 `agent.neutral_s`. Propeller rotation directions come from the propeller preset.
+
+The preset uses the shared replay agent with inline pose/neutral events and
+observation-step timing. The experiment supplies a measurement observer for
+raw forces and reports. Replay and open-loop search share the episode runner.
 
 Each trial runs in its own episode. The standard reset returns the foil to
 neutral, sets the propeller speeds and waits `reset_settle_s`. The agent then
@@ -551,7 +555,9 @@ Reports are saved in `<BEACON run>/repeatability/<repeatability run>/`:
   and drag for each reading, including NaNs.
 - `ldmax_repeatability_summary.csv`: valid reading counts, means and
   population standard deviations for lift, drag and per-reading L/D.
-- `test.json`: selected pose, source measurement, actuator settings,
+- `log.jsonl`: Goggles events with trial statistics and artifact references.
+- `artifacts/readings_<trial>.json`: each completed raw measurement window.
+- `artifacts/test_0.json`: selected pose, source measurement, actuator settings,
   propeller speed, timing and run paths. The source BEACON path is stored
   as an absolute path so report regeneration works from another directory.
 - `ldmax_repeatability.png`: trial mean forces and standard-deviation
@@ -564,7 +570,10 @@ BEACON selects the pose using the ratio of mean lift to mean drag; the repeat
 plot averages per-reading ratios. These quantities can differ when drag
 fluctuates. Both use the drag floor defined by the experiment's reward.
 
-The new run also stores `loadcell_raw.csv` and, when storage is enabled,
+Goggles saves each completed trial once. CSV tables and figures are derived
+from those records at shutdown or through the report command below.
+
+The new run also stores `loadcell_raw/log.jsonl` and, when storage is enabled,
 `log.jsonl`. To regenerate the figures:
 
 ```bash

@@ -12,6 +12,7 @@ import json
 import math
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -35,6 +36,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.replay.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState
@@ -267,10 +269,10 @@ def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
 
 def test_beacon_reads_the_load_cells_raw_log_when_given_one() -> None:
     """Every reading of a window, from the raw log the run names."""
-    config = _beacon(raw_log_path="run/loadcell_raw.csv")
+    config = _beacon(raw_log_path="run/loadcell_raw/log.jsonl")
 
     assert (
-        config["raw_log_path"] == "run/loadcell_raw.csv"
+        config["raw_log_path"] == "run/loadcell_raw/log.jsonl"
     ), f"BEACON must carry the run's raw log, got {config}"
 
 
@@ -512,7 +514,7 @@ def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
         ),
         "obs_polling_freq": 90.0,
         "sample_hz": 30.0,
-        "raw_log_path": "run/loadcell_raw.csv",
+        "raw_log_path": "run/loadcell_raw/log.jsonl",
         "out_dir": "beacon_run/repeatability/run",
         "run_dir": "run",
     }
@@ -533,9 +535,10 @@ def test_the_repeatability_test_repeats_the_beacon_runs_best_pose(
         "settle_steps": 150,
         "window_steps": 300,
         "neutral_steps": 150,
-        "trials": 20,
-        "forces_topic": Topics.LOADCELL_FORCES,
-        "raw_log_path": "run/loadcell_raw.csv",
+        "episodes": 20,
+        "action_format": "vector",
+        "clock": "steps",
+        "raw_log_path": "run/loadcell_raw/log.jsonl",
         "out_dir": "beacon_run/repeatability/run",
     }
     got = {key: config.get(key) for key in expected}
@@ -614,13 +617,18 @@ def test_the_repeatability_test_launches_through_its_launcher() -> None:
 
     assert process == {
         "type": "agent",
-        "launch_fn_name": "launch_repeatability_agent",
+        "launch_fn_name": "launch_repeatability_replay",
         "config": config,
     }, f"agent0 must launch the test on its config, got {process}"
+    launcher = launcher_fns["launch_repeatability_replay"]
+    assert isinstance(launcher, partial), "The preset binds a report observer"
     assert (
-        launcher_fns["launch_repeatability_agent"]
-        is repeatability.launch_repeatability_agent
-    ), "The test's launcher must be registered"
+        launcher.func is launch_replay_agent
+    ), "Repeatability uses the shared replay launcher"
+    assert (
+        launcher.keywords["observer_factory"]
+        is repeatability.RepeatabilityReport
+    ), "Only measurement reporting is experiment-specific"
 
 
 def test_the_repeatability_preset_assigns_one_episode_per_trial() -> None:

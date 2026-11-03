@@ -19,6 +19,7 @@ from typing import Any, cast
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.repeatability import ldmax_pose
+from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,
@@ -308,7 +309,7 @@ def build_repeatability_agent_config(
     out_dir: str,
     run_dir: str,
 ) -> dict[str, Any]:
-    """Build the L/D-max repeatability test's config for foil_control.
+    """Build replay and measurement settings for the repeatability preset.
 
     Select the recorded pose with the highest ratio of mean lift to drag.
     Convert settling, measurement and neutral-rest durations to steps at
@@ -321,8 +322,7 @@ def build_repeatability_agent_config(
         settle_s: Seconds the pose is held before its window.
         window_s: Seconds of readings each trial keeps.
         neutral_s: Seconds the foil rests at neutral after each window.
-        rpm: The propellers' speed, which the run sets; ``test.json``
-            records it.
+        rpm: Propeller speed recorded in the report metadata.
         obs_polling_freq: Configured observation polling rate.
         sample_hz: Effective observation rate for phase durations.
         foil_config: Resolved actuator settings for pose validation.
@@ -371,11 +371,26 @@ def build_repeatability_agent_config(
             )
     return {
         "env_wrapper_config": oracle["env_wrapper_config"],
-        "forces_topic": Topics.LOADCELL_FORCES,
+        "action_topic": next(
+            iter(oracle["env_wrapper_config"]["action_descriptions"])
+        ),
+        "motor_names": list(JOINTS),
+        "action_format": "vector",
+        "clock": "steps",
+        "on_exhausted": "hold",
+        "events": {
+            joint: [
+                (0, angle / scale),
+                (steps["settle_steps"] + steps["window_steps"], 0.0),
+            ]
+            for joint, angle, scale in zip(
+                JOINTS, pose, oracle["max_angle_deg"], strict=True
+            )
+        },
         "pose_deg": pose,
         "max_angle_deg": oracle["max_angle_deg"],
         **steps,
-        "trials": trials,
+        "episodes": trials,
         "raw_log_path": raw_log_path,
         "out_dir": out_dir,
         "test": {

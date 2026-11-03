@@ -1,16 +1,21 @@
 """Record unfiltered load-cell readings and read timed measurement windows.
 
-Rows contain monotonic arrival time, lift and drag in mN, including NaNs.
+Goggles metric events retain arrival time, lift and drag, including NaNs.
 The reader and writer must use the same machine's monotonic clock and file.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from pathlib import Path
+from uuid import uuid4
 
+import goggles as gg
 import numpy as np
+
+from flowgames.logging import PAYLOAD_SCOPE
 
 __all__ = ["RAW_LOG_COLUMNS", "RawLogWriter", "RawReadings"]
 
@@ -19,41 +24,43 @@ _POLL_S = 0.005
 
 
 class RawLogWriter:
-    """Appends readings to a raw log, one line at a time.
-
-    The file is line-buffered, so a reader sees each reading as soon as
-    it is written.
-    """
+    """Send unfiltered readings to Goggles local storage."""
 
     def __init__(self, path: str | Path) -> None:
-        """Opens the log for appending, writing its header if it is new.
+        """Attach local storage for a dedicated raw-reading scope.
 
         Args:
-            path: The CSV; its folder is made if missing.
-
-        Raises:
-            OSError: If the file cannot be opened.
+            path: Goggles event file, ending in ``log.jsonl``.
         """
-        path = Path(path)
+        path = Path(path).resolve()
+        if path.name != "log.jsonl":
+            raise ValueError("raw_log_path must end in log.jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)
-        new = not path.exists() or path.stat().st_size == 0
-        self._file = path.open("a", buffering=1, newline="")
-        if new:
-            self._file.write(",".join(RAW_LOG_COLUMNS) + "\n")
+        self._scope = f"{PAYLOAD_SCOPE}.loadcell.{uuid4().hex}"
+        self._handler_name = f"loadcell:{path}"
+        gg.attach(
+            gg.LocalStorageHandler(path.parent, name=self._handler_name),
+            scopes=[self._scope],
+        )
+        self._logger = gg.get_logger(
+            __name__, scope=self._scope, with_metrics=True
+        )
+        self._closed = False
 
     def write(self, time_s: float, reading: np.ndarray) -> None:
-        """Appends one reading.
-
-        Args:
-            time_s: When it arrived, on the machine's monotonic clock.
-            reading: ``[lift, drag]`` in mN, NaN for a lost value.
-        """
+        """Record one timestamped pair, including NaNs, as a metric event."""
         lift, drag = (float(value) for value in reading)
-        self._file.write(f"{time_s!r},{lift!r},{drag!r}\n")
+        self._logger.push(
+            {"time_s": time_s, "lift_mn": lift, "drag_mn": drag},
+            step=round(time_s * 1e9),
+            async_mode=True,
+        )
 
     def close(self) -> None:
-        """Closes the log."""
-        self._file.close()
+        """Detach this recording without shutting down other run handlers."""
+        if not self._closed:
+            self._closed = True
+            gg.detach(self._handler_name, self._scope)
 
 
 class RawReadings:
@@ -129,7 +136,11 @@ class RawReadings:
             return
         self._offset += end + 1
         for line in chunk[: end + 1].decode().splitlines():
-            if not line or line.startswith(RAW_LOG_COLUMNS[0]):
+            if not line:
                 continue
-            t, lift, drag = (float(value) for value in line.split(","))
+            event = json.loads(line)
+            if event["kind"] != "metric":
+                continue
+            payload = event["payload"]
+            t, lift, drag = (float(payload[key]) for key in RAW_LOG_COLUMNS)
             self._rows.append((t, lift, drag))
