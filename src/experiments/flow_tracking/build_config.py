@@ -49,6 +49,7 @@ def build_process_configs(
     motors = load_shared_config("myactuator")
     motors.update(
         motor_ids=list(layout.motor_ids),
+        feedback_motor_ids=list(layout.motor_ids[: layout.n_cylinders]),
         max_actuation_speed=list(layout.max_actuation_speed),
     )
     agent = config["agent"]
@@ -63,7 +64,7 @@ def build_process_configs(
         nodes=Nodes,
         agents=Agents,
         action_dim=layout.n_cylinders,
-        motor_speed_dim=layout.n_total,
+        motor_speed_dim=layout.n_cylinders,
         observations=[Topics.VISION_FLOW],
         flow_shape=(int(vision["flow_height"]), int(vision["flow_width"]), 2),
         max_episodes=int(agent["max_episodes"]),
@@ -170,6 +171,6 @@ def build_viewer_config(
             speed_topic=Topics.MOTOR_SPEED,
             env_node=Nodes.ENV,
             motors_node=Nodes.MOTORS,
-        )
+        )[: layout.n_cylinders]
     }
     return select_viewer_views(config, views)

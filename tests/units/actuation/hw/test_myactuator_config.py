@@ -251,3 +251,20 @@ def test_config_rejects_non_finite_limits_and_timing(field, value) -> None:
             motor_ids=(1,),
             **{field: value},
         )
+
+
+@pytest.mark.parametrize("selected", [[], [8], [3, 3]])
+def test_config_rejects_invalid_feedback_motor_subset(selected) -> None:
+    """Feedback selection must be a nonempty unique subset of controlled IDs."""
+    with pytest.raises(ValueError, match="feedback_motor_ids"):
+        ActuatorConfigMyActuator(
+            actuator_model="MyActuator",
+            motor_ids=(3, 4, 5),
+            feedback_motor_ids=selected,
+        )
+
+
+def test_config_feedback_defaults_to_all_motors():
+    """Existing configurations retain feedback from every controlled motor."""
+    config = ActuatorConfigMyActuator(motor_ids=(3, 4, 5))
+    assert config.feedback_motor_ids == (3, 4, 5), "Read all motors by default."
