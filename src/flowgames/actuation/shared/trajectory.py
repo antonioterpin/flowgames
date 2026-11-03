@@ -1,25 +1,15 @@
-"""Online trajectory generation, within velocity and acceleration limits.
+"""Advance joint setpoints within velocity and acceleration limits.
 
-An agent may send a joint new targets at any rate, and any distance away.
-The generator stands between the two: each tick, it takes the setpoint one
-step from where it is, at the velocity it already has, toward the latest
-target. It plans nothing further ahead, so a new target is never an
-interruption, and velocity never jumps.
-
-Joints that shape one thing together, such as a foil's, move together
-(:func:`step_together`): they share one pace, so each has done the same
-share of its move at every tick and all land at once, rather than each
-joint arriving on its own time through shapes no target asked for.
-
-Each step is a pure function of the previous one: there is no clock, no
-thread and no unit. The caller keeps one :class:`MotionState` per joint,
-passes the tick length, and works in whatever position unit its limits use
-(degrees, for the KSTX06plus joints).
+Each step uses the current position, velocity, latest target and tick length.
+Callers keep one MotionState per joint and choose consistent position units.
+For coupled joints, step_together uses a shared pace so each joint completes
+the same fraction of its move and reaches its target on the same tick.
 """
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+import numpy as np
 
 # A step that ends this close to its target ends exactly on it, so float
 # rounding never leaves a setpoint resting a hair away from its target.
@@ -47,7 +37,7 @@ class MotionLimits:
         """
         for name in ("max_velocity", "max_acceleration"):
             value = getattr(self, name)
-            if not (math.isfinite(value) and value > 0):
+            if not (np.isfinite(value) and value > 0):
                 raise ValueError(
                     f"{name} must be a positive finite number, got {value}."
                 )
@@ -94,7 +84,7 @@ def step(
     )
     max_change = limits.max_acceleration * dt
     velocity = min(
-        max(math.copysign(speed, distance), state.velocity - max_change),
+        max(np.copysign(speed, distance), state.velocity - max_change),
         state.velocity + max_change,
     )
     position = state.position + velocity * dt
@@ -237,6 +227,6 @@ def _braking_speed(
         The braking speed, in position units per second.
     """
     unit = max_acceleration * dt * dt
-    whole = math.floor((math.sqrt(1.0 + 8.0 * distance / unit) - 1.0) / 2.0)
+    whole = int(np.floor((np.sqrt(1.0 + 8.0 * distance / unit) - 1.0) / 2.0))
     fraction = (distance / unit - whole * (whole + 1) / 2.0) / (whole + 1)
     return (whole + fraction) * max_acceleration * dt

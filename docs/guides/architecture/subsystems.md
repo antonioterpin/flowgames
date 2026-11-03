@@ -124,7 +124,7 @@ tip within the wall limit, including after a target changes during motion.
 
 The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.
 
-**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint one step toward its latest target without breaking velocity and acceleration limits, however often or far the target jumps. The KSTX06plus driver and its twin move the foil's joints together (`step_together`): at one pace, set by the joint with the most to do, so from rest the pose moves on the straight line to its target and every joint lands on the same tick, while each joint keeps its own limits and the range of its own targets.
+**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint toward its latest target within velocity and acceleration limits. The KSTX06plus driver and its twin move the foil's joints together (`step_together`): at one pace, set by the joint with the most to do, so from rest the pose moves on the straight line to its target and every joint lands on the same tick, while each joint keeps its own limits and the range of its own targets.
 
 ---
 
