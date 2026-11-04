@@ -7,7 +7,7 @@ Usage:
 
 .. code-block:: console
 
-    $ uv run python -m experiments.foil_control.setup_v1.run agent=oracle
+    $ uv run python -m experiments.foil_control.setup_v1.run agent=static
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_beacon_agent_config,
     build_dreamer_agent_config,
     build_ldmax_analysis_agent_config,
-    build_pose_oracle_config,
+    build_pose_replay_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
     build_static_agent_config,
@@ -94,7 +94,7 @@ class FoilRun:
     store_locally: bool
 
 
-def _agent_config(
+def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     agent: Mapping[str, Any],
     *,
     max_steps_per_episode: int,
@@ -141,6 +141,12 @@ def _agent_config(
             dreamer_overrides=dict(agent.get("dreamer_overrides") or {}),
             model_load_path=None if load_model is None else str(load_model),
         )
+    if agent_type == "static":
+        return build_static_agent_config(
+            obs_polling_freq=obs_polling_freq,
+            pose_deg=[float(angle) for angle in agent["pose_deg"]],
+            foil_config=foil_config,
+        )
     if agent_type == "beacon":
         return build_beacon_agent_config(
             obs_polling_freq=obs_polling_freq,
@@ -150,12 +156,6 @@ def _agent_config(
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
-        )
-    if agent_type == "static":
-        return build_static_agent_config(
-            obs_polling_freq=obs_polling_freq,
-            pose_deg=[float(angle) for angle in agent["pose_deg"]],
-            foil_config=foil_config,
         )
     if agent_type == "replay":
         if "beacon_run" in agent:
@@ -167,7 +167,7 @@ def _agent_config(
                 foil_config=foil_config,
                 obs_polling_freq=obs_polling_freq,
             )
-        return build_pose_oracle_config(
+        return build_pose_replay_config(
             obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
             foil_config=foil_config,
@@ -288,10 +288,14 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
             reset_home=reset_home,
-            reset_foil_targets=agent_config.get("pose_action"),
+            reset_foil_targets=(
+                agent_config.get("pose_action")
+                if agent_type == "replay"
+                else None
+            ),
             reset_agent=(
                 Agents.AGENT_0
-                if agent_type in {"beacon", "ldmax_analysis"}
+                if agent_type in {"beacon", "ldmax_analysis", "static"}
                 else None
             ),
             reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
