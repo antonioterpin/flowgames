@@ -552,7 +552,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 **What to check:**
 - Hydra creates `results/experiments/replay_v0/<timestamp>/` (or
   `replay_v1/...`). The run dir contains the resolved config and the
-  goggles/W&B logs.
+  run logs.
 - W&B run config records `has_prop`/`has_motor` (v0) or motor count and
   ids (v1), plus `rate_hz` and `on_exhausted`.
 - Motors stop when the trajectory is exhausted (`on_exhausted=stop` is
