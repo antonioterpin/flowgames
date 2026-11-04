@@ -462,13 +462,12 @@ FLOWGAMES_SIM=false uv run python -m \
   experiments.foil_control.setup_v1.run agent=beacon
 ```
 
-Each proposed pose runs as an open-loop policy for one episode. The load
-cell tares at startup. The normal episode reset returns the joints to neutral,
-sets the propeller speeds and waits `reset_settle_s`. The policy then holds
-the proposed pose for `agent.settle_s` before averaging forces over
-`agent.window_s`. Durations are converted to steps using the configured
-device publication rates and observation polling rate. Terminal observations
-repeat the last sample and are excluded from the measurement window.
+Each proposed pose runs for one episode. The load cell tares at startup.
+The agent supplies the pose through `env.reset(options={"pose": ...})`.
+Reset moves the joints, sets propeller speeds and waits `reset_settle_s`
+before starting measurement. The entire episode, including its initial
+observation, contributes to the force statistics. The repeated terminal
+sample is excluded. `max_steps_per_episode` controls episode length.
 
 `BeaconSolver.suggest(trials, pending)` selects the next candidate.
 `observe(proposal, scores)` returns a
@@ -476,17 +475,12 @@ completed trial. Pending proposals are excluded from later suggestions and
 count toward the budget; model-based selection waits for the initial sample.
 This allows callers to schedule evaluations independently. The standard
 `run(evaluator)` method uses these functions sequentially and logs each result.
-The shared `EpisodeEvaluator` builds a policy from each proposal and
-summarizes its measurement window. It uses the same `episode_steps` runner
-as the fixed-pose and sinusoidal oracle agents: one reset, actions until
-episode completion, and exclusion of the repeated terminal sample. A foil
-pose uses `constant_policy`; time-varying policies receive the episode step
-index. Other experiments supply their own actions and score reduction.
+The evaluator holds each proposed pose and summarizes every episode
+observation. Other experiments supply their own actions and score reduction.
 
 Search and numerical defaults are defined in the shared
 [`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
-which both the solver and agent presets compose. Pose timing is defined in the
-[`agent preset`](../../../src/experiments/foil_control/setup_v1/configs/agent/beacon.yaml).
+which both the solver and agent presets compose.
 Override settings with `agent.<name>=<value>`, including
 `agent.candidate_pool_size=<count>` and `agent.numerics.pool_bucket=<count>`.
 Device overrides such as `+foil.wall_limit_mm=<distance>` and
@@ -498,34 +492,6 @@ through Goggles. Runs use local storage when `storage.enabled` is true,
 alongside the environment's configured W&B handler. The entry point owns
 handler setup and shutdown.
 
-The output directory contains `log.jsonl` and the Goggles artifacts and
-images. The following files are also exported for analysis:
-
-- `trials.jsonl`: one record per pose, saved after each evaluation, with
-  the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
-  Records also include force standard deviations.
-- `boundary.csv`: poses on the estimated boundary, ordered along the loop
-  when it is closed.
-- `boundary_growth.csv`: boundary vertex count, area, `alpha` and validity
-  checks as measurements accumulate.
-- `boundary.png`: drag on the horizontal axis and lift on the vertical
-  axis, colored by evaluation order. The initial boundary is dashed.
-- `boundary_growth.png`: estimated boundary area versus evaluation count.
-
-## Relevant files
-
-- [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.
-- [`run_one.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run_one.py)--atomic trial: env lifecycle,
-  per-team reward accumulation, stdout marker.
-- [`base_configs.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/base_configs.py)--`TeamSpec` /
-  `MotorSpec` + `build_base_configs(teams)`.
-- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/open_loop_optimization/shared/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
-- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/shared/solvers/)--`Solver` protocol and implementations.
-- [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
-- [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
-- [`solvers/beacon.py`](../../../src/experiments/open_loop_optimization/shared/solvers/beacon.py)--BEACON solver.
-- [`geometry/boundary.py`](../../../src/flowgames/geometry/boundary.py)--Boundary faces and enclosed volume for multidimensional point clouds.
-- [`shared/boundary_report.py`](../../../src/experiments/open_loop_optimization/shared/boundary_report.py)--Lift/drag tables and plots.
-- [`agents/episode.py`](../../../src/experiments/shared/agents/episode.py)--Episode execution shared by open-loop evaluators and oracle agents.
-- [`foil_v1/config.py`](../../../src/experiments/open_loop_optimization/foil_v1/config.py)--Foil parameter bounds and solver configuration.
-- [`foil_v1/agent.py`](../../../src/experiments/open_loop_optimization/foil_v1/agent.py)--Foil actions, score reduction and agent launcher.
+The output directory contains `log.jsonl` plus Goggles-managed boundary
+and growth artifacts under `artifacts/` and plots under `images/`.
+`trials.jsonl` retains the standard solver records for analysis and replay.

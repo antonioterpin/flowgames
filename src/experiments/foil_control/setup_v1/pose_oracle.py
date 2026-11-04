@@ -6,8 +6,7 @@ whole chain, from the joints through the load cell to the reward, can be
 checked with no learning in the loop. Once the joints have arrived, every
 step's reward is the held pose's lift over drag.
 
-Each episode is summed up at its end, in the log and, when the config
-names a ``summary_path``, as one JSON line in that file: its steps, its
+Each episode is recorded through Goggles: its steps, its
 mean reward, and the mean over its second half, once the joints have
 long arrived. The step that ends an episode is not counted: it brings no
 reward of its own.
@@ -15,16 +14,13 @@ reward of its own.
 
 from __future__ import annotations
 
-import json
 import signal
-from pathlib import Path
 from typing import Any
 
 import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.shared.agents.episode import constant_policy, episode_steps
 from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -33,6 +29,7 @@ from flowgames.environment.wrappers.gymnasium_env import make_env
 logger = gg.get_logger(
     "flowgames.experiments.foil_control.pose_oracle",
     scope="flowgames.experiments.foil_control.pose_oracle",
+    with_metrics=True,
 )
 
 __all__ = ["episode_summary", "launch_pose_oracle"]
@@ -67,8 +64,7 @@ def launch_pose_oracle(
 
     Args:
         config: The pose oracle's config: ``env_wrapper_config``,
-            ``pose_deg`` (7 angles, FlowGames' degrees) and an optional
-            ``summary_path``.
+            ``pose_deg`` (7 angles, FlowGames' degrees).
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -82,14 +78,20 @@ def launch_pose_oracle(
     action = (
         np.asarray(config["pose_deg"], dtype=np.float32) / JOINT_ANGLE_LIMIT_DEG
     )
-    summary_path = config.get("summary_path")
 
     env = make_env(env_wrapper_config, agents_config, network_config)
     episode = 0
     try:
-        policy = constant_policy({action_topic: action})
         while True:
-            rewards = [sample.reward for sample in episode_steps(env, policy)]
+            env.reset()
+            rewards: list[float] = []
+            while True:
+                _, reward, terminated, truncated, _ = env.step(
+                    {action_topic: action.copy()}
+                )
+                if terminated or truncated:
+                    break
+                rewards.append(reward)
             summary = episode_summary(episode, rewards)
             logger.info(
                 f"pose oracle episode {episode}: mean reward "
@@ -97,9 +99,7 @@ def launch_pose_oracle(
                 f"{summary['settled_mean_reward']:+.3f}, over "
                 f"{summary['steps']} steps"
             )
-            if summary_path is not None:
-                with Path(summary_path).open("a") as file:
-                    file.write(json.dumps(summary) + "\n")
+            logger.dictionary("episode", summary, step=episode)
             episode += 1
     except FlowGamesRunDoneError:
         logger.info(f"pose oracle run over after {episode} episode(s).")

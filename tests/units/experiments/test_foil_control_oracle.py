@@ -13,10 +13,9 @@ offline optimum, which scores L/D 16.02 with NeuralFoil.
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -96,7 +95,6 @@ def _episode(rewards: list[float]) -> list[dict[str, Any]]:
 def _run_oracle(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
-    summary_path: Path | None = None,
 ) -> FakePortalClient:
     """Run the oracle through scripted episodes until the run is over.
 
@@ -111,7 +109,6 @@ def _run_oracle(
     config = build_pose_oracle_config(
         obs_polling_freq=90.0,
         pose_deg=_POSE,
-        summary_path=None if summary_path is None else str(summary_path),
     )
 
     launch_pose_oracle(
@@ -151,19 +148,22 @@ def test_the_oracle_holds_its_pose_every_step_and_exits_at_run_end(
         ), f"The pose must be sent as a fraction of 5 deg, got {action}"
 
 
-def test_each_episode_is_summed_up_in_the_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_each_episode_is_logged_with_goggles(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Steps, the mean reward, and the mean over the settled second half.
 
     The step that ends an episode brings no reward of its own (the wrapper
     repeats the last one), so it is not counted.
     """
-    summary = tmp_path / "oracle_episodes.jsonl"
+    logger = MagicMock()
+    monkeypatch.setattr(
+        "experiments.foil_control.setup_v1.pose_oracle.logger", logger
+    )
 
-    _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]], summary)
+    _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]])
 
-    lines = [json.loads(line) for line in summary.read_text().splitlines()]
+    lines = [call.args[1] for call in logger.dictionary.call_args_list]
     assert lines == [
         {
             "episode": 0,

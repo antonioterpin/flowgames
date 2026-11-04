@@ -45,12 +45,15 @@ class _FakeEnv:
         self.resets = 0
         self.closed = False
 
-    def reset(self) -> tuple[dict[str, Any], dict[str, Any]]:
+    def reset(
+        self, *, options: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        self.reset_options = options
         self.resets += 1
         if self.resets > self.max_episodes:
             raise FlowGamesRunDoneError("The run is over.")
         self.steps = 0
-        return {}, {}
+        return {_FORCES: np.array([0.0, 0.0])}, {"reward": 0.0}
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -86,8 +89,6 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     """Build an agent configuration for a short search."""
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
-        "settle_steps": 2,
-        "window_steps": 3,
         "forces_topic": _FORCES,
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
@@ -116,25 +117,28 @@ def _launch(
 # --------------------------------------------------------------------- #
 # One pose
 # --------------------------------------------------------------------- #
-def test_a_pose_is_held_then_averaged_over_its_window_only() -> None:
-    """Compute force statistics from the averaging window only."""
+def test_a_pose_is_set_during_reset_and_measured_over_the_whole_episode() -> (
+    None
+):
+    """Measure the initial observation and every fresh step."""
     env = _FakeEnv(episode_steps=7)
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
-        settle_steps=3,
-        window_steps=4,
     )
 
     scores = evaluate(_pose(5.0, -2.5, 0.0, 1.0, -5.0, 2.0, 0.5))
 
     expected_action = np.array([1.0, -0.5, 0.0, 0.2, -1.0, 0.4, 0.1])
-    assert len(env.actions) == 8, "Settling, measurement and a terminal step"
+    assert len(env.actions) == 8, "Measurement and a terminal step"
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
-    window = [4.0, 5.0, 6.0, 7.0]
+    assert np.allclose(
+        env.reset_options["pose"], expected_action
+    ), "Set pose before measurement"
+    window = list(map(float, range(8)))
     expected = {
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
@@ -153,8 +157,6 @@ def test_pose_actions_use_configured_joint_scales() -> None:
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
-        settle_steps=0,
-        window_steps=1,
         max_angle_deg=[2.0] * 7,
     )
     evaluator({f"joint_{i + 1}": 1.0 for i in range(7)})
@@ -163,18 +165,16 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     ), "Normalize by configured angle limits"
 
 
-def test_an_episode_that_ends_mid_pose_ends_the_search() -> None:
-    """Episode termination interrupts the current pose evaluation."""
-    env = _FakeEnv(episode_steps=4)
+def test_an_episode_with_no_observations_ends_the_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never turn an empty episode into a successful force measurement."""
+    env = _FakeEnv(episode_steps=0)
+    monkeypatch.setattr(env, "reset", lambda **_: ({}, {}))
     evaluate = agent.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        forces_topic=_FORCES,
-        settle_steps=3,
-        window_steps=4,
+        env, action_topic=_ACTION, forces_topic=_FORCES
     )
-
-    with pytest.raises(IncompleteEpisodeError, match="measurement window"):
+    with pytest.raises(IncompleteEpisodeError, match="no observations"):
         evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 
@@ -197,9 +197,7 @@ def test_a_search_measures_each_pose_in_its_own_episode(
     assert len(env.actions) == 4 * (
         5 + 1
     ), "Each pose has its own measurement and terminal step"
-    assert (
-        tmp_path / "boundary.csv"
-    ).exists(), "The search must write a boundary report"
+
     assert env.closed, "The agent closes"
     assert env.finished, "The agent requests shutdown"
     assert env.resets == len(records), "Exactly one reset per evaluated pose"

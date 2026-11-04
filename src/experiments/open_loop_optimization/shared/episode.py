@@ -1,84 +1,76 @@
-"""Evaluate an open-loop policy through the standard experiment environment."""
+"""Evaluate policies over complete experiment episodes."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
-from experiments.open_loop_optimization.shared.solver_types import (
+from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
     TeamScores,
 )
-from experiments.shared.agents.episode import Policy, episode_steps
 
 
 class IncompleteEpisodeError(Exception):
-    """An episode ended before its measurement window completed."""
+    """The environment ended an episode before delivering observations."""
 
 
 class EpisodeEvaluator:
-    """Run one parameterized policy per episode and reduce its observations.
-
-    The experiment supplies the policy and score calculation. The evaluator
-    owns episode timing and ignores the wrapper's repeated terminal sample.
-    It works with either backend and has no foil or solver dependencies.
-    """
+    """Run a parameterized policy and summarize the whole episode."""
 
     def __init__(
         self,
         env: Any,
         *,
-        policy: Callable[[Params], Policy],
+        policy: Callable[[Params, int], dict[str, Any]],
         summarize: Callable[[Sequence[dict[str, Any]]], TeamScores],
-        settle_steps: int,
-        window_steps: int,
+        reset_options: Callable[[Params], dict[str, Any]] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Configure an episode's policy, measurement window and reduction.
-
-        Args:
-            env: Gymnasium experiment environment.
-            policy: Build an open-loop policy from trial parameters.
-            summarize: Compute named scores from the measurement window.
-            settle_steps: Steps before recording observations.
-            window_steps: Number of observations to record.
-
-        Raises:
-            ValueError: If settling is negative or the window is empty.
-        """
-        if settle_steps < 0 or window_steps < 1:
-            raise ValueError(
-                "settle_steps must be nonnegative and window_steps positive."
-            )
+        """Configure a policy, reset inputs, and episode score calculation."""
         self.env = env
         self.policy = policy
         self.summarize = summarize
-        self.settle_steps = settle_steps
-        self.window_steps = window_steps
+        self.reset_options = reset_options
+        self.clock = clock
+        self.started_s = self.ended_s = 0.0
 
     def __call__(self, params: Params) -> TeamScores:
-        """Evaluate parameters in a fresh episode, returning measured scores.
+        """Return scores from every observation in a completed episode."""
+        return self.summarize([obs for _, obs, _ in self.samples(params)])
 
-        Args:
-            params: Parameters held fixed throughout the episode.
+    def samples(
+        self, params: Params
+    ) -> Iterator[tuple[float, dict[str, Any], float]]:
+        """Yield all episode observations and their recorded rewards.
 
-        Returns:
-            Named scores computed from the completed measurement window.
-
-        Raises:
-            IncompleteEpisodeError: If termination interrupts measurement.
+        The FlowGames terminal response repeats the last observation, so it
+        ends iteration. Motion and settling are handled by the reset sequence.
         """
-        observations: list[dict[str, Any]] = []
-        for step, sample in enumerate(
-            episode_steps(self.env, self.policy(params))
-        ):
-            if (
-                self.settle_steps
-                <= step
-                < self.settle_steps + self.window_steps
-            ):
-                observations.append(sample.observation)
-        if len(observations) != self.window_steps:
-            raise IncompleteEpisodeError(
-                "The episode ended before the measurement window completed."
+        options = self.reset_options(params) if self.reset_options else None
+        observation, info = self.env.reset(options=options)
+        self.ended_s = self.clock()
+        start = info.get("episode_started_s")
+        self.started_s = self.ended_s if start is None else float(start)
+        count = 0
+        if observation:
+            count += 1
+            yield self.ended_s - self.started_s, observation, float(
+                info.get("reward", 0.0)
             )
-        return self.summarize(observations)
+        step = 0
+        while True:
+            observation, reward, terminated, truncated, _ = self.env.step(
+                self.policy(params, step)
+            )
+            if terminated or truncated:
+                break
+            self.ended_s = self.clock()
+            count += 1
+            yield self.ended_s - self.started_s, observation, reward
+            step += 1
+        if not count:
+            raise IncompleteEpisodeError(
+                "The episode produced no observations."
+            )

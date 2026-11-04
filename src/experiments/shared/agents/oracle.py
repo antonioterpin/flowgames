@@ -12,7 +12,6 @@ steps read.
 
 from __future__ import annotations
 
-import math
 import signal
 from typing import Any
 
@@ -20,7 +19,6 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.shared.agents.episode import episode_steps
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
@@ -69,15 +67,23 @@ def launch_oracle_agent(
     action_dim = int(action_descriptions[action_topic]["size"])
 
     def policy(step: int) -> dict[str, Any]:
-        phase = 2.0 * math.pi * freq_hz * step / steps_hz
-        command = bias + amp * math.sin(phase)
+        phase = 2.0 * np.pi * freq_hz * step / steps_hz
+        command = bias + amp * np.sin(phase)
         return {action_topic: np.full(action_dim, command, dtype=np.float32)}
 
     env = make_env(env_wrapper_config, agents_config, network_config)
     episode = 0
     try:
         while True:
-            rewards = [sample.reward for sample in episode_steps(env, policy)]
+            env.reset()
+            rewards: list[float] = []
+            while True:
+                _, reward, terminated, truncated, _ = env.step(
+                    policy(len(rewards))
+                )
+                if terminated or truncated:
+                    break
+                rewards.append(reward)
             mean = sum(rewards) / len(rewards) if rewards else 0.0
             logger.info(
                 f"oracle episode {episode}: mean per-step reward "

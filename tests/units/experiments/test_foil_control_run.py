@@ -23,10 +23,7 @@ from omegaconf import OmegaConf
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
-from experiments.foil_control.setup_v1.run import (
-    ORACLE_SUMMARY,
-    build_run,
-)
+from experiments.foil_control.setup_v1.run import build_run
 from experiments.shared.composition import load_shared_config
 
 # One episode is 10 s, plus the reset and every process's startup.
@@ -120,9 +117,7 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
     assert (
         agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
     ), "The oracle must hold its preset's pose"
-    assert agent["config"]["summary_path"] == str(
-        tmp_path / ORACLE_SUMMARY
-    ), "The oracle must sum up into the run's output folder"
+
     assert (
         run.env_config["max_episodes"] == 2
     ), f"The oracle runs 2 episodes, got {run.env_config}"
@@ -172,16 +167,14 @@ def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("foil_hz", "force_hz", "poll_hz", "settle_steps", "window_steps"),
-    [(60, 60, 180, 300, 600), (60, 20, 90, 100, 200), (60, 60, 10, 50, 100)],
+    ("foil_hz", "force_hz", "poll_hz"),
+    [(60, 60, 180), (60, 20, 90), (60, 60, 10)],
 )
 def test_beacon_uses_resolved_device_rates_and_pose_limits(
     tmp_path: Path,
     foil_hz: int,
     force_hz: int,
     poll_hz: int,
-    settle_steps: int,
-    window_steps: int,
 ) -> None:
     """Device overrides reach the node, evaluator and episode timing."""
     config = _composed(
@@ -202,14 +195,14 @@ def test_beacon_uses_resolved_device_rates_and_pose_limits(
         agent["env_wrapper_config"]["obs_polling_freq"] == poll_hz
     ), "Polling rate"
     assert (
-        agent["settle_steps"] == settle_steps
-    ), "Settling must use the device rate"
-    assert (
-        agent["window_steps"] == window_steps
-    ), "Averaging must use the device rate"
-    assert run.env_config["max_steps_per_episode"] == (
-        settle_steps + window_steps + 1
-    ), "Episode length must follow the resolved pose timing"
+        run.env_config["max_steps_per_episode"]
+        == config["max_steps_per_episode"]
+    ), "Use the standard episode length"
+    reset_pose = run.env_config["reset_spec"][0][0][1].data["values"]
+    assert reset_pose == {
+        "from_agent": Agents.AGENT_0,
+        "key": "pose",
+    }, "BEACON supplies its pose during reset"
 
 
 def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
@@ -228,7 +221,7 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
         run.env_config["max_steps_per_episode"],
     ) == (
         agent["config"]["beacon"]["budget"],
-        agent["config"]["settle_steps"] + agent["config"]["window_steps"] + 1,
+        _composed()["max_steps_per_episode"],
     ), f"Unexpected episode settings {run.env_config}"
     assert run.training_run_name.startswith(
         "beacon_foil_"
@@ -311,8 +304,24 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     )
     run_dir = _run_in_simulation(tmp_path, "agent=oracle")
 
-    summary = run_dir / ORACLE_SUMMARY
-    episodes = [json.loads(line) for line in summary.read_text().splitlines()]
+    events = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    summaries: dict[int, dict[str, float]] = {}
+    for event in events:
+        if (
+            event.get("scope")
+            == "flowgames.experiments.foil_control.pose_oracle"
+            and event.get("kind") == "metric"
+        ):
+            summaries.setdefault(event["step"], {}).update(
+                {
+                    key.removeprefix("episode/"): value
+                    for key, value in event["payload"].items()
+                }
+            )
+    episodes = list(summaries.values())
     assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
     for episode in episodes:
         assert episode["settled_mean_reward"] == pytest.approx(
@@ -332,8 +341,7 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
         "agent=beacon",
         "agent.budget=4",
         "agent.init_size=3",
-        "agent.settle_s=0.2",
-        "agent.window_s=0.3",
+        "max_steps_per_episode=10",
     )
 
     records = [
@@ -347,7 +355,9 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
             math.isfinite(scores[key])
             for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
         ), f"Every pose must be measured, got {scores}"
-    assert (run_dir / "boundary.csv").exists(), "The run draws its boundary"
+    assert (
+        run_dir / "artifacts" / f"boundary_{len(records)}.json"
+    ).exists(), "Goggles stores the boundary"
     assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
     assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
         records
