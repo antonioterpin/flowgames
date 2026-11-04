@@ -302,7 +302,7 @@ Valid commands for each component type are listed in `VALID_CMDS` in the corresp
 
 Shutdown is performed via `close()` and follows a fixed sequence:
 
-1. **Stop accepting new RPC calls and drain active calls**: Sets `_closing` flag to reject new `perform_action` and `get_obs` calls. Waits (with 0.5s timeout checks) for all in-flight RPC calls to complete.
+1. **Stop accepting new RPC calls and drain active calls**: Sets `_closing` flag to reject new `perform_action` and `get_obs` calls. Waits for in-flight RPC calls and reset work, including collection callbacks, to finish before component teardown.
 
 2. **Ensure agents observed run_done**: Waits up to 2.0s for **every** configured agent to observe `run_done=True` via at least one `get_obs` call, ensuring graceful agent termination. No agent is exempt: the quorum is the full agents config, with no `async_obs` / `async_actions` filtering, so non-acting agents are counted too. Only `get_obs` acknowledges -- `perform_action` is rejected during shutdown without marking the caller as seen. On timeout the environment logs the agents still missing and proceeds.
 
@@ -335,12 +335,25 @@ env.reset(options={"reset_steps": [[("foil", FlowGamesCmd(
 ))]]})
 ```
 
-The environment validates the submitted nodes and commands, inserts the
-steps at the configured position, and executes the full reset sequence.
-Fixed steps before and after the insertion can home devices, settle the
-flow, and reset sensors. Each referenced agent submits fresh steps for every
-episode; an empty list completes its contribution. Episode logging and timing
-start after all commands finish and components are ready.
+Fixed steps run immediately, in order. At an agent insertion point, reset
+waits for that agent's submission; later agents do not delay earlier steps.
+Each agent submits fresh steps every episode, and an empty list completes
+its contribution. `agent_reset_timeout_s` bounds each wait (default 120 s).
+A missing, stopped, or timed-out agent prevents the remaining steps from running.
+
+Each submission is copied and validated in full before acceptance. Agents
+cannot submit `stop`, `start_episode`, or `stop_episode` commands.
+The environment accepts only `sleep` with a finite, nonnegative `duration`
+and `data_collection` with a topic and callable `fn` for local reset commands.
+Configure `reset_command_validators={"foil": validate_foil_command}` to check
+component-specific commands. Each callable receives a `FlowGamesCmd` and
+raises `ValueError` for unsupported commands or arguments. Validators run
+for both fixed and submitted steps before dispatch; they must not send commands.
+
+Shutdown cancels sleeps, component waits, collection, and agent waits.
+No subsequent reset commands are published. Teardown waits for an in-flight
+publication or collection callback to finish. Episode logging and timing
+start only after reset completes and components and agents are ready.
 
 Gym reset information includes the initial observation's `reward` and the
 monotonic `episode_started_s` timestamp, so evaluators can score every
