@@ -110,6 +110,7 @@ class FlowGamesWrapperBase(ABC):
         # State tracking for final step when episode/run ends
         self._last_observation: dict[str, ObservationValue] | None = None
         self._last_reward: float | None = None
+        self._last_info: dict[str, Any] = {}
         self._run_done = False
 
         # Create spaces (subclass-specific)
@@ -310,6 +311,14 @@ class FlowGamesWrapperBase(ABC):
                 "action."
             )
 
+        self._last_info = {
+            key: value
+            for key, value in {
+                "episode_started_s": env_obs.episode_started_s,
+                "episode_elapsed_s": env_obs.episode_elapsed_s,
+            }.items()
+            if value is not None
+        }
         new_observation = self._process_observation(env_obs.observation)
         new_reward = env_obs.reward
 
@@ -338,6 +347,14 @@ class FlowGamesWrapperBase(ABC):
             env_obs.observation is not None
         ), "Received None observation from environment on reset."
 
+        self._last_info = {
+            key: value
+            for key, value in {
+                "episode_started_s": env_obs.episode_started_s,
+                "episode_elapsed_s": env_obs.episode_elapsed_s,
+            }.items()
+            if value is not None
+        }
         new_observation = self._process_observation(env_obs.observation)
         self._last_observation = new_observation
         self._last_reward = env_obs.reward
@@ -345,6 +362,7 @@ class FlowGamesWrapperBase(ABC):
         return new_observation, {
             "reward": env_obs.reward,
             "episode_started_s": env_obs.episode_started_s,
+            "episode_elapsed_s": env_obs.episode_elapsed_s,
         }
 
     def finish_run(self) -> None:
