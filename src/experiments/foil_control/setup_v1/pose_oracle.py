@@ -1,15 +1,8 @@
-"""Pose oracle for foil_control: one pose, held every step.
+"""Hold a foil pose after moving and settling during reset.
 
-The foil's counterpart of drag_control's scripted-sine oracle: a fixed
-policy driven through the unchanged environment, reset and reward, so the
-whole chain, from the joints through the load cell to the reward, can be
-checked with no learning in the loop. Once the joints have arrived, every
-step's reward is the held pose's lift over drag.
-
-Each episode is recorded through Goggles: its steps, its
-mean reward, and the mean over its second half, once the joints have
-long arrived. The step that ends an episode is not counted: it brings no
-reward of its own.
+Goggles records the mean reward over the complete episode, including its
+initial observation. The terminal response repeats the last observation
+and is excluded.
 """
 
 from __future__ import annotations
@@ -36,22 +29,19 @@ __all__ = ["episode_summary", "launch_pose_oracle"]
 
 
 def episode_summary(episode: int, rewards: list[float]) -> dict[str, Any]:
-    """One episode's summary: its steps, mean reward and settled mean.
+    """Summarize every observation in one episode.
 
     Args:
         episode: The episode's number, from 0.
         rewards: Its per-step rewards, in order.
 
     Returns:
-        ``episode``, ``steps``, ``mean_reward`` and
-        ``settled_mean_reward``, the mean over the second half.
+        ``episode``, ``steps`` and ``mean_reward``.
     """
-    settled = rewards[len(rewards) // 2 :]
     return {
         "episode": episode,
         "steps": len(rewards),
         "mean_reward": float(np.mean(rewards)) if rewards else 0.0,
-        "settled_mean_reward": float(np.mean(settled)) if settled else 0.0,
     }
 
 
@@ -83,8 +73,8 @@ def launch_pose_oracle(
     episode = 0
     try:
         while True:
-            env.reset()
-            rewards: list[float] = []
+            observation, info = env.reset(options={"pose": action.tolist()})
+            rewards = [float(info["reward"])] if observation else []
             while True:
                 _, reward, terminated, truncated, _ = env.step(
                     {action_topic: action.copy()}
@@ -95,8 +85,7 @@ def launch_pose_oracle(
             summary = episode_summary(episode, rewards)
             logger.info(
                 f"pose oracle episode {episode}: mean reward "
-                f"{summary['mean_reward']:+.3f}, settled "
-                f"{summary['settled_mean_reward']:+.3f}, over "
+                f"{summary['mean_reward']:+.3f}, over "
                 f"{summary['steps']} steps"
             )
             logger.dictionary("episode", summary, step=episode)

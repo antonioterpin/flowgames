@@ -117,6 +117,11 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
     assert (
         agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
     ), "The oracle must hold its preset's pose"
+    (_, move), _ = run.env_config["reset_spec"][0]
+    assert move.data["values"] == {
+        "from_agent": Agents.AGENT_0,
+        "key": "pose",
+    }, "Reset must move to the oracle pose before starting measurement"
 
     assert (
         run.env_config["max_episodes"] == 2
@@ -324,7 +329,7 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     episodes = list(summaries.values())
     assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
     for episode in episodes:
-        assert episode["settled_mean_reward"] == pytest.approx(
+        assert episode["mean_reward"] == pytest.approx(
             expected, abs=_SETTLED_TOLERANCE
         ), f"A settled episode must read L/D {expected:.2f}, got {episode}"
 
