@@ -6,7 +6,7 @@ Sweep sinusoidal actuation parameters on the v0 setup (Maxon cylinder
 motor + Apisqueen propellers, both on serial buses) and evaluate the
 resulting drag response. Merges the legacy ``open_loop_grid`` and
 ``open_loop_grid_two_agents`` experiments into one Hydra-driven entry
-point with a grid solver and a ``teams=`` group for selecting which
+point with grid and Optuna solvers and a ``teams=`` group for selecting which
 actuator(s) run a sine agent.
 
 ## Hardware setup
@@ -18,7 +18,7 @@ actuator(s) run a sine agent.
 | Torque sensor     | Transmetra TD50 + GSV3 amplifier      | 1   |
 
 The cylinder is a single serial motor (no per-ID addressing) and the
-propellers are on a separate serial ESC. Only grid sweeps are supported.
+propellers are on a separate serial ESC. Grid sweeps and Optuna optimization (`solver=optuna`) are supported.
 
 ## Teams
 

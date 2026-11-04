@@ -32,7 +32,58 @@ from experiments.drag_control.setup_v1.build_config import (
 )
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
-from experiments.shared.viewer import VIEWER_AGENT_ID, maybe_add_viewer
+from experiments.shared.viewer import (
+    VIEWER_AGENT_ID,
+    maybe_add_viewer,
+    select_viewer_views,
+)
+
+
+def test_named_views_select_flow_without_torque_or_motors() -> None:
+    """The selected views determine the viewer's required observations."""
+    layout = build_motor_layout(
+        prop_ids=[20],
+        prop_speeds_rpm=[200],
+        cylinder_ids=[3, 4, 5],
+        cylinder_max_rpm=150,
+    )
+    config = build_viewer_config_v1(layout, views=["flow"])
+    assert config["panels"] == [], "Unselected views must add no panels."
+    assert [stream["topic"] for stream in config["streams"]] == [
+        "vision.flow"
+    ], "The flow view must require only the flow topic."
+
+
+def test_named_views_allow_new_groups_and_preserve_input() -> None:
+    """An experiment extends the groups without changing the builder."""
+    config = {
+        "views": {
+            "reward": {"panels": [{"name": "Reward"}]},
+            "error": {"panels": [{"name": "Error"}]},
+        }
+    }
+    selected = select_viewer_views(config, ["error", "reward"])
+    assert [panel["name"] for panel in selected["panels"]] == [
+        "Error",
+        "Reward",
+    ], "Views must follow the caller's display order."
+    selected["panels"][0]["name"] = "Changed"
+    assert (
+        config["views"]["error"]["panels"][0]["name"] == "Error"
+    ), "Composing a viewer must not change a reusable group."
+    assert (
+        select_viewer_views(config, [])["panels"] == []
+    ), "An empty selection must produce no panels."
+
+
+@pytest.mark.parametrize(
+    ("views", "message"),
+    [(["unknown"], "Unknown"), (["flow", "flow"], "duplicates")],
+)
+def test_named_views_reject_invalid_selections(views, message) -> None:
+    """Typos and duplicate views fail before the viewer starts."""
+    with pytest.raises(ValueError, match=message):
+        select_viewer_views({"views": {"flow": {}}}, views)
 
 
 def test_v0_viewer_overlays_the_cylinder_on_the_maxon_cap() -> None:

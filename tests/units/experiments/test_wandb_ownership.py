@@ -163,6 +163,7 @@ def test_run_trial_attaches_no_wandb_handler(
         ),
         teams_from_config=lambda _cfg: [team],
         team_agent_id=lambda name: f"{name}_agent",
+        reward_topics={"resonance": []},
         extra_wandb_config={"solver": "grid"},
     )
 

@@ -132,7 +132,7 @@ def test_the_oracle_run_sums_up_into_its_output_folder(
 def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     tmp_path: Path, preset: str
 ) -> None:
-    """agent=dreamer: 50 episodes, its logs and model next to the run."""
+    """agent=dreamer: 50 episodes, its logs and checkpoints under logdir."""
     config = _composed(f"agent={preset}")
 
     run = build_run(config, output_dir=str(tmp_path))
@@ -144,13 +144,13 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     expected = {
         "total_timesteps": 50 * 300,
         "logdir": str(tmp_path / "logs"),
-        "model_save_path": str(tmp_path / "model"),
         "dreamer_configs": config["agent"]["dreamer_configs"],
         "dreamer_overrides": config["agent"]["dreamer_overrides"],
         "model_load_path": None,
     }
     got = {key: agent["config"].get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
+    assert "model_save_path" not in agent["config"], "Dreamer saves under logdir"
     assert (
         run.env_config["max_episodes"] == 50
     ), f"The environment runs Dreamer's 50 episodes, got {run.env_config}"

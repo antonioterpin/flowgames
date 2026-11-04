@@ -228,7 +228,7 @@ FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 `run_one` starts a per-trial channel RPC server (shared with setup_v0,
 see
-[`shared/sim_channel.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/shared/sim_channel.py));
+[`shared/sim_channel.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/sim_channel.py));
 the sim actuator pushes its physical output (RPM per CAN id) in and the
 sim torque sensor pulls the computed torque out, so the component network
 is identical to the hardware run. The physics is the `wake_coupled_drag`

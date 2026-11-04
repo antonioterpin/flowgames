@@ -71,6 +71,7 @@ commands live in the [Development guide](guides/development.md).
 | 🎮 use FlowGames with Gym or Gymnasium | [Wrappers](guides/architecture/wrappers.md) |
 | ⚙️ understand subsystems and nodes | [Subsystems](guides/architecture/subsystems.md) |
 | 📊 understand logging, metrics & W&B grouping | [Observability](guides/observability.md) |
+| 📈 diagnose memory growth and logging backlogs | [Memory troubleshooting](guides/observability.md#troubleshooting-memory-growth) |
 | ⏱️ diagnose loop stalls / tune the machine | [Real-time tuning](guides/realtime.md) |
 | 👨‍💻 contribute to the repository | [Development Guide](guides/development.md) |
 

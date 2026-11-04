@@ -169,8 +169,10 @@ def test_async_obs_agent_stays_out_of_phase_cycle(
     )
 
 
+@pytest.mark.parametrize("reward_spec", [[], ["reward"]])
 def test_async_obs_three_state_freshness(
     make_agents_config: Callable[..., AgentsConfig],
+    reward_spec: list[str],
 ) -> None:
     """An async-obs agent needing {a, b} sees genuinely-new/old-but-new/old.
 
@@ -183,6 +185,7 @@ def test_async_obs_three_state_freshness(
         obs_specs={"V": ["a", "b"]},
         async_obs_agents={"V"},
     )
+    cfg.agents["V"] = cfg.agents["V"].update(reward_spec=reward_spec)
     fsm = FlowGamesFSM(cfg)
 
     # Poll 0: nothing has arrived; never denied, but incomplete and empty.
@@ -205,17 +208,27 @@ def test_async_obs_three_state_freshness(
         out.pending == ()
     ), f"Nothing was glimpsed in an earlier poll yet, got {out.pending}"
 
-    # 'b' arrives. Poll 2: full package -> complete. 'a' was glimpsed in poll 1
-    # so it is pending (NOT marked old); 'b' is genuinely new.
+    # 'b' completes the obs spec; a required reward can still delay completion.
+    # Topics glimpsed before completion remain pending until delivery.
     fsm.on_observation_received("b")
+    if reward_spec:
+        out = fsm.on_obs_requested("V")
+        assert (
+            out.type == FSMOutcomeType.RETURN_OBS
+        ), "Missing reward must not deny an async observation poll."
+        assert out.complete is False, "Full obs still needs the reward topic."
+        assert out.fresh == ("b",), "The new observation remains fresh."
+        assert out.pending == ("a",), "Previously glimpsed obs remains pending."
+        fsm.on_observation_received("reward")
+
     out = fsm.on_obs_requested("V")
     assert (
         out.complete is True
-    ), "Both topics have arrived, so the package is complete."
+    ), "All observation and reward requirements are now satisfied."
     assert out.fresh == (
-        "b",
-    ), f"Only the newly arrived topic is new, got {out.fresh}"
-    assert out.pending == ("a",), (
+        () if reward_spec else ("b",)
+    ), f"Only unglimpsed observation topics are new, got {out.fresh}"
+    assert out.pending == (("a", "b") if reward_spec else ("a",)), (
         "A topic glimpsed while incomplete is pending, not old, got"
         f" {out.pending}"
     )
