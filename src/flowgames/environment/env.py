@@ -1785,20 +1785,6 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger = loggers[self.name].summary
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
-        if self.gc_off_during_episodes:
-            with self._gc_lock:
-                self._gc_shutdown = True
-                gc.enable()
-                # The last episode has no reset to reclaim its cyclic garbage.
-                shutdown_gc = _collect_garbage("shutdown")
-            self._log(
-                logger_id=self.name,
-                level="summary",
-                prefix="timing",
-                values=shutdown_gc,
-            )
-            self._log_process_memory()
-
         start_time_close = time.perf_counter()
 
         # Stop accepting new RPCs and wait until current ones finish.
@@ -1812,6 +1798,20 @@ class FlowGamesEnvironment(FlowGamesNode):
                 self._rpc_calls_drained.wait(timeout=0.5)
         rpc_drain_time = time.perf_counter() - start_time_rpc_drain
         logger.info("All active RPC calls have finished.")
+
+        if self.gc_off_during_episodes:
+            with self._gc_lock:
+                self._gc_shutdown = True
+                gc.enable()
+                # The last episode has no reset to reclaim its cyclic garbage.
+                shutdown_gc = _collect_garbage("shutdown")
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values=shutdown_gc,
+            )
+            self._log_process_memory()
 
         # Ensure all agents observed run_done=True.
         self._wait_for_done_flag_delivery(done_flag="shutdown")
