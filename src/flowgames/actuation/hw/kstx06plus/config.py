@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
 from flowgames.can import CanBitrate
+from flowgames.validation import is_number
 
 # Hard ceiling on every joint's travel, in degrees. It is a module constant
 # rather than a field so that no config file can raise it: max_angle_deg may
@@ -53,12 +54,7 @@ def _require_positive_finite(value: object, name: str) -> None:
     Raises:
         ValueError: If ``value`` is not a positive finite number.
     """
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
-    ):
+    if not is_number(value) or value <= 0:
         raise ValueError(
             f"{name} must be a positive finite number, got {value}."
         )

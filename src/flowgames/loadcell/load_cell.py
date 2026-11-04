@@ -1,7 +1,6 @@
 """Load cell interface and configuration."""
 
 import abc
-import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,6 +10,7 @@ import numpy as np
 from typing_extensions import Self
 
 from flowgames.can import CanBitrate
+from flowgames.validation import is_number
 
 # Called with each new ``[lift, drag]`` reading, in mN.
 ReadingCallback = Callable[[np.ndarray], None]
@@ -26,16 +26,6 @@ _NODE_BITRATES = frozenset(
 )
 
 _BROADCAST_ADDRESS = 0xFF
-
-
-def _is_positive_number(value: object) -> bool:
-    """Check that ``value`` is a positive finite numeric value."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value > 0
-    )
 
 
 _TIMES = (
@@ -121,12 +111,7 @@ class LoadCellConfig(gg.PrettyConfig):
         object.__setattr__(self, "bitrate", _node_bitrate(self.bitrate))
         for name in _TIMES:
             value = getattr(self, name)
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value <= 0
-            ):
+            if not is_number(value) or value <= 0:
                 raise ValueError(
                     f"{name} must be a positive number of seconds, got "
                     f"{value!r}."
@@ -143,7 +128,7 @@ class LoadCellConfig(gg.PrettyConfig):
         """
         if not isinstance(self.sim_topic, str) or not self.sim_topic:
             raise ValueError("sim_topic must be a non-empty string.")
-        if not _is_positive_number(self.sim_rate_hz):
+        if not is_number(self.sim_rate_hz) or self.sim_rate_hz <= 0:
             raise ValueError(
                 f"sim_rate_hz must be a positive number, got "
                 f"{self.sim_rate_hz!r}."
@@ -152,7 +137,9 @@ class LoadCellConfig(gg.PrettyConfig):
         if (
             not isinstance(noise, (list, tuple))
             or len(noise) != 2
-            or not all(_is_positive_number(std) or std == 0 for std in noise)
+            or not all(
+                (is_number(std) and std > 0) or std == 0 for std in noise
+            )
         ):
             raise ValueError(
                 "sim_noise_mn must be two standard deviations in mN, for lift "

@@ -14,6 +14,7 @@ from flowgames.actuation.hw.multielementwing.protocol import (
     MAX_TARE_SAMPLES,
     MIN_PERIOD_US,
 )
+from flowgames.validation import is_number
 
 # TARE reads every load-cell channel pair 4 times per sample at the ADS1256
 # data rate, so 500 samples take about 4 s.
@@ -58,12 +59,7 @@ def _require_positive_number(
     Raises:
         ValueError: If ``value`` is not a finite number in ``(0, high]``.
     """
-    if (
-        not isinstance(value, (int, float))
-        or isinstance(value, bool)
-        or not math.isfinite(value)
-        or not 0 < value <= high
-    ):
+    if not is_number(value) or not 0 < value <= high:
         raise ValueError(
             f"{name} must be a finite number in (0, {high}], got {value!r}."
         )

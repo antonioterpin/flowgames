@@ -13,7 +13,6 @@ Intent:
 from __future__ import annotations
 
 import functools
-import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ from typing import Any
 import goggles as gg
 
 from flowgames.component import Component
+from flowgames.validation import is_number
 
 # Update function signature:
 # (sim_params, actuator_values, sensor_values, state_values)
@@ -92,12 +92,7 @@ class ChannelConfig(gg.PrettyConfig):
                 raise ValueError(
                     "sensor_publish_hz keys must be non-empty strings."
                 )
-            if (
-                isinstance(hz, bool)
-                or not isinstance(hz, (int, float))
-                or not math.isfinite(float(hz))
-                or float(hz) <= 0
-            ):
+            if not is_number(hz) or float(hz) <= 0:
                 raise ValueError(
                     f"sensor_publish_hz['{topic}'] must be a positive finite "
                     "number (Hz)."
@@ -106,9 +101,7 @@ class ChannelConfig(gg.PrettyConfig):
             raise ValueError("state_update_config must be a dict.")
         configured_update_hz = self.state_update_config.get("update_hz")
         if configured_update_hz is not None and (
-            isinstance(configured_update_hz, bool)
-            or not isinstance(configured_update_hz, (int, float))
-            or not math.isfinite(float(configured_update_hz))
+            not is_number(configured_update_hz)
             or float(configured_update_hz) <= 0
         ):
             raise ValueError(

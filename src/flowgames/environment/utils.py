@@ -78,12 +78,7 @@ def validate_reset_command(
         return
     if cmd.command == "sleep":
         duration = cmd.data.get("duration")
-        if (
-            isinstance(duration, bool)
-            or not isinstance(duration, (int, float))
-            or not math.isfinite(duration)
-            or duration < 0
-        ):
+        if not is_number(duration) or duration < 0:
             raise ValueError(
                 "Sleep duration must be a nonnegative finite number"
             )

@@ -14,6 +14,7 @@ from typing import Any, Literal, TypedDict
 import goggles as gg
 
 from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
+from flowgames.validation import is_number
 
 load_configuration = gg.load_configuration
 
@@ -213,12 +214,7 @@ class AgentConfig:
         frequency = self.phase_clock_hz
         if frequency is None:
             return
-        if (
-            isinstance(frequency, bool)
-            or not isinstance(frequency, (int, float))
-            or not math.isfinite(frequency)
-            or frequency <= 0.0
-        ):
+        if not is_number(frequency) or frequency <= 0.0:
             raise ValueError(
                 "phase_clock_hz must be a positive finite number or None, "
                 f"got {frequency!r}"
