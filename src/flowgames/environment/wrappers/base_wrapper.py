@@ -169,16 +169,6 @@ class FlowGamesWrapperBase(ABC):
             )
 
             def encode_continuous(action: Any) -> dict[str, ActionValue]:
-                motor_ids = desc.get("motor_ids")
-                if motor_ids is not None:
-                    return {
-                        desc["topic"]: {
-                            str(motor_id): float(value)
-                            for motor_id, value in zip(
-                                motor_ids, action, strict=True
-                            )
-                        }
-                    }
                 return {desc["topic"]: action}
 
             encode = encode_continuous
@@ -212,6 +202,24 @@ class FlowGamesWrapperBase(ABC):
 
         else:
             raise ValueError("Unknown action type")
+
+        if "action_keys" in desc:
+            encode_values = encode
+
+            def encode_keyed(action: Any) -> dict[str, ActionValue]:
+                values = encode_values(action)[desc["topic"]]
+                return {
+                    desc["topic"]: {
+                        key: float(value)
+                        for key, value in zip(
+                            desc["action_keys"],
+                            require_array(values),
+                            strict=True,
+                        )
+                    }
+                }
+
+            encode = encode_keyed
 
         return space, encode
 

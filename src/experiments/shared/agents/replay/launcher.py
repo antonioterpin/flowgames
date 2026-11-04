@@ -96,7 +96,7 @@ def launch_replay_agent(
                 "type": "continuous",
                 "size": len(policy.names),
                 **(
-                    {"motor_ids": policy.motor_ids}
+                    {"action_keys": [str(mid) for mid in policy.motor_ids]}
                     if policy.format == "motor_ids"
                     else {}
                 ),
