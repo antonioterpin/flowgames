@@ -15,7 +15,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-from experiments.open_loop_optimization.foil_v1 import session
+from experiments.open_loop_optimization.foil_v1 import agent
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
     IncompleteEpisodeError,
@@ -109,9 +109,9 @@ def _launch(
     monkeypatch: pytest.MonkeyPatch, env: _FakeEnv, config: dict[str, Any]
 ) -> None:
     """Run the agent on the fake environment."""
-    monkeypatch.setattr(session, "make_env", lambda *args: env)
+    monkeypatch.setattr(agent, "make_env", lambda *args: env)
     # The fake environment ignores both configs.
-    session.launch_beacon_agent(
+    agent.launch_beacon_agent(
         config, agents_config=cast(Any, None), network_config=cast(Any, None)
     )
 
@@ -122,7 +122,7 @@ def _launch(
 def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     """Include the initial reset observation and every subsequent sample."""
     env = _FakeEnv(episode_steps=7)
-    evaluate = session.pose_evaluator(
+    evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -152,7 +152,7 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
 def test_pose_actions_use_configured_joint_scales() -> None:
     """Narrowed actuator limits must not change the requested geometric pose."""
     env = _FakeEnv(episode_steps=10)
-    evaluator = session.pose_evaluator(
+    evaluator = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -171,7 +171,7 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     must divide by the same range the run gave the joints.
     """
     env = _FakeEnv(episode_steps=100)
-    evaluate = session.pose_evaluator(
+    evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
         forces_topic=_FORCES,
@@ -222,9 +222,7 @@ def test_a_campaign_measures_each_pose_in_its_own_episode(
     assert len(env.actions) == 4 * (
         5 + 1
     ), "Each pose has its own measurement and terminal step"
-    assert (
-        tmp_path / "boundary.csv"
-    ).exists(), "The search must write a boundary report"
+
     assert env.closed, "The agent closes"
     assert env.finished, "The agent requests shutdown"
     assert env.resets == len(records), "Exactly one reset per evaluated pose"
@@ -318,7 +316,6 @@ def test_objective_search_uses_the_same_episode_evaluator(
     ), "Measure each candidate in its own episode"
     assert env.finished, "Request environment shutdown"
     assert env.closed, "Close the shared environment"
-    assert (tmp_path / "progress.csv").exists(), "Export objective progress"
 
 
 def test_invalid_objective_is_rejected_before_opening_the_environment(
@@ -329,9 +326,9 @@ def test_invalid_objective_is_rejected_before_opening_the_environment(
     def unexpected(*args: Any) -> None:
         pytest.fail("The environment must not open for an invalid objective")
 
-    monkeypatch.setattr(session, "make_env", unexpected)
+    monkeypatch.setattr(agent, "make_env", unexpected)
     with pytest.raises(ValueError, match="Unknown foil objective"):
-        session.launch_beacon_agent(
+        agent.launch_beacon_agent(
             _config(tmp_path, objective="missing"),
             cast(Any, None),
             cast(Any, None),

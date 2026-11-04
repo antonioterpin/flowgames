@@ -21,8 +21,9 @@ import numpy as np
 from tinyros import TinyNetworkConfig
 
 from experiments.foil_control.setup_v1.metrics import force_statistics
-from experiments.open_loop_optimization.foil_v1 import campaign, ldmax
-from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.foil_v1 import ldmax
+from experiments.open_loop_optimization.foil_v1.config import JOINTS
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator as PolicyEpisodeEvaluator,
 )
@@ -155,15 +156,15 @@ def launch_ldmax_analysis_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
         settings,
         admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
-        objective=campaign.OBJECTIVES[ldmax.OBJECTIVE],
+        objective=foil_config.OBJECTIVES[ldmax.OBJECTIVE],
         objective_name=ldmax.OBJECTIVE,
-        start=campaign.read_trials(Path(config["warm_start"])),
+        start=foil_config.read_trials(Path(config["warm_start"])),
     )
 
     env = make_env(env_wrapper_config, agents_config, network_config)
@@ -197,7 +198,5 @@ def _report_search(artifacts_dir: Path) -> None:
     """
     if not (artifacts_dir / "trials.jsonl").is_file():
         return
-    rows = ldmax.write_report(
-        artifacts_dir, campaign.read_trials(artifacts_dir)
-    )
+    rows = ldmax.log_report(foil_config.read_trials(artifacts_dir))
     logger.info(ldmax.describe(rows, artifacts_dir))

@@ -23,7 +23,7 @@ __all__ = [
 ]
 
 SPAN_M = 0.086
-"""The skin's spanwise width, m: 86 mm since 2026-10-04 (88 mm before)."""
+"""The skin's spanwise width, in meters."""
 
 ROOT_LINK_LENGTH_MM = 20.73
 """Link 0, the fixed root: joint 1 to the front of its rib, mm."""

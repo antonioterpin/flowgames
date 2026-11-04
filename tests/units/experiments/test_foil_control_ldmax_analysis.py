@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -16,7 +17,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
 from experiments.foil_control.setup_v1.ldmax_analysis import (
     EpisodeEvaluator,
 )
-from experiments.open_loop_optimization.foil_v1 import campaign
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.shared.composition import load_shared_config
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
@@ -265,17 +266,19 @@ def test_the_search_starts_warm_and_measures_each_pick_in_an_episode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Warm-start candidates receive episode scores and a progress table."""
+    report = MagicMock(wraps=ldmax_analysis.ldmax.log_report)
+    monkeypatch.setattr(ldmax_analysis.ldmax, "log_report", report)
     env = _PoseEnv(episode_steps=4, episodes=3)
 
     run = _launch(monkeypatch, tmp_path, env, budget=3)
 
-    trials = campaign.read_trials(run)
+    trials = foil_config.read_trials(run)
     assert [t.extra["acquisition_mode"] for t in trials] == [
         "lift_to_drag"
     ] * 3, f"3 picks for lift over drag, no random poses: {trials}"
     earlier = {
         tuple(t.params.values())
-        for t in campaign.read_trials(tmp_path / "earlier_search")
+        for t in foil_config.read_trials(tmp_path / "earlier_search")
     }
     picked = {tuple(t.params.values()) for t in trials}
     assert not earlier & picked, f"None measured again: {earlier & picked}"
@@ -289,8 +292,7 @@ def test_the_search_starts_warm_and_measures_each_pick_in_an_episode(
         assert trial.scores["mean_reward"] == pytest.approx(
             trial.scores["lift_mn"] / 4.0
         ), f"The episode's mean reward, got {trial.scores}"
-    for name in ("progress.csv",):
-        assert (run / name).is_file(), f"The search's {name} is missing"
+    assert len(report.call_args.args[0]) == 3, "Log all completed trials"
     assert env.closed, "The agent closes its environment once the run is over"
 
 
@@ -298,12 +300,16 @@ def test_a_run_over_during_the_search_keeps_its_episodes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """2 of 3 picks measured: kept and reported."""
+    report = MagicMock(wraps=ldmax_analysis.ldmax.log_report)
+    monkeypatch.setattr(ldmax_analysis.ldmax, "log_report", report)
     env = _PoseEnv(episode_steps=4, episodes=2)
 
     run = _launch(monkeypatch, tmp_path, env, budget=3)
 
-    assert len(campaign.read_trials(run)) == 2, "Both measured picks kept"
-    assert (run / "progress.csv").is_file(), "and their progress drawn"
+    assert len(foil_config.read_trials(run)) == 2, "Both measured picks kept"
+    assert (
+        len(report.call_args.args[0]) == 2
+    ), "Log completed trials after interruption"
     assert env.closed, "The agent closes its environment"
 
 

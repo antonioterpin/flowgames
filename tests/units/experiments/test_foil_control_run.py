@@ -661,7 +661,9 @@ def test_a_beacon_run_records_poses_and_boundary_data(
             math.isfinite(scores[key])
             for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
         ), f"Every pose must be measured, got {scores}"
-    assert (run_dir / "boundary.csv").exists(), "Export measured boundary data"
+    assert (
+        run_dir / "artifacts" / f"boundary_{len(records)}.json"
+    ).exists(), "Goggles stores boundary data"
     assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
     assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
         records
@@ -845,7 +847,7 @@ def test_objective_search_runs_through_the_simulated_channel(
     assert all(
         row["scores"]["drag_mn"] > 0 for row in records
     ), "Receive forces through the channel"
-    for name in ("progress.csv",):
+    for name in (f"artifacts/objective_progress_{len(records)}.json",):
         assert (
             run_dir / name
         ).stat().st_size > 0, "Write reports from completed measurements"
@@ -956,4 +958,6 @@ def test_warm_start_search_runs_through_the_simulated_channel(
         assert trial["scores"]["mean_reward"] == pytest.approx(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
-    assert (run_dir / "progress.csv").is_file(), "Export completed trials"
+    assert (
+        run_dir / "artifacts" / f"objective_progress_{len(trials)}.json"
+    ).is_file(), "Export completed trials"
