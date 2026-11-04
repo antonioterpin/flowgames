@@ -1,7 +1,7 @@
 """BEACON agent for foil control, with one fixed pose per episode.
 
 The standard environment runs on simulation or hardware. BEACON proposes
-joint angles; an open-loop policy holds them through settling and measurement.
+joint angles; reset reaches and settles each pose before measurement begins.
 Completed trials are logged before the next proposal is selected.
 """
 
@@ -18,9 +18,9 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.foil_v1 import campaign
-from experiments.open_loop_optimization.shared.boundary import (
-    write_boundary_report,
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.shared.boundary_report import (
+    log_boundary_report,
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
@@ -51,8 +51,6 @@ def pose_evaluator(
     *,
     action_topic: str,
     forces_topic: str,
-    settle_steps: int,
-    window_steps: int,
     max_angle_deg: Sequence[float] | np.ndarray | None = None,
 ) -> EpisodeEvaluator:
     """Adapt foil commands and force observations to an episode evaluator.
@@ -61,8 +59,6 @@ def pose_evaluator(
         env: The standard experiment environment.
         action_topic: Topic accepting normalized joint angles.
         forces_topic: Observation topic carrying lift and drag in mN.
-        settle_steps: Steps before recording force measurements.
-        window_steps: Number of force measurements to average.
         max_angle_deg: Per-joint normalization scales from the actuator config.
 
     Returns:
@@ -70,13 +66,13 @@ def pose_evaluator(
         and their standard deviations.
     """
     scales = np.asarray(
-        campaign.load_foil_config().max_angle_deg
+        foil_config.load_foil_config().max_angle_deg
         if max_angle_deg is None
         else max_angle_deg
     )
 
     def policy(params: Params, _: int) -> dict[str, Any]:
-        angles = np.array([float(params[j]) for j in campaign.JOINTS])
+        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
         return {action_topic: (angles / scales).astype(np.float32)}
 
     def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
@@ -92,8 +88,7 @@ def pose_evaluator(
         env,
         policy=policy,
         summarize=summarize,
-        settle_steps=settle_steps,
-        window_steps=window_steps,
+        reset_options=lambda params: {"pose": policy(params, 0)[action_topic]},
     )
 
 
@@ -106,7 +101,7 @@ def launch_beacon_agent(
 
     Args:
         config: BEACON's agent config: ``env_wrapper_config``,
-            ``settle_steps``, ``window_steps``, ``forces_topic``,
+            ``forces_topic``,
             ``foil``, ``artifacts_dir`` and ``beacon``, the
             settings passed on to BEACON.
         agents_config: FlowGames agents configuration.
@@ -120,7 +115,7 @@ def launch_beacon_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
@@ -134,8 +129,6 @@ def launch_beacon_agent(
             env,
             action_topic=action_topic,
             forces_topic=config["forces_topic"],
-            settle_steps=int(config["settle_steps"]),
-            window_steps=int(config["window_steps"]),
             max_angle_deg=np.asarray(foil.max_angle_deg),
         )
         try:
@@ -166,10 +159,9 @@ def _report(artifacts_dir: Path, start_size: int) -> None:
         for line in (log.read_text().splitlines() if log.exists() else [])
     ]
     try:
-        write_boundary_report(
+        log_boundary_report(
             trials=trials,
-            outputs=list(campaign.OUTPUTS),
-            out_dir=artifacts_dir,
+            outputs=list(foil_config.OUTPUTS),
             start_size=start_size,
         )
     except ValueError as error:

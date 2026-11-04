@@ -328,7 +328,10 @@ def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
     assert obs["pressure"].shape == (
         1,
     ), f"pressure must follow its configured shape, got {obs['pressure'].shape}"
-    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+    assert info == {
+        "reward": 1.0,
+        "episode_started_s": None,
+    }, "Expose the initial sample reward and episode origin"
 
 
 def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
@@ -346,7 +349,10 @@ def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
         "velocity",
         "pressure",
     }, f"Seeding must not alter what reset returns, got {set(obs)}"
-    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+    assert info == {
+        "reward": 1.0,
+        "episode_started_s": None,
+    }, "Expose the initial sample reward and episode origin"
 
 
 def test_step_accepts_valid_action(
@@ -790,3 +796,16 @@ def test_finish_after_observed_shutdown_does_not_repeat_rpc(
     env._client.finish_run = MagicMock()
     env.finish_run()
     env._client.finish_run.assert_not_called()
+
+
+def test_reset_submits_inputs_before_polling(monkeypatched_env: Any) -> None:
+    """The environment receives candidate inputs before readiness polling."""
+    env = monkeypatched_env
+    env.reset(options={"pose": [0.1, -0.2]})
+    assert env._client.calls[:2] == [
+        "prepare_episode",
+        "get_obs",
+    ], "Submit before polling"
+    assert env._client.reset_inputs == [
+        ("agent_0", {"pose": [0.1, -0.2]})
+    ], "Preserve reset inputs"

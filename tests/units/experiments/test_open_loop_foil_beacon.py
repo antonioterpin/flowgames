@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.foil_v1 import (
-    campaign,
+    config as foil_config,
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import (
@@ -27,7 +27,7 @@ def test_the_campaign_searches_the_seven_joints_within_their_range(
     tmp_path: Path,
 ) -> None:
     """Configure seven bounded joint angles and lift/drag outputs."""
-    config = campaign.beacon_config(tmp_path)
+    config = foil_config.beacon_config(tmp_path)
 
     assert config.params == {
         f"joint_{i}": {
@@ -54,8 +54,8 @@ def test_a_campaign_may_search_any_range_up_to_the_ceiling(
     tmp_path: Path, range_deg: float
 ) -> None:
     """The box follows the run's joint range, up to the 10 deg ceiling."""
-    config = campaign.beacon_config(
-        tmp_path, foil=campaign.load_foil_config(max_angle_deg=range_deg)
+    config = foil_config.beacon_config(
+        tmp_path, foil=foil_config.load_foil_config(max_angle_deg=range_deg)
     )
 
     assert config.params == {
@@ -72,8 +72,8 @@ def test_a_range_outside_the_joints_travel_is_refused(
 ) -> None:
     """Above 0 and at most the ceiling: the joints could not go further."""
     with pytest.raises(ValueError, match="max_angle_deg"):
-        campaign.beacon_config(
-            tmp_path, foil=campaign.load_foil_config(max_angle_deg=range_deg)
+        foil_config.beacon_config(
+            tmp_path, foil=foil_config.load_foil_config(max_angle_deg=range_deg)
         )
 
 
@@ -88,7 +88,7 @@ def test_a_pose_is_admissible_within_the_configured_clearance(
     """Reject poses at all-positive or all-negative joint limits."""
     verdict = bool(
         tip_within_limit(
-            np.full((1, 7), angle), campaign.load_foil_config().wall_limit_mm
+            np.full((1, 7), angle), foil_config.load_foil_config().wall_limit_mm
         )[0]
     )
 
@@ -100,8 +100,8 @@ def test_a_pose_is_admissible_within_the_configured_clearance(
 
 def test_search_bounds_use_the_actuator_configuration(tmp_path: Path) -> None:
     """Narrowed joint limits apply to candidate generation as well as motion."""
-    foil = campaign.load_foil_config(max_angle_deg=2.0, wall_limit_mm=12.0)
-    config = campaign.beacon_config(tmp_path, foil=foil)
+    foil = foil_config.load_foil_config(max_angle_deg=2.0, wall_limit_mm=12.0)
+    config = foil_config.beacon_config(tmp_path, foil=foil)
     assert all(
         b == {"low": -2.0, "high": 2.0} for b in config.params.values()
     ), "Configured joint bounds"

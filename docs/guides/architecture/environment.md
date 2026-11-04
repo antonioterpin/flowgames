@@ -320,3 +320,16 @@ Graceful shutdown of hardware resources is delegated to the corresponding extern
 
 > [!WARNING]
 > **No guarantees under `SIGKILL`**: If the process is killed with `SIGKILL`, no cleanup code runs. External processes may remain alive, and hardware may stay in its last commanded state. Use `SIGKILL` only as a last resort, and recover with the PID registry above (see the [manual testing guide](../manual-testing.md#resource-management-and-cleanup) for the full procedure, including putting the hardware back in a safe state).
+
+### Agent-supplied reset inputs
+
+A reset command can reference an agent input in its data, for example
+`values: {from_agent: agent0, key: pose}`. The agent supplies the value with
+`env.reset(options={"pose": candidate})`. The environment waits for all
+referenced inputs, executes the reset sequence, and starts episode logging
+and timing after the components are ready. Each episode requires a fresh
+submission. Input references may appear in nested command data.
+
+Gym reset information includes the initial observation's `reward` and the
+monotonic `episode_started_s` timestamp, so evaluators can score every
+recorded observation and align sensor records with the episode.
