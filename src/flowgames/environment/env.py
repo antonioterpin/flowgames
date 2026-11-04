@@ -1779,7 +1779,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             # 7. Reset FSM to initial state for new episode
             start_fsm = time.perf_counter()
             self.fsm.reset()
-            for gate in (*self._obs_gates.values(), *self._action_gates.values()):
+            for gate in (
+                *self._obs_gates.values(),
+                *self._action_gates.values(),
+            ):
                 gate.reset()
             timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 

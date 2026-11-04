@@ -59,7 +59,7 @@ Agents that do not require observations (e.g. open-loop agents) still participat
 
 The loop above is a consequence of the default flags, not a contract every agent must honor. Two deviations are supported, and the viewer uses both.
 
-**Consecutive observations.** An `async_obs` agent is never gated on the observation phase: the FSM answers its `get_obs` before the readiness check and never advances its phase, so it may call `get_obs` any number of times **without submitting an action in between**. Each poll returns whatever has arrived so far; only a *complete* delivery (full spec present) is a logical step and carries a reward. A sync-obs agent that polls twice without acting is instead denied: it gets `ready=false`, and the environment logs the reason `observation not available`.
+**Consecutive observations.** An `async_obs` agent skips the observation-phase barrier and may poll without submitting an action between observations. When its actions are synchronous, a pending action still holds observation completion until dispatch; cached observations cannot bypass that ordering. Each poll returns whatever has arrived so far; only a *complete* delivery (full spec present) is a logical step and carries a reward. A sync-obs agent that polls twice without acting is instead denied: it gets `ready=false`, and the environment logs the reason `observation not available`.
 
 **Non-acting agents.** An agent may simply never call `perform_action`. There is no "actionless" flag: being non-acting is a property of what the launcher does, not of what its config declares. The in-tree example is the viewer launcher, which calls `get_obs` and nothing else -- not even `perform_action` with an empty `actions={}` dictionary. A non-acting agent never advances `n_steps` -- the counter the environment increments when an action is applied, distinct from the logical step above -- and therefore can never trigger `max_steps_per_episode`.
 
@@ -103,11 +103,23 @@ Actions are configured **per agent** (`async_actions`); there is no global actio
 Two knobs: the per-agent `async_obs`, and the global `obs_barrier` (whether the sync-obs agents wait for *each other*).
 
 - **Sync observation (`async_obs = false`, the default)**: the agent waits for its full observation spec. If `obs_barrier = true` it also waits until every other sync-obs agent has reached an equivalent update point before any is released; async-obs agents are excluded and never gate the barrier.
-- **Async observation (`async_obs = true`)**: the agent never waits for the other agents or for the rest of its spec. Every poll returns what has arrived so far (a partial observation; previously seen values are not reset):
+- **Async observation (`async_obs = true`)**: the agent does not join the observation barrier or wait for the rest of its spec. A pending synchronous action still prevents a completed observation until the action is dispatched. Every poll returns what has arrived so far (a partial observation; previously seen values are not reset):
   - When the **full spec is present** the delivery is *complete* -- a step: the agent gets its reward and the freshness baseline resets, exactly like a sync agent.
   - When it is **incomplete**, the agent gets the partial observation with no reward, and the env logs an *obs-not-ready* event.
 
-  An async-obs agent is a full agent that simply never blocks -- a passive monitor like the viewer is just one use case, not what async means.
+  An async-obs agent can act and receive partial observations; a passive monitor like the viewer is one use case.
+
+With `reuse_observations=true`, an async-observation agent may complete a
+poll using cached values once every observation and reward topic has arrived
+in the current episode. `include_age` adds each topic's environment receipt
+age; it does not change the sensor's timestamp or the freshness metadata.
+
+`min_obs_interval_s` and `min_action_interval_s` independently limit delivery
+and dispatch. Policy computation counts toward both intervals. These pacing
+waits can block an RPC until its minimum interval is reached and are cancelled
+by episode transitions or shutdown; data readiness itself remains polled.
+A rejected action returns false from the RPC, and Gym wrappers raise during
+an active episode instead of returning a successful step.
 
 Each delivered topic carries a **freshness** state (`obs_freshness`) relative to the agent's last complete delivery: `fresh` (has a value not yet shown -- a fresh arrival un-marks "shown", so a re-arriving topic is fresh again), `pending` (shown in a prior incomplete poll and unchanged since, not yet completed), or `stale` (a carry-over from the last complete package). A monitor counts only `fresh` to measure each topic's true update rate.
 
