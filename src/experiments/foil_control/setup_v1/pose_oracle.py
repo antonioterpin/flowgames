@@ -1,9 +1,4 @@
-"""Hold a foil pose after moving and settling during reset.
-
-Goggles records the mean reward over the complete episode, including its
-initial observation. The terminal response repeats the last observation
-and is excluded.
-"""
+"""Hold a foil pose and report its mean episode reward."""
 
 from __future__ import annotations
 

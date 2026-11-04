@@ -17,6 +17,7 @@ import pytest
 
 from experiments.open_loop_optimization.foil_v1 import agent
 from experiments.open_loop_optimization.shared.episode import (
+    EpisodeEvaluator,
     IncompleteEpisodeError,
 )
 from experiments.open_loop_optimization.shared.solvers.beacon import (
@@ -140,6 +141,7 @@ def test_a_pose_is_set_during_reset_and_measured_over_the_whole_episode() -> (
     ), "Set pose before measurement"
     window = list(map(float, range(8)))
     expected = {
+        "mean_reward": 0.0,
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
         "lift_std_mn": statistics.pstdev(window),
@@ -165,6 +167,33 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     ), "Normalize by configured angle limits"
 
 
+def test_evaluation_uses_rewards_and_environment_metadata() -> None:
+    """Aggregate returned rewards without deriving them from observations."""
+
+    class RewardEnv:
+        def reset(self, **kwargs: Any) -> tuple[dict, dict]:
+            self.deliveries = iter([(6.0, False, 0.7), (99.0, True, 0.7)])
+            return {}, {"reward": 2.0, "episode_elapsed_s": 0.1}
+
+        def step(self, action: dict) -> tuple:
+            reward, done, elapsed = next(self.deliveries)
+            return {}, reward, done, False, {"episode_elapsed_s": elapsed}
+
+    evaluate = EpisodeEvaluator(RewardEnv(), policy=lambda _: {})
+    assert evaluate({}) == {
+        "mean_reward": 4.0
+    }, "Use the initial and step rewards, excluding the terminal repeat"
+    evaluate.summarize = lambda samples: {
+        "return": sum(sample.reward for sample in samples),
+        "last_time": samples[-1].info["episode_elapsed_s"],
+    }
+    assert evaluate({}) == {
+        "mean_reward": 4.0,
+        "return": 8.0,
+        "last_time": 0.7,
+    }, "Trajectory analyses receive rewards and environment timing unchanged"
+
+
 def test_an_episode_with_no_observations_ends_the_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -174,7 +203,7 @@ def test_an_episode_with_no_observations_ends_the_search(
     evaluate = agent.pose_evaluator(
         env, action_topic=_ACTION, forces_topic=_FORCES
     )
-    with pytest.raises(IncompleteEpisodeError, match="no observations"):
+    with pytest.raises(IncompleteEpisodeError, match="no rewards"):
         evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 

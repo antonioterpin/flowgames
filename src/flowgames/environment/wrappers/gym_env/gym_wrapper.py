@@ -93,6 +93,6 @@ class FlowGamesGymEnv(FlowGamesWrapperBase, gym.Env):
         action interface to gym.
         """
         new_observation, new_reward, done = self._perform_step(raw_action)
-        info = {}
+        info = dict(self._last_info)
 
         return new_observation, new_reward, done, info
