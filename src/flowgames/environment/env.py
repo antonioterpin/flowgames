@@ -51,8 +51,9 @@ from flowgames.environment.utils import (
     config_validation,
     convert_reset_spec_dicts_to_cmd,
     prepare_video,
-    reset_input_keys,
-    resolve_reset_inputs,
+    reset_step_agents,
+    resolve_reset_steps,
+    validate_reset_spec,
 )
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
@@ -197,8 +198,8 @@ class FlowGamesEnvironment(FlowGamesNode):
         self.process_launcher_fns: dict[str, Callable] = launcher_fns
         self.reward_fns: dict[str, Callable] = reward_fns
         self.command_topics: dict[str, str] = config["command_topics"]
-        self.reset_spec: list[list[tuple[str, FlowGamesCmd]]] = (
-            convert_reset_spec_dicts_to_cmd(config["reset_spec"])
+        self.reset_spec: list = convert_reset_spec_dicts_to_cmd(
+            config["reset_spec"]
         )
         self.info_topic: str = config["info_topic"]
         self.first_episode_number: int = config["first_episode_number"]
@@ -365,7 +366,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Episode readiness coordination prevents new_episode() from starting
         # until all agents poll after observing the episode_done flag.
-        self._reset_inputs: dict[str, dict[str, Any]] = {}
+        self._reset_steps: dict[str, list] = {}
         self._episode_ready_agents: set[str] = set()
         self._episode_ready_condition = threading.Condition()
 
@@ -773,19 +774,14 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._wait_for_episode_readiness(for_reset=True)
         if self._shutdown_requested.is_set() or self._closing.is_set():
             return
-        for step_idx, step in enumerate(self.reset_spec):
+        steps = resolve_reset_steps(self.reset_spec, self._reset_steps)
+        for step_idx, step in enumerate(steps):
             logger.info(
                 f"Reset step {step_idx}: dispatching {len(step)} command(s)."
             )
             nodes_dispatched_in_step: set[str] = set()
 
-            for node_name, template in step:
-                cmd = FlowGamesCmd(
-                    command=template.command,
-                    data=resolve_reset_inputs(
-                        template.data, self._reset_inputs
-                    ),
-                )
+            for node_name, cmd in step:
                 # If this node was already dispatched in this step,
                 # wait for it to become ready before sending another command.
                 if node_name in nodes_dispatched_in_step:
@@ -1337,7 +1333,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             self._episode_done_seen_agents.clear()
         with self._episode_ready_condition:
             self._episode_ready_agents.clear()
-            self._reset_inputs = {}
+            self._reset_steps = {}
 
         # Block new RPC calls and topic processing immediately. Publish the
         # startup semantics together with the transition flag so get_obs()
@@ -1462,9 +1458,9 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _wait_for_episode_readiness(self, *, for_reset: bool = False) -> None:
-        """Wait for reset inputs or initial-observation requests."""
+        """Wait for reset steps or initial-observation requests."""
         required = (
-            set(reset_input_keys(self.reset_spec))
+            reset_step_agents(self.reset_spec)
             if for_reset
             else set(self.agents_config.agents)
         )
@@ -1473,7 +1469,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         with self._episode_ready_condition:
             while True:
                 ready = (
-                    set(self._reset_inputs)
+                    set(self._reset_steps)
                     if for_reset
                     else self._episode_ready_agents
                 )
@@ -1493,7 +1489,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                     logger.info(
                         (
-                            "Waiting for agent reset inputs: "
+                            "Waiting for agent reset steps: "
                             if for_reset
                             else "Waiting for agents to become episode-ready: "
                         )
@@ -2005,39 +2001,34 @@ class FlowGamesEnvironment(FlowGamesNode):
             sanitized[key] = sanitized_value
         return sanitized
 
-    def prepare_episode(self, agent_id: str, options: dict[str, Any]) -> bool:
-        """Accept an agent's reset inputs at an episode boundary.
+    def prepare_episode(self, agent_id: str, reset_steps: list) -> bool:
+        """Accept command steps for the agent's place in the reset sequence.
 
-        Args:
-            agent_id: Agent submitting the next episode's inputs.
-            options: Values referenced by from_agent/key in the reset spec.
-
-        Returns:
-            False when the run is shutting down, otherwise True.
-
-        Raises:
-            ValueError: If the agent, boundary, or input keys are invalid.
+        Each episode requires a fresh submission. Steps use the same
+        (node, command) pairs as the environment's fixed reset specification.
         """
         with self._rpc_calls_drained:
             if self._closing.is_set() or self._shutdown_requested.is_set():
                 return False
             if not self._episode_transition.is_set():
                 raise ValueError(
-                    "Reset inputs are accepted only at episode boundaries"
+                    "Reset steps are accepted only at episode boundaries"
                 )
-            if agent_id not in self.agents_config.agents:
+            if agent_id not in reset_step_agents(self.reset_spec):
                 raise ValueError(f"Unknown reset agent: {agent_id}")
-            required = reset_input_keys(self.reset_spec).get(agent_id, set())
-            if not isinstance(options, dict) or set(options) != required:
-                raise ValueError(
-                    f"Reset inputs for {agent_id} must be {sorted(required)}"
-                )
+            validate_reset_spec(
+                reset_steps,
+                command_nodes=set(self.command_topics) | {self.name},
+                agents=set(),
+            )
             with self._episode_ready_condition:
-                if agent_id in self._reset_inputs:
+                if agent_id in self._reset_steps:
                     raise ValueError(
-                        f"Reset inputs already submitted by {agent_id}"
+                        f"Reset steps already submitted by {agent_id}"
                     )
-                self._reset_inputs[agent_id] = deepcopy(options)
+                self._reset_steps[agent_id] = convert_reset_spec_dicts_to_cmd(
+                    deepcopy(reset_steps)
+                )
                 self._episode_ready_condition.notify_all()
         return True
 

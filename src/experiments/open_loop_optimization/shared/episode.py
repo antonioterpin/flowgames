@@ -25,14 +25,14 @@ class EpisodeEvaluator:
         *,
         policy: Callable[[Params, int], dict[str, Any]],
         summarize: Callable[[Sequence[dict[str, Any]]], TeamScores],
-        reset_options: Callable[[Params], dict[str, Any]] | None = None,
+        reset_steps: Callable[[Params], list] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Configure a policy, reset inputs, and episode score calculation."""
+        """Configure a policy, reset steps, and episode score calculation."""
         self.env = env
         self.policy = policy
         self.summarize = summarize
-        self.reset_options = reset_options
+        self.reset_steps = reset_steps
         self.clock = clock
         self.started_s = self.ended_s = 0.0
 
@@ -48,7 +48,11 @@ class EpisodeEvaluator:
         The FlowGames terminal response repeats the last observation, so it
         ends iteration. Motion and settling are handled by the reset sequence.
         """
-        options = self.reset_options(params) if self.reset_options else None
+        options = (
+            {"reset_steps": self.reset_steps(params)}
+            if self.reset_steps
+            else None
+        )
         observation, info = self.env.reset(options=options)
         self.ended_s = self.clock()
         start = info.get("episode_started_s")

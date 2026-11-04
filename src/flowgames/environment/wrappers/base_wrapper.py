@@ -10,7 +10,11 @@ import numpy as np
 import portal
 from portal.client import Future
 
-from flowgames.environment.types import FlowGamesAction, FlowGamesFeedback
+from flowgames.environment.types import (
+    FlowGamesAction,
+    FlowGamesCmd,
+    FlowGamesFeedback,
+)
 from flowgames.environment.wrappers.utils import input_checks_env, require_array
 from flowgames.types import ActionValue, ObservationValue
 
@@ -345,9 +349,19 @@ class FlowGamesWrapperBase(ABC):
         Returns:
             Initial observation dict.
         """
-        if options is not None:
+        if options is not None and "reset_steps" in options:
+            steps = [
+                [
+                    (
+                        node,
+                        cmd.to_dict() if isinstance(cmd, FlowGamesCmd) else cmd,
+                    )
+                    for node, cmd in step
+                ]
+                for step in options["reset_steps"]
+            ]
             self._rpc_result(
-                self._client.prepare_episode(self.agent_id, options),
+                self._client.prepare_episode(self.agent_id, steps),
                 timeout=self.action_timeout,
             )
         # Wait for reset completion and the first episode observation.

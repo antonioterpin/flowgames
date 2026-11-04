@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
-from flowgames.environment.types import FlowGamesFeedback
+from flowgames.environment.types import FlowGamesCmd, FlowGamesFeedback
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -828,14 +828,15 @@ def test_mixed_action_payloads(
     assert sent["expert_selector"] == 1, "Preserve scalar actions"
 
 
-def test_reset_submits_inputs_before_polling(monkeypatched_env: Any) -> None:
-    """The environment receives candidate inputs before readiness polling."""
+def test_reset_submits_steps_before_polling(monkeypatched_env: Any) -> None:
+    """The environment receives serialized commands before readiness polling."""
     env = monkeypatched_env
-    env.reset(options={"pose": [0.1, -0.2]})
+    command = FlowGamesCmd(command="move", data={"pose": [0.1, -0.2]})
+    env.reset(options={"reset_steps": [[("foil", command)]]})
     assert env._client.calls[:2] == [
         "prepare_episode",
         "get_obs",
     ], "Submit before polling"
-    assert env._client.reset_inputs == [
-        ("agent_0", {"pose": [0.1, -0.2]})
-    ], "Preserve reset inputs"
+    assert env._client.reset_steps == [
+        ("agent_0", [[("foil", command.to_dict())]])
+    ], "Serialize reset commands for RPC"

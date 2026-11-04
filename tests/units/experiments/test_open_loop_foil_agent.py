@@ -92,6 +92,7 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
+        "actuator_node": "foil",
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
         "beacon": {
@@ -125,6 +126,7 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[5.0] * 7,
     )
@@ -136,7 +138,12 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
-    np.testing.assert_allclose(env.reset_options[0]["pose"], expected_action)
+    [[(node, command)]] = env.reset_options[0]["reset_steps"]
+    assert node == "foil", "Address the configured actuator"
+    assert command.command == "set_actuators", "Move during reset"
+    assert command.data["wait"], "Wait for the candidate before measuring"
+    assert command.data["actuation_mode"] == "position", "Set joint angles"
+    np.testing.assert_allclose(command.data["values"], expected_action)
     window = list(range(8))
     expected = {
         "lift_mn": statistics.fmean(window),
@@ -155,6 +162,7 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     evaluator = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[2.0] * 7,
     )
@@ -174,6 +182,7 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[10.0] * 7,
     )

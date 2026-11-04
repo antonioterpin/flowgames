@@ -207,6 +207,7 @@ def build_beacon_agent_config(
 
     """
     return {
+        "actuator_node": Nodes.FOIL,
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": dict(foil_config),
