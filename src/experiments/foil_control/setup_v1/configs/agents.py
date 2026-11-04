@@ -198,12 +198,12 @@ def build_beacon_agent_config(
     }
 
 
-def build_pose_oracle_config(
+def build_static_agent_config(
     *,
     pose_deg: Sequence[float],
     obs_polling_freq: float,
 ) -> dict[str, Any]:
-    """Build the pose oracle's config: one pose, held every step.
+    """Configure a zero-amplitude sine to hold one foil pose.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
@@ -211,7 +211,7 @@ def build_pose_oracle_config(
             within the joints' +/-5 deg.
 
     Returns:
-        The pose oracle's config dict consumed by the agent process.
+        Shared sinusoidal-agent settings and the pose supplied during reset.
 
     Raises:
         ValueError: If the pose is not 7 finite angles within +/-5 deg.
@@ -225,7 +225,9 @@ def build_pose_oracle_config(
             f"pose_deg must be {_N_JOINTS} finite angles within "
             f"+/-{JOINT_ANGLE_LIMIT_DEG} deg, got {list(pose_deg)}."
         )
+    bias = [angle / JOINT_ANGLE_LIMIT_DEG for angle in pose]
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "pose_deg": pose,
+        "sine": {"amp": 0.0, "bias": bias, "freq_hz": 0.0},
+        "reset_options": {"pose": bias},
     }

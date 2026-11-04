@@ -1,4 +1,4 @@
-"""Pose reset, full-episode reward logging, and oracle configuration."""
+"""Pose reset, full-episode reward logging, and static-agent configuration."""
 
 from __future__ import annotations
 
@@ -15,17 +15,17 @@ from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
-    build_pose_oracle_config,
+    build_static_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
-from experiments.foil_control.setup_v1.pose_oracle import launch_pose_oracle
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
+from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.motor_layout import build_motor_layout
 from tests.support.fake_portal import FakePortalClient
 
@@ -81,11 +81,11 @@ def _episode(rewards: list[float]) -> list[dict[str, Any]]:
     return [*(_feedback(reward) for reward in rewards), _EPISODE_OVER]
 
 
-def _run_oracle(
+def _run_static(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
 ) -> FakePortalClient:
-    """Run the oracle through scripted episodes until the run is over.
+    """Run the static agent through scripted episodes until the run is over.
 
     Each reset takes a delivery of its own; the reset after the last
     episode finds the run over.
@@ -95,12 +95,12 @@ def _run_oracle(
         feedbacks += [_feedback(12.0), *_episode(rewards)]
     client = FakePortalClient(feedbacks, exhausted_feedback=_RUN_OVER)
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
-    config = build_pose_oracle_config(
+    config = build_static_agent_config(
         obs_polling_freq=90.0,
         pose_deg=_POSE,
     )
 
-    launch_pose_oracle(
+    launch_oracle_agent(
         config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
     )
     return client
@@ -117,17 +117,19 @@ def _composed(*overrides: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------- #
-# The oracle itself
+# The static agent itself
 # --------------------------------------------------------------------- #
-def test_the_oracle_holds_its_pose_every_step_and_exits_at_run_end(
+def test_the_static_agent_holds_its_pose_every_step_and_exits_at_run_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The pose, as a fraction of 5 deg, on the foil's topic every step."""
-    client = _run_oracle(monkeypatch, [[1.0, 2.0, 3.0], [4.0, 5.0]])
+    client = _run_static(monkeypatch, [[1.0, 2.0, 3.0], [4.0, 5.0]])
 
-    assert client.closed, "The oracle must close its env on the way out"
+    assert client.closed, "The static agent must close its env on the way out"
     for agent, options in client.reset_inputs:
-        assert agent == Agents.AGENT_0, "The oracle supplies its own reset pose"
+        assert (
+            agent == Agents.AGENT_0
+        ), "The static agent supplies its own reset pose"
         assert options["pose"] == pytest.approx(
             np.asarray(_POSE) / 5.0
         ), "Reset must move to the evaluation pose before measurement"
@@ -139,13 +141,13 @@ def test_the_oracle_holds_its_pose_every_step_and_exits_at_run_end(
     for action in sent:
         assert list(action) == [
             Topics.FOIL_TARGET_ANGLES
-        ], f"The oracle commands the foil's targets only, got {list(action)}"
+        ], f"Only foil targets may be commanded, got {list(action)}"
         assert np.ravel(action[Topics.FOIL_TARGET_ANGLES]) == pytest.approx(
             [angle / 5.0 for angle in _POSE]
         ), f"The pose must be sent as a fraction of 5 deg, got {action}"
 
 
-def test_each_episode_is_logged_with_goggles(
+def test_each_episode_records_all_fresh_rewards(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Count the initial observation and every subsequent measurement.
@@ -154,11 +156,9 @@ def test_each_episode_is_logged_with_goggles(
     repeats the last one), so it is not counted.
     """
     logger = MagicMock()
-    monkeypatch.setattr(
-        "experiments.foil_control.setup_v1.pose_oracle.logger", logger
-    )
+    monkeypatch.setattr("experiments.shared.agents.oracle.logger", logger)
 
-    _run_oracle(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]])
+    _run_static(monkeypatch, [[0.0, 0.0, 10.0, 20.0], [6.0, 6.0]])
 
     lines = [call.args[1] for call in logger.dictionary.call_args_list]
     assert lines == [
@@ -189,18 +189,18 @@ def test_each_episode_is_logged_with_goggles(
 def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
     """A pose the joints cannot take is refused when the run is built."""
     with pytest.raises(ValueError, match="pose_deg"):
-        build_pose_oracle_config(pose_deg=pose, obs_polling_freq=90.0)
+        build_static_agent_config(pose_deg=pose, obs_polling_freq=90.0)
 
 
 # --------------------------------------------------------------------- #
 # Its process and its preset
 # --------------------------------------------------------------------- #
-def test_the_oracle_launches_through_its_registered_launcher() -> None:
-    """agent=oracle runs the pose oracle on the config it is given."""
-    config = build_pose_oracle_config(pose_deg=_POSE, obs_polling_freq=90.0)
+def test_the_static_agent_launches_through_its_registered_launcher() -> None:
+    """agent=static dispatches to the shared sinusoidal controller."""
+    config = build_static_agent_config(pose_deg=_POSE, obs_polling_freq=90.0)
 
     process = build_process_configs(
-        agent_type="oracle",
+        agent_type="static",
         agent_config=config,
         propellers=build_motor_layout(
             prop_ids=[19, 22],
@@ -211,17 +211,17 @@ def test_the_oracle_launches_through_its_registered_launcher() -> None:
     )[Agents.AGENT_0]
 
     assert (
-        process["launch_fn_name"] == "launch_pose_oracle"
-    ), f"agent=oracle must launch the pose oracle, got {process}"
+        process["launch_fn_name"] == "launch_oracle_agent"
+    ), f"agent=static must launch the shared sinusoidal agent, got {process}"
     assert (
-        launcher_fns["launch_pose_oracle"] is launch_pose_oracle
-    ), "The pose oracle's launcher must be registered"
+        launcher_fns["launch_oracle_agent"] is launch_oracle_agent
+    ), "The shared sinusoidal agent's launcher must be registered"
 
 
-def test_the_oracle_preset_holds_the_offline_optimum() -> None:
+def test_the_static_agent_preset_holds_the_offline_optimum() -> None:
     """Two episodes at F1's best pose: L/D 16.02 at the run's speed."""
     pytest.importorskip("neuralfoil")
-    config = _composed("agent=oracle")
+    config = _composed("agent=static")
     speed = config["simulation"]["sim_params"]["water_speed_m_s"]
 
     pose = optimum.evaluate(
@@ -230,7 +230,7 @@ def test_the_oracle_preset_holds_the_offline_optimum() -> None:
 
     assert (
         config["agent"]["max_episodes"] == 2
-    ), f"The oracle runs 2 episodes, got {config['agent']}"
+    ), f"The static agent runs 2 episodes, got {config['agent']}"
     assert pose.lift_to_drag == pytest.approx(
         16.02, abs=0.05
     ), f"The preset must hold the optimum, L/D 16.02, got {pose}"

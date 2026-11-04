@@ -7,7 +7,7 @@ Usage:
 
 .. code-block:: console
 
-    $ uv run python -m experiments.foil_control.setup_v1.run agent=oracle
+    $ uv run python -m experiments.foil_control.setup_v1.run agent=static
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
-    build_pose_oracle_config,
     build_ppo_agent_config,
+    build_static_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import NETWORK_CONFIG
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -120,8 +120,8 @@ def _agent_config(
             dreamer_overrides=dict(agent.get("dreamer_overrides") or {}),
             model_load_path=None if load_model is None else str(load_model),
         )
-    if agent_type == "oracle":
-        return build_pose_oracle_config(
+    if agent_type == "static":
+        return build_static_agent_config(
             obs_polling_freq=obs_polling_freq,
             pose_deg=[float(angle) for angle in agent["pose_deg"]],
         )
@@ -136,7 +136,7 @@ def _agent_config(
         )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'oracle' and 'beacon'."
+        "'dreamer', 'static' and 'beacon'."
     )
 
 
@@ -198,7 +198,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
             reset_agent=(
-                Agents.AGENT_0 if agent_type in {"beacon", "oracle"} else None
+                Agents.AGENT_0 if agent_type in {"beacon", "static"} else None
             ),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,

@@ -1,13 +1,9 @@
-"""Scripted-sine oracle agent: a no-learning baseline for the RL experiments.
+"""Sinusoidal and static baselines through the experiment environment.
 
-Every cylinder follows ``bias + amp * sin(2 pi freq_hz t)`` through the
-*unchanged* environment, reset, and reward plumbing, so the reward's
-signs, dilution, and reference subtraction can be judged with zero
-learning in the loop, and an RL agent's reward compared against a known
-open-loop policy (``amp = 0`` holds the constant offset ``bias``; with
-``bias = 0`` too, the cylinders stay still). Each episode's mean per-step
-reward is logged at episode end -- the number the protocol's calibration
-steps read.
+Commands follow ``bias + amp * sin(2 pi freq_hz t)``. Bias may be a scalar
+or one value per actuator; zero amplitude holds a constant command. Reset
+options are supplied before each episode, and every fresh reward contributes
+to the episode summary.
 """
 
 from __future__ import annotations
@@ -26,6 +22,7 @@ from flowgames.environment.wrappers.gymnasium_env import make_env
 logger = gg.get_logger(
     "flowgames.experiments.oracle",
     scope="flowgames.experiments.oracle",
+    with_metrics=True,
 )
 
 __all__ = ["launch_oracle_agent"]
@@ -36,7 +33,7 @@ def launch_oracle_agent(
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
 ) -> None:
-    """Drive every commanded cylinder with one fixed, offset sine.
+    """Drive each actuator with a sine and its configured constant bias.
 
     The sine's phase advances one tick of ``steps_hz`` per environment
     step and restarts at each episode boundary, mirroring the open-loop
@@ -44,9 +41,10 @@ def launch_oracle_agent(
     exhausted.
 
     Args:
-        config: Oracle config with ``env_wrapper_config``, the ``sine``
-            parameters (``amp``, ``bias``, ``freq_hz``), and ``steps_hz`` (the
-            env-side step rate the phase advances at).
+        config: Agent config with ``env_wrapper_config`` and ``sine``
+            parameters (``amp``, scalar or per-actuator ``bias``, ``freq_hz``).
+            Oscillating commands require ``steps_hz``, the environment step
+            rate. Optional ``reset_options`` are sent before each episode.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -56,9 +54,9 @@ def launch_oracle_agent(
 
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     amp = float(config["sine"]["amp"])
-    bias = float(config["sine"]["bias"])
+    bias = np.asarray(config["sine"]["bias"], dtype=np.float32)
     freq_hz = float(config["sine"]["freq_hz"])
-    steps_hz = float(config["steps_hz"])
+    steps_hz = float(config["steps_hz"]) if freq_hz != 0.0 else 1.0
 
     action_descriptions: dict[str, Any] = env_wrapper_config[
         "action_descriptions"
@@ -75,20 +73,33 @@ def launch_oracle_agent(
     episode = 0
     try:
         while True:
-            env.reset()
-            rewards: list[float] = []
+            _, info = env.reset(options=config.get("reset_options"))
+            rewards = (
+                [float(info["reward"])]
+                if info.get("reward") is not None
+                else []
+            )
+            step = 0
             while True:
-                _, reward, terminated, truncated, _ = env.step(
-                    policy(len(rewards))
-                )
+                _, reward, terminated, truncated, _ = env.step(policy(step))
                 if terminated or truncated:
                     break
                 rewards.append(reward)
+                step += 1
             mean = sum(rewards) / len(rewards) if rewards else 0.0
             logger.info(
                 f"oracle episode {episode}: mean per-step reward "
                 f"{mean:+.4f} over {len(rewards)} steps "
                 f"(sine amp={amp} bias={bias} freq_hz={freq_hz})"
+            )
+            logger.dictionary(
+                "episode",
+                {
+                    "episode": episode,
+                    "steps": len(rewards),
+                    "mean_reward": mean,
+                },
+                step=episode,
             )
             episode += 1
     except FlowGamesRunDoneError:

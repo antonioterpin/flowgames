@@ -23,7 +23,7 @@ _AGENT_LAUNCHERS: dict[str, str] = {
     "ppo": "launch_ppo_agent",
     "dreamer": "launch_dreamer_agent",
     "beacon": "launch_beacon_agent",
-    "oracle": "launch_pose_oracle",
+    "static": "launch_oracle_agent",
 }
 
 
