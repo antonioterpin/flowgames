@@ -212,7 +212,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
-            reset_agent=Agents.AGENT_0 if agent_type == "beacon" else None,
+            reset_agent=(
+                Agents.AGENT_0 if agent_type in {"beacon", "oracle"} else None
+            ),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
         ),
