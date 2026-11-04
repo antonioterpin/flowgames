@@ -272,7 +272,6 @@ def _publish_reference_flow(
     """
     with logging_state.lock:
         epoch = logging_state.episode_start_time
-        episode = logging_state.episode_number
     if epoch is None or started_at < epoch:
         return False
     packet = np.concatenate(
@@ -281,11 +280,10 @@ def _publish_reference_flow(
             flow.ravel(),
         )
     ).reshape(-1, 2)
-    # Episode-qualified keys prevent local media from being overwritten when
-    # the component's logging step counter restarts in the next episode.
+    # log_payload adds the episode suffix under the logging-state lock.
     log_payload(
         value=flow,
-        prefix=f"{publisher.name}/reference_flow/episode{episode}",
+        prefix=f"{publisher.name}/reference_flow",
         kind="vector_field",
         logger_type="episodic",
         wandb=publisher.config.get("log_full_wandb", True),

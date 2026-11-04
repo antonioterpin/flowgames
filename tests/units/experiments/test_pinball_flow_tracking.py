@@ -172,6 +172,14 @@ def test_entrypoint_runs_standalone_without_torque(
     run.main.__wrapped__(cfg)
     processes = captured["process_configs"]
     environment = captured["env_config"]
+    vision = processes["vision"]["config"]
+    assert vision["log_full_s"] == {
+        "image": 0.001,
+        "flow": 0.001,
+    }, "The default experiment must capture full PIV pairs and flows."
+    assert (
+        vision["log_full_wandb"] is False
+    ), "Full-resolution image pairs are persisted locally as raw arrays."
     assert (
         captured["experiment_name"] == "flow_tracking"
     ), "Tracking must have its own experiment and logging identity."

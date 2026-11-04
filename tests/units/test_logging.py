@@ -18,12 +18,15 @@ verbosity of every process sharing the socket.
 from __future__ import annotations
 
 import gc
+import json
 import weakref
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from PIL import Image
 
 import flowgames.logging as flowgames_logging
 from tests.support.goggles_spy import spy_goggles
@@ -270,8 +273,8 @@ def test_log_payload_episodic_image_event() -> None:
     mock_episodic.image.assert_called_once()
     kwargs = mock_episodic.image.call_args.kwargs
     assert (
-        kwargs["name"] == "vision/image1"
-    ), f"The event must carry the full prefix, got {kwargs['name']}"
+        kwargs["name"] == "vision/image1/episode0"
+    ), f"Expected an episode-qualified name, got {kwargs['name']}"
     assert "time" in kwargs["custom_step"], (
         "Payload events need the time custom-step axis, got"
         f" {kwargs['custom_step']}"
@@ -338,7 +341,103 @@ def test_log_payload_summary_routes_to_summary_logger() -> None:
     )
 
     mock_summary.image.assert_called_once()
+    assert (
+        mock_summary.image.call_args.kwargs["name"] == "vision/image1"
+    ), "Summary payload names do not use the episodic namespace."
     mock_episodic.image.assert_not_called()
+
+
+@pytest.mark.parametrize("wandb", [False, True])
+@pytest.mark.parametrize(
+    ("prefix", "kind"),
+    [
+        ("vision/image_pair", "vector_field"),
+        ("vision/image1", "image"),
+        ("vision/image2", "image"),
+        ("vision/flow", "vector_field"),
+        ("vision/reference_flow", "vector_field"),
+    ],
+)
+def test_saved_payloads_survive_episode_step_reset(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    wandb: bool,
+    prefix: str,
+    kind: Literal["image", "vector_field"],
+) -> None:
+    """Stored images and fields survive step resets between episodes."""
+    storage = flowgames_logging.gg.LocalStorageHandler(path=tmp_path)
+    storage.open()
+
+    def get_logger(name: str, *, scope: str, **_: Any) -> MagicMock:
+        logger = MagicMock(name=name)
+
+        def emit(value: np.ndarray, *, step: int, **extra: Any) -> None:
+            storage.handle(
+                flowgames_logging.gg.Event(
+                    kind=kind,
+                    scope=scope,
+                    payload=value,
+                    filepath=__file__,
+                    lineno=0,
+                    step=step,
+                    extra=extra,
+                )
+            )
+
+        logger.image.side_effect = emit
+        logger.vector_field.side_effect = emit
+        return logger
+
+    monkeypatch.setattr(flowgames_logging.gg, "get_logger", get_logger)
+    monkeypatch.setattr(flowgames_logging.gg, "attach", lambda *a, **k: None)
+    flowgames_logging.set_loggers(
+        *flowgames_logging.create_component_loggers(
+            name="vision", first_episode_number=0, run_start_time=0.0
+        )
+    )
+    originals = []
+    try:
+        for episode in range(2):
+            flowgames_logging.start_episode_logging(episode_start_time=0.0)
+            shape = (4, 4) if kind == "image" else (4, 4, 2)
+            dtype = np.uint8 if "image" in prefix else np.float32
+            value = np.full(shape, 25 + episode * 100, dtype=dtype)
+            if prefix == "vision/image_pair":
+                value[..., 1] += 11
+            originals.append(value)
+            flowgames_logging.log_payload(value, prefix, kind, wandb=wandb)
+            flowgames_logging.stop_episode_logging()
+    finally:
+        storage.close()
+
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "log.jsonl").read_text().splitlines()
+    ]
+    assert [e["step"] for e in events] == [
+        0,
+        0,
+    ], "The regression requires a step reset."
+    assert (
+        len({e["payload"] for e in events}) == 2
+    ), "Episode paths must be distinct."
+    for episode, (event, original) in enumerate(
+        zip(events, originals, strict=True)
+    ):
+        assert (
+            event["extra.name"] == f"{prefix}/episode{episode}"
+        ), "Use exactly one episode suffix."
+        path = tmp_path / event["payload"]
+        if kind == "image":
+            with Image.open(path) as image:
+                saved = np.asarray(image.convert("L"))
+        else:
+            saved = np.load(path, allow_pickle=False)
+            assert (
+                saved.dtype == original.dtype
+            ), "Raw pairs and fields retain their dtype."
+        np.testing.assert_array_equal(saved, original)
 
 
 @pytest.mark.parametrize("logger_type", ["episodic", "summary"])
