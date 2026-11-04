@@ -473,6 +473,24 @@ def test_action_rejected_at_episode_end_returns_terminal_feedback(
     ), "Terminal feedback carries the last observation"
     assert reward == 1.0, "Terminal feedback carries the last reward"
 
+    env._client.finish_run = MagicMock(return_value=FakeFuture(None))
+    env._get_obs = MagicMock(
+        return_value=FakeFuture(
+            FlowGamesFeedback(
+                observation=None, reward=None, ready=False, run_done=True
+            ).to_dict()
+        )
+    )
+    env.finish_run()
+
+    expected_calls = 0 if done_flag == "run_done" else 1
+    assert (
+        env._client.finish_run.call_count == expected_calls
+    ), "Cleanup contacts the server only when the run has not already ended"
+    assert (
+        env._get_obs.call_count == expected_calls
+    ), "An acknowledged shutdown needs no further observation RPC"
+
 
 def test_step_forwards_the_encoded_action_over_rpc(
     build_env: Callable[[list[dict[str, Any]]], Any],

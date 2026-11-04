@@ -318,6 +318,7 @@ class FlowGamesWrapperBase(ABC):
             env_obs = FlowGamesFeedback.from_dict(
                 self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
             )
+            self._run_done = self._run_done or bool(env_obs.run_done)
             if not (env_obs.episode_done or env_obs.run_done):
                 raise RuntimeError(
                     f"Action rejected by the environment "
