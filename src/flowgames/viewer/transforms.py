@@ -22,9 +22,8 @@ import numpy as np
 
 from flowgames.utils import EPS, figure_to_numpy
 
-# Vorticity is clipped to this symmetric range before colour-mapping so a few
-# high-shear pixels don't wash out the rest of the field.
-VORTICITY_CLIP = 0.7
+# None uses each frame's full symmetric vorticity range without clipping.
+VORTICITY_CLIP: float | None = None
 
 # RdBu colour table sampled once at import; the live renderer maps vorticity
 # through this LUT instead of building a matplotlib figure per frame.
@@ -108,7 +107,7 @@ def visualize_flow(
 
 def visualize_flow_live(
     flow_field: np.ndarray,
-    step: int = 8,
+    step: int = 2,
     vorticity_clip: float | None = VORTICITY_CLIP,
 ) -> np.ndarray:
     """Render a flow field as a vorticity heatmap with arrows, figure-free.

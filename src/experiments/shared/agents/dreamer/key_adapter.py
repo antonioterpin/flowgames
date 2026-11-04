@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import gym
+import numpy as np
 
 _INVALID_NAME_CHARACTER = re.compile(r"[^A-Za-z0-9_]")
 _OBSERVATION_RESERVED_KEYS = frozenset(
@@ -84,24 +85,36 @@ class DreamerKeyAdapter(gym.Wrapper):
 
     Args:
         env: Gym environment with dictionary observation and action spaces.
+        split_observation_keys: Box observations to split, row-major, into
+            named observations of the given shapes.
 
     Raises:
         TypeError: If either environment space is not a Gym ``Dict`` space.
         ValueError: If sanitization creates a collision or a reserved key.
     """
 
-    def __init__(self, env: gym.Env):
+    def __init__(
+        self,
+        env: gym.Env,
+        *,
+        split_observation_keys: (
+            Mapping[str, Mapping[str, tuple[int, ...]]] | None
+        ) = None,
+    ):
         """Initialize key mappings and sanitized dictionary spaces.
 
         Args:
             env: Gym environment with dictionary observation and action spaces.
+            split_observation_keys: For each split topic, the names and shapes
+                of its parts in order; their sizes must sum to the topic's.
 
         Returns:
             None.
 
         Raises:
             TypeError: If either environment space is not a Gym ``Dict`` space.
-            ValueError: If sanitization creates a collision or a reserved key.
+            ValueError: If sanitization creates a collision or a reserved key,
+                or a split does not match its observation.
         """
         super().__init__(env)
         if not isinstance(env.observation_space, gym.spaces.Dict):  # type: ignore
@@ -111,8 +124,37 @@ class DreamerKeyAdapter(gym.Wrapper):
         if not isinstance(env.action_space, gym.spaces.Dict):  # type: ignore
             raise TypeError("DreamerKeyAdapter requires a Dict action space.")
 
+        obs_spaces = dict(env.observation_space.spaces)  # type: ignore
+        self._splits = {
+            key: [(name, tuple(shape)) for name, shape in parts.items()]
+            for key, parts in (split_observation_keys or {}).items()
+        }
+        for key, parts in self._splits.items():
+            space = obs_spaces.pop(key, None)
+            sizes = sum(int(np.prod(shape)) for _, shape in parts)
+            if not isinstance(space, gym.spaces.Box) or space.shape is None:  # type: ignore
+                raise ValueError(f"Cannot split observation {key!r}.")
+            if int(np.prod(space.shape)) != sizes:
+                raise ValueError(
+                    f"Split of {key!r} has {sizes} values, expected "
+                    f"{int(np.prod(space.shape))}."
+                )
+            offset = 0
+            for name, shape in parts:
+                if name in obs_spaces:
+                    raise ValueError(
+                        f"Dreamer observation split collision: {name!r}."
+                    )
+                size = int(np.prod(shape))
+                obs_spaces[name] = gym.spaces.Box(  # type: ignore
+                    space.low.ravel()[offset : offset + size].reshape(shape),
+                    space.high.ravel()[offset : offset + size].reshape(shape),
+                    dtype=space.dtype,
+                )
+                offset += size
+
         self._obs_forward, self._obs_reverse = _build_key_maps(
-            list(env.observation_space.spaces),  # type: ignore
+            list(obs_spaces),
             namespace="observation",
             reserved=_OBSERVATION_RESERVED_KEYS,
         )
@@ -122,10 +164,7 @@ class DreamerKeyAdapter(gym.Wrapper):
             reserved=_ACTION_RESERVED_KEYS,
         )
         self.observation_space = gym.spaces.Dict(  # type: ignore
-            {
-                self._obs_forward[key]: space
-                for key, space in env.observation_space.spaces.items()  # type: ignore
-            }
+            {self._obs_forward[key]: space for key, space in obs_spaces.items()}
         )
         self.action_space = gym.spaces.Dict(  # type: ignore
             {
@@ -183,6 +222,23 @@ class DreamerKeyAdapter(gym.Wrapper):
         Raises:
             KeyError: If the observation contains a key absent from its space.
         """
-        return {
-            self._obs_forward[key]: value for key, value in observation.items()
-        }
+        result: dict[str, Any] = {}
+        for key, value in observation.items():
+            if key not in self._splits:
+                result[self._obs_forward[key]] = value
+                continue
+            flat, offset = np.asarray(value).reshape(-1), 0
+            expected = sum(
+                int(np.prod(shape)) for _, shape in self._splits[key]
+            )
+            if flat.size != expected:
+                raise ValueError(
+                    f"Observation {key!r} has {flat.size} values, "
+                    f"expected {expected}."
+                )
+            for name, shape in self._splits[key]:
+                size = int(np.prod(shape))
+                part = flat[offset : offset + size].reshape(shape)
+                result[self._obs_forward[name]] = part
+                offset += size
+        return result

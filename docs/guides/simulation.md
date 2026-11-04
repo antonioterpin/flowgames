@@ -177,12 +177,14 @@ In each component's config, declare how it connects to the water channel:
 ## 4. Launch environment in simulation mode
 
 ```python
-from flowgames.environment import FlowGamesEnvironment
-from config.my_experiment import config
-
-# Set environment to simulation mode
+# Set environment to simulation mode before importing FlowGames
 import os
 os.environ["FLOWGAMES_SIM"] = "true"
+
+from flowgames.environment import FlowGamesEnvironment
+from config.my_experiment import (
+    config, agents_cfg, network_cfg, process_configs, launcher_fns, reward_fns,
+)
 
 # Create environment (water channel starts automatically)
 env = FlowGamesEnvironment(

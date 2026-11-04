@@ -159,6 +159,7 @@ def make_setup_agents_config_builder(
         return build_single_agent_config(
             topics=topics,
             observations=observations,
+            reward_spec=[topics.TORQUE_FILTERED],
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
         )

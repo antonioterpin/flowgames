@@ -50,8 +50,8 @@ Sections that carry both tags apply identically to either setup.
 Three steps, in order: provision the software environment (0.1),
 install the vendor drivers your setup's actuators need (0.2), then
 teach the checkout which physical machine it is driving (0.3).
-Simulation needs only 0.1: any command on this page runs in sim by
-prepending `FLOWGAMES_SIM=true`.
+Simulation needs only 0.1: prepend `FLOWGAMES_SIM=true` to experiment
+commands. Direct hardware diagnostics in §1 still access hardware.
 
 ### 0.1 Software environment
 
@@ -86,7 +86,8 @@ below accept the same arguments as the older `python -m` commands.
 
 ### 0.2 Vendor drivers
 
-`uv sync` installs every Python dependency, but two actuator stacks
+`uv sync` installs the core Python dependencies; PPO/SAC also need
+`uv sync --extra stable-baselines3`, and NeuralFoil needs `--extra sim-foil`. Two actuator stacks
 also need **system-level vendor software** that is not on PyPI. Install
 the ones your setup uses before the first hardware run--without them
 the drivers fail at construction (`ImportError: canlib`, `canERR_NOTFOUND`,
@@ -435,7 +436,8 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --stop --detect-port
 
-# d. Calibrate the crop + homography (print apriltags/AprilTag_13mm.pdf first)
+# d. Calibrate the crop + homography (print the board first):
+# src/flowgames/vision/hw/calibration/apriltags/AprilTag_13mm.pdf
 uv run --no-sync flowgames-calibrate \
     --store-viz
 ```
@@ -627,15 +629,13 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 ### 3.3 Closed-loop drag control (run last--uses RL)
 
-The drag-control entry points are not in the tree yet:
-`src/experiments/drag_control/` currently holds the shared pieces
-(`shared/`, `config.yaml`, `network.py`) and no `setup_v0`/`setup_v1`
-`run.py`. The intended interface and configuration are documented in
+The drag-control entry points are `experiments.drag_control.setup_v0.run`
+and `experiments.drag_control.setup_v1.run`. Commands and configuration are
+documented in
 [`setup_v0/drag_control.md`](../experiments/setup_v0/drag_control.md)
-and [`setup_v1/drag_control.md`](../experiments/setup_v1/drag_control.md);
-re-add the run commands here when the entry points land.
+and [`setup_v1/drag_control.md`](../experiments/setup_v1/drag_control.md).
 
-Until then, two reminders for that session:
+Two reminders for that session:
 
 - `nvidia-smi` before launching--pick a free GPU and export
   `CUDA_VISIBLE_DEVICES` accordingly (project rule).

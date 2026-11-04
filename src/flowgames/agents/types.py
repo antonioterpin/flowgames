@@ -94,6 +94,7 @@ class AgentConfig:
     Attributes:
         obs_spec: The observation specification for the agent.
         reward_fn: The reward function identifier for the agent.
+        reward_spec: Topics required once per episode for reward.
         obs_filters:
             A mapping from topic name to a callable that takes the topic's value
             and returns the transformed value.
@@ -123,6 +124,7 @@ class AgentConfig:
     """
 
     obs_spec: list[str] = field(default_factory=list)
+    reward_spec: list[str] = field(default_factory=list)
     reward_fn: str = "zero_reward"
     obs_filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     action_filters: dict[str, Callable[[Any], Any]] = field(
@@ -159,6 +161,7 @@ class AgentConfig:
         self,
         *,
         obs_spec: list[str] | None = None,
+        reward_spec: list[str] | None = None,
         reward_fn: str | None = None,
         obs_filters: dict[str, Callable[[Any], Any]] | None = None,
         action_filters: dict[str, Callable[[Any], Any]] | None = None,
@@ -171,6 +174,7 @@ class AgentConfig:
 
         Args:
             obs_spec: New observation specification.
+            reward_spec: Topics required once per episode for reward.
             reward_fn: New reward function identifier.
             obs_filters: New observation filters.
             action_filters: New action filters.
@@ -184,6 +188,9 @@ class AgentConfig:
         """
         return AgentConfig(
             obs_spec=obs_spec if obs_spec is not None else self.obs_spec,
+            reward_spec=(
+                reward_spec if reward_spec is not None else self.reward_spec
+            ),
             reward_fn=reward_fn if reward_fn is not None else self.reward_fn,
             obs_filters=(
                 obs_filters if obs_filters is not None else self.obs_filters
@@ -262,6 +269,42 @@ def _validate_video_logs(
                 )
 
 
+def _validate_reward_specs(
+    reward_specs: dict[str, list[str]] | None,
+    obs_specs: dict[str, list[str]],
+) -> None:
+    """Validate reward topics and their agent references.
+
+    Args:
+        reward_specs: Optional reward topics configured for each agent.
+        obs_specs: Observation topics configured for each agent.
+
+    Raises:
+        ValueError: If reward specs have invalid types or unknown agent IDs.
+    """
+    if reward_specs is not None:
+        if not isinstance(reward_specs, dict):
+            raise ValueError(
+                "reward_specs must be a dictionary or None, got "
+                f"{type(reward_specs)}"
+            )
+        if not all(isinstance(value, list) for value in reward_specs.values()):
+            raise ValueError("All values in reward_specs must be lists.")
+        if not all(
+            isinstance(topic, str)
+            for topics in reward_specs.values()
+            for topic in topics
+        ):
+            raise ValueError(
+                "All reward topics in reward_specs must be strings."
+            )
+        unknown = reward_specs.keys() - obs_specs.keys()
+        if unknown:
+            raise ValueError(
+                "reward_specs contains unknown agent IDs: " f"{sorted(unknown)}"
+            )
+
+
 def _validate_agents_make_inputs(
     *,
     obs_barrier: bool,
@@ -269,6 +312,7 @@ def _validate_agents_make_inputs(
     env_agent_server_name: str,
     game: str | dict[str, str],
     obs_specs: dict[str, list[str]],
+    reward_specs: dict[str, list[str]] | None = None,
     filters_config: dict | str | None,
     video_logs: dict[str, dict[str, VideoLogSpec]] | None,
     async_obs_agents: set[str] | None,
@@ -282,6 +326,7 @@ def _validate_agents_make_inputs(
         env_agent_server_name: Agent-environment RPC server name.
         game: Shared game name or per-agent game-name mapping.
         obs_specs: Observation topics configured for each agent.
+        reward_specs: Optional reward topics configured for each agent.
         filters_config: Inline filter mapping, configuration path, or ``None``.
         video_logs: Optional agent/topic mapping of video logging settings.
         async_obs_agents: Agents excluded from observation synchronization.
@@ -321,6 +366,7 @@ def _validate_agents_make_inputs(
         for topic in topics
     ):
         raise ValueError("All observation topics in obs_specs must be strings.")
+    _validate_reward_specs(reward_specs, obs_specs)
     for arg_name, agent_set in (
         ("async_obs_agents", async_obs_agents),
         ("async_action_agents", async_action_agents),
@@ -467,6 +513,7 @@ class AgentsConfig:
         env_agent_server_name: str,
         game: str | dict[str, str],
         obs_specs: dict[str, list[str]],
+        reward_specs: dict[str, list[str]] | None = None,
         filters_config: dict | str | None = None,
         video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
         async_obs_agents: set[str] | None = None,
@@ -484,6 +531,7 @@ class AgentsConfig:
             game: Path to the reward functions configuration or a dictionary
             mapping agent IDs to their respective reward functions.
             obs_specs: Mapping of agent IDs to their observation specifications.
+            reward_specs: Optional per-agent reward measurement requirements.
             filters_config: Optional path to filters configuration or a
             dictionary mapping agent IDs
                 to a dictionary containing "observation_filters" and
@@ -508,11 +556,13 @@ class AgentsConfig:
             env_agent_server_name=env_agent_server_name,
             game=game,
             obs_specs=obs_specs,
+            reward_specs=reward_specs,
             filters_config=filters_config,
             video_logs=video_logs,
             async_obs_agents=async_obs_agents,
             async_action_agents=async_action_agents,
         )
+        reward_specs = reward_specs or {}
         async_obs_ids = async_obs_agents or set()
         async_action_ids = async_action_agents or set()
         game_config: dict[str, str] = (
@@ -561,6 +611,7 @@ class AgentsConfig:
 
             agents[agent_id] = AgentConfig(
                 obs_spec=obs_spec,
+                reward_spec=reward_specs.get(agent_id, []),
                 reward_fn=reward_fn,
                 obs_filters=obs_filters,
                 action_filters=action_filters,

@@ -9,6 +9,5 @@ max_actuation_current: 50.0  # mA
 position_min: 0.0           # revolutions from encoder zero
 position_max: 1.0
 position_tolerance: 0.01    # revolutions
-inter_frame_delay_s: 0.002
 read_timeout_ms: 10
 max_attempts: 10

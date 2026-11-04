@@ -71,6 +71,22 @@ def _coerce_motor_ids(config: ActuatorConfigMyActuator) -> tuple[int, ...]:
     return motor_ids
 
 
+def _coerce_feedback_motor_ids(
+    config: ActuatorConfigMyActuator, motor_ids: tuple[int, ...]
+) -> None:
+    """Validate the ordered subset of motors whose feedback is read."""
+    selected = config.feedback_motor_ids
+    if selected is None:
+        selected = motor_ids
+    if not isinstance(selected, (tuple, list)) or not selected:
+        raise ValueError("feedback_motor_ids must be a non-empty sequence.")
+    if any(type(mid) is not int or mid not in motor_ids for mid in selected):
+        raise ValueError("feedback_motor_ids must be a subset of motor_ids.")
+    if len(set(selected)) != len(selected):
+        raise ValueError("feedback_motor_ids must be unique.")
+    object.__setattr__(config, "feedback_motor_ids", tuple(selected))
+
+
 def _coerce_motor_limit(
     value: float | list[float] | tuple[float, ...], name: str, count: int
 ) -> tuple[float, ...]:
@@ -184,21 +200,14 @@ def _coerce_actuation_limits(
 
 
 def _validate_timing(config: ActuatorConfigMyActuator) -> None:
-    """Validate non-negative/positive timing fields.
+    """Validate positive feedback and setpoint-wait timeouts.
 
     Args:
         config: MyActuator configuration containing timing fields.
 
     Raises:
-        ValueError: If an inter-frame delay is negative or a timeout is not
-            positive.
+        ValueError: If a timeout is not positive or finite.
     """
-    if (
-        not isinstance(config.inter_frame_delay_s, (int, float))
-        or not math.isfinite(config.inter_frame_delay_s)
-        or config.inter_frame_delay_s < 0
-    ):
-        raise ValueError("inter_frame_delay_s must be a non-negative number.")
     if type(config.read_timeout_ms) is not int or config.read_timeout_ms <= 0:
         raise ValueError("read_timeout_ms must be a positive integer.")
     if (
@@ -220,11 +229,13 @@ class ActuatorConfigMyActuator(ActuatorConfig):
             1..32). **Required** -- there is no safe default for a motor
             list, so a missing value raises rather than silently
             commanding a phantom motor 1.
+        feedback_motor_ids: Motors to request, wait for, and return in feedback,
+            in this order. Defaults to all motor_ids. Other motors remain
+            commandable without feedback in speed/current mode; wait=True or
+            position commands require the addressed motors to be selected.
         max_actuation_speed: Maximum motor speed in RPM.  A scalar is
             broadcast to all motors; a sequence sets independent limits
             (one per motor_id).
-        inter_frame_delay_s: Delay inserted between writes to different motors
-            in a single command batch, in seconds.
         read_timeout_ms: Maximum wait for fresh feedback from all motors
             after sending status requests, in milliseconds.
         max_actuation_current: Current cap in mA, at least 10 mA: the smallest
@@ -249,6 +260,7 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     channel: int = 0
     bitrate: CanBitrate = CanBitrate.RATE_1M
     motor_ids: tuple[int, ...] | None = None
+    feedback_motor_ids: tuple[int, ...] | list[int] | None = None
     max_actuation_speed: tuple[float, ...] | float = (
         60.0  # RPM, scalar or per-motor
     )
@@ -256,7 +268,6 @@ class ActuatorConfigMyActuator(ActuatorConfig):
     position_min: tuple[float, ...] | list[float] | float = 0.0  # turns
     position_max: tuple[float, ...] | list[float] | float = 1.0  # turns
     position_tolerance: tuple[float, ...] | list[float] | float = 0.01  # turns
-    inter_frame_delay_s: float = 0.002  # seconds
     read_timeout_ms: int = 50  # milliseconds
     wait_timeout_s: float = 2.0  # seconds
 
@@ -274,5 +285,6 @@ class ActuatorConfigMyActuator(ActuatorConfig):
         # default. build_motor_layout must inject it; if it didn't, fail
         # loudly here instead of commanding an unintended motor 1.
         motor_ids = _coerce_motor_ids(self)
+        _coerce_feedback_motor_ids(self, motor_ids)
         _coerce_actuation_limits(self, motor_ids)
         _validate_timing(self)

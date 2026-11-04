@@ -39,8 +39,8 @@ The laser controller is a USB-serial device (Silicon Labs CP2104, vid:pid
 (`sudo usermod -aG dialout "$USER"`, then log out and back in), or prefix a
 one-off command with `sg dialout -c '<command>'`.
 
-`--detect-port` resolves the laser by its USB identity (it does **not** open or
-fire the laser while detecting). Without it, `laser_port` must be set in the
+`--detect-port` filters USB ports by manufacturer, then opens candidates
+and sends a DISABLE command to identify the laser; it never fires it. Without it, `laser_port` must be set in the
 git-ignored `local.yaml` ([local configuration](local-config.md)); the
 committed `configs/vision.yaml` carries a `null` sentinel, and the port number
 is not stable across replug anyway.
@@ -82,7 +82,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 
 | Flag | Effect |
 |---|---|
-| `--detect-port` | resolve the laser by USB identity; never fires it |
+| `--detect-port` | probe candidate USB ports with DISABLE; never fires it |
 | `--store-viz N` | grab mode: store N image pairs to `results/` |
 | `--flow` | live flow + seeding dashboard |
 | `--config PATH` | vision config YAML (defaults to the copy next to the script) |
@@ -99,7 +99,7 @@ bandwidth, loop rate) rather than ignore it.
 
 `flowgames.vision.hw.calibration.calibration` finds the crop and rectifying
 homography from a printed AprilTag board -- one tag per corner, family
-`tag36h11` (print `apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
+`tag36h11` (print `src/flowgames/vision/hw/calibration/apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
 (prebuilt wheels).
 
 ```bash

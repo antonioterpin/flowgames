@@ -5,10 +5,12 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 
 import flowgames.environment.env as env_module
+from flowgames.dashboard import app as app_mod
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.types import FlowGamesCmd
 from tests.support.null_logger import NullLogger
@@ -22,6 +24,7 @@ def _stub_env(*agents: str) -> Any:
     env.agents_config = SimpleNamespace(
         agents={agent: None for agent in agents}
     )
+    env.process_configs = {agent: {"type": "agent"} for agent in agents}
     env.state = SimpleNamespace(
         processes={agent: SimpleNamespace(running=True) for agent in agents}
     )
@@ -42,6 +45,7 @@ def _stub_env(*agents: str) -> Any:
     env._rpc_calls_active = 0
     env._last_on_topic_time_locks = {}
     env._log = lambda **_kwargs: None
+    env.gc_off_during_episodes = False
     return env
 
 
@@ -88,11 +92,13 @@ def _prepare_startup(env: Any) -> None:
 
 def _configure_setup(
     env: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[threading.Event, threading.Event]:
     """Add the minimal collaborators needed to exercise setup ordering.
 
     Args:
         env: Stub FlowGames environment to configure for ``setup()``.
+        monkeypatch: Fixture isolating process registration.
 
     Returns:
         Events indicating reset completion and start-episode dispatch.
@@ -100,7 +106,12 @@ def _configure_setup(
     reset_complete = threading.Event()
     start_dispatched = threading.Event()
     env.current_episode_number = 0
-    env.process_configs = {}
+    env.state_lock = threading.Lock()
+    env._create_process = lambda name: MagicMock(running=True, pid=123)
+    env.state.add_process = lambda *_args, **_kwargs: env.state
+    monkeypatch.setattr(
+        env_module.pids, "register", lambda *_args, **_kwargs: None
+    )
     env._t0_episode = None
     env._log_lifecycle_banner = lambda *_args, **_kwargs: None
     env._wait_for_initial_components = lambda: 0.0
@@ -195,10 +206,12 @@ def test_startup_waits_for_every_agent_and_keeps_early_polls() -> None:
     thread.join(1.0)
 
 
-def test_setup_does_not_start_episode_zero_before_agent_readiness() -> None:
+def test_setup_does_not_start_episode_zero_before_agent_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Setup keeps the episode clock and start command behind readiness."""
     env = _stub_env("A", "B")
-    reset_complete, start_dispatched = _configure_setup(env)
+    reset_complete, start_dispatched = _configure_setup(env, monkeypatch)
     setup_complete = threading.Event()
     thread = threading.Thread(
         target=lambda: (
@@ -260,10 +273,12 @@ def test_empty_startup_readiness_returns_immediately() -> None:
     ), "Empty startup readiness must not synthesize agent records."
 
 
-def test_setup_with_no_agents_starts_episode_zero_immediately() -> None:
+def test_setup_with_no_agents_starts_episode_zero_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Empty agent configuration does not stall setup's readiness barrier."""
     env = _stub_env()
-    reset_complete, start_dispatched = _configure_setup(env)
+    reset_complete, start_dispatched = _configure_setup(env, monkeypatch)
 
     FlowGamesEnvironment.setup(env)
 
@@ -289,10 +304,14 @@ def test_resume_clears_startup_and_transition_together() -> None:
     ), "Resume must clear the episode-transition event."
 
 
-def test_dead_required_agent_fails_closed() -> None:
+@pytest.mark.parametrize("missing", [False, True], ids=["stopped", "missing"])
+def test_dead_required_agent_fails_closed(missing: bool) -> None:
     """A dead configured agent prevents the next episode from starting."""
     env = _stub_env("A")
-    env.state.processes["A"].running = False
+    if missing:
+        del env.state.processes["A"]
+    else:
+        env.state.processes["A"].running = False
     with pytest.raises(RuntimeError, match="A"):
         FlowGamesEnvironment._wait_for_episode_readiness(env)
 
@@ -407,3 +426,66 @@ def test_shutdown_interrupts_a_pending_reset() -> None:
     env.reset()
     assert dispatched == [], "Shutdown must prevent component movement"
     assert not env.prepare_episode("A", []), "Reject new steps after shutdown"
+
+
+@pytest.mark.parametrize(
+    "startup", [False, True], ids=["transition", "startup"]
+)
+def test_in_process_dashboard_observer_does_not_gate_readiness(
+    startup: bool,
+) -> None:
+    """An unspawned observer cannot block managed-agent episode readiness."""
+    env = _stub_env("A", "dashboard")
+    del env.process_configs["dashboard"]
+    del env.state.processes["dashboard"]
+    if startup:
+        _prepare_startup(env)
+    else:
+        _poll(env, "A")
+    thread, complete = _start_readiness_wait(env)
+    try:
+        assert not complete.wait(
+            0.05
+        ), "Managed agents must still gate readiness."
+        _poll(env, "A")
+        assert complete.wait(
+            1.0
+        ), "The observer must not require a process or poll."
+    finally:
+        env._shutdown_requested.set()
+        with env._episode_ready_condition:
+            env._episode_ready_condition.notify_all()
+        thread.join(1.0)
+
+
+def test_dashboard_bootstrap_starts_observer_after_episode_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dashboard can finish setup before starting its observer."""
+    env = _stub_env("dashboard")
+    env.process_configs.clear()
+    env.state.processes.clear()
+    _configure_setup(env, monkeypatch)
+    poller = MagicMock()
+
+    def start_observer() -> None:
+        assert not env._episode_transition.is_set(), "Setup must resume first."
+
+    poller.start.side_effect = start_observer
+    state = MagicMock()
+    monkeypatch.setattr(
+        app_mod,
+        "_ctx",
+        SimpleNamespace(
+            env=env,
+            poller=poller,
+            state=state,
+            plan=SimpleNamespace(components=[]),
+        ),
+    )
+
+    app_mod._bootstrap_env()
+
+    assert env._t0_episode is not None, "Setup must start episode zero."
+    poller.start.assert_called_once()
+    state.set_status.assert_not_called()

@@ -77,7 +77,6 @@ def make_actuator_config() -> Callable[..., ActuatorConfigMyActuator]:
             motor_ids=motor_ids,
             max_actuation_speed=max_actuation_speed,
             read_timeout_ms=10,
-            inter_frame_delay_s=0.0,
             **kwargs,
         )
 

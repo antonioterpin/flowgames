@@ -40,6 +40,7 @@ OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "component_startup_timeout_s": (int, float),
     "component_ready_timeout_s": (int, float),
     "data_collection_timeout_s": (int, float),
+    "gc_off_during_episodes": bool,
 }
 
 LIFECYCLE_TIMEOUT_KEYS = (
@@ -297,7 +298,7 @@ def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
     # in all observation specs, to avoid deadlocks (i.e. an agent waiting for
     # obs that never arrive)
     for agent_id, agent_cfg in agents_config.agents.items():
-        for topic in agent_cfg.obs_spec:
+        for topic in [*agent_cfg.obs_spec, *agent_cfg.reward_spec]:
             if (
                 topic not in env_subscribes
                 and topic not in env_publishes

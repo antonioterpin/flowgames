@@ -78,6 +78,8 @@ class ImagePublisher(ComponentNode):
         # estimating (set for real in _init_flow_estimator).
         self._ground_truth_flow = False
         self.warmup_iters = int(self.config.get("warmup_iters", 5))
+        self._flow_filter_epoch = object()
+        self._flow_filter: Any = None
         self.key = key if key is not None else jax.random.PRNGKey(0)
 
         # Command topic
@@ -148,6 +150,24 @@ class ImagePublisher(ComponentNode):
 
         if autostart:
             self.start()
+
+    def filter_flow(
+        self, flow: np.ndarray, *, episode_start_time: float | None
+    ) -> np.ndarray:
+        """Filter each fresh field with the configured Goggles filters.
+
+        Reset temporal history at each episode. Shared-reference rewards receive
+        this same field; timestamps and targets are not averaged.
+        """
+        configs = self.config.get("flow_filter_configs", [])
+        if not configs:
+            return flow
+        if self._flow_filter_epoch != episode_start_time:
+            self._flow_filter = gg.filters.create_concat_filter(
+                [gg.filters.FilterConfig.from_config(c) for c in configs]
+            )
+            self._flow_filter_epoch = episode_start_time
+        return np.asarray(self._flow_filter.step(flow))
 
     def _create_camera_worker(self) -> None:
         """Create the camera worker thread without starting it."""
@@ -521,6 +541,15 @@ class ImagePublisher(ComponentNode):
             "Seeding density estimator initialized successfully."
         )
 
+    def get_image_snapshot(
+        self,
+    ) -> tuple[int, np.ndarray | None, np.ndarray | None]:
+        """Read a pair and its sequence atomically without copying frames."""
+        with self._camera_lock:
+            if self._latest_image_pair is None:
+                return self._frame_seq, None, None
+            return self._frame_seq, *self._latest_image_pair
+
     def get_images(self) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Get the latest image pair captured by the background camera worker.
 
@@ -838,11 +867,15 @@ class ImagePublisher(ComponentNode):
             first = np.asarray(self.ff_preprocess_fn(image1[jnp.newaxis])[0])
             second = np.asarray(self.ff_preprocess_fn(image2[jnp.newaxis])[0])
         if settings.get("density_topic"):
-            support = particle_support_mask(
-                first,
-                second,
-                target_shape=(self.flow_height, self.flow_width),
-                **settings.get("support", {}),
+            # The flowgym diagnostics return JAX arrays, which Portal cannot
+            # serialize.
+            support = np.asarray(
+                particle_support_mask(
+                    first,
+                    second,
+                    target_shape=(self.flow_height, self.flow_width),
+                    **settings.get("support", {}),
+                )
             )
             self.publish(topic=settings["density_topic"], message=support)
         if settings.get("correlation_topic"):

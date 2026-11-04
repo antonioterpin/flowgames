@@ -154,13 +154,13 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
         "total_timesteps": config["agent"]["max_episodes"]
         * config["max_steps_per_episode"],
         "logdir": str(tmp_path / "logs"),
-        "model_save_path": str(tmp_path / "model"),
         "dreamer_configs": config["agent"]["dreamer_configs"],
         "dreamer_overrides": config["agent"]["dreamer_overrides"],
         "model_load_path": None,
     }
     got = {key: agent["config"].get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
+    assert "model_save_path" not in agent["config"], "Dreamer saves under logdir"
     assert (
         run.env_config["max_episodes"] == config["agent"]["max_episodes"]
     ), f"The environment must use Dreamer's episode count, got {run.env_config}"

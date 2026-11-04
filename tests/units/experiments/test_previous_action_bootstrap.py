@@ -105,7 +105,6 @@ def test_rl_quieting_relays_a_full_width_previous_action() -> None:
         vision_overrides=None,
         max_episodes=1,
         max_steps_per_episode=1,
-        model_save_path="/tmp/m",
         logdir="/tmp/l",
     )
     assert (
