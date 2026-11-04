@@ -37,7 +37,7 @@ uv run python -m flowgames.loadcell.hw.cli calibrate --help
 
 **Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a silent node, a refusal, a cancelled or aborted command); `2` a mistake on the command line, found before anything is sent. Ctrl+C ends any command with one line, `Interrupted.`, and releases the bus; during a calibration it abandons the sequence, and during `watch` it gives the numbers so far.
 
-**Several tools at once:** if another FlowGames tool that logs through goggles runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock` in front of the command, to keep their logs apart:
+**Several tools at once:** if another FlowGames tool that logs runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock` in front of the command, to keep their logs apart:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m flowgames.loadcell.hw.cli params

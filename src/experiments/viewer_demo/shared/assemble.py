@@ -181,7 +181,7 @@ def run_demo(
 
     Returns:
         The run's results directory (``results/viewer_demo/<run>/``), holding
-        the local goggles log the timing check reads back.
+        the recorded log the timing check reads back.
     """
     # Assembly adds viewer observation topics and display settings to component
     # specs.  Isolate those mutations from caller-owned templates while the
@@ -295,7 +295,7 @@ def run_demo(
 def _tear_down(
     env: FlowGamesEnvironment, results_dir: Path, run_name: str
 ) -> None:
-    """Publish the run artifact, stop the env, reap, and finish goggles.
+    """Publish the run artifact, stop the env, reap, and finish logging.
 
     Args:
         env: The running environment.

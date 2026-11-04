@@ -351,7 +351,7 @@ class _SubscriberDispatcher:
 
 
 class _TransportManager:
-    """Own all per-subscription dispatchers and Goggles health emission."""
+    """Own all per-subscription dispatchers and transport health metrics."""
 
     def __init__(
         self,
@@ -407,7 +407,7 @@ class _TransportManager:
         }
 
     def log_health(self, *, force: bool) -> None:
-        """Emit periodic or forced transport metrics directly via Goggles."""
+        """Emit periodic or forced transport metrics."""
         with self._log_lock:
             now = _clock()
             if not force and now - self._last_log_at < TRANSPORT_LOG_INTERVAL_S:
@@ -526,7 +526,7 @@ class FlowGamesNode(TinyNode):
         return self._transport.snapshot()
 
     def log_transport_health(self, *, force: bool = True) -> None:
-        """Flush the current transport health through Goggles."""
+        """Flush the current transport health metrics."""
         self._transport.log_health(force=force)
 
     def transport_workers_alive(self) -> bool:

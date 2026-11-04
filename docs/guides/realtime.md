@@ -74,7 +74,7 @@ C-state control) are rarely needed at 20-80Hz.
   separately.
 - Sleep overshoots > 50ms and camera pair gaps > 150ms are logged
   automatically, so stalls self-attribute in every run.
-- Goggles records attempted, completed, failed, dropped, coalesced, queue,
+- Transport records attempted, completed, failed, dropped, coalesced, queue,
   in-flight, and backpressure metrics per subscription. Use
   `completed_total`, not producer publish-attempt counters, when checking that
   every required value arrived.

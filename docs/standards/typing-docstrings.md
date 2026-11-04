@@ -36,6 +36,12 @@ def resize(img: jax.Array, *, H: int, W: int) -> jax.Array:
 
 ## Documentation requirements
 
+Describe behavior, inputs, outputs and constraints. Routine infrastructure
+does not need repeated explanations in experiment guides, comments or
+docstrings. Mention a dependency only when its API, configuration or format
+matters to the reader; keep logging guidance in
+[observability](../guides/observability.md).
+
 - All **public functions and classes must be documented**.
 - Private helpers may omit docstrings if their intent is obvious.
 - **All files must have a file-level docstring at the top**, including tests.
@@ -55,9 +61,9 @@ Usage:
 
 .. code-block:: console
 
-    $ GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m <mod> \
+    $ uv run python -m <mod> \
        --propeller 0.25 --freq 1.0 --ampl 150
-    $ GOGGLES_SOCKET=/run/user/$UID/gg-8374.sock uv run python -m <mod> \
+    $ uv run python -m <mod> \
        --propeller 0.25 --freq 1.0 --ampl 150 --torque
 """
 ```
