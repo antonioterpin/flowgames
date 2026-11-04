@@ -338,3 +338,24 @@ def test_setup_and_close_log_memory_and_shutdown_collection(
         "gc_shutdown_collected_objects",
         "gc_shutdown_tracked_objects",
     } <= logged["timing"].keys(), "Shutdown collection must be reported."
+
+
+def test_shutdown_stops_observations_before_collection(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slow cleanup cannot extend the final episode with extra rewards."""
+    env = make_env()
+    collected = []
+
+    def collect(phase: str) -> dict[str, float]:
+        assert env._closing.is_set(), "Stop new requests before collecting."
+        assert env._rpc_calls_active == 0, "Drain existing requests first."
+        feedback = env.get_obs("agent")
+        assert feedback["run_done"], "Polls during cleanup must end the run."
+        assert feedback["reward"] is None, "Cleanup must not produce rewards."
+        collected.append(phase)
+        return {}
+
+    monkeypatch.setattr(env_module, "_collect_garbage", collect)
+    env.close()
+    assert collected == ["shutdown"], "Keep final garbage collection."
