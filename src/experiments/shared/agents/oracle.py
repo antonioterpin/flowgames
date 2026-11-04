@@ -12,7 +12,6 @@ steps read.
 
 from __future__ import annotations
 
-import math
 import signal
 from typing import Any
 
@@ -67,32 +66,31 @@ def launch_oracle_agent(
     action_topic = str(next(iter(action_descriptions)))
     action_dim = int(action_descriptions[action_topic]["size"])
 
+    def policy(step: int) -> dict[str, Any]:
+        phase = 2.0 * np.pi * freq_hz * step / steps_hz
+        command = bias + amp * np.sin(phase)
+        return {action_topic: np.full(action_dim, command, dtype=np.float32)}
+
     env = make_env(env_wrapper_config, agents_config, network_config)
     episode = 0
     try:
-        env.reset()
-        step = 0
-        rewards: list[float] = []
         while True:
-            phase = 2.0 * math.pi * freq_hz * step / steps_hz
-            command = bias + amp * math.sin(phase)
-            action = np.full(action_dim, command, dtype=np.float32)
-            _, reward, terminated, truncated, _ = env.step(
-                {action_topic: action}
-            )
-            rewards.append(float(reward))
-            step += 1
-            if terminated or truncated:
-                mean = sum(rewards) / len(rewards) if rewards else 0.0
-                logger.info(
-                    f"oracle episode {episode}: mean per-step reward "
-                    f"{mean:+.4f} over {len(rewards)} steps "
-                    f"(sine amp={amp} bias={bias} freq_hz={freq_hz})"
+            env.reset()
+            rewards: list[float] = []
+            while True:
+                _, reward, terminated, truncated, _ = env.step(
+                    policy(len(rewards))
                 )
-                episode += 1
-                env.reset()
-                step = 0
-                rewards = []
+                if terminated or truncated:
+                    break
+                rewards.append(reward)
+            mean = sum(rewards) / len(rewards) if rewards else 0.0
+            logger.info(
+                f"oracle episode {episode}: mean per-step reward "
+                f"{mean:+.4f} over {len(rewards)} steps "
+                f"(sine amp={amp} bias={bias} freq_hz={freq_hz})"
+            )
+            episode += 1
     except FlowGamesRunDoneError:
         logger.info(f"oracle run over after {episode} episode(s).")
     finally:

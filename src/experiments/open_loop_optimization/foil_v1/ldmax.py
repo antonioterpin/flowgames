@@ -5,46 +5,42 @@ Write progress tables from measured force observations.
 
 from __future__ import annotations
 
-import csv
 from collections.abc import Sequence
 from pathlib import Path
 
+import goggles as gg
 import numpy as np
 
-from experiments.open_loop_optimization.foil_v1 import campaign
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 
-__all__ = ["OBJECTIVE", "describe", "write_report"]
+__all__ = ["OBJECTIVE", "describe", "log_report"]
 
-# The search's objective, as campaign.OBJECTIVES names it.
+# The search's objective, as foil_config.OBJECTIVES names it.
 OBJECTIVE = "lift_to_drag"
-_PROGRESS_FIELDS: tuple[str, ...] = (
-    "pose",
-    "trial_id",
-    "lift_mn",
-    "drag_mn",
-    "lift_to_drag",
-    "best_lift_to_drag",
-    "best_by_mean",
+logger = gg.get_logger(
+    __name__,
+    scope="flowgames.experiments.open_loop_optimization",
+    with_metrics=True,
 )
 
 
-def write_report(
-    out_dir: Path, trials: Sequence[Trial]
-) -> list[dict[str, float | int | str]]:
-    """Write the search's progress table.
-
-    Args:
-        out_dir: The search's folder.
-        trials: The search's trials, in order.
-
-    Returns:
-        The progress table's rows, one per pose.
-    """
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+def log_report(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
+    """Log measured objective progress through the run's Goggles handlers."""
     rows = _progress(trials)
-    _write_progress(out_dir / "progress.csv", rows)
+    logger.artifact(
+        rows, step=len(trials), name="objective_progress", format="json"
+    )
+    if rows:
+        logger.dictionary(
+            "objective",
+            {
+                key: value
+                for key, value in rows[-1].items()
+                if key != "trial_id"
+            },
+            step=len(trials),
+        )
     return rows
 
 
@@ -80,10 +76,13 @@ def describe(
 def _ratios(trials: Sequence[Trial]) -> np.ndarray:
     """Each trial's lift over drag; NaN where it was not measured."""
     outcomes = np.array(
-        [[t.scores.get(o, np.nan) for o in campaign.OUTPUTS] for t in trials],
+        [
+            [t.scores.get(o, np.nan) for o in foil_config.OUTPUTS]
+            for t in trials
+        ],
         dtype=float,
     ).reshape(-1, 2)
-    return campaign.lift_to_drag(outcomes)
+    return foil_config.lift_to_drag(outcomes)
 
 
 def _progress(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
@@ -108,13 +107,3 @@ def _progress(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
             }
         )
     return rows
-
-
-def _write_progress(
-    path: Path, rows: Sequence[dict[str, float | int | str]]
-) -> None:
-    """Writes the progress table."""
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=_PROGRESS_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
