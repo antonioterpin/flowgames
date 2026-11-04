@@ -526,10 +526,9 @@ and clearance constraints.
 
 The objective maps each posterior force sample to lift-to-drag using the reward's
 drag floor. BEACON supplements its candidate pool with neighbors of promising
-measured poses. It records the usual `trials.jsonl` and Goggles events, and exports:
-
-- Goggles `objective_progress` artifact: measured forces, lift-to-drag, best measured ratio so far and
-  the solver's best posterior-mean estimate.
+measured poses. `trials.jsonl` records each evaluation. The
+`artifacts/objective_progress_*.json` report contains measured forces,
+lift-to-drag, the best measured ratio and the best posterior-mean estimate.
 
 These results identify the best pose measured within the configured budget.
 Use `agent=oracle` with
