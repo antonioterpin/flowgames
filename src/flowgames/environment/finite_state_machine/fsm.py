@@ -403,13 +403,19 @@ class FlowGamesFSM:
             obs spec is present) and the fresh topics split into
             ``fresh`` / ``pending``.
         """
-        # Async-obs agents are never gated and never touch the phase/barrier.
-        # Classify each fresh topic and report whether the full spec is present
-        # (a complete delivery == a step). Above the pre-check so async polls
-        # keep a per-agent-lock-only profile and never hit the OBS_AVAILABLE
-        # gate.
+        # Async observations track freshness under the agent's lock. A pending
+        # synchronous action must finish dispatching before its step completes.
         if agent_id in self._async_obs_ids:
             with self._lock.lock_agent(agent_id, mode="write"):
+                if (
+                    agent_id not in self._async_action_ids
+                    and self._pending_actions[agent_id]
+                ):
+                    return FSMOutcome(
+                        FSMOutcomeType.DENY,
+                        agent_id=agent_id,
+                        reason="synchronous action pending",
+                    )
                 obs_received = self._obs_received[agent_id]
                 reward_received = self._reward_received[agent_id]
                 seen = self._shown[agent_id]

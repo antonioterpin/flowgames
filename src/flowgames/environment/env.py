@@ -2722,9 +2722,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 prefix="timing",
                 values=log_dict,
             )
-            # Always log who is accessing and the status of the operation.
-            # Sync agents are denied until the obs barrier is met; async-obs
-            # agents never wait and take what is currently available.
+            # Readiness includes observation barriers and pending synchronous
+            # action dispatch, including for agents using cached observations.
             if outcome.type == FSMOutcomeType.DENY:
                 loggers[self.name].episode.debug(
                     f"get_obs agent={agent_id} status=denied "

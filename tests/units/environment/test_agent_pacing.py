@@ -1,16 +1,22 @@
 """Independent RPC pacing, cached observations, and per-topic ages."""
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.finite_state_machine.fsm import FlowGamesFSM
+from flowgames.environment.finite_state_machine.types import FSMOutcomeType
 from flowgames.environment.pacing import IntervalGate
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
+from flowgames.environment.wrappers.gymnasium_env import FlowGamesGymnasiumEnv
+from tests.support.fake_portal import FakeFuture
 from tests.support.null_logger import NullLogger
 
 
@@ -47,6 +53,43 @@ def test_cached_observations_step_without_new_samples() -> None:
     assert stale.fresh == (), "Reusing a value must not mark it fresh"
     fsm.reset()
     assert not fsm.on_obs_requested("A").complete, "Reset requires new data"
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+@pytest.mark.parametrize("lock_strategy", ["global", "per_agent"])
+def test_pending_sync_action_preserves_observation_freshness(
+    reuse: bool, lock_strategy: Any
+) -> None:
+    """Observation delivery waits through the barrier and actual dispatch."""
+    config = _config(
+        obs_spec=[{"topic": "sensor", "include_age": True}],
+        async_obs=True,
+        reuse_observations=reuse,
+    )
+    config = config.update(
+        agents={"A": config.agents["A"], "B": config.agents["A"]}
+    )
+    fsm = FlowGamesFSM(config, lock_strategy=lock_strategy)
+    fsm.on_observation_received("sensor")
+    assert fsm.on_obs_requested("A").complete, "Bootstrap must remain available"
+    fsm.on_action_received("A")
+    fsm.on_observation_received("sensor")
+    assert (
+        fsm.on_obs_requested("A").type == FSMOutcomeType.DENY
+    ), "A must wait for B's action"
+    fsm.on_action_received("B")
+    assert (
+        fsm.on_obs_requested("A").type == FSMOutcomeType.DENY
+    ), "Barrier release precedes dispatch"
+    fsm.on_action_applied("A")
+    observation = fsm.on_obs_requested("A")
+    assert observation.complete, "Dispatch must release observation delivery"
+    assert observation.fresh == (
+        "sensor",
+    ), "Blocked polls must preserve freshness"
+    assert observation.obs_counts == (
+        ("sensor", 2),
+    ), "Count arrivals while waiting"
 
 
 class _Clock:
@@ -105,6 +148,7 @@ def _environment(monkeypatch, *, config=None, **kwargs: Any) -> Any:
     )
     env.agents_config = config
     env.state = FlowGamesEnvironmentState.initialize(config)
+    env._t0_episode = None
     env.state_lock = threading.Lock()
     env.fsm = FlowGamesFSM(config)
     env._rpc_calls_drained = threading.Condition()
@@ -140,6 +184,123 @@ def _environment(monkeypatch, *, config=None, **kwargs: Any) -> Any:
     env.publish = Mock()
     env.max_steps_per_episode = None
     return env
+
+
+@pytest.mark.parametrize(
+    "wrapper_class", [FlowGamesGymEnv, FlowGamesGymnasiumEnv]
+)
+def test_cached_steps_follow_sync_dispatch_at_different_agent_speeds(
+    monkeypatch: pytest.MonkeyPatch, wrapper_class: Any
+) -> None:
+    """A faster policy waits for its peer before returning a dispatched step."""
+    config = _config(
+        obs_spec=[{"topic": "sensor", "include_age": True}],
+        async_obs=True,
+        reuse_observations=True,
+    )
+    config = config.update(
+        agents={"A": config.agents["A"], "B": config.agents["A"]}
+    )
+    env = _environment(monkeypatch, config=config)
+    env.allowed_action_topics = {"A.motor", "B.motor"}
+    env.state = env.state.update_latest_measure("sensor", 3.0)
+    env.fsm.on_observation_received("sensor")
+    waiting = {agent: threading.Event() for agent in config.agents}
+    pending_feedback: dict[str, dict] = {}
+    published: dict[str, list[float]] = {agent: [] for agent in config.agents}
+
+    def publish(topic: str, value: np.ndarray) -> None:
+        published[topic.split(".")[0]].append(float(value[0]))
+
+    def get_obs(agent: str) -> FakeFuture:
+        pending = env.state.agents[agent].pending_action is not None
+        feedback = env.get_obs(agent)
+        if pending:
+            pending_feedback[agent] = feedback
+            waiting[agent].set()
+        return FakeFuture(feedback)
+
+    env.publish = publish
+    client = Mock(
+        perform_action=lambda action: FakeFuture(env.perform_action(action)),
+        get_obs=get_obs,
+    )
+    monkeypatch.setattr(
+        "flowgames.environment.wrappers.base_wrapper.portal.Client",
+        lambda *args, **kwargs: client,
+    )
+    wrappers = {
+        agent: wrapper_class(
+            agent_id=agent,
+            rpc_host="localhost",
+            rpc_port=1234,
+            action_descriptions={
+                f"{agent}.motor": {"type": "continuous", "size": 1}
+            },
+            obs_shapes={"sensor": (), "sensor_age_s": ()},
+            obs_polling_freq=1000.0,
+        )
+        for agent in config.agents
+    }
+    for wrapper in wrappers.values():
+        wrapper.reset()
+
+    def step(agent: str, value: float, index: int) -> tuple:
+        result = wrappers[agent].step(
+            {f"{agent}.motor": np.array([value], dtype=np.float32)}
+        )
+        assert not result[2], "Each accepted action must produce a normal step"
+        assert (
+            len(published[agent]) == index + 1
+        ), "Every successful step must correspond to one dispatch"
+        assert published[agent][-1] == pytest.approx(
+            value
+        ), "The returned step must match its submitted command"
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            for index, fast in enumerate(("A", "A", "B")):
+                slow = "B" if fast == "A" else "A"
+                values = {"A": (index + 1) / 4, "B": -(index + 1) / 4}
+                waiting[fast].clear()
+                first = pool.submit(step, fast, values[fast], index)
+                assert waiting[fast].wait(
+                    2
+                ), "The faster policy must reach observation polling"
+                assert not pending_feedback[fast][
+                    "ready"
+                ], "Cached observations must wait for synchronous dispatch"
+                assert (
+                    not first.done()
+                ), "A cached value cannot finish the pending step"
+                assert not env.perform_action(
+                    {
+                        "agent_id": fast,
+                        "actions": {
+                            f"{fast}.motor": np.array([0.0], dtype=np.float32)
+                        },
+                    }
+                ), "A duplicate submission must be rejected"
+                second = pool.submit(step, slow, values[slow], index)
+                for future in (first, second):
+                    observation, reward, *_ = future.result(timeout=2)
+                    assert (
+                        observation["sensor"] == 3.0
+                    ), "Reuse the bootstrapped sensor value"
+                    assert reward == 2.0, "Accepted steps receive a reward"
+        finally:
+            with env._rpc_calls_drained:
+                env._closing.set()
+                env._rpc_calls_drained.notify_all()
+
+    for agent in config.agents:
+        assert (
+            env.state.agents[agent].n_steps == 3
+        ), "Count each dispatched action once"
+        assert (
+            env.state.agents[agent].cumulative_reward == 8.0
+        ), "Only reset and the three completed steps receive rewards"
 
 
 def test_rpc_intervals_are_independent_and_age_cached_data(monkeypatch) -> None:

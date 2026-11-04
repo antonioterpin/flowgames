@@ -35,7 +35,7 @@ from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
     make_env as make_gymnasium_env,
 )
 from flowgames.types import PHASE_CLOCK_OBS_KEY
-from tests.support.fake_portal import FakePortalClient
+from tests.support.fake_portal import FakeFuture, FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
 
@@ -411,6 +411,67 @@ def test_step_accepts_valid_action(
         done is False
     ), "A step without episode_done must not end the episode."
     assert info == {}, f"step() carries no info in these wrappers, got {info}"
+
+
+@pytest.mark.parametrize("readiness", ["complete", "partial", "blocked"])
+def test_rejected_action_cannot_complete_a_step(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    readiness: str,
+) -> None:
+    """A rejection raises even when a complete cached observation is ready."""
+    feedback = make_ready_feedback()
+    feedback.update(
+        ready=readiness != "blocked", complete=readiness == "complete"
+    )
+    env = build_env([make_ready_feedback(), feedback])
+    initial, _ = env.reset()
+    env._perform_action = lambda _: FakeFuture(False)
+
+    with pytest.raises(RuntimeError, match=r"Action rejected.*agent_0"):
+        env.step(env.action_space.sample())
+
+    assert (
+        env._last_observation is initial
+    ), "A rejection must preserve the prior observation"
+    assert env._client.calls == [
+        "get_obs",
+        "get_obs",
+    ], "Check lifecycle once, then fail promptly"
+
+
+@pytest.mark.parametrize("done_flag", ["episode_done", "run_done"])
+def test_action_rejected_at_episode_end_returns_terminal_feedback(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+    done_flag: str,
+) -> None:
+    """Lifecycle cancellation still completes the normal terminal handshake."""
+    env = build_env(
+        [
+            make_ready_feedback(),
+            {
+                "ready": False,
+                "complete": False,
+                "observation": None,
+                "reward": None,
+                done_flag: True,
+            },
+        ]
+    )
+    initial, _ = env.reset()
+    env._perform_action = lambda _: FakeFuture(False)
+
+    observation, reward, done, _ = _unpack_step(
+        env.step(env.action_space.sample()), spec
+    )
+
+    assert done, "An episode boundary must be returned as terminal"
+    assert (
+        observation is initial
+    ), "Terminal feedback carries the last observation"
+    assert reward == 1.0, "Terminal feedback carries the last reward"
 
 
 def test_step_forwards_the_encoded_action_over_rpc(

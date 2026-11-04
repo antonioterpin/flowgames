@@ -162,6 +162,12 @@ for the observation/action cycle and, when enabled, the cross-agent observation
 barrier. Synchronous actions wait for the action barrier. These waits can make
 the time between steps longer than the configured minimum intervals.
 
+For synchronous actions, `get_obs` reports `ready=False` while the agent's
+submitted action awaits dispatch, including when cached samples are available.
+Gym/Gymnasium `step()` raises `RuntimeError` if the environment rejects an
+action during an active episode. A rejection at an episode boundary or during
+shutdown returns terminal feedback with the last observation and reward.
+
 Episode transitions and shutdown interrupt pacing waits immediately. Waiting
 actions are rejected without being published, and agents use the done/readiness
 handshake to enter the next episode. RPC timeouts in custom agents and wrappers
