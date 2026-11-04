@@ -17,7 +17,7 @@ from jax import tree_util
 
 from flowgames.types import UNSPECIFIED, ActionValue, ObservationValue
 
-COMPONENT_LIFECYCLE_COMMANDS = ("stop", "stop_episode", "start_episode")
+COMPONENT_LIFECYCLE_COMMANDS = ["stop", "stop_episode", "start_episode"]
 
 
 def _leaf_to_numpy(x: Any) -> Any:
