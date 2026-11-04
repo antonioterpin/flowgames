@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 

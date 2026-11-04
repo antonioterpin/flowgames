@@ -35,7 +35,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
-from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState

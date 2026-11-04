@@ -10,7 +10,7 @@ The Hydra config declares the full motor list (CAN ids,
 by logical motor names. The names are mapped 1:1 to CAN ids in the
 same order.
 
-See :mod:`experiments.replay.shared.agents.replay` for trajectory file
+See :mod:`experiments.shared.agents.replay` for trajectory file
 formats and temporization semantics.
 """
 
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from experiments.replay.setup_v1.configs.network import Nodes, Topics
-from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.rewards import reward_zero
 from flowgames.actuation import launch_actuator

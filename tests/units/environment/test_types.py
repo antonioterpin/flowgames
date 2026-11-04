@@ -548,6 +548,7 @@ def test_feedback_preserves_episode_origin() -> None:
         observation={"x": np.array([1.0])},
         reward=2.0,
         episode_started_s=123.4,
+        episode_elapsed_s=2.5,
     )
     leaves, structure = jax.tree_util.tree_flatten(feedback)
     copies = [
@@ -556,5 +557,6 @@ def test_feedback_preserves_episode_origin() -> None:
         jax.tree_util.tree_unflatten(structure, leaves),
     ]
     assert all(
-        item.episode_started_s == 123.4 for item in copies
+        item.episode_started_s == 123.4 and item.episode_elapsed_s == 2.5
+        for item in copies
     ), "Keep the episode origin"

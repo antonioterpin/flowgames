@@ -92,6 +92,7 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
+        "actuator_node": "foil",
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
         "beacon": {
@@ -125,6 +126,7 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[5.0] * 7,
     )
@@ -136,9 +138,15 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
-    np.testing.assert_allclose(env.reset_options[0]["pose"], expected_action)
+    [[(node, command)]] = env.reset_options[0]["reset_steps"]
+    assert node == "foil", "Address the configured actuator"
+    assert command.command == "set_actuators", "Move during reset"
+    assert command.data["wait"], "Wait for the candidate before measuring"
+    assert command.data["actuation_mode"] == "position", "Set joint angles"
+    np.testing.assert_allclose(command.data["values"], expected_action)
     window = list(range(8))
     expected = {
+        "mean_reward": 0.0,
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
         "lift_std_mn": statistics.pstdev(window),
@@ -155,6 +163,7 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     evaluator = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[2.0] * 7,
     )
@@ -174,6 +183,7 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[10.0] * 7,
     )
@@ -199,7 +209,7 @@ def test_an_episode_without_observations_is_rejected() -> None:
     evaluate = EpisodeEvaluator(
         EmptyEnv(), policy=lambda *_: {}, summarize=lambda _: {}
     )
-    with pytest.raises(IncompleteEpisodeError, match="no observations"):
+    with pytest.raises(IncompleteEpisodeError, match="no rewards"):
         evaluate({})
 
 
@@ -333,3 +343,30 @@ def test_invalid_objective_is_rejected_before_opening_the_environment(
             cast(Any, None),
             cast(Any, None),
         )
+
+
+def test_evaluation_uses_rewards_and_environment_metadata() -> None:
+    """Aggregate returned rewards without deriving them from observations."""
+
+    class RewardEnv:
+        def reset(self, **kwargs: Any) -> tuple[dict, dict]:
+            self.deliveries = iter([(6.0, False, 0.7), (99.0, True, 0.7)])
+            return {}, {"reward": 2.0, "episode_elapsed_s": 0.1}
+
+        def step(self, action: dict) -> tuple:
+            reward, done, elapsed = next(self.deliveries)
+            return {}, reward, done, False, {"episode_elapsed_s": elapsed}
+
+    evaluate = EpisodeEvaluator(RewardEnv(), policy=lambda _: {})
+    assert evaluate({}) == {
+        "mean_reward": 4.0
+    }, "Use the initial and step rewards, excluding the terminal repeat"
+    evaluate.summarize = lambda samples: {
+        "return": sum(sample.reward for sample in samples),
+        "last_time": samples[-1].info["episode_elapsed_s"],
+    }
+    assert evaluate({}) == {
+        "mean_reward": 4.0,
+        "return": 8.0,
+        "last_time": 0.7,
+    }, "Trajectory analyses receive rewards and environment timing unchanged"
