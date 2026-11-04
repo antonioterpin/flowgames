@@ -225,9 +225,10 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeTeensy]:
         ),
     )
     stop = threading.Event()
+    tick_s = _config().period_us / 1e6
 
     def _tick() -> None:
-        while not stop.wait(0.002):
+        while not stop.wait(tick_s):
             if teensy.is_open:
                 teensy.tick()
 
