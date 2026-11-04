@@ -123,7 +123,6 @@ def test_agent_action_size_is_cylinder_count(
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
-            model_save_path="/tmp/model",
             logdir="/tmp/logs",
         ),
     ):

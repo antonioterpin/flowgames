@@ -56,6 +56,7 @@ def test_diagnostics_use_preprocessing_and_final_grid():
     density = calls[0].kwargs["message"]
     assert density.shape == (8, 6), "Density must use the final flow grid."
     np.testing.assert_array_equal(density[:, :3], 1)
+    assert isinstance(density, np.ndarray), "Portal needs a NumPy array."
     assert density.dtype == np.float32, "Support must be float32."
     assert ((density >= 0) & (density <= 1)).all(), "Support must be bounded."
     quality = calls[1].kwargs["message"]
@@ -117,6 +118,12 @@ def test_config_requires_flow_publication_and_declared_topics(settings):
         {"density_topic": "/support", "support": {"target_shape": (2, 2)}},
         {"density_topic": "/support", "support": None},
         {"density_topic": "/support", "support": {"sigma": -1}},
+        {"density_topic": "/support", "support": {"border": -1}},
+        {"density_topic": "/support", "support": {"threshold": float("nan")}},
+        {
+            "correlation_topic": "/quality",
+            "correlation": {"min_variance": float("nan")},
+        },
         {"correlation_topic": "/quality", "correlation": {"window_size": 4}},
     ],
 )

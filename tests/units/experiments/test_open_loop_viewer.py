@@ -300,6 +300,7 @@ def _run(
             type("Team", (), {"name": "motor", "reward": "zero_reward"})()
         ],
         team_agent_id=lambda name: f"team_{name}",
+        reward_topics={"zero_reward": []},
         build_viewer_config=build_viewer_config,
     )
 

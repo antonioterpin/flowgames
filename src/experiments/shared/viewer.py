@@ -11,7 +11,8 @@ dispatches them -- so the run's network gains no node and no connection.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from typing import Any
 
 import goggles as gg
@@ -31,7 +32,38 @@ __all__ = [
     "add_viewer_agent",
     "maybe_add_viewer",
     "motor_layout_panels",
+    "select_viewer_views",
 ]
+
+
+def select_viewer_views(
+    config: Mapping[str, Any], views: Sequence[str]
+) -> dict[str, Any]:
+    """Compose named panel and stream groups in the requested order.
+
+    Args:
+        config: Viewer settings with a ``views`` mapping. Each named group
+            supplies ``panels``, ``streams``, or both.
+        views: Names to include, in display order; an empty list shows none.
+
+    Returns:
+        An independent viewer config with the selected panels and streams.
+
+    Raises:
+        ValueError: If a view is unknown or selected more than once.
+    """
+    result = deepcopy(dict(config))
+    available = result.pop("views", {})
+    unknown = set(views) - set(available)
+    if unknown:
+        raise ValueError(f"Unknown viewer views: {sorted(unknown)}.")
+    if len(set(views)) != len(views):
+        raise ValueError("Viewer views must not contain duplicates.")
+    for kind in ("panels", "streams"):
+        result[kind] = list(result.get(kind) or [])
+        for name in views:
+            result[kind].extend(available[name].get(kind) or [])
+    return result
 
 
 def add_viewer_agent(

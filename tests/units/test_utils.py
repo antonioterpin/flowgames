@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ from flowgames.utils import (
     flag_to_bool,
     load_network_config,
     main_process_timestamp,
+    read_process_memory,
     sleep_with_progress,
     synchronized,
     timeout,
@@ -1002,3 +1004,16 @@ def test_main_process_timestamp_honors_the_format(
     ).strftime(
         "%Y-%m-%d"
     ), "The caller's strftime format must be applied to the resolved time."
+
+
+def test_read_process_memory_reports_rss_and_uss() -> None:
+    """Own-process sampling returns positive resident and unique bytes."""
+    memory = read_process_memory(os.getpid())
+    assert memory is not None, "The current process must be readable."
+    assert memory["rss_b"] > 0, "RSS must be reported in bytes."
+    assert 0 < memory["uss_b"] <= memory["rss_b"], "USS is the unshared part."
+
+
+def test_read_process_memory_returns_none_for_missing_pid() -> None:
+    """A pid that no longer exists yields no sample instead of raising."""
+    assert read_process_memory(2**22 + 12345) is None, "Dead pid has no sample."

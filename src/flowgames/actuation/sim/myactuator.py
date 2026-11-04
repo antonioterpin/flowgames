@@ -27,6 +27,9 @@ class ActuatorSimMyActuator(ActuatorSim):
         self.motor_ids: list[int] = list(
             config.motor_ids  # pyright: ignore[reportArgumentType]
         )
+        self.feedback_motor_ids = list(
+            cast(tuple[int, ...], config.feedback_motor_ids)
+        )
         self._speed_by_id: dict[int, float] = {
             mid: 0.0 for mid in self.motor_ids
         }
@@ -83,10 +86,17 @@ class ActuatorSimMyActuator(ActuatorSim):
         del command  # the stored state already reflects the applied subset
         return {
             str(motor_id): float(rpm)
-            for motor_id, rpm in zip(self.motor_ids, self._get_feedback())
+            for motor_id, rpm in zip(self.motor_ids, self._get_all_feedback())
         }
 
     def _get_feedback(self) -> np.ndarray:
+        """Return selected motor feedback in the configured order."""
+        values = self._get_all_feedback()
+        return values[
+            [self.motor_ids.index(mid) for mid in self.feedback_motor_ids]
+        ]
+
+    def _get_all_feedback(self) -> np.ndarray:
         """Return ideal RPM, mA or revolutions from encoder zero.
 
         Tracks commanded targets without motor dynamics or quantization.
@@ -139,6 +149,13 @@ class ActuatorSimMyActuator(ActuatorSim):
             An empty dict.
         """
         remapped_command = self._remap_command(command)
+        if (wait or self.mode == "position") and any(
+            mid not in self.feedback_motor_ids for mid in remapped_command
+        ):
+            raise ValueError(
+                "wait=True and position commands require feedback_motor_ids "
+                "to include every addressed motor."
+            )
         for motor_id, value in remapped_command.items():
             if self.mode == "position":
                 index = self.motor_ids.index(motor_id)

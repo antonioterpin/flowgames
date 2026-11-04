@@ -81,7 +81,6 @@ def build_process_configs(
     vision_overrides: dict[str, Any] | None,
     max_episodes: int,
     max_steps_per_episode: int,
-    model_save_path: str,
     logdir: str,
     agent_load_model: str | None = None,
     dreamer_configs: Sequence[str] | None = None,
@@ -100,7 +99,6 @@ def build_process_configs(
         vision_overrides: Edits applied to the composed vision config.
         max_episodes: Episodes per run.
         max_steps_per_episode: Steps per episode.
-        model_save_path: Path to persist the trained model.
         logdir: Agent log directory.
         agent_load_model: Optional checkpoint to resume from.
         dreamer_configs: Dreamer config blocks merged in order.
@@ -146,7 +144,6 @@ def build_process_configs(
             flow_shape=flow_shape,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
-            model_save_path=model_save_path,
             logdir=logdir,
             model_load_path=agent_load_model,
             dreamer_configs=dreamer_configs,

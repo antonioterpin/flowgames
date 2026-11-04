@@ -6,7 +6,6 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
 
 import goggles as gg
 import jax
@@ -135,6 +134,11 @@ class CameraSim(Camera):
         self._pending_second: np.ndarray | None = None
         self._particle_image: np.ndarray | None = None
         self._closed = False
+        # Keep compilation local to the camera so rendering cannot root a
+        # closed camera in a shared cache of static self arguments.
+        self._render_particles = jax.jit(
+            self._render_particles, static_argnames=("diameter", "periodic")
+        )
 
         # Self-pacing: emit image pairs at ``frame_rate`` Hz (with optional
         # uniform jitter), like a real camera. This paces the launcher loop by
@@ -292,9 +296,6 @@ class CameraSim(Camera):
             self._flow_field_np = None
             self._pregen_pairs = None
 
-    @partial(
-        jax.jit, static_argnums=0, static_argnames=("diameter", "periodic")
-    )
     def _render_particles(
         self,
         positions: jax.Array,

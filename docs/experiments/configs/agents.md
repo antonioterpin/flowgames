@@ -63,6 +63,8 @@ obs_specs = {
 
 Topics are strings that match the topics published by your nodes (defined in the network config).
 
+Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)` mapping (agent ID → topic list). Declare reward dependencies explicitly, even when already in `obs_spec`.
+
 ### Example from drag_control
 
 ```python
@@ -111,26 +113,19 @@ filters_config = {
         "observation_filters": {
             "torque.filtered": [
                 {
-                    "type": "MinMaxNormalize",
+                    "type": "MinMaxFilter",
                     "parameters": {
                         "min_val": -1.0,
                         "max_val": 1.0,
                     },
                 },
                 {
-                    "type": "ExponentialMovingAverage",
+                    "type": "ExpAverageFilter",
                     "parameters": {"alpha": 0.2},
                 },
             ]
         },
-        "action_filters": {
-            "motor.cmd": [
-                {
-                    "type": "RateLimiter",
-                    "parameters": {"max_rate": 0.1},
-                }
-            ]
-        },
+        "action_filters": {},
     }
 }
 ```
@@ -140,18 +135,14 @@ filters_config = {
 agent_0:
   observation_filters:
     torque.filtered:
-      - type: MinMaxNormalize
+      - type: MinMaxFilter
         parameters:
           min_val: -1.0
           max_val: 1.0
-      - type: ExponentialMovingAverage
+      - type: ExpAverageFilter
         parameters:
           alpha: 0.2
-  action_filters:
-    motor.cmd:
-      - type: RateLimiter
-        parameters:
-          max_rate: 0.1
+  action_filters: {}
 ```
 
 ### Rules
@@ -270,6 +261,7 @@ agents_config = AgentsConfig.make(
                                            # agent IDs to reward fns
     obs_specs: dict[str, list[str]],       # Dict mapping agent IDs to
                                            # observation topics
+    reward_specs: dict[str, list[str]] | None = None,  # Per-agent reward topics
     filters_config: dict | str | None = None,      # Path to YAML file or dict
                                                    # (optional)
     # Dict mapping agent IDs to VideoLogSpec mappings (optional)
