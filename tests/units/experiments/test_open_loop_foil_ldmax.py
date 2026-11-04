@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -14,6 +14,7 @@ from experiments.open_loop_optimization.shared.solvers.base import Trial
 
 def test_objective_report_keeps_failed_trials_without_selecting_them(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep trial order, drag flooring and the best finite measurement."""
     trials = [
@@ -27,9 +28,11 @@ def test_objective_report_keeps_failed_trials_without_selecting_them(
             {"best_by_mean": {"objective": 5.5}},
         ),
     ]
-    rows = ldmax.write_report(tmp_path, trials)
-    with (tmp_path / "progress.csv").open() as stream:
-        exported = list(csv.DictReader(stream))
+    logger = MagicMock()
+    monkeypatch.setattr(ldmax, "logger", logger)
+    rows = ldmax.log_report(trials)
+    exported = logger.artifact.call_args.args[0]
+    assert not list(tmp_path.iterdir()), "Goggles owns persistence"
     assert [row["trial_id"] for row in exported] == [
         t.trial_id for t in trials
     ], "Keep all trial IDs"
@@ -54,7 +57,7 @@ def test_an_interrupted_search_without_measurements_has_no_best_pose(
     tmp_path: Path,
 ) -> None:
     """An empty report must not invent an optimum."""
-    rows = ldmax.write_report(tmp_path, [])
+    rows = ldmax.log_report([])
     assert rows == [], "No completed measurements"
     assert "best L/D" not in ldmax.describe(
         rows, tmp_path

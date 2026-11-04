@@ -31,7 +31,6 @@ evaluator for simulation or hardware through the shared solver registry.
 
 from __future__ import annotations
 
-import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -95,10 +94,10 @@ class BeaconNumerics:
             raise ValueError("grid_decimals must be a nonnegative integer.")
         for name in ("min_spread", "noise_floor"):
             value = getattr(self, name)
-            if not math.isfinite(value) or value <= 0:
+            if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive.")
         if not self.draw_jitter or any(
-            not math.isfinite(v) or v <= 0 for v in self.draw_jitter
+            not np.isfinite(v) or v <= 0 for v in self.draw_jitter
         ):
             raise ValueError("draw_jitter must contain finite positive values.")
 
@@ -168,41 +167,67 @@ class BeaconSolverConfig:
             )
         if len(set(self.outputs)) != len(self.outputs):
             raise ValueError("outputs must contain unique score names.")
+        self._validate_grid()
+        self._validate_counts()
+        if not np.isfinite(self.gp_lr) or self.gp_lr <= 0:
+            raise ValueError(
+                f"gp_lr must be finite and positive, got {self.gp_lr}."
+            )
+
+    def _validate_grid(self) -> None:
+        """Require finite, increasing bounds aligned with the grid spacing."""
         if not self.params:
             raise ValueError("BEACON needs at least one parameter.")
-        if not self.grid_step > 0:
+        if not np.isfinite(self.grid_step) or self.grid_step <= 0:
             raise ValueError(
-                f"grid_step must be positive, got {self.grid_step}."
+                f"grid_step must be finite and positive, got {self.grid_step}."
             )
         for name, box in self.params.items():
             low, high = float(box["low"]), float(box["high"])
-            if not low < high:
+            if not (np.isfinite(low) and np.isfinite(high) and low < high):
                 raise ValueError(
-                    f"{name}: low must be below high, got {low} and {high}."
+                    f"{name}: bounds must be finite and low below high, "
+                    f"got {low} and {high}."
                 )
             steps = (high - low) / self.grid_step
-            if not math.isclose(steps, round(steps), abs_tol=1e-9):
+            if not np.isfinite(steps) or not np.isclose(
+                steps, round(steps), rtol=1e-9, atol=1e-9
+            ):
                 raise ValueError(
                     f"{name}: [{low}, {high}] is not a whole number of grid "
                     f"steps of {self.grid_step}."
+                )
+
+    def _validate_counts(self) -> None:
+        """Require integer evaluation counts and a reproducible seed."""
+        for name in (
+            "budget",
+            "init_size",
+            "novelty_k",
+            "candidate_pool_size",
+            "gp_n_iter",
+            "local_centres",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 1
+            ):
+                raise ValueError(
+                    f"{name} must be a positive integer, got {value}."
                 )
         if not 2 <= self.init_size <= self.budget:
             raise ValueError(
                 f"init_size must be between 2 and budget ({self.budget}), "
                 f"got {self.init_size}."
             )
-        for name in (
-            "novelty_k",
-            "candidate_pool_size",
-            "gp_n_iter",
-            "local_centres",
+        if (
+            isinstance(self.seed, bool)
+            or not isinstance(self.seed, int)
+            or self.seed < 0
         ):
-            if getattr(self, name) < 1:
-                raise ValueError(
-                    f"{name} must be at least 1, got {getattr(self, name)}."
-                )
-        if not self.gp_lr > 0:
-            raise ValueError(f"gp_lr must be positive, got {self.gp_lr}.")
+            raise ValueError("seed must be a nonnegative integer.")
 
 
 def novelty_score(
@@ -259,7 +284,7 @@ def _matern52(
         - 2.0 * a @ b.T
     )
     # Avoid the infinite square-root gradient at zero.
-    scaled = math.sqrt(5.0) * jnp.sqrt(jnp.maximum(squared, 1e-30))
+    scaled = np.sqrt(5.0) * jnp.sqrt(jnp.maximum(squared, 1e-30))
     return (1.0 + scaled + scaled**2 / 3.0) * jnp.exp(-scaled)
 
 
@@ -310,7 +335,7 @@ def _padded(values: np.ndarray, bucket: int) -> tuple[np.ndarray, np.ndarray]:
         Padded rows and a boolean mask of shape ``(n_padded,)`` identifying
         real rows. Model operations repeat this mask for each output.
     """
-    size = bucket * math.ceil(len(values) / bucket)
+    size = bucket * ((len(values) + bucket - 1) // bucket)
     padding = np.zeros((size - len(values), *values.shape[1:]))
     real = np.arange(size) < len(values)
     return np.concatenate([values, padding]), real
@@ -385,7 +410,7 @@ def _loss(
     log_likelihood = (
         -0.5 * residual @ solved
         - jnp.log(jnp.diag(chol)).sum()
-        - 0.5 * count * math.log(2.0 * math.pi)
+        - 0.5 * count * np.log(2.0 * np.pi)
     )
     return -log_likelihood / count
 
@@ -775,7 +800,7 @@ class BeaconSolver:
                 for t in sorted(trials, key=lambda t: t.trial_id)
                 if all(
                     isinstance(t.scores.get(o), int | float)
-                    and math.isfinite(t.scores[o])
+                    and np.isfinite(t.scores[o])
                     for o in cfg.outputs
                 )
             ]

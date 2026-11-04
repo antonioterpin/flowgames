@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -111,6 +112,39 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
         "The commanded sequence must be the offset sine sampled once per "
         "env step at the polling rate."
     )
+
+
+def test_oracle_statistics_exclude_the_repeated_terminal_reward(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only fresh rewards contribute to the episode mean and step count."""
+    config = build_oracle_agent_config(
+        observations=frozenset({"torque.filtered"}),
+        flow_shape=_FLOW_SHAPE,
+        sine=SineSpec(amp=_AMP, bias=_BIAS, freq_hz=_FREQ_HZ),
+    )
+    client = FakePortalClient(
+        [
+            _feedback(),
+            _feedback(reward=2.0),
+            _feedback(reward=6.0),
+            _feedback(episode_done=True, ready=False),
+        ],
+        exhausted_feedback=_feedback(run_done=True, ready=False),
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    logger = MagicMock()
+    monkeypatch.setattr("experiments.shared.agents.oracle.logger", logger)
+
+    launch_oracle_agent(
+        config,
+        build_agents_config(frozenset({"torque.filtered"})),
+        NETWORK_CONFIG,
+    )
+
+    assert "mean per-step reward +4.0000 over 2 steps" in (
+        logger.info.call_args_list[0].args[0]
+    ), "A repeated terminal reward must not bias the episode mean"
 
 
 def test_v0_process_configs_wire_the_oracle() -> None:

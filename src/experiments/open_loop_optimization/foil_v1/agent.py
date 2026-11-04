@@ -18,9 +18,10 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.foil_v1 import campaign, ldmax
-from experiments.open_loop_optimization.shared.boundary import (
-    write_boundary_report,
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.foil_v1 import ldmax
+from experiments.open_loop_optimization.shared.boundary_report import (
+    log_boundary_report,
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
@@ -66,13 +67,13 @@ def pose_evaluator(
         and their standard deviations.
     """
     scales = np.asarray(
-        campaign.load_foil_config().max_angle_deg
+        foil_config.load_foil_config().max_angle_deg
         if max_angle_deg is None
         else max_angle_deg
     )
 
     def policy(params: Params, _: int) -> dict[str, Any]:
-        angles = np.array([float(params[j]) for j in campaign.JOINTS])
+        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
         return {action_topic: (angles / scales).astype(np.float32)}
 
     def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
@@ -116,15 +117,17 @@ def launch_beacon_agent(
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
     objective = config.get("objective")
-    if objective is not None and objective not in campaign.OBJECTIVES:
+    if objective is not None and objective not in foil_config.OBJECTIVES:
         raise ValueError(f"Unknown foil objective: {objective!r}")
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
         settings,
         admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
-        objective=None if objective is None else campaign.OBJECTIVES[objective],
+        objective=(
+            None if objective is None else foil_config.OBJECTIVES[objective]
+        ),
         objective_name=objective or "objective",
     )
 
@@ -146,7 +149,7 @@ def launch_beacon_agent(
         if objective is None:
             _report(artifacts_dir)
         else:
-            rows = ldmax.write_report(artifacts_dir, _measured(artifacts_dir))
+            rows = ldmax.log_report(_measured(artifacts_dir))
             logger.info(ldmax.describe(rows, artifacts_dir))
     finally:
         try:
@@ -163,10 +166,9 @@ def _report(artifacts_dir: Path) -> None:
     """
     trials = _measured(artifacts_dir)
     try:
-        write_boundary_report(
+        log_boundary_report(
             trials=trials,
-            outputs=list(campaign.OUTPUTS),
-            out_dir=artifacts_dir,
+            outputs=list(foil_config.OUTPUTS),
         )
     except ValueError as error:
         logger.warning(
