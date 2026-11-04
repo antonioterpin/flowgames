@@ -862,3 +862,16 @@ def test_objective_search_runs_through_the_simulated_channel(
         assert (
             run_dir / name
         ).stat().st_size > 0, "Write reports from completed measurements"
+
+
+def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
+    """Hold neutral before accepting the static pose for measurement."""
+    run = build_run(
+        _composed("agent=static", "reset_neutral_s=5"),
+        output_dir=str(tmp_path),
+    )
+    reset = run.env_config["reset_spec"]
+    assert reset[0][0][1].data["values"] == [0.0] * 7, "Reach neutral first"
+    assert reset[1][0][1].data == {"duration": 5.0}, "Preserve neutral rest"
+    assert reset[2] == {"from_agent": Agents.AGENT_0}, "Then insert agent steps"
+    assert reset[3][0][1].command == "sleep", "Settle at the evaluation pose"

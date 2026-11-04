@@ -824,3 +824,73 @@ def test_cancelled_collection_drains_and_disables_its_callback(
         resetter.join(1)
         if callback_thread is not None:
             callback_thread.join(1)
+
+
+@pytest.mark.parametrize("entrypoint", ["setup", "new_episode"])
+def test_close_drains_reset_to_episode_handoff(  # noqa: PLR0915 - synchronized shutdown race
+    monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    """Teardown cannot overtake startup after its last shutdown check."""
+    env = _stub_env()
+    _configure_setup(env, monkeypatch)
+    env.state = FlowGamesEnvironmentState(agents={}).set_component_status(
+        "foil", ComponentStatus(state="ready")
+    )
+    env.command_topics = {"foil": "foil.cmd"}
+    env.max_episodes = None
+    env.first_episode_number = 0
+    env.fsm = MagicMock()
+    env._reset_and_log_agents = lambda: None
+    env._update_episodic_loggers = lambda: None
+    env._wait_for_component_ready = lambda *_args, **_kwargs: None
+    env._dispatch_component_command = (
+        FlowGamesEnvironment._dispatch_component_command.__get__(env)
+    )
+    entered, release, teardown = (threading.Event() for _ in range(3))
+    sent = []
+    env.publish = lambda _topic, cmd: sent.append(cmd["command"])
+
+    def pause_startup() -> None:
+        entered.set()
+        assert release.wait(2), "Release startup after requesting close"
+
+    def after_drain(*, done_flag: str) -> None:
+        if done_flag == "shutdown":
+            teardown.set()
+            raise RuntimeError("teardown reached")
+
+    env._suspend_episode_gc = pause_startup
+    env._wait_for_done_flag_delivery = after_drain
+    errors = []
+
+    def close() -> None:
+        try:
+            env.close()
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    starter = threading.Thread(target=getattr(env, entrypoint))
+    closer = threading.Thread(target=close)
+    starter.start()
+    try:
+        assert entered.wait(1), "Reach the reset-to-start handoff"
+        closer.start()
+        assert env._closing.wait(1), "Request teardown while startup is paused"
+        assert not teardown.wait(0.02), "Drain the whole episode transition"
+        release.set()
+        starter.join(1)
+        closer.join(1)
+        assert not starter.is_alive(), "Cancel startup promptly"
+        assert not closer.is_alive(), "Finish teardown after startup exits"
+        assert "start_episode" not in sent, "Never start an episode after close"
+        assert env._episode_transition.is_set(), "Do not resume agent RPCs"
+        assert env._rpc_calls_active == 0, "Release all registered startup work"
+        assert errors == [
+            "teardown reached"
+        ], "Close reaches component teardown"
+    finally:
+        release.set()
+        env._shutdown_requested.set()
+        starter.join(1)
+        if closer.ident is not None:
+            closer.join(1)

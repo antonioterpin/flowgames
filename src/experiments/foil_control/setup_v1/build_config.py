@@ -50,23 +50,25 @@ def build_env_config(
         if not np.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
     pose_stages: list = []
+    if reset_neutral_s and (
+        reset_foil_targets is not None or reset_agent is not None
+    ):
+        pose_stages.append(
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="sleep", data={"duration": reset_neutral_s}
+                    ),
+                )
+            ]
+        )
     if reset_foil_targets is not None:
         targets = list(reset_foil_targets)
         if len(targets) != len(FOIL_JOINT_NODES) or any(
             not np.isfinite(value) or abs(value) > 1 for value in targets
         ):
             raise ValueError("reset_foil_targets needs one action per joint")
-        if reset_neutral_s:
-            pose_stages.append(
-                [
-                    (
-                        Nodes.ENV,
-                        FlowGamesCmd(
-                            command="sleep", data={"duration": reset_neutral_s}
-                        ),
-                    )
-                ]
-            )
         pose_stages.append(
             [
                 (
