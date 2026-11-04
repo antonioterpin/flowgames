@@ -33,14 +33,10 @@ def log_boundary_report(
 
     Include only trials with finite values for both outputs.
 
-    Goggles records ordered boundary trials, boundary growth statistics,
-    for every prefix of valid measurements. The experiment's
-    handlers control storage and delivery.
-
     Args:
         trials: The search's trials, in the order measured.
         outputs: The two outputs, as named in each trial's scores.
-        logger: Goggles destination for metrics, tables and figures.
+        logger: Destination for metrics and tables.
             Handlers remain owned by the caller.
 
     Raises:

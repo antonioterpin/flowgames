@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
-from flowgames.environment.types import FlowGamesFeedback
+from flowgames.environment.types import FlowGamesCmd, FlowGamesFeedback
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -331,6 +331,7 @@ def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
     assert info == {
         "reward": 1.0,
         "episode_started_s": None,
+        "episode_elapsed_s": None,
     }, "Expose the initial sample reward and episode origin"
 
 
@@ -352,7 +353,36 @@ def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
     assert info == {
         "reward": 1.0,
         "episode_started_s": None,
+        "episode_elapsed_s": None,
     }, "Expose the initial sample reward and episode origin"
+
+
+def test_environment_timing_reaches_reset_and_step(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+) -> None:
+    """Both wrappers preserve environment timing through terminal repeats."""
+    first, second = make_ready_feedback(), make_ready_feedback()
+    first.update(episode_started_s=100.0, episode_elapsed_s=0.2)
+    second.update(episode_started_s=100.0, episode_elapsed_s=1.4)
+    terminal = {**second, "ready": False, "episode_done": True}
+    env = build_env([first, second, terminal])
+    _, initial = env.reset()
+    assert initial["episode_elapsed_s"] == 0.2, "Keep reset delivery timing"
+    action = {
+        "propeller_speeds": np.array([1, 2, 0], dtype=np.int64),
+        "steering": np.array([0.0], dtype=np.float32),
+        "expert_selector": 1,
+    }
+    _, _, _, measured = _unpack_step(env.step(action), spec)
+    _, _, done, repeated = _unpack_step(env.step(action), spec)
+    assert measured == {
+        "episode_started_s": 100.0,
+        "episode_elapsed_s": 1.4,
+    }, "Keep the environment's clock rather than timing client polls"
+    assert done, "The terminal delivery ends the episode"
+    assert repeated == measured, "Terminal repeats keep sample timing"
 
 
 def test_step_accepts_valid_action(
@@ -798,14 +828,45 @@ def test_finish_after_observed_shutdown_does_not_repeat_rpc(
     env._client.finish_run.assert_not_called()
 
 
-def test_reset_submits_inputs_before_polling(monkeypatched_env: Any) -> None:
-    """The environment receives candidate inputs before readiness polling."""
+def test_mixed_action_payloads(
+    action_descriptions: dict[str, dict[str, Any]],
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """Each topic selects its payload keys independently of quantization."""
+    action_descriptions["propeller_speeds"]["action_keys"] = ["7", "8", "9"]
+    action_descriptions["steering"]["action_keys"] = ["angle"]
+    action_descriptions["foil"] = {"type": "continuous", "size": 2}
+    env = build_env([make_ready_feedback(), make_ready_feedback()])
+    env.reset()
+    env.step(
+        {
+            "propeller_speeds": np.array([0, 2, 4]),
+            "steering": np.array([0.25], dtype=np.float32),
+            "foil": np.array([-0.5, 0.5], dtype=np.float32),
+            "expert_selector": 1,
+        }
+    )
+    sent = env._client.actions[0]["actions"]
+    assert sent["propeller_speeds"] == {
+        "7": -1.0,
+        "8": 0.0,
+        "9": 1.0,
+    }, "Quantize before assigning keys"
+    assert sent["steering"] == {"angle": 0.25}, "Use device-defined field names"
+    np.testing.assert_array_equal(sent["foil"], [-0.5, 0.5])
+    assert sent["expert_selector"] == 1, "Preserve scalar actions"
+
+
+def test_reset_submits_steps_before_polling(monkeypatched_env: Any) -> None:
+    """The environment receives serialized commands before readiness polling."""
     env = monkeypatched_env
-    env.reset(options={"pose": [0.1, -0.2]})
+    command = FlowGamesCmd(command="move", data={"pose": [0.1, -0.2]})
+    env.reset(options={"reset_steps": [[("foil", command)]]})
     assert env._client.calls[:2] == [
         "prepare_episode",
         "get_obs",
     ], "Submit before polling"
-    assert env._client.reset_inputs == [
-        ("agent_0", {"pose": [0.1, -0.2]})
-    ], "Preserve reset inputs"
+    assert env._client.reset_steps == [
+        ("agent_0", [[("foil", command.to_dict())]])
+    ], "Serialize reset commands for RPC"

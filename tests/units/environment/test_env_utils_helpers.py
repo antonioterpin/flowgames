@@ -18,8 +18,9 @@ from flowgames.environment.utils import (
     compile_environment_filters,
     convert_reset_spec_dicts_to_cmd,
     prepare_video,
-    reset_input_keys,
-    resolve_reset_inputs,
+    reset_step_agents,
+    resolve_reset_steps,
+    validate_reset_spec,
 )
 
 
@@ -215,21 +216,31 @@ def test_compile_filters_skips_a_topic_with_no_filters() -> None:
     ), f"A topic with no filters must be absent, got {compiled}"
 
 
-def test_reset_inputs_resolve_nested_command_data() -> None:
-    """Collect each agent's required keys and preserve reusable templates."""
-    data = {
-        "target": [{"from_agent": "A", "key": "pose"}],
-        "duration": {"from_agent": "B", "key": "settle"},
-    }
-    command = FlowGamesCmd(command="configure", data=data)
-    assert reset_input_keys([[("device", command)]]) == {
-        "A": {"pose"},
-        "B": {"settle"},
-    }, "Collect all referenced keys"
-    assert resolve_reset_inputs(
-        data, {"A": {"pose": [0.1]}, "B": {"settle": 2.0}}
-    ) == {"target": [[0.1]], "duration": 2.0}, "Substitute nested values"
-    assert data["duration"] == {
-        "from_agent": "B",
-        "key": "settle",
-    }, "Keep the template reusable"
+def test_agent_reset_steps_keep_configured_order() -> None:
+    """Multiple agents insert complete phases between fixed reset commands."""
+    fixed = [("sensor", FlowGamesCmd(command="reset"))]
+    a_steps = [[("foil", FlowGamesCmd(command="move"))]]
+    b_steps = [[("propeller", FlowGamesCmd(command="stop"))]]
+    spec = [fixed, {"from_agent": "A"}, {"from_agent": "B"}, fixed]
+    assert reset_step_agents(spec) == {"A", "B"}, "Wait for both submissions"
+    assert resolve_reset_steps(spec, {"B": b_steps, "A": a_steps}) == [
+        fixed,
+        *a_steps,
+        *b_steps,
+        fixed,
+    ], "Configuration determines execution order"
+    assert spec[1] == {"from_agent": "A"}, "Keep the specification reusable"
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        {"from_agent": "unknown"},
+        {"from_agent": 1},
+        {"from_agent": "A", "key": "pose"},
+    ],
+)
+def test_reset_step_placeholders_are_validated(placeholder: dict) -> None:
+    """Only registered agents may supply complete reset steps."""
+    with pytest.raises(ValueError, match=r"[Aa]gent"):
+        validate_reset_spec([placeholder], command_nodes=set(), agents={"A"})

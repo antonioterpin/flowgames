@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import math
 import signal
-import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -38,6 +37,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
@@ -76,23 +76,23 @@ class EpisodeEvaluator:
         env: Any,
         *,
         action_topic: str,
+        actuator_node: str,
         forces_topic: str,
         max_angle_deg: Sequence[float],
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Configure pose normalization and episode measurements.
 
         Args:
             env: Experiment environment.
             action_topic: Joint command topic.
+            actuator_node: Component receiving candidate reset commands.
             forces_topic: Observed lift and drag topic.
             max_angle_deg: Per-joint actuator scales in degrees.
-            clock: Monotonic measurement clock.
         """
         scales = np.asarray(max_angle_deg, dtype=float)
         self._forces_topic = forces_topic
 
-        def policy(params: Params, _: int) -> dict[str, np.ndarray]:
+        def policy(params: Params) -> dict[str, np.ndarray]:
             return {
                 action_topic: (
                     np.array([params[j] for j in JOINTS]) / scales
@@ -102,11 +102,21 @@ class EpisodeEvaluator:
         self._episode = PolicyEpisodeEvaluator(
             env,
             policy=policy,
-            summarize=lambda _: {},
-            reset_options=lambda params: {
-                "pose": policy(params, 0)[action_topic]
-            },
-            clock=clock,
+            reset_steps=lambda params: [
+                [
+                    (
+                        actuator_node,
+                        FlowGamesCmd(
+                            command="set_actuators",
+                            data={
+                                "actuation_mode": "position",
+                                "values": policy(params)[action_topic],
+                                "wait": True,
+                            },
+                        ),
+                    )
+                ]
+            ],
         )
 
     def __call__(self, params: Params) -> TeamScores:
@@ -130,9 +140,14 @@ class EpisodeEvaluator:
             Rows of elapsed time, lift and drag, and the corresponding rewards.
         """
         rows, rewards = [], []
-        for elapsed, obs, reward in self._episode.samples(params):
-            rows.append((elapsed, *obs[self._forces_topic]))
-            rewards.append(reward)
+        for sample in self._episode.samples(params):
+            rows.append(
+                (
+                    sample.info["episode_elapsed_s"],
+                    *sample.observation[self._forces_topic],
+                )
+            )
+            rewards.append(sample.reward)
         return np.asarray(rows, dtype=float).reshape(-1, 3), np.asarray(rewards)
 
 
@@ -172,6 +187,7 @@ def launch_ldmax_analysis_agent(
         evaluator = EpisodeEvaluator(
             env,
             action_topic=action_topic,
+            actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=cast(tuple[float, ...], foil.max_angle_deg),
         )

@@ -213,17 +213,11 @@ def test_beacon_uses_resolved_device_rates_and_pose_limits(
         run.env_config["max_steps_per_episode"]
         == config["max_steps_per_episode"]
     ), "Use the configured full episode length"
-    commands = [
-        cmd
-        for stage in run.env_config["reset_spec"]
-        for node, cmd in stage
-        if node == Nodes.FOIL
-    ]
-    assert commands[-1].data["values"] == {
-        "from_agent": Agents.AGENT_0,
-        "key": "pose",
-    }, "Reach the proposed pose during reset"
-    assert commands[-1].data["wait"], "Wait for the foil to reach the pose"
+    spec = run.env_config["reset_spec"]
+    assert {
+        "from_agent": Agents.AGENT_0
+    } in spec, "Run the candidate reset steps"
+    assert agent["actuator_node"] == Nodes.FOIL, "Address the configured foil"
 
 
 def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
@@ -895,15 +889,9 @@ def test_an_ldmax_analysis_runs_its_episodes_in_this_runs_folder(
     assert Nodes.FOIL not in dict(
         first
     ), "Warm starts must move directly from the previous pose"
-    ((node, command),) = candidate
-    assert node == Nodes.FOIL, "The candidate must be sent to the foil"
-    assert command.data["values"] == {
+    assert candidate == {
         "from_agent": Agents.AGENT_0,
-        "key": "pose",
-    }, "Reset must request the agent candidate"
-    assert (
-        command.data["wait"] is True
-    ), "Reset must wait until the candidate is reached"
+    }, "Reset must run the command steps supplied by the agent"
     ((_, sleep),) = settle
     assert sleep.data == {
         "duration": 60.0

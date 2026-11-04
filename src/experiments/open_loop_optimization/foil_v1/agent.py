@@ -25,6 +25,7 @@ from experiments.open_loop_optimization.shared.boundary_report import (
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
+    EpisodeSample,
     IncompleteEpisodeError,
 )
 from experiments.open_loop_optimization.shared.solvers import SOLVERS
@@ -36,6 +37,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
@@ -51,6 +53,7 @@ def pose_evaluator(
     env: Any,
     *,
     action_topic: str,
+    actuator_node: str,
     forces_topic: str,
     max_angle_deg: Sequence[float] | np.ndarray | None = None,
 ) -> EpisodeEvaluator:
@@ -59,6 +62,7 @@ def pose_evaluator(
     Args:
         env: The standard experiment environment.
         action_topic: Topic accepting normalized joint angles.
+        actuator_node: Component receiving candidate reset commands.
         forces_topic: Observation topic carrying lift and drag in mN.
         max_angle_deg: Per-joint normalization scales from the actuator config.
 
@@ -72,12 +76,14 @@ def pose_evaluator(
         else max_angle_deg
     )
 
-    def policy(params: Params, _: int) -> dict[str, Any]:
+    def policy(params: Params) -> dict[str, Any]:
         angles = np.array([float(params[j]) for j in foil_config.JOINTS])
         return {action_topic: (angles / scales).astype(np.float32)}
 
-    def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
-        forces = np.array([obs[forces_topic] for obs in observations])
+    def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
+        forces = np.array(
+            [sample.observation[forces_topic] for sample in samples]
+        )
         return {
             "lift_mn": float(forces[:, 0].mean()),
             "drag_mn": float(forces[:, 1].mean()),
@@ -89,7 +95,21 @@ def pose_evaluator(
         env,
         policy=policy,
         summarize=summarize,
-        reset_options=lambda params: {"pose": policy(params, 0)[action_topic]},
+        reset_steps=lambda params: [
+            [
+                (
+                    actuator_node,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "position",
+                            "values": policy(params)[action_topic],
+                            "wait": True,
+                        },
+                    ),
+                )
+            ]
+        ],
     )
 
 
@@ -136,6 +156,7 @@ def launch_beacon_agent(
         evaluator = pose_evaluator(
             env,
             action_topic=action_topic,
+            actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=np.asarray(foil.max_angle_deg),
         )

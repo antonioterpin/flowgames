@@ -31,7 +31,8 @@ def _stub_env(*agents: str) -> Any:
     env._episode_done_seen_agents = set()
     env._shutdown_done_seen_agents = set()
     env._done_flags_condition = threading.Condition()
-    env._reset_inputs = {}
+    env._reset_steps = {}
+    env.command_topics = {}
     env.reset_spec = []
     env._episode_ready_agents = set()
     env._episode_ready_condition = threading.Condition()
@@ -309,89 +310,100 @@ def test_shutdown_releases_readiness_wait() -> None:
 
 @pytest.mark.parametrize("startup", [True, False])
 def test_reset_waits_for_a_fresh_candidate_each_episode(startup: bool) -> None:
-    """Readiness alone cannot start reset; submitted inputs are used once."""
-    env = _stub_env("A")
-    template = FlowGamesCmd(
-        command="configure", data={"pose": {"from_agent": "A", "key": "pose"}}
-    )
-    env.reset_spec = [[(env.name, template)]]
+    """Each episode executes newly submitted steps between fixed commands."""
+    env = _stub_env("A", "B")
+    before = [(env.name, FlowGamesCmd(command="before"))]
+    after = [(env.name, FlowGamesCmd(command="after"))]
+    env.reset_spec = [before, {"from_agent": "A"}, {"from_agent": "B"}, after]
     observed = []
-    env._execute_local_command = lambda cmd, _: observed.append(
-        cmd.data["pose"]
-    )
+    env._execute_local_command = lambda cmd, _: observed.append(cmd.to_dict())
     for pose in ([0.1, 0.2], [-0.2, 0.3]):
         FlowGamesEnvironment._prepare_episode_transition(
             env, wait_for_done_delivery=False, startup_transition=startup
         )
-        env._episode_ready_agents.add("A")
+        env._episode_ready_agents.update({"A", "B"})
         worker = threading.Thread(target=env.reset)
         worker.start()
         try:
+            steps = [
+                [(env.name, {"command": "configure", "data": {"pose": pose}})]
+            ]
+            assert env.prepare_episode("A", steps), "Accept complete steps"
+            steps[0][0][1]["data"]["pose"] = [999]
             worker.join(0.02)
-            assert worker.is_alive(), "Reset must wait for the candidate"
+            assert worker.is_alive(), "Wait for every configured reset agent"
             assert env.prepare_episode(
-                "A", {"pose": pose}
-            ), "Accept the candidate"
+                "B", []
+            ), "Allow an empty reset contribution"
             worker.join(1.0)
             assert (
                 not worker.is_alive()
-            ), "Complete reset after input submission"
+            ), "Complete reset after both submissions"
         finally:
             env._shutdown_requested.set()
             with env._episode_ready_condition:
                 env._episode_ready_condition.notify_all()
             worker.join(1.0)
             env._shutdown_requested.clear()
-    assert observed == [[0.1, 0.2], [-0.2, 0.3]], "Use each episode's candidate"
-    assert template.data["pose"] == {
-        "from_agent": "A",
-        "key": "pose",
-    }, "Preserve the reusable reset specification"
+    assert observed == [
+        {"command": "before", "data": {}},
+        {"command": "configure", "data": {"pose": [0.1, 0.2]}},
+        {"command": "after", "data": {}},
+        {"command": "before", "data": {}},
+        {"command": "configure", "data": {"pose": [-0.2, 0.3]}},
+        {"command": "after", "data": {}},
+    ], "Use copied submissions once per episode in configured order"
+    assert env.reset_spec == [
+        before,
+        {"from_agent": "A"},
+        {"from_agent": "B"},
+        after,
+    ], "Keep the reset specification reusable"
 
 
-def test_reset_inputs_reject_missing_keys_and_duplicate_submission() -> None:
-    """Validate submissions before allowing reset to consume them."""
+@pytest.mark.parametrize(
+    ("steps", "message"),
+    [
+        ({}, "must be a list"),
+        ([[("unknown", {"command": "move"})]], "not in command_topics"),
+        ([[(_ENV_NAME, {"data": {}})]], "command.*key"),
+        (
+            [[(_ENV_NAME, {"command": "move", "data": []})]],
+            "data must be a dict",
+        ),
+        ([{"from_agent": "A"}], "unknown agent"),
+    ],
+)
+def test_invalid_reset_steps_are_rejected(steps: Any, message: str) -> None:
+    """Validate all commands before accepting a candidate's reset sequence."""
     env = _stub_env("A")
-    env.reset_spec = [
-        [
-            (
-                env.name,
-                FlowGamesCmd(
-                    command="configure",
-                    data={"value": {"from_agent": "A", "key": "pose"}},
-                ),
-            )
-        ]
-    ]
-    with pytest.raises(ValueError, match="must be"):
-        env.prepare_episode("A", {})
-    env.prepare_episode("A", {"pose": [0.1]})
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match=message):
+        env.prepare_episode("A", steps)
+    assert env._reset_steps == {}, "An invalid submission cannot release reset"
+
+
+def test_reset_submission_requires_one_configured_agent() -> None:
+    """Accept one submission per configured reset agent at each boundary."""
+    env = _stub_env("A", "B")
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match="Unknown reset agent"):
+        env.prepare_episode("B", [])
+    env.prepare_episode("A", [])
     with pytest.raises(ValueError, match="already submitted"):
-        env.prepare_episode("A", {"pose": [0.2]})
+        env.prepare_episode("A", [])
     env._episode_transition.clear()
     with pytest.raises(ValueError, match="boundaries"):
-        env.prepare_episode("A", {"pose": [0.3]})
+        env.prepare_episode("A", [])
 
 
 def test_shutdown_interrupts_a_pending_reset() -> None:
-    """Shutdown releases the input wait before any reset command is sent."""
+    """Shutdown releases the step wait before any reset command is sent."""
     env = _stub_env("A")
-    env.reset_spec = [
-        [
-            (
-                env.name,
-                FlowGamesCmd(
-                    command="configure",
-                    data={"value": {"from_agent": "A", "key": "pose"}},
-                ),
-            )
-        ]
-    ]
+    env.reset_spec = [{"from_agent": "A"}]
     dispatched = []
     env._execute_local_command = lambda *args: dispatched.append(args)
     env._shutdown_requested.set()
     env.reset()
     assert dispatched == [], "Shutdown must prevent component movement"
-    assert not env.prepare_episode(
-        "A", {"pose": [0.0]}
-    ), "Reject new inputs after shutdown"
+    assert not env.prepare_episode("A", []), "Reject new steps after shutdown"

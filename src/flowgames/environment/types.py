@@ -233,6 +233,7 @@ class FlowGamesFeedback:
         episode_done: Whether the current episode has completed.
         run_done: Whether the entire training run has completed.
         episode_started_s: Monotonic start timestamp of the current episode.
+        episode_elapsed_s: Seconds since episode start at this delivery.
         obs_freshness: Per-topic freshness for the delivered topics, as a tuple
         of ``(topic, "fresh" | "pending" | "stale")`` pairs (None for blocked
         requests). See :class:`ObsFreshness`.
@@ -267,6 +268,7 @@ class FlowGamesFeedback:
     obs_counts: tuple[tuple[str, int], ...] | None = None
 
     episode_started_s: float | None = None
+    episode_elapsed_s: float | None = None
 
     def __post_init__(self):
         """Validate the types of the fields."""
@@ -304,6 +306,7 @@ class FlowGamesFeedback:
             self.run_done,
             self.complete,
             self.episode_started_s,
+            self.episode_elapsed_s,
         )
         aux_data = (self.obs_freshness, self.obs_counts)
         return children, aux_data
@@ -321,6 +324,7 @@ class FlowGamesFeedback:
             run_done,
             complete,
             episode_started_s,
+            episode_elapsed_s,
         ) = children
         obs_freshness, obs_counts = aux_data
         return cls(
@@ -331,6 +335,7 @@ class FlowGamesFeedback:
             run_done=run_done,
             complete=complete,
             episode_started_s=episode_started_s,
+            episode_elapsed_s=episode_elapsed_s,
             obs_freshness=obs_freshness,
             obs_counts=obs_counts,
         )
@@ -349,6 +354,7 @@ class FlowGamesFeedback:
             "run_done": self.run_done,
             "complete": self.complete,
             "episode_started_s": self.episode_started_s,
+            "episode_elapsed_s": self.episode_elapsed_s,
             "obs_freshness": self.obs_freshness,
             "obs_counts": self.obs_counts,
         }
@@ -368,6 +374,7 @@ class FlowGamesFeedback:
         return cls(
             observation=data["observation"],
             episode_started_s=data.get("episode_started_s"),
+            episode_elapsed_s=data.get("episode_elapsed_s"),
             reward=(
                 float(np.asarray(data["reward"]).item())
                 if data["reward"] is not None
@@ -424,6 +431,7 @@ class FlowGamesFeedback:
             run_done=run_done if run_done is not None else self.run_done,
             complete=self.complete,
             episode_started_s=self.episode_started_s,
+            episode_elapsed_s=self.episode_elapsed_s,
             obs_freshness=self.obs_freshness,
             obs_counts=self.obs_counts,
         )

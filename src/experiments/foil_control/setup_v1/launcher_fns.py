@@ -6,7 +6,7 @@ from typing import Any
 from experiments.foil_control.setup_v1.ldmax_analysis import (
     launch_ldmax_analysis_agent,
 )
-from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 

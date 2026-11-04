@@ -51,7 +51,10 @@ class _FakeEnv:
         self.n = 0
         assert options is not None, "Reset must receive the candidate"
         self.reset_options = options
-        return {_FORCES: np.array([0.0, 1.0])}, {"reward": 100.0}
+        return {_FORCES: np.array([0.0, 1.0])}, {
+            "reward": 100.0,
+            "episode_elapsed_s": 0.0,
+        }
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -62,11 +65,13 @@ class _FakeEnv:
         if self.n > self.episode_steps:
             return {_FORCES: np.array([-999.0, 1.0])}, -999.0, False, True, {}
         n = float(self.n)
-        return {_FORCES: np.array([n, n**2])}, 100.0 + n, False, False, {}
-
-    def clock(self) -> float:
-        """Seconds as the steps count them, at 30 Hz."""
-        return self.events.count("step") / 30.0
+        return (
+            {_FORCES: np.array([n, n**2])},
+            100.0 + n,
+            False,
+            False,
+            {"episode_elapsed_s": n / 30.0},
+        )
 
 
 def _pose(angles: list[float]) -> dict[str, float]:
@@ -81,9 +86,9 @@ def _evaluator(
     return EpisodeEvaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[joint_range_deg] * 7,
-        clock=env.clock,
     )
 
 
@@ -131,7 +136,9 @@ def test_all_observations_and_rewards_are_scored() -> None:
     assert scores == pytest.approx(
         expected
     ), "All episode samples must contribute to the score"
-    assert env.reset_options["pose"] == pytest.approx(
+    assert env.reset_options["reset_steps"][0][0][1].data[
+        "values"
+    ] == pytest.approx(
         np.array(_POSE) / 10.0
     ), "The candidate must be supplied during reset"
 
@@ -182,8 +189,17 @@ class _PoseEnv:
             raise FlowGamesRunDoneError("The run is over.")
         self.actions.append([])
         assert options is not None, "Reset must receive the candidate"
-        lift = 20.0 + float(np.asarray(options["pose"]).sum()) * _RANGE_DEG
-        return {_FORCES: np.array([lift, 4.0])}, {"reward": lift / 4.0}
+        lift = (
+            20.0
+            + float(
+                np.asarray(options["reset_steps"][0][0][1].data["values"]).sum()
+            )
+            * _RANGE_DEG
+        )
+        return {_FORCES: np.array([lift, 4.0])}, {
+            "reward": lift / 4.0,
+            "episode_elapsed_s": 0.0,
+        }
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -193,7 +209,13 @@ class _PoseEnv:
         lift = 20.0 + float(sent.sum()) * _RANGE_DEG
         forces = np.array([lift, 4.0])
         ended = len(self.actions[-1]) > self.episode_steps
-        return {_FORCES: forces}, lift / 4.0, False, ended, {}
+        return (
+            {_FORCES: forces},
+            lift / 4.0,
+            False,
+            ended,
+            {"episode_elapsed_s": len(self.actions[-1]) / 30.0},
+        )
 
     def finish_run(self) -> None:
         self.finished = True

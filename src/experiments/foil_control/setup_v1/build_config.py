@@ -38,7 +38,7 @@ def build_env_config(
         propellers: Propeller layout and reset speeds.
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_neutral_s: Rest at neutral before moving to the selected pose.
-        reset_agent: Agent supplying the candidate pose at each reset.
+        reset_agent: Agent supplying command steps at each reset.
         reset_home: Move joints to neutral before the next episode.
 
     Returns:
@@ -89,24 +89,7 @@ def build_env_config(
             raise ValueError(
                 "Choose a fixed reset pose or an agent-supplied pose"
             )
-        pose_stages.append(
-            [
-                (
-                    Nodes.FOIL,
-                    FlowGamesCmd(
-                        command="set_actuators",
-                        data={
-                            "actuation_mode": "position",
-                            "wait": True,
-                            "values": {
-                                "from_agent": reset_agent,
-                                "key": "pose",
-                            },
-                        },
-                    ),
-                )
-            ]
-        )
+        pose_stages.append({"from_agent": reset_agent})
     home = (
         Nodes.FOIL,
         FlowGamesCmd(
