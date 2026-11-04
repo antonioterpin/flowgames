@@ -4,8 +4,7 @@
 uv run --no-sync python -m experiments.flow_tracking.visualize
 ```
 
-Open the printed Tailscale URL (on the lab machine,
-**http://100.93.224.45:8791**). Use `--host 127.0.0.1` for localhost,
+Open the printed Tailscale URL. Use `--host 127.0.0.1` for localhost,
 `--port PORT` to choose a port, or `--run PATH` to select a recording.
 The latest run is selected at startup. Stop with Ctrl+C.
 
@@ -39,7 +38,7 @@ excluded. These settings do not recover frames skipped by acquisition or
 processing. The filename fix applies on the next experiment launch.
 
 The report reads appended metadata only on refresh, loads visible media on
-demand, and uses no hardware or GPU. Images are limited to 640-pixel previews,
-two concurrent requests, and a 48-entry cache. No live viewer runs alongside it.
+demand, and uses no hardware or GPU. Images are limited to 640-pixel previews.
+No live viewer runs alongside it.
 
 Tests: `uv run --no-sync pytest -o addopts='' tests/units/experiments/test_flow_tracking_visualization.py`

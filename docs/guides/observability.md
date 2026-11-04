@@ -95,13 +95,12 @@ the summary payload logger remains available across episodes. Creating a
 new component logging context clears the prior payload cache. Queued
 payloads remain owned by the logging transport until delivered or discarded.
 
-Episodic `log_payload` calls add `/episode<N>` to the supplied base name
-under the logging-state lock. Local storage uses the name and step to form
+Episodic `log_payload` calls add `/episode<N>` to the supplied base name.
+Local storage uses the name and step to form
 the filename; the scope alone does not prevent overwrites after a step reset.
 For example, local PIV pairs are stored losslessly as
 `vector_fields/vision/image_pair/episode0_0.npy`, then
-`vector_fields/vision/image_pair/episode1_0.npy`. Both exposures are retained
-in each `(height, width, 2)` uint8 array. The run's `log.jsonl` records their
+`vector_fields/vision/image_pair/episode1_0.npy`. The run's `log.jsonl` records their
 episode, timestamp, and path. Existing files overwritten by older runs cannot
 be recovered by this naming change; newly started processes use the new paths.
 
