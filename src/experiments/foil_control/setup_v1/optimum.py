@@ -26,12 +26,13 @@ from typing import Any
 import numpy as np
 from scipy.optimize import differential_evolution
 
-from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
+from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_DEFAULT_DEG
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.actuation.sim.kstx06plus.foil import N_JOINTS
 from flowgames.sim_water_channel.foil_force import shape_forces
 
-JOINT_LIMIT_DEG = JOINT_ANGLE_LIMIT_DEG
+# The search keeps to the joints' default travel.
+JOINT_LIMIT_DEG = JOINT_ANGLE_DEFAULT_DEG
 # The water speed at 300 RPM, as calibrated.
 WATER_SPEED_M_S = 0.21312
 DRAG_FLOOR_MN = 1.0

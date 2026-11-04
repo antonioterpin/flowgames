@@ -712,6 +712,28 @@ def test_move_takes_one_joint_there_holds_it_then_returns_every_joint(
         assert run.held, "The tool must release the operator lock"
 
 
+@pytest.mark.parametrize("angle", [10.0, -10.0], ids=["plus-10", "minus-10"])
+def test_move_reaches_the_ten_degree_ceiling(
+    firmware: FakeKstx06PlusBus, angle: float
+) -> None:
+    """The tool may send a joint as far as the travel ceiling, 10 deg.
+
+    So the joints can be checked out to where a run may take them, beyond
+    a run's default 5 deg.
+    """
+    console = ScriptedConsole(answers=[""])
+
+    code = _run(["move", "--node", "103", "--angle", f"{angle:g}"], console)
+
+    assert code == 0, f"A move that settled exits 0, got {code}"
+    assert (
+        angle in firmware.setpoints[103]
+    ), f"Joint 103 must be sent {angle:+g} deg: {firmware.setpoints[103]}"
+    assert (
+        f"Joint 103 settled at {angle:+.3f} deg" in console.text
+    ), console.text
+
+
 def test_move_holds_the_other_joints_where_they_stand(
     firmware: FakeKstx06PlusBus,
 ) -> None:
@@ -818,8 +840,8 @@ def test_move_with_a_silent_joint_activates_nothing(
 @pytest.mark.parametrize(
     "argv",
     [
-        ["move", "--node", "103", "--angle", "5.5"],
-        ["move", "--node", "103", "--angle", "-6"],
+        ["move", "--node", "103", "--angle", "10.5"],
+        ["move", "--node", "103", "--angle", "-11"],
         ["move", "--node", "103", "--angle", "nan"],
         ["move", "--angle", "2"],
         ["move", "--node", "103"],
@@ -827,8 +849,8 @@ def test_move_with_a_silent_joint_activates_nothing(
         ["move", "--node", "103", "--angle", "1", "--timeout", "0"],
     ],
     ids=[
-        "past-5-deg",
-        "past-minus-5-deg",
+        "past-10-deg",
+        "past-minus-10-deg",
         "nan-angle",
         "no-node",
         "no-angle",
@@ -1047,6 +1069,21 @@ def test_the_self_test_runs_every_joint_by_default(
     assert "7 of 7 joints passed." in console.lines, console.lines
 
 
+def test_the_self_test_reaches_the_ten_degree_ceiling(
+    firmware: FakeKstx06PlusBus,
+) -> None:
+    """``test --angle 10`` sends each joint to +10 deg and back."""
+    console = ScriptedConsole()
+
+    code = _run(["test", "--node", "103", "--angle", "10"], console)
+
+    assert code == 0, f"A self-test the joint passed exits 0, got {code}"
+    assert (
+        10.0 in firmware.setpoints[103]
+    ), f"Joint 103 must be sent +10 deg: {firmware.setpoints[103]}"
+    assert "1 of 1 joint passed." in console.lines, console.lines
+
+
 def test_the_self_test_defaults_are_the_agreed_ones() -> None:
     """+5 deg, within 0.2 deg for 0.5 s straight, 5 s each, one direction."""
     args = cli_module.build_parser().parse_args(["test"])
@@ -1096,13 +1133,13 @@ def test_the_self_test_is_refused_during_a_run(
 
 @pytest.mark.parametrize(
     "angle",
-    ["0", "-1", "5.5", "nan"],
-    ids=["zero", "negative", "past-5", "nan"],
+    ["0", "-1", "10.5", "nan"],
+    ids=["zero", "negative", "past-10", "nan"],
 )
-def test_the_self_test_angle_is_a_size_up_to_5_deg(
+def test_the_self_test_angle_is_a_size_up_to_10_deg(
     firmware: FakeKstx06PlusBus, angle: str
 ) -> None:
-    """--angle is how far to go each way: above 0, at most 5 deg."""
+    """--angle is how far to go each way: above 0, at most 10 deg."""
     with pytest.raises(SystemExit) as stopped:
         _run(["test", "--angle", angle])
 

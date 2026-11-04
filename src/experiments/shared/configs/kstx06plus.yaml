@@ -3,9 +3,9 @@
 # cell (node 108, load_cell.yaml).
 # joint_signs is left out: the config gives each joint its mounting sign
 # and refuses any other, since a wrong sign mirrors a joint silently.
-# The limits are left out too: their defaults are the hard ceilings
-# (+/-5 deg, so an action of +/-1 is +/-5 deg, as in the offline search),
-# which a value here could only narrow.
+# Travel, motion limits and over-current policy use ActuatorConfigKstx06Plus
+# defaults. Override max_angle_deg, on_overcurrent or max_overcurrent_trips
+# here, in local.yaml, or in an experiment's foil config.
 actuator_model: KSTX06plus
 actuation_mode: position
 channel: 0

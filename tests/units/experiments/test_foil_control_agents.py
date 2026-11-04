@@ -244,6 +244,19 @@ def test_beacon_receives_solver_and_actuator_settings() -> None:
     assert got == expected, f"Expected {expected}, got {got}"
 
 
+def test_beacon_searches_the_joint_range_it_is_given() -> None:
+    """The run's joint range reaches BEACON, which boxes and scales by it."""
+    assert (
+        _beacon(
+            foil_config={
+                **load_shared_config("kstx06plus"),
+                "max_angle_deg": 10.0,
+            }
+        )["foil"]["max_angle_deg"]
+        == 10.0
+    ), "BEACON must carry the run's joint range"
+
+
 # --------------------------------------------------------------------- #
 # The reward
 # --------------------------------------------------------------------- #
@@ -299,7 +312,9 @@ def test_the_agent_launches_through_its_registered_launcher(
     config = {"ppo": _ppo, "dreamer": _dreamer, "beacon": _beacon}[agent_type]()
 
     process = build_process_configs(
-        agent_type=agent_type, agent_config=config, propellers=_PROPELLERS
+        agent_type=agent_type,
+        agent_config=config,
+        propellers=_PROPELLERS,
     )[Agents.AGENT_0]
 
     assert process == {
@@ -343,7 +358,9 @@ def test_an_unknown_agent_type_is_refused() -> None:
     """Only the agents the experiment builds can run."""
     with pytest.raises(ValueError, match="sac"):
         build_process_configs(
-            agent_type="sac", agent_config=_ppo(), propellers=_PROPELLERS
+            agent_type="sac",
+            agent_config=_ppo(),
+            propellers=_PROPELLERS,
         )
 
 

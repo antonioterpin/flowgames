@@ -26,6 +26,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from tests.support.fake_portal import FakePortalClient
 
@@ -84,6 +85,7 @@ def _episode(rewards: list[float]) -> list[dict[str, Any]]:
 def _run_static(
     monkeypatch: pytest.MonkeyPatch,
     episodes: list[list[float]],
+    max_angle_deg: float | list[float] = 5.0,
 ) -> FakePortalClient:
     """Run the static agent through scripted episodes until the run is over.
 
@@ -98,6 +100,10 @@ def _run_static(
     config = build_static_agent_config(
         obs_polling_freq=90.0,
         pose_deg=_POSE,
+        foil_config={
+            **load_shared_config("kstx06plus"),
+            "max_angle_deg": max_angle_deg,
+        },
     )
 
     launch_oracle_agent(
@@ -147,6 +153,19 @@ def test_the_static_agent_holds_its_pose_every_step_and_exits_at_run_end(
         ), f"The pose must be sent as a fraction of 5 deg, got {action}"
 
 
+@pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
+def test_static_actions_use_each_joints_configured_limit(
+    monkeypatch: pytest.MonkeyPatch, limits: float | list[float]
+) -> None:
+    """Scalar and per-joint limits produce the requested geometric pose."""
+    client = _run_static(monkeypatch, [[1.0]], max_angle_deg=limits)
+    expected = np.asarray(_POSE) / np.asarray(limits)
+    for action in (action["actions"] for action in client.actions):
+        assert np.ravel(action[Topics.FOIL_TARGET_ANGLES]) == pytest.approx(
+            expected
+        ), "Scale every joint by its own actuator limit"
+
+
 def test_each_episode_records_all_fresh_rewards(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -189,7 +208,35 @@ def test_each_episode_records_all_fresh_rewards(
 def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
     """A pose the joints cannot take is refused when the run is built."""
     with pytest.raises(ValueError, match="pose_deg"):
-        build_static_agent_config(pose_deg=pose, obs_polling_freq=90.0)
+        build_static_agent_config(
+            pose_deg=pose,
+            foil_config=load_shared_config("kstx06plus"),
+            obs_polling_freq=90.0,
+        )
+
+
+def test_the_pose_may_reach_as_far_as_the_runs_joint_range() -> None:
+    """7.5 deg is past a 5 deg range but within a 10 deg one."""
+    pose = [7.5, 0.0, 0.0, 0.0, 0.0, 0.0, -10.0]
+
+    config = build_static_agent_config(
+        pose_deg=pose,
+        foil_config={**load_shared_config("kstx06plus"), "max_angle_deg": 10.0},
+        obs_polling_freq=90.0,
+    )
+
+    assert config["sine"]["bias"] == pytest.approx(
+        np.asarray(pose) / 10.0
+    ), f"A pose within 10 deg must be kept, got {config}"
+    assert (
+        config["reset_options"]["pose"] == config["sine"]["bias"]
+    ), f"Reset must use the same normalized pose, got {config}"
+    with pytest.raises(ValueError, match="pose_deg"):
+        build_static_agent_config(
+            pose_deg=pose,
+            foil_config=load_shared_config("kstx06plus"),
+            obs_polling_freq=90.0,
+        )
 
 
 # --------------------------------------------------------------------- #
@@ -197,7 +244,11 @@ def test_the_pose_must_be_7_angles_within_5_deg(pose: list[float]) -> None:
 # --------------------------------------------------------------------- #
 def test_the_static_agent_launches_through_its_registered_launcher() -> None:
     """agent=static dispatches to the shared sinusoidal controller."""
-    config = build_static_agent_config(pose_deg=_POSE, obs_polling_freq=90.0)
+    config = build_static_agent_config(
+        pose_deg=_POSE,
+        foil_config=load_shared_config("kstx06plus"),
+        obs_polling_freq=90.0,
+    )
 
     process = build_process_configs(
         agent_type="static",

@@ -5,6 +5,7 @@ Check joint limits, shared solver settings and target clearance.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -15,13 +16,14 @@ from experiments.open_loop_optimization.foil_v1 import (
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import (
+    JOINT_ANGLE_DEFAULT_DEG,
     JOINT_ANGLE_LIMIT_DEG,
 )
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
 
 
-def test_the_configuration_searches_the_seven_joints_within_their_ceiling(
+def test_the_campaign_searches_the_seven_joints_within_their_range(
     tmp_path: Path,
 ) -> None:
     """Configure seven bounded joint angles and lift/drag outputs."""
@@ -29,8 +31,8 @@ def test_the_configuration_searches_the_seven_joints_within_their_ceiling(
 
     assert config.params == {
         f"joint_{i}": {
-            "low": -JOINT_ANGLE_LIMIT_DEG,
-            "high": JOINT_ANGLE_LIMIT_DEG,
+            "low": -JOINT_ANGLE_DEFAULT_DEG,
+            "high": JOINT_ANGLE_DEFAULT_DEG,
         }
         for i in range(1, 8)
     }, f"Expected seven bounded joint parameters, got {config.params}"
@@ -45,6 +47,34 @@ def test_the_configuration_searches_the_seven_joints_within_their_ceiling(
     assert (
         config.numerics.pool_bucket == defaults["numerics"]["pool_bucket"]
     ), "Shared numerical settings"
+
+
+@pytest.mark.parametrize("range_deg", [2.5, 7.5, JOINT_ANGLE_LIMIT_DEG])
+def test_a_campaign_may_search_any_range_up_to_the_ceiling(
+    tmp_path: Path, range_deg: float
+) -> None:
+    """The box follows the run's joint range, up to the 10 deg ceiling."""
+    config = foil_config.beacon_config(
+        tmp_path, foil=foil_config.load_foil_config(max_angle_deg=range_deg)
+    )
+
+    assert config.params == {
+        f"joint_{i}": {"low": -range_deg, "high": range_deg}
+        for i in range(1, 8)
+    }, f"The box must be the 7 joints within {range_deg}, got {config.params}"
+
+
+@pytest.mark.parametrize(
+    "range_deg", [0.0, -5.0, math.nan, JOINT_ANGLE_LIMIT_DEG + 0.5]
+)
+def test_a_range_outside_the_joints_travel_is_refused(
+    tmp_path: Path, range_deg: float
+) -> None:
+    """Above 0 and at most the ceiling: the joints could not go further."""
+    with pytest.raises(ValueError, match="max_angle_deg"):
+        foil_config.beacon_config(
+            tmp_path, foil=foil_config.load_foil_config(max_angle_deg=range_deg)
+        )
 
 
 @pytest.mark.parametrize(

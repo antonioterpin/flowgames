@@ -1,15 +1,13 @@
 """Load shared component configs and apply experiment overrides to them.
 
-An experiment composes its nodes from the files under ``shared/configs`` and
-edits values before handing each config to its component launcher. Loading
-layers the machine-local overlay (:mod:`flowgames.local_config`), so the
-values identifying this tabletop water channel come from ``local.yaml`` at
-the repository root. The component selects its backend at load; nothing here
-reads the backend.
+Each component starts with a shared config, then the machine-local overlay,
+then its experiment overrides. Instances of the same device type can use
+different channels. Launchers receive the resolved configuration.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,15 +20,21 @@ __all__ = ["SHARED_CONFIG_DIR", "deep_merge", "load_shared_config"]
 SHARED_CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 
 
-def load_shared_config(name: str) -> dict[str, Any]:
-    """Load one shared component config with the machine overlay applied.
+def load_shared_config(
+    name: str, *, overrides: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Load defaults, apply the local overlay, then component overrides.
 
     Args:
         name: The file stem under ``shared/configs`` (e.g. ``"maxon"``) --
             also the overlay section key in ``local.yaml``.
+        overrides: Settings for this component instance. These take precedence
+            over the local overlay and merge nested mappings recursively.
 
     Returns:
-        The layered config as a plain dict, null-valued keys dropped.
+        The resolved config. Null defaults are dropped before overrides;
+        explicit null overrides are retained for settings that accept them.
     """
     base = dict(gg.load_configuration(str(SHARED_CONFIG_DIR / f"{name}.yaml")))
-    return apply_local_overlay(name, base)
+    defaults = apply_local_overlay(name, base)
+    return deep_merge(defaults, dict(overrides or {}))

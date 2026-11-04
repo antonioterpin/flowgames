@@ -1,13 +1,7 @@
-"""Tests for the morphing foil's shared device configs.
+"""Shared foil and load-cell configuration tests.
 
-Every foil experiment builds its joints and its load cell from
-``kstx06plus.yaml`` and ``load_cell.yaml`` in ``experiments.shared``. These
-tests pin what the two files give, through the parsers a run uses: the
-foil's 7 joints in order, in position mode, each with its mounting sign
-although the file names none, and the hard ceilings as their limits; the
-load cell at node 108 with the physical setup's measured noise; both
-publishing at the agent's 30 Hz, on one CAN bus; and no key either parser
-would drop.
+Parse the shipped settings through the runtime parsers and check joint
+identity, limits, calibration, feedback rates and unrecognized keys.
 """
 
 from __future__ import annotations
@@ -23,7 +17,7 @@ from flowgames.actuation.actuator import get_actuator_config_from_dict
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     JOINT_ACCELERATION_LIMIT_DEG_S2,
-    JOINT_ANGLE_LIMIT_DEG,
+    JOINT_ANGLE_DEFAULT_DEG,
     JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
@@ -80,17 +74,21 @@ def test_each_joint_gets_its_mounting_sign_though_the_file_names_none() -> None:
     ), f"Each joint must get its mounting sign, got {signs}"
 
 
-def test_the_joints_limits_are_the_hard_ceilings() -> None:
-    """±1 is ±5 deg, as in the offline search, at the full speed allowed."""
+def test_the_joints_limits_are_the_defaults() -> None:
+    """±1 is the default ±5 deg, as in the offline search, at full speed.
+
+    A run widens the travel itself, up to the 10 deg ceiling; the shared
+    config leaves it at its default.
+    """
     foil = _foil()
 
-    for field, ceiling in (
-        ("max_angle_deg", JOINT_ANGLE_LIMIT_DEG),
+    for field, expected in (
+        ("max_angle_deg", JOINT_ANGLE_DEFAULT_DEG),
         ("max_velocity_deg_s", JOINT_VELOCITY_LIMIT_DEG_S),
         ("max_acceleration_deg_s2", JOINT_ACCELERATION_LIMIT_DEG_S2),
     ):
-        assert getattr(foil, field) == (ceiling,) * len(FOIL_JOINT_NODES), (
-            f"Every joint's {field} must be the ceiling {ceiling}, got"
+        assert getattr(foil, field) == (expected,) * len(FOIL_JOINT_NODES), (
+            f"Every joint's {field} must be {expected}, got"
             f" {getattr(foil, field)}"
         )
 

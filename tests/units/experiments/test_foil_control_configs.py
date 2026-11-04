@@ -1,14 +1,7 @@
-"""Tests for the foil experiment's wiring (foil_control, setup_v1).
+"""Tests for foil-control process and environment configuration.
 
-The experiment's skeleton, before its agent: four nodes, the environment,
-the foil, the load cell and the propellers that drive the flow; the device
-processes, the foil and the load cell built from their shared configs, the
-propellers from the shared MyActuator config with their IDs and speeds;
-the environment's config, whose reset brings every joint home and holds
-the propellers at their speeds, then lets the flow and the forces settle;
-and the run's config: its propellers, its settle, and the simulation block
-that runs the foil_force law where the load cell reads it, under the foil
-node's name, at the offline search's water speed.
+Cover shared device overrides, topics, launchers, propeller commands, reset
+behavior and simulation settings.
 """
 
 from __future__ import annotations
@@ -33,7 +26,11 @@ from experiments.foil_control.setup_v1.process_configs import (
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.actuation import launch_actuator
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.hw.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    JOINT_ANGLE_DEFAULT_DEG,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.loadcell.load_cell import LoadCellConfig
 from flowgames.loadcell.load_cell_launcher import (
     launch_load_cell,
@@ -86,6 +83,12 @@ def _processes() -> dict[str, dict[str, Any]]:
         agent_type="ppo",
         agent_config={"policy": "MlpPolicy"},
         propellers=_PROPELLERS,
+        foil_config={
+            **load_shared_config("kstx06plus"),
+            "on_overcurrent": "continue",
+            "max_overcurrent_trips": 2,
+            "max_angle_deg": 7.5,
+        },
     )
 
 
@@ -167,16 +170,40 @@ def test_the_environment_commands_each_device_on_its_own_topic(
 # The processes
 # --------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    ("node", "launch_fn_name", "launch_fn", "shared"),
+    ("node", "launch_fn_name", "launch_fn", "shared", "run_settings"),
     [
-        (Nodes.FOIL, "launch_actuator", launch_actuator, "kstx06plus"),
-        (Nodes.LOADCELL, "launch_load_cell", launch_load_cell, "load_cell"),
+        (
+            Nodes.FOIL,
+            "launch_actuator",
+            launch_actuator,
+            "kstx06plus",
+            {
+                "on_overcurrent": "continue",
+                "max_overcurrent_trips": 2,
+                "max_angle_deg": 7.5,
+            },
+        ),
+        (
+            Nodes.LOADCELL,
+            "launch_load_cell",
+            launch_load_cell,
+            "load_cell",
+            {},
+        ),
     ],
 )
 def test_each_device_runs_on_its_shared_config(
-    node: str, launch_fn_name: str, launch_fn: object, shared: str
+    node: str,
+    launch_fn_name: str,
+    launch_fn: object,
+    shared: str,
+    run_settings: dict[str, Any],
 ) -> None:
-    """The foil and the load cell are the shared devices, unchanged."""
+    """The foil and the load cell are the shared devices.
+
+    The foil takes only the run's over-current settings and its joint
+    range on top.
+    """
     process = _processes()[node]
 
     assert (
@@ -185,9 +212,10 @@ def test_each_device_runs_on_its_shared_config(
     assert (
         launcher_fns[launch_fn_name] is launch_fn
     ), f"{launch_fn_name} must be registered as the device's own launcher"
-    assert process["config"] == load_shared_config(
-        shared
-    ), f"{node} must run on {shared}.yaml as it is, got {process['config']}"
+    expected = {**load_shared_config(shared), **run_settings}
+    assert (
+        process["config"] == expected
+    ), f"{node} must run on {shared}.yaml plus {run_settings}, got {process}"
 
 
 def test_the_propellers_run_on_the_shared_myactuator_config() -> None:
@@ -299,6 +327,33 @@ def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
     ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
 
 
+def test_the_run_keeps_its_log_in_its_output_folder() -> None:
+    """Storage is on, as drag_control's: every metric goes to log.jsonl."""
+    config = _composed()
+
+    assert config["storage"] == {
+        "enabled": True
+    }, f"Unexpected storage settings {config['storage']}"
+
+
+def test_run_defaults_use_the_shared_actuator_configuration() -> None:
+    """The experiment leaves joint limits and trip policy to the actuator."""
+    config = _composed()
+    foil = ActuatorConfigKstx06Plus.from_config(
+        {**load_shared_config("kstx06plus"), **config["foil"]}
+    )
+    assert foil.on_overcurrent == "stop", "Trips must stop by default"
+    assert foil.max_angle_deg == (JOINT_ANGLE_DEFAULT_DEG,) * len(
+        FOIL_JOINT_NODES
+    ), "Default joint limits"
+    assert not {
+        "on_overcurrent",
+        "max_overcurrent_trips",
+        "joint_range_deg",
+        "trip_penalty",
+    }.intersection(config), "Device defaults belong to the actuator"
+
+
 def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
     """propellers=foil by default: ID 19 at -300 RPM, ID 22 at +300 RPM."""
     propellers = _composed()["propellers"]
@@ -306,6 +361,7 @@ def test_the_propellers_are_19_and_22_turning_opposite_ways() -> None:
     assert propellers == {
         "prop_ids": [19, 22],
         "prop_speeds_rpm": [-300.0, 300.0],
+        "actuator": {},
     }, f"The propellers must be 19 and 22 at -/+300 RPM, got {propellers}"
 
 

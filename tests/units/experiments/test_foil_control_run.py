@@ -3,6 +3,7 @@
 Check agent selection, output paths, rewards and episode lengths. The
 integration tests compare the static agent with the offline optimum and
 verify that a short BEACON run records forces and boundary reports.
+They also check local reward logs with W&B disabled.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
@@ -25,6 +27,7 @@ from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
 from experiments.foil_control.setup_v1.run import build_run
 from experiments.shared.composition import load_shared_config
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 
 # One episode is 10 s, plus the reset and every process's startup.
 _RUN_TIMEOUT_S = 300.0
@@ -248,10 +251,148 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     assert (
         run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
     ), "agent0 must be scored by the run's mode"
-    assert run.wandb_extras == {
-        "agent": "static",
-        "mode": "lift_to_drag",
-    }, f"W&B must know the agent and the mode, got {run.wandb_extras}"
+    assert run.wandb_extras["agent"] == "static", "Log the selected agent"
+    assert run.wandb_extras["mode"] == "lift_to_drag", "Log the reward mode"
+    foil = ActuatorConfigKstx06Plus.from_config(
+        run.process_configs[Nodes.FOIL]["config"]
+    )
+    assert run.wandb_extras["foil"] == {
+        "on_overcurrent": foil.on_overcurrent,
+        "max_overcurrent_trips": foil.max_overcurrent_trips,
+        "max_angle_deg": foil.max_angle_deg,
+        "wall_limit_mm": foil.wall_limit_mm,
+    }, "Log the resolved actuator settings"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "stored"),
+    [((), True), (("storage.enabled=false",), False)],
+    ids=["shipped", "off"],
+)
+def test_the_run_keeps_its_log_in_its_folder_unless_told_not_to(
+    overrides: tuple[str, ...], stored: bool
+) -> None:
+    """With storage on, every event of the run goes to its log.jsonl."""
+    run = build_run(_composed("agent=static", *overrides), output_dir="out")
+
+    assert (
+        run.store_locally is stored
+    ), f"storage {overrides or 'as shipped'} must store: {stored}"
+
+
+def test_the_runs_over_current_settings_reach_the_foil(
+    tmp_path: Path,
+) -> None:
+    """Carrying on through trips: 2 a joint on the foil."""
+    config = _composed(
+        "agent=static",
+        "+foil.on_overcurrent=continue",
+        "+foil.max_overcurrent_trips=2",
+    )
+
+    run = build_run(config, output_dir=str(tmp_path))
+
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert (foil["on_overcurrent"], foil["max_overcurrent_trips"]) == (
+        "continue",
+        2,
+    ), f"The foil must carry on through 2 trips a joint, got {foil}"
+
+
+def test_components_select_channels_over_local_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One experiment can put the foil and propellers on different buses."""
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "kstx06plus:\n  channel: 4\n"
+        "load_cell:\n  channel: 5\n"
+        "myactuator:\n  channel: 6\n  detect_channel: true\n"
+        "  read_timeout_ms: 25\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    config = _composed(
+        "agent=beacon",
+        "+foil.channel=0",
+        "+load_cell.channel=0",
+        "+propellers.actuator.channel=1",
+        "+propellers.actuator.detect_channel=false",
+    )
+
+    run = build_run(config, output_dir=str(tmp_path))
+    processes = run.process_configs
+    assert [
+        processes[node]["config"]["channel"]
+        for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS)
+    ] == [0, 0, 1], "Component channels must override machine defaults"
+    motors = processes[Nodes.PROPELLERS]["config"]
+    assert motors["detect_channel"] is False, "Explicit detection override"
+    assert motors["read_timeout_ms"] == 25, "Retain other local defaults"
+    assert (
+        motors["motor_ids"] == config["propellers"]["prop_ids"]
+    ), "The selected layout must still supply the motor IDs"
+    assert (
+        processes[Agents.AGENT_0]["config"]["foil"]["channel"] == 0
+    ), "BEACON must receive the same foil config as the launcher"
+
+    defaults = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+    assert [
+        defaults.process_configs[node]["config"]["channel"]
+        for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS)
+    ] == [4, 5, 6], "Without overrides, each component uses its local default"
+
+
+@pytest.mark.parametrize("agent", ["beacon", "static"])
+@pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
+def test_joint_limits_reach_the_driver_agent_and_run_metadata(
+    tmp_path: Path, agent: str, limits: float | list[float]
+) -> None:
+    """Bounds and action normalization use the same per-joint configuration."""
+    config = _composed(f"agent={agent}")
+    config["foil"]["max_angle_deg"] = limits
+    run = build_run(config, output_dir=str(tmp_path))
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    expected = tuple(limits) if isinstance(limits, list) else (limits,) * 7
+    assert foil["max_angle_deg"] == limits, "Preserve actuator limits"
+    agent_config = run.process_configs[Agents.AGENT_0]["config"]
+    if agent == "beacon":
+        assert (
+            agent_config["foil"] == foil
+        ), "BEACON must use the driver's configuration"
+    else:
+        assert agent_config["sine"]["bias"] == pytest.approx(
+            np.asarray(config["agent"]["pose_deg"]) / expected
+        ), "Normalize each static joint by its configured limit"
+    assert (
+        run.wandb_extras["foil"]["max_angle_deg"] == expected
+    ), "Log the resolved limits"
+
+
+@pytest.mark.parametrize("agent", ["beacon", "static", "ppo", "dreamer"])
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"max_angle_deg": 0.0},
+        {"max_angle_deg": -1.0},
+        {"max_angle_deg": math.nan},
+        {"max_angle_deg": 10.5},
+        {"on_overcurrent": "invalid"},
+        {"on_overcurrent": True},
+        {"max_overcurrent_trips": True},
+        {"max_overcurrent_trips": 1.5},
+        {"max_overcurrent_trips": 0},
+    ],
+)
+def test_invalid_actuator_settings_are_refused_before_startup(
+    agent: str, settings: dict[str, Any]
+) -> None:
+    """All agents reject invalid actuator settings before starting processes."""
+    config = _composed(f"agent={agent}")
+    config["foil"].update(settings)
+    with pytest.raises(
+        ValueError, match=r"max_angle_deg|on_overcurrent|max_overcurrent_trips"
+    ):
+        build_run(config, output_dir="out")
 
 
 # --------------------------------------------------------------------- #
@@ -297,6 +438,48 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
         )
     assert result.returncode == 0, f"The run failed; see {log}"
     return run_dir
+
+
+def _logged_rewards(log: Path) -> dict[int, int]:
+    """How many steps' rewards each episode logged to a run's log.jsonl.
+
+    Args:
+        log: The run folder's ``log.jsonl``.
+
+    Returns:
+        Episode number to the count of ``agent0/reward`` values.
+    """
+    counts: dict[int, int] = {}
+    for line in log.read_text().splitlines():
+        event = json.loads(line)
+        scope = str(event.get("scope", ""))
+        payload = event.get("payload")
+        if (
+            event.get("kind") == "metric"
+            and scope.startswith("flowgames.episode")
+            and scope.endswith(".agent0")
+            and isinstance(payload, dict)
+            and "agent0/reward" in payload
+        ):
+            episode = int(scope.split(".")[1].removeprefix("episode"))
+            counts[episode] = counts.get(episode, 0) + 1
+    return counts
+
+
+@pytest.mark.integration
+def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
+    tmp_path: Path,
+) -> None:
+    """Nothing to sync: the agent's reward each step is in log.jsonl."""
+    pytest.importorskip("neuralfoil")
+    run_dir = _run_in_simulation(tmp_path, "agent=static")
+
+    rewards = _logged_rewards(run_dir / "log.jsonl")
+    steps = _composed()["max_steps_per_episode"]
+    assert rewards == {
+        0: steps,
+        1: steps,
+    }, f"Both episodes must log every step's reward, got {rewards}"
 
 
 @pytest.mark.integration

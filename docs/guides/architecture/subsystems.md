@@ -79,6 +79,16 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 
 `src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
 
+The KSTX06plus foil (`hw/kstx06plus/`) reports one geometric angle per joint,
+with NaN for stale telemetry. Its actuator configuration owns joint limits,
+target-pose clearance and the over-current policy.
+
+`on_overcurrent: stop` latches a fault and starts a bounded return to neutral,
+then brakes the joints. `on_overcurrent: continue` logs and counts trips while
+the firmware handles recovery; exceeding `max_overcurrent_trips` on any joint
+still latches a fault. Counters stay in the driver, so the feedback shape is
+unchanged. Over-current trips originate in the hardware driver.
+
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 
 The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.

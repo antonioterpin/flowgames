@@ -5,7 +5,11 @@ Threading model
 Two daemon threads share the CAN channel. The RX thread
 (:meth:`ActuatorKstx06Plus._rx_loop`) turns ``_AA_`` telemetry into
 timestamped joint angles, collects the replies the startup handshake waits
-for, and latches a fault on ``_OC_`` or a refused command. The TX thread
+for, and counts ``_OC_`` trips. A trip latches a fault under the ``stop``
+policy or when a joint exceeds its configured trip limit. A refused command
+also latches a fault. Once the joints are active, a fault starts a separate
+thread that calls ``stop()``. It attempts a bounded return to neutral before
+braking the joints. The TX thread
 (:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's next
 setpoint as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()``
 only stores targets; each tick, the joint's online trajectory generator
@@ -206,6 +210,11 @@ class ActuatorKstx06Plus(Actuator):
         self._replies: dict[int, Kstx06PlusReply] = {}
         self._collecting_replies = False
         self._fault: str | None = None
+        # Each joint's over-current trips this run, for its cap.
+        self._trips: dict[int, int] = {}
+        # Set once every joint is active; a fault then stops the foil.
+        self._active = False
+        self._fault_stop_thread: threading.Thread | None = None
 
         self._tx_lock = threading.Lock()
         self._rx_stop = threading.Event()
@@ -266,7 +275,9 @@ class ActuatorKstx06Plus(Actuator):
             raise
 
     def _activate_joints(self) -> None:
-        """Waits for every joint's telemetry, then sends _DIAG_ and _ACTIVE_.
+        """Waits for every joint's telemetry, sends _DIAG_ and _ACTIVE_.
+
+        Enable fault-triggered shutdown after activation.
 
         Each _ACTIVE_ is followed at once by an _SA_ at the joint's angle,
         measured while _DIAG_ holds it braked. Each joint's generator then
@@ -300,6 +311,12 @@ class ActuatorKstx06Plus(Actuator):
         self._summary_logger.info(
             f"KSTX06plus joints {self.joint_nodes} are active."
         )
+        with self._state:
+            self._active = True
+            faulted = self._fault is not None
+        # A fault latched while the joints were activating stops them too.
+        if faulted:
+            self._stop_on_fault()
 
     def _await_telemetry(self) -> None:
         """Blocks until every joint has sent an angle.
@@ -463,9 +480,11 @@ class ActuatorKstx06Plus(Actuator):
     def _on_reply(self, node: int, data: bytes) -> None:
         """Routes a joint's reply to the handshake or the fault latch.
 
-        ``_OC_`` is a fault at any time. During a handshake every other
-        reply is collected; outside one, ``_E1_`` means the joint is
-        ignoring its setpoints, and ``_E0_`` only that a sensor is missing.
+        ``_OC_`` is counted at any time, and is a fault unless the config
+        carries on through it, up to each joint's cap. During a handshake
+        every other reply is collected; outside one, ``_E1_`` means the
+        joint is ignoring its setpoints, and ``_E0_`` only that a sensor is
+        missing.
         """
         try:
             reply = decode_reply(data)
@@ -476,11 +495,24 @@ class ActuatorKstx06Plus(Actuator):
             return
 
         fault = None
+        carried_on: int | None = None
+        max_trips = self.config.max_overcurrent_trips
         with self._state:
             if reply is Kstx06PlusReply.OC:
-                fault = (
-                    f"Joint node {node} reported an over-current trip (_OC_)."
-                )
+                count = self._trips.get(node, 0) + 1
+                self._trips[node] = count
+                if self.config.on_overcurrent != "continue":
+                    fault = (
+                        f"Joint node {node} reported an over-current trip "
+                        "(_OC_)."
+                    )
+                elif count > max_trips:
+                    fault = (
+                        f"Joint node {node} tripped over current {count} "
+                        f"times, more than the {max_trips} allowed."
+                    )
+                else:
+                    carried_on = count
             elif self._collecting_replies:
                 self._replies.setdefault(node, reply)
             elif reply is Kstx06PlusReply.E1:
@@ -496,6 +528,13 @@ class ActuatorKstx06Plus(Actuator):
 
         if fault is not None:
             self._summary_logger.error(f"KSTX06plus fault: {fault}")
+            self._stop_on_fault()
+        elif carried_on is not None:
+            self._summary_logger.warning(
+                f"Over-current trip on joint node {node} ({carried_on} of "
+                f"{max_trips} allowed): carrying on while its firmware brakes "
+                "it until it cools."
+            )
         elif reply is Kstx06PlusReply.E0:
             self._episodic_logger.warning(
                 f"Joint node {node} reports a missing sensor (_E0_)."
@@ -522,6 +561,36 @@ class ActuatorKstx06Plus(Actuator):
             self._state.notify_all()
         if first:
             self._summary_logger.error(f"KSTX06plus fault: {fault}")
+            self._stop_on_fault()
+
+    def _stop_on_fault(self) -> None:
+        """Schedule fault shutdown once, after joint activation.
+
+        The RX thread must remain available while ``stop()`` waits for
+        telemetry, so shutdown runs on a separate thread.
+        """
+        with self._state:
+            if not self._active or self._fault_stop_thread is not None:
+                return
+            thread = threading.Thread(
+                target=self._fault_stop,
+                name=f"kstx06plus-fault-stop-{self.config.name}",
+                daemon=True,
+            )
+            self._fault_stop_thread = thread
+        thread.start()
+
+    def _fault_stop(self) -> None:
+        """Attempt a bounded return to neutral, then brake the joints."""
+        self._summary_logger.warning(
+            "Starting KSTX06plus fault shutdown: return to neutral, then brake."
+        )
+        try:
+            self.stop()
+        except Exception as error:
+            self._summary_logger.error(
+                f"KSTX06plus could not stop after the fault: {error}"
+            )
 
     def _raise_if_faulted(self) -> None:
         """Raises the latched fault, if there is one.

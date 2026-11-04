@@ -10,9 +10,13 @@ from flowgames.can import CanBitrate
 
 # Hard ceiling on every joint's travel, in degrees. It is a module constant
 # rather than a field so that no config file can raise it: max_angle_deg may
-# narrow a joint's range but never widen it past this. It sits inside the
+# set a joint's travel up to this but never past it. It sits inside the
 # firmware's own clamp (+/-12 deg by default).
-JOINT_ANGLE_LIMIT_DEG = 5.0
+JOINT_ANGLE_LIMIT_DEG = 10.0
+
+# Every joint's travel unless a config asks for more, up to the ceiling: by
+# default, a normalized command of +/-1 targets +/-5 deg.
+JOINT_ANGLE_DEFAULT_DEG = 5.0
 
 # Hard ceilings on how fast every joint's setpoint may move (deg/s) and
 # change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
@@ -203,6 +207,10 @@ def _coerce_joint_limit(
     object.__setattr__(config, field, per_joint)
 
 
+# Supported responses to an over-current trip.
+_OVERCURRENT_ROUTINES = ("stop", "continue")
+
+
 @dataclass(frozen=True)
 class ActuatorConfigKstx06Plus(ActuatorConfig):
     """Configuration for the KSTX06plus position-controlled joints.
@@ -222,8 +230,9 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             mounted (``JOINT_MOUNTING_SIGNS``): a wrong sign would mirror
             its joint without any error.
         max_angle_deg: Angle reached at a normalized command of +/-1, in
-            degrees. A scalar is broadcast to every joint. Each value is
-            capped at ``JOINT_ANGLE_LIMIT_DEG``.
+            degrees. A scalar is broadcast to every joint. Defaults to
+            ``JOINT_ANGLE_DEFAULT_DEG``; each value is capped at
+            ``JOINT_ANGLE_LIMIT_DEG``.
         max_velocity_deg_s: Highest speed of each joint's setpoint, in
             deg/s. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_VELOCITY_LIMIT_DEG_S``.
@@ -242,6 +251,11 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         wall_limit_mm: Maximum lateral displacement of the final link tip
             for a requested pose. ``None`` disables this constraint.
             Requires all foil joints so the full pose can be checked.
+        on_overcurrent: What a joint's over-current trip (``_OC_``) does.
+            ``"stop"`` latches a fault and starts shutdown. ``"continue"``
+            logs and counts the trip while the firmware handles recovery.
+        max_overcurrent_trips: Under ``"continue"``, how many trips each
+            joint may have in a run; the next one is a fault.
     """
 
     actuation_mode: ActuationMode = "position"
@@ -249,7 +263,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     bitrate: CanBitrate = CanBitrate.RATE_1M
     joint_nodes: tuple[int, ...] | None = None
     joint_signs: tuple[int, ...] | None = None
-    max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_LIMIT_DEG
+    max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_DEFAULT_DEG
     max_velocity_deg_s: tuple[float, ...] | float = JOINT_VELOCITY_LIMIT_DEG_S
     max_acceleration_deg_s2: tuple[float, ...] | float = (
         JOINT_ACCELERATION_LIMIT_DEG_S2
@@ -259,6 +273,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     position_tolerance_deg: float = 0.25
     startup_timeout_s: float = 2.0
     wall_limit_mm: float | None = None
+    on_overcurrent: str = "stop"
+    max_overcurrent_trips: int = 3
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters.
@@ -313,3 +329,14 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             "startup_timeout_s",
         ):
             _require_positive_finite(getattr(self, name), name)
+        if self.on_overcurrent not in _OVERCURRENT_ROUTINES:
+            raise ValueError(
+                "on_overcurrent must be 'stop' or 'continue', got "
+                f"{self.on_overcurrent!r}."
+            )
+        trips = self.max_overcurrent_trips
+        if isinstance(trips, bool) or not isinstance(trips, int) or trips < 1:
+            raise ValueError(
+                "max_overcurrent_trips must be an integer of at least 1, got "
+                f"{trips!r}."
+            )
