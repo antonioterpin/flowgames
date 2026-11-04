@@ -113,7 +113,8 @@ def launch_replay_agent(
             origin = time.monotonic()
             step = 0
             while True:
-                actions = policy(step, time.monotonic() - origin)
+                elapsed = 0.0 if step == 0 else time.monotonic() - origin
+                actions = policy(step, elapsed)
                 if actions is None:
                     feedback = env.poll_observations(only_wait_for_ready=False)
                     if feedback.run_done:
