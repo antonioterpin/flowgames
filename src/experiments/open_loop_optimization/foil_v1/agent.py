@@ -179,8 +179,8 @@ def launch_beacon_agent(
         if objective is None:
             _report(solver.trials)
         else:
-            rows = ldmax.log_report(solver.trials)
-            logger.info(ldmax.describe(rows, artifacts_dir))
+            ldmax.log_report(solver.trials)
+            logger.info(ldmax.describe(solver.trials, artifacts_dir))
     finally:
         try:
             env.finish_run()

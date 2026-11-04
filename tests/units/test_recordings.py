@@ -3,10 +3,11 @@
 import json
 from pathlib import Path
 
+import goggles as gg
 import numpy as np
 import pytest
 
-from experiments.shared.recordings import RecordedReadings
+from flowgames.recordings import RecordedReadings
 
 _FIELDS = ["loadcell/raw_forces_mn_0", "loadcell/raw_forces_mn_1"]
 _END = "loadcell/episode_end_s"
@@ -69,7 +70,7 @@ def test_partial_events_and_other_episodes_cannot_complete_a_pair(
         + _event(2, 1, 8.0)[:-1]
     )
     reader = RecordedReadings(path, _FIELDS, completion_key=_END, wait_s=0.01)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError, match="no completed episode"):
         reader.episode(1)
     with path.open("a") as stream:
         stream.write("\n" + _end(2.5))
@@ -88,10 +89,42 @@ def test_raw_samples_do_not_replace_the_completion_marker(
     path = tmp_path / "log.jsonl"
     path.write_text(_event(1, 0, 2.0) + _event(1, 1, 4.0))
     reader = RecordedReadings(path, _FIELDS, completion_key=_END, wait_s=0.01)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError, match="no completed episode"):
         reader.episode(1)
     with path.open("a") as stream:
         stream.write(_end(1.02))
     assert reader.episode(1) == pytest.approx(
         np.array([[0, 2, 4]])
     ), "Closure covers the gap after the final raw sample"
+
+
+def test_reads_standard_scalar_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read scalar events written by the standard storage handler."""
+    storage = gg.LocalStorageHandler(tmp_path)
+    storage.open()
+    logger = gg.get_logger(
+        "test.recordings",
+        scope="flowgames.episode0.recordings",
+        with_metrics=True,
+    )
+    monkeypatch.setattr(
+        logger, "_dispatch", lambda event, **kwargs: storage.handle(event)
+    )
+    try:
+        logger.scalar(
+            _FIELDS[0], 3.0, step=0, custom_step={"monotonic_s": 10.2}
+        )
+        logger.scalar(
+            _FIELDS[1], 5.0, step=0, custom_step={"monotonic_s": 10.2}
+        )
+        logger.scalar(_END, 10.5, step=1)
+        reader = RecordedReadings(
+            tmp_path / "log.jsonl", _FIELDS, completion_key=_END
+        )
+        assert reader.episode(10.0) == pytest.approx(
+            np.array([[0.2, 3.0, 5.0]])
+        ), "Use ordinary scalar events without a separate recording schema"
+    finally:
+        storage.close()

@@ -7,12 +7,11 @@ from model fitting while retaining its diagnostics and episode reward.
 
 from __future__ import annotations
 
-import math
 import signal
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import goggles as gg
 import numpy as np
@@ -22,8 +21,13 @@ from experiments.foil_control.setup_v1.ldmax_analysis import (
     EpisodeEvaluator,
     episode_scores,
 )
-from experiments.open_loop_optimization.foil_v1 import campaign, unsteady
-from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
+from experiments.open_loop_optimization.foil_v1 import (
+    config as foil_config,
+)
+from experiments.open_loop_optimization.foil_v1 import (
+    unsteady,
+)
+from experiments.open_loop_optimization.foil_v1.config import JOINTS
 from experiments.open_loop_optimization.shared.episode import (
     IncompleteEpisodeError,
 )
@@ -31,14 +35,20 @@ from experiments.open_loop_optimization.shared.solvers import SOLVERS
 from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
     TeamScores,
+    Trial,
 )
-from experiments.shared.recordings import RecordedReadings
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 from flowgames.filters import StdFilter
+from flowgames.recordings import RecordedReadings
+
+if TYPE_CHECKING:
+    from experiments.open_loop_optimization.shared.solvers.beacon import (
+        BeaconSolver,
+    )
 
 logger = gg.get_logger(
     "flowgames.experiments.foil_control.unsteady_search",
@@ -78,7 +88,7 @@ def detrended_spread(times: np.ndarray, values: np.ndarray) -> float:
         or not np.isfinite(times).all()
         or not np.isfinite(values).all()
     ):
-        return math.nan
+        return np.nan
     if np.ptp(times) == 0:
         return float(np.std(values))
     slope, offset = np.polyfit(times - times[0], values, 1)
@@ -119,7 +129,7 @@ def running_spreads(
     ready_after = average_readings + window_readings - 2
     counted = np.arange(len(rows)) >= ready_after
     if not counted.any():
-        return math.nan, math.nan, 0
+        return np.nan, np.nan, 0
     lift, drag = spreads[counted].mean(axis=0)
     return float(lift), float(drag), int(counted.sum())
 
@@ -136,7 +146,7 @@ def joint_error(joint_angles: np.ndarray, pose_deg: Sequence[float]) -> float:
     """
     angles = np.asarray(joint_angles, dtype=float)
     if not len(angles):
-        return math.nan
+        return np.nan
     return float(np.max(np.abs(angles - np.asarray(pose_deg, dtype=float))))
 
 
@@ -176,13 +186,13 @@ def spread_scores(
     )
     good = forces[np.isfinite(forces[:, 1:]).all(axis=1)]
     error = joint_error(joint_angles, pose_deg)
-    held = math.isfinite(error) and error <= reject_deg
+    held = np.isfinite(error) and error <= reject_deg
     return {
         **episode_scores(forces, rewards),
         "lift_spread_mn": lift,
         "drag_spread_mn": drag,
-        "lift_log_spread": _log(lift) if held else math.nan,
-        "drag_log_spread": _log(drag) if held else math.nan,
+        "lift_log_spread": _log(lift) if held else np.nan,
+        "drag_log_spread": _log(drag) if held else np.nan,
         "n_raw_readings": counted,
         "lift_detrended_spread_mn": detrended_spread(good[:, 0], good[:, 1]),
         "drag_detrended_spread_mn": detrended_spread(good[:, 0], good[:, 2]),
@@ -211,8 +221,8 @@ class SpreadEvaluator:
         """Measures with ``episodes``, which must watch the joints.
 
         Args:
-            episodes: The episode evaluator, given the joints' topic; its
-                clock must be the raw log's (the machine's monotonic one).
+            episodes: Episode evaluator with joint observations and
+                environment timestamps matching the raw log.
             readings: The load cell's raw log, read as it grows.
             reject_deg: How far a joint may be from its pose before the
                 episode is left out of the model, deg.
@@ -247,21 +257,24 @@ class SpreadEvaluator:
         Raises:
             FlowGamesRunDoneError: If the run is over.
         """
-        samples = list(self.episodes.samples(params))
+        samples = self.episodes.samples(params)
         forces = np.asarray(
             [
-                (elapsed, *obs[self.episodes.forces_topic])
-                for elapsed, obs, _ in samples
+                (
+                    sample.info["episode_elapsed_s"],
+                    *sample.observation[self.episodes.forces_topic],
+                )
+                for sample in samples
             ],
             dtype=float,
         ).reshape(-1, 3)
-        rewards = np.asarray([reward for _, _, reward in samples])
+        rewards = np.asarray([sample.reward for sample in samples])
         joint_angles = np.asarray(
-            [obs[self.joints_topic] for _, obs, _ in samples],
+            [sample.observation[self.joints_topic] for sample in samples],
             dtype=float,
         ).reshape(-1, len(JOINTS))
         pose = [float(params[j]) for j in JOINTS]
-        raw = self.readings.episode(self.episodes.started_s)
+        raw = self.readings.episode(samples[0].info["episode_started_s"])
         return spread_scores(
             forces,
             rewards,
@@ -297,17 +310,22 @@ def launch_unsteady_search_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir,
         foil=foil,
-        outputs=campaign.SPREAD_OUTPUTS,
+        outputs=foil_config.SPREAD_OUTPUTS,
         **config["beacon"],
     )
-    solver = SOLVERS["beacon"](
-        settings,
-        admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
-        objective=campaign.OBJECTIVES[unsteady.OBJECTIVE],
-        objective_name=unsteady.OBJECTIVE,
+    solver = cast(
+        "BeaconSolver",
+        SOLVERS["beacon"](
+            settings,
+            admissible=partial(
+                tip_within_limit, wall_limit_mm=foil.wall_limit_mm
+            ),
+            objective=foil_config.OBJECTIVES[unsteady.OBJECTIVE],
+            objective_name=unsteady.OBJECTIVE,
+        ),
     )
 
     env = make_env(env_wrapper_config, agents_config, network_config)
@@ -315,6 +333,7 @@ def launch_unsteady_search_agent(
         episodes = EpisodeEvaluator(
             env,
             action_topic=action_topic,
+            actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=cast(tuple[float, ...], foil.max_angle_deg),
             joints_topic=config["joints_topic"],
@@ -333,7 +352,7 @@ def launch_unsteady_search_agent(
         try:
             solver.run(evaluator)
         finally:
-            _report_search(artifacts_dir)
+            _report_search(artifacts_dir, solver.trials)
     except (
         FlowGamesRunDoneError,
         IncompleteEpisodeError,
@@ -349,15 +368,14 @@ def launch_unsteady_search_agent(
             env.close()
 
 
-def _report_search(artifacts_dir: Path) -> None:
+def _report_search(artifacts_dir: Path, trials: Sequence[Trial]) -> None:
     """Write progress from completed episodes.
 
     Args:
-        artifacts_dir: The search's folder, holding its ``trials.jsonl``.
+        artifacts_dir: The search's output folder.
+        trials: Completed measurements from this search.
     """
-    if not (artifacts_dir / "trials.jsonl").is_file():
+    if not trials:
         return
-    rows = unsteady.write_report(
-        artifacts_dir, campaign.read_trials(artifacts_dir)
-    )
-    logger.info(unsteady.describe(rows, artifacts_dir))
+    unsteady.log_report(trials)
+    logger.info(unsteady.describe(trials, artifacts_dir))

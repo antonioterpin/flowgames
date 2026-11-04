@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import math
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import MagicMock
 
+import goggles as gg
 import numpy as np
 import pytest
 
@@ -23,8 +24,8 @@ from experiments.foil_control.setup_v1.unsteady_search import (
     detrended_spread,
     running_spreads,
 )
-from experiments.open_loop_optimization.foil_v1 import campaign
-from experiments.open_loop_optimization.foil_v1.campaign import JOINTS
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.foil_v1.config import JOINTS
 from experiments.shared.composition import load_shared_config
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
@@ -67,7 +68,11 @@ class _SpreadEnv:
             return {}, {}
         obs, reward, *_ = self.step({})
         self.steps = 0
-        return obs, {"reward": reward, "episode_started_s": 0.0}
+        return obs, {
+            "reward": reward,
+            "episode_started_s": 0.0,
+            "episode_elapsed_s": 0.0,
+        }
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -83,11 +88,13 @@ class _SpreadEnv:
             _FORCES: np.array([self.lift[self.n - 1], self.drag[self.n - 1]]),
             _JOINTS: angles,
         }
-        return observation, 100.0 + self.n, False, False, {}
-
-    def clock(self) -> float:
-        """Seconds as the steps count them, at 30 Hz."""
-        return self.steps / 30.0
+        return (
+            observation,
+            100.0 + self.n,
+            False,
+            False,
+            {"episode_elapsed_s": (self.n - 1) / 30.0},
+        )
 
 
 def _pose(angles: list[float]) -> dict[str, float]:
@@ -102,10 +109,10 @@ def _episodes(
     return EpisodeEvaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[10.0] * 7,
         joints_topic=joints_topic,
-        clock=env.clock,
     )
 
 
@@ -395,13 +402,15 @@ def test_samples_preserve_force_reward_and_joint_observations() -> None:
         [0.1, 0.2, 0.3, 0.4],
     )
     samples = list(_episodes(env).samples(_pose(_POSE)))
-    assert [obs[_JOINTS][2] for _, obs, _ in samples] == pytest.approx(
+    assert [
+        sample.observation[_JOINTS][2] for sample in samples
+    ] == pytest.approx(
         [_POSE[2] + e for e in (0.1, 0.2, 0.3, 0.4)]
     ), "Keep every measured joint angle"
-    assert [obs[_FORCES][0] for _, obs, _ in samples] == pytest.approx(
-        _LIFT
-    ), "Keep force observations"
-    assert [reward for _, _, reward in samples] == [
+    assert [
+        sample.observation[_FORCES][0] for sample in samples
+    ] == pytest.approx(_LIFT), "Keep force observations"
+    assert [sample.reward for sample in samples] == [
         101.0,
         102.0,
         103.0,
@@ -464,8 +473,18 @@ class _WaveEnv:
         self.actions.append([])
         self.forces.append([])
         assert options is not None, "Reset must supply the candidate"
-        obs, reward, *_ = self.step({_ACTION: np.asarray(options["pose"])})
-        return obs, {"reward": reward}
+        obs, reward, *_ = self.step(
+            {
+                _ACTION: np.asarray(
+                    options["reset_steps"][0][0][1].data["values"]
+                )
+            }
+        )
+        return obs, {
+            "reward": reward,
+            "episode_started_s": 0.0,
+            "episode_elapsed_s": 0.0,
+        }
 
     def step(
         self, action: dict[str, np.ndarray]
@@ -483,7 +502,13 @@ class _WaveEnv:
             joints[2] += self.moved_deg
         observation = {_FORCES: np.array([lift, drag]), _JOINTS: joints}
         ended = n > self.episode_steps
-        return observation, lift / drag, False, ended, {}
+        return (
+            observation,
+            lift / drag,
+            False,
+            ended,
+            {"episode_elapsed_s": (n - 1) / 30.0},
+        )
 
     def finish_run(self) -> None:
         self.finished = True
@@ -550,14 +575,31 @@ def _launch(
 
     monkeypatch.setattr(unsteady_search, "RecordedReadings", readings)
     # The fake environment ignores both configs.
-    unsteady_search.launch_unsteady_search_agent(
-        config, agents_config=cast(Any, None), network_config=cast(Any, None)
-    )
+    scope = "flowgames.experiments.open_loop_optimization"
+    handler = f"test-unsteady:{run}"
+    gg.attach(gg.LocalStorageHandler(run, name=handler), scopes=[scope])
+    try:
+        unsteady_search.launch_unsteady_search_agent(
+            config,
+            agents_config=cast(Any, None),
+            network_config=cast(Any, None),
+        )
+    finally:
+        gg.detach(handler, scope)
+        gg.finish()
     assert opened in (
         [],
         [str(run / "log.jsonl")],
     ), f"The search reads the run's raw log, got {opened}"
     return run
+
+
+@pytest.fixture
+def report_logger(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Capture scalar progress metrics emitted by the agent."""
+    logger = MagicMock()
+    monkeypatch.setattr(unsteady_search.unsteady, "logger", logger)
+    return logger
 
 
 def _sent_pose(episode: list[np.ndarray]) -> list[float]:
@@ -567,7 +609,7 @@ def _sent_pose(episode: list[np.ndarray]) -> list[float]:
 
 
 def test_the_search_starts_blind_and_measures_each_pose_in_an_episode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, report_logger: MagicMock
 ) -> None:
     """2 random poses, then 2 picks by lift's spread; each its own episode.
 
@@ -578,7 +620,7 @@ def test_the_search_starts_blind_and_measures_each_pose_in_an_episode(
 
     run = _launch(monkeypatch, tmp_path, env, budget=4, init_size=2)
 
-    trials = campaign.read_trials(run)
+    trials = foil_config.read_trials(run)
     assert [t.extra["acquisition_mode"] for t in trials] == [
         "init",
         "init",
@@ -595,40 +637,60 @@ def test_the_search_starts_blind_and_measures_each_pose_in_an_episode(
         assert math.isfinite(
             trial.scores["lift_log_spread"]
         ), f"Modelled: {trial.scores}"
-    for name in ("progress.csv",):
-        assert (run / name).is_file(), f"The search's {name} is missing"
+    assert (
+        len(
+            [
+                call
+                for call in report_logger.scalar.call_args_list
+                if call.args[0] == "spread/modelled"
+            ]
+        )
+        == 4
+    ), "Log every episode"
     assert env.closed, "The agent closes its environment once the run is over"
 
 
 def test_an_episode_whose_joint_moved_is_recorded_but_left_out(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, report_logger: MagicMock
 ) -> None:
     """Joint 3 2 deg off in the first: kept and marked; the search goes on."""
     env = _WaveEnv(episode_steps=6, episodes=4, moved_episode=0)
 
     run = _launch(monkeypatch, tmp_path, env, budget=4, init_size=3)
 
-    trials = campaign.read_trials(run)
+    trials = foil_config.read_trials(run)
     assert len(trials) == 4, f"Every episode recorded, got {len(trials)}"
     first = trials[0].scores
     assert first["joint_error_deg"] == pytest.approx(2.0), f"Got {first}"
     assert math.isnan(first["lift_log_spread"]), f"Left out: {first}"
     assert math.isfinite(first["lift_spread_mn"]), f"Its spread kept: {first}"
-    with (run / "progress.csv").open() as f:
-        modelled = [row["modelled"] for row in csv.DictReader(f)]
-    assert modelled == ["0", "1", "1", "1"], f"Marked: {modelled}"
+    modelled = [
+        call.args[1]
+        for call in report_logger.scalar.call_args_list
+        if call.args[0] == "spread/modelled"
+    ]
+    assert modelled == [0, 1, 1, 1], f"Marked: {modelled}"
 
 
 def test_a_run_over_during_the_search_keeps_its_episodes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, report_logger: MagicMock
 ) -> None:
     """3 of 4 episodes measured: kept and reported."""
     env = _WaveEnv(episode_steps=6, episodes=3)
 
     run = _launch(monkeypatch, tmp_path, env, budget=4, init_size=2)
 
-    assert len(campaign.read_trials(run)) == 3, "The 3 measured kept"
-    assert (run / "progress.csv").is_file(), "and their progress drawn"
+    assert len(foil_config.read_trials(run)) == 3, "The 3 measured kept"
+    assert (
+        len(
+            [
+                call
+                for call in report_logger.scalar.call_args_list
+                if call.args[0] == "spread/modelled"
+            ]
+        )
+        == 3
+    ), "Log completed episodes"
     assert env.closed, "The agent closes its environment"
 
 
@@ -646,14 +708,14 @@ def test_the_search_finishes_without_extra_episodes(
 
 
 def test_a_run_over_before_its_first_episode_leaves_no_report(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, report_logger: MagicMock
 ) -> None:
     """Nothing measured, nothing to report; the environment is closed."""
     env = _WaveEnv(episode_steps=6, episodes=0)
 
-    run = _launch(monkeypatch, tmp_path, env, budget=4, init_size=2)
+    _launch(monkeypatch, tmp_path, env, budget=4, init_size=2)
 
-    assert not (run / "progress.csv").exists(), "No episode, no report"
+    assert not report_logger.scalar.called, "No episode, no report"
     assert env.closed, "The agent closes its environment"
 
 

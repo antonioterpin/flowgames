@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,7 +34,7 @@ class RecordedReadings:
         """
         if not fields or len(set(fields)) != len(fields):
             raise ValueError("fields must contain distinct metric keys")
-        if not math.isfinite(wait_s) or wait_s <= 0:
+        if not np.isfinite(wait_s) or wait_s <= 0:
             raise ValueError("wait_s must be finite and positive")
         self.path = Path(path)
         self.fields = tuple(fields)
@@ -53,7 +52,7 @@ class RecordedReadings:
         episodes remain buffered for the next call. No filter history crosses
         episode boundaries.
         """
-        if not math.isfinite(start_s):
+        if not np.isfinite(start_s):
             raise ValueError("episode requires a finite start_s")
         deadline = time.monotonic() + self.wait_s
         while True:

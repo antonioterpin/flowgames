@@ -1,87 +1,64 @@
-"""Progress reports for the BEACON force-fluctuation objective.
-
-Tables include measured spreads, joint tracking errors, model
-inclusion and the model's current best posterior mean.
-"""
+"""Scalar progress and a final summary of force-fluctuation searches."""
 
 from __future__ import annotations
 
-import csv
-import math
 from collections.abc import Sequence
 from pathlib import Path
 
-from experiments.open_loop_optimization.foil_v1 import campaign
+import goggles as gg
+import numpy as np
+
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.open_loop_optimization.shared.solvers.base import (
     TeamScores,
     Trial,
 )
 
-__all__ = ["OBJECTIVE", "describe", "progress_line", "write_report"]
-
-# The search's objective, as campaign.OBJECTIVES names it.
 OBJECTIVE = "lift_spread"
-_PROGRESS_FIELDS: tuple[str, ...] = (
-    "episode",
-    "trial_id",
-    "lift_spread_mn",
-    "drag_spread_mn",
-    "lift_mn",
-    "drag_mn",
-    "lift_to_drag",
-    "joint_error_deg",
-    "modelled",
-    "largest_lift_spread_mn",
-    "best_by_mean_mn",
+logger = gg.get_logger(
+    __name__,
+    scope="flowgames.experiments.open_loop_optimization.unsteady",
+    with_metrics=True,
 )
 
-Row = dict[str, float | int | str]
+
+def log_report(trials: Sequence[Trial]) -> None:
+    """Log measured scores and running best values at each trial step."""
+    largest = np.nan
+    for step, trial in enumerate(trials, start=1):
+        modelled = _modelled(trial.scores)
+        spread = float(trial.scores.get("lift_spread_mn", np.nan))
+        if modelled and (np.isnan(largest) or spread > largest):
+            largest = spread
+        for name, value in trial.scores.items():
+            logger.scalar(f"spread/{name}", value, step=step)
+        logger.scalar("spread/modelled", int(modelled), step=step)
+        logger.scalar("spread/largest_lift_spread_mn", largest, step=step)
+        logger.scalar("spread/best_by_mean_mn", _best_by_mean(trial), step=step)
 
 
-def write_report(out_dir: Path, trials: Sequence[Trial]) -> list[Row]:
-    """Write the search's progress table.
-
-    Args:
-        out_dir: The search's folder.
-        trials: The search's trials, in order.
-
-    Returns:
-        The progress table's rows, one per episode.
-    """
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    rows = _progress(trials)
-    _write_progress(out_dir / "progress.csv", rows)
-    return rows
-
-
-def describe(rows: Sequence[Row], out_dir: Path) -> str:
-    """One line on the search: its largest spread and where its files are.
-
-    Args:
-        rows: The progress table's rows.
-        out_dir: The search's folder.
-
-    Returns:
-        The line.
-    """
-    modelled = [r for r in rows if int(r["modelled"])]
+def describe(trials: Sequence[Trial], out_dir: Path) -> str:
+    """Summarize the best eligible measurement and posterior estimate."""
+    modelled = [(i, t) for i, t in enumerate(trials, 1) if _modelled(t.scores)]
     largest = max(
-        modelled, key=lambda r: float(r["lift_spread_mn"]), default=None
+        modelled,
+        key=lambda item: item[1].scores["lift_spread_mn"],
+        default=None,
     )
-    by_mean = float(rows[-1]["best_by_mean_mn"]) if rows else math.nan
+    by_mean = _best_by_mean(trials[-1]) if trials else np.nan
     return (
-        f"[unsteady] {len(rows)} episodes, {len(rows) - len(modelled)} left "
-        "out"
+        f"[unsteady] {len(trials)} episodes, "
+        f"{len(trials) - len(modelled)} left out"
         + (
-            f": largest lift spread {float(largest['lift_spread_mn']):.2f} mN "
-            f"at episode {largest['episode']}"
+            ": largest lift spread "
+            f"{largest[1].scores['lift_spread_mn']:.2f} mN "
+            f"at episode {largest[0]}"
             if largest
             else ""
         )
         + (
             f"; the model's best by its mean {by_mean:.2f} mN"
-            if math.isfinite(by_mean)
+            if np.isfinite(by_mean)
             else ""
         )
         + f"; files in {out_dir}"
@@ -89,15 +66,7 @@ def describe(rows: Sequence[Row], out_dir: Path) -> str:
 
 
 def progress_line(scores: TeamScores) -> str:
-    """An episode's lift spread for its progress line, and why it was out.
-
-    Args:
-        scores: The episode's scores.
-
-    Returns:
-        Its lift spread, mN, and, if it was left out of the model, the
-        joint error that left it out.
-    """
+    """Describe one episode's spread and any tracking rejection."""
     line = f"lift spread {float(scores['lift_spread_mn']):.2f} mN"
     if not _modelled(scores):
         line += (
@@ -109,50 +78,14 @@ def progress_line(scores: TeamScores) -> str:
 
 
 def _modelled(scores: TeamScores) -> bool:
-    """Whether BEACON modelled the episode: both its outputs finite."""
+    """Whether both objective outputs can enter model fitting."""
     return all(
-        math.isfinite(float(scores.get(o, math.nan)))
-        for o in campaign.SPREAD_OUTPUTS
+        np.isfinite(scores.get(key, np.nan))
+        for key in foil_config.SPREAD_OUTPUTS
     )
 
 
-def _progress(trials: Sequence[Trial]) -> list[Row]:
-    """One row per episode: its scores, whether modelled, the bests."""
-    rows: list[Row] = []
-    largest = math.nan
-    for number, trial in enumerate(trials, start=1):
-        scores = trial.scores
-        modelled = _modelled(scores)
-        spread = float(scores.get("lift_spread_mn", math.nan))
-        if modelled and (math.isnan(largest) or spread > largest):
-            largest = spread
-        leader = trial.extra.get("best_by_mean") or {}
-        rows.append(
-            {
-                "episode": number,
-                "trial_id": trial.trial_id,
-                "lift_spread_mn": spread,
-                "drag_spread_mn": float(scores.get("drag_spread_mn", math.nan)),
-                "lift_mn": float(scores.get("lift_mn", math.nan)),
-                "drag_mn": float(scores.get("drag_mn", math.nan)),
-                "lift_to_drag": float(scores.get("lift_to_drag", math.nan)),
-                "joint_error_deg": float(
-                    scores.get("joint_error_deg", math.nan)
-                ),
-                "modelled": int(modelled),
-                "largest_lift_spread_mn": largest,
-                # The model's best log spread, back in mN.
-                "best_by_mean_mn": math.exp(
-                    float(leader.get("objective", math.nan))
-                ),
-            }
-        )
-    return rows
-
-
-def _write_progress(path: Path, rows: Sequence[Row]) -> None:
-    """Writes the progress table."""
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=_PROGRESS_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
+def _best_by_mean(trial: Trial) -> float:
+    """Convert the posterior's log-spread estimate to mN."""
+    leader = trial.extra.get("best_by_mean") or {}
+    return float(np.exp(leader.get("objective", np.nan)))

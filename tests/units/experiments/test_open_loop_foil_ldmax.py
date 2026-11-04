@@ -30,35 +30,38 @@ def test_objective_report_keeps_failed_trials_without_selecting_them(
     ]
     logger = MagicMock()
     monkeypatch.setattr(ldmax, "logger", logger)
-    rows = ldmax.log_report(trials)
-    exported = logger.artifact.call_args.args[0]
-    assert not list(tmp_path.iterdir()), "Goggles owns persistence"
-    assert [row["trial_id"] for row in exported] == [
-        t.trial_id for t in trials
-    ], "Keep all trial IDs"
-    assert [row["best_lift_to_drag"] for row in rows] == [
+    ldmax.log_report(trials)
+    metrics = {}
+    for call in logger.scalar.call_args_list:
+        metrics.setdefault(call.args[0], []).append(call.args[1])
+    assert metrics["objective/best_lift_to_drag"] == [
         5.0,
         5.0,
         6.0,
         6.0,
-    ], "Only finite scores can improve the result"
+    ], "Only finite scores improve the best"
     assert np.isnan(
-        rows[1]["lift_to_drag"]
+        metrics["objective/lift_to_drag"][1]
     ), "Missing measurements remain missing"
-    assert float(exported[-1]["best_by_mean"]) == pytest.approx(
+    assert metrics["objective/best_by_mean"][-1] == pytest.approx(
         5.5
-    ), "Preserve the solver's posterior estimate"
+    ), "Preserve the posterior estimate"
     assert "best L/D 6.00 at pose 3" in ldmax.describe(
-        rows, tmp_path
-    ), "Report the best measured pose"
+        trials, tmp_path
+    ), "Describe the best measured pose"
+    assert {call.kwargs["step"] for call in logger.scalar.call_args_list} == {
+        1,
+        2,
+        3,
+        4,
+    }, "Preserve trial alignment"
+    logger.artifact.assert_not_called()
 
 
 def test_an_interrupted_search_without_measurements_has_no_best_pose(
     tmp_path: Path,
 ) -> None:
     """An empty report must not invent an optimum."""
-    rows = ldmax.log_report([])
-    assert rows == [], "No completed measurements"
     assert "best L/D" not in ldmax.describe(
-        rows, tmp_path
+        [], tmp_path
     ), "No optimum is available"
