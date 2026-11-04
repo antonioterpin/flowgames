@@ -16,11 +16,11 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from experiments.replay.shared.agents.replay import launch_replay_agent
-from experiments.replay.shared.agents.replay.launcher import ReplayPolicy
+from experiments.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay.launcher import ReplayPolicy
 from tests.support.fake_portal import FakePortalClient
 
-_LAUNCHER = "experiments.replay.shared.agents.replay.launcher"
+_LAUNCHER = "experiments.shared.agents.replay.launcher"
 _MOTOR_ID = "7"
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
 
