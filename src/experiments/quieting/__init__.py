@@ -1,4 +1,4 @@
-"""Quieting simulation and Goggles data collection."""
+"""Quieting simulation and data collection."""
 
 import os
 

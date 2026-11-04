@@ -1,4 +1,4 @@
-"""Verified campaign episodes using the shared rollout and Goggles recorder."""
+"""Run and verify campaign episodes."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,8 +30,8 @@ def local_logging(root: Path, scope: str) -> Iterator[gg.GogglesLogger]:
         scope: Event tree to record.
 
     Yields:
-        Logger for the configured scope. Leaving the boundary drains Goggles
-        before the next stage reads its output. Producers receive this logger
+        Logger for the configured scope. Flush pending events before the
+        next stage reads its output. Producers receive this logger
         and do not configure or shut down handlers themselves.
     """
     try:
@@ -59,8 +59,8 @@ def run_episode(
 ) -> dict[str, Any]:
     """Run or verify a complete episode and save campaign report artifacts.
 
-    Goggles stores images, metrics, fields and metadata. Completion hashes
-    validate the event stream and its referenced media before episode reuse.
+    Completion hashes validate the event stream and its referenced media
+    before episode reuse.
     Partial attempts are overwritten under the run identity already verified
     by the stage runner.
     """

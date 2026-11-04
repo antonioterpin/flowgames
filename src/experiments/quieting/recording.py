@@ -1,4 +1,4 @@
-"""Goggles image pairs, physical diagnostics and actor measurements."""
+"""Record image pairs, physical diagnostics and actor measurements."""
 
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -26,7 +26,7 @@ def log_pair(
     save_images: bool = True,
     save_truth: bool = True,
 ) -> None:
-    """Record a completed pair through the standard Goggles media API."""
+    """Record a completed image pair and its measurements."""
     prefix = f"{prefix}/" if prefix else ""
     if save_images:
         if step == 1:
@@ -71,7 +71,7 @@ RECORDS = (
 
 
 def read_trajectory(root: Path) -> dict[str, Any]:
-    """Reconstruct per-pair arrays from the Goggles metric events."""
+    """Reconstruct per-pair arrays from recorded metric events."""
     events = [
         event
         for event in read_events(root)

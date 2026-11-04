@@ -286,7 +286,7 @@ generous for hardware, and each can be overridden independently:
 | `data_collection_timeout_s` | 120 s | An environment-local reset data-collection step reaching `ready` |
 
 Values must be positive finite numbers. On expiry, the environment logs a
-terminal Goggles error and timing metric. Component timeouts include the last
+terminal error and timing metric. Component timeouts include the last
 state/error, PID, and process liveness and mark the component `fatal`.
 Data-collection timeouts include the reset step, topic, and age of the last
 message. A failed episode transition requests normal bounded shutdown so

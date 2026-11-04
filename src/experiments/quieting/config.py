@@ -120,7 +120,7 @@ class Study:
 
 
 def from_config(raw: dict[str, Any]) -> Study:
-    """Construct the full study from resolved Hydra or Goggles settings."""
+    """Construct the full study from resolved settings."""
     task = dict(raw["task"])
     task["centers"] = tuple(tuple(c) for c in task["centers"])
     controller = dict(raw["controller"])
@@ -141,7 +141,7 @@ def from_config(raw: dict[str, Any]) -> Study:
 
 
 def load_study(path: Path) -> Study:
-    """Load the full study using Goggles' configuration loader."""
+    """Load the full study configuration."""
     return from_config(dict(gg.load_configuration(str(path))))
 
 
