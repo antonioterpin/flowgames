@@ -1,7 +1,7 @@
 """BEACON agent for foil control, with one fixed pose per episode.
 
 The standard environment runs on simulation or hardware. BEACON proposes
-joint angles; reset reaches and settles each pose before measurement begins.
+joint angles; the reset reaches and settles at each pose before its episode.
 Completed trials are logged before the next proposal is selected.
 """
 
@@ -36,6 +36,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
@@ -51,6 +52,7 @@ def pose_evaluator(
     env: Any,
     *,
     action_topic: str,
+    actuator_node: str,
     forces_topic: str,
     max_angle_deg: Sequence[float] | np.ndarray | None = None,
 ) -> EpisodeEvaluator:
@@ -59,6 +61,7 @@ def pose_evaluator(
     Args:
         env: The standard experiment environment.
         action_topic: Topic accepting normalized joint angles.
+        actuator_node: Component receiving candidate reset commands.
         forces_topic: Observation topic carrying lift and drag in mN.
         max_angle_deg: Per-joint normalization scales from the actuator config.
 
@@ -91,7 +94,21 @@ def pose_evaluator(
         env,
         policy=policy,
         summarize=summarize,
-        reset_options=lambda params: {"pose": policy(params)[action_topic]},
+        reset_steps=lambda params: [
+            [
+                (
+                    actuator_node,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "position",
+                            "values": policy(params)[action_topic],
+                            "wait": True,
+                        },
+                    ),
+                )
+            ]
+        ],
     )
 
 
@@ -131,6 +148,7 @@ def launch_beacon_agent(
         evaluator = pose_evaluator(
             env,
             action_topic=action_topic,
+            actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
             max_angle_deg=np.asarray(foil.max_angle_deg),
         )
@@ -141,7 +159,7 @@ def launch_beacon_agent(
                 "Run ended before the search completed. "
                 "Completed evaluations have been saved."
             )
-        _report(artifacts_dir, settings.init_size)
+        _report(artifacts_dir)
     finally:
         try:
             env.finish_run()
@@ -149,12 +167,11 @@ def launch_beacon_agent(
             env.close()
 
 
-def _report(artifacts_dir: Path, start_size: int) -> None:
+def _report(artifacts_dir: Path) -> None:
     """Write a boundary report when enough valid measurements are available.
 
     Args:
         artifacts_dir: Output directory containing ``trials.jsonl``.
-        start_size: Number of initial Latin-hypercube evaluations.
     """
     log = artifacts_dir / "trials.jsonl"
     trials = [
@@ -165,7 +182,6 @@ def _report(artifacts_dir: Path, start_size: int) -> None:
         log_boundary_report(
             trials=trials,
             outputs=list(foil_config.OUTPUTS),
-            start_size=start_size,
         )
     except ValueError as error:
         logger.warning(

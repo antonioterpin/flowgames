@@ -8,15 +8,10 @@
 
 ## Logging vs. `print`
 
-- Library code (`src/flowgames/`) MUST NOT print. Every message goes through a `goggles` logger, so it reaches the console, the JSONL log, and W&B alike.
-- Experiment drivers (`src/experiments/`) print to stdout for the messages that describe the **run itself** rather than the system under study:
-  - CLI headers and solver/trial summaries;
-  - lifecycle progress (`Setting up environment...`, `Shutting down...`, `reaping N spawned process(es)`);
-  - diagnostics interleaved with a relayed child process's stdout;
-  - machine-readable markers a parent process parses back (e.g. the team-scores marker in `open_loop_optimization`).
-- Everything an experiment **measures** still goes through `goggles`.
-
-Rationale: goggles handlers run in a dedicated host subprocess reached over a socket, so their console output is neither ordered against the driver's own stdout nor visible to an in-process capture (`capsys`). Driver messages also straddle the logger's lifetime--they are emitted before `gg.attach` and after `gg.finish`--and teardown reapers such as `_force_kill_spawned` in [`assemble.py`](../../src/experiments/viewer_demo/shared/assemble.py) SIGKILL whole process trees that can contain the goggles host. `print` is the only channel guaranteed to work at those points.
+- Components and experiment drivers emit measurements, progress and diagnostics through Goggles. Launchers attach the existing console and storage handlers before the first message and finish logging after their children stop.
+- Sensors emit readings; experiment launchers configure their storage handlers. Analysis tools consume the recorded data.
+- Keep stdout for command results, relayed subprocess output and machine-readable protocols such as the team-scores marker. These outputs are consumed directly by a user or another process.
+- Shutdown recovery may print when logging is unavailable. In particular, the reaper in [`assemble.py`](../../src/flowgames/environment/assemble.py) kills process trees that may contain the Goggles host. Recovery messages after logging shuts down go directly to stderr.
 
 ## Console handlers
 

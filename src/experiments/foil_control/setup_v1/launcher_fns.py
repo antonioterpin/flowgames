@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from experiments.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 
@@ -38,11 +39,12 @@ def _launch_beacon_agent(*args: Any, **kwargs: Any) -> None:
 # The learners' launchers are wrapped so stable_baselines3 and the DreamerV3
 # fork are imported only when their agent is launched, not when a run's
 # configs are built.
-launcher_fns: dict[str, Callable[..., None]] = {
+launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_actuator": launch_actuator,
     "launch_load_cell": launch_load_cell,
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": _launch_beacon_agent,
+    "launch_replay_agent": launch_replay_agent,
     "launch_oracle_agent": launch_oracle_agent,
 }

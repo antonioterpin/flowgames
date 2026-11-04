@@ -10,7 +10,11 @@ import numpy as np
 import portal
 from portal.client import Future
 
-from flowgames.environment.types import FlowGamesAction, FlowGamesFeedback
+from flowgames.environment.types import (
+    FlowGamesAction,
+    FlowGamesCmd,
+    FlowGamesFeedback,
+)
 from flowgames.environment.wrappers.utils import input_checks_env, require_array
 from flowgames.types import ActionValue, ObservationValue
 
@@ -204,6 +208,24 @@ class FlowGamesWrapperBase(ABC):
         else:
             raise ValueError("Unknown action type")
 
+        if "action_keys" in desc:
+            encode_values = encode
+
+            def encode_keyed(action: Any) -> dict[str, ActionValue]:
+                values = encode_values(action)[desc["topic"]]
+                return {
+                    desc["topic"]: {
+                        key: float(value)
+                        for key, value in zip(
+                            desc["action_keys"],
+                            require_array(values),
+                            strict=True,
+                        )
+                    }
+                }
+
+            encode = encode_keyed
+
         return space, encode
 
     def _process_observation(
@@ -336,9 +358,19 @@ class FlowGamesWrapperBase(ABC):
         Returns:
             Initial observation dict.
         """
-        if options is not None:
+        if options is not None and "reset_steps" in options:
+            steps = [
+                [
+                    (
+                        node,
+                        cmd.to_dict() if isinstance(cmd, FlowGamesCmd) else cmd,
+                    )
+                    for node, cmd in step
+                ]
+                for step in options["reset_steps"]
+            ]
             self._rpc_result(
-                self._client.prepare_episode(self.agent_id, options),
+                self._client.prepare_episode(self.agent_id, steps),
                 timeout=self.action_timeout,
             )
         # Wait for reset completion and the first episode observation.

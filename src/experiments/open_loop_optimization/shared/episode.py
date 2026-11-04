@@ -36,13 +36,13 @@ class EpisodeEvaluator:
         summarize: (
             Callable[[Sequence[EpisodeSample]], TeamScores] | None
         ) = None,
-        reset_options: Callable[[Params], dict[str, Any]] | None = None,
+        reset_steps: Callable[[Params], list] | None = None,
     ) -> None:
         """Configure actions, reset inputs and trajectory statistics."""
         self.env = env
         self.policy = policy
         self.summarize = summarize
-        self.reset_options = reset_options
+        self.reset_steps = reset_steps
 
     def __call__(self, params: Params) -> TeamScores:
         """Return mean reward and any requested trajectory statistics."""
@@ -55,7 +55,11 @@ class EpisodeEvaluator:
     def samples(self, params: Params) -> list[EpisodeSample]:
         """Collect rewards until completion, excluding the terminal repeat."""
         action = self.policy(params)
-        options = self.reset_options(params) if self.reset_options else None
+        options = (
+            {"reset_steps": self.reset_steps(params)}
+            if self.reset_steps
+            else None
+        )
         observation, info = self.env.reset(options=options)
         samples = []
         if info.get("reward") is not None:

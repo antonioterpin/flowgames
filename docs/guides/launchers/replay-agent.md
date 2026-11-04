@@ -24,7 +24,8 @@ The clock starts on the **first** `ready` tick (not at launch), so a warm-up pau
 
 ### End-of-trajectory behavior
 
-The trajectory clock re-anchors at every episode start (not-ready → ready transition), so each episode replays from `t=0`. Within an episode, when the trajectory is exhausted the behavior depends on `on_exhausted`:
+The trajectory clock re-anchors after an explicit `episode_done` signal,
+on the first ready observation of the next episode, so each episode replays from `t=0`. Within an episode, when the trajectory is exhausted the behavior depends on `on_exhausted`:
 
 - `"stop"` (default) -- go silent for the rest of the episode (emit nothing; the actuator holds its last received command). The agent stays alive across episodes and exits only when the run ends (`run_done`).
 - `"hold"` -- keep emitting the last command of the trajectory until the episode ends.
@@ -54,29 +55,25 @@ All values must be normalised commands in $[-1, 1]$; physical amplitude scaling 
 #### Required
 - `agent_id` (str): Unique agent identifier.
 - `action_topic` (str): Topic name on which actions are published.
-- `trajectory_path` (str): Path to the trajectory file.
-- `motor_ids` (list[int]): Actuator addresses (list index for v0, CAN ids for v1). Length must match `motor_names`.
+- `trajectory_path` (str) or `events` (mapping): A trajectory file or inline
+  per-motor `(position, value)` pairs; supply exactly one.
+- `motor_ids` (list[int]): Actuator addresses when using the default
+  `action_format: motor_ids`. Length must match `motor_names`.
 - `motor_names` (list[str]): Logical motor names as they appear in the trajectory file. Same order and length as `motor_ids`.
 
 #### Optional
 - `rate_hz` (float): Required for fixed-rate trajectories, must be omitted for per-event trajectories.
 - `on_exhausted` (str): `"stop"` (default), `"hold"`, or `"loop"`.
 
-### Examples
+### Reuse from an experiment
 
-#### Configuration example
+`action_format: vector` emits normalized arrays in `motor_names` order,
+for actuators that accept joint vectors, such as the foil.
+`clock: steps` indexes event positions by observation step; the default,
+`clock: elapsed`, uses monotonic elapsed seconds.
 
-```python
-config = {
-    "agent_id": "replay_0",
-    "action_topic": "motors.action",
-    "trajectory_path": "trajectories/run1.csv",
-    "motor_names": ["cyl_0", "cyl_1"],
-    "motor_ids": [11, 12],  # CAN ids in setup_v1
-    "rate_hz": 30.0,
-}
-```
-
-## Source
-
-[`src/experiments/replay/shared/agents/replay/launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/agents/replay/launcher.py)
+Replay uses the standard environment wrapper. The environment controls
+episode resets, duration and run completion. The
+replay clock restarts at each episode. The foil `agent=repeatability` preset
+supplies one constant action selected from a recorded search; positioning
+and settling take place in the environment's reset stages.

@@ -17,6 +17,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -30,10 +34,14 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
+    build_pose_replay_config,
     build_ppo_agent_config,
+    build_repeatability_agent_config,
     build_static_agent_config,
 )
-from experiments.foil_control.setup_v1.configs.network import NETWORK_CONFIG
+from experiments.foil_control.setup_v1.configs.network import (
+    NETWORK_CONFIG,
+)
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
@@ -48,8 +56,11 @@ from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.utils import main_process_timestamp
 
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
+
 EXPERIMENT_NAME: str = "foil_control"
 _LOG_TAG: str = "foil_control"
+
 
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset({"type", "max_episodes"})
@@ -139,9 +150,24 @@ def _agent_config(
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
         )
+    if agent_type == "replay":
+        if "beacon_run" in agent:
+            beacon_run = agent["beacon_run"]
+            if beacon_run is None:
+                raise ValueError("agent.beacon_run must name a measured run")
+            return build_repeatability_agent_config(
+                beacon_run=str(beacon_run),
+                foil_config=foil_config,
+                obs_polling_freq=obs_polling_freq,
+            )
+        return build_pose_replay_config(
+            obs_polling_freq=obs_polling_freq,
+            pose_deg=[float(angle) for angle in agent["pose_deg"]],
+            foil_config=foil_config,
+        )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'static' and 'beacon'."
+        "'dreamer', 'static', 'beacon' and 'replay'."
     )
 
 
@@ -187,12 +213,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
-    # The propellers alone: the agent commands the foil, not cylinders.
+    # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
-        prop_speeds_rpm=[
-            float(s) for s in config["propellers"]["prop_speeds_rpm"]
-        ],
+        prop_speeds_rpm=config["propellers"]["prop_speeds_rpm"],
         cylinder_ids=[],
         cylinder_max_rpm=0.0,
     )
@@ -211,9 +235,15 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=float(config["reset_settle_s"]),
+            reset_foil_targets=(
+                agent_config.get("pose_action")
+                if agent_type == "replay"
+                else None
+            ),
             reset_agent=(
                 Agents.AGENT_0 if agent_type in {"beacon", "static"} else None
             ),
+            reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
         ),
@@ -221,6 +251,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
+            **(
+                {"source_trial": agent_config["source_trial"]}
+                if "source_trial" in agent_config
+                else {}
+            ),
             "foil": {
                 "on_overcurrent": foil.on_overcurrent,
                 "max_overcurrent_trips": foil.max_overcurrent_trips,
@@ -239,12 +274,13 @@ def main(cfg: DictConfig) -> None:
     Args:
         cfg: Hydra config selecting the agent and the reward mode.
     """
+    attach_console()
     config = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
     output_dir = HydraConfig.get().runtime.output_dir
     run = build_run(config, output_dir=output_dir)
     if run.store_locally:
         attach_run_storage(output_dir, experiment=EXPERIMENT_NAME)
-    print(
+    progress.info(
         f"[{_LOG_TAG}] agent={run.wandb_extras['agent']} "
         f"mode={run.wandb_extras['mode']} run={run.training_run_name}"
     )

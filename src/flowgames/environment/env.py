@@ -11,7 +11,8 @@ import gc
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
@@ -52,8 +53,9 @@ from flowgames.environment.utils import (
     config_validation,
     convert_reset_spec_dicts_to_cmd,
     prepare_video,
-    reset_input_keys,
-    resolve_reset_inputs,
+    reset_step_agents,
+    validate_reset_command,
+    validate_reset_spec,
 )
 from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
@@ -62,7 +64,6 @@ from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
 from flowgames.utils import (
     POLLING_TIME_S,
     read_process_memory,
-    sleep_with_progress,
 )
 
 _MAX_LOG_VECTOR_SIZE = 64
@@ -81,6 +82,11 @@ class _DataCollectionProgress:
 
     metrics: dict[str, Any] = field(default_factory=dict)
     error: RuntimeError | None = None
+    active: bool = True
+
+
+class _ResetCancelledError(Exception):
+    """Shutdown interrupted reset before teardown can proceed."""
 
 
 # general dictionary to store loggers for each environment and agent by their
@@ -126,12 +132,6 @@ DONE_FLAG_DELIVERY_TIMEOUT_S = 2.0
 DEFAULT_COMPONENT_STARTUP_TIMEOUT_S = 180.0
 DEFAULT_COMPONENT_READY_TIMEOUT_S = 120.0
 DEFAULT_DATA_COLLECTION_TIMEOUT_S = 120.0
-
-# Valid commands for the environment node
-VALID_CMDS = [
-    "sleep",  # Sleep for a specified duration
-    "data_collection",  # Data collection with custom function
-]
 
 
 class FlowGamesEnvironment(FlowGamesNode):
@@ -224,8 +224,14 @@ class FlowGamesEnvironment(FlowGamesNode):
         self.process_launcher_fns: dict[str, Callable] = launcher_fns
         self.reward_fns: dict[str, Callable] = reward_fns
         self.command_topics: dict[str, str] = config["command_topics"]
-        self.reset_spec: list[list[tuple[str, FlowGamesCmd]]] = (
-            convert_reset_spec_dicts_to_cmd(config["reset_spec"])
+        self.reset_spec: list = convert_reset_spec_dicts_to_cmd(
+            config["reset_spec"]
+        )
+        self.agent_reset_timeout_s = float(
+            config.get("agent_reset_timeout_s", 120.0)
+        )
+        self.reset_command_validators = config.get(
+            "reset_command_validators", {}
         )
         self.info_topic: str = config["info_topic"]
         self.first_episode_number: int = config["first_episode_number"]
@@ -366,7 +372,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             threading.Event()
         )  # do NOT accept new RPC work while shutting down
         self._rpc_calls_active = (
-            0  # number of perform_action/get_obs currently executing
+            0  # number of active RPC calls and reset executions
         )
         self._rpc_calls_lock: _thread.LockType = (
             threading.Lock()
@@ -401,7 +407,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Episode readiness coordination prevents new_episode() from starting
         # until all agents poll after observing the episode_done flag.
-        self._reset_inputs: dict[str, dict[str, Any]] = {}
+        self._reset_steps: dict[str, list] = {}
         self._episode_ready_agents: set[str] = set()
         self._episode_ready_condition = threading.Condition()
 
@@ -734,147 +740,196 @@ class FlowGamesEnvironment(FlowGamesNode):
             )
         agents_startup_time = time.perf_counter() - start_time_agents
 
-        # Reset all components to ensure they are in the right initial state
-        self.reset()
+        with self._episode_startup() as active:
+            if not active:
+                return
+            # Reset all components to ensure they are in the right initial state
+            self.reset()
+            if self._shutdown_requested.is_set() or self._closing.is_set():
+                return
+
+            # Polls made during reset count because readiness means reaching the
+            # observation boundary, not receiving post-reset episode data. Wait
+            # before creating the episode clock so agent initialization time is
+            # not included in episode 0.
+            self._wait_for_episode_readiness()
+            if self._shutdown_requested.is_set() or self._closing.is_set():
+                return
+
+            logger.info("Sending start_episode to all components.")
+            self._suspend_episode_gc()
+            # Single-episode runs never reach a reset boundary, so sample the
+            # components here, once they are up and after the collection.
+            self._log_process_memory()
+            episode_start_time = time.perf_counter()
+            self._t0_episode = episode_start_time
+            start_episode_cmd = FlowGamesCmd(
+                command="start_episode",
+                data={"episode_start_time": episode_start_time},
+            )
+            start_episode_transition_start = time.perf_counter()
+            self._dispatch_component_command(
+                cmd=start_episode_cmd, wait_for_ready=True
+            )
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values={
+                    "start_ep_cmd_s": time.perf_counter()
+                    - start_episode_transition_start
+                },
+            )
+
+            # Environment setup complete
+            log_dict = {
+                "env_setup_s": time.perf_counter() - start_time_setup,
+                "components_startup_s": components_startup_time,
+                "components_ready_s": components_ready_time,
+                "agents_startup_s": agents_startup_time,
+            }
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values=log_dict,
+            )
+            logger.info("FlowGames environment setup complete.")
+            self._log_lifecycle_banner(
+                f"EPISODE {self.current_episode_number} START"
+            )
+
+            # Resume RPC calls after setup completes
+            # Start episodic custom_step right before enabling RPC calls.
+            self._resume_episode_transition()
+
+    @contextmanager
+    def _episode_startup(self) -> Iterator[bool]:
+        """Keep teardown waiting until reset, publication and resume finish."""
+        with self._rpc_calls_drained:
+            active = not (
+                self._shutdown_requested.is_set() or self._closing.is_set()
+            )
+            if active:
+                self._rpc_calls_active += 1
+        try:
+            yield active
+        except _ResetCancelledError:
+            loggers[self.name].summary.info(
+                "Episode startup cancelled by shutdown."
+            )
+        finally:
+            if active:
+                with self._rpc_calls_drained:
+                    self._rpc_calls_active -= 1
+                    self._rpc_calls_drained.notify_all()
+
+    def _raise_if_reset_cancelled(self) -> None:
+        """Stop reset work as soon as shutdown has been requested."""
         if self._shutdown_requested.is_set() or self._closing.is_set():
-            return
-
-        # Polls made during reset count because readiness means reaching the
-        # observation boundary, not receiving post-reset episode data. Wait
-        # before creating the episode clock so agent initialization time is
-        # not included in episode 0.
-        self._wait_for_episode_readiness()
-
-        logger.info(
-            "Sending start_episode command to all components to begin episode."
-        )
-        self._suspend_episode_gc()
-        # Single-episode runs never reach a reset boundary, so sample the
-        # components here, once they are up and after the collection.
-        self._log_process_memory()
-        episode_start_time = time.perf_counter()
-        self._t0_episode = episode_start_time
-        start_episode_cmd = FlowGamesCmd(
-            command="start_episode",
-            data={"episode_start_time": episode_start_time},
-        )
-        start_episode_transition_start = time.perf_counter()
-        self._dispatch_component_command(
-            cmd=start_episode_cmd, wait_for_ready=True
-        )
-        self._log(
-            logger_id=self.name,
-            level="summary",
-            prefix="timing",
-            values={
-                "start_ep_cmd_s": time.perf_counter()
-                - start_episode_transition_start
-            },
-        )
-
-        # Environment setup complete
-        log_dict = {
-            "env_setup_s": time.perf_counter() - start_time_setup,
-            "components_startup_s": components_startup_time,
-            "components_ready_s": components_ready_time,
-            "agents_startup_s": agents_startup_time,
-        }
-        self._log(
-            logger_id=self.name,
-            level="summary",
-            prefix="timing",
-            values=log_dict,
-        )
-        logger.info("FlowGames environment setup complete.")
-        self._log_lifecycle_banner(
-            f"EPISODE {self.current_episode_number} START"
-        )
-
-        # Resume RPC calls after setup completes
-        # Start episodic custom_step right before enabling RPC calls.
-        self._resume_episode_transition()
+            raise _ResetCancelledError
 
     def reset(self) -> None:
-        """Reset all component processes to their initial state.
-
-        This method guarantees:
-        - All components are sent the appropriate reset commands in the correct
-        order as specified by reset_spec.
-        - All components report ready before reset() returns, ensuring the
-        environment is fully reset.
-        - If any component reports a fatal error during reset, a RuntimeError
-        is
-        raised with the error details.
-        """
-        logger = loggers[self.name].summary
-        logger.info("Resetting the FlowGames environment.")
-        start_time_reset = time.perf_counter()
-
-        self._wait_for_episode_readiness(for_reset=True)
-        if self._shutdown_requested.is_set() or self._closing.is_set():
-            return
-        for step_idx, step in enumerate(self.reset_spec):
-            logger.info(
-                f"Reset step {step_idx}: dispatching {len(step)} command(s)."
+        """Run fixed steps and wait at each agent insertion point."""
+        with self._rpc_calls_drained:
+            if self._shutdown_requested.is_set() or self._closing.is_set():
+                return
+            # Teardown drains reset work alongside active RPC calls.
+            self._rpc_calls_active += 1
+        try:
+            validate_reset_spec(
+                self.reset_spec,
+                command_nodes=set(self.command_topics) | {self.name},
+                agents=set(self.agents_config.agents),
+                env_node_name=self.name,
+                command_validators=self.reset_command_validators,
             )
-            nodes_dispatched_in_step: set[str] = set()
-
-            for node_name, template in step:
-                cmd = FlowGamesCmd(
-                    command=template.command,
-                    data=resolve_reset_inputs(
-                        template.data, self._reset_inputs
-                    ),
+            started = time.perf_counter()
+            step_idx = 0
+            for entry in self.reset_spec:
+                self._raise_if_reset_cancelled()
+                steps = (
+                    self._wait_for_reset_steps(entry["from_agent"])
+                    if isinstance(entry, dict)
+                    else [entry]
                 )
-                # If this node was already dispatched in this step,
-                # wait for it to become ready before sending another command.
-                if node_name in nodes_dispatched_in_step:
-                    logger.info(
-                        f"Node '{node_name}' already dispatched in step "
-                        f"{step_idx}; "
-                        "waiting for it to become ready before re-dispatching."
-                    )
-                    self._wait_for_component_ready(node_name)
+                for step in steps:
+                    self._execute_reset_step(step, step_idx)
+                    step_idx += 1
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values={"env_reset_s": time.perf_counter() - started},
+            )
+        except _ResetCancelledError:
+            loggers[self.name].summary.info("Reset cancelled by shutdown.")
+        finally:
+            with self._rpc_calls_drained:
+                self._rpc_calls_active -= 1
+                self._rpc_calls_drained.notify_all()
 
-                if node_name == self.name:
-                    # Environment-local command (e.g. sleep)
-                    self._execute_local_command(cmd, step_idx)
-                else:
-                    # Component command, set status to processing and publish
-                    cmd_topic = self.command_topics[node_name]
+    def _execute_reset_step(self, step: list, step_idx: int) -> None:
+        """Dispatch a reset step and wait for its components to become ready."""
+        dispatched: set[str] = set()
+        for node_name, cmd in step:
+            self._raise_if_reset_cancelled()
+            if node_name in dispatched:
+                self._wait_for_component_ready(
+                    node_name, cancel_on_shutdown=True
+                )
+            if node_name == self.name:
+                self._execute_local_command(cmd, step_idx)
+            else:
+                # Serialize publication with shutdown requests and close().
+                with self._rpc_calls_drained:
+                    self._raise_if_reset_cancelled()
                     with self.state_lock:
-                        if self.state.component_status[node_name].state in (
-                            "fatal",
-                            "terminated",
-                        ):
-                            state = self.state.component_status[node_name].state
+                        status = self.state.component_status[node_name]
+                        if status.state in ("fatal", "terminated"):
                             raise RuntimeError(
                                 f"Component '{node_name}' is in state "
-                                f"'{state}' and cannot be reset."
+                                f"'{status.state}' and cannot be reset."
                             )
                         self.state = self.state.set_component_status(
                             node_name, ComponentStatus(state="processing")
                         )
-                    logger.info(
-                        f"Publishing cmd '{cmd.command}' to '{node_name}' "
-                        f"on topic '{cmd_topic}'."
+                    self.publish(self.command_topics[node_name], cmd.to_dict())
+                    dispatched.add(node_name)
+        for node_name in dispatched:
+            self._wait_for_component_ready(node_name, cancel_on_shutdown=True)
+        self._raise_if_reset_cancelled()
+
+    def _wait_for_reset_steps(self, agent_id: str) -> list:
+        """Wait only for the agent whose insertion point has been reached."""
+        started = time.perf_counter()
+        deadline = started + self.agent_reset_timeout_s
+        with self._episode_ready_condition:
+            while agent_id not in self._reset_steps:
+                self._raise_if_reset_cancelled()
+                process = self.state.processes.get(agent_id)
+                if process is None or not process.running:
+                    raise RuntimeError(
+                        f"Reset requires running agent '{agent_id}'."
                     )
-                    self.publish(cmd_topic, cmd.to_dict())
-                    nodes_dispatched_in_step.add(node_name)
-
-            # Wait for all components dispatched in this step to become ready
-            for node_name in nodes_dispatched_in_step:
-                self._wait_for_component_ready(node_name)
-            logger.info(f"Reset step {step_idx} complete.")
-
-        log_dict = {"env_reset_s": time.perf_counter() - start_time_reset}
-        self._log(
-            logger_id=self.name,
-            level="summary",
-            prefix="timing",
-            values=log_dict,
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+                self._episode_ready_condition.wait(timeout=min(0.1, remaining))
+            else:
+                self._raise_if_reset_cancelled()
+                return self._reset_steps[agent_id]
+        message = (
+            f"Timed out waiting for reset steps from agent '{agent_id}' "
+            f"after {self.agent_reset_timeout_s:.2f}s."
         )
-        logger.info("FlowGames environment reset complete.")
+        self._lifecycle_error = message
+        self._log_wait_timeout(
+            message=message,
+            metric_name="agent_reset_timeout_s",
+            elapsed_s=time.perf_counter() - started,
+        )
+        raise RuntimeError(message)
 
     def _component_wait_context(
         self, node_name: str, status: ComponentStatus
@@ -1020,11 +1075,14 @@ class FlowGamesEnvironment(FlowGamesNode):
                 last_log_time = now
             time.sleep(POLLING_TIME_S)
 
-    def _wait_for_component_ready(self, node_name: str) -> None:
+    def _wait_for_component_ready(
+        self, node_name: str, *, cancel_on_shutdown: bool = False
+    ) -> None:
         """Block until the component reports ``'ready'`` status.
 
         Args:
             node_name: Name of the component to wait for.
+            cancel_on_shutdown: Interrupt reset waits when shutdown begins.
 
         Raises:
             RuntimeError: If the component enters a fatal or terminated state.
@@ -1037,6 +1095,8 @@ class FlowGamesEnvironment(FlowGamesNode):
         deadline = started + self.component_ready_timeout_s
         last_log_time = started
         while True:
+            if cancel_on_shutdown:
+                self._raise_if_reset_cancelled()
             status = self.state.component_status[node_name]
             running = self.state.processes[node_name].running
             if status.state == "ready":
@@ -1097,20 +1157,24 @@ class FlowGamesEnvironment(FlowGamesNode):
         dispatched: set[str] = set()
 
         for process_name, cmd_topic in self.command_topics.items():
-            with self.state_lock:
-                self.state = self.state.set_component_status(
-                    process_name, ComponentStatus(state="processing")
+            with self._rpc_calls_drained:
+                self._raise_if_reset_cancelled()
+                with self.state_lock:
+                    self.state = self.state.set_component_status(
+                        process_name, ComponentStatus(state="processing")
+                    )
+                logger.debug(
+                    f"Publishing '{cmd.command}' to '{process_name}' on topic "
+                    f"'{cmd_topic}'."
                 )
-            logger.debug(
-                f"Publishing '{cmd.command}' to '{process_name}' on topic "
-                f"'{cmd_topic}'."
-            )
-            self.publish(cmd_topic, cmd.to_dict())
-            dispatched.add(process_name)
+                self.publish(cmd_topic, cmd.to_dict())
+                dispatched.add(process_name)
 
         if wait_for_ready:
             for process_name in dispatched:
-                self._wait_for_component_ready(process_name)
+                self._wait_for_component_ready(
+                    process_name, cancel_on_shutdown=True
+                )
 
     def _execute_local_command(self, cmd: FlowGamesCmd, step_idx: int) -> None:
         """Execute an environment-local command during reset.
@@ -1124,19 +1188,21 @@ class FlowGamesEnvironment(FlowGamesNode):
         """
         logger = loggers[self.name].summary
 
-        if cmd.command not in VALID_CMDS:
-            raise ValueError(
-                f"Unknown environment command '{cmd.command}'. "
-                f"Valid commands are: {VALID_CMDS}. "
-                f"Error in reset_spec step {step_idx}."
-            )
+        self._raise_if_reset_cancelled()
+        validate_reset_command(cmd, local=True)
 
         if cmd.command == "data_collection":
             self._execute_data_collection(cmd, step_idx)
         elif cmd.command == "sleep":
             duration = cmd.data.get("duration", 0)
             logger.info(f"Environment sleeping for {duration}s.")
-            sleep_with_progress(duration, desc="Env reset sleep")
+            deadline = time.perf_counter() + duration
+            while True:
+                self._raise_if_reset_cancelled()
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+                self._shutdown_requested.wait(timeout=min(0.05, remaining))
 
     def _execute_data_collection(
         self, cmd: FlowGamesCmd, step_idx: int
@@ -1185,14 +1251,16 @@ class FlowGamesEnvironment(FlowGamesNode):
                 started=started,
                 progress=progress,
             )
-            self._complete_data_collection(
-                topic=topic,
-                step_idx=step_idx,
-                started=started,
-                metrics=progress.metrics,
-            )
         finally:
-            self._data_collection_callbacks.pop(topic, None)
+            with self.state_lock:
+                progress.active = False
+                self._data_collection_callbacks.pop(topic, None)
+        self._complete_data_collection(
+            topic=topic,
+            step_idx=step_idx,
+            started=started,
+            metrics=progress.metrics,
+        )
 
     def _make_data_collection_callback(
         self,
@@ -1221,7 +1289,12 @@ class FlowGamesEnvironment(FlowGamesNode):
             """
             try:
                 with self.state_lock:
-                    if self.state.extra.get("ready", False):
+                    if (
+                        not progress.active
+                        or self._shutdown_requested.is_set()
+                        or self._closing.is_set()
+                        or self.state.extra.get("ready", False)
+                    ):
                         return
                     result = collection_fn(self.state, message)
                     if (
@@ -1268,6 +1341,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         deadline = started + self.data_collection_timeout_s
         last_log_time = time.perf_counter()
         while True:
+            self._raise_if_reset_cancelled()
             if progress.error is not None:
                 self._lifecycle_error = str(progress.error)
                 logger.error(str(progress.error))
@@ -1377,7 +1451,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             self._episode_done_seen_agents.clear()
         with self._episode_ready_condition:
             self._episode_ready_agents.clear()
-            self._reset_inputs = {}
+            self._reset_steps = {}
 
         # Block new RPC calls and topic processing immediately. Publish the
         # startup semantics together with the transition flag so get_obs()
@@ -1479,6 +1553,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         """
         logger = loggers[self.name].summary
         with self._rpc_calls_drained:
+            self._raise_if_reset_cancelled()
             # Clear both pieces of transition state atomically so get_obs()
             # cannot apply startup semantics after RPC traffic is resumed.
             self._startup_transition = False
@@ -1551,27 +1626,18 @@ class FlowGamesEnvironment(FlowGamesNode):
             f"(waited {time.perf_counter() - wait_start:.2f}s)."
         )
 
-    def _wait_for_episode_readiness(self, *, for_reset: bool = False) -> None:
-        """Wait for reset inputs or managed agents' observation requests."""
-        required = (
-            set(reset_input_keys(self.reset_spec))
-            if for_reset
-            else {
-                agent_id
-                for agent_id in self.agents_config.agents
-                if self.process_configs.get(agent_id, {}).get("type") == "agent"
-            }
-        )
+    def _wait_for_episode_readiness(self) -> None:
+        """Wait for managed agents' initial observation requests."""
+        required = {
+            agent_id
+            for agent_id in self.agents_config.agents
+            if self.process_configs.get(agent_id, {}).get("type") == "agent"
+        }
         logger = loggers[self.name].summary
         last_log_time = float("-inf")
         with self._episode_ready_condition:
             while True:
-                ready = (
-                    set(self._reset_inputs)
-                    if for_reset
-                    else self._episode_ready_agents
-                )
-                missing = required - ready
+                missing = required - self._episode_ready_agents
                 if not missing:
                     return
                 if self._shutdown_requested.is_set() or self._closing.is_set():
@@ -1586,11 +1652,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 now = time.perf_counter()
                 if now - last_log_time >= LOGGING_INTERVAL_WHILE_WAITING_S:
                     logger.info(
-                        (
-                            "Waiting for agent reset inputs: "
-                            if for_reset
-                            else "Waiting for agents to become episode-ready: "
-                        )
+                        "Waiting for agents to become episode-ready: "
                         + ", ".join(sorted(missing))
                     )
                     last_log_time = now
@@ -1635,88 +1697,93 @@ class FlowGamesEnvironment(FlowGamesNode):
         # 1. Drain RPC calls to prevent agent interference during reset
         self._prepare_episode_transition(wait_for_done_delivery=True)
 
-        # 2. Stop episodic logging for components so reset
-        # work is not logged.
-        # Any accidental episodic logging for agents during transition will
-        # raise.
-        logger.info(
-            "Stopping episodic logging for components during episode "
-            "transition."
-        )
-        self._t0_episode = None
-        stop_episode_transition_start = time.perf_counter()
-        stop_episode_cmd = FlowGamesCmd(
-            command="stop_episode",
-            data={},
-        )
-        self._dispatch_component_command(
-            cmd=stop_episode_cmd, wait_for_ready=True
-        )
+        with self._episode_startup() as active:
+            if not active:
+                return
+            # 2. Stop episodic logging for components so reset
+            # work is not logged.
+            # Any accidental episodic logging for agents during transition will
+            # raise.
+            logger.info(
+                "Stopping episodic logging for components during episode "
+                "transition."
+            )
+            self._t0_episode = None
+            stop_episode_transition_start = time.perf_counter()
+            stop_episode_cmd = FlowGamesCmd(
+                command="stop_episode",
+                data={},
+            )
+            self._dispatch_component_command(
+                cmd=stop_episode_cmd, wait_for_ready=True
+            )
 
-        timing_log_dict["stop_ep_cmd_s"] = (
-            time.perf_counter() - stop_episode_transition_start
-        )
+            timing_log_dict["stop_ep_cmd_s"] = (
+                time.perf_counter() - stop_episode_transition_start
+            )
 
-        # 3. Log and reset agent state
-        self._reset_and_log_agents()
+            # 3. Log and reset agent state
+            self._reset_and_log_agents()
 
-        # 4. Clear latest measurements to start fresh collection
-        with self.state_lock:
-            self.state = self.state.update(latest_measurements={})
+            # 4. Clear latest measurements to start fresh collection
+            with self.state_lock:
+                self.state = self.state.update(latest_measurements={})
 
-        # 5. Reset components
-        self.reset()
-        if self._shutdown_requested.is_set() or self._closing.is_set():
-            return
+            # 5. Reset components
+            self.reset()
+            if self._shutdown_requested.is_set() or self._closing.is_set():
+                return
 
-        # 6. Wait for agents to finish between-episode work.
-        self._wait_for_episode_readiness()
+            # 6. Wait for agents to finish between-episode work.
+            self._wait_for_episode_readiness()
+            if self._shutdown_requested.is_set() or self._closing.is_set():
+                return
 
-        # 7. Reset FSM to initial state for new episode
-        start_fsm = time.perf_counter()
-        self.fsm.reset()
-        timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
+            # 7. Reset FSM to initial state for new episode
+            start_fsm = time.perf_counter()
+            self.fsm.reset()
+            timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
-        # 8. Finish collection before starting the episode clock/components.
-        self._suspend_episode_gc()
+            # 8. Finish collection before starting the episode clock/components.
+            self._suspend_episode_gc()
 
-        # Start episodic logging for components.
-        start_episode_time = time.perf_counter()
-        # Episode custom-step origin is the exact start signal timestamp.
-        self._t0_episode = start_episode_time
-        start_episode_cmd = FlowGamesCmd(
-            command="start_episode",
-            data={"episode_start_time": start_episode_time},
-        )
-        start_episode_transition_start = time.perf_counter()
-        self._dispatch_component_command(
-            cmd=start_episode_cmd, wait_for_ready=True
-        )
+            # Start episodic logging for components.
+            start_episode_time = time.perf_counter()
+            # Episode custom-step origin is the exact start signal timestamp.
+            self._t0_episode = start_episode_time
+            start_episode_cmd = FlowGamesCmd(
+                command="start_episode",
+                data={"episode_start_time": start_episode_time},
+            )
+            start_episode_transition_start = time.perf_counter()
+            self._dispatch_component_command(
+                cmd=start_episode_cmd, wait_for_ready=True
+            )
 
-        timing_log_dict["start_ep_cmd_s"] = (
-            time.perf_counter() - start_episode_transition_start
-        )
+            timing_log_dict["start_ep_cmd_s"] = (
+                time.perf_counter() - start_episode_transition_start
+            )
 
-        # 9. Update episodic loggers for the new episode
-        self.current_episode_number += 1
-        self._update_episodic_loggers()
+            # 9. Update episodic loggers for the new episode
+            self.current_episode_number += 1
+            self._update_episodic_loggers()
 
-        timing_log_dict["env_new_episode_s"] = (
-            time.perf_counter() - start_time_new_episode
-        )
-        self._log(
-            logger_id=self.name,
-            level="summary",
-            prefix="timing",
-            values=timing_log_dict,
-        )
-        logger.info("New episode started.")
-        self._log_lifecycle_banner(
-            f"EPISODE {self.current_episode_number} START"
-        )
+            timing_log_dict["env_new_episode_s"] = (
+                time.perf_counter() - start_time_new_episode
+            )
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values=timing_log_dict,
+            )
+            logger.info("New episode started.")
+            self._log_lifecycle_banner(
+                f"EPISODE {self.current_episode_number} START"
+            )
 
-        # Resume RPC calls after transition completes
-        self._resume_episode_transition()
+            # Resume RPC calls after transition completes
+            self._resume_episode_transition()
 
     def _spawn_config(self, process_name: str) -> dict[str, Any]:
         """Build the config dict a spawned process receives.
@@ -2122,39 +2189,38 @@ class FlowGamesEnvironment(FlowGamesNode):
             sanitized[key] = sanitized_value
         return sanitized
 
-    def prepare_episode(self, agent_id: str, options: dict[str, Any]) -> bool:
-        """Accept an agent's reset inputs at an episode boundary.
+    def prepare_episode(self, agent_id: str, reset_steps: list) -> bool:
+        """Accept command steps for the agent's place in the reset sequence.
 
-        Args:
-            agent_id: Agent submitting the next episode's inputs.
-            options: Values referenced by from_agent/key in the reset spec.
-
-        Returns:
-            False when the run is shutting down, otherwise True.
-
-        Raises:
-            ValueError: If the agent, boundary, or input keys are invalid.
+        Each episode requires a fresh submission. Steps use the same
+        (node, command) pairs as the environment's fixed reset specification.
         """
         with self._rpc_calls_drained:
             if self._closing.is_set() or self._shutdown_requested.is_set():
                 return False
             if not self._episode_transition.is_set():
                 raise ValueError(
-                    "Reset inputs are accepted only at episode boundaries"
+                    "Reset steps are accepted only at episode boundaries"
                 )
-            if agent_id not in self.agents_config.agents:
+            if agent_id not in reset_step_agents(self.reset_spec):
                 raise ValueError(f"Unknown reset agent: {agent_id}")
-            required = reset_input_keys(self.reset_spec).get(agent_id, set())
-            if not isinstance(options, dict) or set(options) != required:
-                raise ValueError(
-                    f"Reset inputs for {agent_id} must be {sorted(required)}"
-                )
+            steps = deepcopy(reset_steps)
+            validate_reset_spec(
+                steps,
+                command_nodes=set(self.command_topics) | {self.name},
+                agents=set(),
+                env_node_name=self.name,
+                agent_supplied=True,
+                command_validators=self.reset_command_validators,
+            )
             with self._episode_ready_condition:
-                if agent_id in self._reset_inputs:
+                if agent_id in self._reset_steps:
                     raise ValueError(
-                        f"Reset inputs already submitted by {agent_id}"
+                        f"Reset steps already submitted by {agent_id}"
                     )
-                self._reset_inputs[agent_id] = deepcopy(options)
+                self._reset_steps[agent_id] = convert_reset_spec_dicts_to_cmd(
+                    steps
+                )
                 self._episode_ready_condition.notify_all()
         return True
 
@@ -2784,13 +2850,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             last_on_topic_time = self._last_on_topic_time[topic]
             self._last_on_topic_time[topic] = now
 
-        # Check if there's a data collection callback for this topic (during
-        # reset)
-        if (
-            hasattr(self, "_data_collection_callbacks")
-            and topic in self._data_collection_callbacks
-        ):
-            self._data_collection_callbacks[topic](data)
+        # A captured callback remains safe if reset unregisters it meanwhile.
+        callback = getattr(self, "_data_collection_callbacks", {}).get(topic)
+        if callback is not None:
+            callback(data)
             return False
 
         # Ignore measurements during episode transitions
@@ -3406,9 +3469,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger = loggers[self.name].summary
         logger.debug("request_shutdown called.")
 
-        if not self._shutdown_requested.is_set():
-            logger.info("Shutdown requested via request_shutdown().")
-            self._shutdown_requested.set()
+        with self._rpc_calls_drained:
+            if not self._shutdown_requested.is_set():
+                logger.info("Shutdown requested via request_shutdown().")
+                self._shutdown_requested.set()
 
         if wait:
             logger.info("Waiting for shutdown to complete.")

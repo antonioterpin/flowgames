@@ -22,10 +22,10 @@ storage:
 
 # Episode length in environment steps.
 max_steps_per_episode: 1800
-# Seconds the reset waits, once every joint is home and the propellers have
-# their speeds, for the flow and the forces to settle. The first reset
-# starts the flow, after the load cell's startup tare.
+# Wait after the reset reaches its pose and sets propeller speeds.
 reset_settle_s: 60.0
+# Optional neutral rest before a fixed-pose episode.
+reset_neutral_s: 0.0
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them

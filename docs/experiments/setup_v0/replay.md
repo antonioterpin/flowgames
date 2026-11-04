@@ -127,5 +127,5 @@ cleanup](../../guides/manual-testing.md#resource-management-and-cleanup).
 ## Related
 
 - [shared replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/launcher.py)--shared FlowGames lifecycle
-- [shared replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/agents/replay/launcher.py)--trajectory formats and temporization
+- [shared replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/replay/launcher.py)--trajectory formats and temporization
 - [drag control](drag_control.md)--closed-loop sibling experiment

@@ -12,6 +12,10 @@ import pytest
 import flowgames.environment.env as env_module
 from flowgames.dashboard import app as app_mod
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
+from flowgames.environment.state import (
+    ComponentStatus,
+    FlowGamesEnvironmentState,
+)
 from flowgames.environment.types import FlowGamesCmd
 from tests.support.null_logger import NullLogger
 
@@ -34,8 +38,11 @@ def _stub_env(*agents: str) -> Any:
     env._episode_done_seen_agents = set()
     env._shutdown_done_seen_agents = set()
     env._done_flags_condition = threading.Condition()
-    env._reset_inputs = {}
+    env._reset_steps = {}
+    env.command_topics = {}
     env.reset_spec = []
+    env.reset_command_validators = {}
+    env.agent_reset_timeout_s = 1.0
     env._episode_ready_agents = set()
     env._episode_ready_condition = threading.Condition()
     env._shutdown_requested = threading.Event()
@@ -326,94 +333,139 @@ def test_shutdown_releases_readiness_wait() -> None:
     thread.join(1.0)
 
 
+@pytest.fixture
+def reset_env() -> Any:
+    """A live reset coordinator with an immediately acknowledging component."""
+    env = _stub_env("A", "B")
+    env.command_topics = {"foil": "foil.cmd"}
+    env.state = FlowGamesEnvironmentState(
+        agents={},
+        processes=cast(
+            Any,
+            {
+                name: SimpleNamespace(running=True)
+                for name in ("A", "B", "foil")
+            },
+        ),
+        component_status={"foil": ComponentStatus(state="ready")},
+    )
+    env.state_lock = threading.Lock()
+    env.component_ready_timeout_s = 1.0
+    env.data_collection_timeout_s = 1.0
+    env.sent = []
+    env.dispatched = threading.Event()
+
+    def publish(topic: str, cmd: dict) -> None:
+        env.sent.append(cmd)
+        env.state = env.state.set_component_status(
+            "foil", ComponentStatus(state="ready")
+        )
+        env.dispatched.set()
+
+    env.publish = publish
+    return env
+
+
 @pytest.mark.parametrize("startup", [True, False])
-def test_reset_waits_for_a_fresh_candidate_each_episode(startup: bool) -> None:
-    """Readiness alone cannot start reset; submitted inputs are used once."""
-    env = _stub_env("A")
-    template = FlowGamesCmd(
-        command="configure", data={"pose": {"from_agent": "A", "key": "pose"}}
-    )
-    env.reset_spec = [[(env.name, template)]]
-    observed = []
-    env._execute_local_command = lambda cmd, _: observed.append(
-        cmd.data["pose"]
-    )
-    for pose in ([0.1, 0.2], [-0.2, 0.3]):
+def test_reset_waits_for_a_fresh_candidate_each_episode(
+    startup: bool, reset_env: Any
+) -> None:
+    """Fixed prefixes and ready agents run before later agents submit."""
+    env = reset_env
+    before = [("foil", FlowGamesCmd(command="home"))]
+    after = [("foil", FlowGamesCmd(command="tare"))]
+    env.reset_spec = [before, {"from_agent": "A"}, {"from_agent": "B"}, after]
+    for index, pose in enumerate(([0.1, 0.2], [-0.2, 0.3])):
         FlowGamesEnvironment._prepare_episode_transition(
             env, wait_for_done_delivery=False, startup_transition=startup
         )
-        env._episode_ready_agents.add("A")
+        env.dispatched.clear()
         worker = threading.Thread(target=env.reset)
         worker.start()
         try:
-            worker.join(0.02)
-            assert worker.is_alive(), "Reset must wait for the candidate"
-            assert env.prepare_episode(
-                "A", {"pose": pose}
-            ), "Accept the candidate"
-            worker.join(1.0)
+            assert env.dispatched.wait(1), "Home before waiting for agent A"
+            assert len(env.sent) == index * 3 + 1, "Only the fixed prefix runs"
+            env.dispatched.clear()
+            steps = [
+                [("foil", {"command": "configure", "data": {"pose": pose}})]
+            ]
+            assert env.prepare_episode("A", steps), "Accept complete steps"
+            steps[0][0][1]["data"]["pose"] = [999]
+            assert env.dispatched.wait(
+                1
+            ), "Run A's commands before waiting for B"
+            assert worker.is_alive(), "B's insertion still needs a submission"
+            assert env.prepare_episode("B", []), "Allow an empty contribution"
+            worker.join(1)
             assert (
                 not worker.is_alive()
-            ), "Complete reset after input submission"
+            ), "Complete reset after both submissions"
         finally:
             env._shutdown_requested.set()
-            with env._episode_ready_condition:
-                env._episode_ready_condition.notify_all()
-            worker.join(1.0)
+            worker.join(1)
             env._shutdown_requested.clear()
-    assert observed == [[0.1, 0.2], [-0.2, 0.3]], "Use each episode's candidate"
-    assert template.data["pose"] == {
-        "from_agent": "A",
-        "key": "pose",
-    }, "Preserve the reusable reset specification"
+    assert env.sent == [
+        {"command": "home", "data": {}},
+        {"command": "configure", "data": {"pose": [0.1, 0.2]}},
+        {"command": "tare", "data": {}},
+        {"command": "home", "data": {}},
+        {"command": "configure", "data": {"pose": [-0.2, 0.3]}},
+        {"command": "tare", "data": {}},
+    ], "Use copied submissions once per episode in configured order"
+    assert env.reset_spec == [
+        before,
+        {"from_agent": "A"},
+        {"from_agent": "B"},
+        after,
+    ], "Keep the reset specification reusable"
 
 
-def test_reset_inputs_reject_missing_keys_and_duplicate_submission() -> None:
-    """Validate submissions before allowing reset to consume them."""
+@pytest.mark.parametrize(
+    ("steps", "message"),
+    [
+        ({}, "must be a list"),
+        ([[("unknown", {"command": "move"})]], "not in command_topics"),
+        ([[(_ENV_NAME, {"data": {}})]], "command.*key"),
+        (
+            [[(_ENV_NAME, {"command": "move", "data": []})]],
+            "data must be a dict",
+        ),
+        ([{"from_agent": "A"}], "unknown agent"),
+    ],
+)
+def test_invalid_reset_steps_are_rejected(steps: Any, message: str) -> None:
+    """Validate all commands before accepting a candidate's reset sequence."""
     env = _stub_env("A")
-    env.reset_spec = [
-        [
-            (
-                env.name,
-                FlowGamesCmd(
-                    command="configure",
-                    data={"value": {"from_agent": "A", "key": "pose"}},
-                ),
-            )
-        ]
-    ]
-    with pytest.raises(ValueError, match="must be"):
-        env.prepare_episode("A", {})
-    env.prepare_episode("A", {"pose": [0.1]})
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match=message):
+        env.prepare_episode("A", steps)
+    assert env._reset_steps == {}, "An invalid submission cannot release reset"
+
+
+def test_reset_submission_requires_one_configured_agent() -> None:
+    """Accept one submission per configured reset agent at each boundary."""
+    env = _stub_env("A", "B")
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match="Unknown reset agent"):
+        env.prepare_episode("B", [])
+    env.prepare_episode("A", [])
     with pytest.raises(ValueError, match="already submitted"):
-        env.prepare_episode("A", {"pose": [0.2]})
+        env.prepare_episode("A", [])
     env._episode_transition.clear()
     with pytest.raises(ValueError, match="boundaries"):
-        env.prepare_episode("A", {"pose": [0.3]})
+        env.prepare_episode("A", [])
 
 
 def test_shutdown_interrupts_a_pending_reset() -> None:
-    """Shutdown releases the input wait before any reset command is sent."""
+    """Shutdown releases the step wait before any reset command is sent."""
     env = _stub_env("A")
-    env.reset_spec = [
-        [
-            (
-                env.name,
-                FlowGamesCmd(
-                    command="configure",
-                    data={"value": {"from_agent": "A", "key": "pose"}},
-                ),
-            )
-        ]
-    ]
+    env.reset_spec = [{"from_agent": "A"}]
     dispatched = []
     env._execute_local_command = lambda *args: dispatched.append(args)
     env._shutdown_requested.set()
     env.reset()
     assert dispatched == [], "Shutdown must prevent component movement"
-    assert not env.prepare_episode(
-        "A", {"pose": [0.0]}
-    ), "Reject new inputs after shutdown"
+    assert not env.prepare_episode("A", []), "Reject new steps after shutdown"
 
 
 @pytest.mark.parametrize(
@@ -477,3 +529,415 @@ def test_dashboard_bootstrap_starts_observer_after_episode_zero(
     assert env._t0_episode is not None, "Setup must start episode zero."
     poller.start.assert_called_once()
     state.set_status.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["stop", "start_episode", "stop_episode"])
+@pytest.mark.parametrize("node", ["foil", _ENV_NAME])
+def test_agents_cannot_submit_lifecycle_commands(
+    reset_env: Any, command: str, node: str
+) -> None:
+    """Only the environment controls component and episode lifecycles."""
+    env = reset_env
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match="lifecycle"):
+        env.prepare_episode(
+            "A",
+            [[("foil", FlowGamesCmd("home")), (node, FlowGamesCmd(command))]],
+        )
+    assert env._reset_steps == {}, "Reject the whole submission"
+    assert env.sent == [], "Validation must not dispatch commands"
+
+
+@pytest.mark.parametrize(
+    "duration", [-1, float("nan"), float("inf"), float("-inf"), True, "1", None]
+)
+def test_invalid_sleep_rejects_whole_submission(
+    reset_env: Any, duration: Any
+) -> None:
+    """Invalid trailing commands cannot leave a partially accepted candidate."""
+    env = reset_env
+    env.reset_spec = [{"from_agent": "A"}]
+    with pytest.raises(ValueError, match="Sleep duration"):
+        env.prepare_episode(
+            "A",
+            [
+                [
+                    ("foil", FlowGamesCmd("home")),
+                    (env.name, FlowGamesCmd("sleep", {"duration": duration})),
+                ]
+            ],
+        )
+    assert env._reset_steps == {}, "Reject every command in the submission"
+
+
+def test_component_validator_rejects_before_execution(reset_env: Any) -> None:
+    """Validate component commands before accepting the submission."""
+    env = reset_env
+    env.reset_spec = [{"from_agent": "A"}]
+
+    def validate(cmd: FlowGamesCmd) -> None:
+        if cmd.command != "home":
+            raise ValueError("Only home is permitted")
+
+    env.reset_command_validators = {"foil": validate}
+    with pytest.raises(ValueError, match="Only home"):
+        env.prepare_episode(
+            "A",
+            [[("foil", FlowGamesCmd("home")), ("foil", FlowGamesCmd("move"))]],
+        )
+    assert env._reset_steps == {}, "No partial submission may survive"
+    assert env.prepare_episode(
+        "A", [[("foil", FlowGamesCmd("home"))]]
+    ), "Accept validated component commands"
+    env.reset()
+    assert len(env.sent) == 1, "Execute the accepted command"
+
+
+def test_fixed_commands_are_validated_before_any_dispatch(
+    reset_env: Any,
+) -> None:
+    """An unknown environment command fails before earlier hardware movement."""
+    env = reset_env
+    env.reset_spec = [
+        [("foil", FlowGamesCmd("home"))],
+        [(env.name, FlowGamesCmd("unknown"))],
+    ]
+    with pytest.raises(ValueError, match="Unknown environment command"):
+        env.reset()
+    assert env.sent == [], "Prevalidate the full fixed sequence"
+    assert (
+        env._rpc_calls_active == 0
+    ), "Validation failure must release teardown"
+
+
+def test_live_agent_that_never_submits_times_out(reset_env: Any) -> None:
+    """A live agent cannot indefinitely block later reset steps."""
+    env = reset_env
+    env.agent_reset_timeout_s = 0.02
+    env.reset_spec = [
+        [("foil", FlowGamesCmd("home"))],
+        {"from_agent": "A"},
+        [("foil", FlowGamesCmd("move"))],
+    ]
+    with pytest.raises(RuntimeError, match="reset steps from agent 'A'"):
+        env.reset()
+    assert [cmd["command"] for cmd in env.sent] == [
+        "home"
+    ], "Run only the independent prefix"
+    assert (
+        env._shutdown_requested.is_set()
+    ), "A timed-out reset must request cleanup"
+    assert env._rpc_calls_active == 0, "Release the shutdown drain"
+
+
+@pytest.mark.parametrize(
+    "wait_kind", ["sleep", "component", "collection", "agent"]
+)
+@pytest.mark.parametrize("closing", [False, True])
+def test_shutdown_interrupts_reset_waits(
+    reset_env: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    wait_kind: str,
+    closing: bool,
+) -> None:
+    """Every active reset wait exits without dispatching remaining commands."""
+    env = reset_env
+    waiting = threading.Event()
+    if wait_kind == "sleep":
+        wait = env._shutdown_requested.wait
+
+        def event_wait(timeout: float | None = None) -> bool:
+            waiting.set()
+            return wait(timeout)
+
+        monkeypatch.setattr(env._shutdown_requested, "wait", event_wait)
+        first = [(env.name, FlowGamesCmd("sleep", {"duration": 60}))]
+    elif wait_kind == "agent":
+        condition_wait = env._episode_ready_condition.wait
+
+        def agent_wait(timeout: float | None = None) -> bool:
+            waiting.set()
+            return condition_wait(timeout)
+
+        monkeypatch.setattr(env._episode_ready_condition, "wait", agent_wait)
+        first = {"from_agent": "A"}
+    else:
+        sleep = env_module.time.sleep
+
+        def sleep_once(duration: float) -> None:
+            waiting.set()
+            sleep(duration)
+
+        monkeypatch.setattr(env_module.time, "sleep", sleep_once)
+        if wait_kind == "component":
+            env.publish = lambda topic, cmd: env.sent.append(cmd)
+            first = [("foil", FlowGamesCmd("home"))]
+        else:
+            first = [
+                (
+                    env.name,
+                    FlowGamesCmd(
+                        "data_collection",
+                        {
+                            "topic": "forces",
+                            "fn": lambda state, msg: (state, {}),
+                        },
+                    ),
+                )
+            ]
+    env.reset_spec = [first, [("foil", FlowGamesCmd("move"))]]
+    worker = threading.Thread(target=env.reset)
+    worker.start()
+    try:
+        assert waiting.wait(1), "Reset must enter the intended wait"
+        if closing:
+            env._closing.set()
+        else:
+            env.request_shutdown()
+        worker.join(1)
+        assert not worker.is_alive(), "Shutdown must interrupt reset promptly"
+        assert all(
+            cmd["command"] != "move" for cmd in env.sent
+        ), "Never dispatch later commands"
+        assert not getattr(
+            env, "_data_collection_callbacks", {}
+        ), "Unregister cancelled collection callbacks"
+        assert env._rpc_calls_active == 0, "Reset must release teardown"
+    finally:
+        env._shutdown_requested.set()
+        worker.join(1)
+
+
+def test_close_drains_inflight_reset_before_teardown(reset_env: Any) -> None:
+    """A publication already in flight finishes before component teardown."""
+    env = reset_env
+    entered, release, teardown = (threading.Event() for _ in range(3))
+    env.reset_spec = [
+        [("foil", FlowGamesCmd("home")), ("foil", FlowGamesCmd("move"))]
+    ]
+
+    def publish(topic: str, cmd: dict) -> None:
+        env.sent.append(cmd)
+        entered.set()
+        assert release.wait(2), "Release the in-flight publication"
+
+    env.publish = publish
+
+    def stop_after_drain(*, done_flag: str) -> None:
+        teardown.set()
+        raise RuntimeError("teardown reached")
+
+    env._wait_for_done_flag_delivery = stop_after_drain
+    errors = []
+
+    def close() -> None:
+        try:
+            env.close()
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    resetter = threading.Thread(target=env.reset)
+    closer = threading.Thread(target=close)
+    resetter.start()
+    try:
+        assert entered.wait(1), "Start a reset publication"
+        closer.start()
+        assert not teardown.wait(0.02), "Teardown must wait for the publication"
+        release.set()
+        resetter.join(1)
+        closer.join(1)
+        assert errors == [
+            "teardown reached"
+        ], "Close must finish draining reset"
+        assert [cmd["command"] for cmd in env.sent] == [
+            "home"
+        ], "No reset command may follow cancellation"
+        assert env._rpc_calls_active == 0, "No reset work may survive teardown"
+    finally:
+        release.set()
+        env._shutdown_requested.set()
+        resetter.join(1)
+        if closer.ident is not None:
+            closer.join(1)
+
+
+def test_cancelled_collection_drains_and_disables_its_callback(
+    reset_env: Any,
+) -> None:
+    """An in-flight callback finishes before reset releases teardown."""
+    env = reset_env
+    entered, release, registered = (threading.Event() for _ in range(3))
+
+    def collect(state: Any, msg: Any) -> tuple[Any, dict]:
+        entered.set()
+        assert release.wait(2), "Release the in-flight collection callback"
+        return state, {}
+
+    env.reset_spec = [
+        [
+            (
+                env.name,
+                FlowGamesCmd(
+                    "data_collection", {"topic": "forces", "fn": collect}
+                ),
+            )
+        ]
+    ]
+    wait = env._wait_for_data_collection
+
+    def wait_registered(**kwargs: Any) -> None:
+        registered.set()
+        wait(**kwargs)
+
+    env._wait_for_data_collection = wait_registered
+    resetter = threading.Thread(target=env.reset)
+    resetter.start()
+    callback_thread = None
+    try:
+        assert registered.wait(1), "Register the collection callback"
+        callback = env._data_collection_callbacks["forces"]
+        callback_thread = threading.Thread(target=lambda: callback(1))
+        callback_thread.start()
+        assert entered.wait(1), "Start collecting a sample"
+        env.request_shutdown()
+        resetter.join(0.02)
+        assert (
+            resetter.is_alive()
+        ), "Drain the in-flight callback before returning"
+        assert (
+            env._rpc_calls_active == 1
+        ), "Keep teardown blocked while collecting"
+        release.set()
+        callback_thread.join(1)
+        resetter.join(1)
+        assert (
+            not resetter.is_alive()
+        ), "Finish cancellation after callback returns"
+        assert env._rpc_calls_active == 0, "Release teardown after draining"
+        entered.clear()
+        env._shutdown_requested.clear()
+        callback(2)
+        assert not entered.is_set(), "A stale callback must remain disabled"
+    finally:
+        release.set()
+        env._shutdown_requested.set()
+        resetter.join(1)
+        if callback_thread is not None:
+            callback_thread.join(1)
+
+
+@pytest.mark.parametrize("entrypoint", ["setup", "new_episode"])
+def test_close_drains_reset_to_episode_handoff(  # noqa: PLR0915 - synchronized shutdown race
+    monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    """Teardown cannot overtake startup after its last shutdown check."""
+    env = _stub_env()
+    _configure_setup(env, monkeypatch)
+    env.state = FlowGamesEnvironmentState(agents={}).set_component_status(
+        "foil", ComponentStatus(state="ready")
+    )
+    env.command_topics = {"foil": "foil.cmd"}
+    env.max_episodes = None
+    env.first_episode_number = 0
+    env.fsm = MagicMock()
+    env._reset_and_log_agents = lambda: None
+    env._update_episodic_loggers = lambda: None
+    env._wait_for_component_ready = lambda *_args, **_kwargs: None
+    env._dispatch_component_command = (
+        FlowGamesEnvironment._dispatch_component_command.__get__(env)
+    )
+    entered, release, teardown = (threading.Event() for _ in range(3))
+    sent = []
+    env.publish = lambda _topic, cmd: sent.append(cmd["command"])
+
+    def pause_startup() -> None:
+        entered.set()
+        assert release.wait(2), "Release startup after requesting close"
+
+    def after_drain(*, done_flag: str) -> None:
+        if done_flag == "shutdown":
+            teardown.set()
+            raise RuntimeError("teardown reached")
+
+    env._suspend_episode_gc = pause_startup
+    env._wait_for_done_flag_delivery = after_drain
+    errors = []
+
+    def close() -> None:
+        try:
+            env.close()
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    starter = threading.Thread(target=getattr(env, entrypoint))
+    closer = threading.Thread(target=close)
+    starter.start()
+    try:
+        assert entered.wait(1), "Reach the reset-to-start handoff"
+        closer.start()
+        assert env._closing.wait(1), "Request teardown while startup is paused"
+        assert not teardown.wait(0.02), "Drain the whole episode transition"
+        release.set()
+        starter.join(1)
+        closer.join(1)
+        assert not starter.is_alive(), "Cancel startup promptly"
+        assert not closer.is_alive(), "Finish teardown after startup exits"
+        assert "start_episode" not in sent, "Never start an episode after close"
+        assert env._episode_transition.is_set(), "Do not resume agent RPCs"
+        assert env._rpc_calls_active == 0, "Release all registered startup work"
+        assert errors == [
+            "teardown reached"
+        ], "Close reaches component teardown"
+    finally:
+        release.set()
+        env._shutdown_requested.set()
+        starter.join(1)
+        if closer.ident is not None:
+            closer.join(1)
+
+
+def test_completed_collection_disables_callback_before_clearing_ready(
+    reset_env: Any,
+) -> None:
+    """A late sample cannot mark the next collection ready."""
+    env = reset_env
+    samples = []
+    callbacks = []
+
+    def collect(state: Any, message: int) -> tuple[Any, dict]:
+        samples.append(message)
+        return state.update_extra(ready=True), {"sample": message}
+
+    wait = env._wait_for_data_collection
+
+    def deliver_sample(**kwargs: Any) -> None:
+        callback = env._data_collection_callbacks["forces"]
+        callbacks.append(callback)
+        callback(1)
+        wait(**kwargs)
+
+    def log(**kwargs: Any) -> None:
+        if "data_collection_s" in kwargs["values"]:
+            callbacks[0](2)
+
+    env._wait_for_data_collection = deliver_sample
+    env._log = log
+    env.reset_spec = [
+        [
+            (
+                env.name,
+                FlowGamesCmd(
+                    "data_collection", {"topic": "forces", "fn": collect}
+                ),
+            )
+        ]
+    ]
+    env.reset()
+
+    assert samples == [1], "Stop accepting samples before clearing readiness"
+    assert (
+        "ready" not in env.state.extra
+    ), "Do not release the next collection early"
+    assert (
+        not env._data_collection_callbacks
+    ), "Unregister the finished collection"

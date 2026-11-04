@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import os
 
+import goggles as gg
+
+from flowgames.logging import attach_console
+
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
@@ -32,6 +36,8 @@ from experiments.viewer_demo.setup_v1.components import (
     MYACTUATOR_PORT_ENV,
     VISION_PORT_ENV,
 )
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 _RUN_ONE_MODULE = "experiments.viewer_demo.setup_v1.run_one"
 _PORT_ENV_VARS = (
@@ -154,9 +160,9 @@ def dispatch(cfg: DictConfig) -> None:
             f"{output.parent.name}_{output.name}" if multirun else output.name
         )
     if not multirun:
-        print("[viewer-demo] starting setup-v1", flush=True)
+        progress.info("[viewer-demo] starting setup-v1")
         if not bounded:
-            print("[viewer-demo] press Ctrl-C to stop", flush=True)
+            progress.info("[viewer-demo] press Ctrl-C to stop")
     run_resolved_config(
         child_cfg,
         run_one_module=_RUN_ONE_MODULE,
@@ -168,6 +174,7 @@ def dispatch(cfg: DictConfig) -> None:
 
 def main() -> None:
     """Run Hydra with both native overrides and the established CLI flags."""
+    attach_console()
     register_config()
     sys.argv[1:] = legacy_overrides(sys.argv[1:])
     dispatch()

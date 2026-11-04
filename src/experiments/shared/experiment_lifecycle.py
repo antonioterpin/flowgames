@@ -31,7 +31,10 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.assemble import force_kill_spawned
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 __all__ = ["run_flowgames_experiment", "wandb_enabled_from_env"]
 
@@ -103,9 +106,10 @@ def run_flowgames_experiment(
             already bound if relevant).
         wandb_extras: Optional per-run fields merged into the W&B run
             config (agent type, mode, motor layout, etc.).
-        log_tag: Short prefix used in stdout lifecycle messages
+        log_tag: Short prefix used in lifecycle messages
             (e.g. ``"drag_control"``, ``"replay_v1"``).
     """
+    attach_console()
     env_config["experiment"] = experiment_name
     env_config["training_run_name"] = training_run_name
     env_config["wandb_extras"] = dict(wandb_extras or {})
@@ -129,23 +133,25 @@ def run_flowgames_experiment(
     previous_sigint = signal.getsignal(signal.SIGINT)
     previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     try:
-        print(f"[{log_tag}] Setting up environment...")
+        progress.info(f"[{log_tag}] Setting up environment...")
         env.setup()
-        print(f"[{log_tag}] Environment setup complete.")
+        progress.info(f"[{log_tag}] Environment setup complete.")
         successful: bool = env.wait_for_shutdown()
         if successful:
-            print(f"[{log_tag}] Env shutdown completed successfully.")
+            progress.info(f"[{log_tag}] Env shutdown completed successfully.")
         else:
-            print(f"[{log_tag}] Env shutdown did not complete successfully.")
+            progress.warning(
+                f"[{log_tag}] Env shutdown did not complete successfully."
+            )
     except KeyboardInterrupt:
-        print(f"[{log_tag}] Interrupted; tearing down.")
+        progress.info(f"[{log_tag}] Interrupted; tearing down.")
     finally:
         # Ignore further signals so an impatient second Ctrl-C cannot cut
         # the teardown short and orphan the tree it is reaping.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
-            print(f"[{log_tag}] Shutting down...")
+            progress.info(f"[{log_tag}] Shutting down...")
             env.request_shutdown(wait=True)
         finally:
             try:
@@ -156,16 +162,11 @@ def run_flowgames_experiment(
                 # The component tree is gone; log sync may be interrupted.
                 signal.signal(signal.SIGINT, previous_sigint)
                 signal.signal(signal.SIGTERM, previous_sigterm)
-                print(
+                progress.info(
                     f"[{log_tag}] Finalizing logs (includes the W&B sync "
                     "-- this can take a minute; Ctrl-C abandons it)..."
                 )
                 try:
                     gg.finish()
                 except KeyboardInterrupt:
-                    print(
-                        f"[{log_tag}] Log sync abandoned; a goggles host "
-                        "may keep syncing in the background (kill "
-                        "goggles._core.host to stop it)."
-                    )
-                print(f"[{log_tag}] Shutdown complete.")
+                    pass

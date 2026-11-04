@@ -1,0 +1,47 @@
+"""Selecting a measured trial for repeatability replay."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from experiments.foil_control.setup_v1.repeatability import ldmax_trial
+
+
+def test_selects_measured_trial_with_reward_drag_floor(tmp_path: Path) -> None:
+    """Keep the original trial, including its parameters and extra fields."""
+    records = [
+        {"trial_id": "unmeasured", "params": {}, "scores": {}},
+        {
+            "trial_id": "nonfinite",
+            "params": {},
+            "scores": {"lift_mn": float("nan"), "drag_mn": 1.0},
+        },
+        {
+            "trial_id": "small_drag",
+            "params": {},
+            "scores": {"lift_mn": 3.0, "drag_mn": 0.2},
+        },
+        {
+            "trial_id": "best",
+            "params": {"joint_1": 2.0},
+            "scores": {"lift_mn": 60.0, "drag_mn": 12.0},
+            "extra": {"acquisition": "novelty"},
+        },
+    ]
+    (tmp_path / "trials.jsonl").write_text(
+        "\n".join(json.dumps(record) for record in records)
+    )
+    trial = ldmax_trial(tmp_path)
+    assert trial.trial_id == "best", "Use the same drag floor as the reward"
+    assert trial.params == records[-1]["params"], "Retain the measured pose"
+    assert trial.extra == records[-1]["extra"], "Keep acquisition metadata"
+
+
+@pytest.mark.parametrize("contents", [None, "", '{"scores": {}}'])
+def test_requires_measured_trials(tmp_path: Path, contents: str | None) -> None:
+    """Reject a missing file or a run without a finite force pair."""
+    if contents is not None:
+        (tmp_path / "trials.jsonl").write_text(contents)
+    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+        ldmax_trial(tmp_path)

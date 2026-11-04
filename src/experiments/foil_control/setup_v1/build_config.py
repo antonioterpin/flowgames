@@ -1,17 +1,11 @@
-"""Environment configuration factory for foil_control (setup_v1).
-
-Builds the env config: the devices' command topics, the reset before every
-episode, and the run's identity and length.
-
-Reset moves the joints to neutral or the pose supplied by the agent and
-sets propeller speeds. It waits for the joints to arrive, then waits
-``reset_settle_s`` before measurement. The first reset follows the load
-cell's startup tare; later resets keep the flow running without re-taring.
-"""
+"""Build the foil experiment's reset stages and episode configuration."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
+
+import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.motor_layout import MotorLayout
@@ -27,6 +21,8 @@ def build_env_config(
     reset_settle_s: float,
     experiment_name: str,
     propellers: MotorLayout,
+    reset_foil_targets: Sequence[float] | None = None,
+    reset_neutral_s: float = 0.0,
     reset_agent: str | None = None,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
@@ -37,15 +33,63 @@ def build_env_config(
         max_steps_per_episode: Maximum number of steps per episode.
         reset_settle_s: Wait after reaching the reset pose and setting
             propeller speeds.
-        reset_agent: Agent supplying a pose through reset options.
         experiment_name: Name of the experiment.
-        propellers: The propellers that drive the flow, as drag_control's
-            ``build_motor_layout`` lays them out with no cylinders.
+        propellers: Propeller layout and reset speeds.
+        reset_foil_targets: Normalized pose to reach before the episode.
+        reset_neutral_s: Rest at neutral before moving to the selected pose.
+        reset_agent: Agent supplying command steps at each reset.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
         metadata for :class:`FlowGamesEnvironment`.
     """
+    for name, value in (
+        ("reset_settle_s", reset_settle_s),
+        ("reset_neutral_s", reset_neutral_s),
+    ):
+        if not np.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be finite and nonnegative")
+    pose_stages: list = []
+    if reset_neutral_s and (
+        reset_foil_targets is not None or reset_agent is not None
+    ):
+        pose_stages.append(
+            [
+                (
+                    Nodes.ENV,
+                    FlowGamesCmd(
+                        command="sleep", data={"duration": reset_neutral_s}
+                    ),
+                )
+            ]
+        )
+    if reset_foil_targets is not None:
+        targets = list(reset_foil_targets)
+        if len(targets) != len(FOIL_JOINT_NODES) or any(
+            not np.isfinite(value) or abs(value) > 1 for value in targets
+        ):
+            raise ValueError("reset_foil_targets needs one action per joint")
+        pose_stages.append(
+            [
+                (
+                    Nodes.FOIL,
+                    FlowGamesCmd(
+                        command="set_actuators",
+                        data={
+                            "actuation_mode": "position",
+                            "values": targets,
+                            "wait": True,
+                        },
+                    ),
+                )
+            ]
+        )
+    if reset_agent is not None:
+        if reset_foil_targets is not None:
+            raise ValueError(
+                "Choose a fixed reset pose or an agent-supplied pose"
+            )
+        pose_stages.append({"from_agent": reset_agent})
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": {
@@ -61,11 +105,7 @@ def build_env_config(
                         command="set_actuators",
                         data={
                             "actuation_mode": "position",
-                            "values": (
-                                [0.0] * len(FOIL_JOINT_NODES)
-                                if reset_agent is None
-                                else {"from_agent": reset_agent, "key": "pose"}
-                            ),
+                            "values": [0.0] * len(FOIL_JOINT_NODES),
                             "wait": True,
                         },
                     ),
@@ -82,6 +122,7 @@ def build_env_config(
                     ),
                 ),
             ],
+            *pose_stages,
             [
                 (
                     Nodes.ENV,

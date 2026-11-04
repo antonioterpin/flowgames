@@ -144,7 +144,8 @@ def run(
                         identity,
                         save_images=True,
                     )
-                    print(f"Collected {split}/{seed}-{method}", flush=True)
+                    with local_logging(root, f"{SCOPE}.metadata") as logger:
+                        logger.info(f"Collected {split}/{seed}-{method}")
     if stage in ("train", "all"):
         training, validation = (
             Dataset(study, root, split, identity)
@@ -183,7 +184,8 @@ def run(
                     save_fields=seed == study.splits["test"][0]
                     and method == selected,
                 )
-                print(f"Evaluated {seed}-{method}", flush=True)
+                with local_logging(root, f"{SCOPE}.metadata") as logger:
+                    logger.info(f"Evaluated {seed}-{method}")
     if stage in ("report", "all"):
         with local_logging(root, f"{SCOPE}.metadata") as logger:
             return report(study, root, run_identity=identity, logger=logger)

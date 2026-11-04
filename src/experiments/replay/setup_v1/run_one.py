@@ -12,6 +12,8 @@ import os
 import sys
 from typing import Any, cast
 
+import goggles as gg
+
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
@@ -25,7 +27,10 @@ from experiments.replay.setup_v1.build_config import (
 )
 from experiments.replay.setup_v1.configs.network import NETWORK_CONFIG
 from experiments.replay.shared.launcher import run_replay
+from flowgames.logging import attach_console
 from flowgames.utils import main_process_timestamp
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 EXPERIMENT_NAME: str = "replay_v1"
 
@@ -42,6 +47,7 @@ def run_from_config(cfg: DictConfig) -> None:
         cfg: Fully resolved replay config (the dispatcher serialized it;
             same shape as the Hydra composition).
     """
+    attach_console()
     spec_cfg = cast(
         "dict[str, Any]", OmegaConf.to_container(cfg.spec, resolve=True)
     )
@@ -67,7 +73,7 @@ def run_from_config(cfg: DictConfig) -> None:
         experiment_name=EXPERIMENT_NAME,
     )
 
-    print(
+    progress.info(
         f"[replay_v1] motors={spec.layout.n_motors} "
         f"rate_hz={spec.rate_hz} episodes={n_episodes}"
     )

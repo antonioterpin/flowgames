@@ -142,7 +142,7 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus foil: a node (108) on the joints' CAN bus.
 
-**Interface** (`load_cell.py`): `read()` → `[lift, drag]` in mN, `tare()`, `close()`; `LoadCellConfig` holds the node's fields, the driver's arguments, the filter chain (none by default) and `tare_at_startup`. **Factory** (`factory.py`): `get_load_cell` builds the CAN driver on hardware and the simulated load cell otherwise.
+**Interface** (`load_cell.py`): `read()` → `[lift, drag]` in mN, `tare()`, `close()`; `LoadCellConfig` holds the node's fields, driver's arguments, filter chain and `tare_at_startup`. The publisher records raw readings before filtering through its episode logger. **Factory** (`factory.py`): `get_load_cell` builds the CAN driver on hardware and the simulated load cell otherwise.
 
 **Node** (`publisher.py`): `LoadCellPublisher` turns the driver's readings into the latest good filtered `[lift, drag]`, never NaN: a reading with a NaN is skipped and the last good value held. Its health check ends the run on a driver fault or on no good reading for `max_hold_s`. A `tare` command pauses publishing, tares, resets the filter and publishes the first post-tare value before `ready()`, so the next episode starts on the new zero.
 

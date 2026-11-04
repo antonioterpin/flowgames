@@ -1,21 +1,13 @@
-"""Reward function registry for foil_control (setup_v1).
-
-``lift_to_drag`` scores a step by the load cell's lift over its drag, drag
-floored at 1 mN, through ``optimum.lift_to_drag``, the function the
-offline search scores poses with, so the two agree on what lift over drag
-is. A step without finite forces raises rather than scores, so a broken
-chain stops the run instead of training on NaN.
-"""
+"""Reward functions for measured foil forces."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Topics
-from experiments.foil_control.setup_v1.optimum import lift_to_drag
+from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 
@@ -39,7 +31,7 @@ def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
             f"{Topics.LOADCELL_FORCES!r}, but none have arrived."
         )
     lift, drag = (float(force) for force in np.asarray(forces, dtype=float))
-    if not (math.isfinite(lift) and math.isfinite(drag)):
+    if not (np.isfinite(lift) and np.isfinite(drag)):
         raise ValueError(
             f"lift_to_drag needs finite forces, got lift {lift} and drag "
             f"{drag} mN."

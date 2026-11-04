@@ -43,6 +43,8 @@ class ReplayTrajectory:
         motor_names: tuple[str, ...] | None = None,
     ) -> ReplayTrajectory:
         """Build a fixed-rate trajectory from per-motor dense arrays."""
+        if not np.isfinite(rate_hz) or rate_hz <= 0:
+            raise ValueError("rate_hz must be positive and finite")
         names = (
             tuple(motor_names)
             if motor_names is not None
@@ -88,6 +90,12 @@ class ReplayTrajectory:
         initial: dict[str, float] = {}
         for name in names:
             evts = sorted(events[name], key=lambda e: e[0])
+            if any(not np.isfinite(t) or t < 0 for t, _ in evts):
+                raise ValueError(
+                    f"Motor '{name}': event times must be "
+                    "finite and nonnegative"
+                )
+            _validate_range(np.asarray([value for _, value in evts]), name)
             sorted_events[name] = tuple(evts)
             initial[name] = float(evts[0][1]) if evts else 0.0
         return cls(
@@ -154,5 +162,11 @@ class ReplayTrajectory:
 def _validate_range(arr: NDArray[np.float64], name: str) -> None:
     if arr.size == 0:
         return
-    if float(arr.min()) < -1.0 or float(arr.max()) > 1.0:
-        raise ValueError(f"Motor '{name}': values must be in [-1, 1]")
+    if (
+        not np.isfinite(arr).all()
+        or float(arr.min()) < -1.0
+        or float(arr.max()) > 1.0
+    ):
+        raise ValueError(
+            f"Motor '{name}': values must be finite and in [-1, 1]"
+        )

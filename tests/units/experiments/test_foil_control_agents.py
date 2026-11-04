@@ -3,13 +3,16 @@
 Check shared observations and actions, PPO and Dreamer training settings,
 reward calculation, launcher selection and shipped presets. BEACON tests
 cover the shared interface, pose timing and default search settings.
+
 """
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -24,6 +27,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_beacon_agent_config,
     build_dreamer_agent_config,
     build_ppo_agent_config,
+    build_repeatability_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -31,6 +35,7 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import FlowGamesEnvironmentState
@@ -223,15 +228,15 @@ def test_beacon_sees_and_commands_what_ppo_does() -> None:
     ), "BEACON must see and command exactly what PPO does"
 
 
-@pytest.mark.parametrize("rate", [-1, 0, float("nan")])
-def test_beacon_rejects_invalid_polling(rate: float) -> None:
-    """Reject observation polling rates that cannot deliver measurements."""
+@pytest.mark.parametrize("poll_hz", [-1, 0, float("nan")])
+def test_beacon_rejects_invalid_timing(poll_hz: float) -> None:
+    """Validate the polling rate through the common agent interface."""
     with pytest.raises(ValueError, match="obs_polling_freq"):
-        _beacon(obs_polling_freq=rate)
+        _beacon(obs_polling_freq=poll_hz)
 
 
-def test_beacon_receives_solver_and_actuator_settings() -> None:
-    """Pass solver and actuator settings without agent-side timing windows."""
+def test_beacon_uses_the_shared_environment_configuration() -> None:
+    """Carry the configured limits and solver settings into the agent."""
     config = _beacon()
 
     expected = {
@@ -327,15 +332,12 @@ def test_the_agent_launches_through_its_registered_launcher(
     ), f"{agent_type}'s launcher must be registered"
 
 
-def test_solver_and_learners_are_imported_only_when_launched() -> None:
-    """Building launchers must not load the solvers or learning backends."""
+def test_dreamer_is_imported_only_when_launched() -> None:
+    """Building a run's launchers must not load the DreamerV3 fork."""
     probe = (
         "import sys\n"
         "import experiments.foil_control.setup_v1.launcher_fns\n"
-        "print(sorted({'dreamerv3', 'embodied', "
-        "'experiments.open_loop_optimization.shared.solvers.beacon', "
-        "'experiments.open_loop_optimization.shared.boundary_report'} "
-        "& set(sys.modules)))\n"
+        "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
     )
 
     loaded = (
@@ -349,9 +351,7 @@ def test_solver_and_learners_are_imported_only_when_launched() -> None:
         .splitlines()[-1]
     )
 
-    assert (
-        loaded == "[]"
-    ), f"Agent dependencies load only at launch, got {loaded}"
+    assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
 
 
 def test_an_unknown_agent_type_is_refused() -> None:
@@ -447,3 +447,86 @@ def test_the_beacon_preset_uses_shared_solver_settings() -> None:
         agent[k] == v for k, v in defaults.items()
     ), "Shared solver settings"
     assert agent["max_episodes"] == agent["budget"], "One candidate per episode"
+
+
+# --------------------------------------------------------------------- #
+# The L/D-max repeatability test
+# --------------------------------------------------------------------- #
+_BEST = [1.0, -2.0, 3.0, -4.0, 5.0, -1.5, 0.5]
+
+
+def _beacon_run(tmp_path: Path, best: list[float]) -> Path:
+    """A BEACON run's folder whose best lift over drag is ``best``'s."""
+    run = tmp_path / "beacon_run"
+    run.mkdir(parents=True)
+    trials = [
+        {
+            "trial_id": f"beacon_000{i}",
+            "params": {f"joint_{j + 1}": a for j, a in enumerate(pose)},
+            "scores": {"lift_mn": lift, "drag_mn": 10.0},
+        }
+        for i, (pose, lift) in enumerate([([0.0] * 7, 10.0), (best, 50.0)])
+    ]
+    (run / "trials.jsonl").write_text(
+        "".join(json.dumps(t) + "\n" for t in trials)
+    )
+    return run
+
+
+def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
+    """Build the replay preset with configurable actuator limits."""
+    return build_repeatability_agent_config(
+        **{
+            "beacon_run": str(beacon_run),
+            "obs_polling_freq": 90.0,
+            "foil_config": load_shared_config("kstx06plus"),
+            **overrides,
+        }
+    )
+
+
+def test_repeatability_configures_the_existing_replay_agent(
+    tmp_path: Path,
+) -> None:
+    """Replay the selected physical pose for every step of an episode."""
+    config = _repeatability(_beacon_run(tmp_path, _BEST))
+    assert config["pose_deg"] == _BEST, "Select the trial with the best ratio"
+    assert config["on_exhausted"] == "hold", "Hold for the entire episode"
+    assert config["agent_id"] == Agents.AGENT_0, "Use the experiment's agent"
+    limits = config["max_angle_deg"]
+    assert config["events"] == {
+        f"joint_{i + 1}": [(0.0, angle / limits[i])]
+        for i, angle in enumerate(_BEST)
+    }, "Normalize physical angles using the actuator settings"
+    processes = build_process_configs(
+        agent_type="replay",
+        agent_config=config,
+        propellers=build_motor_layout(
+            prop_ids=[19, 20],
+            prop_speeds_rpm=[300.0, -300.0],
+            cylinder_ids=[],
+            cylinder_max_rpm=0.0,
+        ),
+    )
+    assert (
+        processes[Agents.AGENT_0]["launch_fn_name"] == "launch_replay_agent"
+    ), "The preset uses the standard replay launcher"
+    assert (
+        launcher_fns["launch_replay_agent"] is launch_replay_agent
+    ), "Use the shared replay implementation"
+
+
+def test_repeatability_rejects_unreachable_poses(tmp_path: Path) -> None:
+    """Validate selected poses before launching devices."""
+    wide = _beacon_run(tmp_path / "wide", [7.0] + [0.0] * 6)
+    with pytest.raises(ValueError, match="max_angle_deg"):
+        _repeatability(wide)
+    far = _beacon_run(tmp_path / "far", [10.0] * 7)
+    with pytest.raises(ValueError, match="wall_limit_mm"):
+        _repeatability(
+            far,
+            foil_config=load_shared_config(
+                "kstx06plus",
+                overrides={"max_angle_deg": 10.0},
+            ),
+        )

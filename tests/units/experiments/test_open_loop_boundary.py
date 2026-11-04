@@ -1,13 +1,7 @@
-"""Tests for boundary estimation and reporting.
-
-Known square and half-ring geometries check vertex order, enclosed area
-and concavity. Additional tests cover invalid inputs, boundary checks,
-Goggles artifacts and plot generation.
-"""
+"""Tests for boundary report artifacts and statistics."""
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -30,18 +24,17 @@ def test_plotted_reports_require_two_distinct_outputs(
 ) -> None:
     """The foil plotting adapter validates dimensions before writing files."""
     with pytest.raises(ValueError, match="two distinct outputs"):
-        log_boundary_report(trials=[], outputs=outputs, start_size=0)
+        log_boundary_report(trials=[], outputs=outputs)
     assert not list(tmp_path.iterdir()), "Invalid reports must not write files"
 
 
 def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
-    """Tables, area statistics and figures reach the caller's logger."""
+    """Tables and area statistics reach the caller's logger."""
     logger = MagicMock(spec=gg.GogglesLogger)
     trials = _trials(np.array([[0, 0], [1, 0], [1, 1], [0, 1]]))
     log_boundary_report(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
-        start_size=3,
         logger=logger,
     )
     artifacts = {
@@ -53,13 +46,6 @@ def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
     assert artifacts["boundary_growth"][-1]["boundary_area"] == pytest.approx(
         1
     ), "Reported area"
-    assert {c.kwargs["name"] for c in logger.image.call_args_list} == {
-        "boundary",
-        "boundary_growth",
-    }, "Report images"
-    assert all(
-        c.args[0].shape[-1] == 3 for c in logger.image.call_args_list
-    ), "RGB image data"
     assert logger.dictionary.call_args.kwargs["step"] == len(
         trials
     ), "Final trial count"
@@ -69,15 +55,6 @@ def _grid_square() -> np.ndarray:
     """An 11 x 11 grid filling the unit square."""
     axis = np.linspace(0.0, 1.0, 11)
     return np.array([[x, y] for x in axis for y in axis])
-
-
-def _half_ring() -> np.ndarray:
-    """Points between radius 1 and 2, over the upper half plane."""
-    radii = np.linspace(1.0, 2.0, 6)
-    angles = np.linspace(0.0, math.pi, 41)
-    return np.array(
-        [[r * math.cos(a), r * math.sin(a)] for r in radii for a in angles]
-    )
 
 
 def _trials(points: np.ndarray) -> list[Trial]:
@@ -106,7 +83,6 @@ def test_the_report_lists_the_boundary_trials_in_loop_order(
     log_boundary_report(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
-        start_size=10,
         logger=logger,
     )
 
@@ -131,7 +107,6 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
     log_boundary_report(
         trials=_trials(points),
         outputs=["lift_mn", "drag_mn"],
-        start_size=10,
         logger=logger,
     )
 
@@ -151,24 +126,6 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
     }, f"Unexpected columns {set(rows[0])}"
 
 
-def test_the_report_draws_the_cloud_and_its_growth(tmp_path: Path) -> None:
-    """Both plots are emitted as Goggles images."""
-    logger = MagicMock(spec=gg.GogglesLogger)
-    log_boundary_report(
-        trials=_trials(_half_ring()),
-        outputs=["lift_mn", "drag_mn"],
-        start_size=40,
-        logger=logger,
-    )
-
-    images = logger.image.call_args_list
-    assert len(images) == 2, "Draw both reports"
-    assert all(
-        call.args[0].std() > 0 for call in images
-    ), "Images contain plotted data"
-    assert not list(tmp_path.iterdir()), "Goggles owns file persistence"
-
-
 def test_trials_without_both_outputs_are_left_out_of_the_report(
     tmp_path: Path,
 ) -> None:
@@ -182,7 +139,6 @@ def test_trials_without_both_outputs_are_left_out_of_the_report(
     log_boundary_report(
         trials=trials,
         outputs=["lift_mn", "drag_mn"],
-        start_size=10,
         logger=logger,
     )
 

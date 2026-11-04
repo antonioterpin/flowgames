@@ -12,7 +12,12 @@ from tinyros import TinyNetworkConfig
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.clock import ClockConfig
 from flowgames.environment.filters import FLOWGAMES_FILTERS
-from flowgames.environment.types import FlowGamesCmd
+from flowgames.environment.types import (
+    COMPONENT_LIFECYCLE_COMMANDS as LIFECYCLE_COMMANDS,
+)
+from flowgames.environment.types import (
+    FlowGamesCmd,
+)
 
 logger = gg.get_logger(
     "flowgames.environment.env",
@@ -40,6 +45,8 @@ OPTIONAL_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "component_startup_timeout_s": (int, float),
     "component_ready_timeout_s": (int, float),
     "data_collection_timeout_s": (int, float),
+    "agent_reset_timeout_s": (int, float),
+    "reset_command_validators": dict,
     "gc_off_during_episodes": bool,
 }
 
@@ -47,26 +54,62 @@ LIFECYCLE_TIMEOUT_KEYS = (
     "component_startup_timeout_s",
     "component_ready_timeout_s",
     "data_collection_timeout_s",
+    "agent_reset_timeout_s",
 )
 
 
+def validate_reset_command(
+    cmd: FlowGamesCmd,
+    *,
+    local: bool,
+    agent_supplied: bool = False,
+) -> None:
+    """Check reset command structure and environment-owned operations."""
+    if not isinstance(cmd.command, str) or not cmd.command:
+        raise ValueError("Reset command must be a nonempty string")
+    if not isinstance(cmd.data, dict):
+        raise ValueError("Reset command data must be a dict")
+    if agent_supplied and cmd.command in LIFECYCLE_COMMANDS:
+        raise ValueError(
+            f"Agents cannot submit lifecycle command '{cmd.command}'"
+        )
+    if not local:
+        return
+    if cmd.command == "sleep":
+        duration = cmd.data.get("duration")
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or not math.isfinite(duration)
+            or duration < 0
+        ):
+            raise ValueError(
+                "Sleep duration must be a nonnegative finite number"
+            )
+    elif cmd.command != "data_collection":
+        raise ValueError(f"Unknown environment command '{cmd.command}'")
+
+
 def convert_reset_spec_dicts_to_cmd(
-    reset_spec: list[list[tuple[str, FlowGamesCmd | dict]]],
-) -> list[list[tuple[str, FlowGamesCmd]]]:
+    reset_spec: list,
+) -> list:
     """Convert dict commands in reset_spec to FlowGamesCmd objects.
 
     Args:
-        reset_spec: List of reset steps, where each step contains (node_name,
-        command) pairs.
-                   Commands can be FlowGamesCmd objects or dicts.
+        reset_spec: Command steps and ``from_agent`` placeholders. Each
+            command step contains (node_name, command) pairs, with commands
+            represented by FlowGamesCmd objects or dictionaries.
 
     Returns:
         The same reset_spec but with all dict commands converted to
         FlowGamesCmd objects.
     """
-    converted_spec: list[list[tuple[str, FlowGamesCmd]]] = []
+    converted_spec: list = []
 
     for step in reset_spec:
+        if isinstance(step, dict):
+            converted_spec.append(step.copy())
+            continue
         converted_step: list[tuple[str, FlowGamesCmd]] = []
         for node_name, cmd in step:
             if isinstance(cmd, dict):
@@ -83,46 +126,123 @@ def convert_reset_spec_dicts_to_cmd(
     return converted_spec
 
 
-def reset_input_keys(
-    spec: list[list[tuple[str, FlowGamesCmd]]],
-) -> dict[str, set[str]]:
-    """Collect agent inputs referenced by reset command data."""
-    required: dict[str, set[str]] = {}
+def reset_step_agents(spec: list) -> set[str]:
+    """Return the agents supplying steps in this reset sequence."""
+    return {step["from_agent"] for step in spec if isinstance(step, dict)}
 
-    def visit(value: Any) -> None:
-        if isinstance(value, dict):
-            if "from_agent" in value:
-                if set(value) != {"from_agent", "key"} or not all(
-                    isinstance(v, str) and v for v in value.values()
-                ):
-                    raise ValueError(
-                        "Reset inputs require from_agent and key strings"
-                    )
-                required.setdefault(value["from_agent"], set()).add(
-                    value["key"]
+
+def resolve_reset_steps(spec: list, agent_steps: dict[str, list]) -> list:
+    """Insert each agent's submitted steps at its configured reset position."""
+    return [
+        step
+        for entry in spec
+        for step in (
+            agent_steps[entry["from_agent"]]
+            if isinstance(entry, dict)
+            else [entry]
+        )
+    ]
+
+
+def validate_reset_spec(  # noqa: PLR0912 - ordered validation, first failure wins
+    reset_spec: list,
+    *,
+    command_nodes: set[str],
+    agents: set[str],
+    env_node_name: str | None = None,
+    agent_supplied: bool = False,
+    command_validators: dict[str, Callable[[FlowGamesCmd], None]] | None = None,
+) -> None:
+    """Validate fixed reset commands and agent-supplied step placeholders."""
+    if not isinstance(reset_spec, list):
+        raise ValueError("reset_spec must be a list")
+    validators = command_validators or {}
+    for node, validator in validators.items():
+        if (
+            node not in command_nodes
+            or node == env_node_name
+            or not callable(validator)
+        ):
+            raise ValueError(
+                "reset_command_validators must map component nodes to callables"
+            )
+    for step_idx, step in enumerate(reset_spec):
+        if isinstance(step, dict):
+            agent = step.get("from_agent")
+            if set(step) != {"from_agent"} or not isinstance(agent, str):
+                raise ValueError(
+                    "Agent reset steps require a from_agent string"
                 )
-            else:
-                for child in value.values():
-                    visit(child)
-        elif isinstance(value, (list, tuple)):
-            for child in value:
-                visit(child)
+            if agent not in agents:
+                raise ValueError(f"Reset steps name unknown agent: {agent}")
+            continue
+        if not isinstance(step, list):
+            raise ValueError(
+                f"reset_spec[{step_idx}] must be a list, got {type(step)}."
+            )
+        for elem_idx, elem in enumerate(step):
+            if not isinstance(elem, (list, tuple)) or len(elem) != 2:
+                raise ValueError(
+                    f"reset_spec[{step_idx}][{elem_idx}] must be a "
+                    f"(node_name, FlowGamesCmd) pair."
+                )
+            node_name, cmd = elem
+            if not isinstance(node_name, str):
+                raise ValueError(
+                    f"reset_spec[{step_idx}][{elem_idx}]: node_name must be a "
+                    f"string, "
+                    f"got {type(node_name)}."
+                )
+            if not isinstance(cmd, (FlowGamesCmd, dict)):
+                raise ValueError(
+                    f"reset_spec[{step_idx}][{elem_idx}]: command must be a "
+                    f"FlowGamesCmd or a dict, "
+                    f"got {type(cmd)}."
+                )
+            if isinstance(cmd, dict) and "command" not in cmd:
+                raise ValueError(
+                    f"reset_spec[{step_idx}][{elem_idx}]: command dict must "
+                    f"have a 'command' key."
+                )
+            if node_name not in command_nodes:
+                raise ValueError(
+                    f"reset_spec[{step_idx}][{elem_idx}]: node '{node_name}' "
+                    f"is not in command_topics and is not the environment node."
+                )
 
-    for stage in spec:
-        for _, command in stage:
-            visit(command.data)
-    return required
-
-
-def resolve_reset_inputs(value: Any, inputs: dict[str, dict[str, Any]]) -> Any:
-    """Substitute submitted agent inputs into reset command data."""
-    if isinstance(value, dict):
-        if "from_agent" in value:
-            return inputs[value["from_agent"]][value["key"]]
-        return {k: resolve_reset_inputs(v, inputs) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(resolve_reset_inputs(v, inputs) for v in value)
-    return value
+            # Additional validation for specific command types
+            cmd_obj = (
+                cmd
+                if isinstance(cmd, FlowGamesCmd)
+                else FlowGamesCmd.from_dict(cmd)
+            )
+            validate_reset_command(
+                cmd_obj,
+                local=node_name == env_node_name,
+                agent_supplied=agent_supplied,
+            )
+            if cmd_obj.command == "data_collection":
+                data = cmd_obj.data
+                if "topic" not in data or "fn" not in data:
+                    raise ValueError(
+                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
+                        f"command must have "
+                        f"'topic' and 'fn' in data. Got: {list(data.keys())}"
+                    )
+                if not isinstance(data["topic"], str):
+                    raise ValueError(
+                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
+                        f"'topic' must be a string, "
+                        f"got {type(data['topic'])}."
+                    )
+                if not callable(data["fn"]):
+                    raise ValueError(
+                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
+                        f"'fn' must be callable, "
+                        f"got {type(data['fn'])}."
+                    )
+            if node_name in validators:
+                validators[node_name](cmd_obj)
 
 
 def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
@@ -346,76 +466,13 @@ def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
                 f"Published topics: {sorted(published_topics)}"
             )
 
-    # Validate reset_spec: list of lists, each element is (node_name,
-    # FlowGamesCmd)
-    reset_spec = config["reset_spec"]
-    for step_idx, step in enumerate(reset_spec):
-        if not isinstance(step, list):
-            raise ValueError(
-                f"reset_spec[{step_idx}] must be a list, got {type(step)}."
-            )
-        for elem_idx, elem in enumerate(step):
-            if not isinstance(elem, (list, tuple)) or len(elem) != 2:
-                raise ValueError(
-                    f"reset_spec[{step_idx}][{elem_idx}] must be a "
-                    f"(node_name, FlowGamesCmd) pair."
-                )
-            node_name, cmd = elem
-            if not isinstance(node_name, str):
-                raise ValueError(
-                    f"reset_spec[{step_idx}][{elem_idx}]: node_name must be a "
-                    f"string, "
-                    f"got {type(node_name)}."
-                )
-            if not isinstance(cmd, (FlowGamesCmd, dict)):
-                raise ValueError(
-                    f"reset_spec[{step_idx}][{elem_idx}]: command must be a "
-                    f"FlowGamesCmd or a dict, "
-                    f"got {type(cmd)}."
-                )
-            if isinstance(cmd, dict) and "command" not in cmd:
-                raise ValueError(
-                    f"reset_spec[{step_idx}][{elem_idx}]: command dict must "
-                    f"have a 'command' key."
-                )
-            if node_name not in command_topics and node_name != env_node_name:
-                raise ValueError(
-                    f"reset_spec[{step_idx}][{elem_idx}]: node '{node_name}' "
-                    f"is not in command_topics and is not the environment node."
-                )
-
-            # Additional validation for specific command types
-            cmd_obj = (
-                cmd
-                if isinstance(cmd, FlowGamesCmd)
-                else FlowGamesCmd.from_dict(cmd)
-            )
-            if cmd_obj.command == "data_collection":
-                data = cmd_obj.data
-                if "topic" not in data or "fn" not in data:
-                    raise ValueError(
-                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
-                        f"command must have "
-                        f"'topic' and 'fn' in data. Got: {list(data.keys())}"
-                    )
-                if not isinstance(data["topic"], str):
-                    raise ValueError(
-                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
-                        f"'topic' must be a string, "
-                        f"got {type(data['topic'])}."
-                    )
-                if not callable(data["fn"]):
-                    raise ValueError(
-                        f"reset_spec[{step_idx}][{elem_idx}]: data_collection "
-                        f"'fn' must be callable, "
-                        f"got {type(data['fn'])}."
-                    )
-
-    reset_keys = reset_input_keys(
-        convert_reset_spec_dicts_to_cmd(config["reset_spec"])
+    validate_reset_spec(
+        config["reset_spec"],
+        command_nodes=set(command_topics) | {env_node_name},
+        agents=set(agents_config.agents),
+        env_node_name=env_node_name,
+        command_validators=config.get("reset_command_validators"),
     )
-    if unknown := reset_keys.keys() - agents_config.agents.keys():
-        raise ValueError(f"Reset inputs name unknown agents: {sorted(unknown)}")
 
     # Validate filters_config if provided
     if "filters_config" in config:

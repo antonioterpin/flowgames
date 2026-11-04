@@ -59,6 +59,10 @@ Explicit experiment component settings take precedence. For a foil-control
 run, `'+load_cell.filter_configs=[]'` disables filtering for that component.
 A nonempty list replaces the chain.
 
+With `log_forces=true`, raw readings are recorded before filtering through
+the node's episode logger as `<node name>/raw_forces_mn`. Standard storage
+handlers receive these readings alongside filtered forces and timestamps.
+
 ### Example: HW configuration
 
 ```python

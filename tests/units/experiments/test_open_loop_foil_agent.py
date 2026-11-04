@@ -45,11 +45,12 @@ class _FakeEnv:
         self.actions: list[np.ndarray] = []
         self.resets = 0
         self.closed = False
+        self.reset_options: list[dict[str, Any]] = []
 
     def reset(
-        self, *, options: dict[str, Any]
+        self, *, options: dict[str, Any] | None = None
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        self.reset_options = options
+        self.reset_options.append(options or {})
         self.resets += 1
         if self.resets > self.max_episodes:
             raise FlowGamesRunDoneError("The run is over.")
@@ -91,6 +92,7 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     config: dict[str, Any] = {
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
+        "actuator_node": "foil",
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
         "beacon": {
@@ -118,14 +120,13 @@ def _launch(
 # --------------------------------------------------------------------- #
 # One pose
 # --------------------------------------------------------------------- #
-def test_a_pose_is_set_during_reset_and_measured_over_the_whole_episode() -> (
-    None
-):
-    """Measure the initial observation and every fresh step."""
+def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
+    """Include the initial reset observation and every subsequent sample."""
     env = _FakeEnv(episode_steps=7)
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[5.0] * 7,
     )
@@ -133,14 +134,17 @@ def test_a_pose_is_set_during_reset_and_measured_over_the_whole_episode() -> (
     scores = evaluate(_pose(5.0, -2.5, 0.0, 1.0, -5.0, 2.0, 0.5))
 
     expected_action = np.array([1.0, -0.5, 0.0, 0.2, -1.0, 0.4, 0.1])
-    assert len(env.actions) == 8, "Measurement and a terminal step"
+    assert len(env.actions) == 8, "Settling, measurement and a terminal step"
     assert all(
         np.allclose(a, expected_action) for a in env.actions
     ), "Every step must hold the pose, each joint as a fraction of 5 deg"
-    assert np.allclose(
-        env.reset_options["pose"], expected_action
-    ), "Set pose before measurement"
-    window = list(map(float, range(8)))
+    [[(node, command)]] = env.reset_options[0]["reset_steps"]
+    assert node == "foil", "Address the configured actuator"
+    assert command.command == "set_actuators", "Move during reset"
+    assert command.data["wait"], "Wait for the candidate before measuring"
+    assert command.data["actuation_mode"] == "position", "Set joint angles"
+    np.testing.assert_allclose(command.data["values"], expected_action)
+    window = list(range(8))
     expected = {
         "mean_reward": 0.0,
         "lift_mn": statistics.fmean(window),
@@ -159,6 +163,7 @@ def test_pose_actions_use_configured_joint_scales() -> None:
     evaluator = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[2.0] * 7,
     )
@@ -178,6 +183,7 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     evaluate = agent.pose_evaluator(
         env,
         action_topic=_ACTION,
+        actuator_node="foil",
         forces_topic=_FORCES,
         max_angle_deg=[10.0] * 7,
     )
@@ -190,50 +196,27 @@ def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
     ), f"Each joint as a fraction of 10 deg, got {env.actions}"
 
 
-def test_evaluation_uses_rewards_and_environment_metadata() -> None:
-    """Aggregate returned rewards without deriving them from observations."""
+def test_an_episode_without_observations_is_rejected() -> None:
+    """Reject an empty episode instead of writing a fabricated score."""
 
-    class RewardEnv:
+    class EmptyEnv:
         def reset(self, **kwargs: Any) -> tuple[dict, dict]:
-            self.deliveries = iter([(6.0, False, 0.7), (99.0, True, 0.7)])
-            return {}, {"reward": 2.0, "episode_elapsed_s": 0.1}
+            return {}, {}
 
         def step(self, action: dict) -> tuple:
-            reward, done, elapsed = next(self.deliveries)
-            return {}, reward, done, False, {"episode_elapsed_s": elapsed}
+            return {}, 0.0, True, False, {}
 
-    evaluate = EpisodeEvaluator(RewardEnv(), policy=lambda _: {})
-    assert evaluate({}) == {
-        "mean_reward": 4.0
-    }, "Use the initial and step rewards, excluding the terminal repeat"
-    evaluate.summarize = lambda samples: {
-        "return": sum(sample.reward for sample in samples),
-        "last_time": samples[-1].info["episode_elapsed_s"],
-    }
-    assert evaluate({}) == {
-        "mean_reward": 4.0,
-        "return": 8.0,
-        "last_time": 0.7,
-    }, "Trajectory analyses receive rewards and environment timing unchanged"
-
-
-def test_an_episode_with_no_observations_ends_the_search(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Never turn an empty episode into a successful force measurement."""
-    env = _FakeEnv(episode_steps=0)
-    monkeypatch.setattr(env, "reset", lambda **_: ({}, {}))
-    evaluate = agent.pose_evaluator(
-        env, action_topic=_ACTION, forces_topic=_FORCES
+    evaluate = EpisodeEvaluator(
+        EmptyEnv(), policy=lambda *_: {}, summarize=lambda _: {}
     )
     with pytest.raises(IncompleteEpisodeError, match="no rewards"):
-        evaluate(_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        evaluate({})
 
 
 # --------------------------------------------------------------------- #
-# The search
+# The campaign
 # --------------------------------------------------------------------- #
-def test_a_search_measures_each_pose_in_its_own_episode(
+def test_a_campaign_measures_each_pose_in_its_own_episode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A completed search writes reports, terminates the episode and closes."""
@@ -315,3 +298,30 @@ def test_candidate_exhaustion_finishes_without_extra_episodes(
     assert env.resets == 3, "Only the initial sample was evaluated"
     assert env.finished, "Request shutdown with unused episode budget"
     assert env.closed, "Release the environment connection"
+
+
+def test_evaluation_uses_rewards_and_environment_metadata() -> None:
+    """Aggregate returned rewards without deriving them from observations."""
+
+    class RewardEnv:
+        def reset(self, **kwargs: Any) -> tuple[dict, dict]:
+            self.deliveries = iter([(6.0, False, 0.7), (99.0, True, 0.7)])
+            return {}, {"reward": 2.0, "episode_elapsed_s": 0.1}
+
+        def step(self, action: dict) -> tuple:
+            reward, done, elapsed = next(self.deliveries)
+            return {}, reward, done, False, {"episode_elapsed_s": elapsed}
+
+    evaluate = EpisodeEvaluator(RewardEnv(), policy=lambda _: {})
+    assert evaluate({}) == {
+        "mean_reward": 4.0
+    }, "Use the initial and step rewards, excluding the terminal repeat"
+    evaluate.summarize = lambda samples: {
+        "return": sum(sample.reward for sample in samples),
+        "last_time": samples[-1].info["episode_elapsed_s"],
+    }
+    assert evaluate({}) == {
+        "mean_reward": 4.0,
+        "return": 8.0,
+        "last_time": 0.7,
+    }, "Trajectory analyses receive rewards and environment timing unchanged"

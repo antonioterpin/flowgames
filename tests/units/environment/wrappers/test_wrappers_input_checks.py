@@ -162,3 +162,17 @@ def test_input_checks_env_accepts_valid_inputs(
         "input_checks_env should return None (raise nothing) for valid "
         f"inputs, got {result!r}."
     )
+
+
+@pytest.mark.parametrize("action_type", ["continuous", "discrete", "moe"])
+@pytest.mark.parametrize(
+    "keys", [["7"], ["7", "7"], ["7", True], ["7", ""], 7, None]
+)
+def test_action_keys_identify_every_action(action_type: str, keys: Any) -> None:
+    """Keyed payloads need a unique string per continuous or discrete value."""
+    config = _valid_kwargs()
+    config["action_descriptions"]["cmd"].update(
+        type=action_type, action_keys=keys
+    )
+    with pytest.raises(ValueError, match="action_keys"):
+        input_checks_env(**config)

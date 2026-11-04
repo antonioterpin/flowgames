@@ -35,6 +35,7 @@ import os
 import time
 from pathlib import Path
 
+import goggles as gg
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
@@ -44,6 +45,8 @@ from experiments.open_loop_optimization.shared.solver_types import (
     TeamScores,
 )
 from experiments.shared import isolated_run
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
@@ -290,7 +293,7 @@ def make_evaluator(
         )
 
         if result.timed_out:
-            print(
+            progress.warning(
                 f"[evaluator] Trial {trial_id} timed out after "
                 f"{timeout_s:.0f}s; killed. Continuing sweep."
             )
@@ -300,7 +303,7 @@ def make_evaluator(
             }
             return {}
         if result.returncode != 0:
-            print(
+            progress.warning(
                 f"[evaluator] Trial {trial_id} subprocess failed "
                 f"(returncode={result.returncode})"
             )
@@ -325,7 +328,7 @@ def make_evaluator(
             )
             or "no scores"
         )
-        print(
+        progress.info(
             f"[evaluator] Trial {trial_id} done: {rendered_params}"
             f" -> {rendered_scores}"
         )
@@ -355,13 +358,13 @@ def _parse_team_scores_marker(
             try:
                 data = json.loads(payload)
             except json.JSONDecodeError:
-                print(
+                progress.warning(
                     f"[evaluator] Trial {trial_id}: malformed scores marker: "
                     f"{payload!r}"
                 )
                 return {}
             if not isinstance(data, dict):
-                print(
+                progress.warning(
                     f"[evaluator] Trial {trial_id}: scores marker is not a "
                     f"JSON object: {data!r}"
                 )
@@ -369,7 +372,7 @@ def _parse_team_scores_marker(
             try:
                 return {str(k): float(v) for k, v in data.items()}
             except (TypeError, ValueError) as e:
-                print(
+                progress.warning(
                     f"[evaluator] Trial {trial_id}: non-numeric score value "
                     f"in marker {data!r}: {e}"
                 )

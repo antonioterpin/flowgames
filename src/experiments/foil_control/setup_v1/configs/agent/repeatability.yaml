@@ -1,0 +1,4 @@
+# Hold the best recorded pose with the replay agent.
+type: replay
+max_episodes: 20
+beacon_run: null

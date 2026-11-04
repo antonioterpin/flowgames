@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Any, Protocol, cast
 
+import goggles as gg
 import gymnasium
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.callbacks import BaseCallback
 
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.types import ActionValue
+
+progress = gg.get_logger(__name__, scope="flowgames.experiments")
 
 
 class _ActionSpaceWithTopics(Protocol):
@@ -65,7 +68,7 @@ class SaveLatestAndBest(BaseCallback):
             self.best_score = score
             self.model.save(self.best_path)
             if self.verbose:
-                print(
+                progress.info(
                     f"[{self.algorithm_name}] new best model at episode "
                     f"{self._episode}: mean per-step reward {score:+.4f}"
                 )

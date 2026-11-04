@@ -165,15 +165,10 @@ list; parameter and output dimensions are independent. Every configured
 output must be finite for a trial to enter the model. An incomplete trial
 is still recorded and counts toward the budget.
 
-Boundary geometry is available independently through
-`flowgames.geometry.boundary.find_boundary(points)`, for point clouds in two
-or more dimensions. It returns boundary faces, enclosed area or volume in
-the input units, and connectivity and convex-hull checks. In two dimensions,
-vertices follow the boundary loop; in higher dimensions, faces describe the
-surface. The foil report adds lift/drag plots and trial metadata. Searches
-in other dimensions also produce trial records, predictions and
-metrics. Joint posterior sampling builds a covariance matrix over candidates
-and outputs, so larger output spaces
+The foil's boundary report is specific to two-dimensional outcomes. It is
+separate from the solver; searches in other dimensions still produce trial
+records, predictions and metrics. Joint posterior sampling builds
+a covariance matrix over candidates and outputs, so larger output spaces
 may require a smaller `candidate_pool_size` to fit available memory.
 
 All solvers share the same `Evaluator` interface
@@ -450,12 +445,6 @@ same limit to select feasible poses. The static agent
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 
-The load-cell component applies its configured filter before BEACON receives
-forces. BEACON's force means and standard deviations therefore describe the
-filtered observations. Account for that filter's history when choosing
-`agent.settle_s` and `agent.window_s`; see
-[load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
-
 Simulation and hardware use the same entry point:
 
 ```bash
@@ -468,12 +457,11 @@ FLOWGAMES_SIM=false uv run python -m \
   experiments.foil_control.setup_v1.run agent=beacon
 ```
 
-Each proposed pose runs for one episode. The load cell tares at startup.
-The agent supplies the pose through `env.reset(options={"pose": ...})`.
-Reset moves the joints, sets propeller speeds and waits `reset_settle_s`
-before starting measurement. The entire episode, including its initial
-observation, contributes to the force statistics. The repeated terminal
-sample is excluded. `max_steps_per_episode` controls episode length.
+Each proposed pose runs for one episode. The reset returns the joints to
+neutral, sets the propeller speeds, moves to the candidate, and waits
+`reset_settle_s`. Episode timing and recording start after this sequence.
+`max_steps_per_episode` sets the measurement length. Scores use every episode
+observation, including the initial observation returned by reset.
 
 `BeaconSolver.suggest(trials, pending)` selects the next candidate.
 `observe(proposal, scores)` returns a
@@ -481,9 +469,8 @@ completed trial. Pending proposals are excluded from later suggestions and
 count toward the budget; model-based selection waits for the initial sample.
 This allows callers to schedule evaluations independently. The standard
 `run(evaluator)` method uses these functions sequentially and logs each result.
-The evaluator holds each proposed pose until the environment ends the
-episode. It returns the mean reward; force statistics support the
-multi-output search. Other experiments can summarize the reward trajectory.
+The evaluator holds each proposed pose and summarizes every episode
+observation. Other experiments supply their own actions and score reduction.
 
 Search and numerical defaults are defined in the shared
 [`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
@@ -494,9 +481,33 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
 The run's `obs_polling_freq` sets the observation polling rate.
 
-With `storage.enabled=true`, the output directory contains `log.jsonl`,
-boundary and growth reports under `artifacts/`, and plots under `images/`.
-`trials.jsonl` contains the solver records for analysis and replay.
+With `storage.enabled=true`, `log.jsonl` records forces, observations and
+rewards. Boundary and growth tables are under `artifacts/`. `trials.jsonl`
+contains one record per evaluated pose, its force statistics and acquisition
+metadata.
+
+### Repeating the best pose
+
+The repeatability preset selects the measured BEACON trial with the highest
+lift-to-drag ratio and supplies its pose to the replay agent:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
+    agent.beacon_run=results/experiments/foil_control/<source-run>
+```
+
+Each reset returns the joints to neutral, waits `reset_neutral_s`, moves to
+the selected pose and waits `reset_settle_s`. The replay agent then holds
+that pose for the whole episode. Set the number and length of episodes with
+`agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
+configuration supplies joint limits and tip clearance. Propeller speeds
+come from `propellers.prop_speeds_rpm`, as for every other agent.
+
+Use `storage.enabled=true` to record the run locally. The run's `log.jsonl`
+contains raw and filtered forces, actions, observations and rewards with
+episode timestamps. The selected trial is included in the run metadata.
+The same records can be sent to the configured remote storage handler and
+downloaded for analysis or replay.
 
 ### Hold a static foil pose
 

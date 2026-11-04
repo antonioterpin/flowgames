@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 from hydra import compose, initialize_config_module
@@ -431,8 +432,17 @@ def test_hydra_dispatcher_uses_the_shared_isolated_runner(
     )
 
 
-def test_single_unbounded_run_prints_ctrl_c_hint(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.fixture
+def progress(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Capture driver messages without starting a logging transport."""
+    logger = MagicMock()
+    monkeypatch.setattr(dispatcher, "progress", logger)
+    monkeypatch.setattr(dispatcher, "attach_console", lambda: None)
+    return logger
+
+
+def test_single_unbounded_run_logs_ctrl_c_hint(
+    monkeypatch: pytest.MonkeyPatch, progress: MagicMock
 ) -> None:
     """An unbounded single run tells the user how to stop it."""
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
@@ -444,7 +454,7 @@ def test_single_unbounded_run_prints_ctrl_c_hint(
         OmegaConf.create({"n_episodes": None, "max_steps_per_episode": None})
     )
 
-    output = capsys.readouterr().out
+    output = "\n".join(str(call) for call in progress.mock_calls)
     assert (
         "[viewer-demo] starting setup-v0" in output
     ), "A single run must announce startup before launching its child."
@@ -454,7 +464,7 @@ def test_single_unbounded_run_prints_ctrl_c_hint(
 
 
 def test_single_bounded_run_omits_ctrl_c_hint(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, progress: MagicMock
 ) -> None:
     """A bounded single run does not suggest manual termination."""
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: False)
@@ -466,7 +476,7 @@ def test_single_bounded_run_omits_ctrl_c_hint(
         OmegaConf.create({"n_episodes": 2, "max_steps_per_episode": 300})
     )
 
-    output = capsys.readouterr().out
+    output = "\n".join(str(call) for call in progress.mock_calls)
     assert (
         "[viewer-demo] starting setup-v0" in output
     ), "A bounded single run must still announce startup."
@@ -476,7 +486,7 @@ def test_single_bounded_run_omits_ctrl_c_hint(
 
 
 def test_multirun_relies_on_hydra_progress_output(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, progress: MagicMock
 ) -> None:
     """Sweep jobs do not duplicate Hydra's existing progress output."""
     monkeypatch.setattr(dispatcher, "_is_multirun", lambda: True)
@@ -489,7 +499,7 @@ def test_multirun_relies_on_hydra_progress_output(
     )
 
     assert (
-        capsys.readouterr().out == ""
+        not progress.mock_calls
     ), "A sweep job must rely on Hydra's progress line without duplicating it."
 
 

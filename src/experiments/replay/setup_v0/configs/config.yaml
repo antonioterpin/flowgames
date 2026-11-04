@@ -4,7 +4,7 @@
 # path leaves the group out of the run. Trajectory file formats and
 # temporization semantics are documented in
 # docs/guides/launchers/replay-agent.md and implemented in the
-# ``src/experiments/replay/shared/agents/replay/`` package (``launcher.py``,
+# ``src/experiments/shared/agents/replay/`` package (``launcher.py``,
 # ``loader.py``, ``trajectory.py``).
 #
 # Hydra override examples:

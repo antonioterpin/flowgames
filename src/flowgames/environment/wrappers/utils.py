@@ -2,8 +2,6 @@
 
 import numpy as np
 
-from flowgames.types import ObservationValue
-
 
 def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
     agent_id: str,
@@ -68,6 +66,20 @@ def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
                 f"action_descriptions['{topic}'] must have a positive integer "
                 f"'size'."
             )
+        if "action_keys" in desc and (
+            action_type == "moe"
+            or not isinstance(desc["action_keys"], (list, tuple))
+            or len(desc["action_keys"]) != desc["size"]
+            or any(
+                not isinstance(key, str) or not key
+                for key in desc["action_keys"]
+            )
+            or len(set(desc["action_keys"])) != len(desc["action_keys"])
+        ):
+            raise ValueError(
+                "action_keys must provide a unique non-empty string for each "
+                "continuous or discrete action"
+            )
         if action_type == "discrete" and (
             "n_actions" not in desc
             or not isinstance(desc["n_actions"], int)
@@ -113,7 +125,7 @@ def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
         raise ValueError("close_timeout must be a positive number.")
 
 
-def require_array(x: ObservationValue) -> np.ndarray:
+def require_array(x: object) -> np.ndarray:
     """Ensure that the input is a numpy array."""
     if not isinstance(x, np.ndarray):
         raise TypeError(f"Expected numpy ndarray, got {type(x)}")

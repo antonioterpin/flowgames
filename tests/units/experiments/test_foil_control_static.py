@@ -19,6 +19,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
+    Nodes,
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -132,11 +133,15 @@ def test_the_static_agent_holds_its_pose_every_step_and_exits_at_run_end(
     client = _run_static(monkeypatch, [[1.0, 2.0, 3.0], [4.0, 5.0]])
 
     assert client.closed, "The static agent must close its env on the way out"
-    for agent, options in client.reset_inputs:
+    for agent, steps in client.reset_steps:
         assert (
             agent == Agents.AGENT_0
         ), "The static agent supplies its own reset pose"
-        assert options["pose"] == pytest.approx(
+        node, command = steps[0][0]
+        assert node == Nodes.FOIL, "Reset targets the foil"
+        assert command["command"] == "set_actuators", "Reset sends a pose"
+        assert command["data"]["wait"], "Wait for joint arrival"
+        assert command["data"]["values"] == pytest.approx(
             np.asarray(_POSE) / 5.0
         ), "Reset must move to the evaluation pose before measurement"
     assert (
@@ -229,7 +234,8 @@ def test_the_pose_may_reach_as_far_as_the_runs_joint_range() -> None:
         np.asarray(pose) / 10.0
     ), f"A pose within 10 deg must be kept, got {config}"
     assert (
-        config["reset_options"]["pose"] == config["sine"]["bias"]
+        config["reset_options"]["reset_steps"][0][0][1].data["values"]
+        == config["sine"]["bias"]
     ), f"Reset must use the same normalized pose, got {config}"
     with pytest.raises(ValueError, match="pose_deg"):
         build_static_agent_config(
