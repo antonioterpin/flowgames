@@ -67,8 +67,10 @@ def _feedback(**flags: Any) -> dict[str, Any]:
     return feedback
 
 
+@pytest.mark.parametrize("episodes", [1, 2])
 def test_oracle_drives_the_sine_and_exits_at_run_end(
     monkeypatch: pytest.MonkeyPatch,
+    episodes: int,
 ) -> None:
     """One offset-sine action per step, phase at the env rate, clean end."""
     config = build_oracle_agent_config(
@@ -88,7 +90,7 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
         "run_done": True,
     }
     client = FakePortalClient(
-        [_feedback(), *feedbacks], exhausted_feedback=run_over
+        [_feedback(), *feedbacks] * episodes, exhausted_feedback=run_over
     )
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
 
@@ -103,14 +105,14 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
     expected = [
         _BIAS + _AMP * math.sin(2.0 * math.pi * _FREQ_HZ * step / steps_hz)
         for step in range(_STEPS + 1)
-    ]
+    ] * episodes
     sent = [
         float(np.ravel(action["actions"]["cylinder.speed_command"])[0])
         for action in client.actions
     ]
     assert sent == pytest.approx(expected, abs=1e-6), (
         "The commanded sequence must be the offset sine sampled once per "
-        "env step at the polling rate."
+        "env step at the polling rate, restarting at phase zero each episode."
     )
 
 
@@ -142,9 +144,9 @@ def test_oracle_statistics_exclude_the_repeated_terminal_reward(
         NETWORK_CONFIG,
     )
 
-    assert "mean per-step reward +4.0000 over 2 steps" in (
+    assert "mean per-step reward +2.7500 over 3 steps" in (
         logger.info.call_args_list[0].args[0]
-    ), "A repeated terminal reward must not bias the episode mean"
+    ), "Count the reset reward and exclude the repeated terminal reward"
 
 
 def test_v0_process_configs_wire_the_oracle() -> None:

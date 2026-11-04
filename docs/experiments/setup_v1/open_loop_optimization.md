@@ -491,3 +491,20 @@ The run's `obs_polling_freq` sets the observation polling rate.
 With `storage.enabled=true`, the output directory contains `log.jsonl`,
 boundary and growth reports under `artifacts/`, and plots under `images/`.
 `trials.jsonl` contains the solver records for analysis and replay.
+
+### Hold a static foil pose
+
+Use `agent=static` to hold the seven angles in `agent.pose_deg` for each
+episode:
+
+```bash
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run agent=static
+```
+
+The static preset runs the shared sinusoidal controller with zero amplitude
+and a separate constant bias for each joint. Reset moves the foil to that
+pose and waits `reset_settle_s` before measurement begins. The episode summary
+includes the initial reward and every subsequent measurement, excluding the
+repeated terminal reward. Override `agent.pose_deg` to select another pose
+and `agent.max_episodes` to set the number of episodes.

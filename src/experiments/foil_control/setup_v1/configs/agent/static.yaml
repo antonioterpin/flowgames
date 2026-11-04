@@ -1,5 +1,5 @@
 # Hold a configured foil pose after settling during reset.
-type: oracle
+type: static
 max_episodes: 2
 # The 7 joint angles to hold, in degrees: the best pose for lift over drag
 # that ``optimum`` finds at the run's water speed.
