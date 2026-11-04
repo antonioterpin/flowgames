@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from experiments.foil_control.setup_v1.pose_oracle import launch_pose_oracle
+from experiments.shared.agents.oracle import launch_oracle_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 
@@ -44,5 +44,5 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": _launch_beacon_agent,
-    "launch_pose_oracle": launch_pose_oracle,
+    "launch_oracle_agent": launch_oracle_agent,
 }

@@ -1,7 +1,7 @@
 """Tests for foil-control run configuration and simulated experiments.
 
 Check agent selection, output paths, rewards and episode lengths. The
-integration tests compare the pose oracle with the offline optimum and
+integration tests compare the static agent with the offline optimum and
 verify that a short BEACON run records forces and boundary reports.
 They also check local reward logs with W&B disabled.
 """
@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
@@ -104,30 +105,36 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
     }, f"The reset must settle for 60 s, got {sleep.data}"
 
 
-def test_the_oracle_run_sums_up_into_its_output_folder(
+def test_the_static_agent_run_sums_up_into_its_output_folder(
     tmp_path: Path,
 ) -> None:
-    """agent=oracle: 2 episodes at its pose, summed up next to the run."""
-    config = _composed("agent=oracle")
+    """agent=static: 2 episodes at its pose, summed up next to the run."""
+    config = _composed("agent=static")
 
     run = build_run(config, output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
-        agent["launch_fn_name"] == "launch_pose_oracle"
-    ), f"agent=oracle must run the pose oracle, got {agent}"
-    assert (
-        agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
-    ), "The oracle must hold its preset's pose"
+        agent["launch_fn_name"] == "launch_oracle_agent"
+    ), f"agent=static must run the static agent, got {agent}"
+    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    assert agent["config"]["sine"] == {
+        "amp": 0.0,
+        "bias": bias,
+        "freq_hz": 0.0,
+    }, "The static agent holds its preset pose with a zero-amplitude sine"
+    assert agent["config"]["reset_options"] == {
+        "pose": bias
+    }, "Reset and episode actions must use the same normalized pose"
     (_, move), _ = run.env_config["reset_spec"][0]
     assert move.data["values"] == {
         "from_agent": Agents.AGENT_0,
         "key": "pose",
-    }, "Reset must move to the oracle pose before starting measurement"
+    }, "Reset must move to the static pose before starting measurement"
 
     assert (
         run.env_config["max_episodes"] == 2
-    ), f"The oracle runs 2 episodes, got {run.env_config}"
+    ), f"The static agent runs 2 episodes, got {run.env_config}"
 
 
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
@@ -239,12 +246,12 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
 
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
-    run = build_run(_composed("agent=oracle"), output_dir="out")
+    run = build_run(_composed("agent=static"), output_dir="out")
 
     assert (
         run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
     ), "agent0 must be scored by the run's mode"
-    assert run.wandb_extras["agent"] == "oracle", "Log the selected agent"
+    assert run.wandb_extras["agent"] == "static", "Log the selected agent"
     assert run.wandb_extras["mode"] == "lift_to_drag", "Log the reward mode"
     foil = ActuatorConfigKstx06Plus.from_config(
         run.process_configs[Nodes.FOIL]["config"]
@@ -266,7 +273,7 @@ def test_the_run_keeps_its_log_in_its_folder_unless_told_not_to(
     overrides: tuple[str, ...], stored: bool
 ) -> None:
     """With storage on, every event of the run goes to its log.jsonl."""
-    run = build_run(_composed("agent=oracle", *overrides), output_dir="out")
+    run = build_run(_composed("agent=static", *overrides), output_dir="out")
 
     assert (
         run.store_locally is stored
@@ -278,7 +285,7 @@ def test_the_runs_over_current_settings_reach_the_foil(
 ) -> None:
     """Carrying on through trips: 2 a joint on the foil."""
     config = _composed(
-        "agent=oracle",
+        "agent=static",
         "+foil.on_overcurrent=continue",
         "+foil.max_overcurrent_trips=2",
     )
@@ -335,7 +342,7 @@ def test_components_select_channels_over_local_defaults(
     ] == [4, 5, 6], "Without overrides, each component uses its local default"
 
 
-@pytest.mark.parametrize("agent", ["beacon", "oracle"])
+@pytest.mark.parametrize("agent", ["beacon", "static"])
 @pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
 def test_joint_limits_reach_the_driver_agent_and_run_metadata(
     tmp_path: Path, agent: str, limits: float | list[float]
@@ -353,15 +360,15 @@ def test_joint_limits_reach_the_driver_agent_and_run_metadata(
             agent_config["foil"] == foil
         ), "BEACON must use the driver's configuration"
     else:
-        assert (
-            agent_config["max_angle_deg"] == expected
-        ), "Normalize each oracle joint by its configured limit"
+        assert agent_config["sine"]["bias"] == pytest.approx(
+            np.asarray(config["agent"]["pose_deg"]) / expected
+        ), "Normalize each static joint by its configured limit"
     assert (
         run.wandb_extras["foil"]["max_angle_deg"] == expected
     ), "Log the resolved limits"
 
 
-@pytest.mark.parametrize("agent", ["beacon", "oracle", "ppo", "dreamer"])
+@pytest.mark.parametrize("agent", ["beacon", "static", "ppo", "dreamer"])
 @pytest.mark.parametrize(
     "settings",
     [
@@ -465,7 +472,7 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
 ) -> None:
     """Nothing to sync: the agent's reward each step is in log.jsonl."""
     pytest.importorskip("neuralfoil")
-    run_dir = _run_in_simulation(tmp_path, "agent=oracle")
+    run_dir = _run_in_simulation(tmp_path, "agent=static")
 
     rewards = _logged_rewards(run_dir / "log.jsonl")
     steps = _composed()["max_steps_per_episode"]
@@ -476,7 +483,7 @@ def test_a_run_without_wandb_keeps_every_steps_reward_in_its_folder(
 
 
 @pytest.mark.integration
-def test_the_oracle_run_reads_the_optimums_lift_to_drag(
+def test_the_static_agent_run_reads_the_optimums_lift_to_drag(
     tmp_path: Path,
 ) -> None:
     """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
@@ -484,14 +491,14 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     16.26 on average, as the load cell's noise raises the mean of a ratio.
     """
     pytest.importorskip("neuralfoil")
-    config = _composed("agent=oracle")
+    config = _composed("agent=static")
     speed = config["simulation"]["sim_params"]["water_speed_m_s"]
     expected = _noisy_mean_lift_to_drag(
         optimum.evaluate(
             optimum.law_settings(speed), config["agent"]["pose_deg"]
         )
     )
-    run_dir = _run_in_simulation(tmp_path, "agent=oracle")
+    run_dir = _run_in_simulation(tmp_path, "agent=static")
 
     events = [
         json.loads(line)
@@ -500,8 +507,7 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
     summaries: dict[int, dict[str, float]] = {}
     for event in events:
         if (
-            event.get("scope")
-            == "flowgames.experiments.foil_control.pose_oracle"
+            event.get("scope") == "flowgames.experiments.oracle"
             and event.get("kind") == "metric"
         ):
             summaries.setdefault(event["step"], {}).update(
@@ -511,7 +517,9 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
                 }
             )
     episodes = list(summaries.values())
-    assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
+    assert (
+        len(episodes) == 2
+    ), f"The static agent runs 2 episodes, got {episodes}"
     for episode in episodes:
         assert episode["mean_reward"] == pytest.approx(
             expected, abs=_SETTLED_TOLERANCE
