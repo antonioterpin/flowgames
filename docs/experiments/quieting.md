@@ -227,3 +227,12 @@ Campaign tests use small grids and short horizons to validate collection,
 training, resuming and reporting. Collection tests exercise real component
 processes, environment resets, deterministic data, process teardown and
 nonfinite physics failures.
+
+## Simulation object lifetime
+
+The solver and particle camera own their compiled functions. Reusing one
+instance across steps or exposures reuses compilation for the same input
+signature. Discarding a completed solver or closed camera allows ordinary
+garbage collection to release the object and its owned arrays; no global
+`jax.clear_caches()` is required. This matters when resets or campaign runs
+construct successive simulations in one process.

@@ -468,7 +468,7 @@ bug.
 > sim-only environment-clock stress: rerun the debug pair with
 > `max_steps_per_episode=2000 clock.tick_hz=100
 > '+simulation.sim_params.update_hz=100'` -- both team agents step and
-> push at 100 Hz, the channel recomputes ~200×/s, and **the scores must
+> push at 100 Hz, the channel recomputes at 100 Hz, and **the scores must
 > match the 30 Hz run** (the optimum is rate-invariant). Judge the stress
 > in `timing/*`: agent step interval ≈ 10 ms without drift, episodes
 > ending by step budget, no backpressure warnings.
@@ -579,9 +579,9 @@ that are software.
   separation against the recorded noise band, and ordering are the only
   score-shaped judgments; every number in the sim callouts is a sim
   number.
-- **v0's agents push at a code-pinned 30 Hz** (`_AGENT_RATE_HZ`), so the
-  100 Hz stress levers are v1's environment clock and the demos'
-  `topic_hz`.
+- **v0's agents default to a 30 Hz command cap** (`_AGENT_COMMAND_HZ`);
+  `topic_hz` changes component and clock rates on both setups, while
+  leaving explicit agent command caps unchanged.
 
 ## Status and what to record
 

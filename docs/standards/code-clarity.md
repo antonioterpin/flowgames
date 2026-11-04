@@ -127,6 +127,6 @@ uv run python scripts/check_comment_hygiene.py
 - Do not use repository-internal raw GitHub links (`https://raw.githubusercontent.com/...`) when the target file exists in this repo; use relative links so IDE navigation works.
 - Examples:
   - ✅ `[Code clarity](../standards/code-clarity.md)`
-  - ✅ `[Contributing](docs/guides/contributing.md)`
+  - ✅ `[Contributing](../guides/contributing.md)`
   - ❌ `[Code clarity](file:///home/user/project/docs/standards/code-clarity.md)`
   - ❌ `[Contributing](https://raw.githubusercontent.com/org/repo/main/CONTRIBUTING.md)`

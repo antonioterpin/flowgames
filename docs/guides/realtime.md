@@ -67,7 +67,11 @@ C-state control) are rarely needed at 20-80Hz.
   queues coalesce to the newest pending value.
 - The sim camera serves pre-generated pairs (no per-frame GPU work) and the
   vision GPU memory is preallocated (`FLOWGAMES_VISION_PREALLOCATE_FRACTION`).
-- Long-lived heaps are frozen (`gc.freeze()`) so gen2 GC never rescans them.
+- The environment disables automatic cyclic GC during episodes by default,
+  collects at episode boundaries before the next start signal, and restores
+  GC on shutdown. See [environment GC configuration](../experiments/configs/environment.md#garbage-collection)
+  for the opt-out and timing metrics. The camera process manages its own GC
+  separately.
 - Sleep overshoots > 50ms and camera pair gaps > 150ms are logged
   automatically, so stalls self-attribute in every run.
 - Goggles records attempted, completed, failed, dropped, coalesced, queue,

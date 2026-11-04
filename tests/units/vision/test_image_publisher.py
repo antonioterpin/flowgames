@@ -1011,3 +1011,54 @@ def test_flow_shape_defaults_to_the_camera_frame(
         pub.camera.height,
         pub.camera.width,
     ), "a stepless estimator must deliver flow at the camera frame"
+
+
+def test_flow_average_is_causal_and_resets_each_episode(
+    patch_image_publisher_deps, minimal_config
+):
+    """Average fresh fields without cross-episode history or padding."""
+    minimal_config["flow_filter_configs"] = [
+        {"type": "AverageFilter", "parameters": {"window_size": 3}}
+    ]
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore[arg-type]
+        config=minimal_config,
+        autostart=False,
+    )
+    pattern = np.arange(512, dtype=np.float32).reshape(16, 16, 2) - 256
+    fields = [pattern + offset for offset in (0, 3, 9, 18)]
+    for i, raw in enumerate(fields):
+        actual = pub.filter_flow(raw, episode_start_time=100.0)
+        np.testing.assert_allclose(
+            actual, np.mean(fields[max(0, i - 2) : i + 1], axis=0)
+        )
+    np.testing.assert_array_equal(
+        pub.filter_flow(pattern, episode_start_time=200.0), pattern
+    )
+    np.testing.assert_array_equal(fields[0], pattern)
+    pub.config.pop("flow_filter_configs")
+    assert (
+        pub.filter_flow(pattern, episode_start_time=300.0) is pattern
+    ), "Filtering must be opt-in."
+
+
+def test_atomic_image_snapshot_carries_matching_sequence():
+    """Read sequence and frames under the same camera lock."""
+    pub = object.__new__(ImagePublisher)
+    pub._camera_lock = threading.Lock()
+    pub._frame_seq = 0
+    pub._latest_image_pair = None
+    assert pub.get_image_snapshot() == (
+        0,
+        None,
+        None,
+    ), "No frame must produce an empty snapshot."
+    first = np.zeros((3, 4))
+    second = np.ones((3, 4))
+    pub._latest_image_pair = (first, second)
+    pub._frame_seq = 7
+    seq, a, b = pub.get_image_snapshot()
+    assert seq == 7, "Sequence must describe the returned pair."
+    assert a is first, "Keep the first frame from this pair."
+    assert b is second, "Keep the second frame from this pair."

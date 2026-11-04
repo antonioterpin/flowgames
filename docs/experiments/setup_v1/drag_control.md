@@ -46,6 +46,12 @@ mode: drag_reduction  # drag_reduction | drag_increase
 viewer: false         # serve the browser viewer (configs/viewer.yaml)
 ```
 
+The viewer builder accepts an ordered `views` list, for example
+`build_viewer_config(layout, views=["flow", "motors"])`; its default is
+`["torque", "motors"]`. Named groups live in `configs/viewer.yaml`, and
+motor panels follow the resolved layout. Flow rendering uses arrow stride 2
+and a symmetric vorticity colour range scaled to each frame.
+
 `viewer=true` serves the browser viewer at <http://localhost:9925>
 (static parts in `configs/viewer.yaml`): the torque panel plus one panel
 per motor of the resolved layout -- cylinders overlay the commanded
@@ -221,8 +227,12 @@ resuming from either snapshot restores that replay history and continues
 SB3's counters (`agent.eval=true` evaluates SAC like PPO). Dreamer mirrors the scheme under the run's `logs/ckpt/`
 directory: `agent` (latest, saved when the actor sees an episode end)
 and `agent_best` (best episode mean); resume via
-`agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluation is not
-implemented for Dreamer yet. On Ctrl-C the agent keeps running until
+`agent.load_model=/abs/path/to/logs/ckpt/agent`. Evaluate a completed save
+with `agent=dreamer agent.eval=true
+agent.load_model=/abs/path/to/logs/ckpt`. The evaluation logger is flushed
+on every exit path; finite evaluation termination is still tracked in
+[#327](https://github.com/antonioterpin/flowgames/issues/327).
+On Ctrl-C the agent keeps running until
 the environment delivers the run-over signal, so the latest model is
 saved before exit.
 
@@ -247,11 +257,16 @@ With `storage.enabled` (the default) the run folder also keeps
 everything locally (`experiments/shared/run_storage.py`):
 
 - `log.jsonl`: every metric above, with its episode, step and time.
-- `images/vision/image{1,2}_<step>.png`: the full camera pair every
-  `storage.image_period_s` (0.1 s, about every third pair at the ~30 Hz
-  camera rate; ~0.3 MB a pair, ~2 GB per 10-episode run).
+- `vector_fields/vision/image_pair_<step>.npy`: the full camera pair as
+  one uint8 `(H, W, 2)` array every `storage.image_period_s` (0.1 s, about
+  every third pair at the ~30 Hz camera rate). Raw arrays avoid per-pair
+  PNG encoding in the storage handler. With `storage.wandb_payloads=true`
+  the pair is logged as two images instead, so W&B can render them.
 - `vector_fields/vision/flow_<step>.npy`: the published flow grid every
   `storage.flow_period_s` (0.1 s).
+
+Images and flow fields are stored only during episodes, not during resets
+or shutdown.
 
 Pairs and flow fields are captured only when `agent.observations` lists
 `flow`, so a torque-only run does not launch the camera for them. They

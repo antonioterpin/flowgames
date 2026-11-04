@@ -1,0 +1,41 @@
+# Frozen router architecture and image processing; supply load_from at launch.
+estimator: art_of_piv
+estimate_type: flow
+config:
+  jit: true
+  train_type: supervised
+  training_mode: classification
+  loss_config:
+    name: softmax_cross_entropy_with_integer_labels
+    reduction: mean
+  router_config:
+    encoder:
+      features_list:
+      - 32
+      - 64
+      - 64
+      output_dim: 64
+      use_residual: false
+      norm_fn: none
+    head:
+      hidden_dims:
+      - 512
+      activation: relu
+  optimizer_config:
+    name: adam
+    hyperparams:
+      learning_rate: 0.001
+  estimators_list_path: pinball_dis_library.yaml
+  preprocess:
+  - name: crop_special
+    target_height: 720
+    target_width: 768
+    fraction_v: 0.8863636363636364
+    fraction_h: 0.9807692307692307
+  - name: intensity_capping
+    n: 3.0
+  - name: background_suppression
+    threshold: 0.0
+  - name: stretch_contrast
+    scale: 255.0
+load_from: null

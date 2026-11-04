@@ -42,8 +42,9 @@ Trajectory file formats and temporization semantics (fixed-rate vs
 per-event, clock-start on first `ready` tick, `on_exhausted` =
 `"stop"` / `"hold"` / `"loop"`) are documented in the replay launcher
 guide: [`docs/guides/launchers/replay-agent.md`](../../guides/launchers/replay-agent.md).
-The default is `"stop"`: the agent returns as soon as the trajectory is
-exhausted. Set `on_exhausted=hold` to keep emitting the last command,
+The default is `"stop"`: the agent goes silent for the rest of the episode
+(the actuator holds its last command), restarts at the next episode, and
+exits only on `run_done`. Set `on_exhausted=hold` to keep emitting the last command,
 or `on_exhausted=loop` to restart the trajectory clock and repeat
 forever.
 
