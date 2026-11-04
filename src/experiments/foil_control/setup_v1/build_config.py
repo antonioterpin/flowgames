@@ -30,6 +30,7 @@ def build_env_config(
     reset_settle_s: float,
     experiment_name: str,
     propellers: MotorLayout,
+    reset_agent: str | None = None,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -40,6 +41,7 @@ def build_env_config(
         reset_settle_s: Seconds the reset waits, once every joint is home
             and the propellers have their speeds, for the flow and the
             forces to settle.
+        reset_agent: Agent supplying a pose through reset options.
         experiment_name: Name of the experiment.
         propellers: The propellers that drive the flow, as drag_control's
             ``build_motor_layout`` lays them out with no cylinders.
@@ -63,7 +65,11 @@ def build_env_config(
                         command="set_actuators",
                         data={
                             "actuation_mode": "position",
-                            "values": [0.0] * len(FOIL_JOINT_NODES),
+                            "values": (
+                                [0.0] * len(FOIL_JOINT_NODES)
+                                if reset_agent is None
+                                else {"from_agent": reset_agent, "key": "pose"}
+                            ),
                             "wait": True,
                         },
                     ),

@@ -319,14 +319,20 @@ class FlowGamesWrapperBase(ABC):
 
         return new_observation, new_reward, done
 
-    def _perform_reset(self) -> dict[str, ObservationValue]:
+    def _perform_reset(
+        self, options: dict[str, Any] | None = None
+    ) -> tuple[dict[str, ObservationValue], dict[str, Any]]:
         """Perform reset and retrieve initial observation (Core reset logic.).
 
         Returns:
             Initial observation dict.
         """
-        # Poll observations until ready (during reset, only wait for ready
-        # flag)
+        if options is not None:
+            self._rpc_result(
+                self._client.prepare_episode(self.agent_id, options),
+                timeout=self.action_timeout,
+            )
+        # Wait for reset completion and the first episode observation.
         env_obs = self.poll_observations(only_wait_for_ready=True)
         assert (
             env_obs.observation is not None
@@ -336,7 +342,10 @@ class FlowGamesWrapperBase(ABC):
         self._last_observation = new_observation
         self._last_reward = env_obs.reward
 
-        return new_observation
+        return new_observation, {
+            "reward": env_obs.reward,
+            "episode_started_s": env_obs.episode_started_s,
+        }
 
     def finish_run(self) -> None:
         """End the whole experiment run and acknowledge its shutdown.

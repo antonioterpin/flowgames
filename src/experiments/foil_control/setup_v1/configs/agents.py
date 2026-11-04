@@ -186,52 +186,13 @@ def build_dreamer_agent_config(
 def build_beacon_agent_config(
     *,
     obs_polling_freq: float,
-    settle_s: float,
-    window_s: float,
-    sample_hz: float,
     foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the BEACON agent configuration for foil_control.
-
-    Use the shared observation and action configuration. Convert the
-    settling and averaging durations to steps at the device publication
-    rate.
-
-    Args:
-        obs_polling_freq: Observation polling rate from the run configuration.
-        settle_s: Settling time before force measurement, in seconds.
-        window_s: Force averaging duration, in seconds.
-        sample_hz: Effective observation rate used to convert durations.
-        foil_config: Actuator configuration, including pose constraints.
-        artifacts_dir: Output directory for trial records and reports.
-        beacon: Solver settings, such as ``budget`` and ``seed``.
-
-    Returns:
-        The agent config dict consumed by the agent process.
-
-    Raises:
-        ValueError: If timing settings are invalid or the averaging window
-            is shorter than one observation step.
-    """
-    if (
-        not math.isfinite(sample_hz)
-        or sample_hz <= 0
-        or not math.isfinite(settle_s)
-        or settle_s < 0
-        or not math.isfinite(window_s)
-        or window_s <= 0
-    ):
-        raise ValueError(
-            "BEACON requires valid sample and pose timing settings."
-        )
-    if round(window_s * sample_hz) < 1:
-        raise ValueError("window_s must cover at least one observation step.")
+    """Build BEACON's solver settings and observation/action interface."""
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "settle_steps": round(settle_s * sample_hz),
-        "window_steps": round(window_s * sample_hz),
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
@@ -244,7 +205,6 @@ def build_pose_oracle_config(
     pose_deg: Sequence[float],
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
-    summary_path: str | None = None,
 ) -> dict[str, Any]:
     """Build the pose oracle's config: one pose, held every step.
 
@@ -252,8 +212,6 @@ def build_pose_oracle_config(
         obs_polling_freq: Observation polling rate from the run configuration.
         pose_deg: Geometric joint angles in degrees.
         foil_config: Actuator settings used to validate and normalize the pose.
-        summary_path: File each episode's summary is appended to, as one
-            JSON line; none when ``None``.
 
     Returns:
         The pose oracle's config dict consumed by the agent process.
@@ -278,5 +236,4 @@ def build_pose_oracle_config(
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "pose_deg": pose,
         "max_angle_deg": limits,
-        "summary_path": summary_path,
     }

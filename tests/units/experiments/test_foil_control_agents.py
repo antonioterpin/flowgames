@@ -73,9 +73,6 @@ def _beacon(**overrides: Any) -> dict[str, Any]:
     """Build a BEACON agent configuration with test defaults."""
     settings: dict[str, Any] = {
         "obs_polling_freq": 90.0,
-        "settle_s": 5.0,
-        "window_s": 10.0,
-        "sample_hz": 30.0,
         "foil_config": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
@@ -227,30 +224,18 @@ def test_beacon_sees_and_commands_what_ppo_does() -> None:
     ), "BEACON must see and command exactly what PPO does"
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"sample_hz": 0},
-        {"sample_hz": float("nan")},
-        {"settle_s": -1},
-        {"window_s": 0},
-        {"window_s": 0.001},
-        {"obs_polling_freq": -1},
-    ],
-)
-def test_beacon_rejects_invalid_timing(overrides: dict[str, float]) -> None:
-    """Reject timing that cannot produce a valid force-averaging window."""
-    with pytest.raises(ValueError, match=r"timing|window_s|obs_polling_freq"):
-        _beacon(**overrides)
+@pytest.mark.parametrize("rate", [-1, 0, float("nan")])
+def test_beacon_rejects_invalid_polling(rate: float) -> None:
+    """Reject observation polling rates that cannot deliver measurements."""
+    with pytest.raises(ValueError, match="obs_polling_freq"):
+        _beacon(obs_polling_freq=rate)
 
 
-def test_beacon_holds_each_pose_for_its_settle_then_its_window() -> None:
-    """At 30 Hz, the 5 s and 10 s durations become 150 and 300 steps."""
+def test_beacon_receives_solver_and_actuator_settings() -> None:
+    """Pass solver and actuator settings without agent-side timing windows."""
     config = _beacon()
 
     expected = {
-        "settle_steps": 150,
-        "window_steps": 300,
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
@@ -343,12 +328,15 @@ def test_the_agent_launches_through_its_registered_launcher(
     ), f"{agent_type}'s launcher must be registered"
 
 
-def test_dreamer_is_imported_only_when_launched() -> None:
-    """Building a run's launchers must not load the DreamerV3 fork."""
+def test_solver_and_learners_are_imported_only_when_launched() -> None:
+    """Building launchers must not load the solvers or learning backends."""
     probe = (
         "import sys\n"
         "import experiments.foil_control.setup_v1.launcher_fns\n"
-        "print(sorted({'dreamerv3', 'embodied'} & set(sys.modules)))\n"
+        "print(sorted({'dreamerv3', 'embodied', "
+        "'experiments.open_loop_optimization.shared.solvers.beacon', "
+        "'experiments.open_loop_optimization.shared.boundary_report'} "
+        "& set(sys.modules)))\n"
     )
 
     loaded = (
@@ -362,7 +350,9 @@ def test_dreamer_is_imported_only_when_launched() -> None:
         .splitlines()[-1]
     )
 
-    assert loaded == "[]", f"The fork must load only at launch, got {loaded}"
+    assert (
+        loaded == "[]"
+    ), f"Agent dependencies load only at launch, got {loaded}"
 
 
 def test_an_unknown_agent_type_is_refused() -> None:

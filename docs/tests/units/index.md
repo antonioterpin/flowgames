@@ -5,6 +5,7 @@
 :hidden:
 
 core
+geometry
 agents
 environment
 environment-fsm
@@ -27,6 +28,7 @@ derivable from the module path it exercises -- see
 | Subsystem | Document |
 |-----------|----------|
 | [Core](core.md) | Shared library modules: utils, settings, logging, USB discovery, Component base |
+| [Geometry](geometry.md) | Boundary estimation for multidimensional point clouds |
 | [Agents](agents.md) | Agent configuration types and the `AgentsConfig.make` builder |
 | [Environment](environment.md) | Config validation, state/types, thread safety, sim-channel autowiring, Gym wrapper |
 | [FSM -- Finite State Machine](environment-fsm.md) | Detailed FSM behavior, per-agent async modes, full cycles, thread safety |
