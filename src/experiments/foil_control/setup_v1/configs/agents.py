@@ -214,6 +214,7 @@ def build_beacon_agent_config(
     if objective is not None and objective not in OBJECTIVES:
         raise ValueError(f"Unknown foil objective: {objective!r}")
     return {
+        "actuator_node": Nodes.FOIL,
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "forces_topic": Topics.LOADCELL_FORCES,
         "foil": dict(foil_config),

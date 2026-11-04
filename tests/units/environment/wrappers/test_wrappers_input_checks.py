@@ -164,10 +164,15 @@ def test_input_checks_env_accepts_valid_inputs(
     )
 
 
-@pytest.mark.parametrize("motor_ids", [[7], [7, 7], [7, True], [7, "8"], 7])
-def test_continuous_motor_ids_identify_every_action(motor_ids: Any) -> None:
-    """Explicit addressing needs a unique integer ID per control."""
+@pytest.mark.parametrize("action_type", ["continuous", "discrete", "moe"])
+@pytest.mark.parametrize(
+    "keys", [["7"], ["7", "7"], ["7", True], ["7", ""], 7, None]
+)
+def test_action_keys_identify_every_action(action_type: str, keys: Any) -> None:
+    """Keyed payloads need a unique string per continuous or discrete value."""
     config = _valid_kwargs()
-    config["action_descriptions"]["cmd"]["motor_ids"] = motor_ids
-    with pytest.raises(ValueError, match="motor_ids"):
+    config["action_descriptions"]["cmd"].update(
+        type=action_type, action_keys=keys
+    )
+    with pytest.raises(ValueError, match="action_keys"):
         input_checks_env(**config)

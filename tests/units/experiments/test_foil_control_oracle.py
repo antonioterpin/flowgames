@@ -24,7 +24,7 @@ from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.replay.shared.agents.replay import launch_replay_agent
+from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload

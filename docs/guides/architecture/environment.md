@@ -269,7 +269,7 @@ Within a step:
 - **Sequential per node**: if a node appears multiple times in the same step, the environment waits for `ready` between consecutive commands to that node.
 
 Initial component startup has its own `component_startup_timeout_s` budget
-(180 s by default). On any readiness expiry, Goggles receives a terminal error
+(180 s by default). On any readiness expiry, the environment logs a terminal error
 and elapsed timing metric. Component failures include state, last error, PID,
 and liveness and transition the component to `fatal`; data-collection failures
 include the step, topic, and last-message context.
@@ -321,15 +321,29 @@ Graceful shutdown of hardware resources is delegated to the corresponding extern
 > [!WARNING]
 > **No guarantees under `SIGKILL`**: If the process is killed with `SIGKILL`, no cleanup code runs. External processes may remain alive, and hardware may stay in its last commanded state. Use `SIGKILL` only as a last resort, and recover with the PID registry above (see the [manual testing guide](../manual-testing.md#resource-management-and-cleanup) for the full procedure, including putting the hardware back in a safe state).
 
-### Agent-supplied reset inputs
+### Agent-supplied reset steps
 
-A reset command can reference an agent input in its data, for example
-`values: {from_agent: agent0, key: pose}`. The agent supplies the value with
-`env.reset(options={"pose": candidate})`. The environment waits for all
-referenced inputs, executes the reset sequence, and starts episode logging
-and timing after the components are ready. Each episode requires a fresh
-submission. Input references may appear in nested command data.
+Add `{"from_agent": "agent0"}` to `reset_spec` where the agent's commands
+should run. The agent passes ordinary reset steps through Gym's `options`:
+
+```python
+env.reset(options={"reset_steps": [[("foil", FlowGamesCmd(
+    command="set_actuators",
+    data={"actuation_mode": "position", "values": candidate, "wait": True},
+))]]})
+```
+
+The environment validates the submitted nodes and commands, inserts the
+steps at the configured position, and executes the full reset sequence.
+Fixed steps before and after the insertion can home devices, settle the
+flow, and reset sensors. Each referenced agent submits fresh steps for every
+episode; an empty list completes its contribution. Episode logging and timing
+start after all commands finish and components are ready.
 
 Gym reset information includes the initial observation's `reward` and the
 monotonic `episode_started_s` timestamp, so evaluators can score every
 recorded observation and align sensor records with the episode.
+
+Reset and step feedback expose `episode_started_s` and
+`episode_elapsed_s`, measured by the environment. Agents can use these
+timestamps to align recordings without starting a separate episode clock.
