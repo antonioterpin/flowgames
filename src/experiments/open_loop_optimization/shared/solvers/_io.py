@@ -9,6 +9,8 @@ one place so all solvers stay byte-for-byte compatible.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from experiments.open_loop_optimization.shared.solvers.base import Trial
@@ -18,26 +20,40 @@ def write_trials_jsonl(path: Path, trials: list[Trial]) -> None:
     """Write every trial to ``path`` as JSONL (full rewrite, resume-safe).
 
     Args:
-        path: Destination file; truncated and rewritten in full on each
-            call so an interrupted run can be resumed without leaving a
-            half-written record.
+        path: Destination file; replaced atomically after the complete
+            checkpoint is written, so interrupted writes preserve the
+            preceding trials.
         trials: Trials to serialize; each is written as one
             ``{trial_id, params, scores, extra}`` JSON object per line.
     """
-    with path.open("w") as f:
-        for trial in trials:
-            _ = f.write(
-                json.dumps(
-                    obj={
-                        "trial_id": trial.trial_id,
-                        "params": trial.params,
-                        "scores": trial.scores,
-                        "extra": trial.extra,
-                    }
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            for trial in trials:
+                stream.write(
+                    json.dumps(
+                        {
+                            "trial_id": trial.trial_id,
+                            "params": trial.params,
+                            "scores": trial.scores,
+                            "extra": trial.extra,
+                        }
+                    )
+                    + "\n"
                 )
-                + "\n"
-            )
-        f.flush()
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def best_objective(

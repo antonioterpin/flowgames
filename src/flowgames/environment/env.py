@@ -1251,16 +1251,16 @@ class FlowGamesEnvironment(FlowGamesNode):
                 started=started,
                 progress=progress,
             )
-            self._complete_data_collection(
-                topic=topic,
-                step_idx=step_idx,
-                started=started,
-                metrics=progress.metrics,
-            )
         finally:
             with self.state_lock:
                 progress.active = False
                 self._data_collection_callbacks.pop(topic, None)
+        self._complete_data_collection(
+            topic=topic,
+            step_idx=step_idx,
+            started=started,
+            metrics=progress.metrics,
+        )
 
     def _make_data_collection_callback(
         self,
@@ -2850,13 +2850,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             last_on_topic_time = self._last_on_topic_time[topic]
             self._last_on_topic_time[topic] = now
 
-        # Check if there's a data collection callback for this topic (during
-        # reset)
-        if (
-            hasattr(self, "_data_collection_callbacks")
-            and topic in self._data_collection_callbacks
-        ):
-            self._data_collection_callbacks[topic](data)
+        # A captured callback remains safe if reset unregisters it meanwhile.
+        callback = getattr(self, "_data_collection_callbacks", {}).get(topic)
+        if callback is not None:
+            callback(data)
             return False
 
         # Ignore measurements during episode transitions
