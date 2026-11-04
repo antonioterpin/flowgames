@@ -44,6 +44,7 @@ it went, which stops the run, or fails startup.
 """
 
 import contextlib
+import functools
 import math
 import re
 import threading
@@ -58,7 +59,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall
 from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBusLock,
@@ -717,10 +718,10 @@ class ActuatorKstx06Plus(Actuator):
 
         Args:
             command: Joint key -> normalized angle in [-1, 1]. Keys are
-                positions 0..n-1 or joint nodes; unlisted joints keep their
-                targets.
+                positions 0..n-1 or joint nodes. Unlisted joints keep their
+                targets unless the complete pose needs scaling.
             wait: If True, block (bounded by ``wait_timeout_s``) until every
-                addressed joint's setpoint has landed on its target and its
+                updated joint's setpoint has landed on its target and its
                 measured angle is within ``position_tolerance_deg`` of it.
 
         Returns:
@@ -735,18 +736,48 @@ class ActuatorKstx06Plus(Actuator):
 
         targets = self._to_targets(command)
         with self._state:
-            if self.config.wall_limit_mm is not None:
-                candidate = self._targets | targets
-                pose = [candidate[n] * self._signs[n] for n in FOIL_JOINT_NODES]
-                if not tip_within_limit(pose, self.config.wall_limit_mm):
-                    raise ValueError(
-                        "Requested foil pose exceeds wall_limit_mm "
-                        f"({self.config.wall_limit_mm} mm)."
-                    )
+            if self._soft_wall is not None and targets:
+                targets = self._fit_wall(self._soft_wall, targets)
             self._targets.update(targets)
         if wait and targets:
             self._wait_until_reached(targets)
         return {}
+
+    @functools.cached_property
+    def _soft_wall(self) -> SoftWall | None:
+        """The configured target-pose limit, if enabled."""
+        if self.config.wall_limit_mm is None:
+            return None
+        return SoftWall(
+            self.config.name, self.config.wall_limit_mm, self._summary_logger
+        )
+
+    def _fit_wall(
+        self, wall: SoftWall, targets: dict[int, float]
+    ) -> dict[int, float]:
+        """Scales the pose a command makes into the soft wall.
+
+        Called while holding ``_state`` so fitting and target updates
+        are atomic. Complete the partial command with existing targets,
+        then convert wire angles to geometric degrees before scaling.
+
+        Args:
+            wall: The driver's soft wall.
+            targets: Node -> wire angle, for the joints the command names.
+
+        Returns:
+            Node -> wire angle: the command's own targets when the pose
+            fits, else every joint's, scaled.
+        """
+        wire = {**self._targets, **targets}
+        pose = [wire[node] * self._signs[node] for node in FOIL_JOINT_NODES]
+        fitted, factor = wall.fit(pose)
+        if factor == 1.0:
+            return targets
+        return {
+            node: float(angle) * self._signs[node]
+            for node, angle in zip(FOIL_JOINT_NODES, fitted, strict=True)
+        }
 
     def _wait_until_reached(self, targets: dict[int, float]) -> None:
         """Blocks until each joint is near its target, or the wait times out.

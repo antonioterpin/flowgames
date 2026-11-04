@@ -376,6 +376,8 @@ def test_joint_limits_reach_the_driver_agent_and_run_metadata(
         {"max_angle_deg": -1.0},
         {"max_angle_deg": math.nan},
         {"max_angle_deg": 10.5},
+        {"wall_limit_mm": 0.0},
+        {"wall_limit_mm": 40.0},
         {"on_overcurrent": "invalid"},
         {"on_overcurrent": True},
         {"max_overcurrent_trips": True},
@@ -390,7 +392,8 @@ def test_invalid_actuator_settings_are_refused_before_startup(
     config = _composed(f"agent={agent}")
     config["foil"].update(settings)
     with pytest.raises(
-        ValueError, match=r"max_angle_deg|on_overcurrent|max_overcurrent_trips"
+        ValueError,
+        match=r"max_angle_deg|wall_limit_mm|on_overcurrent|max_overcurrent_trips",
     ):
         build_run(config, output_dir="out")
 
@@ -562,3 +565,20 @@ def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
     assert (
         run_dir / "images" / f"boundary_{len(records)}.png"
     ).is_file(), "Goggles stores report figures"
+
+    events = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    scales = [
+        value
+        for event in events
+        if event.get("kind") == "metric"
+        and isinstance(event.get("payload"), dict)
+        for key, value in event["payload"].items()
+        if key.endswith("/wall_scale")
+    ]
+    assert scales, "The actuator must log scaling factors during episodes"
+    assert all(
+        value == 1.0 for value in scales
+    ), "BEACON proposals must reach the actuator unchanged"

@@ -16,6 +16,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_LIMIT_DEG,
     JOINT_MOUNTING_SIGNS,
     JOINT_VELOCITY_LIMIT_DEG_S,
+    WALL_LIMIT_CEILING_MM,
     ActuatorConfigKstx06Plus,
 )
 from flowgames.can import CanBitrate
@@ -51,7 +52,9 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
-@pytest.mark.parametrize("limit", [0.0, -1.0, math.inf, math.nan, True])
+@pytest.mark.parametrize(
+    "limit", [0.0, -1.0, math.inf, math.nan, True, WALL_LIMIT_CEILING_MM + 1]
+)
 def test_tip_limit_rejects_invalid_values(limit: float) -> None:
     """A configured clearance must be positive and finite."""
     with pytest.raises(ValueError, match="wall_limit_mm"):
@@ -394,3 +397,9 @@ def test_an_over_current_trip_stops_the_run_unless_told_to_carry_on() -> None:
         carrying_on.on_overcurrent,
         carrying_on.max_overcurrent_trips,
     ) == ("continue", 5), f"continue must load as given, got {carrying_on}"
+
+
+def test_tip_limit_accepts_the_configured_ceiling() -> None:
+    """A limit at the driver ceiling is valid."""
+    config = _config(wall_limit_mm=WALL_LIMIT_CEILING_MM)
+    assert config.wall_limit_mm == WALL_LIMIT_CEILING_MM, "Accept the ceiling"

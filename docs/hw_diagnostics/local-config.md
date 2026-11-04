@@ -141,6 +141,26 @@ Follow the [component walkthrough](myactuator.md#first-checks-and-expected-resul
 for adapter, motor-inventory, and motion checks. If no adapter enumerates,
 follow its driver checks before installing or rebinding system drivers.
 
+## Foil joints -- KSTX06plus (setup v1)
+
+The `kstx06plus` section supplies machine defaults for the foil actuator.
+See [CAN channels](can-channels.md) for channel selection and
+[foil preflight](foil-preflight.md) for operating checks.
+
+| Key | Meaning |
+| --- | --- |
+| `max_angle_deg` | Joint travel in degrees: a scalar or one value per configured joint. Values must be positive and within `JOINT_ANGLE_LIMIT_DEG`. |
+| `wall_limit_mm` | Maximum lateral displacement of the final link tip. A configured limit must be positive and within `WALL_LIMIT_CEILING_MM`. Targets beyond it are scaled uniformly toward neutral. |
+
+Defaults are defined in `src/experiments/shared/configs/kstx06plus.yaml` and
+`ActuatorConfigKstx06Plus`. The limit applies at every joint range and requires
+all foil joints. It checks clearance at each target pose.
+
+A foil-control run can override these defaults with `+foil.max_angle_deg=`
+and `+foil.wall_limit_mm=`. An explicit `+foil.wall_limit_mm=null` disables the
+constraint for that run; a null in the local overlay leaves the shared
+default in place. Invalid settings fail before the processes start.
+
 ## Multielement wing -- Teensy data port
 
 The bench scripts and the node with `detect_port: false` use the same
