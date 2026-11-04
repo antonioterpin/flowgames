@@ -106,6 +106,7 @@ def test_config_validation_rejects_wrong_optional_key_types(
         "component_startup_timeout_s",
         "component_ready_timeout_s",
         "data_collection_timeout_s",
+        "agent_reset_timeout_s",
     ],
 )
 @pytest.mark.parametrize("bad_value", [True, 0, -1.0, float("inf")])
@@ -605,3 +606,70 @@ def test_invalid_clock_block_is_rejected(
     """Malformed clock blocks fail validation."""
     with pytest.raises(ValueError, match="clock"):
         _validate({**base_env_config, "clock": clock})
+
+
+@pytest.mark.parametrize(
+    ("command", "data"),
+    [
+        ("unknown", {}),
+        ("sleep", {}),
+        ("sleep", {"duration": -1}),
+        ("sleep", {"duration": float("nan")}),
+    ],
+)
+def test_config_rejects_invalid_local_reset_commands(
+    base_env_config: dict, command: str, data: dict
+) -> None:
+    """Malformed local commands fail before the environment starts."""
+    cfg = dict(
+        base_env_config, reset_spec=[[("env", FlowGamesCmd(command, data))]]
+    )
+    with pytest.raises(
+        ValueError, match=r"Unknown environment command|Sleep duration"
+    ):
+        _validate(cfg)
+
+
+@pytest.mark.parametrize(
+    "validators",
+    [
+        {"unknown": lambda cmd: None},
+        {"env": lambda cmd: None},
+        {"nodeA": "not callable"},
+    ],
+)
+def test_config_rejects_invalid_component_validators(
+    base_env_config: dict, validators: dict
+) -> None:
+    """Validator registration must refer to a component and a callable."""
+    cfg = dict(
+        base_env_config,
+        command_topics={"nodeA": "nodeA_cmd"},
+        reset_command_validators=validators,
+    )
+    with pytest.raises(ValueError, match="reset_command_validators"):
+        _validate(
+            cfg,
+            network_config=_network_with_env_publishing(topics=("nodeA_cmd",)),
+        )
+
+
+def test_config_applies_component_command_validator(
+    base_env_config: dict,
+) -> None:
+    """Custom command restrictions apply to fixed steps as well as agents."""
+
+    def validate(cmd: FlowGamesCmd) -> None:
+        raise ValueError("Invalid motor values")
+
+    cfg = dict(
+        base_env_config,
+        command_topics={"nodeA": "nodeA_cmd"},
+        reset_command_validators={"nodeA": validate},
+        reset_spec=[[("nodeA", FlowGamesCmd("move"))]],
+    )
+    with pytest.raises(ValueError, match="Invalid motor values"):
+        _validate(
+            cfg,
+            network_config=_network_with_env_publishing(topics=("nodeA_cmd",)),
+        )
