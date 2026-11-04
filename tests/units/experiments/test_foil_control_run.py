@@ -133,6 +133,29 @@ def test_oracle_preset_uses_the_replay_launcher(
     ), "The oracle must hold its preset's pose"
 
 
+def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
+    """Reset reaches the same pose the sinusoidal controller will hold."""
+    config = _composed("agent=static", "reset_neutral_s=0.2")
+    run = build_run(config, output_dir=str(tmp_path))
+    agent = run.process_configs[Agents.AGENT_0]
+    assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
+    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    assert agent["config"]["sine"] == {
+        "amp": 0.0,
+        "bias": bias,
+        "freq_hz": 0.0,
+    }, "Hold the normalized pose without oscillation"
+    reset = run.env_config["reset_spec"]
+    assert reset[0][0][1].data["values"] == [0.0] * 7, "Return to neutral"
+    assert reset[1][0][1].data == {"duration": 0.2}, "Rest at neutral"
+    assert reset[2][0][1].data["values"] == bias, "Reach the static pose"
+    assert reset[2][0][1].data["wait"], "Wait for arrival"
+    assert reset[3][0][1].data == {
+        "duration": config["reset_settle_s"]
+    }, "Settle before measuring"
+    assert run.env_config["max_episodes"] == 2, "Use the preset episode budget"
+
+
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
 def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     tmp_path: Path, preset: str
@@ -241,7 +264,9 @@ def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
-@pytest.mark.parametrize("agent", ["beacon", "ppo", "dreamer", "oracle"])
+@pytest.mark.parametrize(
+    "agent", ["beacon", "ppo", "dreamer", "oracle", "static"]
+)
 def test_agent_selection_does_not_change_load_cell_config(
     tmp_path: Path, agent: str
 ) -> None:
