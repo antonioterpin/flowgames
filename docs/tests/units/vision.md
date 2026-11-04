@@ -12,7 +12,7 @@ Located under `tests/units/vision/`.
 | `test_camera_sim_pacing.py` | `CameraSim` paces pairs on an absolute period grid: the long-run rate holds the configured `frame_rate` even when every sleep overshoots (a minimum-interval pace drifts slower and starves absolute-grid publishers). |
 | `test_camera_sim_ground_truth.py` | `CameraSim.ground_truth_flow`: returns the field the frames are generated from, as one stable object per `set_flow_field` (the zero-latency estimator caches by identity), and raises before any field is set. |
 | `test_camera_sim_geometry.py` | `CameraSim` acquisition geometry: without explicit values the camera derives a particle field `scene_scale` times its frame with the window centred, a frame window inside the field is grabbed at its full configured shape, and a window the generator would clamp is rejected at construction naming the axis. |
-| `test_camera_launcher.py` | Full-payload Goggles logging drops missed deadlines after a stall, logs one current payload, and resumes one full interval later without a burst; every payload of a due set carries the node's `log_full_wandb` choice. The launcher's load-time derivations: an unconfigured simulated camera paces at the image publish rate (an explicit rate wins; a hardware camera is untouched), and estimator input shapes default to the selected camera's frame. |
+| `test_camera_launcher.py` | Full-payload logging drops missed deadlines after a stall, logs one current payload, and resumes one full interval later without a burst; every payload of a due set carries the node's `log_full_wandb` choice. The launcher's load-time derivations: an unconfigured simulated camera paces at the image publish rate (an explicit rate wins; a hardware camera is untouched), and estimator input shapes default to the selected camera's frame. |
 
 | `test_camera_launcher_readiness.py` | Deterministic first-image supervision: acquisition-worker death becomes a fatal startup error and shutdown interrupts the pre-ready barrier for cleanup |
 | `test_camera_input_checks.py` | `input_checks` rejects every malformed launcher config it guards: argument and required-key shape, the node's wiring in the network config, the scalar settings, the publish/log toggle tables, per-stream topics and rates, and the flow, seeding, image and JAX settings. The checks are ordered, so each case pins the message that order produces. |
@@ -28,7 +28,7 @@ Located under `tests/units/vision/`.
 - **End-to-end PIV** (camera node over TinyROS) is covered by the
   node-validation script `tests/node_validation/vision_launcher/`, which
   exits non-zero when a monitored stream stays silent.
-- A sim PIV reconstruction (simulated camera → flowgym estimator) is
+- A sim PIV reconstruction (simulated camera -> flowgym estimator) is
   exercised by `tests/sim_diagnostics/vision_flow.py`.
 - The estimator's **real-time budget** is a timing
   assertion, not a unit test, and lives in
