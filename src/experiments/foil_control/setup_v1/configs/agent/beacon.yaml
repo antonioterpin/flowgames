@@ -5,5 +5,3 @@ defaults:
 # One pose per episode, using the standard simulation or hardware environment.
 type: beacon
 max_episodes: ${.budget}
-settle_s: 5.0
-window_s: 10.0
