@@ -315,13 +315,13 @@ def test_the_episode_settings_reach_the_environment() -> None:
 # --------------------------------------------------------------------- #
 # The run's config
 # --------------------------------------------------------------------- #
-def test_an_episode_is_10_s_at_30_hz_after_a_60_s_settle() -> None:
-    """300 steps; each reset gives the flow and the forces 60 s."""
+def test_default_episode_length_and_reset_settle() -> None:
+    """Pin the default episode step budget and reset settling duration."""
     config = _composed()
 
     assert (
-        config["max_steps_per_episode"] == 300
-    ), f"An episode is 300 steps, got {config['max_steps_per_episode']}"
+        config["max_steps_per_episode"] == 1800
+    ), f"An episode is 1800 steps, got {config['max_steps_per_episode']}"
     assert (
         config["reset_settle_s"] == 60.0
     ), f"The reset settles for 60 s, got {config['reset_settle_s']}"

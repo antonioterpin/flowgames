@@ -42,6 +42,23 @@ accepted through the environment's `injected_keys` record.
 known fields, so a typo leaves the default in force rather than raising.
 ```
 
+### Experiment filtering
+
+Experiments that load `src/experiments/shared/configs/load_cell.yaml` use
+its moving-average preset. `window_size` counts valid incoming readings;
+`sampling_hz` controls how often the latest filtered value is published.
+The window duration therefore depends on the device's incoming reading
+rate, or `sim_rate_hz` in simulation.
+
+Averaging reduces noise and delays the response to a changed pose. A tare
+clears the filter. Its history otherwise carries across episodes, so account
+for it when choosing settling and measurement durations.
+
+The `load_cell` section in `local.yaml` can replace the shared filter chain.
+Explicit experiment component settings take precedence. For a foil-control
+run, `'+load_cell.filter_configs=[]'` disables filtering for that component.
+A nonempty list replaces the chain.
+
 ### Example: HW configuration
 
 ```python

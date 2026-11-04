@@ -1,7 +1,7 @@
 """Shared foil and load-cell configuration tests.
 
 Parse the shipped settings through the runtime parsers and check joint
-identity, limits, calibration, feedback rates and unrecognized keys.
+identity, limits, calibration, averaging, feedback rates and unknown keys.
 """
 
 from __future__ import annotations
@@ -119,6 +119,18 @@ def test_the_load_cell_tares_at_startup_for_5_s() -> None:
     assert (
         load_cell.tare_settle_s == 5.0
     ), f"The startup tare settles for 5 s, got {load_cell.tare_settle_s}"
+
+
+def test_shared_load_cell_uses_a_moving_average() -> None:
+    """The shared preset enables averaging over valid device readings."""
+    load_cell = _load_cell()
+
+    assert load_cell.filter_configs == [
+        gg.filters.FilterConfig("AverageFilter", {"window_size": 100})
+    ], (
+        "The shared moving-average configuration must reach the parser, got"
+        f" {load_cell.filter_configs}"
+    )
 
 
 @pytest.mark.parametrize(

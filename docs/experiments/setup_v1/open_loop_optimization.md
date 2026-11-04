@@ -446,9 +446,15 @@ grid spacing set by `grid_step` in degrees. The shared
 sets `wall_limit_mm`, the maximum lateral distance from the final link tip
 to the channel centerline. Both actuator backends scale targets that exceed
 this limit uniformly toward neutral. BEACON filters candidates using the
-same limit to select feasible poses. The pose oracle
+same limit to select feasible poses. The static agent
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
+
+The load-cell component applies its configured filter before BEACON receives
+forces. BEACON's force means and standard deviations therefore describe the
+filtered observations. Account for that filter's history when choosing
+`agent.settle_s` and `agent.window_s`; see
+[load-cell filtering](../../guides/launchers/load-cell.md#experiment-filtering).
 
 Simulation and hardware use the same entry point:
 
