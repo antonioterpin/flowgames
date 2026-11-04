@@ -18,9 +18,9 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from experiments.open_loop_optimization.foil_v1 import campaign
-from experiments.open_loop_optimization.shared.boundary import (
-    write_boundary_report,
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.shared.boundary_report import (
+    log_boundary_report,
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
@@ -66,13 +66,13 @@ def pose_evaluator(
         and their standard deviations.
     """
     scales = np.asarray(
-        campaign.load_foil_config().max_angle_deg
+        foil_config.load_foil_config().max_angle_deg
         if max_angle_deg is None
         else max_angle_deg
     )
 
     def policy(params: Params, _: int) -> dict[str, Any]:
-        angles = np.array([float(params[j]) for j in campaign.JOINTS])
+        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
         return {action_topic: (angles / scales).astype(np.float32)}
 
     def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
@@ -115,7 +115,7 @@ def launch_beacon_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
     solver = SOLVERS["beacon"](
@@ -158,10 +158,9 @@ def _report(artifacts_dir: Path) -> None:
         for line in (log.read_text().splitlines() if log.exists() else [])
     ]
     try:
-        write_boundary_report(
+        log_boundary_report(
             trials=trials,
-            outputs=list(campaign.OUTPUTS),
-            out_dir=artifacts_dir,
+            outputs=list(foil_config.OUTPUTS),
         )
     except ValueError as error:
         logger.warning(

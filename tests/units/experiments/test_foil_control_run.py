@@ -657,7 +657,9 @@ def test_a_beacon_run_records_poses_and_boundary_data(
             math.isfinite(scores[key])
             for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
         ), f"Every pose must be measured, got {scores}"
-    assert (run_dir / "boundary.csv").exists(), "Export measured boundary data"
+    assert (
+        run_dir / "artifacts" / f"boundary_{len(records)}.json"
+    ).exists(), "Goggles stores boundary data"
     assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
     assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
         records
