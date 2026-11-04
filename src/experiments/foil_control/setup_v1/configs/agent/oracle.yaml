@@ -1,6 +1,5 @@
-# Pose oracle: holds one pose for every step of every episode, through the
-# unchanged env, reset and reward plumbing, with no learning. Each episode
-# is summed up in the run's output folder, in oracle_episodes.jsonl.
+# Hold a configured foil pose after settling during reset.
+# Goggles records the mean reward over each complete episode.
 type: oracle
 max_episodes: 2
 # The 7 joint angles to hold, in degrees: the best pose for lift over drag

@@ -1,15 +1,4 @@
-"""Tests for the foil experiment's pose oracle (foil_control, setup_v1).
-
-The pose oracle holds one pose for every step of every episode, through
-the unchanged environment, reset and reward, so the whole chain can be
-checked against a known number with no learning in the loop. These tests
-pin that it sends the pose, as a fraction of the joints' 5 deg, on the
-foil's topic every step and leaves cleanly when the run is over; that it
-sums each episode up, over all its steps and over its settled second half,
-in a file; that its pose must be 7 angles within the joints' limits; that
-it launches through its registered launcher; and that its preset holds the
-offline optimum, which scores L/D 16.02 with NeuralFoil.
-"""
+"""Pose reset, full-episode reward logging, and oracle configuration."""
 
 from __future__ import annotations
 
@@ -105,7 +94,7 @@ def _run_oracle(
     """
     feedbacks: list[dict[str, Any]] = []
     for rewards in episodes:
-        feedbacks += [_feedback(), *_episode(rewards)]
+        feedbacks += [_feedback(12.0), *_episode(rewards)]
     client = FakePortalClient(feedbacks, exhausted_feedback=_RUN_OVER)
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
     config = build_pose_oracle_config(
@@ -143,6 +132,14 @@ def test_the_oracle_holds_its_pose_every_step_and_exits_at_run_end(
     client = _run_oracle(monkeypatch, [[1.0, 2.0, 3.0], [4.0, 5.0]])
 
     assert client.closed, "The oracle must close its env on the way out"
+    for agent, options in client.reset_inputs:
+        assert agent == Agents.AGENT_0, "The oracle supplies its own reset pose"
+        assert options["pose"] == pytest.approx(
+            np.asarray(_POSE) / 5.0
+        ), "Reset must move to the evaluation pose before measurement"
+    assert (
+        client.calls[0] == "prepare_episode"
+    ), "Supply the pose before polling"
     sent = [action["actions"] for action in client.actions]
     assert len(sent) == 7, f"One action per step, 3+1 and 2+1, got {len(sent)}"
     for action in sent:
@@ -170,7 +167,7 @@ def test_oracle_actions_use_each_joints_configured_limit(
 def test_each_episode_is_logged_with_goggles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Steps, the mean reward, and the mean over the settled second half.
+    """Count the initial observation and every subsequent measurement.
 
     The step that ends an episode brings no reward of its own (the wrapper
     repeats the last one), so it is not counted.
@@ -186,15 +183,13 @@ def test_each_episode_is_logged_with_goggles(
     assert lines == [
         {
             "episode": 0,
-            "steps": 4,
-            "mean_reward": 7.5,
-            "settled_mean_reward": 15.0,
+            "steps": 5,
+            "mean_reward": 8.4,
         },
         {
             "episode": 1,
-            "steps": 2,
-            "mean_reward": 6.0,
-            "settled_mean_reward": 6.0,
+            "steps": 3,
+            "mean_reward": 8.0,
         },
     ], f"Each episode must be summed up in order, got {lines}"
 
