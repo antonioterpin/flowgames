@@ -8,12 +8,10 @@
 
 ---
 
-## Goggles logging isolation
+## Logging isolation
 
-goggles routes a user's logs through a single shared per-user socket, so
-concurrent processes that don't isolate will cross-talk (and one drops with a
-broken-pipe warning when another exits). Give each process its own
-`GOGGLES_SOCKET` to isolate them.
+Use a separate logging socket for each independent run. See
+[logging isolation](../guides/observability.md#process-isolation-operational) for details.
 
 - Every separate process started by an agent must use a unique `GOGGLES_SOCKET`.
 - Do not reuse the same `GOGGLES_SOCKET` across concurrent agent-started processes on the same machine.
