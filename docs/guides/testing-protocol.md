@@ -44,7 +44,7 @@ backends:
 ## Conventions
 
 Run the steps sequentially; the browser viewer always uses port 9925 and
-the dashboard 4321. Every command carries its own goggles socket
+the dashboard 4321. Every command carries its own logging socket
 (`GOGGLES_SOCKET=/run/user/$UID/gg-<unique>.sock`) and
 `FLOWGAMES_USE_WANDB=true` (it activates W&B where it is opt-in -- the
 demos and the dashboard -- and is redundant but harmless for the open-loop
@@ -556,7 +556,7 @@ that are software.
 | Solvers | `grid_debug`, `grid`, explicit `solver.params` overrides, `objective_team`, `nested_optuna` (sim) | `optuna`, `grid_x_optuna`; `nested_optuna` on hardware (cost-prohibitive) |
 | Team presets | v0 `motor_only`, `motor_and_prop`; v1 `cyl1_solo`, `cyl3_vs_prop3`, `cyl3_vs_cyl3` | v0 `prop_only`, v1 `cyl6_vs_prop3` |
 | Motor layouts | the checked-in id tables, and `--cylinder-ids`/`--propeller-ids` for a bus that differs (step 4) | id overrides for the open-loop team presets |
-| Logging | goggles → W&B per node, `trials.jsonl`, run-directory artifacts, dashboard session capture A/B | -- |
+| Logging | Per-node logs, `trials.jsonl`, run-directory artifacts, dashboard session capture A/B | -- |
 | Safety | Ctrl-C, SIGTERM and SIGKILL of a trial, port and laser release (step 11) | power-loss and E-stop paths (§1.4's CAN emergency stop is not exercised inside an experiment) |
 
 ## Known limits

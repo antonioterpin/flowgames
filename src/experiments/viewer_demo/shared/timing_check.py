@@ -48,7 +48,7 @@ class SeriesVerdict:
 
 
 def read_timing_series(results_dir: Path) -> dict[str, list[float]]:
-    """Collect every ``timing/`` series from a run's local goggles log.
+    """Collect every ``timing/`` series from a run's recorded log.
 
     Args:
         results_dir: The run's results directory (holds ``log.jsonl``).

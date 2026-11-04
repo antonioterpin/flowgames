@@ -42,7 +42,7 @@ def select_seed(study: Study, root: Path) -> int:
 
 
 class Dataset:
-    """Goggles PNG frames and cached per-specialist whole-frame EPE."""
+    """Recorded PNG frames and cached per-specialist whole-frame EPE."""
 
     def __init__(
         self, study: Study, root: Path, split: str, run_identity: str
