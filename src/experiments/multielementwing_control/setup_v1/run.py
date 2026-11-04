@@ -26,6 +26,7 @@ from typing import Any, cast
 os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
+import goggles as gg
 import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -55,10 +56,14 @@ from experiments.multielementwing_control.setup_v1.reward_fns import (
     build_reward_fns,
 )
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from flowgames.logging import attach_console
 from flowgames.utils import main_process_timestamp
 
 EXPERIMENT_NAME: str = "multielementwing_control"
 _LOG_TAG: str = "multielementwing_control"
+logger = gg.get_logger(
+    __name__, scope="flowgames.experiments.multielementwing_control"
+)
 
 
 def _container(node: Any) -> dict[str, Any]:
@@ -148,7 +153,8 @@ def main(cfg: DictConfig) -> None:
         cfg: Hydra config selecting the agent and the propeller preset.
     """
     run = build_run(cfg, HydraConfig.get().runtime.output_dir)
-    print(
+    attach_console()
+    logger.info(
         f"[{_LOG_TAG}] agent={cfg.agent.type} "
         f"active_elements={cfg.active_elements} "
         f"episodes={cfg.agent.max_episodes} "

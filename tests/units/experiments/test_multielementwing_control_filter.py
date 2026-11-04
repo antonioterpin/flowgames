@@ -224,3 +224,16 @@ def test_the_filter_bank_launcher_uses_the_observation_filter(
     assert observation.shape == (
         15,
     ), "The filter bank must build the filter of the configured elements"
+
+
+def test_episode_reset_clears_cached_forces() -> None:
+    """Missing forces in a new episode cannot reuse the preceding episode."""
+    filtered = observation_filter_factory(2)
+    sample = np.ones(len(FEEDBACK_NAMES))
+    filtered(sample)
+    filtered(None)
+    sample[FEEDBACK_NAMES.index("L1") :] = np.nan
+    observation = filtered(sample)
+    assert np.all(
+        observation[-4:] == 0
+    ), "Reset force history before accepting the next episode"

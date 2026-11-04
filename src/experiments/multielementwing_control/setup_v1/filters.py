@@ -116,7 +116,7 @@ def observation_filter_factory(
     not hold is 0. A force that is NaN (an ADC error) or missing repeats
     the last finite value of its channel, 0 before the first one, so the
     observation is always finite. ``None``, the filter bank's call at
-    episode start, gives zeros.
+    episode start, clears force memory and gives zeros.
 
     Args:
         active_elements: Number of active elements.
@@ -143,6 +143,7 @@ def observation_filter_factory(
             Five observation values per active element.
         """
         if value is None:
+            last_forces.fill(0.0)
             return np.zeros(size)
         sample = np.asarray(value, dtype=float).ravel()
         pose = np.nan_to_num(_select(sample, pose_indices), nan=0.0)
