@@ -26,7 +26,7 @@ logger = gg.get_logger(
 
 
 def log_report(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
-    """Log measured objective progress through the run's Goggles handlers."""
+    """Record measured objective progress."""
     rows = _progress(trials)
     logger.artifact(
         rows, step=len(trials), name="objective_progress", format="json"
