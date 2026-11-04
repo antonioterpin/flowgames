@@ -11,6 +11,9 @@ import goggles as gg
 from tinyros import TinyNetworkConfig
 
 from flowgames.environment.types import (
+    COMPONENT_LIFECYCLE_COMMANDS as VALID_CMDS,
+)
+from flowgames.environment.types import (
     INJECTED_KEYS_KEY,
     FlowGamesCmd,
     FlowGamesInfo,
@@ -21,8 +24,6 @@ from flowgames.transport import (
     FlowGamesNode,
     wait_for_delivery,
 )
-
-VALID_CMDS = ["stop", "stop_episode", "start_episode"]
 
 
 def warn_unknown_config_keys(
