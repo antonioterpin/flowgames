@@ -894,3 +894,50 @@ def test_close_drains_reset_to_episode_handoff(  # noqa: PLR0915 - synchronized 
         starter.join(1)
         if closer.ident is not None:
             closer.join(1)
+
+
+def test_completed_collection_disables_callback_before_clearing_ready(
+    reset_env: Any,
+) -> None:
+    """A late sample cannot mark the next collection ready."""
+    env = reset_env
+    samples = []
+    callbacks = []
+
+    def collect(state: Any, message: int) -> tuple[Any, dict]:
+        samples.append(message)
+        return state.update_extra(ready=True), {"sample": message}
+
+    wait = env._wait_for_data_collection
+
+    def deliver_sample(**kwargs: Any) -> None:
+        callback = env._data_collection_callbacks["forces"]
+        callbacks.append(callback)
+        callback(1)
+        wait(**kwargs)
+
+    def log(**kwargs: Any) -> None:
+        if "data_collection_s" in kwargs["values"]:
+            callbacks[0](2)
+
+    env._wait_for_data_collection = deliver_sample
+    env._log = log
+    env.reset_spec = [
+        [
+            (
+                env.name,
+                FlowGamesCmd(
+                    "data_collection", {"topic": "forces", "fn": collect}
+                ),
+            )
+        ]
+    ]
+    env.reset()
+
+    assert samples == [1], "Stop accepting samples before clearing readiness"
+    assert (
+        "ready" not in env.state.extra
+    ), "Do not release the next collection early"
+    assert (
+        not env._data_collection_callbacks
+    ), "Unregister the finished collection"
