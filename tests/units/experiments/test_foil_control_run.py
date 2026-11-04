@@ -953,8 +953,8 @@ def test_warm_start_search_runs_through_the_simulated_channel(
             trial["extra"]["acquisition_mode"] == "lift_to_drag"
         ), "Select from the fitted model"
         assert (
-            trial["scores"]["n_readings"] == _SIM_EPISODE_STEPS - 1
-        ), "Exclude settling and terminal observations"
+            trial["scores"]["n_readings"] == _SIM_EPISODE_STEPS
+        ), "Include the initial observation and exclude the terminal repeat"
         assert trial["scores"]["mean_reward"] == pytest.approx(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
