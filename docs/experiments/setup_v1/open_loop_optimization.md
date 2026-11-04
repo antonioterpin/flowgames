@@ -441,7 +441,7 @@ grid spacing set by `grid_step` in degrees. The shared
 sets `wall_limit_mm`, the maximum lateral distance from the final link tip
 to the channel centerline. Both actuator backends scale targets that exceed
 this limit uniformly toward neutral. BEACON filters candidates using the
-same limit to select feasible poses. The pose oracle
+same limit to select feasible poses. The static agent
 rejects a pose that would need scaling. During an episode, the actuator logs
 the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
 

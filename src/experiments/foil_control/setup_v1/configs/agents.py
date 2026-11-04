@@ -26,6 +26,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
 )
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.types import FlowGamesCmd
 
 
 class Agents:
@@ -214,28 +215,15 @@ def build_beacon_agent_config(
     }
 
 
-def build_pose_oracle_config(
-    *,
+def _pose_config(
     pose_deg: Sequence[float],
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Configure the replay agent to hold one physical pose.
-
-    Args:
-        obs_polling_freq: Observation polling rate from the run configuration.
-        pose_deg: Geometric joint angles in degrees.
-        foil_config: Actuator settings used to validate and normalize the pose.
-
-    Returns:
-        Replay settings and the normalized pose used during reset.
-
-    Raises:
-        ValueError: If the pose or actuator configuration is invalid.
-    """
+    """Validate physical joint angles and normalize them for the actuator."""
     foil = ActuatorConfigKstx06Plus.from_config(dict(foil_config))
     if foil.joint_nodes != FOIL_JOINT_NODES:
-        raise ValueError("The pose oracle requires all joints in joint order.")
+        raise ValueError("Pose agents require all joints in joint order.")
     limits = cast(tuple[float, ...], foil.max_angle_deg)
     pose = [float(angle) for angle in pose_deg]
     if len(pose) != _N_JOINTS or not all(
@@ -251,20 +239,11 @@ def build_pose_oracle_config(
             f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
             "the actuator would scale the requested pose."
         )
-    action = [angle / scale for angle, scale in zip(pose, limits, strict=True)]
+    bias = [angle / limit for angle, limit in zip(pose, limits, strict=True)]
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "agent_id": Agents.AGENT_0,
-        "action_topic": Topics.FOIL_TARGET_ANGLES,
-        "motor_names": list(JOINTS),
-        "action_format": "vector",
-        "on_exhausted": "hold",
-        "events": {
-            joint: [(0.0, value)]
-            for joint, value in zip(JOINTS, action, strict=True)
-        },
         "pose_deg": pose,
-        "pose_action": action,
+        "pose_action": bias,
         "max_angle_deg": limits,
     }
 
@@ -275,16 +254,51 @@ def build_static_agent_config(
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Hold a validated pose with a zero-amplitude sinusoidal controller."""
-    pose = build_pose_oracle_config(
-        pose_deg=pose_deg,
-        obs_polling_freq=obs_polling_freq,
-        foil_config=foil_config,
-    )
+    """Configure a zero-amplitude sine and reset commands for one foil pose."""
+    pose = _pose_config(pose_deg, obs_polling_freq, foil_config)
+    action = pose["pose_action"]
     return {
-        "env_wrapper_config": pose["env_wrapper_config"],
-        "sine": {"amp": 0.0, "bias": pose["pose_action"], "freq_hz": 0.0},
-        "pose_action": pose["pose_action"],
+        **pose,
+        "sine": {"amp": 0.0, "bias": action, "freq_hz": 0.0},
+        "reset_options": {
+            "reset_steps": [
+                [
+                    (
+                        Nodes.FOIL,
+                        FlowGamesCmd(
+                            command="set_actuators",
+                            data={
+                                "actuation_mode": "position",
+                                "values": action,
+                                "wait": True,
+                            },
+                        ),
+                    )
+                ]
+            ]
+        },
+    }
+
+
+def build_pose_replay_config(
+    *,
+    pose_deg: Sequence[float],
+    obs_polling_freq: float,
+    foil_config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Configure the replay agent to hold one validated foil pose."""
+    pose = _pose_config(pose_deg, obs_polling_freq, foil_config)
+    return {
+        **pose,
+        "agent_id": Agents.AGENT_0,
+        "action_topic": Topics.FOIL_TARGET_ANGLES,
+        "motor_names": list(JOINTS),
+        "action_format": "vector",
+        "on_exhausted": "hold",
+        "events": {
+            joint: [(0.0, value)]
+            for joint, value in zip(JOINTS, pose["pose_action"], strict=True)
+        },
     }
 
 
@@ -306,13 +320,13 @@ def build_repeatability_agent_config(
     """
     trial = ldmax_trial(Path(beacon_run))
     pose = [float(trial.params[joint]) for joint in JOINTS]
-    oracle = build_pose_oracle_config(
+    replay = build_pose_replay_config(
         pose_deg=pose,
         obs_polling_freq=obs_polling_freq,
         foil_config=foil_config,
     )
     return {
-        **oracle,
+        **replay,
         "source_trial": {
             "run": beacon_run,
             "trial_id": trial.trial_id,
