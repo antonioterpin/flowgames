@@ -251,7 +251,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 - Flow-field estimates when `agent.observations` lists `flow`, with an
   ART of PIV router's choice and logits (`vision/flow/choice`,
   `vision/flow/logit_<member>`)
-- Per-episode reward and score via Goggles / W&B
+- Per-episode reward and score
 
 With `storage.enabled` (the default) the run folder also keeps
 everything locally (`experiments/shared/run_storage.py`):

@@ -337,7 +337,7 @@ def stream_camera() -> Response:
 
 
 def _attach_session_storage() -> None:
-    """Attach the session's local goggles storage.
+    """Attach the session's local storage.
 
     Every dashboard session leaves an inspectable local log under
     ``results/dashboard/<session>/``: metrics as JSONL, the captured PIV
