@@ -35,8 +35,8 @@ def test_reference_flow_keeps_units_and_rejects_old_epoch(monkeypatch):
     np.testing.assert_array_equal(packet[0], [15, 42])
     np.testing.assert_array_equal(packet[1:], -2)
     assert (
-        fields[0]["prefix"] == "vision/reference_flow/episode3"
-    ), "Local media keys must not collide across episodes."
+        fields[0]["prefix"] == "vision/reference_flow"
+    ), "The payload logger adds the episode suffix to the base media key."
     assert fields[0]["wandb"] is False, "Honor local-only payload storage."
     assert (
         metrics[0]["value"] == 42

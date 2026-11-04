@@ -44,7 +44,7 @@ vision:
   flow_height: 16
   flow_width: 16
   gpu: 1
-  preallocate: false
+  preallocate: true
   publish:
     image: false
     flow: true
