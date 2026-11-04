@@ -120,7 +120,7 @@ streams render at their own rate, so the two differ.
 
 ### Verifying W&B logging
 
-The viewer reads from its in-process buffer, while Goggles records metrics at
+The viewer reads from its in-process buffer; recorded metrics come from
 the source nodes and environment. To compare the local JSONL metrics with the
 corresponding W&B run, enable W&B and run:
 

@@ -1,4 +1,4 @@
-"""Read campaign events and artifacts from Goggles local storage."""
+"""Read recorded campaign events and artifacts."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from typing import Any
 
 
 def read_events(root: Path) -> list[dict[str, Any]]:
-    """Read the local Goggles event stream in delivery order."""
+    """Read recorded events in delivery order."""
     path = root / "log.jsonl"
     if not path.exists():
         return []
@@ -14,7 +14,7 @@ def read_events(root: Path) -> list[dict[str, Any]]:
 
 
 def read_artifact(root: Path, name: str) -> dict[str, Any]:
-    """Read the most recent named JSON artifact referenced by Goggles."""
+    """Read the most recent named JSON artifact referenced by the event log."""
     for event in reversed(read_events(root)):
         if event["kind"] == "artifact" and event.get("extra.name") == name:
             return json.loads((root / event["payload"]).read_text())

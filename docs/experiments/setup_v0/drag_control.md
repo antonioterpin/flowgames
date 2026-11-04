@@ -210,4 +210,4 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 - Cylinder command & measured speed (RPM)
 - Torque (filtered)
 - Flow-field estimates when `agent.observations` lists `flow`
-- Per-episode reward and score via Goggles / W&B
+- Per-episode reward and score

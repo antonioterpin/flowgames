@@ -47,7 +47,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test --help
 
 **Degrees:** every angle the tool takes or shows is in the foil's frame, as a run's: a positive angle turns each joint the way the foil counts positive. The joints are mounted alternately, so the tool sends the odd joints (101, 103, 105, 107) the angle asked for and the even joints (102, 104, 106) its negative: `move --node 102 --angle 2` sends −2° to joint 102's own sensor. `params` shows the firmware's settings as the joint sends them.
 
-**Separate logs:** when tools on different buses need independent Goggles logs, set `GOGGLES_SOCKET` to a distinct socket path for each tool. Tools on the same bus still share its exclusive lock.
+**Separate logs:** when tools on different buses run together, set `GOGGLES_SOCKET` to a distinct socket path for each tool. Tools on the same bus still share its exclusive lock.
 
 The outputs below use example measurements. Most were made against the test suite's fake joints, which follow every setpoint at once: real joints take longer to settle and overshoot a little.
 

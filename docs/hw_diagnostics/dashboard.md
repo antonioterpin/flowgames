@@ -104,7 +104,7 @@ periodic PIV pairs and flow estimates. The environment does not recompute
 array reductions duplicate camera-owned diagnostics and add work directly to
 the subscription callback. Scalar torque/feedback/actions and all timing and
 transport metrics remain complete. Independently of W&B, every
-session leaves a local goggles log under `results/dashboard/<session>/`
+session leaves a local log under `results/dashboard/<session>/`
 (metrics as JSONL, captured payloads as media files). On shutdown that
 directory is additionally uploaded byte-exact as a `dashboard-session`
 W&B artifact, so the session's data can be pulled back from W&B for
@@ -135,9 +135,7 @@ uv run python scripts/inspect_dashboard_session.py --session results/dashboard/<
 
 It prints the captured payload counts, each `timing/` series with its
 median and 95th percentile, and each scope's step sequence. A step
-number that never appears is an emission the goggles handlers dropped
-(they drop any step arriving below the highest one seen on that scope),
-so it is data missing from both the session log and W&B; the script
+number that never appears indicates missing recorded data; the script
 exits non-zero when it finds one.
 
 ```{note}
@@ -291,7 +289,7 @@ camera:
 - `log_full_s` *(optional)* -- periodic full-payload capture of the PIV
   pair and the flow estimate, seconds per stream (e.g.
   `{image: 10.0, flow: 10.0}`), handled by the environment's camera node
-  itself. Due captures are emitted through goggles:
+  itself. Due captures record
   the pair as image events (`camera/image1`, `camera/image2`), the flow
   as a vector field (`camera/flow`). The session's local storage
   persists them under `results/dashboard/<session>/` -- images as files,

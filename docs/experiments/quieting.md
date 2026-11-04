@@ -5,8 +5,7 @@ of PIV router, evaluate each policy in its own closed loop, and run
 sensitivity and rescoring studies.
 
 The experiment combines persistent SynthPix particles, a fixed DIS library,
-paired seeds and PID feedback. Goggles handles images and logging; FlowGym
-provides training and checkpointing.
+paired seeds and PID feedback.
 
 ## Environment and components
 
@@ -18,7 +17,7 @@ Collection, evaluation and sensitivity episodes run inside
 | --- | --- |
 | `quieting_channel` | A `ChannelPublisher` backed by `SimWaterChannel` and the quieting physics law. It integrates the fluid and material tracers under bounded broad/fine force commands. |
 | `quieting_camera` | A `ComponentNode` using the core `CameraSim` simulation backend. It exposes the channel's tracer positions and publishes image pairs with aligned flow labels and physical diagnostics. |
-| `quieting_actor` | Reads observations through the environment RPC, selects feedback, applies PID, and submits `FlowGamesAction` commands to the environment. It records completed pairs with Goggles. |
+| `quieting_actor` | Reads observations through the environment RPC, selects feedback, applies PID, and submits `FlowGamesAction` commands to the environment. It records completed image pairs. |
 
 ```{mermaid}
 flowchart LR
@@ -27,7 +26,7 @@ flowchart LR
     Channel -->|Material scene| Camera[Simulated camera]
     Camera -->|Images and measurements| Env
     Env -->|Observation RPC| Actor
-    Actor -->|Pairs and metrics| Goggles[Goggles storage]
+    Actor -->|Pairs and metrics| Storage[Recorded images and metrics]
 ```
 
 The channel advances one fixed simulation interval per accepted action.
@@ -96,7 +95,7 @@ Training resumes from the latest Orbax checkpoint, including optimizer state
 and the same seeded batch sequence. Configuration, source, dependency or
 device changes require a new output root. Partial episode attempts are
 recomputed; their deterministic media filenames replace the partial frames.
-A Goggles `summary` artifact marks completion after the episode logger has drained.
+A `summary` artifact marks completion after the episode logger has drained.
 
 `collect`, `train`, and `evaluate` accept `--shard i --shards n`. Complete all
 workers of a stage before proceeding. Use distinct GPUs and short, unique
@@ -132,7 +131,7 @@ numerically unresolved cases retain explicit status in the results.
 | Path | Contents |
 | --- | --- |
 | Root `log.jsonl` and its `run` artifact | Resolved study, source hashes, dependency versions, device and numerical settings |
-| `data/{train,validation}/<seed>-<teacher>/images/frame_*.png` | Lossless grayscale frames saved by Goggles |
+| `data/{train,validation}/<seed>-<teacher>/images/frame_*.png` | Lossless grayscale frames |
 | Each episode's `log.jsonl` | Per-pair commands, errors, feedback, specialist choices and the full RMS trace |
 | Each episode's `episode`, `complete` and `summary` artifacts | Physical realization, numerical diagnostics, scores and verified completion metadata |
 | `evaluation/<seed>-<method>/images/snapshot/` and `vector_fields/snapshot/` | Diagnostic image pairs and flow fields for the selected router's first test episode |
@@ -140,23 +139,16 @@ numerically unresolved cases retain explicit status in the results.
 | `training/seed*/checkpoints/` | FlowGym/Orbax model and optimizer checkpoints |
 | Root `results` artifact | Paired episode differences and aggregate comparisons |
 
-Goggles owns event serialization, images, vector fields and JSON artifacts.
 The `payload` of each media or artifact event gives its path relative to the
 log directory. Per-pair metric events retain arrays directly; readers rebuild
 trajectories from events ordered by `step`. Training resume events discard
 metrics beyond the restored checkpoint before appending new measurements.
 
-The trainer reads Goggles PNGs lazily and takes cached specialist errors from
+The trainer reads PNGs lazily and takes cached specialist errors from
 the same metric events used for evaluation and rescoring. Campaign collection
 records frames and errors; standalone collection also records dense labels.
-The paper repository's parser converts the Goggles logs into figure and table
+The paper repository's parser converts the recorded logs into figure and table
 inputs. FlowGym/Orbax owns checkpoint storage.
-
-Campaign drivers configure local handlers at recording boundaries and drain
-Goggles before reading a completed stage. Run metadata, reports, training and
-episode recording receive caller-configured loggers. These producers only
-emit events; callers choose the handlers and own their lifetime.
-`storage.py` provides readers for the local Goggles event stream and artifacts.
 
 ## Pair timing and units
 
@@ -192,7 +184,7 @@ PYTHONPATH=src JAX_PLATFORMS=cpu uv run python -m experiments.quieting.run \
   output=/tmp/quieting-smoke
 ```
 
-This runner requires a fresh output path and uses a single Goggles manifest.
+This runner requires a fresh output path and uses a single event manifest.
 Prefix `<split>/<seed>-<teacher>` is used under `images/` and `vector_fields/`.
 For pair `j`, `images/<prefix>/frame_{j-1}.png` and `frame_j.png` are labeled
 by `vector_fields/<prefix>/truth_j.npy`, an `(H, W, 2)` float32 array of pixel
@@ -206,8 +198,6 @@ need about **67 GiB for labels alone**, plus PNGs and logs. This standalone
 layout is for general downstream consumers; use `pipeline --stage collect`
 for resumable ART campaign inputs.
 
-Both collection paths use the same environment, actor and Goggles pair writer. Goggles owns
-image/vector-field encoding, metric serialization and shutdown draining.
 The same event stream and completion artifacts support campaign resuming and
 rescoring.
 

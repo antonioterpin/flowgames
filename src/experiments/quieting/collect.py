@@ -1,4 +1,4 @@
-"""Persist quieting data with Goggles' existing local storage handler."""
+"""Persist quieting image pairs, labels and measurements."""
 
 from dataclasses import asdict
 from pathlib import Path
