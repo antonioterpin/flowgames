@@ -56,6 +56,7 @@ from experiments.multielementwing_control.setup_v1.reward_fns import (
     build_reward_fns,
 )
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
+from experiments.shared.isolated_run import free_ports
 from flowgames.logging import attach_console
 from flowgames.utils import main_process_timestamp
 
@@ -121,6 +122,23 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
         reset_settle_s=float(cfg.reset_settle_s),
         experiment_name=EXPERIMENT_NAME,
     )
+    component_ports = {node.port for node in NETWORK_CONFIG.nodes.values()}
+    rpc_port = cfg.agent_rpc_port
+    if rpc_port is None:
+        rpc_port = next(
+            port
+            for port in free_ports(len(component_ports) + 1)
+            if port not in component_ports
+        )
+    if (
+        isinstance(rpc_port, bool)
+        or not isinstance(rpc_port, int)
+        or not 0 < rpc_port < 65536
+        or rpc_port in component_ports
+    ):
+        raise ValueError(
+            "agent_rpc_port must be a valid port distinct from component ports"
+        )
     return {
         "experiment_name": EXPERIMENT_NAME,
         "training_run_name": training_run_name,
@@ -134,7 +152,9 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
             control_hz=control_hz,
             **_container(cfg.reward),
         ),
-        "agents_config": build_agents_config(),
+        "agents_config": build_agents_config().update(
+            env_agent_rpc_port=rpc_port
+        ),
         "wandb_extras": {
             "agent": str(agent.type),
             "active_elements": active_elements,

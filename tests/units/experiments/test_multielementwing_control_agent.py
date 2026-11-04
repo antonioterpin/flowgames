@@ -10,7 +10,7 @@ ratio.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hydra import compose, initialize_config_module
@@ -183,7 +183,7 @@ def test_process_configs_launch_dreamer_with_the_built_config() -> None:
             prop_speeds_rpm=list(cfg.propellers.prop_speeds_rpm),
         ),
         control_hz=float(cfg.control_hz),
-        multielementwing=section,
+        multielementwing=cast(dict[str, Any], section),
         max_episodes=int(cfg.agent.max_episodes),
         max_steps_per_episode=int(cfg.max_steps_per_episode),
         model_save_path="/tmp/model",

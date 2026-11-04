@@ -11,7 +11,7 @@ the environment.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import goggles as gg
@@ -59,7 +59,7 @@ def _process_configs() -> dict[str, dict[str, Any]]:
         active_elements=int(cfg.active_elements),
         layout=layout,
         control_hz=float(cfg.control_hz),
-        multielementwing=section,
+        multielementwing=cast(dict[str, Any], section),
         max_episodes=1,
         max_steps_per_episode=1,
         model_save_path="/tmp/model",
@@ -139,14 +139,14 @@ def test_propeller_node_commands_only_the_preset_motors(
     assert isinstance(
         config, ActuatorConfigMyActuator
     ), "The propellers are MyActuator motors"
-    assert list(config.motor_ids) == [
+    assert config.motor_ids == (
         8,
         20,
-    ], "Only the preset's propellers may be on the node"
-    assert list(config.max_actuation_speed) == [
+    ), "Only the preset's propellers may be on the node"
+    assert config.max_actuation_speed == (
         300.0,
         300.0,
-    ], "Each propeller's top speed is its preset speed"
+    ), "Each propeller's top speed is its preset speed"
     assert (
         not warning_log.warning.called
     ), f"No key may be unknown, got {warning_log.warning.call_args_list}"

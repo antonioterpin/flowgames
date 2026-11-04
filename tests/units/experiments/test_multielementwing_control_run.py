@@ -10,6 +10,7 @@ experiment in simulation for two short Dreamer episodes on CPU.
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -160,3 +161,39 @@ def test_two_short_dreamer_episodes_run_in_simulation(tmp_path: Path) -> None:
     assert result.returncode == 0, f"The run must finish cleanly:\n{output}"
     checkpoints = list((tmp_path / "logs").rglob("ckpt*"))
     assert checkpoints, f"Dreamer must save a checkpoint:\n{output}"
+
+
+def test_run_selects_an_available_agent_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A running service on the former default cannot block a new run."""
+    with socket.socket() as occupied:
+        occupied.bind(("", 0))
+        occupied.listen()
+        port = occupied.getsockname()[1]
+        monkeypatch.setattr(
+            "experiments.multielementwing_control.setup_v1.configs.agents.ENV_AGENT_RPC_PORT",
+            port,
+        )
+        run = build_run(_compose(), str(tmp_path))
+        selected = run["agents_config"].env_agent_rpc_port
+        assert selected != port, "Choose an unoccupied RPC endpoint"
+        with socket.socket() as endpoint:
+            endpoint.bind(("", selected))
+
+
+def test_run_preserves_an_explicit_agent_port(tmp_path: Path) -> None:
+    """An explicit RPC port reaches the environment and its agents."""
+    run = build_run(_compose(["agent_rpc_port=25234"]), str(tmp_path))
+    assert (
+        run["agents_config"].env_agent_rpc_port == 25234
+    ), "Respect the selected endpoint"
+
+
+@pytest.mark.parametrize("value", ["true", "0", "65536", "6000"])
+def test_invalid_or_conflicting_agent_ports_are_rejected(
+    tmp_path: Path, value: str
+) -> None:
+    """Reject unusable endpoints before any components are launched."""
+    with pytest.raises(ValueError, match="agent_rpc_port"):
+        build_run(_compose([f"agent_rpc_port={value}"]), str(tmp_path))

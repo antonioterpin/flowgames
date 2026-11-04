@@ -12,6 +12,8 @@ active_elements: 2
 # Rate of the environment step, the observation and the feedback of both
 # actuator nodes.
 control_hz: 30
+# Null selects an available port, separate from the component endpoints.
+agent_rpc_port: null
 # One episode is 60 s at the control rate.
 max_steps_per_episode: 1800
 # Seconds the reset waits for the flow to settle after the propellers

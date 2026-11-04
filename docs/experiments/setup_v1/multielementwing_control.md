@@ -170,3 +170,8 @@ episode) at every episode end.
   under `logs/replay/`
 - Per-episode score and length (`logs/scores.jsonl`), Dreamer training
   metrics (`logs/metrics.jsonl`), and W&B when enabled
+
+The agent RPC endpoint selects an available port by default. Set
+`agent_rpc_port=<port>` to use a fixed endpoint; it must differ from each
+component port. Component port overrides retain their `FLOWGAMES_*_PORT`
+environment variables.
