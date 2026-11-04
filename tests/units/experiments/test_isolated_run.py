@@ -254,6 +254,7 @@ class _ExitingChild(_FakeChild):
 
 def test_timeout_kills_the_group_and_reports_without_raising(
     monkeypatch: pytest.MonkeyPatch,
+    progress: MagicMock,
 ) -> None:
     """With check=False a hung child is killed and reported, not raised."""
     child = _TimingOutChild()
@@ -275,6 +276,7 @@ def test_timeout_kills_the_group_and_reports_without_raising(
         check=False,
     )
 
+    progress.warning.assert_called_once()
     assert killed == [child], "a hung child's group must be killed"
     assert result.timed_out, "the result must report the timeout"
     assert result.returncode == -int(
@@ -284,6 +286,7 @@ def test_timeout_kills_the_group_and_reports_without_raising(
 
 def test_timeout_raises_under_check(
     monkeypatch: pytest.MonkeyPatch,
+    progress: MagicMock,
 ) -> None:
     """With check (the strict default) a timeout raises TimeoutExpired."""
     child = _TimingOutChild()
@@ -301,6 +304,8 @@ def test_timeout_raises_under_check(
             temp_prefix="isolated_run_test_",
             timeout_s=0.01,
         )
+
+    progress.warning.assert_called_once()
 
 
 def test_failed_child_returns_result_with_output_when_not_checked(
