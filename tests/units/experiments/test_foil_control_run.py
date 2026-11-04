@@ -150,7 +150,9 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     }
     got = {key: agent["config"].get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
-    assert "model_save_path" not in agent["config"], "Dreamer saves under logdir"
+    assert (
+        "model_save_path" not in agent["config"]
+    ), "Dreamer saves under logdir"
     assert (
         run.env_config["max_episodes"] == 50
     ), f"The environment runs Dreamer's 50 episodes, got {run.env_config}"
