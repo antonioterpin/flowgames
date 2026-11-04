@@ -3,13 +3,10 @@
 Builds the env config: the devices' command topics, the reset before every
 episode, and the run's identity and length.
 
-The reset brings every joint home, to 0 deg in position mode, waiting
-until each has landed, and sends each propeller its speed in the same
-stage; then the environment waits ``reset_settle_s`` for the flow and the
-forces to settle. The first reset comes only once every device is ready,
-the load cell's startup tare included, so the flow starts after the tare;
-later resets send the same speeds, so the flow keeps running. The load
-cell is not tared again: it keeps its zero.
+Reset moves the joints to neutral or the pose supplied by the agent and
+sets propeller speeds. It waits for the joints to arrive, then waits
+``reset_settle_s`` before measurement. The first reset follows the load
+cell's startup tare; later resets keep the flow running without re-taring.
 """
 
 from __future__ import annotations
@@ -38,9 +35,8 @@ def build_env_config(
         training_run_name: Name identifying this training run.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Maximum number of steps per episode.
-        reset_settle_s: Seconds the reset waits, once every joint is home
-            and the propellers have their speeds, for the flow and the
-            forces to settle.
+        reset_settle_s: Wait after reaching the reset pose and setting
+            propeller speeds.
         reset_agent: Agent supplying a pose through reset options.
         experiment_name: Name of the experiment.
         propellers: The propellers that drive the flow, as drag_control's
