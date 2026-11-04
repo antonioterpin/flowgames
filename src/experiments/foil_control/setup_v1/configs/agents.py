@@ -199,13 +199,13 @@ def build_beacon_agent_config(
     }
 
 
-def build_pose_oracle_config(
+def build_static_agent_config(
     *,
     pose_deg: Sequence[float],
     obs_polling_freq: float,
     foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the pose oracle's config: one pose, held every step.
+    """Configure a zero-amplitude sine to hold one foil pose.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
@@ -213,14 +213,14 @@ def build_pose_oracle_config(
         foil_config: Actuator settings used to validate and normalize the pose.
 
     Returns:
-        The pose oracle's config dict consumed by the agent process.
+        Shared sinusoidal-agent settings and the pose supplied during reset.
 
     Raises:
         ValueError: If the pose or actuator configuration is invalid.
     """
     foil = ActuatorConfigKstx06Plus.from_config(dict(foil_config))
     if foil.joint_nodes != FOIL_JOINT_NODES:
-        raise ValueError("The pose oracle requires all joints in joint order.")
+        raise ValueError("The static agent requires all joints in joint order.")
     limits = cast(tuple[float, ...], foil.max_angle_deg)
     pose = [float(angle) for angle in pose_deg]
     if len(pose) != _N_JOINTS or not all(
@@ -236,8 +236,9 @@ def build_pose_oracle_config(
             f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
             "the actuator would scale the requested pose."
         )
+    bias = [angle / limit for angle, limit in zip(pose, limits, strict=True)]
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "pose_deg": pose,
-        "max_angle_deg": limits,
+        "sine": {"amp": 0.0, "bias": bias, "freq_hz": 0.0},
+        "reset_options": {"pose": bias},
     }
