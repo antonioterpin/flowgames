@@ -271,6 +271,7 @@ def build_env_config(
         "component_startup_timeout_s": 180.0,
         "component_ready_timeout_s": 120.0,
         "data_collection_timeout_s": 120.0,
+        "agent_reset_timeout_s": 120.0,
     }
 ```
 
@@ -284,6 +285,7 @@ generous for hardware, and each can be overridden independently:
 | `component_startup_timeout_s` | 180 s | Initial `ready` report from all tracked component processes |
 | `component_ready_timeout_s` | 120 s | Acknowledgement after reset and episode lifecycle commands |
 | `data_collection_timeout_s` | 120 s | An environment-local reset data-collection step reaching `ready` |
+| `agent_reset_timeout_s` | 120 s | A referenced agent submitting commands at its reset insertion point |
 
 Values must be positive finite numbers. On expiry, the environment logs a
 terminal error and timing metric. Component timeouts include the last

@@ -595,3 +595,20 @@ BEACON settings. Override solver settings with `agent.<setting>=<value>`.
 The run exports `trials.jsonl` and `artifacts/objective_progress_*.json`.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
+
+### Hold a static foil pose
+
+Use `agent=static` to hold the seven angles in `agent.pose_deg` for each
+episode:
+
+```bash
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run agent=static
+```
+
+The static preset runs the shared sinusoidal controller with zero amplitude
+and a separate constant bias for each joint. Reset moves the foil to that
+pose and waits `reset_settle_s` before measurement begins. The episode summary
+includes the initial reward and every subsequent measurement, excluding the
+repeated terminal reward. Override `agent.pose_deg` to select another pose
+and `agent.max_episodes` to set the number of episodes.

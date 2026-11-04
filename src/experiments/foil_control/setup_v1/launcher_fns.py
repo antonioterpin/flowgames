@@ -6,6 +6,7 @@ from typing import Any
 from experiments.foil_control.setup_v1.ldmax_analysis import (
     launch_ldmax_analysis_agent,
 )
+from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
@@ -49,4 +50,5 @@ launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_beacon_agent": _launch_beacon_agent,
     "launch_ldmax_analysis_agent": launch_ldmax_analysis_agent,
     "launch_replay_agent": launch_replay_agent,
+    "launch_oracle_agent": launch_oracle_agent,
 }

@@ -279,6 +279,25 @@ def build_pose_oracle_config(
     }
 
 
+def build_static_agent_config(
+    *,
+    pose_deg: Sequence[float],
+    obs_polling_freq: float,
+    foil_config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Hold a validated pose with a zero-amplitude sinusoidal controller."""
+    pose = build_pose_oracle_config(
+        pose_deg=pose_deg,
+        obs_polling_freq=obs_polling_freq,
+        foil_config=foil_config,
+    )
+    return {
+        "env_wrapper_config": pose["env_wrapper_config"],
+        "sine": {"amp": 0.0, "bias": pose["pose_action"], "freq_hz": 0.0},
+        "pose_action": pose["pose_action"],
+    }
+
+
 def build_repeatability_agent_config(
     *,
     beacon_run: str,

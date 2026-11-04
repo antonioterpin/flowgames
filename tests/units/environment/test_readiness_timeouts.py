@@ -59,6 +59,9 @@ def _bare_environment(
     environment.name = "env"
     environment.state = state
     environment.state_lock = threading.Lock()
+    environment._shutdown_requested = threading.Event()
+    environment._closing = threading.Event()
+    environment._rpc_calls_drained = threading.Condition()
     environment.component_startup_timeout_s = 0.025
     environment.component_ready_timeout_s = 0.025
     environment.data_collection_timeout_s = 0.025

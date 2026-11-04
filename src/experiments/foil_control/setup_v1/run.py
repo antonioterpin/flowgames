@@ -38,6 +38,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_pose_oracle_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
+    build_static_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
@@ -150,6 +151,12 @@ def _agent_config(
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
         )
+    if agent_type == "static":
+        return build_static_agent_config(
+            obs_polling_freq=obs_polling_freq,
+            pose_deg=[float(angle) for angle in agent["pose_deg"]],
+            foil_config=foil_config,
+        )
     if agent_type == "replay":
         if "beacon_run" in agent:
             beacon_run = agent["beacon_run"]
@@ -171,7 +178,7 @@ def _agent_config(
         )
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
-        "'dreamer', 'beacon', 'replay' and 'ldmax_analysis'."
+        "'dreamer', 'beacon', 'static', 'replay' and 'ldmax_analysis'."
     )
 
 
