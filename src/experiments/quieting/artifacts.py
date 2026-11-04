@@ -1,4 +1,4 @@
-"""Run identity and verified reuse of Goggles episode records."""
+"""Run identity and verified reuse of episode records."""
 
 import hashlib
 import importlib.metadata
