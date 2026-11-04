@@ -6,6 +6,7 @@ import goggles as gg
 import pytest
 
 from experiments.quieting.artifacts import prepare_run
+from experiments.quieting.campaign import local_logging
 from experiments.quieting.config import load_study
 from experiments.quieting.storage import read_artifact
 
@@ -63,3 +64,35 @@ def test_metadata_without_handler_creates_no_files(tmp_path: Path) -> None:
         gg.finish()
     assert identity, "Run identity is available without a storage handler"
     assert not root.exists(), "Logging does not implicitly enable persistence"
+
+
+def test_recording_boundaries_release_storage_on_a_shared_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Later recordings cannot overwrite an earlier destination's artifacts."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    finish = gg.finish
+    try:
+        with monkeypatch.context() as patch:
+            # Another client can keep the host and its handlers alive.
+            patch.setattr(gg, "finish", lambda: None)
+            for destination in (first, second):
+                with local_logging(
+                    destination, "quieting.test.boundary"
+                ) as logger:
+                    logger.artifact(
+                        {"run": destination.name},
+                        step=0,
+                        name="summary",
+                        format="json",
+                        async_mode=False,
+                    )
+    finally:
+        finish()
+
+    assert read_artifact(first, "summary") == {
+        "run": "first"
+    }, "Keep the first recording"
+    assert read_artifact(second, "summary") == {
+        "run": "second"
+    }, "Write to the current destination"

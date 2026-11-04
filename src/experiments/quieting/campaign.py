@@ -34,13 +34,17 @@ def local_logging(root: Path, scope: str) -> Iterator[gg.GogglesLogger]:
         next stage reads its output. Producers receive this logger
         and do not configure or shut down handlers themselves.
     """
+    handler_name = f"quieting:{root.resolve()}"
     try:
         attach_console()
         gg.attach(
-            gg.LocalStorageHandler(root, name=f"quieting:{root.resolve()}"),
+            gg.LocalStorageHandler(root, name=handler_name),
             scopes=[scope],
         )
-        yield gg.get_logger(__name__, scope=scope, with_metrics=True)
+        try:
+            yield gg.get_logger(__name__, scope=scope, with_metrics=True)
+        finally:
+            gg.detach(handler_name, scope)
     finally:
         gg.finish()
 

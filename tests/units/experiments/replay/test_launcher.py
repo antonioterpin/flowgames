@@ -350,3 +350,36 @@ def test_invalid_inline_controls_are_rejected(value: float) -> None:
                 "events": {"control": [(0, value)]},
             }
         )
+
+
+@pytest.mark.parametrize("source", ["inline", "file"])
+def test_single_command_is_sent_before_replay_exhaustion(
+    tmp_path: Path, source: str
+) -> None:
+    """Startup latency cannot skip a trajectory's only command."""
+    fake = FakePortalClient(
+        _feedbacks([{"ready": True}, {"run_done": True}]),
+        exhausted_feedback=_feedbacks([{"run_done": True}])[0],
+    )
+    config: dict[str, Any] = {
+        "agent_id": "replay",
+        "env_node_name": "env",
+        "action_topic": "/controls",
+        "motor_names": ["joint"],
+        "action_format": "vector",
+    }
+    if source == "inline":
+        config["events"] = {"joint": [(0.0, 0.25)]}
+    else:
+        path = tmp_path / "single.npz"
+        np.savez(path, joint=np.array([0.25]))
+        config.update(trajectory_path=str(path), rate_hz=30.0)
+    agents, network = _runtime_configs()
+    with (
+        patch(_CLIENT, return_value=fake),
+        patch(f"{_LAUNCHER}.time.monotonic", side_effect=[0.0, 0.001]),
+    ):
+        launch_replay_agent(config, agents, network)
+
+    assert len(fake.actions) == 1, "Send the initial command before stopping"
+    np.testing.assert_allclose(fake.actions[0]["actions"]["/controls"], [0.25])
