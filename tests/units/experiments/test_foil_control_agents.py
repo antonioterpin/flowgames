@@ -62,7 +62,6 @@ def _dreamer(**overrides: Any) -> dict[str, Any]:
         "obs_polling_freq": 90.0,
         "max_episodes": 4,
         "max_steps_per_episode": 300,
-        "model_save_path": "run/model",
         "logdir": "run/logs",
         "dreamer_configs": ["flowgames", "size25m"],
     }
@@ -197,7 +196,6 @@ def test_dreamer_trains_on_whole_episodes_for_the_runs_length() -> None:
         "steps": 5 * 300,
         "save_every": 0,
         "verbose": 1,
-        "model_save_path": "run/model",
         "logdir": "run/logs",
         "dreamer_configs": ["flowgames", "size1m"],
         "dreamer_overrides": {"jax": {"platform": "cpu"}},
@@ -205,6 +203,7 @@ def test_dreamer_trains_on_whole_episodes_for_the_runs_length() -> None:
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
+    assert "model_save_path" not in config, "Dreamer saves under logdir"
 
 
 def test_dreamers_config_passes_the_shared_agents_checks() -> None:

@@ -520,7 +520,29 @@ def _check_stream_topics(
         flow_published=publish_enabled["flow"],
         topics=pubs,
     )
+    _check_reference_flow(config, pubs, stream_active["flow"])
     return stream_active
+
+
+def _check_reference_flow(
+    config: dict, pubs: Mapping[str, Any], flow_active: bool
+) -> None:
+    """Require a distinct, wired topic for episode-stamped primary flow."""
+    reference = config.get("reference_flow")
+    if reference is not None:
+        if not isinstance(reference, dict) or not flow_active:
+            raise ValueError(
+                "reference_flow requires a mapping and an active flow stream."
+            )
+        if reference.get("topic") not in pubs:
+            raise ValueError(
+                "reference_flow.topic must be wired in the network."
+            )
+        if reference["topic"] in tuple(
+            config.get(key)
+            for key in ("flow_topic", "image_topic", "seeding_density_topic")
+        ):
+            raise ValueError("reference_flow.topic must be a separate topic.")
 
 
 def _check_sampling_rates(config: dict, stream_active: dict[str, bool]) -> None:

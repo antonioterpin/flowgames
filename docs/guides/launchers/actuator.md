@@ -36,7 +36,7 @@ the known fields, so a typo leaves the default in force rather than raising.
 ```python
 config = {
     "name": "flowgames.actuation",
-    "publish_feedback": true,
+    "publish_feedback": True,
     "sampling_hz": 50.0,
     "sim_publish_delay_min_s": 0.000,     # optional
     "sim_publish_delay_max_s": 0.002,     # optional (adds up to 2ms jitter)

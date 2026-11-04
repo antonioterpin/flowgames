@@ -115,12 +115,11 @@ A `survived` verdict means the suite accepted a changed behavior. That is
 either a missing test or an equivalent mutant, and telling the two apart is
 the reader's job.
 
-`flowgames.utils` contains an example of each. The `align_to_period_grid`
+`flowgames.utils` contains an equivalent-mutant example. The `align_to_period_grid`
 guard mutated from `start_time >= now` to `start_time > now` survives and
 always will: at `start_time == now` the arithmetic branch computes
 `start_time + period * ceil(0 / period)`, which is `start_time`, so the
-mutant is equivalent. The surviving `flag_to_bool` mutants are the other
-case -- no test calls that function at all.
+mutant is equivalent.
 
 ## Periodic review
 

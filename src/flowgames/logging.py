@@ -122,6 +122,7 @@ def create_component_loggers(
         (summary_logger, episodic_logger)
     """
     with logging_state.lock:
+        logging_state.payload_loggers.clear()
         logging_state.episode_number = first_episode_number
         logging_state.name = name
         logging_state.summary_start_time = (
@@ -156,6 +157,11 @@ def stop_episode_logging(*, create_next_logger: bool = True) -> None:
         logging_state.episodic_enabled = False
         logging_state.episode_start_time = None
         logging_state.episodic_step = 0
+        scope = (
+            f"{PAYLOAD_SCOPE}.episode{logging_state.episode_number}."
+            f"{logging_state.name}"
+        )
+        logging_state.payload_loggers.pop(scope, None)
         if not create_next_logger:
             return
         new_episode_number = logging_state.episode_number + 1
@@ -223,11 +229,14 @@ def log_payload(
     attached handlers persist it as data (the local storage writes images as
     image files and fields as raw arrays; W&B shows renderings). Step
     bookkeeping is shared with :func:`log_value`: one step per emission on
-    the component's scope.
+    the component's scope. Episodic names include ``/episode<N>`` because
+    storage builds filenames from the name and step, without the scope.
+    This keeps earlier payloads when the step counter resets.
 
     Args:
         value: The payload tensor.
-        prefix: Event name (e.g. ``"vision/image1"``).
+        prefix: Base event name (e.g. ``"vision/image1"``). The active
+            episode suffix is added automatically for episodic payloads.
         kind: Which goggles event type to emit.
         logger_type: "summary" or "episodic" to select the logger.
         wandb: Emit on the component's own ``flowgames`` scope, which W&B
@@ -249,6 +258,7 @@ def log_payload(
         else:
             if not logging_state.episodic_enabled:
                 return
+            prefix = f"{prefix}/episode{logging_state.episode_number}"
             logger = logging_state.episodic_logger
             step = logging_state.episodic_step
             logging_state.episodic_step += 1

@@ -43,6 +43,7 @@ def build_agents_config(
     config = build_single_agent_config(
         topics=Topics,
         observations=observations,
+        reward_spec=[Topics.VISION_FLOW],
         viewer_obs_spec=viewer_obs_spec,
         viewer_reward_key=viewer_reward_key,
     )

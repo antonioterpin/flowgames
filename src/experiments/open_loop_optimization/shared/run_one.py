@@ -218,10 +218,12 @@ def _build_agents_config(
     team_agent_id: Callable[[str], str],
     clock_topic: str | None,
     viewer_obs_spec: list[str] | None = None,
+    reward_specs: dict[str, list[str]] | None = None,
 ) -> AgentsConfig:
     """Assemble the :class:`AgentsConfig` shared by a trial's teams.
 
     Args:
+        reward_specs: Optional per-agent reward measurement requirements.
         teams: Parsed team specs for the trial.
         reward_fn_keys: Mapping from agent id to its reward-function key,
             used to register the per-team game and async-agent sets.
@@ -260,6 +262,7 @@ def _build_agents_config(
         ),
         game=reward_fn_keys,
         obs_specs=obs_specs,
+        reward_specs=reward_specs,
         video_logs=None,
     )
 
@@ -334,6 +337,7 @@ def run_trial(
     ],
     teams_from_config: Callable[[dict[str, Any]], list[Any]],
     team_agent_id: Callable[[str], str],
+    reward_topics: dict[str, list[str]],
     extra_wandb_config: dict[str, Any] | None = None,
     build_viewer_config: (
         Callable[[list[Any]], str | dict[str, Any]] | None
@@ -342,6 +346,7 @@ def run_trial(
     """Run one open_loop_optimization trial and return per-team avg reward.
 
     Args:
+        reward_topics: Reward-mode mapping to required topic lists.
         cfg_path: Path to the trial YAML written by the parent evaluator.
         experiment_name: Logged under ``experiment`` in W&B.
         run_name_prefix: Prefix for the W&B training run name
@@ -451,6 +456,10 @@ def run_trial(
         team_agent_id=team_agent_id,
         clock_topic=clock_topic,
         viewer_obs_spec=viewer_obs_spec,
+        reward_specs={
+            team_agent_id(team.name): list(reward_topics[team.reward])
+            for team in teams
+        },
     )
 
     training_run_name = f"{run_name_prefix}_trial{trial_id}_{run_timestamp}"
