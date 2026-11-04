@@ -81,6 +81,7 @@ def build_single_agent_config(
     *,
     topics: Any,
     observations: Collection[str],
+    reward_spec: list[str] | None = None,
     viewer_obs_spec: list[str] | None = None,
     viewer_reward_key: str | None = None,
 ) -> AgentsConfig:
@@ -91,6 +92,7 @@ def build_single_agent_config(
             names (see :func:`build_single_agent_obs_specs`).
         observations: The agent's optional observation topics (see
             :func:`build_single_agent_obs_specs`).
+        reward_spec: Optional measurement topics required by the reward.
         viewer_obs_spec: Observation spec of the viewer agent, or
             ``None`` when the run has no viewer. The viewer is async on
             obs and actions whatever the sync constants say: it is a
@@ -128,5 +130,8 @@ def build_single_agent_config(
         async_action_agents=viewer_ids if SYNC_ACTIONS else set(game),
         game=game,
         obs_specs=obs_specs,
+        reward_specs=(
+            {Agents.AGENT_0: reward_spec} if reward_spec is not None else None
+        ),
         video_logs=VIDEO_LOGS,
     )

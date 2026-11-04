@@ -62,6 +62,7 @@ def _dreamer_agent_config(setup: str, **kwargs: Any) -> dict[str, Any]:
 def test_default_selection_when_omitted(setup: str) -> None:
     """Without a selection the shared default blocks apply, unmodified."""
     config = _dreamer_agent_config(setup)
+    assert "model_save_path" not in config, "Dreamer saves under logdir"
     assert config["dreamer_configs"] == list(
         DEFAULT_DREAMER_CONFIGS
     ), "The default selection is the FlowGames task on the 25M model"

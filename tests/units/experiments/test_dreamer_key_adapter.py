@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, cast
 
 import gym
 import numpy as np
 import pytest
 from embodied.envs.from_gym import FromGym
+from gym import spaces
 
 from experiments.shared.agents.dreamer.key_adapter import (
     DreamerKeyAdapter,
@@ -224,3 +225,47 @@ def test_from_gym_exposes_only_ninjax_safe_keys() -> None:
     assert all(
         valid_name.fullmatch(key) for key in env.act_space
     ), "FromGym action keys must satisfy Ninjax module-name rules"
+
+
+@pytest.mark.parametrize(
+    "splits",
+    [
+        {"packet": {"kept": (1,)}},
+        {"packet": {"part": (1,)}, "other": {"part": (1,)}},
+        {"packet": {"other": (1,)}, "other": {"part": (1,)}},
+    ],
+)
+def test_split_observations_cannot_overwrite_inputs(splits) -> None:
+    """Splitting a packet must never silently replace another input."""
+    raw = _dict_env(
+        observations=["packet", "other", "kept"], actions=["action"]
+    )
+    with pytest.raises(ValueError, match="collision"):
+        DreamerKeyAdapter(raw, split_observation_keys=splits)
+
+
+def test_split_observation_preserves_bounds() -> None:
+    """Split parts retain the source bounds and values in packing order."""
+    raw = _dict_env(observations=["packet"], actions=["action"])
+    raw.observation_space = spaces.Dict(
+        {
+            "packet": spaces.Box(
+                np.array([-2, 0], np.float32),
+                np.array([2, 1], np.float32),
+            )
+        }
+    )
+    env = DreamerKeyAdapter(
+        raw, split_observation_keys={"packet": {"left": (1,), "right": (1,)}}
+    )
+    observation_space = cast(spaces.Dict, env.observation_space)
+    np.testing.assert_array_equal(
+        cast(spaces.Box, observation_space["left"]).low, [-2]
+    )
+    np.testing.assert_array_equal(
+        cast(spaces.Box, observation_space["right"]).high, [1]
+    )
+    observation = env._sanitize_observation({"packet": np.array([1, 0.5])})
+    np.testing.assert_array_equal(observation["right"], [0.5])
+    with pytest.raises(ValueError, match="values"):
+        env._sanitize_observation({"packet": np.array([1, 0.5, 4])})

@@ -2,12 +2,14 @@
 
 ``agent.load_model`` and ``agent.eval`` flow from the Hydra config
 through the process-config builders into the agent config: PPO can
-evaluate or resume a saved model, Dreamer can resume from a checkpoint,
-and the unsupported combinations fail fast instead of training a fresh
-model silently.
+evaluate or resume a saved model, Dreamer can resume from or evaluate a
+checkpoint, and the unsupported combinations fail fast instead of training
+a fresh model silently.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 from hydra import compose, initialize_config_module
@@ -78,8 +80,8 @@ def test_v0_ppo_config_carries_load_and_eval() -> None:
     ), "Without the flag a run trains, as before."
 
 
-def test_v1_dreamer_resumes_but_rejects_eval() -> None:
-    """Dreamer carries the resume checkpoint; eval fails fast."""
+def test_v1_dreamer_resumes_and_evaluates_checkpoints() -> None:
+    """Dreamer resumes from a checkpoint, and evaluation runs eval_only."""
     layout = build_motor_layout(
         prop_ids=[19, 20],
         prop_speeds_rpm=[150.0, -150.0],
@@ -107,19 +109,29 @@ def test_v1_dreamer_resumes_but_rejects_eval() -> None:
         "on episode resets (latest and best), not every N seconds."
     )
 
-    with pytest.raises(ValueError, match="not implemented for the dreamer"):
-        build_process_configs_v1(
-            agent_type="dreamer",
-            layout=layout,
-            observations=frozenset({"torque.filtered"}),
-            estimator="dis_jax",
-            vision_overrides=None,
-            max_episodes=2,
-            max_steps_per_episode=10,
-            model_save_path="/tmp/model",
-            logdir="/tmp/logs",
-            agent_eval=True,
-        )
+    kwargs: dict[str, Any] = dict(
+        agent_type="dreamer",
+        layout=layout,
+        observations=frozenset({"torque.filtered"}),
+        estimator="dis_jax",
+        vision_overrides=None,
+        max_episodes=2,
+        max_steps_per_episode=10,
+        model_save_path="/tmp/model",
+        logdir="/tmp/logs",
+        agent_eval=True,
+    )
+    with pytest.raises(ValueError, match=r"needs agent\.load_model"):
+        build_process_configs_v1(**kwargs)
+    agent = build_process_configs_v1(
+        **kwargs, agent_load_model="/runs/prev/logs/ckpt"
+    )["agent0"]["config"]
+    assert (
+        agent["dreamer_overrides"]["script"] == "eval_only"
+    ), "Evaluation runs the checkpoint's policy without training."
+    assert (
+        agent["model_load_path"] == "/runs/prev/logs/ckpt"
+    ), "Evaluation loads the given checkpoint."
 
 
 def test_v0_sac_config_carries_episode_training_options() -> None:

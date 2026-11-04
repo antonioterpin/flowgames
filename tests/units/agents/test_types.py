@@ -268,3 +268,30 @@ def test_load_filters_config_none_is_empty() -> None:
     assert (
         agent_types._load_filters_config(None, {"A": ["obs"]}) == {}
     ), "No filter configuration should produce no agent filters."
+
+
+@pytest.mark.parametrize(
+    "reward_specs",
+    [[], {"A": "torque"}, {"A": [1]}, {"ghost": ["torque"]}],
+)
+def test_make_rejects_invalid_reward_specs(reward_specs: Any) -> None:
+    """Reward dependencies must name known agents and string topics."""
+    with pytest.raises(ValueError, match="reward"):
+        AgentsConfig.make(**_validation_kwargs(reward_specs=reward_specs))
+
+
+def test_make_reward_specs_defaults_and_update() -> None:
+    """Reward dependencies are optional per agent and survive updates."""
+    cfg = AgentsConfig.make(
+        **_validation_kwargs(
+            obs_specs={"A": ["obs"], "V": []},
+            game={"A": "zero_reward", "V": "zero_reward"},
+            reward_specs={"A": ["torque"]},
+        )
+    )
+    assert cfg.agents["A"].reward_spec == ["torque"], "Keep reward topics."
+    assert cfg.agents["V"].reward_spec == [], "Omitted agents need no reward."
+    assert cfg.agents["A"].update().reward_spec == ["torque"], "Keep on update."
+    assert (
+        cfg.agents["A"].update(reward_spec=[]).reward_spec == []
+    ), "Allow clear."

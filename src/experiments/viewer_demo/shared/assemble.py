@@ -9,7 +9,6 @@ the results directory, and the blocking run loop -- so ``setup_v0`` /
 
 from __future__ import annotations
 
-import gc
 import os
 import signal
 import threading
@@ -277,9 +276,6 @@ def run_demo(
 
     try:
         env.setup()
-        # Freeze the warmed heap so periodic gen2 GC never rescans it.
-        gc.collect()
-        gc.freeze()
         if timer is not None:
             timer.start()
         env.wait_for_shutdown()
