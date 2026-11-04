@@ -65,6 +65,6 @@ class FlowGamesGymnasiumEnv(FlowGamesWrapperBase, gymnasium.Env):
         new_observation, new_reward, done = self._perform_step(raw_action)
         terminated = done
         truncated = False
-        info = {}
+        info = dict(self._last_info)
 
         return new_observation, new_reward, terminated, truncated, info

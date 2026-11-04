@@ -171,7 +171,7 @@ or more dimensions. It returns boundary faces, enclosed area or volume in
 the input units, and connectivity and convex-hull checks. In two dimensions,
 vertices follow the boundary loop; in higher dimensions, faces describe the
 surface. The foil report adds lift/drag plots and trial metadata. Searches
-in other dimensions also produce trial records, predictions and Goggles
+in other dimensions also produce trial records, predictions and
 metrics. Joint posterior sampling builds a covariance matrix over candidates
 and outputs, so larger output spaces
 may require a smaller `candidate_pool_size` to fit available memory.
@@ -394,7 +394,7 @@ dispatchable until its `run()` is done.
      `OmegaConf.update`.
    - Dumps the resolved config to a scratch YAML.
    - Runs `run_one <cfg.yaml>` as a subprocess with captured
-     stdout/stderr, fresh ports, and its own goggles socket path
+     stdout/stderr, fresh ports, and its own logging socket path
      derived from `GOGGLES_SOCKET`.
 3. `run_one` loads the YAML, resolves the team definitions
    (`teams_from_config`), builds the base configs, installs per-team
@@ -406,10 +406,8 @@ dispatchable until its `run()` is done.
    `__FLOWGAMES_TEAM_SCORES__ {"team_cyl": 0.42, ...}`.
 5. The evaluator parses the marker from captured stdout and returns
    `dict[team_agent_id, score]` to the solver as soon as the trial
-   process exits. Everything else -- per-step rewards, per-episode
-   scores, timing--streams to W&B as normal: the trial's goggles host
-   keeps syncing those runs in the background while the solver moves
-   on to the next point. No result JSON is written to disk.
+   process exits. Pending uploads continue in the background while
+   the solver evaluates the next point.
 
 ## Logged signals
 
@@ -483,8 +481,9 @@ completed trial. Pending proposals are excluded from later suggestions and
 count toward the budget; model-based selection waits for the initial sample.
 This allows callers to schedule evaluations independently. The standard
 `run(evaluator)` method uses these functions sequentially and logs each result.
-The evaluator holds each proposed pose and summarizes every episode
-observation. Other experiments supply their own actions and score reduction.
+The evaluator holds each proposed pose until the environment ends the
+episode. It returns the mean reward; force statistics support the
+multi-output search. Other experiments can summarize the reward trajectory.
 
 Search and numerical defaults are defined in the shared
 [`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
@@ -495,11 +494,6 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
 The run's `obs_polling_freq` sets the observation polling rate.
 
-Measurements, acquisition data, boundary statistics and report figures go
-through Goggles. Runs use local storage when `storage.enabled` is true,
-alongside the environment's configured W&B handler. The entry point owns
-handler setup and shutdown.
-
-The output directory contains `log.jsonl` plus Goggles-managed boundary
-and growth artifacts under `artifacts/` and plots under `images/`.
-`trials.jsonl` retains the standard solver records for analysis and replay.
+With `storage.enabled=true`, the output directory contains `log.jsonl`,
+boundary and growth reports under `artifacts/`, and plots under `images/`.
+`trials.jsonl` contains the solver records for analysis and replay.
