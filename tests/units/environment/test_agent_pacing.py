@@ -27,7 +27,10 @@ def test_cached_observations_step_without_new_samples() -> None:
     """Cached mode bootstraps once, then delivers complete stale steps."""
     fsm = FlowGamesFSM(
         _config(
-            obs_spec={"fast": True, "slow": False},
+            obs_spec=[
+                {"topic": "fast", "include_age": True},
+                {"topic": "slow", "include_age": False},
+            ],
             reward_spec=["reward"],
             async_obs=True,
             reuse_observations=True,
@@ -144,7 +147,7 @@ def test_rpc_intervals_are_independent_and_age_cached_data(monkeypatch) -> None:
     clock = _Clock(monkeypatch)
     env = _environment(
         monkeypatch,
-        obs_spec={"sensor": True},
+        obs_spec=[{"topic": "sensor", "include_age": True}],
         reuse_observations=True,
         min_obs_interval_s=0.2,
         min_action_interval_s=0.5,
@@ -318,7 +321,9 @@ def test_filter_error_releases_rpc_gate(monkeypatch) -> None:
         raise ValueError("filter failure")
 
     env = _environment(
-        monkeypatch, obs_spec=["sensor"], obs_filters={"sensor": fail}
+        monkeypatch,
+        obs_spec=[{"topic": "sensor", "include_age": False}],
+        obs_filters={"sensor": fail},
     )
     env.state = env.state.update_latest_measure("sensor", 1.0)
     env.fsm.on_observation_received("sensor")
@@ -338,7 +343,10 @@ def test_partial_rpc_observations_include_ages_without_reward(
     clock = _Clock(monkeypatch)
     env = _environment(
         monkeypatch,
-        obs_spec={"fast": True, "slow": True},
+        obs_spec=[
+            {"topic": "fast", "include_age": True},
+            {"topic": "slow", "include_age": True},
+        ],
         reuse_observations=True,
     )
     env.state = env.state.update_latest_measure("fast", 7)

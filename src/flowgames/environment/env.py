@@ -2568,13 +2568,11 @@ class FlowGamesEnvironment(FlowGamesNode):
         """
         obs = {}
         now = time.perf_counter()
-        for topic in agent_cfg.obs_spec:
+        for entry in agent_cfg.obs_spec:
+            topic = entry["topic"]
             if topic in state.latest_measurements:
                 obs[topic] = state.latest_measurements[topic]
-                if (
-                    isinstance(agent_cfg.obs_spec, dict)
-                    and agent_cfg.obs_spec[topic]
-                ):
+                if entry["include_age"]:
                     obs[observation_age_key(topic)] = max(
                         0.0, now - state.measurement_times[topic]
                     )
@@ -2771,7 +2769,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     ),
                 )
                 for topic in sorted(obs)
-                if topic in agent_cfg.obs_spec
+                if topic in agent_cfg.obs_topics
             )
 
             loggers[self.name].episode.debug(
@@ -2785,7 +2783,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             if not outcome.complete:
                 loggers[self.name].episode.debug(
                     f"obs not ready for {agent_id}: have {sorted(obs)}, "
-                    f"need {sorted(agent_cfg.obs_spec)}"
+                    f"need {sorted(agent_cfg.obs_topics)}"
                 )
                 self._log(
                     logger_id=agent_id,

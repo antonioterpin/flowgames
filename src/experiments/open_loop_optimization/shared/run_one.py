@@ -27,7 +27,7 @@ from experiments.shared.viewer import (
     VIEWER_AGENT_ID,
     add_viewer_agent,
 )
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentsConfig, ObservationSpec
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.logging import attach_console
@@ -220,7 +220,7 @@ def _build_agents_config(
     agent_server: AgentServerConstants,
     team_agent_id: Callable[[str], str],
     clock_topic: str | None,
-    viewer_obs_spec: list[str] | None = None,
+    viewer_obs_spec: ObservationSpec | None = None,
     reward_specs: dict[str, list[str]] | None = None,
 ) -> AgentsConfig:
     """Assemble the :class:`AgentsConfig` shared by a trial's teams.
@@ -245,8 +245,12 @@ def _build_agents_config(
     Returns:
         The assembled :class:`AgentsConfig` for the trial environment.
     """
-    team_obs_spec = [clock_topic] if clock_topic is not None else []
-    obs_specs: dict[str, list[str]] = {
+    team_obs_spec: ObservationSpec = (
+        [{"topic": clock_topic, "include_age": False}]
+        if clock_topic is not None
+        else []
+    )
+    obs_specs: dict[str, ObservationSpec] = {
         team_agent_id(t.name): list(team_obs_spec) for t in teams
     }
     viewer_ids: set[str] = set()

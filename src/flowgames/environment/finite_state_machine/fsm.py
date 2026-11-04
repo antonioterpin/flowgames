@@ -54,7 +54,7 @@ class FlowGamesFSM:
 
         # For each agent, which obs topics are required
         self._obs_required: dict[str, set[str]] = {
-            agent_id: set(cfg.obs_spec)
+            agent_id: set(cfg.obs_topics)
             for agent_id, cfg in agents_config.agents.items()
         }
 

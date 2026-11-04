@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import goggles as gg
 
@@ -17,9 +17,15 @@ from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
 
 load_configuration = gg.load_configuration
 
-# A topic list keeps the original behavior. A mapping opts individual topics
-# into a derived scalar age observation without changing topic iteration.
-ObservationSpec = list[str] | dict[str, bool]
+
+class ObservationTopic(TypedDict):
+    """A source topic and whether to include its age in seconds."""
+
+    topic: str
+    include_age: bool
+
+
+ObservationSpec = list[ObservationTopic]
 
 
 def observation_age_key(topic: str) -> str:
@@ -28,25 +34,35 @@ def observation_age_key(topic: str) -> str:
 
 
 def _validate_obs_spec(spec: ObservationSpec) -> None:
-    """Reject invalid age flags and collisions with derived observation keys."""
-    if not isinstance(spec, (list, dict)):
-        raise ValueError(
-            "obs_spec must be a list or a topic-to-boolean mapping"
-        )
-    if not all(isinstance(topic, str) for topic in spec):
-        raise ValueError("All observation topics in obs_specs must be strings.")
-    if isinstance(spec, dict):
-        if not all(isinstance(flag, bool) for flag in spec.values()):
-            raise ValueError("obs_spec age flags must be booleans")
-        collisions = {
-            observation_age_key(topic)
-            for topic, enabled in spec.items()
-            if enabled and observation_age_key(topic) in spec
-        }
-        if collisions:
+    """Validate topic entries and reject duplicate or colliding output keys."""
+    if not isinstance(spec, list):
+        raise ValueError("obs_spec must be a list of topic dictionaries")
+    for entry in spec:
+        if not isinstance(entry, dict) or set(entry) != {
+            "topic",
+            "include_age",
+        }:
             raise ValueError(
-                f"Observation age key collision: {sorted(collisions)}"
+                "Each obs_spec entry must be a dictionary with "
+                "topic and include_age"
             )
+        if not isinstance(entry["topic"], str):
+            raise ValueError(
+                "All observation topics in obs_specs must be strings."
+            )
+        if not isinstance(entry["include_age"], bool):
+            raise ValueError("obs_spec include_age flags must be booleans")
+    topics = {entry["topic"] for entry in spec}
+    if len(topics) != len(spec):
+        raise ValueError("obs_spec must not contain duplicate topics")
+    collisions = {
+        observation_age_key(entry["topic"])
+        for entry in spec
+        if entry["include_age"]
+        and observation_age_key(entry["topic"]) in topics
+    }
+    if collisions:
+        raise ValueError(f"Observation age key collision: {sorted(collisions)}")
 
 
 @dataclass(frozen=True)
@@ -123,8 +139,9 @@ class AgentConfig:
     """Configuration for a single agent in FlowGames.
 
     Attributes:
-        obs_spec: Topic names, or a topic-to-boolean mapping. True adds a
-            scalar ``<topic>_age_s`` observation, measured since env receipt.
+        obs_spec: List of dictionaries with ``topic`` and ``include_age``.
+            ``include_age=True`` adds a scalar ``<topic>_age_s`` observation,
+            measured since env receipt.
         min_obs_interval_s: Minimum wall seconds between observation requests.
             Zero disables this pacing limit.
         min_action_interval_s: Minimum wall seconds between applied actions.
@@ -206,12 +223,17 @@ class AgentConfig:
                 "phase_clock_hz must be a positive finite number or None, "
                 f"got {frequency!r}"
             )
-        if PHASE_CLOCK_OBS_KEY in self.obs_spec:
+        if PHASE_CLOCK_OBS_KEY in self.obs_topics:
             raise ValueError(
                 f"'{PHASE_CLOCK_OBS_KEY}' is reserved "
                 "for the derived phase-clock "
                 "observation and cannot appear in obs_spec."
             )
+
+    @property
+    def obs_topics(self) -> list[str]:
+        """Source topic names in observation order, excluding derived ages."""
+        return [entry["topic"] for entry in self.obs_spec]
 
     def update(
         self,
@@ -329,7 +351,9 @@ def _validate_video_logs(
                 f"Agent ID '{agent_id}' in video_logs not found in obs_specs."
             )
         for topic_name, spec in topic_dict.items():
-            if topic_name not in obs_specs[agent_id]:
+            if topic_name not in {
+                entry["topic"] for entry in obs_specs[agent_id]
+            }:
                 raise ValueError(
                     f"Topic name '{topic_name}' in video_logs for agent "
                     f"'{agent_id}' not found in its obs_spec."
@@ -680,7 +704,7 @@ class AgentsConfig:
                 "observation_filters", {}
             )
             for topic, configs in obs_configs.items():
-                if topic not in obs_spec:
+                if topic not in {entry["topic"] for entry in obs_spec}:
                     raise ValueError(
                         "Observation filters for unknown topic "
                         f"'{topic}' for agent {agent_id}."

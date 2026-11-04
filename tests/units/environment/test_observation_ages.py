@@ -9,7 +9,11 @@ def test_observation_ages_follow_values_and_are_opt_in(monkeypatch) -> None:
     """Ages track each cached value, independently of observation polling."""
     monkeypatch.setattr("time.perf_counter", lambda: 10.0)
     config = AgentConfig(
-        obs_spec={"fast": True, "slow": False, "missing": True}
+        obs_spec=[
+            {"topic": "fast", "include_age": True},
+            {"topic": "slow", "include_age": False},
+            {"topic": "missing", "include_age": True},
+        ]
     )
     state = FlowGamesEnvironmentState(agents={})
     state = state.update_latest_measure("fast", 3)

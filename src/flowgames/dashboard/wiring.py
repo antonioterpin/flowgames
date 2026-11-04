@@ -755,7 +755,9 @@ def build_environment(
     # get_obs serves it) but never spawned as a process.
     agents = dict(agents_config.agents)
     agents[OBSERVER_AGENT_ID] = AgentConfig(
-        obs_spec=list(plan.obs_topics),
+        obs_spec=[
+            {"topic": topic, "include_age": False} for topic in plan.obs_topics
+        ],
         reward_fn="zero_reward",
         async_obs=True,
         async_actions=True,

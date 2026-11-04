@@ -79,7 +79,10 @@ def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
         AgentSpec(
             agent_id="quieting_actor",
             config={"study": asdict(study), "jobs": jobs},
-            obs_spec=list(OBSERVATIONS.values()),
+            obs_spec=[
+                {"topic": topic, "include_age": False}
+                for topic in OBSERVATIONS.values()
+            ],
             launch_fn_name="actor",
         )
     ]

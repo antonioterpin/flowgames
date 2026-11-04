@@ -352,7 +352,7 @@ def test_trial_wires_the_viewer_as_an_async_agent(
     agents = fake_env.kwargs["agents_config"].agents
     viewer_agent = agents[VIEWER_AGENT_ID]
     assert viewer_agent.obs_spec == [
-        _VIEWER_TOPIC
+        {"topic": _VIEWER_TOPIC, "include_age": False}
     ], f"the viewer observes what it plots, got {viewer_agent.obs_spec}"
     assert viewer_agent.async_obs, "the viewer must stay out of the obs barrier"
     assert (

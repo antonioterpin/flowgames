@@ -83,7 +83,7 @@ class AgentSpec:
     Attributes:
         agent_id: Agent identifier (also its process-config key).
         config: Agent config (controller params, or viewer_config/pull_hz).
-        obs_spec: Observation topics the env must deliver before each step.
+        obs_spec: List of ``topic``/``include_age`` observation dictionaries.
         is_async: Register as async on obs and actions: excluded from the sync
             barriers, takes anything that has arrived, never blocks other
             agents. A non-acting monitor (the viewer) is one such use case.
@@ -183,7 +183,7 @@ def build_agents_config(
         env_agent_server_name=server_name,
         agents={
             spec.agent_id: AgentConfig(
-                obs_spec=spec.obs_spec.copy(),
+                obs_spec=[entry.copy() for entry in spec.obs_spec],
                 reward_fn="zero_reward",
                 async_obs=spec.is_async,
                 async_actions=spec.is_async,

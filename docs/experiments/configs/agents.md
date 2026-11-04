@@ -9,7 +9,7 @@ Agent configuration specifies how agents interact with the environment: their ob
 Agent configuration is built using `AgentsConfig.make()` (defined in `src/flowgames/agents/types.py`), which takes four main inputs:
 
 1. **Game config** -- Maps agent IDs to reward function identifiers
-2. **Observation specs** -- Maps agent IDs to topic lists or topic-to-age-flag mappings
+2. **Observation specs** -- Maps agent IDs to lists of observation dictionaries
 3. **Filters config** (optional) -- Per-agent observation and action filters applied at runtime
 4. **Video logs** (optional) -- Topics to record as videos for visualization
 
@@ -50,36 +50,40 @@ GAME: dict[str, str] = {"agent0": "default"}
 
 ## 2. Observation specifications
 
-Maps agent IDs to lists of observation topic names they receive each timestep.
+Maps each agent ID to an ordered list of dictionaries. Each dictionary has
+`topic`, the name published by a node, and `include_age`, a boolean that controls
+whether the observation also contains the sample's age in seconds.
 
 ### Format
 
 ```python
 obs_specs = {
-    "agent_0": ["torque.filtered", "motor.speed", "action.previous"],
-    "agent_1": ["vision.flow", "torque.filtered"],
+    "agent_0": [
+        {"topic": "torque.filtered", "include_age": False},
+        {"topic": "motor.speed", "include_age": False},
+        {"topic": "action.previous", "include_age": False},
+    ],
+    "agent_1": [
+        {"topic": "vision.flow", "include_age": True},
+        {"topic": "torque.filtered", "include_age": False},
+    ],
 }
 ```
 
-Topics are strings that match the topics published by your nodes (defined in the network config).
+Pass one agent's list directly as `AgentConfig(obs_spec=...)`, or pass the
+agent-to-list mapping as `AgentsConfig.make(obs_specs=...)`. Both fields in
+each entry are required, and each topic must appear only once per agent.
 
-Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)` mapping (agent ID → topic list). Declare reward dependencies explicitly, even when already in `obs_spec`.
+Set `AgentConfig.reward_spec` via the optional `AgentsConfig.make(reward_specs=...)`
+mapping (agent ID → topic list). Declare reward dependencies explicitly, even
+when the topic also appears in `obs_spec`.
 
-### Optional per-topic age observations
+### Per-topic age observations
 
-A topic list keeps the existing observation layout. To include staleness, use
-an equivalent mapping with a boolean for each topic:
-
-```python
-obs_specs = {
-    "agent0": {"vision.flow": True, "motor.speed": False},
-}
-```
-
-`True` adds a scalar float under `<topic>_age_s` to `feedback["observation"]`.
-For example, `vision.flow_age_s = 0.12` means the environment received the
-cached flow value 120 ms before the observation snapshot. `False` emits only
-the value. Lists are equivalent to all flags being false.
+`include_age=True` adds a scalar float under `<topic>_age_s` to
+`feedback["observation"]`. For example, `vision.flow_age_s = 0.12` means the
+environment received the cached flow value 120 ms before the observation
+snapshot. `include_age=False` emits only the topic's value.
 
 Ages use the environment's monotonic wall clock. They measure time since the
 **last accepted value for that topic**, not time since the agent's previous
@@ -91,7 +95,7 @@ Absent topics in partial observations have no value or age entry.
 
 Age keys cannot collide with real observation keys. They are derived values,
 so do not subscribe to them in the network config or include them in
-`reward_spec`. Existing `obs_freshness` and `obs_counts` metadata continue to
+`reward_spec`. The `obs_freshness` and `obs_counts` metadata
 refer only to source topics; elapsed age and per-agent freshness are distinct.
 Observation filters transform source values and leave the ages in seconds.
 
@@ -111,7 +115,12 @@ agents = AgentsConfig.make(
     env_agent_rpc_port=2500,
     env_agent_server_name="flowgames.agent.server",
     game={"agent0": "zero_reward"},
-    obs_specs={"agent0": {"vision.flow": True, "motor.speed": True}},
+    obs_specs={
+        "agent0": [
+            {"topic": "vision.flow", "include_age": True},
+            {"topic": "motor.speed", "include_age": True},
+        ],
+    },
     async_obs_agents={"agent0"},
     async_action_agents={"agent0"},
     reuse_observations_agents={"agent0"},
@@ -123,7 +132,7 @@ agents = AgentsConfig.make(
 The same options on `AgentConfig` are `min_obs_interval_s`,
 `min_action_interval_s`, and `reuse_observations`. `AgentConfig.update()` and
 `AgentSpec`/`build_agents_config()` preserve them. Omitted intervals default
-to zero, and omitted age flags/cached-observation mode retain existing behavior.
+to zero, and `reuse_observations` defaults to `False`.
 
 An early `get_obs` call waits until its observation interval has elapsed.
 An early `perform_action` waits until its action interval has elapsed since
@@ -135,39 +144,44 @@ catch-up burst. Zero removes that interval's delay. Pending calls are serialized
 per agent and operation; observation and action RPCs have separate worker pools.
 Agents should keep at most one outstanding request per operation.
 
-`reuse_observations=True` requires `async_obs=True`. It waits for every
-observation and reward topic to arrive once after reset, then permits complete
-observations using the latest cached samples. Each complete poll computes a
-reward, even if every sample is stale. Before bootstrap, partial observations
-retain the usual no-reward behavior. A slow sensor therefore does not impose
-its rate on the policy once bootstrap finishes. Use age observations when the
-policy needs to distinguish old measurements.
+With `async_obs=True`, `get_obs` returns the samples currently available.
+Until all observation and reward topics have arrived at least once in the
+episode, the result is partial and has no reward.
 
-Without `reuse_observations`, the original fresh-topic requirement still
-applies. Synchronous observations also retain the FSM's observation/action
-cycle and optional cross-agent barrier. Synchronous actions still wait for the
-action barrier, so those settings can slow an agent further. The fully async,
-cached configuration above makes the intervals and actual computation/transport
-costs determine the pace. Existing clock-topic experiments keep their behavior;
-choose fresh observations when clock ticks should continue to gate each step.
+Set `reuse_observations=True` to allow complete observations from cached
+samples after that first arrival of every required topic. Every complete
+observation includes a newly computed reward, even if no sensor has published
+since the previous call. This lets the policy run faster than a slow sensor;
+use `include_age=True` to tell the policy how old each sample is.
+`reuse_observations` requires `async_obs=True`.
 
-Episode transitions and shutdown interrupt pacing waits immediately and use the
-existing done/readiness handshake; waiting actions are rejected without being
-published. RPC timeouts in custom agents and wrappers must exceed the configured
-intervals plus processing/transport time. Wrapper polling frequency still
-controls retries for not-ready/partial feedback; it adds no sleep after a
-complete observation. No timing limit is imposed on sensor publishers.
+With `reuse_observations=False`, each complete observation requires a fresh
+sample from every observation topic. Including a clock topic therefore limits
+complete observations to the clock's tick rate. Synchronous observations wait
+for the observation/action cycle and, when enabled, the cross-agent observation
+barrier. Synchronous actions wait for the action barrier. These waits can make
+the time between steps longer than the configured minimum intervals.
+
+Episode transitions and shutdown interrupt pacing waits immediately. Waiting
+actions are rejected without being published, and agents use the done/readiness
+handshake to enter the next episode. RPC timeouts in custom agents and wrappers
+must exceed the configured intervals plus processing/transport time. Wrapper
+polling frequency controls retries for not-ready/partial feedback; it adds no
+sleep after a complete observation.
 
 ### Example from drag_control
 
 ```python
-# src/experiments/drag_control/shared/agents.py
+# src/experiments/shared/agents_config.py
+from flowgames.agents.types import ObservationSpec
+
+
 def build_drag_control_obs_specs(
     *,
     topics: Any,
     observations: Collection[str],
-) -> dict[str, list[str]]:
-    """Build observation topic list for the agent.
+) -> dict[str, ObservationSpec]:
+    """Build observation dictionaries for the agent.
 
     ``observations`` holds the optional topics named by
     ``agent.observations`` (``torque`` -> ``topics.TORQUE_FILTERED``,
@@ -176,7 +190,7 @@ def build_drag_control_obs_specs(
     obs: list[str] = [topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
     optional = [topics.VISION_FLOW, topics.TORQUE_FILTERED]
     obs = [t for t in optional if t in observations] + obs
-    return {"agent0": obs}
+    return {"agent0": [{"topic": topic, "include_age": False} for topic in obs]}
 ```
 
 ---
@@ -352,8 +366,8 @@ agents_config = AgentsConfig.make(
     # Configuration
     game: str | dict[str, str],            # Path to YAML file or dict mapping
                                            # agent IDs to reward fns
-    # Agent IDs to topic lists or per-topic age flags
-    obs_specs: dict[str, list[str] | dict[str, bool]],
+    # Agent IDs to lists of topic/include_age dictionaries
+    obs_specs: dict[str, ObservationSpec],
     reward_specs: dict[str, list[str]] | None = None,  # Per-agent reward topics
     filters_config: dict | str | None = None,      # Path to YAML file or dict
                                                    # (optional)
@@ -376,7 +390,7 @@ agents_config = AgentsConfig.make(
 
 - [ ] Define synchronization settings (`obs_barrier`; per-agent `async_obs_agents` / `async_action_agents`)
 - [ ] Define game config (agent ID → reward function name mapping)
-- [ ] Build observation specs (agent ID → list of topic names)
+- [ ] Build observation specs (agent ID → list of `topic`/`include_age` dictionaries)
 - [ ] Add filters config if observation/action filtering is needed
 - [ ] Add video logging if you want to visualize topics
 - [ ] Call `AgentsConfig.make()` with all parameters

@@ -262,7 +262,13 @@ def test_build_env_config_passes_limits_and_reset_spec_through() -> None:
 def test_build_agents_config_is_unsynchronized_and_zero_reward() -> None:
     """Interactive runs never gate one agent on another."""
     config = build_agents_config(
-        [AgentSpec(agent_id="sine", config={}, obs_spec=["/vision/flow"])],
+        [
+            AgentSpec(
+                agent_id="sine",
+                config={},
+                obs_spec=[{"topic": "/vision/flow", "include_age": False}],
+            )
+        ],
         rpc_port=2422,
         server_name="flowgames_demo",
     )
@@ -276,7 +282,7 @@ def test_build_agents_config_is_unsynchronized_and_zero_reward() -> None:
         agent.reward_fn == "zero_reward"
     ), f"a streaming agent must not optimize, got {agent.reward_fn}"
     assert agent.obs_spec == [
-        "/vision/flow"
+        {"topic": "/vision/flow", "include_age": False}
     ], f"the observation spec must carry through, got {agent.obs_spec}"
 
 
@@ -727,7 +733,7 @@ def test_agent_spec_preserves_timing_and_age_configuration() -> None:
     spec = AgentSpec(
         agent_id="A",
         config={},
-        obs_spec={"sensor": True},
+        obs_spec=[{"topic": "sensor", "include_age": True}],
         is_async=True,
         min_obs_interval_s=0.1,
         min_action_interval_s=0.2,
@@ -735,8 +741,12 @@ def test_agent_spec_preserves_timing_and_age_configuration() -> None:
     )
     config = build_agents_config([spec], rpc_port=0, server_name="test")
     agent = config.agents["A"]
-    assert agent.obs_spec == {"sensor": True}, "Assembly must retain age flags"
+    assert agent.obs_spec == [
+        {"topic": "sensor", "include_age": True}
+    ], "Assembly must retain age flags"
     assert agent.obs_spec is not spec.obs_spec, "Specs must remain independent"
+    spec.obs_spec[0]["include_age"] = False
+    assert agent.obs_spec[0]["include_age"], "Assembly must copy entry metadata"
     assert agent.min_obs_interval_s == 0.1, "Assembly must retain obs pacing"
     assert (
         agent.min_action_interval_s == 0.2

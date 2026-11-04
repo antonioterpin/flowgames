@@ -102,7 +102,7 @@ class TestBuildAgentsConfig:
         }, "one configured agent per team"
         for agent_cfg in agents_config.agents.values():
             assert agent_cfg.obs_spec == [
-                Topics.CLOCK
+                {"topic": Topics.CLOCK, "include_age": False}
             ], "every team's step requires a fresh clock tick"
 
     def test_no_clock_leaves_obs_specs_empty(self) -> None:
