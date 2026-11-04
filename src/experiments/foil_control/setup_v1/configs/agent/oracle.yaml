@@ -1,5 +1,0 @@
-# Hold a configured foil pose.
-type: replay
-max_episodes: 2
-# Joint angles in geometric degrees.
-pose_deg: [5.0, 1.45, -5.0, -5.0, -2.32, 5.0, 5.0]
