@@ -131,7 +131,6 @@ def _agent_config(
             obs_polling_freq=obs_polling_freq,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
-            model_save_path=os.path.join(output_dir, "model"),
             logdir=os.path.join(output_dir, "logs"),
             dreamer_configs=[str(name) for name in agent["dreamer_configs"]],
             dreamer_overrides=dict(agent.get("dreamer_overrides") or {}),

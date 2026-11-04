@@ -40,6 +40,7 @@ a propeller commanded at signed speed :math:`s` RPM during reset, we set
 from __future__ import annotations
 
 import functools
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ import goggles as gg
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.data_collection import collect_torque_reference
 from experiments.shared.motor_layout import MotorLayout
-from experiments.shared.viewer import motor_layout_panels
+from experiments.shared.viewer import motor_layout_panels, select_viewer_views
 from flowgames.environment.types import FlowGamesCmd
 
 TORQUE_REFERENCE_KEY: str = "torque_reference"
@@ -210,10 +211,12 @@ def fill_simulation_defaults(
     return config
 
 
-def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
+def build_viewer_config(
+    layout: MotorLayout, *, views: Sequence[str] = ("torque", "motors")
+) -> dict[str, Any]:
     """Viewer config for a v1 run: torque plus one panel per motor.
 
-    The static parts (ports, rates, the torque panel) come from
+    The static parts (ports, rates, and named views) come from
     ``configs/viewer.yaml``; the motor panels follow the resolved layout.
     The agent's width-``n_cylinders`` action is applied positionally, so
     a cylinder command is always attributable: cylinder panels overlay
@@ -225,18 +228,19 @@ def build_viewer_config(layout: MotorLayout) -> dict[str, Any]:
 
     Args:
         layout: Resolved motor layout whose motors each get a panel.
+        views: Named views to include, in order: torque, flow, motors.
 
     Returns:
         The viewer config dict, ready to serve.
     """
     config = dict(gg.load_configuration(str(_VIEWER_CFG)))
-    panels: list[dict[str, Any]] = list(config.get("panels", []))
-    panels += motor_layout_panels(
-        layout,
-        action_topic=Topics.MOTOR_ACTION,
-        speed_topic=Topics.MOTOR_SPEED,
-        env_node=Nodes.ENV,
-        motors_node=Nodes.MOTORS,
-    )
-    config["panels"] = panels
-    return config
+    config["views"]["motors"] = {
+        "panels": motor_layout_panels(
+            layout,
+            action_topic=Topics.MOTOR_ACTION,
+            speed_topic=Topics.MOTOR_SPEED,
+            env_node=Nodes.ENV,
+            motors_node=Nodes.MOTORS,
+        )
+    }
+    return select_viewer_views(config, views)

@@ -1,6 +1,5 @@
 """Dealiased incompressible Navier-Stokes, material tracers and causal PID."""
 
-from functools import partial
 from typing import Any
 
 import jax
@@ -72,6 +71,14 @@ class Solver:
             image_size: Camera calibration for feedback sampling.
         """
         self.task = task
+        # Bound JITs belong to this rollout; static self in class-level JITs
+        # would keep every discarded solver and its device arrays alive.
+        self.velocity = jax.jit(self.velocity)
+        self.window_epe = jax.jit(self.window_epe)
+        self.feedback = jax.jit(self.feedback)
+        self.rms = jax.jit(self.rms)
+        self.step = jax.jit(self.step)
+        self.interval = jax.jit(self.interval)
         n = task.grid
         y = jnp.broadcast_to((jnp.arange(n) * TAU / n)[:, None], (n, n))
         self.ky, self.kx = jnp.meshgrid(
@@ -133,7 +140,6 @@ class Solver:
         self.reference = sample_periodic(reference, self.window)
         self.feedback_reference = sample_periodic(reference, self.observation)
 
-    @partial(jax.jit, static_argnums=0)
     def velocity(self, state: jax.Array) -> jax.Array:
         """Recover the divergence-free velocity from spectral vorticity.
 
@@ -152,7 +158,6 @@ class Solver:
             -1,
         )
 
-    @partial(jax.jit, static_argnums=0)
     def window_epe(self, flows: jax.Array, truth: jax.Array) -> jax.Array:
         """Measure displacement error on the fixed work area.
 
@@ -168,7 +173,6 @@ class Solver:
         )(flows)
         return jnp.mean(jnp.linalg.norm(local, axis=-1), axis=(1, 2))
 
-    @partial(jax.jit, static_argnums=0)
     def feedback(self, velocity: jax.Array) -> jax.Array:
         """Project local velocity error onto the two control modes.
 
@@ -188,7 +192,6 @@ class Solver:
         )
         return self.gram_inverse @ projection
 
-    @partial(jax.jit, static_argnums=0)
     def rms(self, state: jax.Array) -> jax.Array:
         """Measure full vector error, including uncontrolled components.
 
@@ -265,7 +268,6 @@ class Solver:
             + nu * self.k2 * self.reference_state
         )
 
-    @partial(jax.jit, static_argnums=0)
     def step(
         self,
         state: jax.Array,
@@ -291,7 +293,6 @@ class Solver:
         k4 = self._rhs(state + dt * k3, command, nu, pulse)
         return (state + dt * (k1 + 2 * k2 + 2 * k3 + k4) / 6) * self.mask
 
-    @partial(jax.jit, static_argnums=0)
     def interval(
         self,
         state: jax.Array,

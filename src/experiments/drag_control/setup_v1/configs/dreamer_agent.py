@@ -18,7 +18,6 @@ def build_dreamer_agent_config(
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
-    model_save_path: str,
     logdir: str,
     model_load_path: str | None = None,
     dreamer_configs: Sequence[str] | None = None,
@@ -37,7 +36,6 @@ def build_dreamer_agent_config(
             vision config.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.
-        model_save_path: Path to persist the trained model.
         logdir: Dreamer log directory.
         model_load_path: Optional checkpoint to resume from.
         dreamer_configs: Dreamer config blocks merged in order; the shared
@@ -57,7 +55,6 @@ def build_dreamer_agent_config(
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,
-        model_save_path=model_save_path,
         logdir=logdir,
         model_load_path=model_load_path,
         dreamer_configs=dreamer_configs,

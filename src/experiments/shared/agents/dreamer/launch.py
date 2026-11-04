@@ -35,7 +35,6 @@ def launch_dreamer_agent(
             - logdir: Logdir template
             - total_timesteps: Total training timesteps
             - verbose: Verbosity level
-            - model_save_path: Path to save trained model
             - steps: Training duration in steps (optional)
             - save_every: Checkpoint save frequency (optional)
             - model_load_path: Checkpoint to resume from (optional)

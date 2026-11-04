@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            name="description"
+            content="Compare recorded flow-tracking episodes at common times, with regional tracking plots and PIV image pairs."
+        />
+        <title>Flow tracking · Episode comparison</title>
+        <link rel="stylesheet" href="/static/style.css" />
+        <script defer src="/static/app.js"></script>
+    </head>
+    <body>
+        <header>
+            <a class="brand" href="/" aria-label="Flowgames home"
+                ><span>≋</span> FLOWGAMES <small>EXPERIMENT REVIEW</small></a
+            >
+            <span class="connection"
+                ><i></i> Read-only · refresh to update</span
+            >
+        </header>
+        <main>
+            <div class="title-line">
+                <div>
+                    <div class="eyebrow">PHYSICAL FLOW TRACKING</div>
+                    <h1>Episodes, side by side.</h1>
+                    <p class="subtitle">
+                        The same times, scales, and reference signals across
+                        every recorded episode.
+                    </p>
+                </div>
+                <div class="run-info">
+                    <span id="run-name">Loading recording…</span
+                    ><small id="snapshot-time">Preparing report</small>
+                </div>
+            </div>
+            <form id="controls" class="controls">
+                <label class="times-label"
+                    >Snapshot times (s)<input
+                        id="times"
+                        name="times"
+                        value="1, 10, 20, 29, 31, 33, 45, 59"
+                        autocomplete="off"
+                        required
+                /></label>
+                <label
+                    >Match within ± (s)<input
+                        id="tolerance"
+                        name="tolerance"
+                        type="number"
+                        min="0.001"
+                        max="2"
+                        step="any"
+                        value="0.1"
+                        required
+                /></label>
+                <label
+                    >PIV display gain<select
+                        id="image-gain"
+                        aria-label="PIV image display brightness"
+                    >
+                        <option value="1">1× (raw)</option>
+                        <option value="2">2×</option>
+                        <option value="4" selected>4×</option>
+                        <option value="8">8×</option>
+                        <option value="16">16×</option>
+                    </select></label
+                >
+                <div class="preset-buttons">
+                    <button id="paper-times" type="button" class="secondary">
+                        Paper sequence</button
+                    ><button id="midpoints" type="button" class="secondary">
+                        15 / 45 s
+                    </button>
+                </div>
+                <button id="refresh" class="primary" type="submit">
+                    ↻ Refresh records
+                </button>
+            </form>
+            <div id="error" class="notice error" role="alert" hidden></div>
+            <div id="loading" class="notice" role="status">
+                Loading episode metadata. The first scan may take a little
+                longer; later refreshes read only new log entries.
+            </div>
+            <div class="report-bar">
+                <div class="totals">
+                    <strong id="episode-count">—</strong> episodes
+                    <span>·</span> <strong id="sample-count">—</strong> samples
+                    <span>·</span>
+                    <span id="selection-count">— selected times</span>
+                </div>
+                <div class="legends">
+                    <span class="legend upper">Upper</span
+                    ><span class="legend lower">Lower</span
+                    ><span class="legend reference">Reference</span
+                    ><span class="flow-legend"
+                        >Flow magnitude
+                        <canvas
+                            id="colorbar"
+                            width="100"
+                            height="9"
+                            aria-label="Viridis color scale from 0 to 6 pixels per pair"
+                        ></canvas>
+                        0–6 px/pair</span
+                    >
+                </div>
+            </div>
+            <div id="availability" class="notice" hidden></div>
+            <div
+                id="report-scroll"
+                class="report-scroll"
+                tabindex="0"
+                aria-label="Episode comparison; scroll to view all episodes and times"
+            >
+                <table id="report">
+                    <caption class="sr-only">
+                        One row per recorded episode. Each row contains its
+                        tracking plot and flow and PIV image snapshots at the
+                        common selected times.
+                    </caption>
+                    <colgroup id="columns"></colgroup>
+                    <thead id="table-head"></thead>
+                    <tbody id="rows"></tbody>
+                </table>
+                <div id="empty" hidden>
+                    No recorded episodes were found in this snapshot.
+                </div>
+            </div>
+            <footer>
+                <p>
+                    Flow snapshots follow the paper: viridis magnitude 0–6
+                    px/pair, white arrows at a fixed scale, every second vector,
+                    and one vertical reflection. PIV images A/B are saved
+                    exposures, vertically reflected to match the view; no model
+                    preprocessing is reapplied. PIV display gain brightens all
+                    images equally for inspection; choose 1× for the raw
+                    grayscale view.
+                </p>
+                <p>
+                    Selections use the nearest surviving record within the
+                    chosen tolerance and target phase. Each tile lists its
+                    actual timestamp. Image logging and flow acquisition clocks
+                    are approximate matches, not an asserted exposure pairing.
+                    Episode labels start at 1; the original log index appears
+                    underneath.
+                </p>
+                <p>
+                    Click a snapshot to inspect it. Data stays fixed until you
+                    refresh this page or press <strong>Refresh records</strong>.
+                </p>
+            </footer>
+        </main>
+        <dialog id="detail">
+            <div class="detail-heading">
+                <div>
+                    <h2 id="detail-title">Snapshot</h2>
+                    <p id="detail-subtitle"></p>
+                </div>
+                <button
+                    id="close-detail"
+                    class="secondary"
+                    aria-label="Close snapshot"
+                >
+                    ✕ Close
+                </button>
+            </div>
+            <div id="detail-media" class="detail-media"></div>
+        </dialog>
+    </body>
+</html>

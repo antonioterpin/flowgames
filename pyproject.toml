@@ -42,17 +42,17 @@ classifiers = [
 
 # Core dependencies
 dependencies = [
-    "robo-goggles[wandb,jax]>=0.3.6",
+    "robo-goggles[wandb,jax]>=0.3.7",
     "jax",
     "tinyros>=0.2.1",
-    "portal>=3.7.3,<3.8",
+    "portal>=3.7.3,<3.9",
     "python-dotenv>=1.0.0",
     "ruamel-yaml>=0.18.16",
     "numpy>=2.2.6",
     "fasteners>=0.20",
     "opencv-python-headless>=4.13.0.90,<5.0.0.94",
-    "flow-gym-suite>=0.1.0",
-    "synthpix>=0.1.2",
+    "flow-gym-suite>=0.2.1",
+    "synthpix>=0.4.0",
     "flask>=3.1.2",
     "optax>=0.2.7",
     "chex>=0.1.90",
@@ -123,7 +123,6 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-flow-gym-suite = { git = "https://github.com/fbanelli/flowgym.git", rev = "f2c1c69cbfa38a8417f195dd366c5d11cffe061b" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]
@@ -171,7 +170,7 @@ dev = [
 ]
 stable-baselines3 = [
     "stable-baselines3>=2.7.1",
-    "torch==2.14.1",
+    "torch==2.15.0",
 ]
 cuda12 = [
     "jax[cuda12]",

@@ -163,19 +163,6 @@ def test_config_rejects_non_positive_read_timeout() -> None:
         )
 
 
-def test_config_rejects_negative_inter_frame_delay() -> None:
-    """A negative inter-frame delay is physically impossible."""
-    with pytest.raises(
-        ValueError, match="inter_frame_delay_s must be a non-negative number"
-    ):
-        ActuatorConfigMyActuator(
-            name="myactuator",
-            actuator_model="MyActuator",
-            motor_ids=(1,),
-            inter_frame_delay_s=-0.001,
-        )
-
-
 def test_config_scalar_max_speed_broadcasts_to_all_motors() -> None:
     """A scalar max_actuation_speed is broadcast to a per-motor tuple.
 
@@ -251,7 +238,6 @@ def test_config_rejects_any_non_positive_per_motor_speed() -> None:
         "position_min",
         "position_max",
         "position_tolerance",
-        "inter_frame_delay_s",
         "wait_timeout_s",
     ],
 )
@@ -265,3 +251,20 @@ def test_config_rejects_non_finite_limits_and_timing(field, value) -> None:
             motor_ids=(1,),
             **{field: value},
         )
+
+
+@pytest.mark.parametrize("selected", [[], [8], [3, 3]])
+def test_config_rejects_invalid_feedback_motor_subset(selected) -> None:
+    """Feedback selection must be a nonempty unique subset of controlled IDs."""
+    with pytest.raises(ValueError, match="feedback_motor_ids"):
+        ActuatorConfigMyActuator(
+            actuator_model="MyActuator",
+            motor_ids=(3, 4, 5),
+            feedback_motor_ids=selected,
+        )
+
+
+def test_config_feedback_defaults_to_all_motors():
+    """Existing configurations retain feedback from every controlled motor."""
+    config = ActuatorConfigMyActuator(motor_ids=(3, 4, 5))
+    assert config.feedback_motor_ids == (3, 4, 5), "Read all motors by default."

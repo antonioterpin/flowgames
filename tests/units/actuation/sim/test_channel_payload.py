@@ -113,3 +113,29 @@ def test_myactuator_push_reaches_the_channel_with_identity(
         "The channel must receive the full identity-keyed RPM state,"
         f" got {seen[-1]}"
     )
+
+
+def test_feedback_subset_keeps_propellers_in_simulated_physics() -> None:
+    """Omitting propeller telemetry must not remove their physical output."""
+    actuator = ActuatorSimMyActuator(
+        ActuatorConfigMyActuator(
+            actuator_model="MyActuator",
+            motor_ids=(3, 4, 5, 8, 20),
+            feedback_motor_ids=[3, 4, 5],
+            max_actuation_speed=(150, 150, 150, 200, 200),
+        )
+    )
+    actuator.apply({8: -1.0, 20: 1.0})
+    assert actuator.get_feedback().tolist() == [
+        0.0,
+        0.0,
+        0.0,
+    ], "Telemetry must contain only cylinders."
+    assert actuator._channel_payload({}) == {
+        "3": 0.0,
+        "4": 0.0,
+        "5": 0.0,
+        "8": -200.0,
+        "20": 200.0,
+    }, "Both propellers must continue driving the simulated water."
+    actuator.stop()
