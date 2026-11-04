@@ -116,7 +116,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque out
 
 ### reset-cycle
 
-Long-duration soak test: Repeatedly connect → configure → start → sample → stop → close for stress testing.
+Long-duration soak test: Repeatedly connect -> configure -> start -> sample -> stop -> close for stress testing.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9564.sock uv run --no-sync flowgames-torque reset-cycle \

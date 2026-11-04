@@ -28,7 +28,7 @@ Located under `tests/units/vision/`.
 - **End-to-end PIV** (camera node over TinyROS) is covered by the
   node-validation script `tests/node_validation/vision_launcher/`, which
   exits non-zero when a monitored stream stays silent.
-- A sim PIV reconstruction (simulated camera → flowgym estimator) is
+- A sim PIV reconstruction (simulated camera -> flowgym estimator) is
   exercised by `tests/sim_diagnostics/vision_flow.py`.
 - The estimator's **real-time budget** is a timing
   assertion, not a unit test, and lives in

@@ -118,7 +118,7 @@ remedy if an adapter ever lands on the wrong driver again.
 
 **[v0] Maxon EPOS Command Library** (EPOS2 cylinder). Download
 `EPOS-Linux-Library-En.zip` from
-[maxongroup.com](https://www.maxongroup.com) (*Downloads* → search
+[maxongroup.com](https://www.maxongroup.com) (*Downloads* -> search
 "EPOS Command Library"; the EULA step is manual by design), then:
 
 ```bash
@@ -272,7 +272,7 @@ There are **two** Maxon diagnostics, testing different things -- run both:
   speed and prints `target` vs `feedback` RPM each loop. Verifies the motor
   **spins and feedback tracks the command** (encoder + serial link).
 - **`actuation_maxon_benchmark`** (*latency*): measures `apply()` time
-  (`command_delay`) and the apply→feedback round-trip (`feedback_delay`), and
+  (`command_delay`) and the apply -> feedback round-trip (`feedback_delay`), and
   logs per-measurement **delay spikes to W&B**. Verifies timing stays under the
   ~33 ms control period.
 
