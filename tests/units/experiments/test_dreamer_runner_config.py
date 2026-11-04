@@ -241,3 +241,57 @@ def test_make_env_wraps_flowgames_for_dreamer(
     assert (
         abs(float(raw.received[-1]["motor.action"][0])) <= 2
     ), "Actions are mapped back into the FlowGames action range"
+
+
+def test_checkpoint_paths_resolve_to_the_latest_save(tmp_path: Path) -> None:
+    """A ckpt, ckpt/agent or save-folder path loads the latest complete save."""
+    save = tmp_path / "ckpt" / "agent" / "20261026T180000-1800"
+    save.mkdir(parents=True)
+    (save / "done").touch()
+    (save / "agent.pkl").touch()
+    (tmp_path / "ckpt" / "agent" / "latest").write_text(save.name)
+    for path in (tmp_path / "ckpt", tmp_path / "ckpt" / "agent", save):
+        assert runner.resolve_checkpoint(str(path)) == str(
+            save
+        ), f"{path} must resolve to the latest complete save."
+    with pytest.raises(FileNotFoundError, match="No complete"):
+        runner.resolve_checkpoint(str(tmp_path))
+
+
+def test_checkpoint_marker_without_agent_is_rejected(tmp_path: Path) -> None:
+    """A completion marker alone cannot provide policy parameters."""
+    (tmp_path / "done").touch()
+    with pytest.raises(FileNotFoundError, match="No complete"):
+        runner.resolve_checkpoint(str(tmp_path))
+
+
+@pytest.mark.parametrize("outcome", ["return", "run_done", "error"])
+def test_evaluation_flushes_pending_scores_on_every_exit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
+) -> None:
+    """Finite completion and errors both flush the last collected score."""
+    (tmp_path / "done").touch()
+    (tmp_path / "agent.pkl").touch()
+    config = _config(from_checkpoint=str(tmp_path))
+    written = []
+    logger = elements.Logger(elements.Counter(), [written.extend])
+    monkeypatch.setattr(runner, "make_logger", lambda _: logger)
+
+    def evaluate(_agent, _env, make_logger, _args):
+        active = make_logger()
+        active.add({"score": -42.0}, prefix="episode")
+        if outcome == "run_done":
+            raise runner.FlowGamesRunDoneError("complete")
+        if outcome == "error":
+            raise RuntimeError("evaluation failed")
+
+    monkeypatch.setattr(runner.embodied.run, "eval_only", evaluate)
+    if outcome == "error":
+        with pytest.raises(RuntimeError, match="evaluation failed"):
+            runner._evaluate(config, config.run, lambda _: None)
+    else:
+        runner._evaluate(config, config.run, lambda _: None)
+    assert (
+        len(written) == 1
+    ), "Every exit must flush the buffered episode score."
+    assert written[0][1] == "episode/score", "The final score must be retained."

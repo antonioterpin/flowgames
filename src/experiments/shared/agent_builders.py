@@ -372,7 +372,6 @@ def build_dreamer_config(
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
-    model_save_path: str,
     logdir: str,
     model_load_path: str | None = None,
     dreamer_configs: Sequence[str] | None = None,
@@ -404,7 +403,6 @@ def build_dreamer_config(
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
-        model_save_path: Path where the trained model is saved.
         logdir: Directory for Dreamer training logs.
         model_load_path: Optional checkpoint of a previous run to resume
             from.
@@ -434,7 +432,6 @@ def build_dreamer_config(
         ),
         "total_timesteps": total_timesteps,
         "verbose": 1,
-        "model_save_path": model_save_path,
         "dreamer_configs": list(dreamer_configs),
         "dreamer_overrides": dict(dreamer_overrides or {}),
         "logdir": logdir,

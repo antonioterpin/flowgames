@@ -8,7 +8,6 @@ REQUIRED_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "env_wrapper_config": dict,
     "total_timesteps": (int, float),
     "verbose": int,
-    "model_save_path": str,
     "dreamer_configs": list,
     "logdir": str,
 }

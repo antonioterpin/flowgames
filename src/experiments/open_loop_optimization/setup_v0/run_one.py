@@ -26,6 +26,7 @@ from experiments.open_loop_optimization.setup_v0.configs.agents import (
 )
 from experiments.open_loop_optimization.setup_v0.configs.network import (
     NETWORK_CONFIG,
+    Topics,
 )
 from experiments.open_loop_optimization.shared.run_one import (
     TEAM_SCORES_MARKER,
@@ -66,6 +67,12 @@ def run_one(cfg_path: str) -> dict[str, float]:
         teams_from_config=teams_from_config,
         team_agent_id=team_agent_id,
         build_viewer_config=build_viewer_config,
+        reward_topics={
+            "zero_reward": [],
+            "drag_reduction": [Topics.TORQUE_FILTERED],
+            "drag_increase": [Topics.TORQUE_FILTERED],
+            "resonance": [Topics.MOTOR_SPEED],
+        },
     )
 
 

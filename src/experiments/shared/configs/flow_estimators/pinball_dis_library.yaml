@@ -1,0 +1,39 @@
+estimators:
+- estimator: dis_jax
+  estimate_type: flow
+  config:
+    jit: true
+    preset: 1
+    level_steps: 1
+    output_full_res: true
+    sequential_batch: true
+    start_level: 0
+    use_mean_normalization: false
+    use_spatial_propagation: false
+    use_temporal_propagation: false
+    var_refine_iters: 0
+    preprocess: []
+    postprocess: []
+    levels: 1
+    patch_size: 19
+    patch_stride: 11
+    grad_desc_iters: 4
+- estimator: dis_jax
+  estimate_type: flow
+  config:
+    jit: true
+    preset: 1
+    level_steps: 1
+    output_full_res: true
+    sequential_batch: true
+    start_level: 1
+    use_mean_normalization: false
+    use_spatial_propagation: false
+    use_temporal_propagation: false
+    var_refine_iters: 0
+    preprocess: []
+    postprocess: []
+    levels: 3
+    patch_size: 13
+    patch_stride: 9
+    grad_desc_iters: 4

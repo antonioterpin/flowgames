@@ -149,6 +149,24 @@ def main_process_timestamp(fmt: str = "%Y%m%d_%H%M%S") -> str:
     return datetime.fromtimestamp(proc.create_time()).strftime(fmt)
 
 
+def read_process_memory(pid: int) -> dict[str, int] | None:
+    """Sample the resident and unique memory of a process.
+
+    Args:
+        pid: OS process id to sample.
+
+    Returns:
+        ``rss_b`` (resident set size) and ``uss_b`` (memory unique to the
+        process) in bytes, or ``None`` when the process has exited or cannot
+        be inspected.
+    """
+    try:
+        info = psutil.Process(pid).memory_full_info()
+    except (psutil.Error, OSError):
+        return None
+    return {"rss_b": int(info.rss), "uss_b": int(info.uss)}
+
+
 def flag_to_bool(value: Any) -> bool:
     """Convert FlowGames flag values to a Python bool.
 

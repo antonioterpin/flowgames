@@ -7,6 +7,7 @@ a unified interface to the FlowGames.
 import _thread
 import concurrent.futures
 import functools
+import gc
 import os
 import threading
 import time
@@ -59,7 +60,13 @@ from flowgames.logging import LoggingState, attach_console
 from flowgames.settings import RUN_ON_HARDWARE, WANDB_PROJECT
 from flowgames.transport import FlowGamesNode, wait_for_delivery
 from flowgames.types import PHASE_CLOCK_OBS_KEY, ObservationValue
-from flowgames.utils import POLLING_TIME_S, sleep_with_progress
+from flowgames.utils import (
+    POLLING_TIME_S,
+    read_process_memory,
+    sleep_with_progress,
+)
+
+_MAX_LOG_VECTOR_SIZE = 64
 
 
 class Loggers(NamedTuple):
@@ -83,6 +90,26 @@ class _DataCollectionProgress:
 # are meant to run in separate processes,
 # so there is no shared memory concurrency to worry about.
 loggers: dict[str, Loggers] = {}
+
+
+def _collect_garbage(phase: str) -> dict[str, float]:
+    """Run a full collection and report what it did.
+
+    Args:
+        phase: Boundary name used as the metric key infix.
+
+    Returns:
+        Collected count, duration, and post-collection tracked-object count.
+        A tracked count that grows across episodes means objects are retained.
+    """
+    start = time.perf_counter()
+    collected = gc.collect()
+    return {
+        f"gc_{phase}_collect_s": time.perf_counter() - start,
+        f"gc_{phase}_collected_objects": collected,
+        f"gc_{phase}_tracked_objects": len(gc.get_objects()),
+    }
+
 
 # Time interval (in seconds) between logging messages while waiting for
 # components/data in the environment.
@@ -214,6 +241,11 @@ class FlowGamesEnvironment(FlowGamesNode):
             "max_steps_per_episode", None
         )
         self.max_episodes: int | None = config.get("max_episodes", None)
+        # Garbage collection pauses every thread for a full heap scan, which
+        # stalls topic callbacks mid-episode; collect during resets instead.
+        self.gc_off_during_episodes: bool = config.get(
+            "gc_off_during_episodes", True
+        )
         # Optional environment-produced clock topic pacing the agents'
         # observation-action loop (see flowgames.environment.clock).
         self.clock_config: ClockConfig | None = (
@@ -357,6 +389,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         # shutdown request / completion signaling
         self._shutdown_requested = threading.Event()
         self._shutdown_completed = threading.Event()
+        # Serializes GC suspension with the shutdown restore; once shutdown
+        # has restored GC, later episode transitions must not disable it.
+        self._gc_lock = threading.Lock()
+        self._gc_shutdown = False
 
         # done-flag delivery tracking (ensures configured agents have observed
         # episode_done/run_done at least once during transitions/shutdown)
@@ -611,7 +647,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Return a new TinyNetworkConfig with updated nodes and connections
         return TinyNetworkConfig(nodes=nodes, connections=connections)
 
-    def setup(self) -> None:
+    def setup(self) -> None:  # noqa: PLR0915 - ordered startup
         """Sets up the environment with the given state."""
         logger = loggers[self.name].summary
 
@@ -713,6 +749,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger.info(
             "Sending start_episode command to all components to begin episode."
         )
+        self._suspend_episode_gc()
+        # Single-episode runs never reach a reset boundary, so sample the
+        # components here, once they are up and after the collection.
+        self._log_process_memory()
         episode_start_time = time.perf_counter()
         self._t0_episode = episode_start_time
         start_episode_cmd = FlowGamesCmd(
@@ -1370,11 +1410,61 @@ class FlowGamesEnvironment(FlowGamesNode):
             "episode_transition_done_delivery_wait_s": done_delivery_wait_time,
             "episode_transition_prepare_s": time.perf_counter() - start_prepare,
         }
+        if self.gc_off_during_episodes:
+            gc.enable()
+            log_dict.update(_collect_garbage("reset"))
         self._log(
             logger_id=self.name,
             level="summary",
             prefix="timing",
             values=log_dict,
+        )
+        self._log_process_memory()
+
+    def _log_process_memory(self) -> None:
+        """Log RSS/USS of the environment and each spawned process.
+
+        Sampled at every episode boundary, after any collection, so growth
+        across episodes shows leaks in component processes that the
+        environment's own GC counts cannot see.
+        """
+        targets = {self.name: os.getpid()}
+        for name, process in self.state.processes.items():
+            pid = getattr(process, "pid", None)
+            if pid:
+                targets[name] = pid
+        values: dict[str, int] = {}
+        for name, pid in targets.items():
+            memory = read_process_memory(pid)
+            if memory is not None:
+                values.update({f"{name}_{k}": v for k, v in memory.items()})
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="memory",
+            values=values,
+        )
+
+    def _suspend_episode_gc(self) -> None:
+        """Collect and disable GC before the episode clock starts.
+
+        Does nothing once shutdown has restored GC, so a reset that outlives
+        shutdown cannot leave automatic collection disabled.
+        """
+        if not self.gc_off_during_episodes:
+            return
+        with self._gc_lock:
+            if self._gc_shutdown:
+                return
+            # Disabling automatic GC is sufficient; freezing the heap would
+            # also hide these objects from explicit collections by callers.
+            gc.disable()
+            values = _collect_garbage("episode_start")
+        self._log(
+            logger_id=self.name,
+            level="summary",
+            prefix="timing",
+            values=values,
         )
 
     def _resume_episode_transition(self) -> None:
@@ -1458,11 +1548,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _wait_for_episode_readiness(self, *, for_reset: bool = False) -> None:
-        """Wait for reset steps or initial-observation requests."""
+        """Wait for reset steps or managed agents' observation requests."""
         required = (
             reset_step_agents(self.reset_spec)
             if for_reset
-            else set(self.agents_config.agents)
+            else {
+                agent_id
+                for agent_id in self.agents_config.agents
+                if self.process_configs.get(agent_id, {}).get("type") == "agent"
+            }
         )
         logger = loggers[self.name].summary
         last_log_time = float("-inf")
@@ -1579,7 +1673,10 @@ class FlowGamesEnvironment(FlowGamesNode):
         self.fsm.reset()
         timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
-        # 8. Start episodic logging for components.
+        # 8. Finish collection before starting the episode clock/components.
+        self._suspend_episode_gc()
+
+        # Start episodic logging for components.
         start_episode_time = time.perf_counter()
         # Episode custom-step origin is the exact start signal timestamp.
         self._t0_episode = start_episode_time
@@ -1684,6 +1781,19 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger = loggers[self.name].summary
         self._log_lifecycle_banner("SHUTDOWN START")
         logger.info("Shutting down the FlowGames environment.")
+        if self.gc_off_during_episodes:
+            with self._gc_lock:
+                self._gc_shutdown = True
+                gc.enable()
+                # The last episode has no reset to reclaim its cyclic garbage.
+                shutdown_gc = _collect_garbage("shutdown")
+            self._log(
+                logger_id=self.name,
+                level="summary",
+                prefix="timing",
+                values=shutdown_gc,
+            )
+            self._log_process_memory()
 
         start_time_close = time.perf_counter()
 
@@ -1915,8 +2025,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 filtered_value = filter_fn(original_value)
                 values[topic] = filtered_value
                 loggers[self.name].episode.debug(
-                    f"Applied filters on topic '{topic}': "
-                    f"{original_value} -> {filtered_value}"
+                    f"Applied observation filter on topic '{topic}'."
                 )
         return values
 
@@ -1934,18 +2043,22 @@ class FlowGamesEnvironment(FlowGamesNode):
     def _sanitize_log_value(self, value: ObservationValue) -> Any:
         """Return a compact logging representation for heavy payloads.
 
-        In particular, image-like numpy arrays are represented as lightweight
-        metadata instead of logging full content.
+        Image arrays and vectors longer than 64 values are summarized, so
+        packed observations cannot emit thousands of scalar log events.
 
         Raises:
-            TypeError: If a 2D+ numpy array is non-numeric. This case is not
-                supported for log sanitization.
+            TypeError: If an array requiring summaries is neither numeric
+                nor boolean.
         """
         if isinstance(value, np.ndarray):
-            if value.ndim <= 1:
+            if value.ndim == 0 or (
+                value.ndim == 1 and value.size <= _MAX_LOG_VECTOR_SIZE
+            ):
                 return value
 
-            if np.issubdtype(value.dtype, np.number):
+            if np.issubdtype(value.dtype, np.number) or np.issubdtype(
+                value.dtype, np.bool_
+            ):
                 stats: dict[str, float] = {
                     # numpy stub FP (value is np.number); reductions are safe.
                     "mean": float(np.mean(value)),  # pyright: ignore
@@ -1957,11 +2070,13 @@ class FlowGamesEnvironment(FlowGamesNode):
                 # Median/std are acceptable while they stay below 100us,
                 # so we gate them by shape.
                 # Policy:
+                # - 1D (N,): use the corresponding 2D element-count budget.
                 # - 2D (H, W): check H/W.
                 # - 3D (H, W, C): check H/W, ignore C.
                 # - 4D (B, H, W, C): check H/W (2nd and 3rd dims).
                 median_allowed = (
-                    (value.ndim == 2 and shape[0] <= 128 and shape[1] <= 128)
+                    (value.ndim == 1 and value.size <= 128 * 128)
+                    or (value.ndim == 2 and shape[0] <= 128 and shape[1] <= 128)
                     or (value.ndim == 3 and shape[0] <= 128 and shape[1] <= 128)
                     or (value.ndim == 4 and shape[1] <= 128 and shape[2] <= 128)
                 )
@@ -1969,7 +2084,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                     stats["median"] = float(np.median(value))  # pyright: ignore
 
                 std_allowed = (
-                    (value.ndim == 2 and shape[0] <= 256 and shape[1] <= 256)
+                    (value.ndim == 1 and value.size <= 256 * 256)
+                    or (value.ndim == 2 and shape[0] <= 256 and shape[1] <= 256)
                     or (value.ndim == 3 and shape[0] <= 256 and shape[1] <= 256)
                     or (value.ndim == 4 and shape[1] <= 256 and shape[2] <= 256)
                 )
@@ -1979,7 +2095,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 return stats
 
             raise TypeError(
-                "2D+ non-numeric numpy arrays are not supported in "
+                "Non-numeric numpy arrays requiring summaries are "
+                "not supported in "
                 "observation logging"
             )
 
@@ -2415,11 +2532,12 @@ class FlowGamesEnvironment(FlowGamesNode):
         start_time_get_obs = time.perf_counter()
 
         try:
-            state = self.state
             agent_cfg = self.agents_config.agents[agent_id]
 
             start_fsm = time.perf_counter()
             outcome = self.fsm.on_obs_requested(agent_id)
+            # Snapshot after readiness to include confirmed measurements.
+            state = self.state
 
             log_dict = {
                 "fsm_on_obs_requested_s": time.perf_counter() - start_fsm

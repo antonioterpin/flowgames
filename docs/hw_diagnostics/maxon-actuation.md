@@ -65,13 +65,10 @@ The by-hand equivalent:
 > [!WARNING]
 > **Port naming and `--detect-port`.** The EPOS library addresses FTDI adapters by its own
 > enumeration index (`USB0`, `USB1`, …), which is **not** the `/dev/ttyUSBn` number. The
-> actuator derives the EPOS port name from the configured tty path, so the default
-> `port: /dev/ttyUSB0` maps to `USB0` -- and the EPOS library reports a single connected
-> EPOS2 as `USB0` even when the cylinder enumerates as a higher `/dev/ttyUSBn` (the
-> GSV-3USB torque sensors are also FTDI devices and shift the tty numbering).
-> `--detect-port` picks the *tty path* of the FTDI device, so it can hand the EPOS library
-> an index that doesn't exist and `VCS_OpenDevice` fails with `0x10000008`. **For a single
-> EPOS2, omit `--detect-port` and rely on the default `USB0` mapping.**
+> actuator queries the EPOS library for valid ports during setup and uses the
+> configured port only as a hint, falling back to the first reported port.
+> `--detect-port` also queries the EPOS library directly, returning names such
+> as `USB0`; torque sensors no longer shift this discovery.
 
 ## What this tests
 
@@ -108,9 +105,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-4724.sock uv run --no-sync flowgames-maxon \
 
 - `--freq`: Frequency of sinusoid in Hz (0.0 or negative for constant speed)
 - `--ampl`: Amplitude of sinusoid in RPM; when freq ≤ 0, this is the constant speed in RPM
-- `--detect-port`: Auto-detect the serial port instead of using the default. See the
-  warning under [Driver setup](#driver-setup) -- for a single EPOS2 this is usually **not**
-  what you want; prefer the default `USB0` mapping.
+- `--detect-port`: Auto-detect the EPOS port through the vendor library (e.g. `USB0`).
 
 ---
 
