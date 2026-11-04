@@ -1,10 +1,11 @@
-"""Evaluate policies over complete experiment episodes."""
+"""Evaluate a fixed policy over the rewards returned by an episode."""
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
+
+import numpy as np
 
 from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
@@ -12,69 +13,66 @@ from experiments.open_loop_optimization.shared.solvers.base import (
 )
 
 
+class EpisodeSample(NamedTuple):
+    """One environment observation, reward and metadata delivery."""
+
+    observation: dict[str, Any]
+    reward: float
+    info: dict[str, Any]
+
+
 class IncompleteEpisodeError(Exception):
-    """The environment ended an episode before delivering observations."""
+    """The environment ended an episode without delivering any rewards."""
 
 
 class EpisodeEvaluator:
-    """Run a parameterized policy and summarize the whole episode."""
+    """Hold a parameterized action until the environment ends the episode."""
 
     def __init__(
         self,
         env: Any,
         *,
-        policy: Callable[[Params, int], dict[str, Any]],
-        summarize: Callable[[Sequence[dict[str, Any]]], TeamScores],
+        policy: Callable[[Params], dict[str, Any]],
+        summarize: (
+            Callable[[Sequence[EpisodeSample]], TeamScores] | None
+        ) = None,
         reset_steps: Callable[[Params], list] | None = None,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Configure a policy, reset steps, and episode score calculation."""
+        """Configure actions, reset inputs and trajectory statistics."""
         self.env = env
         self.policy = policy
         self.summarize = summarize
         self.reset_steps = reset_steps
-        self.clock = clock
-        self.started_s = self.ended_s = 0.0
 
     def __call__(self, params: Params) -> TeamScores:
-        """Return scores from every observation in a completed episode."""
-        return self.summarize([obs for _, obs, _ in self.samples(params)])
+        """Return mean reward and any requested trajectory statistics."""
+        samples = self.samples(params)
+        scores = {"mean_reward": float(np.mean([s.reward for s in samples]))}
+        if self.summarize is not None:
+            scores.update(self.summarize(samples))
+        return scores
 
-    def samples(
-        self, params: Params
-    ) -> Iterator[tuple[float, dict[str, Any], float]]:
-        """Yield all episode observations and their recorded rewards.
-
-        The FlowGames terminal response repeats the last observation, so it
-        ends iteration. Motion and settling are handled by the reset sequence.
-        """
+    def samples(self, params: Params) -> list[EpisodeSample]:
+        """Collect rewards until completion, excluding the terminal repeat."""
+        action = self.policy(params)
         options = (
             {"reset_steps": self.reset_steps(params)}
             if self.reset_steps
             else None
         )
         observation, info = self.env.reset(options=options)
-        self.ended_s = self.clock()
-        start = info.get("episode_started_s")
-        self.started_s = self.ended_s if start is None else float(start)
-        count = 0
-        if observation:
-            count += 1
-            yield self.ended_s - self.started_s, observation, float(
-                info.get("reward", 0.0)
+        samples = []
+        if info.get("reward") is not None:
+            samples.append(
+                EpisodeSample(observation, float(info["reward"]), info)
             )
-        step = 0
         while True:
-            observation, reward, terminated, truncated, _ = self.env.step(
-                self.policy(params, step)
+            observation, reward, terminated, truncated, info = self.env.step(
+                action
             )
             if terminated or truncated:
                 break
-            self.ended_s = self.clock()
-            count += 1
-            yield self.ended_s - self.started_s, observation, reward
-            step += 1
-        if not count:
-            raise IncompleteEpisodeError(
-                "The episode produced no observations."
-            )
+            samples.append(EpisodeSample(observation, reward, info))
+        if not samples:
+            raise IncompleteEpisodeError("The episode produced no rewards.")
+        return samples

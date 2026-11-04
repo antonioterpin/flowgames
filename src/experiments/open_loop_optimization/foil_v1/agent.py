@@ -24,6 +24,7 @@ from experiments.open_loop_optimization.shared.boundary_report import (
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
+    EpisodeSample,
     IncompleteEpisodeError,
 )
 from experiments.open_loop_optimization.shared.solvers import SOLVERS
@@ -74,12 +75,14 @@ def pose_evaluator(
         else max_angle_deg
     )
 
-    def policy(params: Params, _: int) -> dict[str, Any]:
+    def policy(params: Params) -> dict[str, Any]:
         angles = np.array([float(params[j]) for j in foil_config.JOINTS])
         return {action_topic: (angles / scales).astype(np.float32)}
 
-    def summarize(observations: Sequence[dict[str, Any]]) -> TeamScores:
-        forces = np.array([obs[forces_topic] for obs in observations])
+    def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
+        forces = np.array(
+            [sample.observation[forces_topic] for sample in samples]
+        )
         return {
             "lift_mn": float(forces[:, 0].mean()),
             "drag_mn": float(forces[:, 1].mean()),
@@ -99,7 +102,7 @@ def pose_evaluator(
                         command="set_actuators",
                         data={
                             "actuation_mode": "position",
-                            "values": policy(params, 0)[action_topic],
+                            "values": policy(params)[action_topic],
                             "wait": True,
                         },
                     ),

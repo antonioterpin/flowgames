@@ -146,6 +146,7 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     np.testing.assert_allclose(command.data["values"], expected_action)
     window = list(range(8))
     expected = {
+        "mean_reward": 0.0,
         "lift_mn": statistics.fmean(window),
         "drag_mn": statistics.fmean([w**2 for w in window]),
         "lift_std_mn": statistics.pstdev(window),
@@ -208,7 +209,7 @@ def test_an_episode_without_observations_is_rejected() -> None:
     evaluate = EpisodeEvaluator(
         EmptyEnv(), policy=lambda *_: {}, summarize=lambda _: {}
     )
-    with pytest.raises(IncompleteEpisodeError, match="no observations"):
+    with pytest.raises(IncompleteEpisodeError, match="no rewards"):
         evaluate({})
 
 
@@ -297,3 +298,30 @@ def test_candidate_exhaustion_finishes_without_extra_episodes(
     assert env.resets == 3, "Only the initial sample was evaluated"
     assert env.finished, "Request shutdown with unused episode budget"
     assert env.closed, "Release the environment connection"
+
+
+def test_evaluation_uses_rewards_and_environment_metadata() -> None:
+    """Aggregate returned rewards without deriving them from observations."""
+
+    class RewardEnv:
+        def reset(self, **kwargs: Any) -> tuple[dict, dict]:
+            self.deliveries = iter([(6.0, False, 0.7), (99.0, True, 0.7)])
+            return {}, {"reward": 2.0, "episode_elapsed_s": 0.1}
+
+        def step(self, action: dict) -> tuple:
+            reward, done, elapsed = next(self.deliveries)
+            return {}, reward, done, False, {"episode_elapsed_s": elapsed}
+
+    evaluate = EpisodeEvaluator(RewardEnv(), policy=lambda _: {})
+    assert evaluate({}) == {
+        "mean_reward": 4.0
+    }, "Use the initial and step rewards, excluding the terminal repeat"
+    evaluate.summarize = lambda samples: {
+        "return": sum(sample.reward for sample in samples),
+        "last_time": samples[-1].info["episode_elapsed_s"],
+    }
+    assert evaluate({}) == {
+        "mean_reward": 4.0,
+        "return": 8.0,
+        "last_time": 0.7,
+    }, "Trajectory analyses receive rewards and environment timing unchanged"

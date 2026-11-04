@@ -269,7 +269,7 @@ Within a step:
 - **Sequential per node**: if a node appears multiple times in the same step, the environment waits for `ready` between consecutive commands to that node.
 
 Initial component startup has its own `component_startup_timeout_s` budget
-(180 s by default). On any readiness expiry, Goggles receives a terminal error
+(180 s by default). On any readiness expiry, the environment logs a terminal error
 and elapsed timing metric. Component failures include state, last error, PID,
 and liveness and transition the component to `fatal`; data-collection failures
 include the step, topic, and last-message context.
@@ -343,3 +343,7 @@ start after all commands finish and components are ready.
 Gym reset information includes the initial observation's `reward` and the
 monotonic `episode_started_s` timestamp, so evaluators can score every
 recorded observation and align sensor records with the episode.
+
+Reset and step feedback expose `episode_started_s` and
+`episode_elapsed_s`, measured by the environment. Agents can use these
+timestamps to align recordings without starting a separate episode clock.

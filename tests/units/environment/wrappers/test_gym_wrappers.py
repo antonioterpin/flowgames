@@ -331,6 +331,7 @@ def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
     assert info == {
         "reward": 1.0,
         "episode_started_s": None,
+        "episode_elapsed_s": None,
     }, "Expose the initial sample reward and episode origin"
 
 
@@ -352,7 +353,36 @@ def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
     assert info == {
         "reward": 1.0,
         "episode_started_s": None,
+        "episode_elapsed_s": None,
     }, "Expose the initial sample reward and episode origin"
+
+
+def test_environment_timing_reaches_reset_and_step(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+) -> None:
+    """Both wrappers preserve environment timing through terminal repeats."""
+    first, second = make_ready_feedback(), make_ready_feedback()
+    first.update(episode_started_s=100.0, episode_elapsed_s=0.2)
+    second.update(episode_started_s=100.0, episode_elapsed_s=1.4)
+    terminal = {**second, "ready": False, "episode_done": True}
+    env = build_env([first, second, terminal])
+    _, initial = env.reset()
+    assert initial["episode_elapsed_s"] == 0.2, "Keep reset delivery timing"
+    action = {
+        "propeller_speeds": np.array([1, 2, 0], dtype=np.int64),
+        "steering": np.array([0.0], dtype=np.float32),
+        "expert_selector": 1,
+    }
+    _, _, _, measured = _unpack_step(env.step(action), spec)
+    _, _, done, repeated = _unpack_step(env.step(action), spec)
+    assert measured == {
+        "episode_started_s": 100.0,
+        "episode_elapsed_s": 1.4,
+    }, "Keep the environment's clock rather than timing client polls"
+    assert done, "The terminal delivery ends the episode"
+    assert repeated == measured, "Terminal repeats keep sample timing"
 
 
 def test_step_accepts_valid_action(

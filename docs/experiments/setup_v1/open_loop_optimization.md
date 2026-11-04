@@ -389,7 +389,7 @@ dispatchable until its `run()` is done.
      `OmegaConf.update`.
    - Dumps the resolved config to a scratch YAML.
    - Runs `run_one <cfg.yaml>` as a subprocess with captured
-     stdout/stderr, fresh ports, and its own goggles socket path
+     stdout/stderr, fresh ports, and its own logging socket path
      derived from `GOGGLES_SOCKET`.
 3. `run_one` loads the YAML, resolves the team definitions
    (`teams_from_config`), builds the base configs, installs per-team
@@ -401,10 +401,8 @@ dispatchable until its `run()` is done.
    `__FLOWGAMES_TEAM_SCORES__ {"team_cyl": 0.42, ...}`.
 5. The evaluator parses the marker from captured stdout and returns
    `dict[team_agent_id, score]` to the solver as soon as the trial
-   process exits. Everything else -- per-step rewards, per-episode
-   scores, timing--streams to W&B as normal: the trial's goggles host
-   keeps syncing those runs in the background while the solver moves
-   on to the next point. No result JSON is written to disk.
+   process exits. Pending uploads continue in the background while
+   the solver evaluates the next point.
 
 ## Logged signals
 
@@ -483,19 +481,10 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
 The run's `obs_polling_freq` sets the observation polling rate.
 
-Measurements, acquisition data and boundary statistics go through the
-configured logging handlers. Runs use local storage when `storage.enabled` is true,
-alongside the environment's configured W&B handler. The entry point owns
-handler setup and shutdown.
-
-The following files are exported for analysis:
-
-- `trials.jsonl`: one record per pose, saved after each evaluation, with
-  the seven joint angles, `lift_mn`, `drag_mn` and acquisition metadata.
-  Records also include force standard deviations.
-- `log.jsonl`: recorded force readings, observations and rewards.
-- Goggles artifacts under `artifacts/`: ordered boundary trials and boundary
-  growth statistics, including area, `alpha` and validity checks.
+With `storage.enabled=true`, `log.jsonl` records forces, observations and
+rewards. Boundary and growth tables are under `artifacts/`. `trials.jsonl`
+contains one record per evaluated pose, its force statistics and acquisition
+metadata.
 
 ### Repeating the best pose
 

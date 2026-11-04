@@ -109,7 +109,7 @@ overrides -- under its `configs/` directory.
 
 ### Quieting simulation campaign
 
-[Quieting](quieting.md) collects particle image pairs through Goggles, trains
+[Quieting](quieting.md) collects particle image pairs, trains
 ART of PIV, evaluates closed-loop policies, and runs sensitivity/rescoring
 studies. A standalone dense-label collector is also available.
 

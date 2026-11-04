@@ -63,7 +63,7 @@ from flowgames.utils import POLLING_TIME_S, sleep_with_progress
 
 
 class Loggers(NamedTuple):
-    """Goggles loggers for an environment or agent."""
+    """Loggers for an environment or agent."""
 
     summary: gg.GogglesLogger
     episode: gg.GogglesLogger
@@ -2533,6 +2533,11 @@ class FlowGamesEnvironment(FlowGamesNode):
                 observation=obs,
                 reward=reward,
                 episode_started_s=self._t0_episode,
+                episode_elapsed_s=(
+                    None
+                    if self._t0_episode is None
+                    else time.monotonic() - self._t0_episode
+                ),
                 obs_freshness=obs_freshness,
                 obs_counts=outcome.obs_counts,
             )
@@ -2776,7 +2781,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         prefix: str,
         values: dict[str, Any],
     ) -> None:
-        """Log a dictionary of values to the appropriate Goggles logger.
+        """Log a dictionary of values to the appropriate logger.
 
         Dispatches per-type handling based on the value type.
 
@@ -3087,7 +3092,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         )
 
     def _init_loggers(self) -> None:
-        """Initializes goggles loggers for the environment and agents."""
+        """Initialize loggers for the environment and agents."""
         # Create goggles loggers
 
         loggers[self.name] = Loggers(
