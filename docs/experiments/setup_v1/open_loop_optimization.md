@@ -534,7 +534,7 @@ measured poses. `trials.jsonl` records each evaluation. The
 lift-to-drag, the best measured ratio and the best posterior-mean estimate.
 
 These results identify the best pose measured within the configured budget.
-Use `agent=oracle` with
+Use `agent=static` with
 `agent.pose_deg=[...]` to hold a selected pose, or the repeatability preset below
 to measure it across repeated episodes.
 
