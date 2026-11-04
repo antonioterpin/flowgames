@@ -539,3 +539,24 @@ def test_feedback_conversions_preserve_obs_counts() -> None:
     assert FlowGamesFeedback.from_dict(feedback.to_dict()).obs_counts == (
         ("x", 7),
     ), "the dict round-trip must preserve obs_counts"
+
+
+def test_feedback_preserves_episode_origin() -> None:
+    """Preserve the episode clock through transport and array conversions."""
+    feedback = FlowGamesFeedback(
+        ready=True,
+        observation={"x": np.array([1.0])},
+        reward=2.0,
+        episode_started_s=123.4,
+        episode_elapsed_s=2.5,
+    )
+    leaves, structure = jax.tree_util.tree_flatten(feedback)
+    copies = [
+        FlowGamesFeedback.from_dict(feedback.to_dict()),
+        feedback.as_jax().as_numpy(),
+        jax.tree_util.tree_unflatten(structure, leaves),
+    ]
+    assert all(
+        item.episode_started_s == 123.4 and item.episode_elapsed_s == 2.5
+        for item in copies
+    ), "Keep the episode origin"

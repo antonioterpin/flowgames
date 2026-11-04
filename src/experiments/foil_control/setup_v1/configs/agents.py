@@ -33,10 +33,6 @@ class Agents:
 ENV_AGENT_RPC_PORT: int = 2500
 ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
-# 3x the 30 Hz publishers, as drag_control polls: a fresh sample is noticed
-# within a third of its period.
-_OBS_POLLING_HZ: float = 90.0
-
 _N_JOINTS: int = len(FOIL_JOINT_NODES)
 
 # What the agent sees, in this order: the joint angles, then [lift, drag].
@@ -70,16 +66,24 @@ def build_agents_config(mode: str) -> AgentsConfig:
     )
 
 
-def _env_wrapper_config() -> dict[str, Any]:
+def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
     """The agent's side of the bridge: what it observes and commands.
+
+    Args:
+        obs_polling_freq: Observation polling rate from the run configuration.
 
     Returns:
         The env-wrapper config dict nested under ``env_wrapper_config``.
+
+    Raises:
+        ValueError: If the polling rate is nonpositive or nonfinite.
     """
+    if not math.isfinite(obs_polling_freq) or obs_polling_freq <= 0:
+        raise ValueError("obs_polling_freq must be positive and finite.")
     return {
         "agent_id": Agents.AGENT_0,
         "env_node_name": Nodes.ENV,
-        "obs_polling_freq": _OBS_POLLING_HZ,
+        "obs_polling_freq": obs_polling_freq,
         "action_descriptions": {
             Topics.FOIL_TARGET_ANGLES: {
                 "type": "continuous",
@@ -92,6 +96,7 @@ def _env_wrapper_config() -> dict[str, Any]:
 
 def build_ppo_agent_config(
     *,
+    obs_polling_freq: float,
     max_episodes: int,
     max_steps_per_episode: int,
     train_epochs_per_episode: int,
@@ -103,6 +108,7 @@ def build_ppo_agent_config(
     """Build the PPO agent config dict for foil_control.
 
     Args:
+        obs_polling_freq: Observation polling rate from the run configuration.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets ``total_timesteps``.
         max_steps_per_episode: Number of steps per episode.
@@ -117,7 +123,7 @@ def build_ppo_agent_config(
         The PPO agent config dict consumed by the agent process.
     """
     return {
-        "env_wrapper_config": _env_wrapper_config(),
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "total_timesteps": max_episodes * max_steps_per_episode,
         "train_epochs_per_episode": train_epochs_per_episode,
         "train_batch_size": train_batch_size,
@@ -130,6 +136,7 @@ def build_ppo_agent_config(
 
 def build_dreamer_agent_config(
     *,
+    obs_polling_freq: float,
     max_episodes: int,
     max_steps_per_episode: int,
     logdir: str,
@@ -143,6 +150,7 @@ def build_dreamer_agent_config(
     (``experiments.shared.agents.dreamer``).
 
     Args:
+        obs_polling_freq: Observation polling rate from the run configuration.
         max_episodes: Number of training episodes; with
             ``max_steps_per_episode`` sets the run's steps.
         max_steps_per_episode: Number of steps per episode.
@@ -159,7 +167,7 @@ def build_dreamer_agent_config(
     """
     total_timesteps = max_episodes * max_steps_per_episode
     return {
-        "env_wrapper_config": _env_wrapper_config(),
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "total_timesteps": total_timesteps,
         "steps": total_timesteps,
         "verbose": 1,
@@ -173,19 +181,37 @@ def build_dreamer_agent_config(
     }
 
 
-def build_pose_oracle_config(
-    *, pose_deg: Sequence[float], summary_path: str | None = None
+def build_beacon_agent_config(
+    *,
+    obs_polling_freq: float,
+    foil_config: Mapping[str, Any],
+    artifacts_dir: str,
+    beacon: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the pose oracle's config: one pose, held every step.
+    """Build BEACON's solver settings and observation/action interface."""
+    return {
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "foil": dict(foil_config),
+        "artifacts_dir": artifacts_dir,
+        "beacon": dict(beacon),
+    }
+
+
+def build_static_agent_config(
+    *,
+    pose_deg: Sequence[float],
+    obs_polling_freq: float,
+) -> dict[str, Any]:
+    """Configure a zero-amplitude sine to hold one foil pose.
 
     Args:
+        obs_polling_freq: Observation polling rate from the run configuration.
         pose_deg: The 7 joint angles to hold, FlowGames' degrees, each
             within the joints' +/-5 deg.
-        summary_path: File each episode's summary is appended to, as one
-            JSON line; none when ``None``.
 
     Returns:
-        The pose oracle's config dict consumed by the agent process.
+        Shared sinusoidal-agent settings and the pose supplied during reset.
 
     Raises:
         ValueError: If the pose is not 7 finite angles within +/-5 deg.
@@ -199,8 +225,9 @@ def build_pose_oracle_config(
             f"pose_deg must be {_N_JOINTS} finite angles within "
             f"+/-{JOINT_ANGLE_LIMIT_DEG} deg, got {list(pose_deg)}."
         )
+    bias = [angle / JOINT_ANGLE_LIMIT_DEG for angle in pose]
     return {
-        "env_wrapper_config": _env_wrapper_config(),
-        "pose_deg": pose,
-        "summary_path": summary_path,
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "sine": {"amp": 0.0, "bias": bias, "freq_hz": 0.0},
+        "reset_options": {"pose": bias},
     }

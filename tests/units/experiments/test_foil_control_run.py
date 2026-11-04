@@ -1,17 +1,14 @@
-"""Tests for the foil experiment's run (foil_control, setup_v1).
+"""Tests for foil-control run configuration and simulated experiments.
 
-``build_run`` turns the shipped config into everything a run hands the
-environment, with no process started: the agent its type asks for, built
-from its preset, saving under the run's output folder; the environment's
-config and the agents' config, scored by the run's mode; and the run's
-W&B identity. The opt-in integration test then runs the whole chain in
-simulation, the pose oracle holding the offline optimum, and checks every
-episode's settled reward against the optimum's lift over drag.
+Check agent selection, output paths, rewards and episode lengths. The
+integration tests compare the static agent with the offline optimum and
+verify that a short BEACON run records forces and boundary reports.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -26,10 +23,7 @@ from omegaconf import OmegaConf
 from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Nodes
-from experiments.foil_control.setup_v1.run import (
-    ORACLE_SUMMARY,
-    build_run,
-)
+from experiments.foil_control.setup_v1.run import build_run
 from experiments.shared.composition import load_shared_config
 
 # One episode is 10 s, plus the reset and every process's startup.
@@ -108,27 +102,36 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
     }, f"The reset must settle for 60 s, got {sleep.data}"
 
 
-def test_the_oracle_run_sums_up_into_its_output_folder(
+def test_the_static_agent_run_sums_up_into_its_output_folder(
     tmp_path: Path,
 ) -> None:
-    """agent=oracle: 2 episodes at its pose, summed up next to the run."""
-    config = _composed("agent=oracle")
+    """agent=static: 2 episodes at its pose, summed up next to the run."""
+    config = _composed("agent=static")
 
     run = build_run(config, output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
-        agent["launch_fn_name"] == "launch_pose_oracle"
-    ), f"agent=oracle must run the pose oracle, got {agent}"
-    assert (
-        agent["config"]["pose_deg"] == config["agent"]["pose_deg"]
-    ), "The oracle must hold its preset's pose"
-    assert agent["config"]["summary_path"] == str(
-        tmp_path / ORACLE_SUMMARY
-    ), "The oracle must sum up into the run's output folder"
+        agent["launch_fn_name"] == "launch_oracle_agent"
+    ), f"agent=static must run the static agent, got {agent}"
+    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    assert agent["config"]["sine"] == {
+        "amp": 0.0,
+        "bias": bias,
+        "freq_hz": 0.0,
+    }, "The static agent holds its preset pose with a zero-amplitude sine"
+    assert agent["config"]["reset_options"] == {
+        "pose": bias
+    }, "Reset and episode actions must use the same normalized pose"
+    (_, move), _ = run.env_config["reset_spec"][0]
+    assert move.data["values"] == {
+        "from_agent": Agents.AGENT_0,
+        "key": "pose",
+    }, "Reset must move to the static pose before starting measurement"
+
     assert (
         run.env_config["max_episodes"] == 2
-    ), f"The oracle runs 2 episodes, got {run.env_config}"
+    ), f"The static agent runs 2 episodes, got {run.env_config}"
 
 
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
@@ -153,7 +156,9 @@ def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     }
     got = {key: agent["config"].get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
-    assert "model_save_path" not in agent["config"], "Dreamer saves under logdir"
+    assert (
+        "model_save_path" not in agent["config"]
+    ), "Dreamer saves under logdir"
     assert (
         run.env_config["max_episodes"] == 50
     ), f"The environment runs Dreamer's 50 episodes, got {run.env_config}"
@@ -174,15 +179,77 @@ def test_a_dreamer_run_resumes_from_its_checkpoint(tmp_path: Path) -> None:
     ), f"Dreamer must resume from the given checkpoint, got {loaded}"
 
 
+@pytest.mark.parametrize(
+    ("foil_hz", "force_hz", "poll_hz"),
+    [(60, 60, 180), (60, 20, 90), (60, 60, 10)],
+)
+def test_beacon_uses_resolved_device_rates_and_pose_limits(
+    tmp_path: Path,
+    foil_hz: int,
+    force_hz: int,
+    poll_hz: int,
+) -> None:
+    """Device overrides reach the node, evaluator and episode timing."""
+    config = _composed(
+        "agent=beacon",
+        f"obs_polling_freq={poll_hz}",
+        f"+foil.sampling_hz={foil_hz}",
+        f"+load_cell.sampling_hz={force_hz}",
+        "+foil.wall_limit_mm=18",
+        "+foil.max_angle_deg=2",
+    )
+    run = build_run(config, output_dir=str(tmp_path))
+    agent = run.process_configs[Agents.AGENT_0]["config"]
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert agent["foil"] == foil, "Node and search must use the same limits"
+    assert foil["wall_limit_mm"] == 18, "Clearance override must reach the node"
+    assert foil["max_angle_deg"] == 2, "Angle override must reach the node"
+    assert (
+        agent["env_wrapper_config"]["obs_polling_freq"] == poll_hz
+    ), "Polling rate"
+    assert (
+        run.env_config["max_steps_per_episode"]
+        == config["max_steps_per_episode"]
+    ), "Use the standard episode length"
+    reset_pose = run.env_config["reset_spec"][0][0][1].data["values"]
+    assert reset_pose == {
+        "from_agent": Agents.AGENT_0,
+        "key": "pose",
+    }, "BEACON supplies its pose during reset"
+
+
+def test_a_beacon_run_allocates_one_episode_per_pose(tmp_path: Path) -> None:
+    """Derive each episode length and count from the agent configuration."""
+    run = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_beacon_agent"
+    ), f"agent=beacon must run BEACON, got {agent}"
+    assert agent["config"]["artifacts_dir"] == str(
+        tmp_path
+    ), "BEACON must write into the run's output folder"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (
+        agent["config"]["beacon"]["budget"],
+        _composed()["max_steps_per_episode"],
+    ), f"Unexpected episode settings {run.env_config}"
+    assert run.training_run_name.startswith(
+        "beacon_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
 def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
     """The mode reaches the agents' config and the W&B run's extras."""
-    run = build_run(_composed("agent=oracle"), output_dir="out")
+    run = build_run(_composed("agent=static"), output_dir="out")
 
     assert (
         run.agents_config.agents[Agents.AGENT_0].reward_fn == "lift_to_drag"
     ), "agent0 must be scored by the run's mode"
     assert run.wandb_extras == {
-        "agent": "oracle",
+        "agent": "static",
         "mode": "lift_to_drag",
     }, f"W&B must know the agent and the mode, got {run.wandb_extras}"
 
@@ -190,24 +257,16 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
 # --------------------------------------------------------------------- #
 # The whole run, in simulation
 # --------------------------------------------------------------------- #
-@pytest.mark.integration
-def test_the_oracle_run_reads_the_optimums_lift_to_drag(
-    tmp_path: Path,
-) -> None:
-    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
+def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
+    """Run the experiment in simulation with W&B off; return its folder.
 
-    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    The chain needs no 60 s to settle, so the reset is kept short.
+
+    Raises:
+        AssertionError: If the run fails; its log is in ``tmp_path``.
     """
-    pytest.importorskip("neuralfoil")
-    config = _composed("agent=oracle")
-    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
-    expected = _noisy_mean_lift_to_drag(
-        optimum.evaluate(
-            optimum.law_settings(speed), config["agent"]["pose_deg"]
-        )
-    )
     log = tmp_path / "run.log"
-
+    run_dir = tmp_path / "run"
     # The logging socket's path must fit a Unix socket's ~108 characters,
     # which a deep tmp_path need not.
     with (
@@ -226,10 +285,9 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
                 sys.executable,
                 "-m",
                 "experiments.foil_control.setup_v1.run",
-                "agent=oracle",
-                # The chain needs no 60 s to settle; the test keeps it short.
+                *overrides,
                 "reset_settle_s=0.5",
-                f"hydra.run.dir={tmp_path / 'run'}",
+                f"hydra.run.dir={run_dir}",
             ],
             env=env,
             stdout=output,
@@ -237,12 +295,87 @@ def test_the_oracle_run_reads_the_optimums_lift_to_drag(
             timeout=_RUN_TIMEOUT_S,
             check=False,
         )
-
     assert result.returncode == 0, f"The run failed; see {log}"
-    summary = tmp_path / "run" / ORACLE_SUMMARY
-    episodes = [json.loads(line) for line in summary.read_text().splitlines()]
-    assert len(episodes) == 2, f"The oracle runs 2 episodes, got {episodes}"
+    return run_dir
+
+
+@pytest.mark.integration
+def test_the_static_agent_run_reads_the_optimums_lift_to_drag(
+    tmp_path: Path,
+) -> None:
+    """Joints, shape, NeuralFoil, load cell, reward: 16.02 once settled.
+
+    16.26 on average, as the load cell's noise raises the mean of a ratio.
+    """
+    pytest.importorskip("neuralfoil")
+    config = _composed("agent=static")
+    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
+    expected = _noisy_mean_lift_to_drag(
+        optimum.evaluate(
+            optimum.law_settings(speed), config["agent"]["pose_deg"]
+        )
+    )
+    run_dir = _run_in_simulation(tmp_path, "agent=static")
+
+    events = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    summaries: dict[int, dict[str, float]] = {}
+    for event in events:
+        if (
+            event.get("scope") == "flowgames.experiments.oracle"
+            and event.get("kind") == "metric"
+        ):
+            summaries.setdefault(event["step"], {}).update(
+                {
+                    key.removeprefix("episode/"): value
+                    for key, value in event["payload"].items()
+                }
+            )
+    episodes = list(summaries.values())
+    assert (
+        len(episodes) == 2
+    ), f"The static agent runs 2 episodes, got {episodes}"
     for episode in episodes:
-        assert episode["settled_mean_reward"] == pytest.approx(
+        assert episode["mean_reward"] == pytest.approx(
             expected, abs=_SETTLED_TOLERANCE
         ), f"A settled episode must read L/D {expected:.2f}, got {episode}"
+
+
+@pytest.mark.integration
+def test_a_beacon_run_measures_its_poses_and_draws_their_boundary(
+    tmp_path: Path,
+) -> None:
+    """A simulated BEACON run records each pose and writes boundary reports."""
+    pytest.importorskip("neuralfoil")
+
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=beacon",
+        "agent.budget=4",
+        "agent.init_size=3",
+        "max_steps_per_episode=10",
+    )
+
+    records = [
+        json.loads(line)
+        for line in (run_dir / "trials.jsonl").read_text().splitlines()
+    ]
+    assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
+    for record in records:
+        scores = record["scores"]
+        assert all(
+            math.isfinite(scores[key])
+            for key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
+        ), f"Every pose must be measured, got {scores}"
+    assert (
+        run_dir / "artifacts" / f"boundary_{len(records)}.json"
+    ).exists(), "Goggles stores the boundary"
+    assert (run_dir / "log.jsonl").is_file(), "Goggles stores run events"
+    assert len(list((run_dir / "artifacts").glob("trial_*.json"))) == len(
+        records
+    ), "Goggles stores each trial"
+    assert (
+        run_dir / "images" / f"boundary_{len(records)}.png"
+    ).is_file(), "Goggles stores report figures"

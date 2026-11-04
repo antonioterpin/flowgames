@@ -110,6 +110,8 @@ class FlowGamesWrapperBase(ABC):
         # State tracking for final step when episode/run ends
         self._last_observation: dict[str, ObservationValue] | None = None
         self._last_reward: float | None = None
+        self._last_info: dict[str, Any] = {}
+        self._run_done = False
 
         # Create spaces (subclass-specific)
         self.action_space, self._action_encoders = self._create_action_space(
@@ -309,6 +311,14 @@ class FlowGamesWrapperBase(ABC):
                 "action."
             )
 
+        self._last_info = {
+            key: value
+            for key, value in {
+                "episode_started_s": env_obs.episode_started_s,
+                "episode_elapsed_s": env_obs.episode_elapsed_s,
+            }.items()
+            if value is not None
+        }
         new_observation = self._process_observation(env_obs.observation)
         new_reward = env_obs.reward
 
@@ -318,24 +328,55 @@ class FlowGamesWrapperBase(ABC):
 
         return new_observation, new_reward, done
 
-    def _perform_reset(self) -> dict[str, ObservationValue]:
+    def _perform_reset(
+        self, options: dict[str, Any] | None = None
+    ) -> tuple[dict[str, ObservationValue], dict[str, Any]]:
         """Perform reset and retrieve initial observation (Core reset logic.).
 
         Returns:
             Initial observation dict.
         """
-        # Poll observations until ready (during reset, only wait for ready
-        # flag)
+        if options is not None:
+            self._rpc_result(
+                self._client.prepare_episode(self.agent_id, options),
+                timeout=self.action_timeout,
+            )
+        # Wait for reset completion and the first episode observation.
         env_obs = self.poll_observations(only_wait_for_ready=True)
         assert (
             env_obs.observation is not None
         ), "Received None observation from environment on reset."
 
+        self._last_info = {
+            key: value
+            for key, value in {
+                "episode_started_s": env_obs.episode_started_s,
+                "episode_elapsed_s": env_obs.episode_elapsed_s,
+            }.items()
+            if value is not None
+        }
         new_observation = self._process_observation(env_obs.observation)
         self._last_observation = new_observation
         self._last_reward = env_obs.reward
 
-        return new_observation
+        return new_observation, {
+            "reward": env_obs.reward,
+            "episode_started_s": env_obs.episode_started_s,
+            "episode_elapsed_s": env_obs.episode_elapsed_s,
+        }
+
+    def finish_run(self) -> None:
+        """End the whole experiment run and acknowledge its shutdown.
+
+        A finite search can finish before the configured episode budget is
+        exhausted. Multi-agent experiments should call this
+        when the coordinated run is complete.
+        """
+        if self._run_done:
+            return
+        self._rpc_result(self._client.finish_run(), timeout=self.action_timeout)
+        while not self.poll_observations(only_wait_for_ready=False).run_done:
+            pass
 
     def close(self) -> None:
         """Close the RPC client connection."""
@@ -379,6 +420,7 @@ class FlowGamesWrapperBase(ABC):
         while True:
             obs = self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
             observation = FlowGamesFeedback.from_dict(obs)
+            self._run_done = self._run_done or bool(observation.run_done)
 
             complete = bool(observation.ready) and bool(observation.complete)
             if only_wait_for_ready:

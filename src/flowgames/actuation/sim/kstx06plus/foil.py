@@ -24,10 +24,19 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
+
 from . import foil_geometry as geometry
 from .spline import sample_closed_spline
 
-N_JOINTS = 7
+__all__ = [
+    "N_JOINTS",
+    "PROFILE_POINTS",
+    "FoilShape",
+    "foil_shape",
+    "link_tip_mm",
+]
+
 PROFILE_POINTS = 101
 
 _N_LINKS = N_JOINTS + 1

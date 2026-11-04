@@ -1,0 +1,173 @@
+"""BEACON agent for foil control, with one fixed pose per episode.
+
+The standard environment runs on simulation or hardware. BEACON proposes
+joint angles; reset reaches and settles each pose before measurement begins.
+Completed trials are logged before the next proposal is selected.
+"""
+
+from __future__ import annotations
+
+import json
+import signal
+from collections.abc import Sequence
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import goggles as gg
+import numpy as np
+from tinyros import TinyNetworkConfig
+
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.shared.boundary_report import (
+    log_boundary_report,
+)
+from experiments.open_loop_optimization.shared.episode import (
+    EpisodeEvaluator,
+    EpisodeSample,
+    IncompleteEpisodeError,
+)
+from experiments.open_loop_optimization.shared.solvers import SOLVERS
+from experiments.open_loop_optimization.shared.solvers.base import (
+    Params,
+    TeamScores,
+    Trial,
+)
+from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.agents.types import AgentsConfig
+from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+from flowgames.environment.wrappers.gymnasium_env import make_env
+
+logger = gg.get_logger(
+    "flowgames.experiments.open_loop_optimization.beacon",
+    scope="flowgames.experiments.open_loop_optimization",
+)
+
+__all__ = ["launch_beacon_agent", "pose_evaluator"]
+
+
+def pose_evaluator(
+    env: Any,
+    *,
+    action_topic: str,
+    forces_topic: str,
+    max_angle_deg: Sequence[float] | np.ndarray | None = None,
+) -> EpisodeEvaluator:
+    """Adapt foil commands and force observations to an episode evaluator.
+
+    Args:
+        env: The standard experiment environment.
+        action_topic: Topic accepting normalized joint angles.
+        forces_topic: Observation topic carrying lift and drag in mN.
+        max_angle_deg: Per-joint normalization scales from the actuator config.
+
+    Returns:
+        An evaluator holding one pose per episode and returning mean forces
+        and their standard deviations.
+    """
+    scales = np.asarray(
+        foil_config.load_foil_config().max_angle_deg
+        if max_angle_deg is None
+        else max_angle_deg
+    )
+
+    def policy(params: Params) -> dict[str, Any]:
+        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
+        return {action_topic: (angles / scales).astype(np.float32)}
+
+    def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
+        forces = np.array(
+            [sample.observation[forces_topic] for sample in samples]
+        )
+        return {
+            "lift_mn": float(forces[:, 0].mean()),
+            "drag_mn": float(forces[:, 1].mean()),
+            "lift_std_mn": float(forces[:, 0].std()),
+            "drag_std_mn": float(forces[:, 1].std()),
+        }
+
+    return EpisodeEvaluator(
+        env,
+        policy=policy,
+        summarize=summarize,
+        reset_options=lambda params: {"pose": policy(params)[action_topic]},
+    )
+
+
+def launch_beacon_agent(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Run a BEACON search as the foil experiment agent.
+
+    Args:
+        config: BEACON's agent config: ``env_wrapper_config``,
+            ``forces_topic``,
+            ``foil``, ``artifacts_dir`` and ``beacon``, the
+            settings passed on to BEACON.
+        agents_config: FlowGames agents configuration.
+        network_config: FlowGames network configuration.
+    """
+    # A terminal Ctrl-C hits the whole process group; the environment
+    # drives this agent's exit through the run-done signal instead.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
+    (action_topic,) = env_wrapper_config["action_descriptions"]
+    artifacts_dir = Path(config["artifacts_dir"])
+    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
+    settings = foil_config.beacon_config(
+        artifacts_dir, foil=foil, **config["beacon"]
+    )
+    solver = SOLVERS["beacon"](
+        settings,
+        admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
+    )
+
+    env = make_env(env_wrapper_config, agents_config, network_config)
+    try:
+        evaluator = pose_evaluator(
+            env,
+            action_topic=action_topic,
+            forces_topic=config["forces_topic"],
+            max_angle_deg=np.asarray(foil.max_angle_deg),
+        )
+        try:
+            solver.run(evaluator)
+        except (IncompleteEpisodeError, FlowGamesRunDoneError):
+            logger.warning(
+                "Run ended before the search completed. "
+                "Completed evaluations have been saved."
+            )
+        _report(artifacts_dir, settings.init_size)
+    finally:
+        try:
+            env.finish_run()
+        finally:
+            env.close()
+
+
+def _report(artifacts_dir: Path, start_size: int) -> None:
+    """Write a boundary report when enough valid measurements are available.
+
+    Args:
+        artifacts_dir: Output directory containing ``trials.jsonl``.
+        start_size: Number of initial Latin-hypercube evaluations.
+    """
+    log = artifacts_dir / "trials.jsonl"
+    trials = [
+        Trial(**json.loads(line))
+        for line in (log.read_text().splitlines() if log.exists() else [])
+    ]
+    try:
+        log_boundary_report(
+            trials=trials,
+            outputs=list(foil_config.OUTPUTS),
+            start_size=start_size,
+        )
+    except ValueError as error:
+        logger.warning(
+            f"Boundary report unavailable for {len(trials)} trials: {error}"
+        )

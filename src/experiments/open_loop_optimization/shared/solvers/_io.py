@@ -3,7 +3,7 @@
 Every solver writes the same ``{trial_id, params, scores, extra}`` JSONL
 record per trial and (for the grid-style solvers) reduces the per-team
 scores to a single best objective. These two helpers keep that shape in
-one place so all four solvers stay byte-for-byte compatible.
+one place so all solvers stay byte-for-byte compatible.
 """
 
 from __future__ import annotations

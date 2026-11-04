@@ -81,8 +81,7 @@ class FlowGamesGymEnv(FlowGamesWrapperBase, gym.Env):
     ) -> tuple[dict, dict]:
         """Reset the environment and return the initial observation."""
         super().reset(seed=seed)
-        new_observation = self._perform_reset()
-        return new_observation, {}
+        return self._perform_reset(options)
 
     def step(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, raw_action: dict[str, Any]
@@ -94,6 +93,6 @@ class FlowGamesGymEnv(FlowGamesWrapperBase, gym.Env):
         action interface to gym.
         """
         new_observation, new_reward, done = self._perform_step(raw_action)
-        info = {}
+        info = dict(self._last_info)
 
         return new_observation, new_reward, done, info

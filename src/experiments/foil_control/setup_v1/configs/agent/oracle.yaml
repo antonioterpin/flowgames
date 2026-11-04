@@ -1,8 +1,0 @@
-# Pose oracle: holds one pose for every step of every episode, through the
-# unchanged env, reset and reward plumbing, with no learning. Each episode
-# is summed up in the run's output folder, in oracle_episodes.jsonl.
-type: oracle
-max_episodes: 2
-# The 7 joint angles to hold, in degrees: the best pose for lift over drag
-# that ``optimum`` finds at the run's water speed.
-pose_deg: [5.0, 1.45, -5.0, -5.0, -2.32, 5.0, 5.0]

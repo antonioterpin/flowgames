@@ -54,6 +54,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBusLock,
@@ -63,7 +64,7 @@ from flowgames.can import (
 )
 from flowgames.utils import synchronized
 
-from .config import ActuatorConfigKstx06Plus
+from .config import FOIL_JOINT_NODES, ActuatorConfigKstx06Plus
 from .protocol import (
     ANGLE_TAG,
     BROADCAST_ADDRESS,
@@ -665,6 +666,14 @@ class ActuatorKstx06Plus(Actuator):
 
         targets = self._to_targets(command)
         with self._state:
+            if self.config.wall_limit_mm is not None:
+                candidate = self._targets | targets
+                pose = [candidate[n] * self._signs[n] for n in FOIL_JOINT_NODES]
+                if not tip_within_limit(pose, self.config.wall_limit_mm):
+                    raise ValueError(
+                        "Requested foil pose exceeds wall_limit_mm "
+                        f"({self.config.wall_limit_mm} mm)."
+                    )
             self._targets.update(targets)
         if wait and targets:
             self._wait_until_reached(targets)

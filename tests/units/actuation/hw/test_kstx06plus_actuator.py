@@ -133,6 +133,21 @@ def _commands(
     return commands
 
 
+@pytest.mark.parametrize("direction", [-1.0, 1.0])
+def test_tip_limit_rejects_partial_command_without_changing_targets(
+    make_actuator: Callable[..., ActuatorKstx06Plus], direction: float
+) -> None:
+    """Validate the complete geometric target before accepting any joint."""
+    actuator = make_actuator(wall_limit_mm=25.0)
+    actuator.apply({0: direction})
+    before = dict(actuator._targets)
+    with pytest.raises(ValueError, match="wall_limit_mm"):
+        actuator.apply({node: direction for node in NODES[1:]})
+    assert actuator._targets == before, "Rejected commands must be atomic"
+    actuator.apply(dict.fromkeys(NODES, 0.0))
+    assert all(t == 0.0 for t in actuator._targets.values()), "Neutral is valid"
+
+
 def _wait_until(
     predicate: Callable[[], bool], what: str, timeout: float = 2.0
 ) -> None:

@@ -83,6 +83,48 @@ def convert_reset_spec_dicts_to_cmd(
     return converted_spec
 
 
+def reset_input_keys(
+    spec: list[list[tuple[str, FlowGamesCmd]]],
+) -> dict[str, set[str]]:
+    """Collect agent inputs referenced by reset command data."""
+    required: dict[str, set[str]] = {}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            if "from_agent" in value:
+                if set(value) != {"from_agent", "key"} or not all(
+                    isinstance(v, str) and v for v in value.values()
+                ):
+                    raise ValueError(
+                        "Reset inputs require from_agent and key strings"
+                    )
+                required.setdefault(value["from_agent"], set()).add(
+                    value["key"]
+                )
+            else:
+                for child in value.values():
+                    visit(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                visit(child)
+
+    for stage in spec:
+        for _, command in stage:
+            visit(command.data)
+    return required
+
+
+def resolve_reset_inputs(value: Any, inputs: dict[str, dict[str, Any]]) -> Any:
+    """Substitute submitted agent inputs into reset command data."""
+    if isinstance(value, dict):
+        if "from_agent" in value:
+            return inputs[value["from_agent"]][value["key"]]
+        return {k: resolve_reset_inputs(v, inputs) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(resolve_reset_inputs(v, inputs) for v in value)
+    return value
+
+
 def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
     config: dict | str,
     agents_config: AgentsConfig,
@@ -368,6 +410,12 @@ def config_validation(  # noqa: PLR0912, PLR0915 - ordered validation
                         f"'fn' must be callable, "
                         f"got {type(data['fn'])}."
                     )
+
+    reset_keys = reset_input_keys(
+        convert_reset_spec_dicts_to_cmd(config["reset_spec"])
+    )
+    if unknown := reset_keys.keys() - agents_config.agents.keys():
+        raise ValueError(f"Reset inputs name unknown agents: {sorted(unknown)}")
 
     # Validate filters_config if provided
     if "filters_config" in config:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -66,8 +67,10 @@ def _feedback(**flags: Any) -> dict[str, Any]:
     return feedback
 
 
+@pytest.mark.parametrize("episodes", [1, 2])
 def test_oracle_drives_the_sine_and_exits_at_run_end(
     monkeypatch: pytest.MonkeyPatch,
+    episodes: int,
 ) -> None:
     """One offset-sine action per step, phase at the env rate, clean end."""
     config = build_oracle_agent_config(
@@ -87,7 +90,7 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
         "run_done": True,
     }
     client = FakePortalClient(
-        [_feedback(), *feedbacks], exhausted_feedback=run_over
+        [_feedback(), *feedbacks] * episodes, exhausted_feedback=run_over
     )
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
 
@@ -102,15 +105,48 @@ def test_oracle_drives_the_sine_and_exits_at_run_end(
     expected = [
         _BIAS + _AMP * math.sin(2.0 * math.pi * _FREQ_HZ * step / steps_hz)
         for step in range(_STEPS + 1)
-    ]
+    ] * episodes
     sent = [
         float(np.ravel(action["actions"]["cylinder.speed_command"])[0])
         for action in client.actions
     ]
     assert sent == pytest.approx(expected, abs=1e-6), (
         "The commanded sequence must be the offset sine sampled once per "
-        "env step at the polling rate."
+        "env step at the polling rate, restarting at phase zero each episode."
     )
+
+
+def test_oracle_statistics_exclude_the_repeated_terminal_reward(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only fresh rewards contribute to the episode mean and step count."""
+    config = build_oracle_agent_config(
+        observations=frozenset({"torque.filtered"}),
+        flow_shape=_FLOW_SHAPE,
+        sine=SineSpec(amp=_AMP, bias=_BIAS, freq_hz=_FREQ_HZ),
+    )
+    client = FakePortalClient(
+        [
+            _feedback(),
+            _feedback(reward=2.0),
+            _feedback(reward=6.0),
+            _feedback(episode_done=True, ready=False),
+        ],
+        exhausted_feedback=_feedback(run_done=True, ready=False),
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    logger = MagicMock()
+    monkeypatch.setattr("experiments.shared.agents.oracle.logger", logger)
+
+    launch_oracle_agent(
+        config,
+        build_agents_config(frozenset({"torque.filtered"})),
+        NETWORK_CONFIG,
+    )
+
+    assert "mean per-step reward +2.7500 over 3 steps" in (
+        logger.info.call_args_list[0].args[0]
+    ), "Count the reset reward and exclude the repeated terminal reward"
 
 
 def test_v0_process_configs_wire_the_oracle() -> None:

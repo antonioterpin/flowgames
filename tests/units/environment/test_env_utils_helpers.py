@@ -18,6 +18,8 @@ from flowgames.environment.utils import (
     compile_environment_filters,
     convert_reset_spec_dicts_to_cmd,
     prepare_video,
+    reset_input_keys,
+    resolve_reset_inputs,
 )
 
 
@@ -211,3 +213,23 @@ def test_compile_filters_skips_a_topic_with_no_filters() -> None:
     assert (
         "torque" not in compiled
     ), f"A topic with no filters must be absent, got {compiled}"
+
+
+def test_reset_inputs_resolve_nested_command_data() -> None:
+    """Collect each agent's required keys and preserve reusable templates."""
+    data = {
+        "target": [{"from_agent": "A", "key": "pose"}],
+        "duration": {"from_agent": "B", "key": "settle"},
+    }
+    command = FlowGamesCmd(command="configure", data=data)
+    assert reset_input_keys([[("device", command)]]) == {
+        "A": {"pose"},
+        "B": {"settle"},
+    }, "Collect all referenced keys"
+    assert resolve_reset_inputs(
+        data, {"A": {"pose": [0.1]}, "B": {"settle": 2.0}}
+    ) == {"target": [[0.1]], "duration": 2.0}, "Substitute nested values"
+    assert data["duration"] == {
+        "from_agent": "B",
+        "key": "settle",
+    }, "Keep the template reusable"

@@ -239,6 +239,9 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             angle is within this many degrees of it.
         startup_timeout_s: Upper bound on each wait during startup, such as
             for every joint's first telemetry.
+        wall_limit_mm: Maximum lateral displacement of the final link tip
+            for a requested pose. ``None`` disables this constraint.
+            Requires all foil joints so the full pose can be checked.
     """
 
     actuation_mode: ActuationMode = "position"
@@ -255,6 +258,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     wait_timeout_s: float = 2.0
     position_tolerance_deg: float = 0.25
     startup_timeout_s: float = 2.0
+    wall_limit_mm: float | None = None
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters.
@@ -277,6 +281,12 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, nodes)
+        if self.wall_limit_mm is not None:
+            _require_positive_finite(self.wall_limit_mm, "wall_limit_mm")
+            if set(nodes) != set(FOIL_JOINT_NODES):
+                raise ValueError(
+                    "wall_limit_mm requires all foil joints to validate poses."
+                )
         for field, ceiling, ceiling_name in (
             (
                 "max_angle_deg",

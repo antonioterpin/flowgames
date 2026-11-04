@@ -1,6 +1,6 @@
-"""Every registered open-loop solver finds a known optimum (incl. multi-team).
+"""Objective-based open-loop solvers find known single- and multi-team optima.
 
-Exercises all four registered solvers and the multi-team / bilevel machinery:
+Exercises objective-based solvers and multi-team / bilevel optimization:
 
 - GridSolver on a single team over the resonant benchmark's (freq, amp) grid
   (objective given by ``resonant_drag_law`` directly, no per-trial subprocess).

@@ -1,0 +1,97 @@
+"""Tests for foil-specific BEACON configuration and actuator constraints.
+
+Check joint limits, shared solver settings and target clearance.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from experiments.open_loop_optimization.foil_v1 import (
+    config as foil_config,
+)
+from experiments.shared.composition import load_shared_config
+from flowgames.actuation.hw.kstx06plus.config import (
+    JOINT_ANGLE_LIMIT_DEG,
+)
+from flowgames.actuation.shared.kstx06plus import tip_within_limit
+from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
+
+
+def test_the_configuration_searches_the_seven_joints_within_their_ceiling(
+    tmp_path: Path,
+) -> None:
+    """Configure seven bounded joint angles and lift/drag outputs."""
+    config = foil_config.beacon_config(tmp_path)
+
+    assert config.params == {
+        f"joint_{i}": {
+            "low": -JOINT_ANGLE_LIMIT_DEG,
+            "high": JOINT_ANGLE_LIMIT_DEG,
+        }
+        for i in range(1, 8)
+    }, f"Expected seven bounded joint parameters, got {config.params}"
+    assert config.outputs == [
+        "lift_mn",
+        "drag_mn",
+    ], f"Expected lift and drag outputs, got {config.outputs}"
+
+    defaults = load_shared_config("beacon")
+    assert config.budget == defaults["budget"], "Shared search budget"
+    assert config.init_size == defaults["init_size"], "Shared initial sample"
+    assert (
+        config.numerics.pool_bucket == defaults["numerics"]["pool_bucket"]
+    ), "Shared numerical settings"
+
+
+@pytest.mark.parametrize(
+    ("angle", "admitted"),
+    [(0.0, True), (5.0, False), (-5.0, False)],
+    ids=["neutral", "all-plus-5", "all-minus-5"],
+)
+def test_a_pose_is_admissible_within_the_configured_clearance(
+    angle: float, admitted: bool
+) -> None:
+    """Reject poses at all-positive or all-negative joint limits."""
+    verdict = bool(
+        tip_within_limit(
+            np.full((1, 7), angle), foil_config.load_foil_config().wall_limit_mm
+        )[0]
+    )
+
+    assert verdict is admitted, (
+        f"Every joint at {angle:+} deg must be "
+        f"{'admitted' if admitted else 'refused'}"
+    )
+
+
+def test_search_bounds_use_the_actuator_configuration(tmp_path: Path) -> None:
+    """Narrowed joint limits apply to candidate generation as well as motion."""
+    foil = foil_config.load_foil_config(max_angle_deg=2.0, wall_limit_mm=12.0)
+    config = foil_config.beacon_config(tmp_path, foil=foil)
+    assert all(
+        b == {"low": -2.0, "high": 2.0} for b in config.params.values()
+    ), "Configured joint bounds"
+    poses = np.full((2, 7), 2.0)
+    poses[1] *= -1
+    assert not tip_within_limit(
+        poses, foil.wall_limit_mm
+    ).any(), "Configured clearance"
+
+
+def test_the_wall_judges_each_pose_by_link_7s_tip() -> None:
+    """Admissibility matches the lateral tip limit on both sides of center."""
+    poses = np.random.default_rng(0).uniform(-5.0, 5.0, size=(2000, 7))
+
+    verdicts = tip_within_limit(poses, 20.0)
+
+    expected = np.abs(link_tip_mm(poses)[:, 1]) <= 20.0
+    assert np.array_equal(
+        verdicts, expected
+    ), "Admissibility must match the lateral tip displacement"
+    assert (
+        0 < (~verdicts).sum() < len(poses)
+    ), "The 20 mm constraint must accept some poses and reject others"

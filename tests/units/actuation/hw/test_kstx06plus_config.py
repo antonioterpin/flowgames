@@ -49,6 +49,20 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
+@pytest.mark.parametrize("limit", [0.0, -1.0, math.inf, math.nan, True])
+def test_tip_limit_rejects_invalid_values(limit: float) -> None:
+    """A configured clearance must be positive and finite."""
+    with pytest.raises(ValueError, match="wall_limit_mm"):
+        _config(wall_limit_mm=limit)
+
+
+def test_tip_limit_requires_a_complete_foil() -> None:
+    """Unknown joint angles cannot be used to validate a complete pose."""
+    with pytest.raises(ValueError, match="all foil joints"):
+        _config(joint_nodes=(101,), joint_signs=None, wall_limit_mm=25.0)
+    assert _config(wall_limit_mm=None).wall_limit_mm is None, "Optional limit"
+
+
 def test_config_defaults_to_position_mode() -> None:
     """A config that names no mode is in position mode, the only one."""
     assert (

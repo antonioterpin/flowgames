@@ -52,6 +52,7 @@ class FakePortalClient:
         self._exhausted_feedback = exhausted_feedback
         self.actions: list[dict[str, Any]] = []
         self.calls: list[str] = []
+        self.reset_inputs: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
 
     def connect(self, timeout: float | None = None) -> bool:
@@ -71,6 +72,14 @@ class FakePortalClient:
         if advance is not None and self._clock is not None:
             self._clock["value"] = float(advance)
         return FakeFuture(feedback)
+
+    def prepare_episode(
+        self, agent_id: str, options: dict[str, Any]
+    ) -> FakeFuture:
+        """Record the reset inputs before initial observation polling."""
+        self.calls.append("prepare_episode")
+        self.reset_inputs.append((agent_id, options))
+        return FakeFuture(True)
 
     def perform_action(self, action: dict[str, Any]) -> FakeFuture:
         """Record the raw action dict and resolve to success."""

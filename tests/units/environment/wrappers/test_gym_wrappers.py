@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.environment.types import FlowGamesFeedback
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gym_env import FlowGamesGymEnv
 from flowgames.environment.wrappers.gym_env.make_gym import (
@@ -327,7 +328,11 @@ def test_reset_returns_valid_observation(monkeypatched_env: Any) -> None:
     assert obs["pressure"].shape == (
         1,
     ), f"pressure must follow its configured shape, got {obs['pressure'].shape}"
-    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+    assert info == {
+        "reward": 1.0,
+        "episode_started_s": None,
+        "episode_elapsed_s": None,
+    }, "Expose the initial sample reward and episode origin"
 
 
 def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
@@ -345,7 +350,39 @@ def test_reset_accepts_a_seed(monkeypatched_env: Any) -> None:
         "velocity",
         "pressure",
     }, f"Seeding must not alter what reset returns, got {set(obs)}"
-    assert info == {}, f"reset() carries no info in these wrappers, got {info}"
+    assert info == {
+        "reward": 1.0,
+        "episode_started_s": None,
+        "episode_elapsed_s": None,
+    }, "Expose the initial sample reward and episode origin"
+
+
+def test_environment_timing_reaches_reset_and_step(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+) -> None:
+    """Both wrappers preserve environment timing through terminal repeats."""
+    first, second = make_ready_feedback(), make_ready_feedback()
+    first.update(episode_started_s=100.0, episode_elapsed_s=0.2)
+    second.update(episode_started_s=100.0, episode_elapsed_s=1.4)
+    terminal = {**second, "ready": False, "episode_done": True}
+    env = build_env([first, second, terminal])
+    _, initial = env.reset()
+    assert initial["episode_elapsed_s"] == 0.2, "Keep reset delivery timing"
+    action = {
+        "propeller_speeds": np.array([1, 2, 0], dtype=np.int64),
+        "steering": np.array([0.0], dtype=np.float32),
+        "expert_selector": 1,
+    }
+    _, _, _, measured = _unpack_step(env.step(action), spec)
+    _, _, done, repeated = _unpack_step(env.step(action), spec)
+    assert measured == {
+        "episode_started_s": 100.0,
+        "episode_elapsed_s": 1.4,
+    }, "Keep the environment's clock rather than timing client polls"
+    assert done, "The terminal delivery ends the episode"
+    assert repeated == measured, "Terminal repeats keep sample timing"
 
 
 def test_step_accepts_valid_action(
@@ -751,3 +788,54 @@ def test_reset_raises_run_done_when_the_run_is_over(
     env.reset()
     with pytest.raises(FlowGamesRunDoneError):
         env.reset()
+
+
+def test_finish_run_acknowledges_shutdown_without_reset_or_action(
+    monkeypatched_env: Any,
+) -> None:
+    """A finite agent stops explicitly, even before its episode budget ends."""
+    env = monkeypatched_env
+    env._client.finish_run = MagicMock(return_value=None)
+    env._rpc_result = MagicMock(return_value=None)
+    env.poll_observations = MagicMock(
+        side_effect=[
+            FlowGamesFeedback(
+                ready=False, observation=None, reward=None, episode_done=True
+            ),
+            FlowGamesFeedback(
+                ready=False, observation=None, reward=None, run_done=True
+            ),
+        ]
+    )
+    env.reset = MagicMock()
+    env.finish_run()
+    env._client.finish_run.assert_called_once_with()
+    assert (
+        env.poll_observations.call_count == 2
+    ), "Acknowledge run_done, not just episode_done"
+    env.reset.assert_not_called()
+    assert env._client.actions == [], "Completion does not move actuators"
+
+
+def test_finish_after_observed_shutdown_does_not_repeat_rpc(
+    monkeypatched_env: Any,
+) -> None:
+    """The server may already be closing after run_done was acknowledged."""
+    env = monkeypatched_env
+    env._run_done = True
+    env._client.finish_run = MagicMock()
+    env.finish_run()
+    env._client.finish_run.assert_not_called()
+
+
+def test_reset_submits_inputs_before_polling(monkeypatched_env: Any) -> None:
+    """The environment receives candidate inputs before readiness polling."""
+    env = monkeypatched_env
+    env.reset(options={"pose": [0.1, -0.2]})
+    assert env._client.calls[:2] == [
+        "prepare_episode",
+        "get_obs",
+    ], "Submit before polling"
+    assert env._client.reset_inputs == [
+        ("agent_0", {"pose": [0.1, -0.2]})
+    ], "Preserve reset inputs"

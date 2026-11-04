@@ -33,11 +33,27 @@ from experiments.open_loop_optimization.shared.solvers.optuna import (
     OptunaSolverConfig,
 )
 
+
+def _beacon_config(**kwargs: Any) -> Any:
+    """Load the BEACON configuration when the solver is selected."""
+    from .beacon import BeaconSolverConfig  # noqa: PLC0415 - lazy JAX import
+
+    return BeaconSolverConfig(**kwargs)
+
+
+def _beacon_solver(cfg: Any, **kwargs: Any) -> Solver:
+    """Load BEACON when selected."""
+    from .beacon import BeaconSolver  # noqa: PLC0415 - lazy JAX import
+
+    return BeaconSolver(cfg, **kwargs)
+
+
 SOLVERS: dict[str, Callable[..., Solver]] = {
     GridSolver.name: GridSolver,
     OptunaSolver.name: OptunaSolver,
     NestedOptunaSolver.name: NestedOptunaSolver,
     GridXOptunaSolver.name: GridXOptunaSolver,
+    "beacon": _beacon_solver,
 }
 
 SOLVER_CONFIGS: dict[str, Callable[..., Any]] = {
@@ -45,6 +61,7 @@ SOLVER_CONFIGS: dict[str, Callable[..., Any]] = {
     OptunaSolver.name: OptunaSolverConfig,
     NestedOptunaSolver.name: NestedOptunaSolverConfig,
     GridXOptunaSolver.name: GridXOptunaSolverConfig,
+    "beacon": _beacon_config,
 }
 
 # Solvers whose ``run()`` is actually implemented. The set is kept as
@@ -57,6 +74,7 @@ IMPLEMENTED_SOLVERS: frozenset[str] = frozenset(
         OptunaSolver.name,
         GridXOptunaSolver.name,
         NestedOptunaSolver.name,
+        "beacon",
     }
 )
 

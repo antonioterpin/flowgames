@@ -147,6 +147,34 @@ Registered solvers:
 | `optuna`        | Single-level Optuna optimisation of the objective team. |
 | `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
 | `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
+| `beacon` | Novelty search over bounded grid parameters and one or more named evaluator outputs. |
+
+BEACON uses the same `run(evaluator)` interface and solver registry.
+The `beacon` preset requires parameter bounds (`solver.params`) and the
+score names to explore (`solver.outputs`). Output names must be nonempty
+and distinct. The evaluator controls whether each measurement uses a
+new experiment process or another episode in the running experiment.
+The foil agent keeps the devices running between evaluations, so the load
+cell tares once before the flow starts. See
+[BEACON on the morphing foil](#beacon-on-the-morphing-foil).
+
+For a drag-only search, set `solver.outputs=[drag_mn]` and provide an
+evaluator returning `{"drag_mn": measured_drag}`. Add other measurement
+names to explore their joint outcomes. The model dimension follows this
+list; parameter and output dimensions are independent. Every configured
+output must be finite for a trial to enter the model. An incomplete trial
+is still recorded and counts toward the budget.
+
+Boundary geometry is available independently through
+`flowgames.geometry.boundary.find_boundary(points)`, for point clouds in two
+or more dimensions. It returns boundary faces, enclosed area or volume in
+the input units, and connectivity and convex-hull checks. In two dimensions,
+vertices follow the boundary loop; in higher dimensions, faces describe the
+surface. The foil report adds lift/drag plots and trial metadata. Searches
+in other dimensions also produce trial records, predictions and
+metrics. Joint posterior sampling builds a covariance matrix over candidates
+and outputs, so larger output spaces
+may require a smaller `candidate_pool_size` to fit available memory.
 
 All solvers share the same `Evaluator` interface
 (`dict[team, score]`), so swapping solvers never touches `run_one` or
@@ -366,7 +394,7 @@ dispatchable until its `run()` is done.
      `OmegaConf.update`.
    - Dumps the resolved config to a scratch YAML.
    - Runs `run_one <cfg.yaml>` as a subprocess with captured
-     stdout/stderr, fresh ports, and its own goggles socket path
+     stdout/stderr, fresh ports, and its own logging socket path
      derived from `GOGGLES_SOCKET`.
 3. `run_one` loads the YAML, resolves the team definitions
    (`teams_from_config`), builds the base configs, installs per-team
@@ -378,10 +406,8 @@ dispatchable until its `run()` is done.
    `__FLOWGAMES_TEAM_SCORES__ {"team_cyl": 0.42, ...}`.
 5. The evaluator parses the marker from captured stdout and returns
    `dict[team_agent_id, score]` to the solver as soon as the trial
-   process exits. Everything else -- per-step rewards, per-episode
-   scores, timing--streams to W&B as normal: the trial's goggles host
-   keeps syncing those runs in the background while the solver moves
-   on to the next point. No result JSON is written to disk.
+   process exits. Pending uploads continue in the background while
+   the solver evaluates the next point.
 
 ## Logged signals
 
@@ -398,14 +424,85 @@ dispatchable until its `run()` is done.
   with `{trial_id, params, scores}` per line for offline NE /
   bimatrix analysis.
 
-## Relevant files
+## BEACON on the morphing foil
 
-- [`run.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run.py)--Hydra entry point + solver dispatcher.
-- [`run_one.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/run_one.py)--atomic trial: env lifecycle,
-  per-team reward accumulation, stdout marker.
-- [`base_configs.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/base_configs.py)--`TeamSpec` /
-  `MotorSpec` + `build_base_configs(teams)`.
-- [`evaluator.py`](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/open_loop_optimization/setup_v1/evaluator.py)--thin wrapper that re-exports `make_evaluator` from `src/experiments/open_loop_optimization/shared/evaluator.py`; handles subprocess shell-out, dotted-path overrides, and stdout parsing.
-- [`solvers/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/shared/solvers/)--`Solver` protocol and implementations.
-- [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/)--team presets.
-- [`configs/solver/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/solver/)--solver presets.
+BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) varies the
+seven joint angles of the KSTX06plus foil to explore achievable lift and
+drag. It selects poses by predicted novelty and estimates the boundary
+of the sampled force values.
+
+The search starts with `init_size` Latin-hypercube poses and evaluates up
+to `budget` poses in total. Each subsequent iteration:
+
+1. Fits a two-output Gaussian process to lift and drag using JAX.
+2. Samples the joint posterior over admissible, unmeasured candidates
+   from a pool of `candidate_pool_size` random grid poses.
+3. Evaluates the pose with the largest average distance to its `novelty_k`
+   nearest denoised outcomes, scaled by each output's standard deviation.
+
+Joint angles follow the actuator's `max_angle_deg` configuration, with
+grid spacing set by `grid_step` in degrees. The shared
+[`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
+sets `wall_limit_mm`, the maximum lateral distance from the final link tip
+to the channel centerline. Both actuator backends validate requested poses
+against this limit, and BEACON uses the same check to filter candidates.
+Clearance is checked at each target pose.
+
+Simulation and hardware use the same entry point:
+
+```bash
+# Simulation
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run agent=beacon
+
+# Hardware
+FLOWGAMES_SIM=false uv run python -m \
+  experiments.foil_control.setup_v1.run agent=beacon
+```
+
+Each proposed pose runs for one episode. The load cell tares at startup.
+The agent supplies the pose through `env.reset(options={"pose": ...})`.
+Reset moves the joints, sets propeller speeds and waits `reset_settle_s`
+before starting measurement. The entire episode, including its initial
+observation, contributes to the force statistics. The repeated terminal
+sample is excluded. `max_steps_per_episode` controls episode length.
+
+`BeaconSolver.suggest(trials, pending)` selects the next candidate.
+`observe(proposal, scores)` returns a
+completed trial. Pending proposals are excluded from later suggestions and
+count toward the budget; model-based selection waits for the initial sample.
+This allows callers to schedule evaluations independently. The standard
+`run(evaluator)` method uses these functions sequentially and logs each result.
+The evaluator holds each proposed pose until the environment ends the
+episode. It returns the mean reward; force statistics support the
+multi-output search. Other experiments can summarize the reward trajectory.
+
+Search and numerical defaults are defined in the shared
+[`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
+which both the solver and agent presets compose.
+Override settings with `agent.<name>=<value>`, including
+`agent.candidate_pool_size=<count>` and `agent.numerics.pool_bucket=<count>`.
+Device overrides such as `+foil.wall_limit_mm=<distance>` and
+`+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
+The run's `obs_polling_freq` sets the observation polling rate.
+
+With `storage.enabled=true`, the output directory contains `log.jsonl`,
+boundary and growth reports under `artifacts/`, and plots under `images/`.
+`trials.jsonl` contains the solver records for analysis and replay.
+
+### Hold a static foil pose
+
+Use `agent=static` to hold the seven angles in `agent.pose_deg` for each
+episode:
+
+```bash
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run agent=static
+```
+
+The static preset runs the shared sinusoidal controller with zero amplitude
+and a separate constant bias for each joint. Reset moves the foil to that
+pose and waits `reset_settle_s` before measurement begins. The episode summary
+includes the initial reward and every subsequent measurement, excluding the
+repeated terminal reward. Override `agent.pose_deg` to select another pose
+and `agent.max_episodes` to set the number of episodes.
