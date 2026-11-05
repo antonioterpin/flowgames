@@ -478,6 +478,7 @@ def build_unsteady_search_agent_config(
         )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "actuator_node": Nodes.FOIL,
         "forces_topic": Topics.LOADCELL_FORCES,
         "joints_topic": Topics.FOIL_JOINT_ANGLES,
         "reject_deg": reject_deg,

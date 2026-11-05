@@ -84,14 +84,16 @@ def test_a_range_outside_the_joints_travel_is_refused(
 
 def test_a_campaign_may_model_two_other_outputs(tmp_path: Path) -> None:
     """The unsteady search models the logs of lift's and drag's spreads."""
-    config = campaign.beacon_config(tmp_path, outputs=campaign.SPREAD_OUTPUTS)
+    config = foil_config.beacon_config(
+        tmp_path, outputs=foil_config.SPREAD_OUTPUTS
+    )
 
     assert config.outputs == [
         "lift_log_spread",
         "drag_log_spread",
     ], f"BEACON models the spreads' logs, got {config.outputs}"
     assert (
-        config.params == campaign.joint_box()
+        config.params == foil_config.joint_box()
     ), f"The same box, got {config.params}"
 
 
@@ -162,7 +164,7 @@ def test_lift_spread_scores_each_outcome_by_lifts_spread_alone() -> None:
     """Each outcome's log of lift's spread; drag's is modelled, not scored."""
     outcomes = np.array([[1.0, 5.0], [2.0, -3.0], [0.5, 9.0]])
 
-    score = campaign.lift_spread(outcomes)
+    score = foil_config.lift_spread(outcomes)
 
     assert score == pytest.approx([1.0, 2.0, 0.5]), f"Got {score}"
 
@@ -178,7 +180,7 @@ def test_a_search_for_lifts_spread_leaves_out_an_episode_without_one(
     rejected = {"count": 0}
 
     def evaluate(params: dict[str, float]) -> dict[str, float]:
-        pose = np.array([params[j] for j in campaign.JOINTS])
+        pose = np.array([params[j] for j in foil_config.JOINTS])
         if not rejected["count"]:
             rejected["count"] += 1
             return {"lift_log_spread": math.nan, "drag_log_spread": math.nan}
@@ -187,9 +189,9 @@ def test_a_search_for_lifts_spread_leaves_out_an_episode_without_one(
             "drag_log_spread": float(-pose[1] / 5.0),
         }
 
-    settings = campaign.beacon_config(
+    settings = foil_config.beacon_config(
         tmp_path,
-        outputs=campaign.SPREAD_OUTPUTS,
+        outputs=foil_config.SPREAD_OUTPUTS,
         budget=7,
         init_size=4,
         candidate_pool_size=200,
@@ -197,7 +199,7 @@ def test_a_search_for_lifts_spread_leaves_out_an_episode_without_one(
     )
     result = BeaconSolver(
         settings,
-        objective=campaign.OBJECTIVES["lift_spread"],
+        objective=foil_config.OBJECTIVES["lift_spread"],
         objective_name="lift_spread",
     ).run(evaluate)
 
@@ -211,7 +213,8 @@ def test_a_search_for_lifts_spread_leaves_out_an_episode_without_one(
         "lift_spread"
     }, f"Picked by lift's spread, got {[t.extra for t in picks]}"
     assert all(
-        set(t.extra["predicted"]) == set(campaign.SPREAD_OUTPUTS) for t in picks
+        set(t.extra["predicted"]) == set(foil_config.SPREAD_OUTPUTS)
+        for t in picks
     ), f"Drawn from the spreads' logs, got {[t.extra for t in picks]}"
     assert all(
         t.trial_id.startswith("lift_spread_") for t in picks
