@@ -3,9 +3,10 @@
 In simulation the KSTX06plus is replaced by this twin. It takes the same
 config and commands as the hardware driver and moves the same way: each
 command sets a target, and every ``SETPOINT_PERIOD_S`` a tick thread steps
-each joint's online trajectory generator toward its target, within that
-joint's velocity and acceleration limits. Its feedback is the generator's
-angles, a servo that tracks its setpoint perfectly.
+the joints' online trajectory generator toward their targets, together,
+within each joint's velocity and acceleration limits; with the soft wall,
+each tick's pose is kept within it. Its feedback is the angles sent, a
+servo that tracks its setpoint perfectly.
 
 The twin works in geometric degrees throughout, the kinematics' frame, so
 it never applies the joints' direction signs; its config, shared with the
@@ -39,7 +40,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_wall import SoftWall
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -89,12 +90,13 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         self._motion = [
             trajectory.MotionState(position=0.0, velocity=0.0)
         ] * N_JOINTS
+        self._guarded_setpoints = (0.0,) * N_JOINTS
         self._stopped = False
 
         # The neutral foil, pushed before the tick starts so that no
         # command can overtake it.
-        self._pushed_angles = (0.0,) * N_JOINTS
-        self._push(self._pushed_angles)
+        self._pushed_setpoints = (0.0,) * N_JOINTS
+        self._push(self._pushed_setpoints)
         self._tick_stop = threading.Event()
         self._tick_thread = threading.Thread(
             target=self._tick_loop,
@@ -258,11 +260,12 @@ class ActuatorSimKstx06Plus(ActuatorSim):
     # The tick
     # ------------------------------------------------------------------ #
     def _tick_loop(self) -> None:
-        """Steps every joint once per setpoint period; pushes when one moved.
+        """Steps the joints once per setpoint period; pushes when one moved.
 
         Ticks are scheduled against a running deadline, as the hardware's
         TX thread is, so the motion does not drift; each tick is one
-        generator step.
+        generator step, the joints together, and its pose is kept within
+        the soft wall, as on the hardware.
         """
         consecutive_errors = 0
         next_tick = time.perf_counter()
@@ -273,19 +276,21 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             if self._tick_stop.wait(next_tick - now):
                 return
             with self._state:
-                self._motion = [
-                    trajectory.step(motion, target, limits, SETPOINT_PERIOD_S)
-                    for motion, target, limits in zip(
-                        self._motion, self._targets, self._limits
-                    )
-                ]
-                angles = tuple(motion.position for motion in self._motion)
+                trajectory_states, guarded_setpoints = step_pose(
+                    self._motion,
+                    self._targets,
+                    self._limits,
+                    SETPOINT_PERIOD_S,
+                    wall=self._soft_wall,
+                )
+                self._motion = list(trajectory_states)
+                self._guarded_setpoints = guarded_setpoints
                 self._state.notify_all()
-            if angles == self._pushed_angles:
+            if guarded_setpoints == self._pushed_setpoints:
                 continue
             try:
-                self._push(angles)
-                self._pushed_angles = angles
+                self._push(guarded_setpoints)
+                self._pushed_setpoints = guarded_setpoints
                 consecutive_errors = 0
             except Exception as exc:  # the channel went away or failed
                 consecutive_errors += 1
@@ -295,13 +300,13 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                         f"#{consecutive_errors}: {exc}"
                     )
 
-    def _push(self, angles: tuple[float, ...]) -> None:
-        """Pushes the joint angles and the foil's shape to the channel.
+    def _push(self, guarded_setpoints: tuple[float, ...]) -> None:
+        """Pushes the guarded joint setpoints and foil shape to the channel.
 
         Does nothing when no channel is configured.
 
         Args:
-            angles: The joint angles, geometric degrees.
+            guarded_setpoints: The joint setpoints, in geometric degrees.
         """
         if settings.CHANNEL_RPC is None:
             return
@@ -310,16 +315,16 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                 settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
             )
         self._channel_client.set_actuators(
-            {self.config.name: shape_payload(angles)}
+            {self.config.name: shape_payload(guarded_setpoints)}
         )
 
     # ------------------------------------------------------------------ #
     # Feedback, mode, lifecycle
     # ------------------------------------------------------------------ #
     def _get_feedback(self) -> np.ndarray:
-        """Each joint's angle, geometric degrees, shape ``(7,)``."""
+        """Latest guarded joint setpoints, in geometric degrees, shape (7,)."""
         with self._state:
-            return np.array([motion.position for motion in self._motion])
+            return np.array(self._guarded_setpoints)
 
     def set_mode(self, mode: str) -> None:
         """Sets the actuation mode.

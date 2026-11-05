@@ -2,18 +2,19 @@
 
 Scaling preserves joint-angle ratios. Projection minimizes the change in
 joint angles subject to clearance and joint limits. Both methods constrain
-the final link tip at the target pose.
+the final link tip at the target pose. Streamed setpoints are also scaled
+to satisfy the clearance limit.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize
 
+from flowgames.actuation.shared import trajectory
 from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
 from flowgames.logging import log_value, logging_state
 
@@ -47,7 +48,7 @@ def _validated_pose(
     if (
         isinstance(wall_limit_mm, bool)
         or not isinstance(wall_limit_mm, (int, float))
-        or not math.isfinite(wall_limit_mm)
+        or not np.isfinite(wall_limit_mm)
         or wall_limit_mm <= 0
     ):
         raise ValueError(
@@ -208,6 +209,7 @@ class SoftWall:
         self._wall_limit_mm = wall_limit_mm
         self._logger = logger
         self._scaled_yet = False
+        self._held_yet = False
         self._wall_violation = wall_violation
         self._max_angle_deg = max_angle_deg
 
@@ -258,3 +260,49 @@ class SoftWall:
                 f"Episode metric: {self._name}/wall_scale."
             )
         return pose, factor
+
+    def guard(
+        self, joint_angles_deg: Sequence[float] | np.ndarray
+    ) -> tuple[np.ndarray, float]:
+        """Constrain a streamed pose and report the first correction."""
+        pose, factor = scale_into_wall(joint_angles_deg, self._wall_limit_mm)
+        if factor < 1.0 and not self._held_yet:
+            self._held_yet = True
+            self._logger.info(
+                f"Scaled setpoint pose by {factor:.3f} to satisfy "
+                f"wall_limit_mm={self._wall_limit_mm:g} mm."
+            )
+        return pose, factor
+
+
+def step_pose(
+    states: Sequence[trajectory.MotionState],
+    targets: Sequence[float],
+    limits: Sequence[trajectory.MotionLimits],
+    dt: float,
+    *,
+    wall: SoftWall | None,
+    joint_signs: Sequence[float] | None = None,
+) -> tuple[tuple[trajectory.MotionState, ...], tuple[float, ...]]:
+    """Advance synchronized joint motion and guard the emitted pose.
+
+    Inputs are ordered by geometric joint index. Hardware supplies mounting
+    signs to convert its wire angles for clearance checks; simulation uses
+    geometric angles directly. The returned trajectory states hold positions
+    and velocities before clearance correction. The returned setpoints are
+    the positions after that correction.
+    """
+    trajectory_states = trajectory.step_together(states, targets, limits, dt)
+    trajectory_positions = tuple(state.position for state in trajectory_states)
+    guarded_setpoints = trajectory_positions
+    if wall is not None and trajectory_positions:
+        signs = (
+            np.ones(len(trajectory_positions))
+            if joint_signs is None
+            else np.asarray(joint_signs)
+        )
+        guarded_pose, _ = wall.guard(np.asarray(trajectory_positions) * signs)
+        guarded_setpoints = tuple(
+            float(angle) for angle in guarded_pose * signs
+        )
+    return trajectory_states, guarded_setpoints

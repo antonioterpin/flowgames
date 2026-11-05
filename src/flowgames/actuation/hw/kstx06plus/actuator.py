@@ -12,10 +12,11 @@ thread that calls ``stop()``. It attempts a bounded return to neutral before
 braking the joints. The TX thread
 (:meth:`ActuatorKstx06Plus._tx_loop`) sends every commanded joint's next
 setpoint as an ``_SA_`` frame once per ``SETPOINT_PERIOD_S``. ``apply()``
-only stores targets; each tick, the joint's online trajectory generator
-(:mod:`flowgames.actuation.shared.trajectory`) steps the setpoint toward its
-target within the joint's velocity and acceleration limits, however the
-targets jump.
+only stores targets; each tick, the online trajectory generator
+(:mod:`flowgames.actuation.shared.trajectory`) steps every joint's setpoint
+toward its target within that joint's velocity and acceleration limits,
+however the targets jump, the joints together, at one pace. With the soft
+wall, each tick's pose is kept within it too.
 
 Lifecycle
 ---------
@@ -59,7 +60,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_wall import SoftWall
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBusLock,
@@ -130,7 +131,7 @@ class ActuatorKstx06Plus(Actuator):
     ``joint_signs[i]``. Feedback reverses the sign, so commands and
     feedback share one geometric frame. The setpoints sent move toward each
     target within ``max_velocity_deg_s[i]`` and
-    ``max_acceleration_deg_s2[i]``.
+    ``max_acceleration_deg_s2[i]``, the joints together.
     """
 
     hw: bool = True
@@ -640,27 +641,23 @@ class ActuatorKstx06Plus(Actuator):
                     )
 
     def _next_setpoints(self) -> list[tuple[int, float]]:
-        """Steps every active joint's generator one tick toward its target.
+        """Advance active joints and return guarded wire setpoints.
 
-        Must be called with ``_state`` held. Waiters are notified, since a
-        generator landing on its target is part of a joint reaching it.
-
-        Returns:
-            (node, wire angle) of each active joint's next setpoint; none
-            before the joints are activated.
+        Called with ``_state`` held. Mounting signs convert wire angles to
+        geometric angles for the shared clearance check.
         """
-        setpoints = []
-        for node, target in self._targets.items():
-            motion = trajectory.step(
-                self._motion[node],
-                target,
-                self._motion_limits[node],
-                SETPOINT_PERIOD_S,
-            )
-            self._motion[node] = motion
-            setpoints.append((node, motion.position))
+        nodes = sorted(self._targets)
+        trajectory_states, guarded_setpoints = step_pose(
+            [self._motion[node] for node in nodes],
+            [self._targets[node] for node in nodes],
+            [self._motion_limits[node] for node in nodes],
+            SETPOINT_PERIOD_S,
+            wall=self._soft_wall,
+            joint_signs=[self._signs[node] for node in nodes],
+        )
+        self._motion.update(zip(nodes, trajectory_states, strict=True))
         self._state.notify_all()
-        return setpoints
+        return list(zip(nodes, guarded_setpoints, strict=True))
 
     def _write(self, node: int, payload: bytes) -> None:
         """Writes one unpadded command frame to ``node``."""
