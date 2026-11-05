@@ -487,58 +487,77 @@ rewards. Boundary trials are under `artifacts/`; `boundary/*` scalar metrics in
 contains one record per evaluated pose, its force statistics and acquisition
 metadata.
 
-### Maximizing lift-to-drag
+### Rewards and search objectives
 
-The `agent=beacon_ldmax` preset selects the lift-to-drag objective and inherits
-the shared BEACON settings. Set its evaluation budget with `agent.budget`.
+The `mode` setting selects the reward returned by the environment to BEACON,
+learning agents and static agents. Both modes compute lift-to-drag (L/D) from
+the filtered load-cell forces and use the same drag floor:
 
-Use the same foil experiment for objective search in simulation and on hardware.
-The solver proposes joint angles, the actuator holds each pose, and the agent
-scores the load cell's observations after settling. `FLOWGAMES_SIM` selects the
-device backends.
+| Mode | Reward at each observation |
+|---|---|
+| `lift_to_drag` | The measured L/D ratio. |
+| `lift_to_drag_std` | The rolling population standard deviation of a moving average of L/D. |
 
-Simulation, using the configured water-channel law:
+For `lift_to_drag_std`, `reward.average_readings` sets the moving-average
+window and `reward.window_readings` sets the standard-deviation window.
+Both are positive sample counts; their defaults are in the
+[foil configuration](../../../src/experiments/foil_control/setup_v1/configs/config.yaml).
+For example, set `reward.average_readings=3 reward.window_readings=50`.
+Both filters use available samples until full and restart each episode,
+so the first reward is zero. The windows count reward deliveries, and
+their duration depends on the observation rate. Force filtering applies
+before either reward is computed.
 
-```bash
-FLOWGAMES_SIM=true uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=lift_to_drag
-```
+For BEACON, `agent.objective` selects what the search optimizes:
 
-Hardware, using the configured foil, propellers and load cell:
+| Objective | Search behavior |
+|---|---|
+| `null` (default) | Explore the range of episode-mean lift and drag. |
+| `lift_to_drag` | Model episode-mean lift and drag and maximize their ratio, using the drag floor. The `agent=beacon_ldmax` preset selects this objective. |
+| `mean_reward` | Model and maximize the episode mean of the reward selected by `mode`. Force statistics remain available as trial diagnostics. |
 
-```bash
-FLOWGAMES_SIM=false uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=lift_to_drag
-```
-
-Inspect the resolved configuration:
+To maximize mean per-observation L/D:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=lift_to_drag --cfg job --resolve
+    agent=beacon agent.objective=mean_reward mode=lift_to_drag
 ```
 
-Search settings remain under `agent`, including `agent.budget`, `agent.seed`,
-and `agent.local_centres`. Joint bounds and tip
-clearance come from the same `foil` configuration used by the actuator. Use
-`agent.objective=null` to explore the observed force range instead.
+To maximize rolling L/D fluctuations:
 
-The simulation law is selected in `simulation.law`; its parameters live under
-`simulation.sim_params`. NeuralFoil requires the `sim-foil` extra. Its confidence
-is logged as a simulation diagnostic. Searches apply the configured joint
-and clearance constraints.
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+    agent=beacon agent.objective=mean_reward mode=lift_to_drag_std
+```
 
-The objective maps each posterior force sample to lift-to-drag using the reward's
-drag floor. BEACON supplements its candidate pool with neighbors of promising
-measured poses. `artifacts/trial_<step>.json` records each evaluation. The
-`objective/*` scalar metrics in `log.jsonl` record measured forces,
-lift-to-drag, the best measured ratio and the best posterior-mean estimate,
-with the trial number as their step.
+To maximize the ratio of episode-mean forces:
 
-These results identify the best pose measured within the configured budget.
-Use `agent=static` with
-`agent.pose_deg=[...]` to hold a selected pose, or the repeatability preset below
-to measure it across repeated episodes.
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+    agent=beacon agent.objective=lift_to_drag
+```
+
+The solver proposes a pose, the actuator holds it, and the agent scores the
+observations after settling. `FLOWGAMES_SIM=true` selects simulation and
+`FLOWGAMES_SIM=false` selects hardware. The simulation law is selected in
+`simulation.law`, with parameters under `simulation.sim_params`. NeuralFoil
+requires the `sim-foil` extra and logs its confidence as a diagnostic.
+
+Search settings are under `agent`, including `agent.budget`, `agent.seed`,
+and `agent.local_centres`. Joint bounds and tip clearance come from the
+actuator's `foil` configuration. Append `--cfg job --resolve` to a command
+to inspect its configuration before running.
+
+Both reward modes support `storage.enabled=false`. With storage enabled,
+`log.jsonl` records forces, observations and rewards, and
+`artifacts/trial_<step>.json` retains each completed evaluation. Reward
+searches record `scores/mean_reward` progress metrics. Searches with the
+`lift_to_drag` objective record measured forces, L/D, the best measured ratio
+and the best posterior-mean estimate under `objective/*`, with the trial
+number as their step.
+
+Use `agent=static` with `agent.pose_deg=[...]` to hold a selected pose, or the
+repeatability preset below to measure the best recorded L/D pose again.
 
 ### Repeating the best pose
 
@@ -597,39 +616,6 @@ BEACON settings. Override solver settings with `agent.<setting>=<value>`.
 The run retains `artifacts/trial_<step>.json` for replay and warm starts.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
-
-### Searching for lift-to-drag fluctuations
-
-Use the existing BEACON agent to maximize the environment's mean episode
-reward, and select the rolling L/D deviation with `mode=lift_to_drag_std`:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=mean_reward mode=lift_to_drag_std
-```
-
-The reward applies a moving average to the existing lift-to-drag reward,
-then a rolling population standard deviation of those averages. Configure
-the window lengths with `reward.average_readings` and `reward.window_readings`
-(defaults in `configs/config.yaml`: 5 and 100). For example, append
-`reward.average_readings=3 reward.window_readings=50` to the command above.
-Both settings must be positive integers. The reward uses the same measured
-forces and 1 mN drag floor as
-`mode=lift_to_drag`. Both filters use available samples until their windows
-fill and restart each episode; the first reward is zero. Window sizes count
-reward deliveries, so their duration depends on the observation rate. The
-load cell's configured force filtering still applies before L/D is computed.
-
-BEACON settles at each proposed pose and maximizes its mean episode reward.
-Force statistics remain available as trial diagnostics. With the same agent
-and objective, `mode=lift_to_drag` instead maximizes mean per-step L/D.
-`agent=beacon_ldmax` optimizes the ratio of mean forces, while `agent=beacon`
-without an objective explores force outcomes.
-
-The reward also works with the existing learning and static agents.
-`storage.enabled=false` is supported. With storage enabled, `log.jsonl`
-records rewards and `scores/mean_reward` progress metrics;
-`artifacts/trial_<step>.json` retains completed evaluations.
 
 ### Hold a static foil pose
 

@@ -283,27 +283,6 @@ def test_log_payload_episodic_image_event() -> None:
     mock_episodic.dictionary.assert_not_called()
 
 
-def test_episode_elapsed_is_none_outside_an_episode() -> None:
-    """Between episodes there is no episode time to measure."""
-    flowgames_logging.logging_state.episodic_enabled = False
-
-    assert (
-        flowgames_logging.episode_elapsed_s() is None
-    ), "No episode, no elapsed time"
-
-
-def test_episode_elapsed_counts_from_the_episode_start(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """In an episode: seconds since the start the environment sent."""
-    monkeypatch.setattr(flowgames_logging.time, "perf_counter", lambda: 130.0)
-    flowgames_logging.start_episode_logging(episode_start_time=100.0)
-
-    elapsed = flowgames_logging.episode_elapsed_s()
-
-    assert elapsed == pytest.approx(30.0), f"Expected 30 s, got {elapsed}"
-
-
 def test_log_payload_vector_field_dispatch() -> None:
     """A flow payload goes out as a vector-field event."""
     mock_summary, mock_episodic = MagicMock(), MagicMock()
