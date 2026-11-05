@@ -47,8 +47,13 @@ class JointActionMap:
             )
         self.sequential = action_mapping == "sequential"
         self.wall = wall_limit_mm
-        if not self.sequential:
-            return
+        if self.sequential:
+            self._validate_sequential_geometry()
+            self._precompute_remaining_links()
+
+    def _validate_sequential_geometry(self) -> None:
+        """Require a positive wall limit and monotone tip displacement."""
+        wall_limit_mm = self.wall
         if (
             wall_limit_mm is None
             or isinstance(wall_limit_mm, bool)
@@ -64,6 +69,9 @@ class JointActionMap:
                 "Sequential action mapping requires total joint limits "
                 "below 90 degrees"
             )
+
+    def _precompute_remaining_links(self) -> None:
+        """Calculate reach and phase for each remaining joint chain."""
         self.radians = np.deg2rad(self.limits)
         self.reach = np.empty(N_JOINTS)
         self.phase = np.empty(N_JOINTS)

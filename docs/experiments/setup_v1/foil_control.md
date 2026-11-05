@@ -27,16 +27,12 @@ report requires two-dimensional outcomes; other output dimensions still
 produce trial records, predictions and metrics.
 
 The parameters `action_1` through `action_7` range from -1 to 1, with
-`grid_step` expressed in normalized units. Search, static and replay agents
-send these controls unchanged, including during reset. The receiving actuator
-maps them to angles using its `action_mapping` and `max_angle_deg` settings.
-The shared
+`grid_step` expressed in normalized units. The whole normalized action box is
+available to the solver. Configure joint travel with `max_angle_deg` and
+final-tip clearance with `wall_limit_mm` in the shared
 [`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
-sets `wall_limit_mm`, the maximum lateral distance from the final link tip
-to the channel centerline. Both actuator backends enforce this limit. Sequential
-mapping constructs feasible targets; independent mapping applies the configured
-`wall_violation` correction when necessary. The whole normalized action box is
-available to the solver. The actuator logs corrections during each episode.
+or through `+foil.<name>=<value>` overrides. See
+[Sequential joint controls](#sequential-joint-controls) to choose the mapping.
 
 Simulation and hardware use the same entry point:
 
@@ -227,17 +223,13 @@ for the collection command and aggregation callbacks.
 
 ## Sequential joint controls
 
-Set `+foil.action_mapping=sequential` to map each normalized joint control
-into its feasible interval after earlier joints have been chosen. Every
-choice leaves a feasible completion for the remaining joints, within the
-configured joint limits and final-tip clearance. The default mapping is
-`independent`. Both hardware and simulation use the same mapping.
-
-All agents retain normalized controls in their trial records, actions,
-replay events and reset targets. Only the receiving actuator maps controls
-to angles. The same input can therefore produce different poses in the two
-modes; measured joint angles remain physical degrees. See the [actuator guide](../../guides/launchers/actuator.md)
-for the mapping's geometric assumptions.
+Set `+foil.action_mapping=sequential` to search feasible poses within the
+configured joint limits and final-tip clearance. The default is `independent`.
+Reuse the source run's mapping and limits when replaying saved controls;
+the same input can produce different poses under different settings.
+Measured joint angles are recorded in degrees. See
+[Foil action mapping](../../guides/launchers/actuator.md#foil-action-mapping)
+for the mapping behavior and requirements.
 
 ## Hold a static foil pose
 
