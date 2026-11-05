@@ -11,7 +11,6 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import optimum
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -23,12 +22,15 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
+from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
+from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.sim_water_channel.foil_force import shape_forces
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
@@ -275,22 +277,22 @@ def test_the_static_agent_launches_through_its_registered_launcher() -> None:
     ), "The shared sinusoidal agent's launcher must be registered"
 
 
-def test_the_static_agent_preset_holds_the_offline_optimum() -> None:
-    """Two episodes at F1's best pose: L/D 16.02 at the run's speed."""
+def test_the_static_agent_preset_matches_its_reference_forces() -> None:
+    """The configured reference pose retains its calibrated model result."""
     pytest.importorskip("neuralfoil")
     config = _composed("agent=static")
-    speed = config["simulation"]["sim_params"]["water_speed_m_s"]
 
-    pose = optimum.evaluate(
-        optimum.law_settings(speed), config["agent"]["pose_deg"]
+    forces = shape_forces(
+        config["simulation"]["sim_params"],
+        shape_payload(config["agent"]["pose_deg"]),
     )
 
     assert (
         config["agent"]["max_episodes"] == 2
     ), f"The static agent runs 2 episodes, got {config['agent']}"
-    assert pose.lift_to_drag == pytest.approx(
+    assert lift_to_drag(forces.lift_mn, forces.drag_mn) == pytest.approx(
         16.02, abs=0.05
-    ), f"The preset must hold the optimum, L/D 16.02, got {pose}"
+    ), f"The reference pose should retain L/D 16.02, got {forces}"
 
 
 def test_static_requires_a_pose_within_the_configured_clearance() -> None:
@@ -308,3 +310,44 @@ def test_static_requires_a_pose_within_the_configured_clearance() -> None:
     assert config["sine"]["bias"] == pytest.approx(
         np.asarray(past) / 10.0
     ), "A disabled tip limit allows this pose"
+
+
+@pytest.mark.parametrize("static", [False, True])
+def test_shared_sinusoidal_agent_supports_independent_joint_commands(
+    monkeypatch: pytest.MonkeyPatch, static: bool
+) -> None:
+    """Run constant and oscillating vectors through the same controller."""
+    config = build_static_agent_config(
+        pose_deg=[0.0] * 7,
+        obs_polling_freq=90.0,
+        foil_config=load_shared_config("kstx06plus"),
+    )
+    biases = np.linspace(-0.3, 0.3, 7)
+    amplitudes = np.zeros(7) if static else np.linspace(0.0, 0.2, 7)
+    frequencies = np.arange(7, dtype=float) / 2.0
+    config["sine"] = {
+        "amp": amplitudes.tolist(),
+        "bias": biases.tolist(),
+        "freq_hz": frequencies.tolist(),
+    }
+    config["steps_hz"] = 8.0
+    client = FakePortalClient(
+        [_feedback(0.0), *_episode([0.0] * 4)] * 2,
+        exhausted_feedback=_RUN_OVER,
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    launch_oracle_agent(
+        config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
+    )
+    actions = [
+        np.asarray(action["actions"][Topics.FOIL_TARGET_ANGLES])
+        for action in client.actions
+    ]
+    expected = [
+        biases + amplitudes * np.sin(2.0 * np.pi * frequencies * step / 8.0)
+        for step in range(5)
+    ] * 2
+    np.testing.assert_allclose(actions, expected, atol=1e-7)
+    assert (
+        client.closed
+    ), "The shared controller closes after the episode budget"

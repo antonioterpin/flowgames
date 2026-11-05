@@ -19,9 +19,11 @@ kills the channel's tick thread, so a bad setting or a missing NeuralFoil
 is logged once and gives no forces, and a model that fails keeps the last
 forces.
 
-Outside the channel, :func:`shape_forces` gives one shape's forces with
-the law's very numbers, and the model's confidence, for an offline search
-over poses; it raises where the law logs.
+For calibration and tests, :func:`shape_forces` computes lift, drag and
+model confidence directly from joint angles and simulation settings. It
+raises an exception if the settings are invalid or the model fails.
+Experiment searches instead read the simulated load cell through the
+environment, just as they read the physical load cell on hardware.
 
 Settings (``sim_params``): ``actuator_key`` (the twin's name) and
 ``water_speed_m_s`` are required; ``aero_model`` (``"neuralfoil"`` by

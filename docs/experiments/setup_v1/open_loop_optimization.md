@@ -143,7 +143,7 @@ Registered solvers:
 
 | Solver          | Purpose |
 | --------------- | ------- |
-| `grid`          | Dense Cartesian product over all params. Writes `trials.jsonl`. Good for NE analysis (builds the full payoff matrix). |
+| `grid`          | Dense Cartesian product over all params. Writes `artifacts/trial_<step>.json`. Good for NE analysis (builds the full payoff matrix). |
 | `optuna`        | Single-level Optuna optimisation of the objective team. |
 | `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
 | `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
@@ -415,7 +415,7 @@ dispatchable until its `run()` is done.
 - Per-team reward (per step, per episode, cumulative).
 - Per-trial W&B run, tagged with `solver`, `trial_id`, and the
   team preset name.
-- Grid solver also writes `trials.jsonl` under the Hydra run dir
+- Grid solver also writes `artifacts/trial_<step>.json` under the Hydra run dir
   with `{trial_id, params, scores}` per line for offline NE /
   bimatrix analysis.
 
@@ -482,9 +482,58 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 The run's `obs_polling_freq` sets the observation polling rate.
 
 With `storage.enabled=true`, `log.jsonl` records forces, observations and
-rewards. Boundary and growth tables are under `artifacts/`. `trials.jsonl`
+rewards. Boundary and growth tables are under `artifacts/`. `artifacts/trial_<step>.json`
 contains one record per evaluated pose, its force statistics and acquisition
 metadata.
+
+### Maximizing lift-to-drag
+
+Use the same foil experiment for objective search in simulation and on hardware.
+The solver proposes joint angles, the actuator holds each pose, and the agent
+scores the load cell's observations after settling. `FLOWGAMES_SIM` selects the
+device backends.
+
+Simulation, using the configured water-channel law:
+
+```bash
+FLOWGAMES_SIM=true uv run python -m experiments.foil_control.setup_v1.run \
+    agent=beacon agent.objective=lift_to_drag
+```
+
+Hardware, using the configured foil, propellers and load cell:
+
+```bash
+FLOWGAMES_SIM=false uv run python -m experiments.foil_control.setup_v1.run \
+    agent=beacon agent.objective=lift_to_drag
+```
+
+Inspect the resolved configuration:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+    agent=beacon agent.objective=lift_to_drag --cfg job --resolve
+```
+
+Search settings remain under `agent`, including `agent.budget`, `agent.seed`,
+and `agent.local_centres`. Joint bounds and tip
+clearance come from the same `foil` configuration used by the actuator. Use
+`agent.objective=null` to explore the observed force range instead.
+
+The simulation law is selected in `simulation.law`; its parameters live under
+`simulation.sim_params`. NeuralFoil requires the `sim-foil` extra. Its confidence
+is logged as a simulation diagnostic. Searches apply the configured joint
+and clearance constraints.
+
+The objective maps each posterior force sample to lift-to-drag using the reward's
+drag floor. BEACON supplements its candidate pool with neighbors of promising
+measured poses. `artifacts/trial_<step>.json` records each evaluation. The
+`artifacts/objective_progress_*.json` report contains measured forces,
+lift-to-drag, the best measured ratio and the best posterior-mean estimate.
+
+These results identify the best pose measured within the configured budget.
+Use `agent=static` with
+`agent.pose_deg=[...]` to hold a selected pose, or the repeatability preset below
+to measure it across repeated episodes.
 
 ### Repeating the best pose
 

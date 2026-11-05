@@ -19,7 +19,10 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.repeatability import ldmax_trial
-from experiments.open_loop_optimization.foil_v1.config import JOINTS
+from experiments.open_loop_optimization.foil_v1.config import (
+    JOINTS,
+    OBJECTIVES,
+)
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
     ActuatorConfigKstx06Plus,
@@ -196,6 +199,7 @@ def build_beacon_agent_config(
     foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
+    objective: str | None = None,
 ) -> dict[str, Any]:
     """Build the BEACON agent configuration for foil_control.
 
@@ -204,11 +208,14 @@ def build_beacon_agent_config(
         foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
+        objective: Named force objective, or None to explore outcomes.
 
     Returns:
         The agent config dict consumed by the agent process.
 
     """
+    if objective is not None and objective not in OBJECTIVES:
+        raise ValueError(f"Unknown foil objective: {objective!r}")
     return {
         "actuator_node": Nodes.FOIL,
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
@@ -216,6 +223,7 @@ def build_beacon_agent_config(
         "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
         "beacon": dict(beacon),
+        "objective": objective,
     }
 
 

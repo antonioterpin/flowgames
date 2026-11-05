@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from experiments.foil_control.setup_v1 import metrics
 from experiments.open_loop_optimization.foil_v1 import (
     config as foil_config,
 )
@@ -125,3 +126,13 @@ def test_the_wall_judges_each_pose_by_link_7s_tip() -> None:
     assert (
         0 < (~verdicts).sum() < len(poses)
     ), "The 20 mm constraint must accept some poses and reject others"
+
+
+def test_lift_to_drag_floors_drag_at_1_mn_as_the_reward_does() -> None:
+    """The objective scores each outcome as the reward scores a step."""
+    outcomes = np.array([[160.0, 10.0], [5.0, 0.2], [-20.0, 4.0]])
+
+    ratio = foil_config.lift_to_drag(outcomes)
+
+    assert ratio == pytest.approx([16.0, 5.0, -5.0]), f"Got {ratio}"
+    assert ratio[1] == metrics.lift_to_drag(5.0, 0.2), "As the reward floors it"

@@ -11,9 +11,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
+
+from experiments.foil_control.setup_v1.metrics import DRAG_FLOOR_MN
 from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
+    Objective,
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import (
@@ -87,3 +91,19 @@ def beacon_config(
         artifacts_dir=artifacts_dir,
         **overrides,
     )
+
+
+def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
+    """Compute lift-to-drag ratios using the experiment reward's drag floor.
+
+    Args:
+        outcomes: Rows of (lift, drag), mN, in ``OUTPUTS``' order.
+
+    Returns:
+        One ratio per row.
+    """
+    rows = np.asarray(outcomes, dtype=float).reshape(-1, 2)
+    return rows[:, 0] / np.maximum(rows[:, 1], DRAG_FLOOR_MN)
+
+
+OBJECTIVES: dict[str, Objective] = {"lift_to_drag": lift_to_drag}

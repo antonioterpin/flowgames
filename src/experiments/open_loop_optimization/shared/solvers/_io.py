@@ -1,43 +1,72 @@
-"""Shared trial-record IO for the open_loop_optimization solvers.
-
-Every solver writes the same ``{trial_id, params, scores, extra}`` JSONL
-record per trial and (for the grid-style solvers) reduces the per-team
-scores to a single best objective. These two helpers keep that shape in
-one place so all solvers stay byte-for-byte compatible.
-"""
+"""Record measured trials and read them for reports and replay."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
+
+import goggles as gg
 
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 
+logger = gg.get_logger(
+    __name__,
+    scope="flowgames.experiments.open_loop_optimization.trials",
+    with_metrics=True,
+)
 
-def write_trials_jsonl(path: Path, trials: list[Trial]) -> None:
-    """Write every trial to ``path`` as JSONL (full rewrite, resume-safe).
 
-    Args:
-        path: Destination file; truncated and rewritten in full on each
-            call so an interrupted run can be resumed without leaving a
-            half-written record.
-        trials: Trials to serialize; each is written as one
-            ``{trial_id, params, scores, extra}`` JSON object per line.
-    """
-    with path.open("w") as f:
-        for trial in trials:
-            _ = f.write(
-                json.dumps(
-                    obj={
-                        "trial_id": trial.trial_id,
-                        "params": trial.params,
-                        "scores": trial.scores,
-                        "extra": trial.extra,
-                    }
-                )
-                + "\n"
-            )
-        f.flush()
+def log_trials(
+    trials: Sequence[Trial],
+    *,
+    destination: gg.GogglesLogger = logger,
+    start_step: int = 1,
+) -> None:
+    """Record each completed measurement before starting the next evaluation."""
+    for step, trial in enumerate(trials, start=start_step):
+        record = asdict(trial)
+        json.dumps(record)
+        destination.artifact(
+            record, step=step, name="trial", format="json", async_mode=False
+        )
+
+
+def read_trials(directory: Path) -> list[Trial]:
+    """Read recorded trial artifacts, or a legacy trials.jsonl export."""
+    records: dict[str, Trial] = {}
+    events = directory / "log.jsonl"
+    if events.is_file():
+        with events.open() as stream:
+            for line in stream:
+                if not line.endswith("\n"):
+                    break
+                event = json.loads(line)
+                if (
+                    event.get("kind") != "artifact"
+                    or event.get("extra.name") != "trial"
+                ):
+                    continue
+                record = json.loads((directory / event["payload"]).read_text())
+                trial = Trial(**record)
+                records[trial.trial_id] = trial
+        if records:
+            return list(records.values())
+    legacy = directory / "trials.jsonl"
+    if legacy.is_file():
+        for line in legacy.read_text().splitlines():
+            if line.strip():
+                record = json.loads(line)
+                record.setdefault("extra", {})
+                try:
+                    trial = Trial(**record)
+                except TypeError as error:
+                    raise ValueError(
+                        f"Invalid trial record in {legacy}"
+                    ) from error
+                records[trial.trial_id] = trial
+    return list(records.values())
 
 
 def best_objective(

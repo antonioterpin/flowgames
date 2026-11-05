@@ -6,7 +6,7 @@ sweeper). The study is persisted to ``cfg.artifacts_dir/optuna_journal.log`` (a
 file-based Optuna ``JournalStorage`` — chosen over the SQLite RDB
 backend so the solver does not depend on SQLAlchemy/alembic) so a run is
 resumable, and every evaluated point is also written to
-``cfg.artifacts_dir/trials.jsonl`` in the same shape the grid solver
+trial artifacts with the same fields the grid solver
 writes, so post-hoc payoff analysis can treat both solvers uniformly.
 
 ``search_space`` maps a dotted parameter path (e.g.
@@ -28,7 +28,7 @@ from optuna.storages import JournalStorage
 from optuna.storages.journal import JournalFileBackend
 
 from experiments.open_loop_optimization.shared.solvers._io import (
-    write_trials_jsonl,
+    log_trials,
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
@@ -53,7 +53,7 @@ class OptunaSolverConfig:
             are still logged per trial.
         n_trials: Number of (new) trials to run this invocation.
         direction: ``"maximize"`` or ``"minimize"`` the objective.
-        artifacts_dir: Where the JSONL log and ``optuna.db`` are written.
+        artifacts_dir: Where the trial records and Optuna journal are stored.
         seed: Optional sampler seed for reproducibility.
     """
 
@@ -150,7 +150,7 @@ class OptunaSolver:
 
         Creates (or resumes) the journal-backed study, runs
         ``cfg.n_trials`` new trials, mirrors every evaluated point to
-        ``trials.jsonl``, and reports the best objective value.
+        trial artifacts, and reports the best objective value.
 
         Args:
             evaluator: Callable mapping a params dict to a
@@ -167,7 +167,6 @@ class OptunaSolver:
                 (propagated from :func:`_suggest`).
         """
         self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        log_path: Path = self.cfg.artifacts_dir / "trials.jsonl"
         # File-based journal storage: resumable without SQLAlchemy/alembic.
         storage = JournalStorage(
             JournalFileBackend(
@@ -206,14 +205,14 @@ class OptunaSolver:
             trial.set_user_attr("extra", extra)
             if objective_team not in scores:
                 # Failed / no-score trial: keep it in the study (and the
-                # JSONL log) but do not feed Optuna a fabricated value.
+                # trial records) but do not feed Optuna a fabricated value.
                 raise optuna.TrialPruned()
             return float(scores[objective_team])
 
         study.optimize(objective, n_trials=self.cfg.n_trials)
 
         trials: list[Trial] = self._collect_trials(study)
-        write_trials_jsonl(log_path, trials)
+        log_trials(trials)
 
         objective_value: float | None
         try:

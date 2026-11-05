@@ -1,7 +1,7 @@
 """Sinusoidal and static baselines through the experiment environment.
 
-Commands follow ``bias + amp * sin(2 pi freq_hz t)``. Bias may be a scalar
-or one value per actuator; zero amplitude holds a constant command. Reset
+Commands follow ``bias + amp * sin(2 pi freq_hz t)``. Each parameter may be
+a scalar or one value per actuator; zero amplitude holds the bias. Reset
 options are supplied before each episode, and every fresh reward contributes
 to the episode summary.
 """
@@ -15,6 +15,7 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
+from experiments.shared.sine import parse_sines
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
@@ -42,7 +43,8 @@ def launch_oracle_agent(
 
     Args:
         config: Agent config with ``env_wrapper_config`` and ``sine``
-            parameters (``amp``, scalar or per-actuator ``bias``, ``freq_hz``).
+            parameters (``amp``, ``bias``, ``freq_hz``), each scalar or
+            one value per actuator.
             Oscillating commands require ``steps_hz``, the environment step
             rate. Optional ``reset_options`` are sent before each episode.
         agents_config: FlowGames agents configuration.
@@ -53,21 +55,24 @@ def launch_oracle_agent(
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
-    amp = float(config["sine"]["amp"])
-    bias = np.asarray(config["sine"]["bias"], dtype=np.float32)
-    freq_hz = float(config["sine"]["freq_hz"])
-    steps_hz = float(config["steps_hz"]) if freq_hz != 0.0 else 1.0
-
     action_descriptions: dict[str, Any] = env_wrapper_config[
         "action_descriptions"
     ]
     action_topic = str(next(iter(action_descriptions)))
     action_dim = int(action_descriptions[action_topic]["size"])
+    sines = parse_sines(config["sine"], action_dim, context="agent.sine")
+    oscillating = any(sine.amp != 0.0 and sine.freq_hz != 0.0 for sine in sines)
+    steps_hz = float(config["steps_hz"]) if oscillating else 1.0
+    if not np.isfinite(steps_hz) or steps_hz <= 0.0:
+        raise ValueError("steps_hz must be finite and positive")
 
     def policy(step: int) -> dict[str, Any]:
-        phase = 2.0 * np.pi * freq_hz * step / steps_hz
-        command = bias + amp * np.sin(phase)
-        return {action_topic: np.full(action_dim, command, dtype=np.float32)}
+        return {
+            action_topic: np.asarray(
+                [sine.value(step / steps_hz) for sine in sines],
+                dtype=np.float32,
+            )
+        }
 
     env = make_env(env_wrapper_config, agents_config, network_config)
     episode = 0
@@ -90,7 +95,7 @@ def launch_oracle_agent(
             logger.info(
                 f"oracle episode {episode}: mean per-step reward "
                 f"{mean:+.4f} over {len(rewards)} steps "
-                f"(sine amp={amp} bias={bias} freq_hz={freq_hz})"
+                f"(sines={sines})"
             )
             logger.dictionary(
                 "episode",

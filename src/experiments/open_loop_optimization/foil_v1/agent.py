@@ -7,18 +7,18 @@ Completed trials are logged before the next proposal is selected.
 
 from __future__ import annotations
 
-import json
 import signal
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
 from experiments.open_loop_optimization.foil_v1 import config as foil_config
+from experiments.open_loop_optimization.foil_v1 import ldmax
 from experiments.open_loop_optimization.shared.boundary_report import (
     log_boundary_report,
 )
@@ -39,6 +39,11 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
+
+if TYPE_CHECKING:
+    from experiments.open_loop_optimization.shared.solvers.beacon import (
+        BeaconSolver,
+    )
 
 logger = gg.get_logger(
     "flowgames.experiments.open_loop_optimization.beacon",
@@ -135,12 +140,24 @@ def launch_beacon_agent(
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
     foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
+    objective = config.get("objective")
+    if objective is not None and objective not in foil_config.OBJECTIVES:
+        raise ValueError(f"Unknown foil objective: {objective!r}")
     settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
-    solver = SOLVERS["beacon"](
-        settings,
-        admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
+    solver = cast(
+        "BeaconSolver",
+        SOLVERS["beacon"](
+            settings,
+            admissible=partial(
+                tip_within_limit, wall_limit_mm=foil.wall_limit_mm
+            ),
+            objective=(
+                None if objective is None else foil_config.OBJECTIVES[objective]
+            ),
+            objective_name=objective or "objective",
+        ),
     )
 
     env = make_env(env_wrapper_config, agents_config, network_config)
@@ -159,7 +176,11 @@ def launch_beacon_agent(
                 "Run ended before the search completed. "
                 "Completed evaluations have been saved."
             )
-        _report(artifacts_dir)
+        if objective is None:
+            _report(solver.trials)
+        else:
+            rows = ldmax.log_report(solver.trials)
+            logger.info(ldmax.describe(rows, artifacts_dir))
     finally:
         try:
             env.finish_run()
@@ -167,17 +188,12 @@ def launch_beacon_agent(
             env.close()
 
 
-def _report(artifacts_dir: Path) -> None:
+def _report(trials: Sequence[Trial]) -> None:
     """Write a boundary report when enough valid measurements are available.
 
     Args:
-        artifacts_dir: Output directory containing ``trials.jsonl``.
+        trials: Completed measurements from the current search.
     """
-    log = artifacts_dir / "trials.jsonl"
-    trials = [
-        Trial(**json.loads(line))
-        for line in (log.read_text().splitlines() if log.exists() else [])
-    ]
     try:
         log_boundary_report(
             trials=trials,
