@@ -35,7 +35,7 @@ from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
@@ -101,6 +101,12 @@ def _composed(*overrides: str) -> dict[str, Any]:
     ):
         cfg = compose(config_name="config", overrides=list(overrides))
     return cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
+
+
+@pytest.fixture
+def reward_fns() -> dict[str, Any]:
+    """Build rewards using the shipped Hydra settings."""
+    return build_reward_fns(_composed()["reward"])
 
 
 def _resolved_dreamer(agent: dict[str, Any]) -> Any:
@@ -271,7 +277,9 @@ def test_beacon_searches_the_joint_range_it_is_given() -> None:
     [[159.0, 9.9], [-1.4, 9.8], np.array([50.0, 0.4])],
     ids=["optimum", "neutral", "drag-floored"],
 )
-def test_the_reward_uses_the_shared_lift_to_drag_metric(forces: Any) -> None:
+def test_the_reward_uses_the_shared_lift_to_drag_metric(
+    forces: Any, reward_fns: dict[str, Any]
+) -> None:
     """The reward uses the same force metric as search and reports."""
     lift, drag = (float(force) for force in forces)
 
@@ -282,7 +290,7 @@ def test_the_reward_uses_the_shared_lift_to_drag_metric(forces: Any) -> None:
     ), f"Forces {forces} must score {metrics.lift_to_drag(lift, drag)}"
 
 
-def test_the_reward_floors_drag_at_1_mn() -> None:
+def test_the_reward_floors_drag_at_1_mn(reward_fns: dict[str, Any]) -> None:
     """A near-zero drag must not blow the reward up."""
     reward = reward_fns["lift_to_drag"](_state([50.0, 0.4]))
 
@@ -296,7 +304,7 @@ def test_the_reward_floors_drag_at_1_mn() -> None:
 )
 @pytest.mark.parametrize("mode", ["lift_to_drag", "lift_to_drag_std"])
 def test_the_reward_refuses_a_step_without_finite_forces(
-    forces: Any, mode: str
+    forces: Any, mode: str, reward_fns: dict[str, Any]
 ) -> None:
     """A broken chain stops the run rather than training PPO on NaN."""
     with pytest.raises(ValueError, match="forces"):
@@ -305,6 +313,7 @@ def test_the_reward_refuses_a_step_without_finite_forces(
 
 def _deliver_fluctuation_reward(
     state: FlowGamesEnvironmentState,
+    reward_fns: dict[str, Any],
 ) -> tuple[FlowGamesEnvironmentState, float]:
     """Deliver a reward and retain the observation as the environment does."""
     reward = reward_fns["lift_to_drag_std"](state)
@@ -317,21 +326,37 @@ def _deliver_fluctuation_reward(
 
 
 @pytest.mark.parametrize("constant_ratio", [True, False])
+@pytest.mark.parametrize(
+    ("average_readings", "window_readings"), [(1, 2), (3, 7), (5, 100)]
+)
 def test_fluctuation_reward_smooths_ratios_before_measuring_spread(
     constant_ratio: bool,
+    average_readings: int,
+    window_readings: int,
 ) -> None:
     """Filter L/D after its drag floor, including partial and full windows."""
     drag = np.linspace(0.5, 8.0, 112)
     lift = 3 * np.maximum(drag, 1) if constant_ratio else drag**2
     ratios = lift / np.maximum(drag, 1)
-    averages = [ratios[max(0, i - 4) : i + 1].mean() for i in range(112)]
-    expected = [np.std(averages[max(0, i - 99) : i + 1]) for i in range(112)]
+    config = _composed(
+        f"reward.average_readings={average_readings}",
+        f"reward.window_readings={window_readings}",
+    )
+    rewards = build_reward_fns(config["reward"])
+    averages = [
+        ratios[max(0, i + 1 - average_readings) : i + 1].mean()
+        for i in range(112)
+    ]
+    expected = [
+        np.std(averages[max(0, i + 1 - window_readings) : i + 1])
+        for i in range(112)
+    ]
     state = _state(None)
     actual = []
     for step, forces in enumerate(zip(lift, drag, strict=True)):
         state = state.update_agent(Agents.AGENT_0, n_steps=step)
         state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
-        state, reward = _deliver_fluctuation_reward(state)
+        state, reward = _deliver_fluctuation_reward(state, rewards)
         actual.append(reward)
 
     assert actual == pytest.approx(expected, abs=1e-7), (
@@ -340,7 +365,9 @@ def test_fluctuation_reward_smooths_ratios_before_measuring_spread(
     )
 
 
-def test_fluctuation_history_is_local_to_each_environment_and_episode() -> None:
+def test_fluctuation_history_is_local_to_each_environment_and_episode(
+    reward_fns: dict[str, Any],
+) -> None:
     """Interleaved runs and one-step episodes never share filter history."""
     left, right = _state([0.0, 1.0]), _state([100.0, 1.0])
     spread = 0.0
@@ -348,26 +375,27 @@ def test_fluctuation_history_is_local_to_each_environment_and_episode() -> None:
         left = left.update_agent(Agents.AGENT_0, n_steps=step)
         left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
         right = right.update_agent(Agents.AGENT_0, n_steps=step)
-        left, spread = _deliver_fluctuation_reward(left)
-        right, steady = _deliver_fluctuation_reward(right)
+        left, spread = _deliver_fluctuation_reward(left, reward_fns)
+        right, steady = _deliver_fluctuation_reward(right, reward_fns)
         assert steady == 0.0, "A separate steady run stays steady"
     assert spread > 0, "The varying run accumulates its own samples"
     for lift in [200.0, -100.0]:
         left = left.update_agent(Agents.AGENT_0, n_steps=0, observation={})
         left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
-        left, spread = _deliver_fluctuation_reward(left)
+        left, spread = _deliver_fluctuation_reward(left, reward_fns)
         assert spread == 0.0, "Each episode starts with one sample"
 
 
 @pytest.mark.parametrize("applied_actions", [0, 1, 7])
 def test_fluctuation_history_counts_reward_deliveries(
     applied_actions: int,
+    reward_fns: dict[str, Any],
 ) -> None:
     """Observation deliveries accumulate even without a new applied action."""
     state = _state(None).update_agent(Agents.AGENT_0, n_steps=applied_actions)
     for lift in [0.0, 4.0, 8.0]:
         state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
-        state, spread = _deliver_fluctuation_reward(state)
+        state, spread = _deliver_fluctuation_reward(state, reward_fns)
     assert spread == pytest.approx(
         np.std([0.0, 2.0, 4.0])
     ), "Reward history follows observations independently of action counting"
@@ -441,7 +469,9 @@ def test_an_unknown_agent_type_is_refused() -> None:
 # --------------------------------------------------------------------- #
 # The shipped config
 # --------------------------------------------------------------------- #
-def test_the_shipped_config_trains_ppo_on_a_known_mode() -> None:
+def test_the_shipped_config_trains_ppo_on_a_known_mode(
+    reward_fns: dict[str, Any],
+) -> None:
     """agent=ppo by default, and the mode names a registered reward."""
     config = _composed()
 

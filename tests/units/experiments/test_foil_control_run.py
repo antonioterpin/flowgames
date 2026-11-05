@@ -33,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
 
 # Keep integration runs short while allowing motion and filtering to settle.
@@ -1013,6 +1014,8 @@ def test_fluctuation_reward_search_runs_in_simulation(tmp_path: Path) -> None:
         "agent=beacon",
         "agent.objective=mean_reward",
         "mode=lift_to_drag_std",
+        "reward.average_readings=3",
+        "reward.window_readings=7",
         "agent.budget=3",
         "agent.init_size=2",
         "agent.candidate_pool_size=100",
@@ -1040,3 +1043,47 @@ def test_fluctuation_reward_search_runs_in_simulation(tmp_path: Path) -> None:
         records[-1]["extra"]["acquisition_mode"] == "mean_reward"
     ), "Use reward acquisition after the initial two candidates"
     _assert_progress_metrics(run_dir, "scores/mean_reward", len(records))
+
+
+@pytest.mark.parametrize("field", ["average_readings", "window_readings"])
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "true", "null"])
+def test_reward_windows_are_validated_before_startup(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    """Invalid Hydra window overrides fail before spawning the environment."""
+    with pytest.raises(ValueError, match=rf"reward\.{field}"):
+        build_run(
+            _composed("mode=lift_to_drag_std", f"reward.{field}={value}"),
+            output_dir=str(tmp_path),
+        )
+
+
+def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
+    """A later Hydra run cannot replace the previous run's reward settings."""
+    runs = [
+        build_run(
+            _composed(
+                "mode=lift_to_drag_std",
+                f"reward.average_readings={average}",
+                "reward.window_readings=2",
+            ),
+            output_dir=str(tmp_path / str(average)),
+        )
+        for average in (1, 2)
+    ]
+    for run, expected in zip(runs, (2.0, 1.0), strict=True):
+        state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
+        reward = run.reward_fns[
+            run.agents_config.agents[Agents.AGENT_0].reward_fn
+        ]
+        for lift in (0.0, 4.0):
+            state = state.update_latest_measure(
+                Topics.LOADCELL_FORCES, [lift, 1.0]
+            )
+            spread = reward(state)
+            state = state.update_agent(
+                Agents.AGENT_0, observation=dict(state.latest_measurements)
+            )
+        assert spread == pytest.approx(
+            expected
+        ), "Each environment receives the filter windows from its own run"

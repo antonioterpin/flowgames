@@ -13,7 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -47,7 +47,7 @@ from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
-from experiments.foil_control.setup_v1.reward_fns import reward_fns
+from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
@@ -55,6 +55,7 @@ from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
+from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.utils import main_process_timestamp
 
 progress = gg.get_logger(__name__, scope="flowgames.experiments")
@@ -81,6 +82,7 @@ class FoilRun:
         process_configs: The foil, the load cell and the agent.
         env_config: The environment's config.
         agents_config: The agent's observations and reward.
+        reward_fns: Reward callables built from the run's filter settings.
         wandb_extras: Agent, reward mode and actuator settings for W&B.
         store_locally: Whether the run keeps its log, every event, in its
             output folder's ``log.jsonl``.
@@ -90,6 +92,7 @@ class FoilRun:
     process_configs: dict[str, dict[str, Any]]
     env_config: dict[str, Any]
     agents_config: AgentsConfig
+    reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]]
     wandb_extras: dict[str, Any]
     store_locally: bool
 
@@ -303,9 +306,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
         ),
         agents_config=build_agents_config(mode),
+        reward_fns=build_reward_fns(config["reward"]),
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
+            "reward": dict(config["reward"]),
             **(
                 {"source_trial": agent_config["source_trial"]}
                 if "source_trial" in agent_config
@@ -349,7 +354,7 @@ def main(cfg: DictConfig) -> None:
             process_configs=run.process_configs,
             env_config=run.env_config,
             launcher_fns=launcher_fns,
-            reward_fns=reward_fns,
+            reward_fns=run.reward_fns,
             agents_config=run.agents_config,
             wandb_extras=run.wandb_extras,
             log_tag=_LOG_TAG,

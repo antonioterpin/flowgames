@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from functools import partial
+from typing import Any
 
 import goggles as gg
 import numpy as np
@@ -42,15 +44,21 @@ def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
     return lift_to_drag(lift, drag)
 
 
-def reward_lift_to_drag_std(state: FlowGamesEnvironmentState) -> float:
-    """Return rolling L/D fluctuation after a five-step moving average.
+def reward_lift_to_drag_std(
+    state: FlowGamesEnvironmentState,
+    *,
+    average_readings: int,
+    window_readings: int,
+) -> float:
+    """Return rolling L/D fluctuation after a moving average.
 
-    The population deviation covers the last 100 smoothed rewards, using
-    available samples until full. Filter history belongs to this environment
-    and restarts on the first reward of each episode.
+    Both windows use available samples until full. Filter history belongs to
+    this environment and restarts on the first reward of each episode.
 
     Args:
         state: Environment state with the load-cell forces and agent history.
+        average_readings: Reward samples in the preliminary moving average.
+        window_readings: Smoothed rewards in the standard-deviation window.
 
     Returns:
         Standard deviation of smoothed L/D, zero for the first sample.
@@ -60,12 +68,37 @@ def reward_lift_to_drag_std(state: FlowGamesEnvironmentState) -> float:
     # Episode reset clears the agent's last delivered observation.
     if key not in state.extra or not state.agents[Agents.AGENT_0].observation:
         state.extra[key] = gg.filters.ConcatFilter(
-            [gg.filters.AverageFilter(5), StdFilter(100)]
+            [
+                gg.filters.AverageFilter(average_readings),
+                StdFilter(window_readings),
+            ]
         )
     return float(state.extra[key](ratio))
 
 
-reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]] = {
-    "lift_to_drag": reward_lift_to_drag,
-    "lift_to_drag_std": reward_lift_to_drag_std,
-}
+def build_reward_fns(
+    config: Mapping[str, Any],
+) -> dict[str, Callable[[FlowGamesEnvironmentState], float]]:
+    """Build the reward registry from this run's Hydra settings.
+
+    Args:
+        config: Reward settings containing both filter window lengths.
+
+    Returns:
+        Reward callables with the configured window lengths.
+
+    Raises:
+        ValueError: If a window length is not a positive integer.
+    """
+    for name in ("average_readings", "window_readings"):
+        value = config[name]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"reward.{name} must be a positive integer")
+    return {
+        "lift_to_drag": reward_lift_to_drag,
+        "lift_to_drag_std": partial(
+            reward_lift_to_drag_std,
+            average_readings=config["average_readings"],
+            window_readings=config["window_readings"],
+        ),
+    }

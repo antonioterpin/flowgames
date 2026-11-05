@@ -608,9 +608,13 @@ uv run python -m experiments.foil_control.setup_v1.run \
     agent=beacon agent.objective=mean_reward mode=lift_to_drag_std
 ```
 
-The reward applies a five-step moving average to the existing lift-to-drag
-reward, then a rolling population standard deviation over the last 100
-averages. It uses the same measured forces and 1 mN drag floor as
+The reward applies a moving average to the existing lift-to-drag reward,
+then a rolling population standard deviation of those averages. Configure
+the window lengths with `reward.average_readings` and `reward.window_readings`
+(defaults in `configs/config.yaml`: 5 and 100). For example, append
+`reward.average_readings=3 reward.window_readings=50` to the command above.
+Both settings must be positive integers. The reward uses the same measured
+forces and 1 mN drag floor as
 `mode=lift_to_drag`. Both filters use available samples until their windows
 fill and restart each episode; the first reward is zero. Window sizes count
 reward deliveries, so their duration depends on the observation rate. The
