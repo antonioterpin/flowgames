@@ -530,3 +530,13 @@ def test_repeatability_rejects_unreachable_poses(tmp_path: Path) -> None:
                 overrides={"max_angle_deg": 10.0},
             ),
         )
+
+
+def test_lift_to_drag_preset_inherits_the_beacon_agent() -> None:
+    """Select the objective through the common solver and episode settings."""
+    agent = _composed("agent=beacon_ldmax")["agent"]
+    shared = _composed("agent=beacon")["agent"]
+    assert agent["objective"] == "lift_to_drag", "Select the ratio objective"
+    for key in shared.keys() - {"objective", "budget", "max_episodes"}:
+        assert agent[key] == shared[key], f"Inherit shared setting {key}"
+    assert agent["max_episodes"] == agent["budget"], "One episode per candidate"
