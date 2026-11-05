@@ -114,7 +114,7 @@ FLOWGAMES_USE_WANDB=false uv run --no-sync python -m \
 Apply the same device overrides planned for the full run. For example,
 `+foil.max_angle_deg` changes the actuator limits used by BEACON, and
 `+foil.wall_limit_mm` changes the target-pose clearance. These are actuator
-settings; see the [open-loop guide](../experiments/setup_v1/open_loop_optimization.md).
+settings; see the [foil-control guide](../experiments/setup_v1/foil_control.md).
 
 With a tip limit configured, the actuator scales targets that exceed it
 uniformly toward neutral. This applies to every joint range and to partial
@@ -131,17 +131,17 @@ Check the following sequence:
    start if a channel is wrong.
 2. The load cell tares with the flow off, then the devices report ready.
 3. Each candidate runs in its own episode. Reset brings the joints to
-   neutral, sets the propeller speeds and waits for `reset_settle_s`.
-4. The candidate is held for `agent.settle_s`, then measured for
-   `agent.window_s`.
+   neutral, sets the propeller speeds, waits for `reset_settle_s` and
+   collects the configured reference. It then moves to the candidate and
+   waits for the same `reset_settle_s`.
+4. The candidate is measured for `max_steps_per_episode` environment steps.
 5. After the last evaluation, shutdown stops the propellers, returns the
    joints to neutral and brakes them.
 
-In the run's output folder, check `trials.jsonl` for the completed evaluations
+In the run's output folder, check `artifacts/trial_<step>.json` for completed evaluations
 and finite force measurements. The boundary report requires enough
 nondegenerate outcomes; a small or interrupted run may not provide them.
-With `storage.enabled`, Goggles also writes events to `log.jsonl` in that
-folder, including warnings and measurements.
+With `storage.enabled`, `log.jsonl` records warnings and measurements.
 
 Confirm shutdown with `flowgames-pids list` and the joints' `release` tool.
 The latter should report that the joints were already braked.
@@ -156,7 +156,7 @@ uv run --no-sync python -m experiments.foil_control.setup_v1.run agent=beacon
 
 For remote sessions, use a terminal multiplexer to keep the run active
 across SSH disconnections. Set `FLOWGAMES_USE_WANDB=false` if W&B logging is
-unwanted; local Goggles storage is controlled separately by `storage.enabled`.
+unwanted; local storage is controlled separately by `storage.enabled`.
 
 `on_overcurrent` belongs to the actuator configuration. Its default, `stop`,
 latches a fault on a trip and starts shutdown. If the experiment calls for
@@ -168,15 +168,16 @@ supplied through the shared `kstx06plus` configuration or its local overlay.
 The solver includes measurements recorded during trips. Check the joint
 feedback against the requested angles when reviewing those measurements.
 
-Estimate duration from the configured budget, reset, settling and averaging
-times, allowing for proposal computation and startup. Follow completed
-trials in `trials.jsonl` and inspect trip warnings in the run log.
+Estimate duration from the configured budget, reset, reference collection and
+episode lengths, allowing for proposal computation and startup. Follow
+completed trials in `artifacts/trial_<step>.json` and inspect trip warnings
+in the run log.
 
 ## Troubleshooting
 
 | Symptom | Action |
 |---|---|
-| The run needs to stop | Press Ctrl+C and wait for shutdown. Completed evaluations remain in `trials.jsonl`. |
+| The run needs to stop | Press Ctrl+C and wait for shutdown. Completed evaluations remain in `artifacts/trial_<step>.json`. |
 | A trip or another fault stops the run | The driver starts a bounded return to neutral, then brakes the joints. Inspect shutdown warnings and the affected hardware before restarting. |
 | A joint remains active | Use the joints' `release` command on its verified channel. |
 | A propeller remains active | Use `flowgames-myactuator stop` with its channel and motor ID. |

@@ -19,6 +19,7 @@ setup_v0/replay
 setup_v1/drag_control
 setup_v1/rl_quieting
 setup_v1/open_loop_optimization
+setup_v1/foil_control
 setup_v1/replay
 ```
 
@@ -136,7 +137,8 @@ use KSTX06plus servos and a load cell.
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [Flow tracking](flow_tracking.md) | Spatial flow tracking with Dreamer and three pinball cylinders |
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
-| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Single- or multi-cylinder drag minimization/maximization with prescribed sinusoids; foil searches over held shapes for lift, drag, or L/D fluctuation objectives. The guide lists each hardware-specific launcher and its reward/solver settings. |
+| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Single- or multi-cylinder drag minimization/maximization with prescribed sinusoids; shared grid, Optuna, bilevel and BEACON solvers. |
+| [Foil control](setup_v1/foil_control.md) | Foil pose searches for lift, drag or L/D fluctuations; reference measurements, repeatability runs and static holds. |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
 Each experiment has dedicated documentation with the setup-specific hardware table, Hydra config schema, and example commands.
