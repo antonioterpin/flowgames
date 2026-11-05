@@ -53,6 +53,8 @@ class _PrintVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self.scope.pop()
 
+    # NodeVisitor requires visit_<exact AST class name>, hence visit_Call.
+    # Renaming it visit_call would silently disable print detection.
     visit_ClassDef = _scoped  # noqa: N815 - AST visitor API
     visit_FunctionDef = _scoped  # noqa: N815 - AST visitor API
     visit_AsyncFunctionDef = _scoped  # noqa: N815 - AST visitor API
