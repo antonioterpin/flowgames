@@ -8,7 +8,7 @@ trivially parallelisable and yields a full bimatrix-like view when you
 want explicit NE analysis rather than an adaptive bilevel search.
 
 Every evaluated point (outer cell x inner trial) is logged to
-``cfg.artifacts_dir/trials.jsonl`` in the same shape the grid/optuna
+trial artifacts with the same fields the grid/optuna
 solvers use, so post-hoc payoff analysis can treat all solvers
 uniformly. Each record's ``params`` carries both the fixed outer
 parameters and the sampled inner parameters; ``extra.outer_cell`` is the
@@ -26,7 +26,7 @@ import optuna
 
 from experiments.open_loop_optimization.shared.solvers._io import (
     best_objective,
-    write_trials_jsonl,
+    log_trials,
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
@@ -51,7 +51,7 @@ class GridXOptunaSolverConfig:
         inner_team: Team the inner Optuna study optimises.
         n_inner_trials: Inner Optuna trials run per outer grid cell.
         inner_direction: ``"maximize"`` or ``"minimize"`` the inner team.
-        artifacts_dir: Where ``trials.jsonl`` is written.
+        artifacts_dir: Run directory containing the recorded trials.
         seed: Optional sampler seed for reproducibility.
     """
 
@@ -117,7 +117,7 @@ class GridXOptunaSolver:
         Returns:
             A ``SolverResult`` carrying every evaluated point (all cells'
             trials), the best inner-team objective across them, and the
-            artifacts directory where ``trials.jsonl`` was written.
+            artifacts directory containing the recorded trials.
         """
         self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
         # Sort keys so cell indices are stable regardless of mapping order.
@@ -129,7 +129,7 @@ class GridXOptunaSolver:
             outer_params: dict[str, Any] = dict(zip(keys, combo))
             trials.extend(self._run_cell(evaluator, cell_idx, outer_params))
 
-        write_trials_jsonl(self.cfg.artifacts_dir / "trials.jsonl", trials)
+        log_trials(trials)
         return SolverResult(
             trials=trials,
             objective_value=best_objective(

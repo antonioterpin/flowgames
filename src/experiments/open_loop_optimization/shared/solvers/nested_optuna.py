@@ -10,7 +10,7 @@ The outer study is persisted to ``cfg.artifacts_dir/outer_journal.log``
 solver and avoiding a SQLAlchemy dependency) so the outer loop is
 resumable; inner studies are in-memory (transient per outer trial).
 Every inner evaluation -- the actual environment runs -- is logged to
-``cfg.artifacts_dir/trials.jsonl`` in the same shape the other solvers
+trial artifacts with the same fields the other solvers
 use; ``params`` carries both the outer and inner parameters and
 ``extra.outer_trial`` is the owning outer-trial number.
 """
@@ -27,7 +27,7 @@ from optuna.storages import JournalStorage
 from optuna.storages.journal import JournalFileBackend
 
 from experiments.open_loop_optimization.shared.solvers._io import (
-    write_trials_jsonl,
+    log_trials,
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
@@ -59,7 +59,7 @@ class NestedOptunaSolverConfig:
         n_inner_trials: Inner trials run per outer trial.
         outer_direction: ``"maximize"`` or ``"minimize"`` the outer team.
         inner_direction: ``"maximize"`` or ``"minimize"`` the inner team.
-        artifacts_dir: Where the outer journal and ``trials.jsonl`` go.
+        artifacts_dir: Where the outer journal and trial artifacts go.
         seed: Optional sampler seed for reproducibility.
         outer_n_startup_trials: Outer trials sampled randomly before TPE.
         inner_n_startup_trials: Trials sampled randomly before TPE in every
@@ -235,7 +235,7 @@ class NestedOptunaSolver:
 
         outer_study.optimize(outer_objective, n_trials=self.cfg.n_outer_trials)
 
-        write_trials_jsonl(self.cfg.artifacts_dir / "trials.jsonl", trials)
+        log_trials(trials)
 
         objective_value: float | None
         try:

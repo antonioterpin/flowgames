@@ -23,6 +23,7 @@ import pytest
 from experiments.open_loop_optimization.shared.solvers import (
     nested_optuna as nested_optuna_module,
 )
+from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.grid import (
     GridSolver,
     GridSolverConfig,
@@ -40,6 +41,8 @@ from experiments.open_loop_optimization.shared.solvers.optuna import (
     OptunaSolverConfig,
 )
 from tests.support.resonant import resonant_torque
+
+pytestmark = pytest.mark.usefixtures("trial_storage")
 
 
 def _nested_config(tmp_path: Any, **overrides: Any) -> NestedOptunaSolverConfig:
@@ -196,8 +199,8 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
         f"nominal 1 Hz reference {reference:.3f}"
     )
     assert (
-        tmp_path / "trials.jsonl"
-    ).exists(), "The per-trial log must be written next to the results."
+        read_trials(tmp_path) == result.trials
+    ), "Record every completed trial"
 
 
 def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
@@ -585,8 +588,8 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
         f" {result.objective_value}"
     )
     assert (
-        tmp_path / "trials.jsonl"
-    ).exists(), "The per-trial log must be written next to the results."
+        read_trials(tmp_path) == result.trials
+    ), "Record every completed trial"
 
 
 def test_nested_optuna_uses_outer_score_at_inner_best_response(
@@ -768,5 +771,5 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
         len(result.trials) == 10
     ), f"Every grid point must be recorded, got {len(result.trials)}"
     assert (
-        tmp_path / "trials.jsonl"
-    ).exists(), "The per-trial log must be written next to the results."
+        read_trials(tmp_path) == result.trials
+    ), "Record every completed trial"

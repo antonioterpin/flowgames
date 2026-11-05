@@ -7,8 +7,8 @@ preservation of completed measurements when a run ends early.
 
 from __future__ import annotations
 
-import json
 import statistics
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,11 +20,15 @@ from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
     IncompleteEpisodeError,
 )
+from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
 from experiments.shared.composition import load_shared_config
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
+
+pytestmark = pytest.mark.usefixtures("trial_storage")
+
 
 _ACTION = "foil.target_angles"
 _FORCES = "loadcell.forces"
@@ -224,10 +228,7 @@ def test_a_campaign_measures_each_pose_in_its_own_episode(
 
     _launch(monkeypatch, env, _config(tmp_path))
 
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert len(records) == 4, f"Expected 4 completed evaluations, got {records}"
     assert len(env.actions) == 4 * (
         5 + 1
@@ -259,10 +260,7 @@ def test_a_campaign_searches_the_runs_joint_range(
         ),
     )
 
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     poses = np.array(
         [[r["params"][f"joint_{i}"] for i in range(1, 8)] for r in records]
     )
@@ -283,7 +281,7 @@ def test_a_run_that_ends_early_keeps_what_was_measured(
 
     _launch(monkeypatch, env, _config(tmp_path))
 
-    lines = (tmp_path / "trials.jsonl").read_text().splitlines()
+    lines = read_trials(tmp_path)
     assert len(lines) == 2, f"The two finished poses are kept, got {lines}"
     assert env.closed, "The agent closes its environment"
 
@@ -308,10 +306,7 @@ def test_objective_search_uses_the_same_episode_evaluator(
     monkeypatch.setenv("FLOWGAMES_SIM", simulated)
     env = _FakeEnv(episode_steps=5)
     _launch(monkeypatch, env, _config(tmp_path, objective="lift_to_drag"))
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert [row["extra"]["acquisition_mode"] for row in records] == [
         "init"
     ] * 3 + ["lift_to_drag"], "Use objective acquisition after initialization"

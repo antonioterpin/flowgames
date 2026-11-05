@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -47,7 +47,7 @@ from jax.scipy.linalg import cho_solve, solve_triangular
 from scipy.stats.qmc import LatinHypercube, scale
 
 from experiments.open_loop_optimization.shared.solvers._io import (
-    write_trials_jsonl,
+    log_trials,
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
@@ -115,7 +115,7 @@ class BeaconSolverConfig:
         outputs: Nonempty, distinct score names returned by the evaluator,
             such as ``["drag_mn"]`` or ``["lift_mn", "drag_mn"]``. Their
             order defines the output coordinates of the model.
-        artifacts_dir: Where ``trials.jsonl`` is written.
+        artifacts_dir: Run directory containing the recorded trials.
         budget: Maximum number of evaluations, including the initial sample.
         init_size: Number of initial Latin-hypercube evaluations.
         candidate_pool_size: Random grid points drawn per iteration.
@@ -726,6 +726,7 @@ class BeaconSolver:
                 are configured by the caller.
         """
         self.cfg = cfg
+        self.trials: list[Trial] = []
         self.admissible = admissible
         self.objective = objective
         self.objective_name = objective_name
@@ -880,7 +881,8 @@ class BeaconSolver:
         """
         started = time.monotonic()
         self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        trials: list[Trial] = []
+        self.trials = []
+        trials = self.trials
         while (proposal := self.suggest(trials)) is not None:
             trial = observe(
                 proposal,
@@ -888,7 +890,6 @@ class BeaconSolver:
                 dict(getattr(evaluator, "last_status", {})),
             )
             trials.append(trial)
-            write_trials_jsonl(self.cfg.artifacts_dir / "trials.jsonl", trials)
             step = len(trials)
             self.logger.dictionary("parameters", trial.params, step=step)
             self.logger.dictionary("scores", trial.scores, step=step)
@@ -906,9 +907,7 @@ class BeaconSolver:
                     },
                     step=step,
                 )
-            self.logger.artifact(
-                asdict(trial), step=step, name="trial", format="json"
-            )
+            log_trials([trial], destination=self.logger, start_step=step)
             self.logger.info(f"Completed evaluation {step}/{self.cfg.budget}.")
         return SolverResult(
             trials=trials,
