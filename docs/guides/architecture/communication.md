@@ -180,7 +180,7 @@ In synchronized configurations, these phases define a shared logical step across
 
 The four phases describe a sync-obs, acting agent. They are not universal:
 
-- For an `async_obs` agent a step closes on a **complete observation delivery**. It may take several `get_obs` calls to collect the required topics. Complete deliveries carry the reward and advance the step counter, independently of action submission.
+- For an `async_obs` agent a step closes on a **complete observation delivery**. It may take several `get_obs` calls to collect the required topics. A step can therefore close without any action having been submitted.
 - A non-acting agent never performs phases 1-2 at all. It has no step count, but the environment's per-episode bookkeeping still reports it, with a zero score.
 
 ---
