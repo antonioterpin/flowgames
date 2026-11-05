@@ -16,6 +16,25 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.utils import validate_reset_command
 
 
+def _reference_command(reference: Mapping[str, Any]) -> FlowGamesCmd:
+    """Validate a topic reference and build its reset collection command."""
+    if set(reference) != {"topic", "duration"}:
+        raise ValueError("reference requires a topic and duration in seconds")
+    topic = reference["topic"]
+    if not isinstance(topic, str) or not topic:
+        raise ValueError("reference.topic must be a nonempty string")
+    command = FlowGamesCmd(
+        command="data_collection",
+        data={
+            "topic": topic,
+            "duration": reference["duration"],
+            "fn": partial(reference_metrics, output_key=f"{topic}_reference"),
+        },
+    )
+    validate_reset_command(command, local=True)
+    return command
+
+
 def _pose_stage(values: list[float]) -> list[tuple[str, FlowGamesCmd]]:
     """Reach a normalized foil pose before continuing the reset."""
     return [
@@ -83,26 +102,9 @@ def build_env_config(
         pose_stages.append(_pose_stage(targets))
     elif reset_agent is not None:
         pose_stages.append({"from_agent": reset_agent})
-    reference_command = None
-    if reference is not None:
-        if set(reference) != {"topic", "duration"}:
-            raise ValueError(
-                "reference requires a topic and duration in seconds"
-            )
-        topic = reference["topic"]
-        if not isinstance(topic, str) or not topic:
-            raise ValueError("reference.topic must be a nonempty string")
-        reference_command = FlowGamesCmd(
-            command="data_collection",
-            data={
-                "topic": topic,
-                "duration": reference["duration"],
-                "fn": partial(
-                    reference_metrics, output_key=f"{topic}_reference"
-                ),
-            },
-        )
-        validate_reset_command(reference_command, local=True)
+    reference_command = (
+        _reference_command(reference) if reference is not None else None
+    )
     flow = (
         Nodes.PROPELLERS,
         FlowGamesCmd(
