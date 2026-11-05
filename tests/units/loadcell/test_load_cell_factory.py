@@ -1,11 +1,4 @@
-"""Tests for the load cell factory.
-
-``get_load_cell`` decides whether a run talks to the load cell on the CAN
-bus, keyed off ``flowgames.settings.RUN_ON_HARDWARE``. There is no
-simulated load cell until ``feat/sim-loadcell``, so in simulation it must
-refuse with a clear error rather than hand back a placeholder that would
-hide a missing force law.
-"""
+"""Load-cell backend selection, configuration, and instance ownership."""
 
 from __future__ import annotations
 
@@ -56,7 +49,9 @@ def stub_driver(monkeypatch: pytest.MonkeyPatch) -> type[_StubDriver]:
     """On hardware, the factory builds a stub in place of the driver."""
     _StubDriver.built = []
     monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(f"{_FACTORY}.CanLoadCell", _StubDriver)
+    monkeypatch.setattr(
+        "flowgames.loadcell.can.hw.load_cell.CanLoadCell", _StubDriver
+    )
     return _StubDriver
 
 

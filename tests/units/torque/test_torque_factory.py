@@ -68,7 +68,9 @@ def test_hardware_builds_the_gsv_sensor(
             built.append(cfg)
 
     monkeypatch.setattr(f"{_FACTORY}.RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(f"{_FACTORY}.TorqueSensorGSV", StubGSV)
+    monkeypatch.setattr(
+        "flowgames.torque.gsv3.hw.sensor.TorqueSensorGSV", StubGSV
+    )
 
     sensor = get_torque_sensor(config)
 

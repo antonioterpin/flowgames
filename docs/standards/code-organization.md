@@ -56,3 +56,8 @@ its root. Simulators shared by several models also stay there, such as the
 ideal actuator and synthetic camera. Components without separate backends,
 such as the filter bank and simulated water channel, keep their existing
 component packages. Public configuration imports remain available.
+
+Keep configuration and model registrations separate from the device interface
+and construction logic. Factories load the selected backend when constructing
+a device; discovery uses the same model registration without constructing it.
+Importing settings or selecting simulation must not load unrelated drivers.

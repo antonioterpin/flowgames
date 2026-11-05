@@ -1,7 +1,5 @@
 """Factory for constructing the active load cell implementation."""
 
-from flowgames.loadcell.can.hw.load_cell import CanLoadCell
-from flowgames.loadcell.can.sim.load_cell import SimLoadCell
 from flowgames.loadcell.load_cell import (
     LoadCell,
     LoadCellConfig,
@@ -27,6 +25,10 @@ def get_load_cell(
         The load cell.
     """
     if RUN_ON_HARDWARE:
+        from flowgames.loadcell.can.hw.load_cell import (  # noqa: PLC0415 - selected backend
+            CanLoadCell,
+        )
+
         return CanLoadCell(
             channel=config.channel,
             bitrate=config.bitrate,
@@ -37,4 +39,8 @@ def get_load_cell(
             tare_settle_s=config.tare_settle_s,
             on_reading=on_reading,
         )
+    from flowgames.loadcell.can.sim.load_cell import (  # noqa: PLC0415 - selected backend
+        SimLoadCell,
+    )
+
     return SimLoadCell(config, on_reading=on_reading)

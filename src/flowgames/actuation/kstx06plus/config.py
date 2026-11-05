@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
+from flowgames.actuation.config import ActuationMode, ActuatorConfig
 from flowgames.can import CanBitrate
 from flowgames.validation import is_number
 

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from flowgames.actuation.actuator import ActuatorConfig
+from flowgames.actuation.config import ActuatorConfig
 
 
 @dataclass(frozen=True)

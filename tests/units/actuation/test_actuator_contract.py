@@ -16,7 +16,10 @@ import numpy as np
 import pytest
 
 import flowgames.actuation as fa
-import flowgames.actuation.actuator as actuator_module
+import flowgames.actuation.actuator as actuator_interface
+import flowgames.actuation.config as actuator_config
+import flowgames.actuation.factory as actuator_factory
+import flowgames.actuation.models as actuator_models
 import flowgames.actuation.multielementwing.hw as wing_hw
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.actuator import (
@@ -33,6 +36,25 @@ from flowgames.actuation.multielementwing.config import (
 from flowgames.environment.types import INJECTED_KEYS_KEY
 
 LOCAL_EXAMPLE = Path(__file__).resolve().parents[3] / "local.yaml.example"
+
+
+def test_public_imports_share_config_and_factory_definitions() -> None:
+    """Existing imports keep the canonical types and factory functions."""
+    assert (
+        fa.ActuatorConfig
+        is actuator_interface.ActuatorConfig
+        is actuator_config.ActuatorConfig
+    ), "Public configuration imports must remain the same class"
+    assert (
+        fa.get_actuator
+        is actuator_interface.get_actuator
+        is actuator_factory.get_actuator
+    ), "Construction must have one implementation"
+    assert (
+        fa.get_actuator_config_from_dict
+        is actuator_interface.get_actuator_config_from_dict
+        is actuator_factory.get_actuator_config_from_dict
+    ), "Configuration parsing must have one implementation"
 
 
 @pytest.fixture
@@ -140,12 +162,12 @@ def test_get_actuator_uses_registered_hardware_class(
     built = object()
     factory = MagicMock(return_value=built)
     module = SimpleNamespace(ActuatorMaxon=factory)
-    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+        actuator_factory, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
     monkeypatch.setattr(
-        actuator_module.importlib, "import_module", lambda _name: module
+        actuator_factory.importlib, "import_module", lambda _name: module
     )
 
     actuator = get_actuator(config)
@@ -165,12 +187,12 @@ def test_get_actuator_uses_registered_simulation_class(
     built = object()
     factory = MagicMock(return_value=built)
     module = SimpleNamespace(ActuatorSimMaxon=factory)
-    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(
-        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+        actuator_factory, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
     monkeypatch.setattr(
-        actuator_module.importlib, "import_module", lambda _name: module
+        actuator_factory.importlib, "import_module", lambda _name: module
     )
 
     actuator = get_actuator(config)
@@ -187,10 +209,10 @@ def test_get_actuator_falls_back_to_ideal_simulation(
 ) -> None:
     """A model without a specialized simulator uses the ideal backend."""
     config = ActuatorConfig(name="maxon", actuator_model="Maxon")
-    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
-    monkeypatch.setattr(actuator_module, "SIM_ACTUATOR_MODELS", {})
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(actuator_factory, "SIM_ACTUATOR_MODELS", {})
     monkeypatch.setattr(
-        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+        actuator_factory, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
 
     actuator = get_actuator(config)
@@ -313,12 +335,12 @@ def test_typed_configs_and_aliases_are_publicly_exported() -> None:
         assert name in fa.__all__, name
 
 
-@pytest.mark.parametrize("model", sorted(actuator_module.ACTUATOR_MODELS))
+@pytest.mark.parametrize("model", sorted(actuator_models.ACTUATOR_MODELS))
 def test_every_registered_model_resolves_to_its_classes(
     model: ActuatorModelName,
 ) -> None:
     """Resolve configuration and hardware classes from the model package."""
-    entry = actuator_module.ACTUATOR_MODELS[model]
+    entry = actuator_models.ACTUATOR_MODELS[model]
     for backend, name in (
         ("config", entry.config_class_name),
         ("hw", entry.class_name),
@@ -329,12 +351,12 @@ def test_every_registered_model_resolves_to_its_classes(
         assert hasattr(module, name), f"{model}.{backend} must provide {name}"
 
 
-@pytest.mark.parametrize("model", sorted(actuator_module.SIM_ACTUATOR_MODELS))
+@pytest.mark.parametrize("model", sorted(actuator_models.SIM_ACTUATOR_MODELS))
 def test_every_simulation_model_resolves_to_its_classes(
     model: ActuatorModelName,
 ) -> None:
     """Resolve every registered simulation from the owning model package."""
-    entry = actuator_module.SIM_ACTUATOR_MODELS[model]
+    entry = actuator_models.SIM_ACTUATOR_MODELS[model]
     module = importlib.import_module(f"flowgames.actuation.{model.lower()}.sim")
     assert hasattr(
         module, entry.class_name
@@ -346,7 +368,7 @@ def test_kstx06plus_has_its_own_simulated_twin() -> None:
 
     The generic one knows nothing of joints, limits or the foil's shape.
     """
-    entry = actuator_module.SIM_ACTUATOR_MODELS.get("KSTX06plus")
+    entry = actuator_models.SIM_ACTUATOR_MODELS.get("KSTX06plus")
     assert (
         entry is not None
     ), "The KSTX06plus must have an entry in SIM_ACTUATOR_MODELS"
@@ -419,9 +441,9 @@ def test_multielementwing_on_hardware_builds_its_driver(
     )
     built = MagicMock()
     driver = MagicMock(return_value=built)
-    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", True)
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", True)
     monkeypatch.setattr(
-        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+        actuator_factory, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
     monkeypatch.setattr(wing_hw, "ActuatorMultiElementWing", driver)
 
@@ -443,9 +465,9 @@ def test_multielementwing_in_simulation_is_the_generic_actuator_sim(
     config = ActuatorConfigMultiElementWing(
         name="multielementwing", actuator_model="MultiElementWing"
     )
-    monkeypatch.setattr(actuator_module, "RUN_ON_HARDWARE", False)
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", False)
     monkeypatch.setattr(
-        actuator_module, "get_loggers", lambda: (MagicMock(), MagicMock())
+        actuator_factory, "get_loggers", lambda: (MagicMock(), MagicMock())
     )
 
     actuator = get_actuator(config)

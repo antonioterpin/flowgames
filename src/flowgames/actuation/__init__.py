@@ -14,13 +14,11 @@ from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 from .actuator import (
     ActuationCommand,
-    ActuationMode,
     Actuator,
-    ActuatorConfig,
-    get_actuator,
-    get_actuator_config_from_dict,
 )
 from .actuator_launcher import launch_actuator
+from .config import ActuationMode, ActuatorConfig
+from .factory import get_actuator, get_actuator_config_from_dict
 
 __all__ = [
     # Command/mode aliases are part of the public actuation contract.

@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 
-from flowgames.actuation.actuator import (
+from flowgames.actuation.config import (
     ActuationMode,
     ActuatorConfig,
     ActuatorModelName,

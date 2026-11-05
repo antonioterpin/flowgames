@@ -24,6 +24,17 @@ def test_port_detection_rejects_non_string_actuator_model(
         actuator_launcher._resolve_actuator_port(config)
 
 
+def test_detection_rejects_unknown_model_before_importing_a_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unregistered model cannot silently skip requested discovery."""
+    monkeypatch.setattr(actuator_launcher, "RUN_ON_HARDWARE", True)
+    with pytest.raises(ValueError, match="Unsupported actuator model"):
+        actuator_launcher._resolve_actuator_port(
+            {"detect_channel": True, "actuator_model": "unknown"}
+        )
+
+
 def test_channel_detection_resolves_a_kstx06plus_channel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
