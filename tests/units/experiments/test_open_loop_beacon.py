@@ -324,6 +324,7 @@ def test_the_campaign_stops_when_no_point_is_left(tmp_path: Path) -> None:
 def test_every_trial_is_recorded_as_an_artifact(tmp_path: Path) -> None:
     """Preserve parameters, scores and diagnostics in evaluation order."""
     result = BeaconSolver(_config(tmp_path, budget=10)).run(_square)
+    gg.finish()
 
     records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert [r["trial_id"] for r in records] == [

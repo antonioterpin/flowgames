@@ -944,10 +944,7 @@ def test_warm_start_search_runs_through_the_simulated_channel(
         "+simulation.sim_params.cl=0.5",
         "+simulation.sim_params.cd=0.1",
     )
-    trials = [
-        json.loads(line)
-        for line in (run_dir / "trials.jsonl").read_text().splitlines()
-    ]
+    trials = [asdict(trial) for trial in read_trials(run_dir)]
     assert len(trials) == 2, "Measure the new candidate budget"
     for trial in trials:
         assert (
