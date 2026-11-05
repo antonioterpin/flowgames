@@ -1,7 +1,9 @@
 """Automatic endpoints preserve wiring and explicit ports across a run."""
 
+import select
 import socket
 from contextlib import ExitStack
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -20,6 +22,24 @@ from tests.support.null_logger import NullLogger
 def clear_port_offset(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep port expectations independent of the invoking shell."""
     monkeypatch.delenv("FLOWGAMES_PORT_OFFSET", raising=False)
+
+
+@pytest.fixture
+def socket_factory(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Mock allocator sockets while other RPC threads keep real sockets."""
+    factory = MagicMock()
+    monkeypatch.setattr(
+        network_module,
+        "socket",
+        SimpleNamespace(
+            socket=factory,
+            AF_INET=socket.AF_INET,
+            SOCK_STREAM=socket.SOCK_STREAM,
+        ),
+    )
+    with socket.socket() as unrelated:
+        select.poll().register(unrelated, select.POLLIN)
+    return factory
 
 
 def _network(*ports: int, host: str = "localhost") -> TinyNetworkConfig:
@@ -231,6 +251,7 @@ def test_offset_shifts_all_fixed_endpoints_without_mutating_inputs(
 
 def test_automatic_ports_exclude_shifted_fixed_endpoints(
     monkeypatch: pytest.MonkeyPatch,
+    socket_factory: MagicMock,
 ) -> None:
     """Zero stays automatic, and allocation avoids the translated endpoint."""
     monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", "1000")
@@ -241,9 +262,7 @@ def test_automatic_ports_exclude_shifted_fixed_endpoints(
         sock.__enter__.return_value = sock
         sock.getsockname.return_value = ("0.0.0.0", candidate)
         sockets.append(sock)
-    monkeypatch.setattr(
-        network_module.socket, "socket", MagicMock(side_effect=sockets)
-    )
+    socket_factory.side_effect = sockets
     network, agents = resolve_network_ports(
         _network(0, 21001), _agents(), env_name="env"
     )
@@ -261,35 +280,35 @@ def test_automatic_ports_exclude_shifted_fixed_endpoints(
 
 @pytest.mark.parametrize("offset", ["bad", "1.5", ""])
 def test_invalid_offset_fails_before_binding(
-    monkeypatch: pytest.MonkeyPatch, offset: str
+    monkeypatch: pytest.MonkeyPatch, socket_factory: MagicMock, offset: str
 ) -> None:
     """Reject a malformed offset before allocating automatic ports."""
     monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", offset)
-    sockets = MagicMock()
-    monkeypatch.setattr(network_module.socket, "socket", sockets)
     with pytest.raises(
         ValueError, match="FLOWGAMES_PORT_OFFSET must be an integer"
     ):
         resolve_network_ports(_network(0, 0), _agents(), env_name="env")
-    sockets.assert_not_called()
+    socket_factory.assert_not_called()
 
 
 @pytest.mark.parametrize(("port", "offset"), [(1, -1), (1, -2), (65535, 1)])
 @pytest.mark.parametrize("endpoint", ["node", "rpc"])
 def test_shifted_fixed_ports_must_remain_in_range(
-    monkeypatch: pytest.MonkeyPatch, port: int, offset: int, endpoint: str
+    monkeypatch: pytest.MonkeyPatch,
+    socket_factory: MagicMock,
+    port: int,
+    offset: int,
+    endpoint: str,
 ) -> None:
     """A shifted fixed port must remain a concrete, valid endpoint."""
     monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
-    sockets = MagicMock()
-    monkeypatch.setattr(network_module.socket, "socket", sockets)
     with pytest.raises(ValueError, match=r"FLOWGAMES_PORT_OFFSET.*1 to 65535"):
         resolve_network_ports(
             _network(port if endpoint == "node" else 0, 0),
             _agents(port if endpoint == "rpc" else 0),
             env_name="env",
         )
-    sockets.assert_not_called()
+    socket_factory.assert_not_called()
 
 
 def test_fixed_collision_is_reported_at_the_shifted_port(
