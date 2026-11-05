@@ -2,8 +2,9 @@
 
 The search parameters are the seven joint angles, ``joint_1`` to
 ``joint_7``, in geometric degrees within the actuator limits. The outputs
-are ``lift_mn`` and ``drag_mn``. Pose limits come from the shared actuator
-configuration. The experiment environment supplies the measurements.
+are ``lift_mn`` and ``drag_mn``, or ``mean_reward`` for reward optimization.
+Pose limits come from the shared actuator configuration. The experiment
+environment supplies the measurements.
 """
 
 from __future__ import annotations
@@ -81,7 +82,7 @@ def beacon_config(
     outputs: Sequence[str] = OUTPUTS,
     **overrides: Any,
 ) -> BeaconSolverConfig:
-    """Configure BEACON to search joint angles for lift and drag.
+    """Configure BEACON to search joint angles for the selected outputs.
 
     Args:
         artifacts_dir: Output directory for the search results.

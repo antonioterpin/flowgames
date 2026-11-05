@@ -152,19 +152,8 @@ def create_component_loggers(
 
 
 def stop_episode_logging(*, create_next_logger: bool = True) -> None:
-    """Mark the episode complete, disable logging and rotate its logger."""
+    """Disable episodic logging and optionally create the next logger."""
     with logging_state.lock:
-        if (
-            logging_state.episodic_enabled
-            and logging_state.episodic_logger is not None
-        ):
-            now = time.monotonic()
-            logging_state.episodic_logger.dictionary(
-                name=logging_state.name,
-                data={"episode_end_s": now},
-                step=logging_state.episodic_step,
-                custom_step={"monotonic_s": now},
-            )
         logging_state.episodic_enabled = False
         logging_state.episode_start_time = None
         logging_state.episodic_step = 0
