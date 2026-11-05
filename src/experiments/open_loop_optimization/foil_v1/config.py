@@ -2,12 +2,14 @@
 
 The search parameters are the seven joint angles, ``joint_1`` to
 ``joint_7``, in geometric degrees within the actuator limits. The outputs
-are ``lift_mn`` and ``drag_mn``. Pose limits come from the shared actuator
-configuration. The experiment environment supplies the measurements.
+are ``lift_mn`` and ``drag_mn``, or ``mean_reward`` for reward optimization.
+Pose limits come from the shared actuator configuration. The experiment
+environment supplies the measurements.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -77,13 +79,15 @@ def beacon_config(
     artifacts_dir: Path,
     *,
     foil: ActuatorConfigKstx06Plus | None = None,
+    outputs: Sequence[str] = OUTPUTS,
     **overrides: Any,
 ) -> BeaconSolverConfig:
-    """Configure BEACON to search joint angles for lift and drag.
+    """Configure BEACON to search joint angles for the selected outputs.
 
     Args:
         artifacts_dir: Output directory for the search results.
         foil: Actuator configuration used for the joint bounds.
+        outputs: Names of the measured scores modeled by the solver.
         **overrides: Overrides for :class:`BeaconSolverConfig` defaults.
 
     Returns:
@@ -91,7 +95,7 @@ def beacon_config(
     """
     return SOLVER_CONFIGS["beacon"](
         params=joint_box(foil),
-        outputs=list(OUTPUTS),
+        outputs=list(outputs),
         artifacts_dir=artifacts_dir,
         **overrides,
     )
@@ -110,7 +114,22 @@ def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
     return rows[:, 0] / np.maximum(rows[:, 1], DRAG_FLOOR_MN)
 
 
-OBJECTIVES: dict[str, Objective] = {"lift_to_drag": lift_to_drag}
+def mean_reward(outcomes: np.ndarray) -> np.ndarray:
+    """Select the environment's mean episode reward as the objective.
+
+    Args:
+        outcomes: Rows containing one modeled mean reward each.
+
+    Returns:
+        One reward per row.
+    """
+    return np.asarray(outcomes, dtype=float).reshape(-1)
+
+
+OBJECTIVES: dict[str, Objective] = {
+    "lift_to_drag": lift_to_drag,
+    "mean_reward": mean_reward,
+}
 
 
 def read_trials(run: Path) -> list[Trial]:

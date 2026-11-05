@@ -15,6 +15,7 @@ import io
 import os
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from omegaconf import OmegaConf
@@ -104,9 +105,9 @@ def _evaluator_with(
         The evaluator and the list group kills are recorded into.
     """
     killed: list[object] = []
-    monkeypatch.setattr(
-        isolated_run.subprocess, "Popen", lambda *_a, **_k: trial
-    )
+    child_subprocess = SimpleNamespace(**vars(isolated_run.subprocess))
+    child_subprocess.Popen = lambda *_a, **_k: trial
+    monkeypatch.setattr(isolated_run, "subprocess", child_subprocess)
     monkeypatch.setattr(
         isolated_run,
         "kill_process_group",

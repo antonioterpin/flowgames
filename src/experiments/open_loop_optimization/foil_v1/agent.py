@@ -144,7 +144,14 @@ def launch_beacon_agent(
     if objective is not None and objective not in foil_config.OBJECTIVES:
         raise ValueError(f"Unknown foil objective: {objective!r}")
     settings = foil_config.beacon_config(
-        artifacts_dir, foil=foil, **config["beacon"]
+        artifacts_dir,
+        foil=foil,
+        outputs=(
+            ("mean_reward",)
+            if objective == "mean_reward"
+            else foil_config.OUTPUTS
+        ),
+        **config["beacon"],
     )
     solver = cast(
         "BeaconSolver",
@@ -178,9 +185,9 @@ def launch_beacon_agent(
             )
         if objective is None:
             _report(solver.trials)
-        else:
-            rows = ldmax.log_report(solver.trials)
-            logger.info(ldmax.describe(rows, artifacts_dir))
+        elif objective == ldmax.OBJECTIVE:
+            ldmax.log_report(solver.trials)
+            logger.info(ldmax.describe(solver.trials, artifacts_dir))
     finally:
         try:
             env.finish_run()

@@ -1,7 +1,4 @@
-"""Report lift-to-drag objective searches from their recorded trials.
-
-Write progress tables from measured force observations.
-"""
+"""Scalar progress and a final summary of lift-to-drag searches."""
 
 from __future__ import annotations
 
@@ -20,53 +17,40 @@ __all__ = ["OBJECTIVE", "describe", "log_report"]
 OBJECTIVE = "lift_to_drag"
 logger = gg.get_logger(
     __name__,
-    scope="flowgames.experiments.open_loop_optimization",
+    scope="flowgames.experiments.open_loop_optimization.ldmax",
     with_metrics=True,
 )
 
 
-def log_report(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
-    """Record measured objective progress."""
-    rows = _progress(trials)
-    logger.artifact(
-        rows, step=len(trials), name="objective_progress", format="json"
-    )
-    if rows:
-        logger.dictionary(
-            "objective",
-            {
-                key: value
-                for key, value in rows[-1].items()
-                if key != "trial_id"
-            },
-            step=len(trials),
+def log_report(trials: Sequence[Trial]) -> None:
+    """Log measured forces and running objective values at each trial step."""
+    best = np.nan
+    for step, (trial, ratio) in enumerate(
+        zip(trials, _ratios(trials), strict=True), 1
+    ):
+        if np.isfinite(ratio) and (np.isnan(best) or ratio > best):
+            best = float(ratio)
+        for name, value in trial.scores.items():
+            if name != "lift_to_drag":
+                logger.scalar(f"objective/{name}", value, step=step)
+        logger.scalar("objective/lift_to_drag", float(ratio), step=step)
+        logger.scalar("objective/best_lift_to_drag", best, step=step)
+        leader = trial.extra.get("best_by_mean") or {}
+        logger.scalar(
+            "objective/best_by_mean", leader.get("objective", np.nan), step=step
         )
-    return rows
 
 
-def describe(
-    rows: Sequence[dict[str, float | int | str]], out_dir: Path
-) -> str:
-    """One line on the search: its best and where its files are.
-
-    Args:
-        rows: The progress table's rows.
-        out_dir: The search's folder.
-
-    Returns:
-        The line.
-    """
-    best = max(
-        (r for r in rows if np.isfinite(float(r["lift_to_drag"]))),
-        key=lambda r: float(r["lift_to_drag"]),
-        default=None,
-    )
+def describe(trials: Sequence[Trial], out_dir: Path) -> str:
+    """Summarize the best finite measured objective."""
+    ratios = _ratios(trials)
+    valid = np.flatnonzero(np.isfinite(ratios))
+    best = int(valid[np.argmax(ratios[valid])]) if len(valid) else None
     return (
-        f"[ldmax] {len(rows)} poses"
+        f"[ldmax] {len(trials)} poses"
         + (
-            f": best L/D {float(best['lift_to_drag']):.2f} at pose "
-            f"{best['pose']}"
-            if best
+            f": best L/D {ratios[best]:.2f} at pose {best + 1}"
+            if best is not None
             else ""
         )
         + f"; files in {out_dir}"
@@ -83,27 +67,3 @@ def _ratios(trials: Sequence[Trial]) -> np.ndarray:
         dtype=float,
     ).reshape(-1, 2)
     return foil_config.lift_to_drag(outcomes)
-
-
-def _progress(trials: Sequence[Trial]) -> list[dict[str, float | int | str]]:
-    """One row per pose: its forces, L/D and the bests so far."""
-    rows: list[dict[str, float | int | str]] = []
-    best = -np.inf
-    for number, (trial, ratio) in enumerate(
-        zip(trials, _ratios(trials), strict=True), start=1
-    ):
-        if np.isfinite(ratio):
-            best = max(best, float(ratio))
-        leader = trial.extra.get("best_by_mean") or {}
-        rows.append(
-            {
-                "pose": number,
-                "trial_id": trial.trial_id,
-                "lift_mn": float(trial.scores.get("lift_mn", np.nan)),
-                "drag_mn": float(trial.scores.get("drag_mn", np.nan)),
-                "lift_to_drag": float(ratio),
-                "best_lift_to_drag": best,
-                "best_by_mean": float(leader.get("objective", np.nan)),
-            }
-        )
-    return rows

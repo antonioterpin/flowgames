@@ -64,7 +64,7 @@ rl_quieting and foil_control use them), while the solver layer stays under
 | Setup | Hardware | Pick when |
 |---|---|---|
 | `setup_v0` | Serial: Maxon EPOS2 cylinder motor + Apisqueen ESC (3 propellers) | Running on the serial setup. Fixed hardware layout, no per-motor CAN addressing. |
-| `setup_v1` | CAN: MyActuator motors (1-6 cylinders, 1-3 propellers) | Running on the CAN setup. Supports dynamic motor layouts and adversarial / multi-team sweeps. |
+| `setup_v1` | CAN: MyActuator cylinder/propeller motors or the KSTX06plus morphing foil | Running on the CAN setup. Each experiment selects its actuators and sensors; cylinder layouts support adversarial / multi-team sweeps. |
 
 Both setups share the Hydra-driven compact layout described below.
 
@@ -127,14 +127,16 @@ Setup v0 runs on the serial setup: a single Maxon EPOS2 cylinder motor and an Ap
 
 ### Available experiments (setup v1)
 
-Setup v1 uses MyActuator CAN-bus motors (1-6 cylinders, 1-3 propellers).
+Setup v1 experiments use CAN-connected cylinder or foil hardware. Cylinder
+experiments use MyActuator motors and torque measurements; foil experiments
+use KSTX06plus servos and a load cell.
 
 | Experiment | Description |
 |---|---|
 | [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
 | [Flow tracking](flow_tracking.md) | Spatial flow tracking with Dreamer and three pinball cylinders |
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
-| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Team optimization with grid, Optuna and bilevel solvers; BEACON search for achievable foil lift and drag |
+| [Open-loop optimization](setup_v1/open_loop_optimization.md) | Single- or multi-cylinder drag minimization/maximization with prescribed sinusoids; foil searches over held shapes for lift, drag, or L/D fluctuation objectives. The guide lists each hardware-specific launcher and its reward/solver settings. |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
 Each experiment has dedicated documentation with the setup-specific hardware table, Hydra config schema, and example commands.

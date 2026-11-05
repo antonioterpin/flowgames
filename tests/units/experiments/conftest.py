@@ -13,6 +13,7 @@ from pathlib import Path
 import goggles as gg
 import pytest
 
+from experiments.open_loop_optimization.shared.solvers import _io
 from experiments.shared.agents.dreamer.paths import (
     ensure_importable,
 )
@@ -21,12 +22,22 @@ ensure_importable()
 
 
 @pytest.fixture
-def trial_storage(tmp_path: Path) -> Iterator[None]:
-    """Store search trial artifacts in the test's run directory."""
+def trial_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Store real trial artifacts synchronously within one unit test."""
     scope = "flowgames.experiments.open_loop_optimization"
     name = f"test-trials:{tmp_path}"
-    gg.attach(gg.LocalStorageHandler(tmp_path, name=name), scopes=[scope])
+    bus = gg.EventBus()
+    bus.attach(
+        [gg.LocalStorageHandler(tmp_path, name=name).to_dict()], scopes=[scope]
+    )
+    monkeypatch.setattr(
+        type(_io.logger),
+        "_dispatch",
+        lambda self, event, **kwargs: bus.emit(event),
+    )
     try:
         yield
     finally:
-        gg.detach(name, scope)
+        bus.shutdown()

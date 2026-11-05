@@ -19,17 +19,17 @@ from flowgames.geometry.boundary import find_boundary
 @pytest.mark.parametrize(
     "outputs", [["lift"], ["lift", "lift"], ["x", "y", "z"]]
 )
-def test_plotted_reports_require_two_distinct_outputs(
+def test_reports_require_two_distinct_outputs(
     tmp_path: Path, outputs: list[str]
 ) -> None:
-    """The foil plotting adapter validates dimensions before writing files."""
+    """The report validates dimensions before emitting measurements."""
     with pytest.raises(ValueError, match="two distinct outputs"):
         log_boundary_report(trials=[], outputs=outputs)
     assert not list(tmp_path.iterdir()), "Invalid reports must not write files"
 
 
 def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
-    """Tables and area statistics reach the caller's logger."""
+    """Boundary trials and scalar area statistics reach the supplied logger."""
     logger = MagicMock(spec=gg.GogglesLogger)
     trials = _trials(np.array([[0, 0], [1, 0], [1, 1], [0, 1]]))
     log_boundary_report(
@@ -43,12 +43,13 @@ def test_boundary_reports_use_the_supplied_logger(tmp_path: Path) -> None:
     assert {t["trial_id"] for t in artifacts["boundary"]} == {
         t.trial_id for t in trials
     }, "Boundary trials"
-    assert artifacts["boundary_growth"][-1]["boundary_area"] == pytest.approx(
-        1
-    ), "Reported area"
-    assert logger.dictionary.call_args.kwargs["step"] == len(
-        trials
-    ), "Final trial count"
+    area = [
+        call
+        for call in logger.scalar.call_args_list
+        if call.args[0] == "boundary/area"
+    ]
+    assert area[-1].args[1] == pytest.approx(1), "Report the final area"
+    assert area[-1].kwargs["step"] == len(trials), "Use the valid trial count"
 
 
 def _grid_square() -> np.ndarray:
@@ -100,7 +101,7 @@ def test_the_report_lists_the_boundary_trials_in_loop_order(
 def test_the_report_tracks_the_boundary_as_trials_arrive(
     tmp_path: Path,
 ) -> None:
-    """Log one growth row per count of valid trials."""
+    """Log scalar growth metrics at each valid trial count."""
     logger = MagicMock(spec=gg.GogglesLogger)
     points = _grid_square()
 
@@ -110,20 +111,25 @@ def test_the_report_tracks_the_boundary_as_trials_arrive(
         logger=logger,
     )
 
-    rows = logger.artifact.call_args_list[1].args[0]
-    assert [int(r["n"]) for r in rows] == list(
+    area = [
+        call
+        for call in logger.scalar.call_args_list
+        if call.args[0] == "boundary/area"
+    ]
+    assert [call.kwargs["step"] for call in area] == list(
         range(3, len(points) + 1)
-    ), "One row per trial count from 3"
-    assert float(rows[-1]["boundary_area"]) == pytest.approx(
-        1.0
-    ), "The last row must include all valid outcomes"
-    assert set(rows[0]) == {
-        "n",
-        "boundary_points",
-        "boundary_area",
-        "alpha",
-        "trusted",
-    }, f"Unexpected columns {set(rows[0])}"
+    ), "Keep every valid prefix's trial step"
+    assert area[-1].args[1] == pytest.approx(1.0), "Include all valid outcomes"
+    assert area[0].args[1] == 0.0, "Collinear prefixes have zero area"
+    assert {call.args[0] for call in logger.scalar.call_args_list} == {
+        "boundary/points",
+        "boundary/area",
+        "boundary/alpha",
+        "boundary/trusted",
+    }, "Expose geometry as independently queryable scalars"
+    assert [call.kwargs["name"] for call in logger.artifact.call_args_list] == [
+        "boundary"
+    ], "Only the boundary trial set needs an artifact"
 
 
 def test_trials_without_both_outputs_are_left_out_of_the_report(

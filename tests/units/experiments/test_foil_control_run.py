@@ -24,7 +24,7 @@ from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
 from experiments.foil_control.setup_v1.configs.agents import Agents
-from experiments.foil_control.setup_v1.configs.network import Nodes
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.run import (
     build_run,
@@ -33,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
 
 # Keep integration runs short while allowing motion and filtering to settle.
@@ -854,10 +855,7 @@ def test_objective_search_runs_through_the_simulated_channel(
     assert all(
         row["scores"]["drag_mn"] > 0 for row in records
     ), "Receive forces through the channel"
-    for name in (f"artifacts/objective_progress_{len(records)}.json",):
-        assert (
-            run_dir / name
-        ).stat().st_size > 0, "Write reports from completed measurements"
+    _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(records))
 
 
 def test_an_ldmax_analysis_needs_a_warm_start(tmp_path: Path) -> None:
@@ -952,13 +950,11 @@ def test_warm_start_search_runs_through_the_simulated_channel(
         ), "Select from the fitted model"
         assert (
             trial["scores"]["n_readings"] == _SIM_EPISODE_STEPS
-        ), "Include the initial observation and exclude the terminal repeat"
+        ), "Score every episode observation, including reset's first sample"
         assert trial["scores"]["mean_reward"] == pytest.approx(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
-    assert (
-        run_dir / "artifacts" / f"objective_progress_{len(trials)}.json"
-    ).is_file(), "Export completed trials"
+    _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(trials))
 
 
 def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
@@ -972,3 +968,122 @@ def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     assert reset[1][0][1].data == {"duration": 5.0}, "Preserve neutral rest"
     assert reset[2] == {"from_agent": Agents.AGENT_0}, "Then insert agent steps"
     assert reset[3][0][1].command == "sleep", "Settle at the evaluation pose"
+
+
+def _assert_progress_metrics(run_dir: Path, metric: str, count: int) -> None:
+    """The standard run log stores one scalar per completed trial."""
+    events = [
+        json.loads(line)
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+    ]
+    steps = [
+        event["step"] for event in events if metric in event.get("payload", {})
+    ]
+    assert steps == list(
+        range(1, count + 1)
+    ), "Every completed trial has a scalar progress event"
+
+
+@pytest.mark.parametrize("agent_name", ["beacon", "static", "ppo"])
+def test_fluctuation_reward_uses_existing_agents_without_log_readback(
+    tmp_path: Path, agent_name: str
+) -> None:
+    """Hydra changes the reward while preserving each agent's configuration."""
+    overrides = [f"agent={agent_name}", "storage.enabled=false"]
+    if agent_name == "beacon":
+        overrides.append("agent.objective=mean_reward")
+    normal = build_run(_composed(*overrides), output_dir=str(tmp_path))
+    spread = build_run(
+        _composed(*overrides, "mode=lift_to_drag_std"), output_dir=str(tmp_path)
+    )
+    assert (
+        spread.process_configs == normal.process_configs
+    ), "Reward selection does not introduce another agent or process"
+    assert spread.agents_config.agents[Agents.AGENT_0].reward_fn == (
+        "lift_to_drag_std"
+    ), "The environment computes the selected reward"
+    assert not spread.store_locally, "Scoring does not require saved logs"
+
+
+@pytest.mark.integration
+def test_fluctuation_reward_search_runs_in_simulation(tmp_path: Path) -> None:
+    """BEACON scores complete episodes from the environment's std reward."""
+    pytest.importorskip("neuralfoil")
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=beacon",
+        "agent.objective=mean_reward",
+        "mode=lift_to_drag_std",
+        "reward.average_readings=3",
+        "reward.window_readings=7",
+        "agent.budget=3",
+        "agent.init_size=2",
+        "agent.candidate_pool_size=100",
+        "agent.gp_n_iter=5",
+    )
+    records = [asdict(trial) for trial in read_trials(run_dir)]
+    rewards: dict[int, list[float]] = {}
+    for line in (run_dir / "log.jsonl").read_text().splitlines():
+        event = json.loads(line)
+        if "agent0/reward" in event.get("payload", {}):
+            episode = int(event["scope"].split(".")[1].removeprefix("episode"))
+            rewards.setdefault(episode, []).append(
+                event["payload"]["agent0/reward"]
+            )
+    assert len(records) == 3, "Evaluate the configured number of poses"
+    for episode, record in enumerate(records):
+        values = rewards[episode]
+        assert len(values) == _SIM_EPISODE_STEPS, "Score the complete episode"
+        assert values[0] == 0.0, "Filter history restarts at each new pose"
+        assert record["scores"]["mean_reward"] == pytest.approx(
+            np.mean(values)
+        ), "The solver uses the exact rewards delivered by the environment"
+        assert record["scores"]["mean_reward"] > 0, "Measure L/D variation"
+    assert (
+        records[-1]["extra"]["acquisition_mode"] == "mean_reward"
+    ), "Use reward acquisition after the initial two candidates"
+    _assert_progress_metrics(run_dir, "scores/mean_reward", len(records))
+
+
+@pytest.mark.parametrize("field", ["average_readings", "window_readings"])
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "true", "null"])
+def test_reward_windows_are_validated_before_startup(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    """Invalid Hydra window overrides fail before spawning the environment."""
+    with pytest.raises(ValueError, match=rf"reward\.{field}"):
+        build_run(
+            _composed("mode=lift_to_drag_std", f"reward.{field}={value}"),
+            output_dir=str(tmp_path),
+        )
+
+
+def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
+    """A later Hydra run cannot replace the previous run's reward settings."""
+    runs = [
+        build_run(
+            _composed(
+                "mode=lift_to_drag_std",
+                f"reward.average_readings={average}",
+                "reward.window_readings=2",
+            ),
+            output_dir=str(tmp_path / str(average)),
+        )
+        for average in (1, 2)
+    ]
+    for run, expected in zip(runs, (2.0, 1.0), strict=True):
+        state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
+        reward = run.reward_fns[
+            run.agents_config.agents[Agents.AGENT_0].reward_fn
+        ]
+        for lift in (0.0, 4.0):
+            state = state.update_latest_measure(
+                Topics.LOADCELL_FORCES, [lift, 1.0]
+            )
+            spread = reward(state)
+            state = state.update_agent(
+                Agents.AGENT_0, observation=dict(state.latest_measurements)
+            )
+        assert spread == pytest.approx(
+            expected
+        ), "Each environment receives the filter windows from its own run"

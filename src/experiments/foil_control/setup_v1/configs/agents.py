@@ -210,7 +210,8 @@ def build_beacon_agent_config(
         foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
-        objective: Named force objective, or None to explore outcomes.
+        objective: Named force objective, ``mean_reward`` to maximize the
+            configured reward, or None to explore outcomes.
 
     Returns:
         The agent config dict consumed by the agent process.

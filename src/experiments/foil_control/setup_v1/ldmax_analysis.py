@@ -8,7 +8,6 @@ measurement settings.
 
 from __future__ import annotations
 
-import math
 import signal
 from collections.abc import Sequence
 from functools import partial
@@ -70,7 +69,7 @@ def episode_scores(rows: np.ndarray, rewards: np.ndarray) -> TeamScores:
         Reading count, force means and spreads, and mean reward.
         Empty measurements produce NaN statistics.
     """
-    mean_reward = float(rewards.mean()) if len(rewards) else math.nan
+    mean_reward = float(rewards.mean()) if len(rewards) else np.nan
     return {**force_statistics(rows[:, 1:]), "mean_reward": mean_reward}
 
 
@@ -224,5 +223,7 @@ def _report_search(artifacts_dir: Path, trials: Sequence[Trial]) -> None:
         artifacts_dir: The search's output folder.
         trials: Completed measurements from this search.
     """
-    rows = ldmax.log_report(trials)
-    logger.info(ldmax.describe(rows, artifacts_dir))
+    if not trials:
+        return
+    ldmax.log_report(trials)
+    logger.info(ldmax.describe(trials, artifacts_dir))
