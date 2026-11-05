@@ -39,17 +39,20 @@ Examples:
 
 | File | Scope |
 |---|---|
-| `flowgames/torque/hw/torque_sensor.py` | `flowgames.torque.hw` |
-| `flowgames/torque/sim/sin/actuator.py` | `flowgames.torque.sim` |
+| `flowgames/torque/gsv3/hw/sensor.py` | `flowgames.torque.gsv3.hw` |
+| `flowgames/torque/gsv3/sim/sensor.py` | `flowgames.torque.gsv3.sim` |
 | `flowgames/actuation/myactuator/hw/actuator.py` | `flowgames.actuation.myactuator.hw` |
 
-## Actuator modules
+## Component modules
 
-Each motor has a package under `flowgames/actuation/<model>/`. Its
-`config.py` defines the settings used by both backends. `hw/` contains the
-driver, protocol, and device CLI; `sim/` contains the simulated actuator.
-Model-specific calculations live beside these directories. Shared motion
-planning lives in `flowgames/actuation/trajectory.py`.
+Group each device's configuration and backends under its component family
+and model: `flowgames/<family>/<model>/`. This applies to actuators, torque
+sensors, load cells and cameras. `config.py` holds model settings, `hw/`
+holds the driver and device CLI, and `sim/` holds a model-specific simulator.
+Keep protocols, geometry and calibration tools with the model that owns them.
 
-The actuator factory loads the selected model and backend. Public configuration
-classes remain available from `flowgames.actuation`.
+Interfaces, factories, publishers and launchers shared by a family stay at
+its root. Simulators shared by several models also stay there, such as the
+ideal actuator and synthetic camera. Components without separate backends,
+such as the filter bank and simulated water channel, keep their existing
+component packages. Public configuration imports remain available.

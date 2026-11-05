@@ -4,7 +4,7 @@ Located under `tests/units/vision/`.
 
 | File | What it tests |
 |---|---|
-| `test_calibration_cli.py` | Calibration entry point with a fake camera: help avoids device access, captured geometry is saved as reloadable YAML, optional plots are displayed or saved, and a missing target leaves calibration unchanged. |
+| `optolution/test_calibration_cli.py` | Calibration entry point with a fake camera: help avoids device access, captured geometry is saved as reloadable YAML, optional plots are displayed or saved, and a missing target leaves calibration unchanged. |
 | `test_camera_base.py` | `CameraConfig` validation and the `get_camera` factory/singleton (sim mode via `CameraSim`). |
 | `test_camera_config.py` | Camera config dispatch: on hardware `get_camera_config_from_dict` picks the model's class (`TriggeredCameraConfig` for the Optolution) and validates its laser fields; in simulation the same dict parses as the base `CameraConfig`, so hardware-only fields are neither validated nor warned about; a typo'd key warns naming the key, declared fields stay silent. |
 | `test_flow_diagnostics.py` | Opt-in support and candidate-warp correlation use the preprocessed image domain and exact flow grid, skip disabled work, publish explicit validity, and validate parameters and network topics before startup. |
@@ -16,13 +16,13 @@ Located under `tests/units/vision/`.
 
 | `test_camera_launcher_readiness.py` | Deterministic first-image supervision: acquisition-worker death becomes a fatal startup error and shutdown interrupts the pre-ready barrier for cleanup |
 | `test_camera_input_checks.py` | `input_checks` rejects every malformed launcher config it guards: argument and required-key shape, the node's wiring in the network config, the scalar settings, the publish/log toggle tables, per-stream topics and rates, and the flow, seeding, image and JAX settings. The checks are ordered, so each case pins the message that order produces. |
-| `hw/test_optolution.py` | `OptolutionCamera._build_laser`: a laser exists only in triggered mode, `detect_laser_port` resolves the port at build time, and a missing laser raises. The driver is imported through `importorskip` (vendor SDK) and the laser is faked, so no device is touched. |
+| `optolution/hw/test_optolution.py` | `OptolutionCamera._build_laser`: a laser exists only in triggered mode, `detect_laser_port` resolves the port at build time, and a missing laser raises. The driver is imported through `importorskip` (vendor SDK) and the laser is faked, so no device is touched. |
 
 ## Coverage notes
 
 - **Hardware drivers** (`OptolutionCamera`, `Laser`): live under
-  `src/flowgames/vision/hw/`. The parts that run without a camera
-  attached are covered by `tests/units/vision/hw/`; anything needing the
+  `src/flowgames/vision/optolution/hw/`. The parts that run without a camera
+  attached are covered by `tests/units/vision/optolution/hw/`; anything needing the
   device is exercised through the hardware diagnostics
   (`tests/hw_diagnostics/vision.py`).
 - **End-to-end PIV** (camera node over TinyROS) is covered by the

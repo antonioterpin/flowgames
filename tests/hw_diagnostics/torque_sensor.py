@@ -36,7 +36,7 @@ from serial import SerialException
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
 from flowgames.settings import WANDB_PROJECT
-from flowgames.torque.hw import TorqueSensorGSV
+from flowgames.torque.gsv3.hw import TorqueSensorGSV
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 from tests.hw_diagnostics._harness import (
     default_config_path,

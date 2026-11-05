@@ -63,16 +63,16 @@ With the propellers stopped, wait for the water to settle. Read the load
 cell's settings and watch its readings:
 
 ```bash
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" params
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" params
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" watch
 ```
 
 Check the parameter dump, signs, calibration mass, sampling rate and noise
 against the setup's calibration record. Tare and verify the zero:
 
 ```bash
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" tare
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" tare
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" watch
 ```
 
 Apply a known mass to each measurement axis in turn. Check the sign, force

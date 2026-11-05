@@ -102,7 +102,7 @@ def _resolve_torque_port(config: dict[str, Any]) -> None:
 
     # hardware-only device driver (serial); imported lazily to match the
     # actuator launcher and keep it off the sim import path.
-    from flowgames.torque.hw import TorqueSensorGSV  # noqa: PLC0415
+    from flowgames.torque.gsv3.hw import TorqueSensorGSV  # noqa: PLC0415
 
     detected = TorqueSensorGSV.detect_port()
     if not detected:

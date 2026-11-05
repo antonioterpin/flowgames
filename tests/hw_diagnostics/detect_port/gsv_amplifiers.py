@@ -21,7 +21,7 @@ import argparse
 import goggles as gg
 
 from flowgames.logging import attach_console
-from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
 
 logger = gg.get_logger(
     "flowgames.hw_diagnostics.detect_port.gsv_amplifiers",

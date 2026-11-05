@@ -7,9 +7,9 @@ from functools import partial
 import numpy as np
 import pytest
 
+from flowgames.vision import synthetic as synthpix
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim import synthpix
-from flowgames.vision.sim.synthpix import CameraSim
+from flowgames.vision.synthetic import CameraSim
 
 
 def _camera(shape: tuple[int, int] = (32, 48), pad: int = 16) -> CameraSim:

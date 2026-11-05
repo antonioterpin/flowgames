@@ -26,7 +26,7 @@ import math
 import struct
 import threading
 
-from flowgames.loadcell.hw.protocol import (
+from flowgames.loadcell.can.protocol import (
     CalibrationError,
     CalibrationStage,
     LoadCellReply,

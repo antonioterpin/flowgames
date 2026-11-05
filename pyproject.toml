@@ -149,7 +149,7 @@ flowgames-gsv-amplifiers = "flowgames.diagnostics:gsv_amplifiers"
 flowgames-detect-torque = "flowgames.diagnostics:detect_torque"
 flowgames-detect-laser = "flowgames.diagnostics:detect_laser"
 flowgames-vision = "flowgames.diagnostics:vision"
-flowgames-calibrate = "flowgames.vision.hw.calibration.calibration:main"
+flowgames-calibrate = "flowgames.vision.optolution.calibration.calibration:main"
 flowgames-pids = "flowgames.pids:main"
 
 # Optional dependencies

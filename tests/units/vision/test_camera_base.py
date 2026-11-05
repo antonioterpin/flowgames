@@ -92,7 +92,7 @@ def sim_camera_factory(
     )
     monkeypatch.setattr(camera_module._camera_state, "instance", None)
     monkeypatch.setattr(
-        "flowgames.vision.sim.synthpix.CameraSim",
+        "flowgames.vision.synthetic.CameraSim",
         FakeCameraSim,
     )
     monkeypatch.setattr(

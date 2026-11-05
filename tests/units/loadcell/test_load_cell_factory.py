@@ -17,10 +17,10 @@ import pytest
 from flowgames import settings
 from flowgames.can import CanBitrate
 from flowgames.loadcell import factory
+from flowgames.loadcell.can.hw.load_cell import CanLoadCell
+from flowgames.loadcell.can.sim.load_cell import SimLoadCell
 from flowgames.loadcell.factory import get_load_cell
-from flowgames.loadcell.hw.can_load_cell import CanLoadCell
 from flowgames.loadcell.load_cell import LoadCell, LoadCellConfig
-from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 
 _FACTORY = "flowgames.loadcell.factory"
 

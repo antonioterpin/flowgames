@@ -27,7 +27,7 @@ from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.ideal import ActuatorSim
 from flowgames.sim_water_channel.laws import resonant_drag_law
 from flowgames.sim_water_channel.rpc import ChannelStateServer
-from flowgames.torque.sim.sinusoid import TorqueSensorSim
+from flowgames.torque.gsv3.sim.sensor import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 pytestmark = pytest.mark.usefixtures("trial_storage")

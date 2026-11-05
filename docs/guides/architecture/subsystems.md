@@ -136,15 +136,15 @@ Captures images and publishes camera frames, seeding density, and flow-field est
 
 **Configuration**: `CameraConfig` (model, buffer size, frame rate, resolution, ROI, homography matrix, pixel format, trigger mode, sim config path).
 
-**Actuator models** (drivers in `<model>/hw/`, simulation in `<model>/sim/`):
+**Acquisition models**:
 
 | Driver | Description |
 |---|---|
-| `optolution.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
-| `laser.py` | serial (USB) laser sheet control (on/off, safety interlock) |
-| `calibration/` | AprilTag-based calibration (via the `pupil_apriltags` library): captures calibration images, computes camera intrinsics and a top-down homography |
+| `optolution/hw/camera.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
+| `optolution/hw/laser.py` | serial (USB) laser sheet control (on/off, safety interlock) |
+| `optolution/calibration/` | AprilTag-based calibration (via the `pupil_apriltags` library): captures calibration images, computes camera intrinsics and a top-down homography |
 
-**Simulation** (`sim/synthpix.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
+**Simulation** (`synthetic.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
 
 **Flow field & seeding estimation**: Vision also handles seeding density estimation and flow-field estimation pipelines, including GPU selection and memory allocation for optimal inference performance.
 
@@ -156,9 +156,9 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 **Interface** (`torque_sensor.py`): `read_measurement()` → float, `set_zero()` (tare), `set_datarate(hz)`, `stop()`.
 
-**Hardware** (`hw/gsv3.py`): GSV-3 strain-gauge amplifier over RS-232 at 38400 baud, continuous streaming mode.
+**Hardware** (`gsv3/hw/sensor.py`): GSV-3 strain-gauge amplifier over RS-232 at 38400 baud, continuous streaming mode.
 
-**In simulation** (`sim/sinusoid.py`): Configurable sinusoidal signals for testing.
+**In simulation** (`gsv3/sim/sensor.py`): Configurable sinusoidal signals for testing.
 
 ---
 
@@ -172,13 +172,13 @@ Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus fo
 
 **Launcher** (`load_cell_launcher.py`): `launch_load_cell` runs the node for a whole run, publishing and logging `[lift, drag]` every `1/sampling_hz` after a startup tare; every failure, from a busy bus to a node gone silent, ends in `fatal` with its reason. See the [load cell launcher guide](../launchers/load-cell.md).
 
-**Hardware** (`loadcell/hw/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
+**Hardware** (`loadcell/can/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
 
-**Driver** (`loadcell/hw/can_load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
+**Driver** (`loadcell/can/hw/load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
 
-**In simulation** (`loadcell/sim/sim_load_cell.py`): `SimLoadCell` reads the simulated water channel's `loadcell` topic at 100 Hz and hands each `[lift, drag]`, plus optional noise, to the node; a tare does nothing. The channel's `foil_force` law turns the simulated KSTX06plus's shape into those forces with NeuralFoil, the optional `sim-foil` extra.
+**In simulation** (`loadcell/can/sim/load_cell.py`): `SimLoadCell` reads the simulated water channel's `loadcell` topic at 100 Hz and hands each `[lift, drag]`, plus optional noise, to the node; a tare does nothing. The channel's `foil_force` law turns the simulated KSTX06plus's shape into those forces with NeuralFoil, the optional `sim-foil` extra.
 
-**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
+**Operator tool** (`loadcell/can/hw/cli/`): `python -m flowgames.loadcell.can.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
 
 ---
 
@@ -226,12 +226,12 @@ For setup, configuration examples, connection fields, launch instructions, and t
 
 Follow this checklist:
 
-1. Create `src/flowgames/<subsystem>/hw/<model>/`
+1. Create `src/flowgames/<subsystem>/<model>/`
 2. Add `config.py` (frozen dataclass extending base config)
-3. Add the driver module (implement the abstract interface)
+3. Add the driver under `hw/` and a model-specific simulator under `sim/`
 4. Add `__init__.py` (export class + config)
 5. Register in the `*_MODELS` dict in the subsystem's abstract module
 6. Add diagnostic scripts under `tests/hw_diagnostics/<model>/`
-7. Add unit tests under `tests/units/hw/`
+7. Add unit tests under `tests/units/<subsystem>/<model>/`
 
 The factory function (`get_actuator`, `get_camera`, etc.) picks up the new model automatically via the registry.

@@ -39,7 +39,7 @@ the end of the episode.
 The reusable backends are in
 [`flowgames/sim_water_channel/quieting.py`](../../src/flowgames/sim_water_channel/quieting.py)
 and
-[`flowgames/vision/sim/synthpix.py`](../../src/flowgames/vision/sim/synthpix.py).
+[`flowgames/vision/synthetic.py`](../../src/flowgames/vision/synthetic.py).
 Flow estimators share the core vision setup in
 [`flowgames/vision/estimators.py`](../../src/flowgames/vision/estimators.py).
 Experiment wiring, policies and recording live in `experiments/quieting`.

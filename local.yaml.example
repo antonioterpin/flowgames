@@ -38,7 +38,7 @@ camera_optolution:
     # docs/guides/manual-testing.md, "Vision -- camera + laser"):
     #   uv run --no-sync flowgames-calibrate
     # It writes homography (and the matching offset_x/y, image_width/height
-    # crop) into src/flowgames/vision/hw/calibration/vision.yaml; copy the
+    # crop) into src/flowgames/vision/optolution/calibration/vision.yaml; copy the
     # matrix here. If your calibrated crop differs from the committed
     # defaults, also override offset_x/y and image_width/height here.
     homography:

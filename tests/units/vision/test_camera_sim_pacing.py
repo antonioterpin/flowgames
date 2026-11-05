@@ -14,9 +14,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import flowgames.vision.sim.synthpix as synthpix_mod
+import flowgames.vision.synthetic as synthpix_mod
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim.synthpix import CameraSim
+from flowgames.vision.synthetic import CameraSim
 
 _PAIR_HZ = 100.0
 _SLEEP_OVERSHOOT_S = 0.0005

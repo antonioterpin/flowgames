@@ -254,7 +254,7 @@ def _resolve_torque_ports(config: dict[str, Any]) -> None:
     config's fallback ``port``. A sensor that resolves to nothing gets a
     ``detect_note`` and is left out of the env.
     """
-    from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+    from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
     from tests.hw_diagnostics._harness import (
         local_values_error,
     )

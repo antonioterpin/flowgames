@@ -16,7 +16,7 @@ import pytest
 
 from flowgames.torque import factory
 from flowgames.torque.factory import get_torque_sensor
-from flowgames.torque.sim.sinusoid import TorqueSensorSim
+from flowgames.torque.gsv3.sim.sensor import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
 
 _FACTORY = "flowgames.torque.factory"

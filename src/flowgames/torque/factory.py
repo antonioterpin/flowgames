@@ -1,8 +1,8 @@
 """Factory for constructing the active torque sensor implementation."""
 
 from flowgames.settings import RUN_ON_HARDWARE
-from flowgames.torque.hw.gsv3 import TorqueSensorGSV
-from flowgames.torque.sim.sinusoid import TorqueSensorSim
+from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
+from flowgames.torque.gsv3.sim.sensor import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensor, TorqueSensorConfig
 
 

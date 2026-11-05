@@ -117,7 +117,7 @@ For operator tools, put `--channel` before the subcommand:
 
 ```bash
 uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$CAN_CHANNEL" watch
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$CAN_CHANNEL" params
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$CAN_CHANNEL" params
 ```
 
 At startup, each device logs its selected channel. Compare those lines with

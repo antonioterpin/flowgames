@@ -1,12 +1,12 @@
 """Factory for constructing the active load cell implementation."""
 
-from flowgames.loadcell.hw.can_load_cell import CanLoadCell
+from flowgames.loadcell.can.hw.load_cell import CanLoadCell
+from flowgames.loadcell.can.sim.load_cell import SimLoadCell
 from flowgames.loadcell.load_cell import (
     LoadCell,
     LoadCellConfig,
     ReadingCallback,
 )
-from flowgames.loadcell.sim.sim_load_cell import SimLoadCell
 from flowgames.settings import RUN_ON_HARDWARE
 
 

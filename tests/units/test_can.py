@@ -18,7 +18,7 @@ import goggles as gg
 import pytest
 
 from flowgames import can
-from flowgames.loadcell.hw import protocol as load_cell_protocol
+from flowgames.loadcell.can import protocol as load_cell_protocol
 from tests.support.fake_canlib import VIRTUAL_CAP, FakeCanlib, FakeChannel
 
 

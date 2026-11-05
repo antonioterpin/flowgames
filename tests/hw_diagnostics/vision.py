@@ -46,7 +46,8 @@ from flowgames.vision.camera import (
     TriggeredCameraConfig,
     get_camera_config_from_dict,
 )
-from flowgames.vision.hw import Laser, LaserStatus, OptolutionCamera
+from flowgames.vision.optolution.hw.camera import OptolutionCamera
+from flowgames.vision.optolution.hw.laser import Laser, LaserStatus
 from tests.hw_diagnostics._harness import (
     default_config_path,
     load_local_config,
