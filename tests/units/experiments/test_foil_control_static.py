@@ -304,9 +304,10 @@ def test_shared_sinusoidal_agent_supports_independent_joint_commands(
         exhausted_feedback=_RUN_OVER,
     )
     monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
-    launch_oracle_agent(
-        config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
+    network, agents = resolve_network_ports(
+        NETWORK_CONFIG, build_agents_config("lift_to_drag"), env_name=Nodes.ENV
     )
+    launch_oracle_agent(config, agents, network)
     actions = [
         np.asarray(action["actions"][Topics.FOIL_TARGET_ANGLES])
         for action in client.actions
