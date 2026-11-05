@@ -5,7 +5,7 @@ defaults:
   - propellers: foil
   - _self_
 
-# Reward mode: lift_to_drag
+# Reward mode: lift_to_drag or lift_to_drag_std
 mode: lift_to_drag
 
 # Observation polling rate; device publication rates come from their configs.

@@ -73,7 +73,7 @@ def episode_scores(rows: np.ndarray, rewards: np.ndarray) -> TeamScores:
     return {**force_statistics(rows[:, 1:]), "mean_reward": mean_reward}
 
 
-class EpisodeEvaluator(PolicyEpisodeEvaluator):
+class EpisodeEvaluator:
     """Measure filtered forces and rewards after settling at a pose."""
 
     def __init__(
@@ -84,7 +84,6 @@ class EpisodeEvaluator(PolicyEpisodeEvaluator):
         actuator_node: str,
         forces_topic: str,
         max_angle_deg: Sequence[float],
-        joints_topic: str | None = None,
     ) -> None:
         """Configure pose normalization and episode measurements.
 
@@ -94,11 +93,9 @@ class EpisodeEvaluator(PolicyEpisodeEvaluator):
             actuator_node: Component receiving candidate reset commands.
             forces_topic: Observed lift and drag topic.
             max_angle_deg: Per-joint actuator scales in degrees.
-            joints_topic: Optional topic for measured joint angles.
         """
         scales = np.asarray(max_angle_deg, dtype=float)
-        self.forces_topic = forces_topic
-        self.joints_topic = joints_topic
+        self._forces_topic = forces_topic
 
         def policy(params: Params) -> dict[str, np.ndarray]:
             return {
@@ -107,7 +104,7 @@ class EpisodeEvaluator(PolicyEpisodeEvaluator):
                 ).astype(np.float32)
             }
 
-        super().__init__(
+        self._episode = PolicyEpisodeEvaluator(
             env,
             policy=policy,
             reset_steps=lambda params: [
@@ -148,11 +145,11 @@ class EpisodeEvaluator(PolicyEpisodeEvaluator):
             Rows of elapsed time, lift and drag, and the corresponding rewards.
         """
         rows, rewards = [], []
-        for sample in self.samples(params):
+        for sample in self._episode.samples(params):
             rows.append(
                 (
                     sample.info["episode_elapsed_s"],
-                    *sample.observation[self.forces_topic],
+                    *sample.observation[self._forces_topic],
                 )
             )
             rewards.append(sample.reward)

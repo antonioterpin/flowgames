@@ -340,6 +340,37 @@ def test_invalid_objective_is_rejected_before_opening_the_environment(
         )
 
 
+def test_reward_objective_models_returned_rewards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same pose agent optimizes rewards independently of force means."""
+
+    class RewardEnv(_FakeEnv):
+        def step(self, action: dict[str, np.ndarray]) -> tuple:
+            obs, _, done, truncated, info = super().step(action)
+            return obs, 10.0 * self.resets, done, truncated, info
+
+    def unexpected(*args: Any) -> None:
+        pytest.fail("A reward search must not emit a force-objective report")
+
+    monkeypatch.setattr(agent.ldmax, "log_report", unexpected)
+    env = RewardEnv(episode_steps=5)
+    _launch(monkeypatch, env, _config(tmp_path, objective="mean_reward"))
+
+    records = agent.foil_config.read_trials(tmp_path)
+    assert [trial.scores["mean_reward"] for trial in records] == pytest.approx(
+        [10 * episode * 5 / 6 for episode in range(1, 5)]
+    ), "Optimize delivered rewards, including the initial zero reward"
+    assert (
+        records[-1].extra["acquisition_mode"] == "mean_reward"
+    ), "Select candidates using the configured reward"
+    assert set(records[-1].extra["predicted"]) == {
+        "mean_reward"
+    }, "Model the scalar reward instead of substituting force outputs"
+    assert env.finished, "Finish through the existing agent lifecycle"
+    assert env.closed, "Close the existing environment connection"
+
+
 def test_evaluation_uses_rewards_and_environment_metadata() -> None:
     """Aggregate returned rewards without deriving them from observations."""
 

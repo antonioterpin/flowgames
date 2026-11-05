@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import goggles as gg
 import numpy as np
 
+from experiments.foil_control.setup_v1.configs.agents import Agents
 from experiments.foil_control.setup_v1.configs.network import Topics
 from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.filters import StdFilter
 
 
 def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
@@ -39,6 +42,30 @@ def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
     return lift_to_drag(lift, drag)
 
 
+def reward_lift_to_drag_std(state: FlowGamesEnvironmentState) -> float:
+    """Return rolling L/D fluctuation after a five-step moving average.
+
+    The population deviation covers the last 100 smoothed rewards, using
+    available samples until full. Filter history belongs to this environment
+    and restarts on the first reward of each episode.
+
+    Args:
+        state: Environment state with the load-cell forces and agent history.
+
+    Returns:
+        Standard deviation of smoothed L/D, zero for the first sample.
+    """
+    ratio = np.asarray(reward_lift_to_drag(state), dtype=float)
+    key = "lift_to_drag_std_filter"
+    # Episode reset clears the agent's last delivered observation.
+    if key not in state.extra or not state.agents[Agents.AGENT_0].observation:
+        state.extra[key] = gg.filters.ConcatFilter(
+            [gg.filters.AverageFilter(5), StdFilter(100)]
+        )
+    return float(state.extra[key](ratio))
+
+
 reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]] = {
     "lift_to_drag": reward_lift_to_drag,
+    "lift_to_drag_std": reward_lift_to_drag_std,
 }

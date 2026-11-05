@@ -33,7 +33,6 @@ from flowgames.actuation.shared.kstx06plus import N_JOINTS
 
 JOINTS: tuple[str, ...] = tuple(f"joint_{i + 1}" for i in range(N_JOINTS))
 OUTPUTS: tuple[str, str] = ("lift_mn", "drag_mn")
-SPREAD_OUTPUTS: tuple[str, str] = ("lift_log_spread", "drag_log_spread")
 
 
 def load_foil_config(**overrides: Any) -> ActuatorConfigKstx06Plus:
@@ -114,22 +113,21 @@ def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
     return rows[:, 0] / np.maximum(rows[:, 1], DRAG_FLOOR_MN)
 
 
-def lift_spread(outcomes: np.ndarray) -> np.ndarray:
-    """Select the modeled log of lift spread as the objective.
+def mean_reward(outcomes: np.ndarray) -> np.ndarray:
+    """Select the environment's mean episode reward as the objective.
 
     Args:
-        outcomes: Rows of the logs of lift's and drag's spreads, in
-            ``SPREAD_OUTPUTS``' order.
+        outcomes: Rows containing one modeled mean reward each.
 
     Returns:
-        One log of lift's spread per row.
+        One reward per row.
     """
-    return np.asarray(outcomes, dtype=float).reshape(-1, 2)[:, 0]
+    return np.asarray(outcomes, dtype=float).reshape(-1)
 
 
 OBJECTIVES: dict[str, Objective] = {
     "lift_to_drag": lift_to_drag,
-    "lift_spread": lift_spread,
+    "mean_reward": mean_reward,
 }
 
 

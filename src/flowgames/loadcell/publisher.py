@@ -12,7 +12,7 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.loadcell.factory import get_load_cell
 from flowgames.loadcell.load_cell import LoadCellConfig
-from flowgames.logging import episode_elapsed_s, get_loggers, log_value
+from flowgames.logging import get_loggers, log_value
 
 VALID_CMDS = [
     "tare",  # Zero both channels on their present load
@@ -101,10 +101,6 @@ class LoadCellPublisher(ComponentNode):
                 reading,
                 prefix=f"{self.config.name}/raw_forces_mn",
                 logger_type="episodic",
-                custom_step={
-                    "time": episode_elapsed_s(),
-                    "monotonic_s": time.monotonic(),
-                },
             )
         if not np.isfinite(reading).all():
             return

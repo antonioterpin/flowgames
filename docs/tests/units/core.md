@@ -19,7 +19,6 @@ directly in `src/flowgames/`.
 | `test_component_node.py` | `ComponentNode.on_cmd` lifecycle dispatch (`stop`, `stop_episode`, `start_episode`), `episode_start_time` validation, unknown-command rejection, and `terminated()` joining its publish futures before it returns |
 | `test_transport_backpressure.py` | real Portal fan-out isolation when one subscriber stalls beyond the in-flight limit, latest-value coalescing and transport health metrics, bounded shutdown, and one shared lifecycle-delivery deadline |
 | `test_pick_detected_device.py` | `flowgames.utils.pick_detected_device`: default and indexed selection, plus the errors naming the device when detection came back empty or the index is out of range |
-| `test_recordings.py` | Standard scalar log events form complete timed episode readings without crossing episode boundaries; incomplete writes and missing completion markers cannot produce a partial score. |
 
 ## Coverage notes
 

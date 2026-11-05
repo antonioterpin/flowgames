@@ -16,9 +16,6 @@ from experiments.foil_control.setup_v1 import metrics
 from experiments.open_loop_optimization.foil_v1 import (
     config as foil_config,
 )
-from experiments.open_loop_optimization.shared.solvers.beacon import (
-    BeaconSolver,
-)
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import (
     JOINT_ANGLE_DEFAULT_DEG,
@@ -82,21 +79,6 @@ def test_a_range_outside_the_joints_travel_is_refused(
         )
 
 
-def test_a_campaign_may_model_two_other_outputs(tmp_path: Path) -> None:
-    """The unsteady search models the logs of lift's and drag's spreads."""
-    config = foil_config.beacon_config(
-        tmp_path, outputs=foil_config.SPREAD_OUTPUTS
-    )
-
-    assert config.outputs == [
-        "lift_log_spread",
-        "drag_log_spread",
-    ], f"BEACON models the spreads' logs, got {config.outputs}"
-    assert (
-        config.params == foil_config.joint_box()
-    ), f"The same box, got {config.params}"
-
-
 @pytest.mark.parametrize(
     ("angle", "admitted"),
     [(0.0, True), (5.0, False), (-5.0, False)],
@@ -155,70 +137,6 @@ def test_lift_to_drag_floors_drag_at_1_mn_as_the_reward_does() -> None:
 
     assert ratio == pytest.approx([16.0, 5.0, -5.0]), f"Got {ratio}"
     assert ratio[1] == metrics.lift_to_drag(5.0, 0.2), "As the reward floors it"
-
-
-# --------------------------------------------------------------------- #
-# The unsteady search's glue
-# --------------------------------------------------------------------- #
-def test_lift_spread_scores_each_outcome_by_lifts_spread_alone() -> None:
-    """Each outcome's log of lift's spread; drag's is modelled, not scored."""
-    outcomes = np.array([[1.0, 5.0], [2.0, -3.0], [0.5, 9.0]])
-
-    score = foil_config.lift_spread(outcomes)
-
-    assert score == pytest.approx([1.0, 2.0, 0.5]), f"Got {score}"
-
-
-def test_a_search_for_lifts_spread_leaves_out_an_episode_without_one(
-    tmp_path: Path,
-) -> None:
-    """Picks by lift's spread; a pose without spreads is kept, not modelled.
-
-    BEACON models the spreads' logs and picks by the drawn log of lift's;
-    a pose measured without them stays in the trials, out of the model.
-    """
-    rejected = {"count": 0}
-
-    def evaluate(params: dict[str, float]) -> dict[str, float]:
-        pose = np.array([params[j] for j in foil_config.JOINTS])
-        if not rejected["count"]:
-            rejected["count"] += 1
-            return {"lift_log_spread": math.nan, "drag_log_spread": math.nan}
-        return {
-            "lift_log_spread": float(pose[0] / 5.0),
-            "drag_log_spread": float(-pose[1] / 5.0),
-        }
-
-    settings = foil_config.beacon_config(
-        tmp_path,
-        outputs=foil_config.SPREAD_OUTPUTS,
-        budget=7,
-        init_size=4,
-        candidate_pool_size=200,
-        gp_n_iter=20,
-    )
-    result = BeaconSolver(
-        settings,
-        objective=foil_config.OBJECTIVES["lift_spread"],
-        objective_name="lift_spread",
-    ).run(evaluate)
-
-    trials = result.trials
-    assert len(trials) == 7, f"Every episode is kept, got {len(trials)}"
-    assert math.isnan(
-        trials[0].scores["lift_log_spread"]
-    ), f"The first is the one without spreads, got {trials[0].scores}"
-    picks = trials[4:]
-    assert {t.extra["acquisition_mode"] for t in picks} == {
-        "lift_spread"
-    }, f"Picked by lift's spread, got {[t.extra for t in picks]}"
-    assert all(
-        set(t.extra["predicted"]) == set(foil_config.SPREAD_OUTPUTS)
-        for t in picks
-    ), f"Drawn from the spreads' logs, got {[t.extra for t in picks]}"
-    assert all(
-        t.trial_id.startswith("lift_spread_") for t in picks
-    ), f"Named by the objective, got {[t.trial_id for t in picks]}"
 
 
 def test_a_beacon_runs_trials_are_read_back_in_order(tmp_path: Path) -> None:

@@ -20,11 +20,7 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import (
-    ldmax_analysis,
-    metrics,
-    unsteady_search,
-)
+from experiments.foil_control.setup_v1 import ldmax_analysis, metrics
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
@@ -33,7 +29,6 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_ldmax_analysis_agent_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
-    build_unsteady_search_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
@@ -44,7 +39,7 @@ from experiments.foil_control.setup_v1.reward_fns import reward_fns
 from experiments.shared.agents.replay import launch_replay_agent
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
-from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 
 _PROPELLERS = build_motor_layout(
     prop_ids=[19, 22],
@@ -94,7 +89,7 @@ def _state(forces: Any) -> FlowGamesEnvironmentState:
     """An environment state whose latest forces are ``forces``."""
     measurements = {} if forces is None else {Topics.LOADCELL_FORCES: forces}
     return FlowGamesEnvironmentState(
-        agents={}, latest_measurements=measurements
+        agents={Agents.AGENT_0: AgentState()}, latest_measurements=measurements
     )
 
 
@@ -299,10 +294,83 @@ def test_the_reward_floors_drag_at_1_mn() -> None:
     [None, [math.nan, 9.9], [159.0, math.nan], [math.inf, 9.9]],
     ids=["missing", "lift-nan", "drag-nan", "lift-inf"],
 )
-def test_the_reward_refuses_a_step_without_finite_forces(forces: Any) -> None:
+@pytest.mark.parametrize("mode", ["lift_to_drag", "lift_to_drag_std"])
+def test_the_reward_refuses_a_step_without_finite_forces(
+    forces: Any, mode: str
+) -> None:
     """A broken chain stops the run rather than training PPO on NaN."""
     with pytest.raises(ValueError, match="forces"):
-        reward_fns["lift_to_drag"](_state(forces))
+        reward_fns[mode](_state(forces))
+
+
+def _deliver_fluctuation_reward(
+    state: FlowGamesEnvironmentState,
+) -> tuple[FlowGamesEnvironmentState, float]:
+    """Deliver a reward and retain the observation as the environment does."""
+    reward = reward_fns["lift_to_drag_std"](state)
+    state = state.update_agent(
+        Agents.AGENT_0,
+        observation=dict(state.latest_measurements),
+        reward=reward,
+    )
+    return state, reward
+
+
+@pytest.mark.parametrize("constant_ratio", [True, False])
+def test_fluctuation_reward_smooths_ratios_before_measuring_spread(
+    constant_ratio: bool,
+) -> None:
+    """Filter L/D after its drag floor, including partial and full windows."""
+    drag = np.linspace(0.5, 8.0, 112)
+    lift = 3 * np.maximum(drag, 1) if constant_ratio else drag**2
+    ratios = lift / np.maximum(drag, 1)
+    averages = [ratios[max(0, i - 4) : i + 1].mean() for i in range(112)]
+    expected = [np.std(averages[max(0, i - 99) : i + 1]) for i in range(112)]
+    state = _state(None)
+    actual = []
+    for step, forces in enumerate(zip(lift, drag, strict=True)):
+        state = state.update_agent(Agents.AGENT_0, n_steps=step)
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
+        state, reward = _deliver_fluctuation_reward(state)
+        actual.append(reward)
+
+    assert actual == pytest.approx(expected, abs=1e-7), (
+        "Reward is the rolling deviation of smoothed ratios, "
+        "including zero when varying forces have constant L/D"
+    )
+
+
+def test_fluctuation_history_is_local_to_each_environment_and_episode() -> None:
+    """Interleaved runs and one-step episodes never share filter history."""
+    left, right = _state([0.0, 1.0]), _state([100.0, 1.0])
+    spread = 0.0
+    for step, lift in enumerate([0.0, 4.0, 8.0]):
+        left = left.update_agent(Agents.AGENT_0, n_steps=step)
+        left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
+        right = right.update_agent(Agents.AGENT_0, n_steps=step)
+        left, spread = _deliver_fluctuation_reward(left)
+        right, steady = _deliver_fluctuation_reward(right)
+        assert steady == 0.0, "A separate steady run stays steady"
+    assert spread > 0, "The varying run accumulates its own samples"
+    for lift in [200.0, -100.0]:
+        left = left.update_agent(Agents.AGENT_0, n_steps=0, observation={})
+        left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
+        left, spread = _deliver_fluctuation_reward(left)
+        assert spread == 0.0, "Each episode starts with one sample"
+
+
+@pytest.mark.parametrize("applied_actions", [0, 1, 7])
+def test_fluctuation_history_counts_reward_deliveries(
+    applied_actions: int,
+) -> None:
+    """Observation deliveries accumulate even without a new applied action."""
+    state = _state(None).update_agent(Agents.AGENT_0, n_steps=applied_actions)
+    for lift in [0.0, 4.0, 8.0]:
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
+        state, spread = _deliver_fluctuation_reward(state)
+    assert spread == pytest.approx(
+        np.std([0.0, 2.0, 4.0])
+    ), "Reward history follows observations independently of action counting"
 
 
 # --------------------------------------------------------------------- #
@@ -690,131 +758,6 @@ def test_the_ldmax_analysis_preset_searches_100_episodes() -> None:
         "type": "ldmax_analysis",
         "warm_start": None,
         "budget": 100,
-        "seed": 0,
-    }
-    assert {
-        key: agent[key] for key in expected
-    } == expected, f"The preset must be {expected}, got {agent}"
-
-
-def _unsteady(**overrides: Any) -> dict[str, Any]:
-    """The unsteady search's config, with test settings unless overridden."""
-    settings: dict[str, Any] = {
-        "reject_deg": 0.5,
-        "foil_config": load_shared_config(
-            "kstx06plus", overrides={"max_angle_deg": 10.0}
-        ),
-        "obs_polling_freq": 90.0,
-        "artifacts_dir": "run",
-        "log_path": "run/log.jsonl",
-        "average_readings": 5,
-        "window_readings": 100,
-        "beacon": {"budget": 100, "init_size": 40, "seed": 0},
-    }
-    return build_unsteady_search_agent_config(**{**settings, **overrides})
-
-
-def test_the_unsteady_search_measures_each_pose_as_an_episode() -> None:
-    """The search observes forces and joints throughout each episode.
-
-    It sees and commands what every agent does, scores from the run's raw
-    log (5 readings averaged, spread over 100), and hands BEACON its
-    settings as they are: its own random start, then its picks.
-    """
-    config = _unsteady()
-
-    expected = {
-        "forces_topic": Topics.LOADCELL_FORCES,
-        "joints_topic": Topics.FOIL_JOINT_ANGLES,
-        "reject_deg": 0.5,
-        "foil": load_shared_config(
-            "kstx06plus", overrides={"max_angle_deg": 10.0}
-        ),
-        "artifacts_dir": "run",
-        "log_path": "run/log.jsonl",
-        "average_readings": 5,
-        "window_readings": 100,
-        "beacon": {"budget": 100, "init_size": 40, "seed": 0},
-    }
-    got = {key: config.get(key) for key in expected}
-    assert got == expected, f"Expected {expected}, got {got}"
-    assert (
-        config["env_wrapper_config"] == _ppo()["env_wrapper_config"]
-    ), "The search must see and command exactly what PPO does"
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("reject_deg", 0.0),
-        ("reject_deg", -0.5),
-        ("reject_deg", math.nan),
-        ("budget", 1),
-        ("budget", 2.5),
-        ("init_size", 1),
-        ("init_size", 101),
-        ("init_size", 3.5),
-        ("average_readings", 0),
-        ("average_readings", 2.5),
-        ("average_readings", True),
-        ("window_readings", 1),
-        ("window_readings", 100.5),
-    ],
-)
-def test_the_unsteady_searchs_counts_and_limits_are_checked(
-    field: str, value: float
-) -> None:
-    """Require valid joint tolerances, budgets and filter sizes.
-
-    A reading or more averaged; a spread over 2 readings or more.
-    """
-    if field in ("budget", "init_size"):
-        beacon = {"budget": 100, "init_size": 40, "seed": 0, field: value}
-        overrides: dict[str, Any] = {"beacon": beacon}
-    else:
-        overrides = {field: value}
-
-    with pytest.raises(ValueError, match=field):
-        _unsteady(**overrides)
-
-
-def test_the_unsteady_search_launches_through_its_launcher() -> None:
-    """agent0 runs the unsteady search's agent on the config it is given."""
-    config = {"reject_deg": 0.5}
-
-    process = build_process_configs(
-        agent_type="unsteady_search",
-        agent_config=config,
-        propellers=_PROPELLERS,
-    )[Agents.AGENT_0]
-
-    assert process == {
-        "type": "agent",
-        "launch_fn_name": "launch_unsteady_search_agent",
-        "config": config,
-    }, f"agent0 must launch the unsteady search on its config, got {process}"
-    assert (
-        launcher_fns["launch_unsteady_search_agent"]
-        is unsteady_search.launch_unsteady_search_agent
-    ), "The unsteady search's launcher must be registered"
-
-
-def test_the_unsteady_search_preset_searches_100_episodes_blind() -> None:
-    """The unsteady preset configures initialization and candidate scoring.
-
-    A joint more than 0.5 deg off its pose leaves an episode out; inside
-    the 25 mm wall; seed 0. No warm start: the flow round the foil is not
-    the earlier searches'.
-    """
-    agent = _composed("agent=unsteady_search")["agent"]
-
-    expected = {
-        "type": "unsteady_search",
-        "reject_deg": 0.5,
-        "average_readings": 5,
-        "window_readings": 100,
-        "budget": 100,
-        "init_size": 40,
         "seed": 0,
     }
     assert {
