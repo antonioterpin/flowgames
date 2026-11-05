@@ -22,6 +22,15 @@ agents receive the same resolved configuration; the caller's input remains
 unchanged. Positive ports are fixed, and duplicate endpoints on the same
 host are rejected. Remote hosts require fixed ports.
 
+Set `FLOWGAMES_PORT_OFFSET` to an integer to shift every fixed node and agent
+RPC port by that amount, including explicit per-node overrides and remote
+endpoints. For example, `FLOWGAMES_PORT_OFFSET=1000` moves configured ports
+2000 and 2222 to 3000 and 3222. Negative offsets are allowed. Shifted ports
+must stay within 1-65535; invalid settings fail before startup. Port `0`
+remains automatic and the chosen port is not shifted. Preflight checks use
+the shifted endpoints. Viewer HTTP and other application ports use their
+own settings.
+
 Automatic ports are chosen from sockets that can bind locally and avoid
 all fixed ports in the run. Selection sockets close before the servers
 bind, so an external process can still claim a selected port during startup.

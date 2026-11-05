@@ -9,10 +9,17 @@ import pytest
 from tinyros import TinyNetworkConfig, TinyNodeDescription, TinySubscription
 
 import flowgames.environment.env as module
+import flowgames.environment.network as network_module
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.env import FlowGamesEnvironment
 from flowgames.environment.network import resolve_network_ports
 from tests.support.null_logger import NullLogger
+
+
+@pytest.fixture(autouse=True)
+def clear_port_offset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep port expectations independent of the invoking shell."""
+    monkeypatch.delenv("FLOWGAMES_PORT_OFFSET", raising=False)
 
 
 def _network(*ports: int, host: str = "localhost") -> TinyNetworkConfig:
@@ -112,13 +119,21 @@ def test_fixed_ports_can_repeat_on_different_hosts() -> None:
     ), "Preserve the fixed agent endpoint"
 
 
+@pytest.mark.parametrize(
+    ("node_port", "rpc_port", "offset"),
+    [(0, 0, 0), (21000, 21001, 1000), (0, 21001, -1000)],
+)
 def test_environment_passes_resolved_endpoints_to_children(
     monkeypatch: pytest.MonkeyPatch,
     base_env_config: dict,
+    node_port: int,
+    rpc_port: int,
+    offset: int,
 ) -> None:
     """Resolve the shared network before initializing or spawning any server."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
     network = TinyNetworkConfig(
-        nodes={"env": TinyNodeDescription(port=0, host="localhost")},
+        nodes={"env": TinyNodeDescription(port=node_port, host="localhost")},
         connections={},
     )
     monkeypatch.setattr(module, "RUN_ON_HARDWARE", True)
@@ -144,10 +159,16 @@ def test_environment_passes_resolved_endpoints_to_children(
     def launch(*_: Any) -> None:
         pass
 
-    agents = _agents()
+    agents = _agents(rpc_port)
     env = FlowGamesEnvironment(
         base_env_config, agents, network, {}, {}, {"zero": lambda _: 0.0}
     )
+    if node_port:
+        assert env.port == node_port + offset, "Shift the node listener once"
+    if rpc_port:
+        assert (
+            env.agents_port == rpc_port + offset
+        ), "Shift the agent listener once"
     assert env.port > 0, "The environment bus cannot retain an unresolved port"
     assert env.agents_port > 0, "Agent RPC cannot retain an unresolved port"
     assert (
@@ -171,3 +192,112 @@ def test_environment_passes_resolved_endpoints_to_children(
     assert (
         process.call_args.args[3] is env.network_config
     ), "Children share the resolved network"
+
+
+@pytest.mark.parametrize("offset", [-1000, 1000])
+def test_offset_shifts_all_fixed_endpoints_without_mutating_inputs(
+    monkeypatch: pytest.MonkeyPatch, offset: int
+) -> None:
+    """Local nodes, remote nodes and agent RPC use one common offset."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
+    original = _network(21000, 21001)
+    original.nodes["sensor"] = TinyNodeDescription(
+        host="sensor.example", port=21001
+    )
+    agents = _agents(21002)
+    for _ in range(2):
+        resolved, assigned = resolve_network_ports(
+            original, agents, env_name="env"
+        )
+        assert [node.port for node in resolved.nodes.values()] == [
+            21000 + offset,
+            21001 + offset,
+        ], "Shift every fixed node endpoint"
+        assert (
+            assigned.env_agent_rpc_port == 21002 + offset
+        ), "Apply the same offset to RPC"
+        assert (
+            resolved.nodes["sensor"].host == "sensor.example"
+        ), "Preserve remote routing"
+        assert (
+            resolved.connections == original.connections
+        ), "Preserve subscriptions"
+    assert [node.port for node in original.nodes.values()] == [
+        21000,
+        21001,
+    ], "Reuse unshifted input configs across runs"
+    assert agents.env_agent_rpc_port == 21002, "Keep the original agent config"
+
+
+def test_automatic_ports_exclude_shifted_fixed_endpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Zero stays automatic, and allocation avoids the translated endpoint."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", "1000")
+    candidates = [22001, 31001, 31002]
+    sockets = []
+    for candidate in candidates:
+        sock = MagicMock()
+        sock.__enter__.return_value = sock
+        sock.getsockname.return_value = ("0.0.0.0", candidate)
+        sockets.append(sock)
+    monkeypatch.setattr(
+        network_module.socket, "socket", MagicMock(side_effect=sockets)
+    )
+    network, agents = resolve_network_ports(
+        _network(0, 21001), _agents(), env_name="env"
+    )
+    assert [node.port for node in network.nodes.values()] == [
+        31001,
+        22001,
+    ], "Reject a candidate that collides with the shifted fixed port"
+    assert (
+        agents.env_agent_rpc_port == 31002
+    ), "Do not offset an automatically chosen RPC port"
+    for sock in sockets:
+        sock.bind.assert_called_once_with(("0.0.0.0", 0))
+        sock.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("offset", ["bad", "1.5", ""])
+def test_invalid_offset_fails_before_binding(
+    monkeypatch: pytest.MonkeyPatch, offset: str
+) -> None:
+    """Reject a malformed offset before allocating automatic ports."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", offset)
+    sockets = MagicMock()
+    monkeypatch.setattr(network_module.socket, "socket", sockets)
+    with pytest.raises(
+        ValueError, match="FLOWGAMES_PORT_OFFSET must be an integer"
+    ):
+        resolve_network_ports(_network(0, 0), _agents(), env_name="env")
+    sockets.assert_not_called()
+
+
+@pytest.mark.parametrize(("port", "offset"), [(1, -1), (1, -2), (65535, 1)])
+@pytest.mark.parametrize("endpoint", ["node", "rpc"])
+def test_shifted_fixed_ports_must_remain_in_range(
+    monkeypatch: pytest.MonkeyPatch, port: int, offset: int, endpoint: str
+) -> None:
+    """A shifted fixed port must remain a concrete, valid endpoint."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
+    sockets = MagicMock()
+    monkeypatch.setattr(network_module.socket, "socket", sockets)
+    with pytest.raises(ValueError, match=r"FLOWGAMES_PORT_OFFSET.*1 to 65535"):
+        resolve_network_ports(
+            _network(port if endpoint == "node" else 0, 0),
+            _agents(port if endpoint == "rpc" else 0),
+            env_name="env",
+        )
+    sockets.assert_not_called()
+
+
+def test_fixed_collision_is_reported_at_the_shifted_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The collision diagnostic identifies the endpoint that would bind."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", "1000")
+    with pytest.raises(ValueError, match=r"share endpoint localhost:22001"):
+        resolve_network_ports(
+            _network(21000, 21001), _agents(21001), env_name="env"
+        )

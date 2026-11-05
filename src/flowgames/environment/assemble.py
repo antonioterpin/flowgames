@@ -19,6 +19,7 @@ import psutil
 
 from flowgames import pids
 from flowgames.agents.types import AgentConfig, AgentsConfig, ObservationSpec
+from flowgames.environment.network import offset_port
 
 # Shared info/lifecycle topic. The env forces every component onto its own
 # info_topic (see FlowGamesEnvironment._create_process), so this is the single
@@ -225,14 +226,20 @@ def collect_ports(
     agents_config: AgentsConfig,
     extra_ports: dict[int, str] | None = None,
 ) -> dict[int, str]:
-    """Map every port the run will bind to a human label (for diagnostics)."""
+    """Label configured endpoints for preflight, applying the network offset.
+
+    Node and agent ports are unresolved inputs, as passed to the environment.
+    Extra ports are concrete endpoints, such as the viewer HTTP port.
+    """
     ports: dict[int, str] = {
-        int(node["port"]): name
+        offset_port(node["port"], name=name): name
         for name, node in network.get("nodes", {}).items()
         if node["port"]
     }
     if agents_config.env_agent_rpc_port:
-        ports[int(agents_config.env_agent_rpc_port)] = "agent RPC"
+        ports[
+            offset_port(agents_config.env_agent_rpc_port, name="agent RPC")
+        ] = "agent RPC"
     for port, label in (extra_ports or {}).items():
         ports[int(port)] = label
     return ports
