@@ -209,7 +209,12 @@ def test_config_validation_rejects_missing_env_subscription_for_agent_obs(
 ) -> None:
     """Reject when env doesn't subscribe to all agent obs topics."""
     agents_cfg = _agents_cfg(
-        {"A": AgentConfig(obs_spec=["camera"], reward_fn="zero_reward")}
+        {
+            "A": AgentConfig(
+                obs_spec=[{"topic": "camera", "include_age": False}],
+                reward_fn="zero_reward",
+            )
+        }
     )
 
     with pytest.raises(
@@ -291,7 +296,12 @@ def test_config_validation_rejects_agent_reward_fn_not_defined_in_reward_fns(
 ) -> None:
     """Reject an agent reward_fn that's not present in reward_fns."""
     agents_cfg = _agents_cfg(
-        {"A": AgentConfig(obs_spec=["camera"], reward_fn="missing_reward")}
+        {
+            "A": AgentConfig(
+                obs_spec=[{"topic": "camera", "include_age": False}],
+                reward_fn="missing_reward",
+            )
+        }
     )
 
     with pytest.raises(
@@ -393,8 +403,14 @@ def test_config_validation_rejects_obs_topic_missing_for_second_agent(
     """Extra coverage: multiple agents, one has an unsubscribed obs topic."""
     agents_cfg = _agents_cfg(
         {
-            "A": AgentConfig(obs_spec=["camera"], reward_fn="zero_reward"),
-            "B": AgentConfig(obs_spec=["missing"], reward_fn="zero_reward"),
+            "A": AgentConfig(
+                obs_spec=[{"topic": "camera", "include_age": False}],
+                reward_fn="zero_reward",
+            ),
+            "B": AgentConfig(
+                obs_spec=[{"topic": "missing", "include_age": False}],
+                reward_fn="zero_reward",
+            ),
         }
     )
 

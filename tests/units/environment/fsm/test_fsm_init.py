@@ -28,7 +28,7 @@ def test_fsm_initializes_no_obs_agent_obs_available_async_obs(
         make_agents_config(
             sync_actions=False,
             sync_obs=False,
-            obs_specs={"A": [], "B": ["obs1"]},
+            obs_specs={"A": [], "B": [{"topic": "obs1", "include_age": False}]},
         )
     )
     assert (
@@ -47,7 +47,7 @@ def test_fsm_initializes_no_obs_agent_waiting_for_obs_sync_obs(
         make_agents_config(
             sync_actions=False,
             sync_obs=True,
-            obs_specs={"A": [], "B": ["obs1"]},
+            obs_specs={"A": [], "B": [{"topic": "obs1", "include_age": False}]},
         )
     )
     assert fsm.phase_of_agent("A") == AgentPhase.WAITING_FOR_OBS, (

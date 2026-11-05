@@ -35,7 +35,7 @@ from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
     make_env as make_gymnasium_env,
 )
 from flowgames.types import PHASE_CLOCK_OBS_KEY
-from tests.support.fake_portal import FakePortalClient
+from tests.support.fake_portal import FakeFuture, FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
 
@@ -411,6 +411,85 @@ def test_step_accepts_valid_action(
         done is False
     ), "A step without episode_done must not end the episode."
     assert info == {}, f"step() carries no info in these wrappers, got {info}"
+
+
+@pytest.mark.parametrize("readiness", ["complete", "partial", "blocked"])
+def test_rejected_action_cannot_complete_a_step(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    readiness: str,
+) -> None:
+    """A rejection raises even when a complete cached observation is ready."""
+    feedback = make_ready_feedback()
+    feedback.update(
+        ready=readiness != "blocked", complete=readiness == "complete"
+    )
+    env = build_env([make_ready_feedback(), feedback])
+    initial, _ = env.reset()
+    env._perform_action = lambda _: FakeFuture(False)
+
+    with pytest.raises(RuntimeError, match=r"Action rejected.*agent_0"):
+        env.step(env.action_space.sample())
+
+    assert (
+        env._last_observation is initial
+    ), "A rejection must preserve the prior observation"
+    assert env._client.calls == [
+        "get_obs",
+        "get_obs",
+    ], "Check lifecycle once, then fail promptly"
+
+
+@pytest.mark.parametrize("done_flag", ["episode_done", "run_done"])
+def test_action_rejected_at_episode_end_returns_terminal_feedback(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    spec: WrapperSpec,
+    done_flag: str,
+) -> None:
+    """Lifecycle cancellation still completes the normal terminal handshake."""
+    env = build_env(
+        [
+            make_ready_feedback(),
+            {
+                "ready": False,
+                "complete": False,
+                "observation": None,
+                "reward": None,
+                done_flag: True,
+            },
+        ]
+    )
+    initial, _ = env.reset()
+    env._perform_action = lambda _: FakeFuture(False)
+
+    observation, reward, done, _ = _unpack_step(
+        env.step(env.action_space.sample()), spec
+    )
+
+    assert done, "An episode boundary must be returned as terminal"
+    assert (
+        observation is initial
+    ), "Terminal feedback carries the last observation"
+    assert reward == 1.0, "Terminal feedback carries the last reward"
+
+    env._client.finish_run = MagicMock(return_value=FakeFuture(None))
+    env._get_obs = MagicMock(
+        return_value=FakeFuture(
+            FlowGamesFeedback(
+                observation=None, reward=None, ready=False, run_done=True
+            ).to_dict()
+        )
+    )
+    env.finish_run()
+
+    expected_calls = 0 if done_flag == "run_done" else 1
+    assert (
+        env._client.finish_run.call_count == expected_calls
+    ), "Cleanup contacts the server only when the run has not already ended"
+    assert (
+        env._get_obs.call_count == expected_calls
+    ), "An acknowledged shutdown needs no further observation RPC"
 
 
 def test_step_forwards_the_encoded_action_over_rpc(
@@ -870,3 +949,23 @@ def test_reset_submits_steps_before_polling(monkeypatched_env: Any) -> None:
     assert env._client.reset_steps == [
         ("agent_0", [[("foil", command.to_dict())]])
     ], "Serialize reset commands for RPC"
+
+
+def test_scalar_observation_age_roundtrips_through_wrapper(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    obs_shapes: dict[str, tuple[int, ...]],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """Both wrapper APIs expose configured age scalars in their spaces."""
+    obs_shapes["velocity_age_s"] = ()
+    feedback = make_ready_feedback()
+    feedback["observation"]["velocity_age_s"] = 0.125
+    env = build_env([feedback])
+    observation, _info = env.reset()
+    assert np.shape(observation["velocity_age_s"]) == (), "Age stays scalar"
+    assert observation["velocity_age_s"] == pytest.approx(
+        0.125
+    ), "The wrapper must preserve elapsed seconds"
+    assert env.observation_space.contains(
+        observation
+    ), "Age-bearing feedback must match the advertised observation space"

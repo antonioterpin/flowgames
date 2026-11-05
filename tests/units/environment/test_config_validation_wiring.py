@@ -535,7 +535,12 @@ def _clock_config(base_env_config: dict, topic: str = "env.clock") -> dict:
 def test_clock_topic_is_valid_obs_spec_entry(base_env_config: dict) -> None:
     """An obs spec may require the configured clock topic."""
     agents = _agents_config(
-        {"A": AgentConfig(obs_spec=["env.clock"], reward_fn="zero_reward")}
+        {
+            "A": AgentConfig(
+                obs_spec=[{"topic": "env.clock", "include_age": False}],
+                reward_fn="zero_reward",
+            )
+        }
     )
 
     _validate(_clock_config(base_env_config), agents_config=agents)
@@ -546,7 +551,12 @@ def test_clock_topic_in_obs_spec_requires_clock_config(
 ) -> None:
     """Without a clock block, a clock-only obs topic is still unknown."""
     agents = _agents_config(
-        {"A": AgentConfig(obs_spec=["env.clock"], reward_fn="zero_reward")}
+        {
+            "A": AgentConfig(
+                obs_spec=[{"topic": "env.clock", "include_age": False}],
+                reward_fn="zero_reward",
+            )
+        }
     )
 
     with pytest.raises(

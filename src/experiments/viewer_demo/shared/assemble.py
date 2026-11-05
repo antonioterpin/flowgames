@@ -101,7 +101,10 @@ def _pace_on_clock(agents: list[AgentSpec]) -> dict[str, Any]:
         )
     for spec in commanding:
         spec.config["clock_topic"] = CLOCK_TOPIC
-        spec.obs_spec = [*spec.obs_spec, CLOCK_TOPIC]
+        spec.obs_spec = [
+            *spec.obs_spec,
+            {"topic": CLOCK_TOPIC, "include_age": False},
+        ]
     return {"topic": CLOCK_TOPIC, "tick_hz": max(rates)}
 
 
@@ -139,7 +142,9 @@ def _add_viewer_agent(
     viewer_agent = AgentSpec(
         agent_id="viewer",
         config={"viewer_config": viewer_config},
-        obs_spec=obs_topics,
+        obs_spec=[
+            {"topic": topic, "include_age": False} for topic in obs_topics
+        ],
         is_async=True,
         launch_fn_name="launch_viewer_agent",
     )

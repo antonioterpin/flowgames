@@ -23,7 +23,10 @@ from flowgames.environment.finite_state_machine.types import (
 # The sync-agent-plus-viewer obs shape: sync 'A' and fully-async 'V' need
 # different topics, so driving only 'A' to ready exercises the per-agent
 # barrier subsets.
-_WITH_ASYNC_SPECS = {"A": ["obs1"], "V": ["obs2"]}
+_WITH_ASYNC_SPECS = {
+    "A": [{"topic": "obs1", "include_age": False}],
+    "V": [{"topic": "obs2", "include_age": False}],
+}
 
 
 @pytest.fixture
@@ -63,7 +66,11 @@ def test_async_split_flags_select_their_barrier(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"A": ["obs1"], "V": ["obs2"], "W": ["obs3"]},
+        obs_specs={
+            "A": [{"topic": "obs1", "include_age": False}],
+            "V": [{"topic": "obs2", "include_age": False}],
+            "W": [{"topic": "obs3", "include_age": False}],
+        },
         async_obs_agents={"V"},
         async_action_agents={"W"},
     )
@@ -111,7 +118,10 @@ def test_async_action_agent_applies_immediately_in_sync_mode(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"A": ["obs1"], "W": ["obs2"]},
+        obs_specs={
+            "A": [{"topic": "obs1", "include_age": False}],
+            "W": [{"topic": "obs2", "include_age": False}],
+        },
         async_action_agents={"W"},
     )
     fsm = FlowGamesFSM(cfg)
@@ -182,7 +192,12 @@ def test_async_obs_three_state_freshness(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"V": ["a", "b"]},
+        obs_specs={
+            "V": [
+                {"topic": "a", "include_age": False},
+                {"topic": "b", "include_age": False},
+            ]
+        },
         async_obs_agents={"V"},
     )
     cfg.agents["V"] = cfg.agents["V"].update(reward_spec=reward_spec)
@@ -254,7 +269,12 @@ def test_async_obs_rearrival_counts_as_new_again(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"V": ["a", "b"]},
+        obs_specs={
+            "V": [
+                {"topic": "a", "include_age": False},
+                {"topic": "b", "include_age": False},
+            ]
+        },
         async_obs_agents={"V"},
     )
     fsm = FlowGamesFSM(cfg)
@@ -309,7 +329,10 @@ def test_all_async_run_has_empty_barrier_subsets(
         make_agents_config(
             sync_actions=True,
             sync_obs=True,
-            obs_specs={"V1": ["obs1"], "V2": ["obs2"]},
+            obs_specs={
+                "V1": [{"topic": "obs1", "include_age": False}],
+                "V2": [{"topic": "obs2", "include_age": False}],
+            },
             async_obs_agents={"V1", "V2"},
             async_action_agents={"V1", "V2"},
         )
@@ -346,7 +369,12 @@ def test_async_obs_counts_survive_burst_coalescing(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"V": ["a", "b"]},
+        obs_specs={
+            "V": [
+                {"topic": "a", "include_age": False},
+                {"topic": "b", "include_age": False},
+            ]
+        },
         async_obs_agents={"V"},
     )
     fsm = FlowGamesFSM(cfg)
@@ -400,7 +428,7 @@ def test_async_obs_counts_survive_episode_reset(
     cfg = make_agents_config(
         sync_actions=True,
         sync_obs=True,
-        obs_specs={"V": ["a"]},
+        obs_specs={"V": [{"topic": "a", "include_age": False}]},
         async_obs_agents={"V"},
     )
     fsm = FlowGamesFSM(cfg)

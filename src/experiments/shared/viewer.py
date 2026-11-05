@@ -20,6 +20,7 @@ import goggles as gg
 from experiments.shared.motor_layout import MotorLayout
 from experiments.shared.rewards import reward_zero
 from flowgames.actuation.units import overlay_scales
+from flowgames.agents.types import ObservationSpec
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 VIEWER_AGENT_ID: str = "viewer"
@@ -73,7 +74,7 @@ def add_viewer_agent(
     launcher_fns: dict[str, Callable[..., Any]],
     reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]],
     reward_fn_keys: dict[str, str],
-) -> list[str]:
+) -> ObservationSpec:
     """Add the viewer to an experiment and return its observation spec."""
     from flowgames.viewer.app import (  # noqa: PLC0415 - viewer is optional
         build_stream_config,
@@ -97,7 +98,10 @@ def add_viewer_agent(
         if isinstance(viewer_config, str)
         else viewer_config
     )
-    return sorted(build_stream_config(config).topics)
+    return [
+        {"topic": topic, "include_age": False}
+        for topic in sorted(build_stream_config(config).topics)
+    ]
 
 
 _RewardFn = Callable[..., float]
@@ -112,7 +116,7 @@ def maybe_add_viewer(
 ) -> tuple[
     dict[str, Callable[..., Any]],
     dict[str, _RewardFn],
-    list[str] | None,
+    ObservationSpec | None,
     str | None,
 ]:
     """Optionally register the viewer agent for a single-agent run.

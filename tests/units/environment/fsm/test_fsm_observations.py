@@ -104,7 +104,7 @@ def test_sync_obs_with_empty_agent_releases_both_on_topic(
         make_agents_config(
             sync_actions=False,
             sync_obs=True,
-            obs_specs={"A": [], "B": ["obs1"]},
+            obs_specs={"A": [], "B": [{"topic": "obs1", "include_age": False}]},
         )
     )
 
@@ -140,7 +140,10 @@ def test_reward_requirement_gates_observation_release(
     cfg = make_agents_config(
         sync_actions=False,
         sync_obs=sync_obs,
-        obs_specs={"A": ["obs"], "B": ["obs"]},
+        obs_specs={
+            "A": [{"topic": "obs", "include_age": False}],
+            "B": [{"topic": "obs", "include_age": False}],
+        },
     )
     cfg.agents["A"] = cfg.agents["A"].update(reward_spec=reward_spec)
     fsm = FlowGamesFSM(cfg)
@@ -188,7 +191,7 @@ def test_reward_readiness_lasts_until_episode_reset(
     cfg = make_agents_config(
         sync_actions=False,
         sync_obs=sync_obs,
-        obs_specs={"A": ["obs"]},
+        obs_specs={"A": [{"topic": "obs", "include_age": False}]},
         async_obs_agents={"A"} if async_obs else set(),
     )
     cfg.agents["A"] = cfg.agents["A"].update(reward_spec=["reward"])
