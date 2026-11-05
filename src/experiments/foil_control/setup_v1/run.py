@@ -302,7 +302,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
                 if agent_type in {"beacon", "ldmax_analysis", "static"}
                 else None
             ),
-            reset_neutral_s=float(config.get("reset_neutral_s", 0.0)),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
         ),

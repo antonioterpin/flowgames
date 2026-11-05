@@ -149,7 +149,7 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
     assert node == Nodes.FOIL, "Reset targets the foil"
     assert move.data["values"] == bias, "Reset and episode use the same pose"
     assert move.data["wait"], "Reset waits for joint arrival"
-    assert run.env_config["reset_spec"][2] == {
+    assert run.env_config["reset_spec"][3] == {
         "from_agent": Agents.AGENT_0
     }, "Insert the static agent's reset before settling"
 
@@ -160,7 +160,7 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
 
 def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
     """Reset reaches the same pose the sinusoidal controller will hold."""
-    config = _composed("agent=static", "reset_neutral_s=0.2", "reference=null")
+    config = _composed("agent=static", "reset_settle_s=0.2", "reference=null")
     run = build_run(config, output_dir=str(tmp_path))
     agent = run.process_configs[Agents.AGENT_0]
     assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
@@ -333,7 +333,6 @@ def test_repeatability_uses_normal_episodes_and_reset_stages(
             "agent.max_episodes=3",
             "max_steps_per_episode=50",
             "reset_settle_s=0.5",
-            "reset_neutral_s=0.2",
             "reference=null",
         ),
         output_dir=str(tmp_path / "run"),
@@ -345,7 +344,7 @@ def test_repeatability_uses_normal_episodes_and_reset_stages(
     assert run.env_config["max_steps_per_episode"] == 50, "Use episode length"
     reset = run.env_config["reset_spec"]
     assert reset[0][0][1].data["values"] == [0.0] * 7, "Return to neutral"
-    assert reset[1][0][1].data == {"duration": 0.2}, "Rest at neutral"
+    assert reset[1][0][1].data == {"duration": 0.5}, "Rest at neutral"
     targets = [events[0][1] for events in agent["config"]["events"].values()]
     assert reset[2][0][1].data["values"] == targets, "Reach the replay pose"
     assert reset[2][0][1].data["wait"], "Await joint arrival"
@@ -771,7 +770,6 @@ def test_repeatability_records_whole_episodes_with_standard_storage(
         "agent=repeatability",
         f"agent.beacon_run={beacon_run}",
         "agent.max_episodes=2",
-        "reset_neutral_s=0.1",
     )
     assert _logged_rewards(test_run / "log.jsonl") == {
         0: _SIM_EPISODE_STEPS,
@@ -816,7 +814,7 @@ def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
         events[0][1] for events in agent["events"].values()
     ] == expected, "Convert the recorded physical pose to normalized actions"
     assert (
-        run.env_config["reset_spec"][2][0][1].data["values"] == expected
+        run.env_config["reset_spec"][3][0][1].data["values"] == expected
     ), "The reset reaches the same pose"
 
 
@@ -1011,11 +1009,10 @@ def test_neutral_reference_uses_standard_run_storage(
     topic: str,
     width: int,
 ) -> None:
-    """Record the fixed-pose agent's neutral rest before each episode."""
+    """Record a settled neutral reference before each episode."""
     run = _run_in_simulation(
         tmp_path,
         "agent=static",
-        "reset_neutral_s=0.4",
         "reference.duration=0.2",
         f"reference.topic={topic}",
     )
@@ -1041,10 +1038,10 @@ def test_neutral_reference_uses_standard_run_storage(
         assert np.isfinite(values).all(), "Store finite reference means"
 
 
-def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
-    """Hold neutral before accepting the static pose for measurement."""
+def test_static_reset_settles_at_each_pose(tmp_path: Path) -> None:
+    """Use the configured settling duration at neutral and the agent pose."""
     run = build_run(
-        _composed("agent=static", "reset_neutral_s=5", "reference=null"),
+        _composed("agent=static", "reset_settle_s=5", "reference=null"),
         output_dir=str(tmp_path),
     )
     reset = run.env_config["reset_spec"]
@@ -1052,6 +1049,7 @@ def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     assert reset[1][0][1].data == {"duration": 5.0}, "Preserve neutral rest"
     assert reset[2] == {"from_agent": Agents.AGENT_0}, "Then insert agent steps"
     assert reset[3][0][1].command == "sleep", "Settle at the evaluation pose"
+    assert reset[3][0][1].data == {"duration": 5.0}, "Use the same pose wait"
 
 
 def _assert_progress_metrics(run_dir: Path, metric: str, count: int) -> None:

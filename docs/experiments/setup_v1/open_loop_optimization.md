@@ -506,8 +506,9 @@ FLOWGAMES_SIM=false uv run python -m \
 ```
 
 Each proposed pose runs for one episode. The reset returns the joints to
-neutral, sets the propeller speeds, moves to the candidate, and waits
-`reset_settle_s`. Episode timing and recording start after this sequence.
+neutral and sets the propeller speeds, waits `reset_settle_s`, and collects
+the configured reference. It then moves to the candidate and waits
+`reset_settle_s` again. Episode timing and recording start after this sequence.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
 
@@ -617,8 +618,9 @@ uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
     agent.beacon_run=results/experiments/foil_control/<source-run>
 ```
 
-Each reset returns the joints to neutral, waits `reset_neutral_s`, moves to
-the selected pose and waits `reset_settle_s`. The replay agent then holds
+Each reset returns the joints to neutral, waits `reset_settle_s`, collects
+the configured reference, moves to the selected pose and waits
+`reset_settle_s` again. The replay agent then holds
 that pose for the whole episode. Set the number and length of episodes with
 `agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
 configuration supplies joint limits and tip clearance. Propeller speeds
@@ -680,11 +682,12 @@ For example, `reference.topic=foil.joint_angles reference.duration=2.0`
 measures a baseline for the joint-angle topic. Set `reference=null` to
 disable collection.
 
-Collection adds time after the settling wait. Without a selected reset pose,
-the neutral wait is `reset_settle_s`. For fixed or agent-supplied poses it is
-`reset_neutral_s`, followed by reference collection, movement to the pose and
-the full `reset_settle_s` wait. Episode-based searches that preserve the
-previous pose skip the neutral reference.
+Every reset pose uses the same `reset_settle_s` wait, including neutral.
+Reference collection follows the first pose's settling wait and finishes
+before movement to a fixed or agent-supplied pose. That pose then settles
+for `reset_settle_s` before the episode starts. Searches that move directly
+between candidate poses skip the neutral reference and settle once at the
+new pose.
 
 The result is retained in reset state as `<topic>_reference` and logged under
 `data_collection/<topic>_reference`; vector components have indexed metric
@@ -704,8 +707,9 @@ FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
 ```
 
 The static preset runs the shared sinusoidal controller with zero amplitude
-and a separate constant bias for each joint. Reset moves the foil to that
-pose and waits `reset_settle_s` before measurement begins. The episode summary
+and a separate constant bias for each joint. Reset settles at neutral,
+collects the configured reference, then moves to the static pose and settles
+again. Both waits use `reset_settle_s`. The episode summary
 includes the initial reward and every subsequent measurement, excluding the
 repeated terminal reward. Override `agent.pose_deg` to select another pose
 and `agent.max_episodes` to set the number of episodes.

@@ -27,10 +27,8 @@ storage:
 
 # Episode length in environment steps.
 max_steps_per_episode: 1800
-# Wait after the reset reaches its pose and sets propeller speeds.
+# Wait after every reset pose, including neutral.
 reset_settle_s: 60.0
-# Optional neutral rest before moving to a fixed or agent-supplied pose.
-reset_neutral_s: 0.0
 # Collect the neutral baseline after settling; null disables collection.
 reference:
   topic: loadcell.forces

@@ -177,55 +177,66 @@ def test_reference_rejects_invalid_topics(topic: object) -> None:
 
 
 @pytest.mark.parametrize(
-    "pose", [{"reset_foil_targets": [0.1] * 7}, {"reset_agent": "agent0"}]
+    "pose",
+    [
+        {"reset_foil_targets": [0.0] * len(FOIL_JOINT_NODES)},
+        {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
+        {"reset_agent": "agent0"},
+    ],
 )
-@pytest.mark.parametrize("neutral_s", [0.0, 0.4])
-def test_pose_reference_precedes_movement(pose: dict, neutral_s: float) -> None:
-    """Collect even with zero neutral wait, before the selected pose."""
+@pytest.mark.parametrize("settle_s", [0.0, 0.4])
+def test_every_pose_settles_with_reference_between_poses(
+    pose: dict, settle_s: float
+) -> None:
+    """Neutral and selected poses share the same settling duration."""
     reset = _env_config(
         **pose,
-        reset_neutral_s=neutral_s,
         reference=_REFERENCE,
-        reset_settle_s=0.5,
+        reset_settle_s=settle_s,
     )["reset_spec"]
     stages = [
         stage if isinstance(stage, dict) else stage[0][1].command
         for stage in reset[1:]
     ]
     expected = [
+        "sleep",
         "data_collection",
         {"from_agent": "agent0"} if "reset_agent" in pose else "set_actuators",
         "sleep",
     ]
-    assert (
-        stages == (["sleep"] if neutral_s else []) + expected
-    ), "Measure neutral forces before moving to the selected pose"
-    if neutral_s:
-        assert reset[1][0][1].data == {
-            "duration": neutral_s
-        }, "Keep the full neutral wait"
-    assert reset[-1][0][1].data == {
-        "duration": 0.5
-    }, "Keep the full pose settling duration"
+    assert stages == expected, "Collect the reference between settled poses"
+    for stage in (reset[1], reset[-1]):
+        assert stage[0][1].data == {
+            "duration": settle_s
+        }, "Use the same settling duration for every pose"
 
 
-def test_direct_candidate_reset_preserves_settling() -> None:
+@pytest.mark.parametrize(
+    "pose",
+    [
+        {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
+        {"reset_agent": "agent0"},
+    ],
+)
+@pytest.mark.parametrize("settle_s", [0.0, 0.5])
+def test_direct_candidate_reset_preserves_settling(
+    pose: dict, settle_s: float
+) -> None:
     """A search preserving its previous pose skips the neutral baseline."""
     reset = _env_config(
         reset_home=False,
-        reset_agent="agent0",
-        reset_neutral_s=0.4,
+        **pose,
         reference=_REFERENCE,
-        reset_settle_s=0.5,
+        reset_settle_s=settle_s,
     )["reset_spec"]
     assert [
         stage if isinstance(stage, dict) else stage[0][1].command
         for stage in reset
     ] == [
         "set_actuators",
-        {"from_agent": "agent0"},
+        {"from_agent": "agent0"} if "reset_agent" in pose else "set_actuators",
         "sleep",
     ], "Move directly to the candidate and settle"
     assert reset[-1][0][1].data == {
-        "duration": 0.5
+        "duration": settle_s
     }, "Keep the whole candidate settling period"
