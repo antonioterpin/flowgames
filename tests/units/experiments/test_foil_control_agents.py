@@ -631,7 +631,7 @@ def test_the_analysis_budget_is_checked(
 def test_a_warm_start_must_be_an_earlier_search_in_this_box(
     tmp_path: Path,
 ) -> None:
-    """Require at least two measured poses within the configured joint limits."""
+    """Require two measured poses within the configured joint limits."""
     with pytest.raises(ValueError, match="recorded trials"):
         _ldmax_analysis(tmp_path)
 
