@@ -1,6 +1,7 @@
 """Collect a topic for a fixed duration and aggregate its samples once."""
 
 import threading
+import time
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -31,12 +32,31 @@ def collector(monkeypatch: pytest.MonkeyPatch) -> Any:
         clock.deliver()
         clock.now += duration
 
-    monkeypatch.setattr(env_module.time, "perf_counter", lambda: clock.now)
-    monkeypatch.setattr(env_module.time, "sleep", sleep)
+    monkeypatch.setattr(
+        env_module,
+        "time",
+        SimpleNamespace(
+            perf_counter=lambda: clock.now,
+            sleep=sleep,
+            monotonic=env_module.time.monotonic,
+        ),
+    )
     monkeypatch.setitem(
         env_module.loggers, "env", SimpleNamespace(summary=MagicMock())
     )
     return env, clock
+
+
+def test_collection_clock_does_not_drive_unrelated_threads(
+    collector: Any,
+) -> None:
+    """Transport threads retain their normal clock during collection tests."""
+    _, clock = collector
+    worker = threading.Thread(target=lambda: time.sleep(0.01))
+    worker.start()
+    worker.join(2)
+    assert not worker.is_alive(), "The unrelated sleep must finish"
+    assert clock.now == 0.0, "Other threads cannot advance collection time"
 
 
 def test_duration_starts_at_registration_and_does_not_need_a_final_sample(
