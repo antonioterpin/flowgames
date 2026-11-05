@@ -130,8 +130,8 @@ def test_the_agent_sees_the_joint_angles_and_the_forces() -> None:
     }, f"The run has one agent, got {set(config.agents)}"
     agent = config.agents[Agents.AGENT_0]
     assert agent.obs_spec == [
-        Topics.FOIL_JOINT_ANGLES,
-        Topics.LOADCELL_FORCES,
+        {"topic": Topics.FOIL_JOINT_ANGLES, "include_age": False},
+        {"topic": Topics.LOADCELL_FORCES, "include_age": False},
     ], f"The agent sees the joint angles and the forces, got {agent.obs_spec}"
     assert (
         agent.reward_fn == "lift_to_drag"
@@ -151,7 +151,7 @@ def test_the_agent_commands_the_7_joint_targets() -> None:
         Topics.LOADCELL_FORCES: (2,),
     }, f"The observation is 7 angles and 2 forces, got {wrapper['obs_shapes']}"
     assert list(wrapper["obs_shapes"]) == (
-        build_agents_config("lift_to_drag").agents[Agents.AGENT_0].obs_spec
+        build_agents_config("lift_to_drag").agents[Agents.AGENT_0].obs_topics
     ), "The agent and the environment must agree on the observed topics"
     assert wrapper["action_descriptions"] == {
         Topics.FOIL_TARGET_ANGLES: {"type": "continuous", "size": 7}

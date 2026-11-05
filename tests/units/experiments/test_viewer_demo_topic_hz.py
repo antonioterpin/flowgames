@@ -299,14 +299,17 @@ def test_clock_paces_the_open_loop_agents_at_their_command_rate() -> None:
             agent.config["clock_topic"] == CLOCK_TOPIC
         ), f"agent {agent.agent_id} must be gated on the clock"
         assert agent.obs_spec == [
-            CLOCK_TOPIC
+            {"topic": CLOCK_TOPIC, "include_age": False}
         ], f"agent {agent.agent_id} must wait for a fresh tick to step"
 
 
 def test_clock_leaves_the_asynchronous_viewer_free_running() -> None:
     """The viewer keeps pulling between ticks."""
     viewer = AgentSpec(
-        agent_id="viewer", config={}, obs_spec=["/vision/images"], is_async=True
+        agent_id="viewer",
+        config={},
+        obs_spec=[{"topic": "/vision/images", "include_age": False}],
+        is_async=True,
     )
     commanding = AgentSpec(
         agent_id="sine", config={"command_hz": 30.0}, obs_spec=[]
@@ -318,7 +321,7 @@ def test_clock_leaves_the_asynchronous_viewer_free_running() -> None:
         "clock_topic" not in viewer.config
     ), "an asynchronous agent must not be gated on the clock"
     assert viewer.obs_spec == [
-        "/vision/images"
+        {"topic": "/vision/images", "include_age": False}
     ], "an asynchronous agent's obs spec must be left alone"
 
 

@@ -17,7 +17,7 @@ from omegaconf import DictConfig, OmegaConf
 from tinyros import TinyNetworkConfig
 
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentsConfig, ObservationSpec
 from flowgames.environment.state import FlowGamesEnvironmentState
 
 __all__ = ["run_replay", "section_as_dict"]
@@ -79,7 +79,7 @@ def run_replay(
             config (e.g. motor counts, agent ids).
         log_tag: Short prefix used in stdout messages (e.g. ``replay_v1``).
     """
-    obs_specs: dict[str, list[str]] = {agent_id: [] for agent_id in game}
+    obs_specs: dict[str, ObservationSpec] = {agent_id: [] for agent_id in game}
     agent_ids: set[str] = set(game)
     agents_config: AgentsConfig = AgentsConfig.make(
         env_agent_rpc_port=env_agent_rpc_port,

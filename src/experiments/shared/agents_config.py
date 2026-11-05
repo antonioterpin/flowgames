@@ -14,7 +14,7 @@ from collections.abc import Collection
 from typing import Any
 
 from experiments.shared.viewer import VIEWER_AGENT_ID
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentsConfig, ObservationSpec
 
 __all__ = [
     "ENV_AGENT_RPC_PORT",
@@ -47,8 +47,8 @@ def build_single_agent_obs_specs(
     *,
     topics: Any,
     observations: Collection[str],
-) -> dict[str, list[str]]:
-    """Build the observation topic list for the single agent.
+) -> dict[str, ObservationSpec]:
+    """Build the observation dictionaries for the single agent.
 
     The agent always observes the motor speeds and its previous action;
     ``observations`` adds the optional ones, flow first, then torque.
@@ -61,7 +61,7 @@ def build_single_agent_obs_specs(
             ``topics.VISION_FLOW`` and ``topics.TORQUE_FILTERED``.
 
     Returns:
-        Mapping from the single agent id to its observation topic list.
+        Mapping from the single agent id to its observation dictionaries.
 
     Raises:
         ValueError: If an observation is not one the agent can be sent.
@@ -74,7 +74,12 @@ def build_single_agent_obs_specs(
             f"of {sorted(optional)}."
         )
     obs: list[str] = [topic for topic in optional if topic in observations]
-    return {Agents.AGENT_0: [*obs, topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]}
+    return {
+        Agents.AGENT_0: [
+            {"topic": topic, "include_age": False}
+            for topic in [*obs, topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
+        ]
+    }
 
 
 def build_single_agent_config(
@@ -82,7 +87,7 @@ def build_single_agent_config(
     topics: Any,
     observations: Collection[str],
     reward_spec: list[str] | None = None,
-    viewer_obs_spec: list[str] | None = None,
+    viewer_obs_spec: ObservationSpec | None = None,
     viewer_reward_key: str | None = None,
 ) -> AgentsConfig:
     """Build :class:`AgentsConfig` for the agent's observations.

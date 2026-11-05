@@ -49,6 +49,8 @@ def _stub_env(*agents: str) -> Any:
     env._closing = threading.Event()
     env._rpc_calls_drained = threading.Condition()
     env._rpc_calls_active = 0
+    env._obs_gates = {}
+    env._action_gates = {}
     env._last_on_topic_time_locks = {}
     env._log = lambda **_kwargs: None
     env.gc_off_during_episodes = False

@@ -25,7 +25,7 @@ from experiments.shared.agents_config import (
     build_single_agent_config,
     build_single_agent_obs_specs,
 )
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentsConfig, ObservationSpec
 
 __all__ = [
     "ENV_AGENT_RPC_PORT",
@@ -71,7 +71,7 @@ def drag_control_observations(
 
 def make_setup_obs_specs_builder(
     topics: Any,
-) -> Callable[[Collection[str]], dict[str, list[str]]]:
+) -> Callable[[Collection[str]], dict[str, ObservationSpec]]:
     """Bind ``topics`` into a ``build_obs_specs(observations)`` for a setup.
 
     Args:
@@ -82,14 +82,16 @@ def make_setup_obs_specs_builder(
         A ``build_obs_specs(observations)`` builder closed over ``topics``.
     """
 
-    def build_obs_specs(observations: Collection[str]) -> dict[str, list[str]]:
-        """Observation topic list for the single agent.
+    def build_obs_specs(
+        observations: Collection[str],
+    ) -> dict[str, ObservationSpec]:
+        """Observation dictionaries for the single agent.
 
         Args:
             observations: The agent's optional observation topics.
 
         Returns:
-            Mapping from the single agent id to its observation topics.
+            Mapping from the single agent id to its observation dictionaries.
         """
         return build_single_agent_obs_specs(
             topics=topics,
@@ -106,7 +108,7 @@ class AgentsConfigBuilder(Protocol):
         self,
         observations: Collection[str],
         *,
-        viewer_obs_spec: list[str] | None = None,
+        viewer_obs_spec: ObservationSpec | None = None,
         viewer_reward_key: str | None = None,
     ) -> AgentsConfig:
         """Build the setup's :class:`AgentsConfig`.
@@ -139,7 +141,7 @@ def make_setup_agents_config_builder(
     def build_agents_config(
         observations: Collection[str],
         *,
-        viewer_obs_spec: list[str] | None = None,
+        viewer_obs_spec: ObservationSpec | None = None,
         viewer_reward_key: str | None = None,
     ) -> AgentsConfig:
         """Build :class:`AgentsConfig` for the agent's observations.

@@ -306,13 +306,24 @@ class FlowGamesWrapperBase(ABC):
         action = FlowGamesAction(agent_id=self.agent_id, actions=action_dict)
 
         # Send action to environment
-        self._rpc_result(
+        accepted = self._rpc_result(
             self._perform_action(action.to_dict()),
             timeout=self.action_timeout,
         )
 
-        # Poll observations (during step, exit on done flags)
-        env_obs = self.poll_observations(only_wait_for_ready=False)
+        if accepted:
+            env_obs = self.poll_observations(only_wait_for_ready=False)
+        else:
+            # A lifecycle transition can reject an action and end the episode.
+            env_obs = FlowGamesFeedback.from_dict(
+                self._rpc_result(self._get_obs(), timeout=self.obs_timeout)
+            )
+            self._run_done = self._run_done or bool(env_obs.run_done)
+            if not (env_obs.episode_done or env_obs.run_done):
+                raise RuntimeError(
+                    f"Action rejected by the environment "
+                    f"(agent_id={self.agent_id})."
+                )
 
         # Check if episode/run is ending (done flags set with ready=False means
         # obs/reward are None)
@@ -486,7 +497,7 @@ class FlowGamesWrapperBase(ABC):
                 partial_deadline = None
             time.sleep(1.0 / self.obs_polling_freq)
 
-    def _rpc_result(self, future: Future, *, timeout: float) -> dict[str, Any]:
+    def _rpc_result(self, future: Future, *, timeout: float) -> Any:
         """Extract the result from a Portal Future.
 
         Raises:

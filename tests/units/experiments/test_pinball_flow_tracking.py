@@ -227,9 +227,9 @@ def test_entrypoint_runs_standalone_without_torque(
     ), "Only cylinder speeds are observed."
     agent = captured["agents_config"].agents["agent0"]
     assert agent.obs_spec == [
-        "vision.flow_reference",
-        "motors.speed",
-        "agent.previous_action",
+        {"topic": "vision.flow_reference", "include_age": False},
+        {"topic": "motors.speed", "include_age": False},
+        {"topic": "agent.previous_action", "include_age": False},
     ], "The packet replaces the raw flow observation."
     np.testing.assert_array_equal(
         agent.obs_filters["motors.speed"]([1, 2, 3, 4, 5]), [1, 2, 3]
@@ -323,7 +323,7 @@ def test_standalone_viewer_selection_controls_observation_topics(tmp_path):
     )
     viewer = built["agents_config"].agents["viewer"]
     assert viewer.obs_spec == [
-        "vision.flow"
+        {"topic": "vision.flow", "include_age": False}
     ], "Only selected views should add viewer observation requirements."
 
 

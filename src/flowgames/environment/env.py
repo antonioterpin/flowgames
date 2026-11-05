@@ -27,13 +27,18 @@ from tinyros import (
 )
 
 from flowgames import pids
-from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.agents.types import (
+    AgentConfig,
+    AgentsConfig,
+    observation_age_key,
+)
 from flowgames.environment.clock import ClockConfig, run_clock
 from flowgames.environment.finite_state_machine import (
     FlowGamesFSM,
     FSMOutcomeType,
     ObsFreshness,
 )
+from flowgames.environment.pacing import IntervalGate
 from flowgames.environment.phase_clock import (
     phase_clock_observation,
 )
@@ -341,12 +346,18 @@ class FlowGamesEnvironment(FlowGamesNode):
             port=self.agents_port,
             logging=False,
         )
-        self.agent_server.bind("perform_action", self.perform_action)
-        self.agent_server.bind("get_obs", self.get_obs)
+        self.agent_server.bind(
+            "perform_action",
+            self.perform_action,
+            workers=max(1, len(agents_config.agents)),
+        )
+        self.agent_server.bind(
+            "get_obs",
+            self.get_obs,
+            workers=max(1, len(agents_config.agents)),
+        )
         self.agent_server.bind("finish_run", self.finish_run)
         self.agent_server.bind("prepare_episode", self.prepare_episode)
-        self.agent_server.start(block=False)
-        logger.info(f"Agent server started on port {self.agents_port}.")
 
         # Initialize environment state
         self.state = FlowGamesEnvironmentState.initialize(agents_config)
@@ -386,6 +397,26 @@ class FlowGamesEnvironment(FlowGamesNode):
         self._episode_transition = (
             threading.Event()
         )  # set during episode transitions
+
+        # Keep a synchronous action batch atomic while paced RPCs wait
+        # independently outside this lock.
+        self._action_batch_lock = threading.Lock()
+        self._obs_gates = {
+            agent: IntervalGate(
+                cfg.min_obs_interval_s,
+                self._rpc_calls_drained,
+                self._rpc_pacing_cancelled,
+            )
+            for agent, cfg in agents_config.agents.items()
+        }
+        self._action_gates = {
+            agent: IntervalGate(
+                cfg.min_action_interval_s,
+                self._rpc_calls_drained,
+                self._rpc_pacing_cancelled,
+            )
+            for agent, cfg in agents_config.agents.items()
+        }
 
         # Startup has no prior episode whose done flag agents must observe.
         # This only selects get_obs semantics while the transition is active.
@@ -449,6 +480,9 @@ class FlowGamesEnvironment(FlowGamesNode):
                 daemon=True,
             )
             self._clock_thread.start()
+
+        self.agent_server.start(block=False)
+        logger.info(f"Agent server started on port {self.agents_port}.")
 
         log_dict = {"env_init_s": time.perf_counter() - self._init_time}
         self._log(
@@ -1459,6 +1493,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         with self._rpc_calls_drained:
             self._startup_transition = startup_transition
             self._episode_transition.set()
+            self._rpc_calls_drained.notify_all()
 
         # Reset per-topic timing trackers
         for topic, topic_lock in self._last_on_topic_time_locks.items():
@@ -1727,7 +1762,9 @@ class FlowGamesEnvironment(FlowGamesNode):
 
             # 4. Clear latest measurements to start fresh collection
             with self.state_lock:
-                self.state = self.state.update(latest_measurements={})
+                self.state = self.state.update(
+                    latest_measurements={}, measurement_times={}
+                )
 
             # 5. Reset components
             self.reset()
@@ -1742,6 +1779,11 @@ class FlowGamesEnvironment(FlowGamesNode):
             # 7. Reset FSM to initial state for new episode
             start_fsm = time.perf_counter()
             self.fsm.reset()
+            for gate in (
+                *self._obs_gates.values(),
+                *self._action_gates.values(),
+            ):
+                gate.reset()
             timing_log_dict["fsm_reset_s"] = time.perf_counter() - start_fsm
 
             # 8. Finish collection before starting the episode clock/components.
@@ -1861,6 +1903,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         start_time_rpc_drain = time.perf_counter()
         with self._rpc_calls_drained:
             self._closing.set()
+            self._rpc_calls_drained.notify_all()
             while self._rpc_calls_active > 0:
                 self._rpc_calls_drained.wait(timeout=0.5)
         rpc_drain_time = time.perf_counter() - start_time_rpc_drain
@@ -2260,9 +2303,14 @@ class FlowGamesEnvironment(FlowGamesNode):
                     f"transition."
                 )
                 return False
+            gate = self._action_gates[agent_id]
             self._rpc_calls_active += 1
 
+        acquired = False
         try:
+            acquired = gate.acquire()
+            if not acquired:
+                return False
             # Apply the filters to the action if any
             agent_cfg = self.agents_config.agents[agent_id]
             action_filters = agent_cfg.action_filters
@@ -2289,62 +2337,11 @@ class FlowGamesEnvironment(FlowGamesNode):
             # Convert action dict to FlowGamesAction
             action = FlowGamesAction.from_dict(action_dict)
 
-            # If action for that agent is already stored, reject new action
-            # and log error
-            agent_state = self.state.agents[action.agent_id]
-            if agent_state.pending_action is not None:
-                loggers[self.name].episode.error(
-                    f"Agent {agent_id} tried to submit a new action "
-                    "before the previous one was applied."
-                )
-                return False
-
-            # Update agent state with the new action
-            with self.state_lock:
-                self.state = self.state.update_agent(
-                    agent_id,
-                    pending_action=action,
-                )
-
-            # Notify FSM of received action
-            start_fsm = time.perf_counter()
-            outcome = self.fsm.on_action_received(agent_id)
-            fsm_time = time.perf_counter() - start_fsm
-            log_dict = {"fsm_on_action_received_s": fsm_time}
-            self._log(
-                logger_id=self.name,
-                level="episodic",
-                prefix="timing",
-                values=log_dict,
-            )
-
-            # Handle denied actions
-            if any(o.type == FSMOutcomeType.DENY for o in outcome):
-                deny = next(o for o in outcome if o.type == FSMOutcomeType.DENY)
-                loggers[self.name].episode.error(
-                    f"Action from agent {agent_id} denied in current state, "
-                    f"reason: {deny.reason}."
-                )
-
-                # Clear stored action
-                with self.state_lock:
-                    self.state = self.state.update_agent(
-                        agent_id,
-                        pending_action=None,
-                    )
-                return False
-
-            # If the finite state machine indicates to apply actions, do it
-            for o in outcome:
-                if (
-                    o.type == FSMOutcomeType.APPLY_ACTION
-                    and o.agent_id is not None
-                ):
-                    self._apply_action(o.agent_id)
-
-            return True
+            return self._submit_paced_action(action, gate)
 
         finally:
+            if acquired:
+                gate.release()
             # Decrement active RPC calls and notify if drained
             with self._rpc_calls_drained:
                 self._rpc_calls_active -= 1
@@ -2352,6 +2349,82 @@ class FlowGamesEnvironment(FlowGamesNode):
                     self._episode_transition.is_set() or self._closing.is_set()
                 ):
                     self._rpc_calls_drained.notify_all()
+
+    def _submit_paced_action(
+        self, action: FlowGamesAction, gate: IntervalGate
+    ) -> bool:
+        """Recheck timing after any earlier sync batch finished dispatching.
+
+        A previous pending action can be applied by another agent while this
+        call filters its next action. Its dispatch updates the gate deadline,
+        so admission alone cannot guarantee spacing. Never hold the batch lock
+        while waiting for the updated deadline.
+        """
+        while True:
+            with self._action_batch_lock:
+                if self._rpc_pacing_cancelled():
+                    return False
+                if gate.remaining_s() <= 0.0:
+                    return self._accept_action(action)
+            with self._rpc_calls_drained:
+                if self._rpc_pacing_cancelled():
+                    return False
+                self._rpc_calls_drained.wait(gate.remaining_s())
+
+    def _accept_action(self, action: FlowGamesAction) -> bool:
+        """Store and apply an FSM action batch under the action-batch lock."""
+        agent_id = action.agent_id
+        # If action for that agent is already stored, reject new action
+        # and log error
+        agent_state = self.state.agents[action.agent_id]
+        if agent_state.pending_action is not None:
+            loggers[self.name].episode.error(
+                f"Agent {agent_id} tried to submit a new action "
+                "before the previous one was applied."
+            )
+            return False
+
+        # Update agent state with the new action
+        with self.state_lock:
+            self.state = self.state.update_agent(
+                agent_id,
+                pending_action=action,
+            )
+
+        # Notify FSM of received action
+        start_fsm = time.perf_counter()
+        outcome = self.fsm.on_action_received(agent_id)
+        fsm_time = time.perf_counter() - start_fsm
+        log_dict = {"fsm_on_action_received_s": fsm_time}
+        self._log(
+            logger_id=self.name,
+            level="episodic",
+            prefix="timing",
+            values=log_dict,
+        )
+
+        # Handle denied actions
+        if any(o.type == FSMOutcomeType.DENY for o in outcome):
+            deny = next(o for o in outcome if o.type == FSMOutcomeType.DENY)
+            loggers[self.name].episode.error(
+                f"Action from agent {agent_id} denied in current state, "
+                f"reason: {deny.reason}."
+            )
+
+            # Clear stored action
+            with self.state_lock:
+                self.state = self.state.update_agent(
+                    agent_id,
+                    pending_action=None,
+                )
+            return False
+
+        # If the finite state machine indicates to apply actions, do it
+        for o in outcome:
+            if o.type == FSMOutcomeType.APPLY_ACTION and o.agent_id is not None:
+                self._apply_action(o.agent_id)
+
+        return True
 
     def _dispatch_action(self, agent_id: str, action: FlowGamesAction) -> None:
         """Publish each action topic and record it as a readable observation.
@@ -2405,6 +2478,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             return
 
         self._dispatch_action(agent_id, action)
+        self._action_gates[agent_id].mark()
 
         log_dict = {}
         for k, v in action.actions.items():
@@ -2496,9 +2570,15 @@ class FlowGamesEnvironment(FlowGamesNode):
         omitted (async-obs agents proceed on what has arrived).
         """
         obs = {}
-        for topic in agent_cfg.obs_spec:
+        now = time.perf_counter()
+        for entry in agent_cfg.obs_spec:
+            topic = entry["topic"]
             if topic in state.latest_measurements:
                 obs[topic] = state.latest_measurements[topic]
+                if entry["include_age"]:
+                    obs[observation_age_key(topic)] = max(
+                        0.0, now - state.measurement_times[topic]
+                    )
             elif strict:
                 raise ValueError(
                     f"Latest measurements do not contain required topic "
@@ -2532,10 +2612,65 @@ class FlowGamesEnvironment(FlowGamesNode):
             time.perf_counter() - self._t0_episode,
         )
 
+    def _rpc_pacing_cancelled(self) -> bool:
+        """Whether shutdown or an episode transition should interrupt waits."""
+        return self._closing.is_set() or self._episode_transition.is_set()
+
+    def _lifecycle_feedback(self, agent_id: str) -> dict | None:
+        """Deliver lifecycle flags while holding the RPC-drain condition."""
+        if self._closing.is_set():
+            with self._done_flags_condition:
+                if agent_id not in self._shutdown_done_seen_agents:
+                    self._shutdown_done_seen_agents.add(agent_id)
+                    self._done_flags_condition.notify_all()
+            return FlowGamesFeedback(
+                ready=False, observation=None, reward=None, run_done=True
+            ).to_dict()
+        if self._episode_transition.is_set():
+            loggers[self.name].episode.debug(
+                f"Returning not ready for {agent_id} during episode "
+                f"transition."
+            )
+            if self._startup_transition:
+                # Episode 0 has no preceding done signal to acknowledge,
+                # so one poll is sufficient to prove that the agent has
+                # reached the observation boundary. Keep the request
+                # blocked until setup starts and resumes the episode.
+                with self._episode_ready_condition:
+                    self._episode_ready_agents.add(agent_id)
+                    self._episode_ready_condition.notify_all()
+                return FlowGamesFeedback(
+                    ready=False,
+                    observation=None,
+                    reward=None,
+                    episode_done=False,
+                    run_done=False,
+                ).to_dict()
+            with self._done_flags_condition:
+                first_done_delivery = (
+                    agent_id not in self._episode_done_seen_agents
+                )
+
+                if first_done_delivery:
+                    self._episode_done_seen_agents.add(agent_id)
+                    self._done_flags_condition.notify_all()
+
+            if not first_done_delivery:
+                with self._episode_ready_condition:
+                    self._episode_ready_agents.add(agent_id)
+                    self._episode_ready_condition.notify_all()
+            return FlowGamesFeedback(
+                ready=False,
+                observation=None,
+                reward=None,
+                episode_done=True,
+            ).to_dict()
+        return None
+
     # One scope per agent: the freshness bookkeeping and the reward it
     # gates read the same locals, and splitting them would publish that
     # state.
-    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0912, PLR0915
+    def get_obs(self, agent_id: str) -> dict:  # noqa: PLR0915
         """Method called by agents to get their observations & rewards.
 
         Args:
@@ -2555,58 +2690,25 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Track active RPC calls for shutdown coordination
         with self._rpc_calls_drained:
-            if self._closing.is_set():
-                with self._done_flags_condition:
-                    if agent_id not in self._shutdown_done_seen_agents:
-                        self._shutdown_done_seen_agents.add(agent_id)
-                        self._done_flags_condition.notify_all()
-                return FlowGamesFeedback(
-                    ready=False, observation=None, reward=None, run_done=True
-                ).to_dict()
-            if self._episode_transition.is_set():
-                loggers[self.name].episode.debug(
-                    f"Returning not ready for {agent_id} during episode "
-                    f"transition."
-                )
-                if self._startup_transition:
-                    # Episode 0 has no preceding done signal to acknowledge,
-                    # so one poll is sufficient to prove that the agent has
-                    # reached the observation boundary. Keep the request
-                    # blocked until setup starts and resumes the episode.
-                    with self._episode_ready_condition:
-                        self._episode_ready_agents.add(agent_id)
-                        self._episode_ready_condition.notify_all()
-                    return FlowGamesFeedback(
-                        ready=False,
-                        observation=None,
-                        reward=None,
-                        episode_done=False,
-                        run_done=False,
-                    ).to_dict()
-                with self._done_flags_condition:
-                    first_done_delivery = (
-                        agent_id not in self._episode_done_seen_agents
-                    )
-
-                    if first_done_delivery:
-                        self._episode_done_seen_agents.add(agent_id)
-                        self._done_flags_condition.notify_all()
-
-                if not first_done_delivery:
-                    with self._episode_ready_condition:
-                        self._episode_ready_agents.add(agent_id)
-                        self._episode_ready_condition.notify_all()
-                return FlowGamesFeedback(
-                    ready=False,
-                    observation=None,
-                    reward=None,
-                    episode_done=True,
-                ).to_dict()
+            feedback = self._lifecycle_feedback(agent_id)
+            if feedback is not None:
+                return feedback
+            gate = self._obs_gates[agent_id]
             self._rpc_calls_active += 1
 
         start_time_get_obs = time.perf_counter()
 
+        acquired = False
         try:
+            acquired = gate.acquire(mark=True)
+            if not acquired:
+                with self._rpc_calls_drained:
+                    # Active RPCs keep the transition set until they drain.
+                    feedback = self._lifecycle_feedback(agent_id)
+                    assert (
+                        feedback is not None
+                    ), "A cancelled RPC must deliver lifecycle feedback"
+                    return feedback
             agent_cfg = self.agents_config.agents[agent_id]
 
             start_fsm = time.perf_counter()
@@ -2623,9 +2725,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 prefix="timing",
                 values=log_dict,
             )
-            # Always log who is accessing and the status of the operation.
-            # Sync agents are denied until the obs barrier is met; async-obs
-            # agents never wait and take what is currently available.
+            # Readiness includes observation barriers and pending synchronous
+            # action dispatch, including for agents using cached observations.
             if outcome.type == FSMOutcomeType.DENY:
                 loggers[self.name].episode.debug(
                     f"get_obs agent={agent_id} status=denied "
@@ -2670,6 +2771,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     ),
                 )
                 for topic in sorted(obs)
+                if topic in agent_cfg.obs_topics
             )
 
             loggers[self.name].episode.debug(
@@ -2683,7 +2785,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             if not outcome.complete:
                 loggers[self.name].episode.debug(
                     f"obs not ready for {agent_id}: have {sorted(obs)}, "
-                    f"need {sorted(agent_cfg.obs_spec)}"
+                    f"need {sorted(agent_cfg.obs_topics)}"
                 )
                 self._log(
                     logger_id=agent_id,
@@ -2807,6 +2909,8 @@ class FlowGamesEnvironment(FlowGamesNode):
             return observation.to_dict()
 
         finally:
+            if acquired:
+                gate.release()
             # Decrement active RPC calls and notify if drained
             with self._rpc_calls_drained:
                 self._rpc_calls_active -= 1
@@ -2873,7 +2977,7 @@ class FlowGamesEnvironment(FlowGamesNode):
         # Update latest measurements
         with self.state_lock:
             self.state = self.state.update_latest_measure(
-                measure_name=topic, value=data
+                measure_name=topic, value=data, received_at=now
             )
 
         # Component nodes already own statistics and full-payload logging for
