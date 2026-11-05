@@ -199,6 +199,20 @@ def start_episode_logging(
         logging_state.episode_start_time = float(episode_start_time)
 
 
+def episode_elapsed_s() -> float | None:
+    """Seconds since the current episode started, None between episodes.
+
+    Returns:
+        The time since the ``episode_start_time`` the environment sent with
+        ``start_episode``, or None while no episode is running.
+    """
+    with logging_state.lock:
+        start_time = logging_state.episode_start_time
+        if not logging_state.episodic_enabled or start_time is None:
+            return None
+    return time.perf_counter() - start_time
+
+
 def get_loggers() -> tuple[gg.GogglesLogger | None, gg.GogglesLogger | None]:
     """Get the summary and episodic Goggles loggers for FlowGames.
 
