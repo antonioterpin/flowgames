@@ -32,7 +32,8 @@ reset_settle_s: 60.0
 # Optional neutral rest before moving to a fixed or agent-supplied pose.
 reset_neutral_s: 0.0
 # Collect the neutral baseline after settling; null disables collection.
-force_reference:
+reference:
+  topic: loadcell.forces
   duration: 3.0
 
 # The water channel's foil_force law: it turns the shape the foil node

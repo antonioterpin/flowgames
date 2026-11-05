@@ -665,24 +665,33 @@ The run retains `artifacts/trial_<step>.json` for replay and warm starts.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
 
-### Neutral-force reference
+### Reference collection
 
-After neutral settling, collect load-cell readings for `force_reference.duration`
-seconds (3 by default). The aggregation uses every finite lift/drag pair in that
-interval to report count, means and population standard deviations. A reference
-with no finite pair fails instead of saving a fabricated baseline.
+Reset-time baselines use the environment's `data_collection` command and the
+shared mean aggregation used by drag min/max. A reference can come from any
+numeric topic delivered to the environment, including a dimensionless ratio
+or a vector of measurements. Collection stores the mean of complete finite
+samples; an interval without a finite sample fails.
+
+For foil runs, select the source with `reference.topic` and the collection
+interval with `reference.duration`. The defaults are in the
+[foil configuration](../../../src/experiments/foil_control/setup_v1/configs/config.yaml).
+For example, `reference.topic=foil.joint_angles reference.duration=2.0`
+measures a baseline for the joint-angle topic. Set `reference=null` to
+disable collection.
 
 Collection adds time after the settling wait. Without a selected reset pose,
 the neutral wait is `reset_settle_s`. For fixed or agent-supplied poses it is
 `reset_neutral_s`, followed by reference collection, movement to the pose and
 the full `reset_settle_s` wait. Episode-based searches that preserve the
-previous pose skip the neutral reference. Set `force_reference=null` to
-skip it in other runs.
+previous pose skip the neutral reference.
 
-The aggregate count, means and standard deviations are retained in
-reset state and saved as `data_collection/force_reference_*` metrics in
-`log.jsonl`. The foil objective remains absolute lift-to-drag; the baseline
-is available for comparison and does not normalize the reward.
+The result is retained in reset state as `<topic>_reference` and logged under
+`data_collection/<topic>_reference`; vector components have indexed metric
+names. Drag min/max uses the same mean aggregation over a rolling window,
+waiting for the configured stability range and duration before saving its
+`torque_reference`. The foil's timed reference is available for comparison;
+its reward uses the measured values directly.
 
 ### Hold a static foil pose
 

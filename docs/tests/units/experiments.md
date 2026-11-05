@@ -10,7 +10,7 @@
 | `test_quieting_pipeline.py` | Complete campaign with real collection, ART training, checkpoint resume, evaluation, sensitivity, ART and baseline rescoring, and rejection of corrupted or mismatched campaign episodes and checkpoints. |
 | `test_quieting_logging.py` | Caller-owned logging: metadata reaches the supplied handler without configuring or shutting down logging, and an unattached logger creates no files. |
 | `test_quieting_collection.py` | Real FlowGames environments with simulated channel, camera and actor processes: lossless frames, aligned displacement labels, causal controls, deterministic episodes, reset, process teardown and nonfinite channel failures. |
-| `test_data_collection.py` | `collect_torque_reference` (the reset-time torque baseline): sliding-window eviction, the stability timer, and the ready transition, driven through the real state with a mocked clock. |
+| `test_data_collection.py` | Shared scalar and vector reference means, finite-sample filtering, sliding-window eviction, stability timing, ready transitions, and reused producer buffers. |
 | `test_open_loop_boundary.py` | Boundary trial order, missing-output filtering, scalar growth metrics at each valid trial count, and zero area for collinear prefixes. |
 | `test_open_loop_evaluator_return.py` | The subprocess evaluator returns when the trial process exits, not at pipe EOF: trials that leave behind a pipe-holding child still hand back their marker scores promptly, single and back-to-back. Trial ports are drawn from below the kernel's ephemeral range, distinct within a trial and skipping ports something else holds, so outbound-connection churn cannot steal them in the allocation-to-bind window. |
 | `test_open_loop_sim_end_to_end.py` | Each grid trial drives the real `ActuatorSim` -> `ChannelStateServer(resonant_drag_law)` -> `TorqueSensorSim` chain over `settings.CHANNEL_RPC`; the GridSolver still selects the resonant frequency through the real coupling. |
@@ -69,9 +69,8 @@
 | `test_foil_control_agents.py` | Shared observations and actions, training settings, launcher selection and presets. Reward checks cover L/D, smoothing before rolling deviation, partial and full windows, invalid forces, and independent histories across runs and episodes. |
 | `foil_control_configs/test_network.py` | Topic routing and enabled nodes. |
 | `foil_control_configs/test_devices.py` | Device presets, runtime overrides, and launcher selection. |
-| `foil_control_configs/test_reset.py` | Reset commands, settling, episode limits, and neutral-force collection. |
+| `foil_control_configs/test_reset.py` | Reset commands, settling, episode limits, and configurable topic reference collection. |
 | `foil_control_configs/test_defaults.py` | Run defaults, storage, propellers, and simulation settings. |
-| `test_foil_control_force_reference.py` | Neutral-force batch aggregation, finite-pair statistics and rejection of empty or malformed measurements. |
 | `test_foil_control_ldmax_analysis.py` | Warm starts, whole-episode force and reward statistics, reset inputs, action normalization and interrupted runs. |
 | `test_foil_control_static.py` | Pose validation, joint scaling and reset submission through the shared sinusoidal controller. Checks constant actions, full-episode rewards and shutdown. |
 | `test_foil_control_run.py` | Agent selection, device configuration, reset inputs, episode lengths and output paths. Checks consistent joint limits across the driver and agents, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover static, BEACON and repeatability runs, including complete episode recordings and local reward logs with W&B disabled. |

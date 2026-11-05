@@ -123,8 +123,7 @@ def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
         "duration": 60.0
     }, "Wait for the full neutral settling period"
     assert (
-        reference[0][1].data["duration"]
-        == _composed()["force_reference"]["duration"]
+        reference[0][1].data["duration"] == _composed()["reference"]["duration"]
     ), "Collect a timed reference after settling"
 
 
@@ -161,9 +160,7 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
 
 def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
     """Reset reaches the same pose the sinusoidal controller will hold."""
-    config = _composed(
-        "agent=static", "reset_neutral_s=0.2", "force_reference=null"
-    )
+    config = _composed("agent=static", "reset_neutral_s=0.2", "reference=null")
     run = build_run(config, output_dir=str(tmp_path))
     agent = run.process_configs[Agents.AGENT_0]
     assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
@@ -337,7 +334,7 @@ def test_repeatability_uses_normal_episodes_and_reset_stages(
             "max_steps_per_episode=50",
             "reset_settle_s=0.5",
             "reset_neutral_s=0.2",
-            "force_reference=null",
+            "reference=null",
         ),
         output_dir=str(tmp_path / "run"),
     )
@@ -594,7 +591,7 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
                 sys.executable,
                 "-m",
                 "experiments.foil_control.setup_v1.run",
-                "force_reference.duration=0.1",
+                "reference.duration=0.1",
                 *overrides,
                 "reset_settle_s=0.5",
                 f"max_steps_per_episode={_SIM_EPISODE_STEPS}",
@@ -834,6 +831,19 @@ def test_objective_selection_keeps_the_foil_environment(
         _composed("agent=beacon", "agent.objective=lift_to_drag"),
         output_dir=str(tmp_path),
     )
+    # Compare bound callback settings rather than partial-object identities.
+    for run in (novelty, objective):
+        for stage in run.env_config["reset_spec"]:
+            if isinstance(stage, dict):
+                continue
+            for _, command in stage:
+                if command.command == "data_collection":
+                    callback = command.data["fn"]
+                    command.data["fn"] = (
+                        callback.func,
+                        callback.args,
+                        callback.keywords,
+                    )
     assert (
         objective.env_config == novelty.env_config
     ), "Reuse reset, timing, actions and observations"
@@ -992,37 +1002,49 @@ def test_warm_start_search_runs_through_the_simulated_channel(
 
 
 @pytest.mark.integration
-def test_neutral_force_reference_uses_standard_run_storage(
+@pytest.mark.parametrize(
+    ("topic", "width"),
+    [(Topics.LOADCELL_FORCES, 2), (Topics.FOIL_JOINT_ANGLES, 7)],
+)
+def test_neutral_reference_uses_standard_run_storage(
     tmp_path: Path,
+    topic: str,
+    width: int,
 ) -> None:
     """Record the fixed-pose agent's neutral rest before each episode."""
     run = _run_in_simulation(
         tmp_path,
         "agent=static",
         "reset_neutral_s=0.4",
-        "force_reference.duration=0.2",
+        "reference.duration=0.2",
+        f"reference.topic={topic}",
     )
     events = [
         json.loads(line)
         for line in (run / "log.jsonl").read_text().splitlines()
     ]
-    counts = [
-        value
+    references = [
+        (key, value)
         for event in events
         if event.get("kind") == "metric"
         for key, value in event["payload"].items()
-        if key.endswith("force_reference_n_readings")
+        if f"{topic}_reference_" in key
     ]
-    assert len(counts) == 2, "Record one neutral reference per reset"
-    assert all(
-        count > 0 for count in counts
-    ), "Log the finite samples collected during the interval"
+    assert len(references) == 2 * width, "Record every component once per reset"
+    for component in range(width):
+        values = [
+            value
+            for key, value in references
+            if key.endswith(f"_reference_{component}")
+        ]
+        assert len(values) == 2, "Retain one component mean per episode"
+        assert np.isfinite(values).all(), "Store finite reference means"
 
 
 def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     """Hold neutral before accepting the static pose for measurement."""
     run = build_run(
-        _composed("agent=static", "reset_neutral_s=5", "force_reference=null"),
+        _composed("agent=static", "reset_neutral_s=5", "reference=null"),
         output_dir=str(tmp_path),
     )
     reset = run.env_config["reset_spec"]

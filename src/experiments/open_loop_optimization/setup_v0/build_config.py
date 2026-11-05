@@ -31,7 +31,7 @@ from experiments.open_loop_optimization.shared.reward_fns import (
 )
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.composition import load_shared_config
-from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.data_collection import collect_reference
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import SineSpec, parse_sine
 from flowgames.actuation import launch_actuator
@@ -52,7 +52,7 @@ _ALLOWED_TEAM_NAMES: frozenset[str] = frozenset({"motor", "prop"})
 _N_PROPS: int = 3
 _AGENT_COMMAND_HZ: float = 30.0
 
-# Reset-baseline (collect_torque_reference) tuning. In sim the channel torque
+# Reset-baseline (collect_reference) tuning. In sim the channel torque
 # is clean and settles immediately, so a short, symmetric band is reliable and
 # fast; on hardware the longer window and positive-only range match the noisy
 # physical sensor.
@@ -380,8 +380,8 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                         data={
                             "topic": Topics.TORQUE_FILTERED,
                             "fn": functools.partial(
-                                collect_torque_reference,
-                                torque_topic=Topics.TORQUE_FILTERED,
+                                collect_reference,
+                                topic=Topics.TORQUE_FILTERED,
                                 output_key=TORQUE_REFERENCE_KEY,
                                 window_size=_DC_WINDOW_SIZE,
                                 stable_after=_DC_STABLE_AFTER_S,

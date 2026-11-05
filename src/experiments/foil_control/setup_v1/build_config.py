@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
-from experiments.foil_control.setup_v1.metrics import force_reference_metrics
+from experiments.shared.data_collection import reference_metrics
 from experiments.shared.motor_layout import MotorLayout
 from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.environment.types import FlowGamesCmd
@@ -27,7 +28,7 @@ def build_env_config(
     reset_neutral_s: float = 0.0,
     reset_agent: str | None = None,
     reset_home: bool = True,
-    force_reference: Mapping[str, Any] | None = None,
+    reference: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -43,8 +44,8 @@ def build_env_config(
         reset_neutral_s: Rest at neutral before moving to the selected pose.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Move joints to neutral before the next episode.
-        force_reference: Duration in seconds for the neutral baseline;
-            None skips collection.
+        reference: Topic and duration in seconds for a neutral baseline;
+            None skips collection. The mean is stored as <topic>_reference.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -70,17 +71,22 @@ def build_env_config(
     if has_pose and not reset_home:
         neutral_s = 0.0
     reference_command = None
-    if force_reference is not None:
-        if set(force_reference) != {"duration"}:
+    if reference is not None:
+        if set(reference) != {"topic", "duration"}:
             raise ValueError(
-                "force_reference requires only a duration in seconds"
+                "reference requires a topic and duration in seconds"
             )
+        topic = reference["topic"]
+        if not isinstance(topic, str) or not topic:
+            raise ValueError("reference.topic must be a nonempty string")
         reference_command = FlowGamesCmd(
             command="data_collection",
             data={
-                "topic": Topics.LOADCELL_FORCES,
-                "duration": force_reference["duration"],
-                "fn": force_reference_metrics,
+                "topic": topic,
+                "duration": reference["duration"],
+                "fn": partial(
+                    reference_metrics, output_key=f"{topic}_reference"
+                ),
             },
         )
         validate_reset_command(reference_command, local=True)

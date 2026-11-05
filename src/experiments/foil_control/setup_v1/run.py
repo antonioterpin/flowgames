@@ -290,7 +290,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
-            force_reference=config["force_reference"] if reset_home else None,
+            reference=config["reference"] if reset_home else None,
             reset_home=reset_home,
             reset_foil_targets=(
                 agent_config.get("pose_action")

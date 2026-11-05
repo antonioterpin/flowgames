@@ -359,6 +359,15 @@ positive and finite. Shutdown cancels collection and removes its callback.
 For condition-based calibration, omit `duration`: `fn(state, message)` runs on
 each message and returns `(updated_state, metrics)`, setting `state.extra.ready`
 when finished. This mode retains the `data_collection_timeout_s` deadline.
+
+Experiment baselines share `reference_metrics` from
+`experiments.shared.data_collection`, which averages finite scalar or array
+samples into a named reference. Timed collection uses it directly as the
+aggregation function. The shared `collect_reference` callback uses the same
+aggregation for a rolling window and marks ready after every component's
+mean remains in the configured range for the required duration. Drag min/max
+binds this callback to its torque topic and saves `torque_reference`.
+
 Configure `reset_command_validators={"foil": validate_foil_command}` to check
 component-specific commands. Each callable receives a `FlowGamesCmd` and
 raises `ValueError` for unsupported commands or arguments. Validators run

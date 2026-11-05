@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import goggles as gg
@@ -17,22 +18,36 @@ logger = gg.get_logger(
 )
 
 
-def collect_torque_reference(
+def reference_metrics(
+    samples: Sequence[Any], *, output_key: str
+) -> dict[str, Any]:
+    """Return the mean of finite scalar or array samples under output_key."""
+    values = np.asarray(samples, dtype=float)
+    if not values.size:
+        raise ValueError("No finite readings collected for the reference")
+    finite = np.isfinite(values).reshape(len(values), -1).all(axis=1)
+    if not finite.any():
+        raise ValueError("No finite readings collected for the reference")
+    mean = values[finite].mean(axis=0)
+    return {output_key: float(mean.item()) if mean.size == 1 else mean}
+
+
+def collect_reference(
     state: FlowGamesEnvironmentState,
     msg: Any,
     *,
-    torque_topic: str,
+    topic: str,
     output_key: str,
     window_size: int,
     stable_after: float,
     stability_range: tuple[float, float],
-) -> tuple[FlowGamesEnvironmentState, dict[str, float]]:
-    """Collect a torque reference once its rolling mean remains in range.
+) -> tuple[FlowGamesEnvironmentState, dict[str, Any]]:
+    """Collect a topic reference once its rolling mean remains in range.
 
     Args:
         state: Environment state holding the collection.
-        msg: Incoming torque reading.
-        torque_topic: Sensor topic for the completion log.
+        msg: Incoming scalar or array reading.
+        topic: Collection topic for the completion log.
         output_key: Reference key in state.extra and the returned metrics.
         window_size: Samples in the rolling mean.
         stable_after: Required stable duration in seconds.
@@ -44,17 +59,23 @@ def collect_torque_reference(
     samples_key, start_key = f"{output_key}_samples", f"{output_key}_start"
     now = time.monotonic()
     samples = list(state.extra.get(samples_key, []))
-    sample = np.asarray(msg, dtype=float).reshape(-1)
-    valid = sample.shape == (1,) and bool(np.isfinite(sample).all())
-    samples = [*samples, float(sample[0])][-window_size:] if valid else []
-    mean = float(np.mean(samples)) if samples else np.nan
+    sample = np.asarray(msg, dtype=float)
+    if sample.size == 1:
+        sample = sample.reshape(())
+    valid = sample.size > 0 and bool(np.isfinite(sample).all())
+    samples = [*samples, sample.copy()][-window_size:] if valid else []
+    metrics = (
+        reference_metrics(samples, output_key=output_key) if samples else {}
+    )
+    mean = np.asarray(metrics.get(output_key, np.nan))
     lower, upper = stability_range
-    in_range = len(samples) == window_size and lower <= mean <= upper
+    in_range = len(samples) == window_size and bool(
+        np.all((lower <= mean) & (mean <= upper))
+    )
     start = state.extra.get(start_key)
     start = (now if start is None else start) if in_range else None
     if start is not None and now - start >= stable_after:
-        metrics = {output_key: mean}
         state = state.remove_extra_keys([samples_key, start_key])
-        logger.info(f"Torque reference ({torque_topic}): {mean:.4f}")
+        logger.info(f"Reference ({topic}): {metrics[output_key]}")
         return state.update_extra(ready=True, **metrics), metrics
     return state.update_extra(**{samples_key: samples, start_key: start}), {}

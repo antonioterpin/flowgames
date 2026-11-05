@@ -8,7 +8,7 @@ from experiments.foil_control.setup_v1.configs.network import (
     Nodes,
     Topics,
 )
-from experiments.foil_control.setup_v1.metrics import force_reference_metrics
+from experiments.shared.data_collection import reference_metrics
 from flowgames.actuation.hw.kstx06plus.config import (
     FOIL_JOINT_NODES,
 )
@@ -105,14 +105,12 @@ def test_default_episode_length_and_reset_settle() -> None:
     ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
 
 
-_REFERENCE = {"duration": 3.0}
+_REFERENCE = {"topic": Topics.LOADCELL_FORCES, "duration": 3.0}
 
 
 def test_reference_collection_follows_the_full_neutral_settle() -> None:
     """Settle first, then collect the full timed baseline."""
-    reset = _env_config(reset_settle_s=60.0, force_reference=_REFERENCE)[
-        "reset_spec"
-    ]
+    reset = _env_config(reset_settle_s=60.0, reference=_REFERENCE)["reset_spec"]
     assert len(reset) == 3, "Home and start flow, settle, then collect"
     assert reset[1][0][1].data == {
         "duration": 60.0
@@ -125,8 +123,11 @@ def test_reference_collection_follows_the_full_neutral_settle() -> None:
     ), "Collect the neutral load-cell forces"
     assert collection.data["duration"] == 3.0, "Use the configured duration"
     assert (
-        collection.data["fn"] is force_reference_metrics
-    ), "Aggregate the collected force pairs"
+        collection.data["fn"].func is reference_metrics
+    ), "Use the shared baseline aggregation"
+    assert collection.data["fn"].keywords == {
+        "output_key": f"{Topics.LOADCELL_FORCES}_reference"
+    }, "Name the baseline after its source topic"
 
 
 @pytest.mark.parametrize(
@@ -137,22 +138,42 @@ def test_invalid_reference_settings_fail_before_launch(
 ) -> None:
     """Reject invalid collection durations before starting devices."""
     with pytest.raises(ValueError, match="duration"):
-        _env_config(force_reference={"duration": duration})
+        _env_config(reference={**_REFERENCE, "duration": duration})
 
 
 def test_reference_rejects_unrecognized_settings() -> None:
     """Obsolete stability settings cannot silently change the measurement."""
     with pytest.raises(
-        ValueError, match="force_reference requires only a duration"
+        ValueError, match="reference requires a topic and duration"
     ):
-        _env_config(force_reference={"window_size": 30, "stable_after": 3.0})
+        _env_config(reference={"window_size": 30, "stable_after": 3.0})
 
 
 def test_reference_defaults_collect_for_three_seconds() -> None:
     """The preset measures a three-second neutral baseline."""
     assert (
-        _composed()["force_reference"] == _REFERENCE
+        _composed()["reference"] == _REFERENCE
     ), "Collect for three seconds after settling"
+
+
+@pytest.mark.parametrize(
+    "topic", ["ratio", "temperature", Topics.FOIL_JOINT_ANGLES]
+)
+def test_reference_collects_the_selected_topic(topic: str) -> None:
+    """The reference is selected by topic, independently of physical units."""
+    reset = _env_config(reference={**_REFERENCE, "topic": topic})["reset_spec"]
+    command = reset[-1][0][1]
+    assert command.data["topic"] == topic, "Subscribe to the configured topic"
+    assert command.data["fn"]([0.25, 0.75]) == {
+        f"{topic}_reference": 0.5
+    }, "Use the common mean aggregation with a topic-derived result key"
+
+
+@pytest.mark.parametrize("topic", [None, "", 3, False])
+def test_reference_rejects_invalid_topics(topic: object) -> None:
+    """Reject missing or non-string topic names before starting devices."""
+    with pytest.raises(ValueError, match=r"reference\.topic"):
+        _env_config(reference={**_REFERENCE, "topic": topic})
 
 
 @pytest.mark.parametrize(
@@ -164,7 +185,7 @@ def test_pose_reference_precedes_movement(pose: dict, neutral_s: float) -> None:
     reset = _env_config(
         **pose,
         reset_neutral_s=neutral_s,
-        force_reference=_REFERENCE,
+        reference=_REFERENCE,
         reset_settle_s=0.5,
     )["reset_spec"]
     stages = [
@@ -194,7 +215,7 @@ def test_direct_candidate_reset_preserves_settling() -> None:
         reset_home=False,
         reset_agent="agent0",
         reset_neutral_s=0.4,
-        force_reference=_REFERENCE,
+        reference=_REFERENCE,
         reset_settle_s=0.5,
     )["reset_spec"]
     assert [
