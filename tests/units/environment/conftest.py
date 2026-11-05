@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from flowgames.agents.types import AgentConfig, AgentsConfig
+from flowgames.agents.types import AgentConfig, AgentsConfig, ObservationSpec
 
 
 @pytest.fixture
@@ -39,12 +39,18 @@ def make_agents_config() -> Callable[..., AgentsConfig]:
         *,
         sync_actions: bool,
         sync_obs: bool,
-        obs_specs: dict[str, list[str]] | None = None,
+        obs_specs: dict[str, ObservationSpec] | None = None,
         async_obs_agents: frozenset[str] | set[str] = frozenset(),
         async_action_agents: frozenset[str] | set[str] = frozenset(),
     ) -> AgentsConfig:
-        specs = (
-            {"A": ["obs1", "obs2"], "B": ["obs2"]}
+        specs: dict[str, ObservationSpec] = (
+            {
+                "A": [
+                    {"topic": "obs1", "include_age": False},
+                    {"topic": "obs2", "include_age": False},
+                ],
+                "B": [{"topic": "obs2", "include_age": False}],
+            }
             if obs_specs is None
             else obs_specs
         )

@@ -48,7 +48,10 @@ def test_agent_config_update_preserves_or_sets_phase_clock_frequency() -> None:
 def test_agent_config_rejects_reserved_phase_clock_topic() -> None:
     """The derived clock cannot also be configured as a sensor topic."""
     with pytest.raises(ValueError, match="reserved"):
-        AgentConfig(obs_spec=["phase_clock"], phase_clock_hz=1.0)
+        AgentConfig(
+            obs_spec=[{"topic": "phase_clock", "include_age": False}],
+            phase_clock_hz=1.0,
+        )
 
 
 def _make(
@@ -61,7 +64,10 @@ def _make(
         env_agent_rpc_port=5555,
         env_agent_server_name="env",
         game={"A": "zero_reward", "V": "zero_reward"},
-        obs_specs={"A": ["obs1"], "V": ["obs2"]},
+        obs_specs={
+            "A": [{"topic": "obs1", "include_age": False}],
+            "V": [{"topic": "obs2", "include_age": False}],
+        },
         async_obs_agents=async_obs_agents,
         async_action_agents=async_action_agents,
     )
@@ -129,7 +135,7 @@ def test_make_rejects_filters_for_unknown_agent() -> None:
             env_agent_rpc_port=5555,
             env_agent_server_name="env",
             game={"A": "zero_reward"},
-            obs_specs={"A": ["obs1"]},
+            obs_specs={"A": [{"topic": "obs1", "include_age": False}]},
             filters_config={"ghost": {}},
         )
 
@@ -148,7 +154,7 @@ def _validation_kwargs(**overrides: Any) -> dict[str, Any]:
         "env_agent_rpc_port": 5555,
         "env_agent_server_name": "env",
         "game": {"A": "zero_reward"},
-        "obs_specs": {"A": ["obs"]},
+        "obs_specs": {"A": [{"topic": "obs", "include_age": False}]},
         "filters_config": None,
         "video_logs": None,
         "async_obs_agents": None,
@@ -166,8 +172,11 @@ def _validation_kwargs(**overrides: Any) -> dict[str, Any]:
         ({"env_agent_server_name": 1}, "env_agent_server_name"),
         ({"game": []}, "game must"),
         ({"obs_specs": []}, "obs_specs must"),
-        ({"obs_specs": {"A": "obs"}}, "must be lists"),
-        ({"obs_specs": {"A": [1]}}, "topics.*strings"),
+        ({"obs_specs": {"A": "obs"}}, "must be a list"),
+        (
+            {"obs_specs": {"A": [{"topic": 1, "include_age": False}]}},
+            "topics.*strings",
+        ),
         ({"filters_config": 1}, "filters_config must"),
     ],
 )
@@ -198,13 +207,41 @@ def test_make_input_validator_accepts_complete_valid_values() -> None:
 @pytest.mark.parametrize(
     ("video_logs", "obs_specs", "match"),
     [
-        ([], {"A": ["obs"]}, "must be a dictionary"),
-        ({"A": []}, {"A": ["obs"]}, "must be dictionaries"),
-        ({1: {}}, {1: ["obs"]}, "Agent IDs.*strings"),
-        ({"ghost": {}}, {"A": ["obs"]}, "not found in obs_specs"),
-        ({"A": {"other": object()}}, {"A": ["obs"]}, "not found"),
-        ({"A": {1: object()}}, {"A": [1]}, "Topic names.*strings"),
-        ({"A": {"obs": object()}}, {"A": ["obs"]}, "VideoLogSpecs"),
+        (
+            [],
+            {"A": [{"topic": "obs", "include_age": False}]},
+            "must be a dictionary",
+        ),
+        (
+            {"A": []},
+            {"A": [{"topic": "obs", "include_age": False}]},
+            "must be dictionaries",
+        ),
+        (
+            {1: {}},
+            {1: [{"topic": "obs", "include_age": False}]},
+            "Agent IDs.*strings",
+        ),
+        (
+            {"ghost": {}},
+            {"A": [{"topic": "obs", "include_age": False}]},
+            "not found in obs_specs",
+        ),
+        (
+            {"A": {"other": object()}},
+            {"A": [{"topic": "obs", "include_age": False}]},
+            "not found",
+        ),
+        (
+            {"A": {1: object()}},
+            {"A": [{"topic": 1, "include_age": False}]},
+            "Topic names.*strings",
+        ),
+        (
+            {"A": {"obs": object()}},
+            {"A": [{"topic": "obs", "include_age": False}]},
+            "VideoLogSpecs",
+        ),
     ],
 )
 def test_video_log_validator_rejects_malformed_nested_values(
@@ -219,7 +256,9 @@ def test_video_log_validator_rejects_malformed_nested_values(
 
 def test_video_log_validator_allows_none() -> None:
     """Omitting video logging is a valid no-op."""
-    agent_types._validate_video_logs(None, {"A": ["obs"]})
+    agent_types._validate_video_logs(
+        None, {"A": [{"topic": "obs", "include_age": False}]}
+    )
 
 
 def test_load_filters_config_loads_path_and_validates_shape(
@@ -238,7 +277,9 @@ def test_load_filters_config_loads_path_and_validates_shape(
 
     monkeypatch.setattr(agent_types, "load_configuration", _load)
 
-    result = agent_types._load_filters_config("filters.yaml", {"A": ["obs"]})
+    result = agent_types._load_filters_config(
+        "filters.yaml", {"A": [{"topic": "obs", "include_age": False}]}
+    )
 
     assert result is loaded, "The validated loaded configuration was replaced."
 
@@ -260,13 +301,18 @@ def test_load_filters_config_rejects_invalid_structure(
 ) -> None:
     """Malformed filter trees fail before filter compilation."""
     with pytest.raises(ValueError, match=match):
-        agent_types._load_filters_config(filters, {"A": ["obs"]})
+        agent_types._load_filters_config(
+            filters, {"A": [{"topic": "obs", "include_age": False}]}
+        )
 
 
 def test_load_filters_config_none_is_empty() -> None:
     """Omitted filter configuration normalizes to an empty mapping."""
     assert (
-        agent_types._load_filters_config(None, {"A": ["obs"]}) == {}
+        agent_types._load_filters_config(
+            None, {"A": [{"topic": "obs", "include_age": False}]}
+        )
+        == {}
     ), "No filter configuration should produce no agent filters."
 
 
@@ -284,7 +330,7 @@ def test_make_reward_specs_defaults_and_update() -> None:
     """Reward dependencies are optional per agent and survive updates."""
     cfg = AgentsConfig.make(
         **_validation_kwargs(
-            obs_specs={"A": ["obs"], "V": []},
+            obs_specs={"A": [{"topic": "obs", "include_age": False}], "V": []},
             game={"A": "zero_reward", "V": "zero_reward"},
             reward_specs={"A": ["torque"]},
         )
@@ -295,3 +341,172 @@ def test_make_reward_specs_defaults_and_update() -> None:
     assert (
         cfg.agents["A"].update(reward_spec=[]).reward_spec == []
     ), "Allow clear."
+
+
+def test_factory_and_update_preserve_pacing_and_age_flags() -> None:
+    """Experiment builders expose the same options as direct configuration."""
+    config = AgentsConfig.make(
+        obs_barrier=False,
+        env_agent_rpc_port=0,
+        env_agent_server_name="test",
+        game={"A": "zero_reward"},
+        obs_specs={"A": [{"topic": "sensor", "include_age": True}]},
+        async_obs_agents={"A"},
+        async_action_agents={"A"},
+        reuse_observations_agents={"A"},
+        min_obs_intervals_s={"A": 0.1},
+        min_action_intervals_s={"A": 0.2},
+    )
+    agent = config.agents["A"].update(reward_fn="other")
+    assert agent.obs_spec == [
+        {"topic": "sensor", "include_age": True}
+    ], "Preserve age flags"
+    assert agent.reuse_observations, "Preserve cached delivery mode"
+    assert agent.min_obs_interval_s == 0.1, "Preserve observation pacing"
+    assert agent.min_action_interval_s == 0.2, "Preserve action pacing"
+    assert (
+        agent.update(min_obs_interval_s=0).min_obs_interval_s == 0
+    ), "Zero must explicitly disable pacing"
+
+
+@pytest.mark.parametrize(
+    "field", ["min_obs_interval_s", "min_action_interval_s"]
+)
+@pytest.mark.parametrize("value", [-1, float("inf"), float("nan"), True])
+def test_invalid_intervals_fail_before_experiment_start(field, value) -> None:
+    """Invalid intervals cannot silently disable throttling or hang RPCs."""
+    with pytest.raises(ValueError, match=field):
+        AgentConfig(**{field: value})
+
+
+def test_age_key_collision_rejected() -> None:
+    """Derived age observations cannot overwrite a real observation."""
+    with pytest.raises(ValueError, match="collision"):
+        AgentConfig(
+            obs_spec=[
+                {"topic": "sensor", "include_age": True},
+                {"topic": "sensor_age_s", "include_age": False},
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"reuse_observations": True},
+        {"obs_spec": [{"topic": "sensor", "include_age": 1}]},
+    ],
+)
+def test_cached_mode_and_age_flags_reject_ambiguous_configuration(
+    options: dict[str, Any],
+) -> None:
+    """Cached sync mode and non-boolean age flags must not silently apply."""
+    with pytest.raises(
+        ValueError, match=r"requires async_obs|must be booleans"
+    ):
+        AgentConfig(**options)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "min_obs_intervals_s",
+        "min_action_intervals_s",
+        "reuse_observations_agents",
+    ],
+)
+def test_timing_options_reject_unknown_agents(option: str) -> None:
+    """A misspelled agent ID must not silently disable its pacing settings."""
+    options: dict[str, Any] = {
+        option: (
+            {"missing"}
+            if option == "reuse_observations_agents"
+            else {"missing": 0.1}
+        )
+    }
+    with pytest.raises(ValueError, match="unknown agent IDs"):
+        AgentsConfig.make(
+            obs_barrier=False,
+            env_agent_rpc_port=0,
+            env_agent_server_name="test",
+            game={"A": "zero_reward"},
+            obs_specs={"A": []},
+            **options,
+        )
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        (["sensor"], "dictionary"),
+        ({"sensor": True}, "list"),
+        ([1], "dictionary"),
+        ([{}], "topic and include_age"),
+        ([{"topic": "sensor"}], "topic and include_age"),
+        ([{"include_age": True}], "topic and include_age"),
+        (
+            [{"topic": "sensor", "include_age": True, "extra": 1}],
+            "topic and include_age",
+        ),
+        ([{"topic": 1, "include_age": False}], "topics.*strings"),
+        ([{"topic": "sensor", "include_age": 1}], "booleans"),
+        ([{"topic": "sensor", "include_age": "false"}], "booleans"),
+        ([{"topic": "sensor", "include_age": None}], "booleans"),
+        (
+            [
+                {"topic": "sensor", "include_age": True},
+                {"topic": "sensor", "include_age": False},
+            ],
+            "duplicate",
+        ),
+    ],
+)
+@pytest.mark.parametrize("entry_point", ["direct", "factory", "update"])
+def test_observation_entries_reject_invalid_formats(
+    spec: Any, match: str, entry_point: str
+) -> None:
+    """Every configuration entry point enforces the same explicit schema."""
+    if entry_point == "factory":
+        with pytest.raises(ValueError, match=match):
+            AgentsConfig.make(**_validation_kwargs(obs_specs={"A": spec}))
+    elif entry_point == "update":
+        with pytest.raises(ValueError, match=match):
+            AgentConfig().update(obs_spec=spec)
+    else:
+        with pytest.raises(ValueError, match=match):
+            AgentConfig(obs_spec=spec)
+
+
+def test_observation_entries_preserve_order_and_source_topic_consumers() -> (
+    None
+):
+    """Age metadata does not change filter or video-log topic matching."""
+    video = VideoLogSpec(num_frames=2, frame_shape=(2, 2))
+    config = AgentsConfig.make(
+        **_validation_kwargs(
+            obs_specs={
+                "A": [
+                    {"topic": "camera", "include_age": True},
+                    {"topic": "speed", "include_age": False},
+                ]
+            },
+            filters_config={"A": {"observation_filters": {"camera": []}}},
+            video_logs={"A": {"camera": video}},
+        )
+    )
+    agent = config.agents["A"]
+    assert agent.obs_topics == [
+        "camera",
+        "speed",
+    ], "Preserve source topic order."
+    assert agent.video_log == {
+        "camera": video
+    }, "Video logs target source topics."
+    assert (
+        agent.update().obs_spec == agent.obs_spec
+    ), "Updates retain all metadata."
+    replaced = agent.update(obs_spec=[{"topic": "speed", "include_age": True}])
+    assert replaced.obs_topics == [
+        "speed"
+    ], "Replacement updates source topics."
+    assert replaced.obs_spec[0]["include_age"], "Replacement updates age flags."

@@ -59,7 +59,7 @@ def _run(*overrides: str) -> dict[str, Any]:
 
 def _obs(run: dict[str, Any]) -> list[str]:
     """The agent's observation topics."""
-    return list(run["agents_config"].agents[Agents.AGENT_0].obs_spec)
+    return list(run["agents_config"].agents[Agents.AGENT_0].obs_topics)
 
 
 def _reset_collection(run: dict[str, Any]) -> dict[str, Any] | None:
@@ -388,7 +388,7 @@ def test_viewer_shows_the_pair_the_flow_and_every_motor() -> None:
         100,
         120,
     ], "The published pair must be downscaled for the bus"
-    viewer_obs = run["agents_config"].agents["viewer"].obs_spec
+    viewer_obs = run["agents_config"].agents["viewer"].obs_topics
     assert Topics.VISION_IMAGES in viewer_obs, "The viewer pulls the pair"
 
 

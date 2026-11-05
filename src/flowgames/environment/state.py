@@ -8,6 +8,7 @@ This module contains dataclasses that hold:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -66,6 +67,7 @@ class FlowGamesEnvironmentState:
         agents: Dictionary mapping agent IDs to their states.
         processes: Dictionary of subprocess handles for environment components.
         latest_measurements: Latest hardware/simulated measurements.
+        measurement_times: Matching monotonic receipt times in seconds.
         component_status:
             Dictionary mapping component process names to their current
             status (ready, terminated, error, fatal, processing, starting).
@@ -87,6 +89,8 @@ class FlowGamesEnvironmentState:
 
     # --- Hardware / simulated measurements ---
     latest_measurements: dict[str, Any] = field(default_factory=dict)
+
+    measurement_times: dict[str, float] = field(default_factory=dict)
 
     # --- Extra data for custom operations during reset---
     extra: dict[str, Any] = field(default_factory=dict)
@@ -173,12 +177,24 @@ class FlowGamesEnvironmentState:
         return replace(self, agents=new_agents)
 
     def update_latest_measure(
-        self, measure_name: str, value: Any
+        self, measure_name: str, value: Any, *, received_at: float | None = None
     ) -> FlowGamesEnvironmentState:
-        """Update latest measurement values in the environment state."""
+        """Store a value and its receipt time together in a new snapshot.
+
+        Args:
+            measure_name: Topic name.
+            value: Latest topic value.
+            received_at: Monotonic receipt time; defaults to perf_counter now.
+        """
         new_measures = dict(self.latest_measurements)
         new_measures[measure_name] = value
-        return replace(self, latest_measurements=new_measures)
+        new_times = dict(self.measurement_times)
+        new_times[measure_name] = (
+            time.perf_counter() if received_at is None else received_at
+        )
+        return replace(
+            self, latest_measurements=new_measures, measurement_times=new_times
+        )
 
     def update_extra(self, **kwargs: Any) -> FlowGamesEnvironmentState:
         """Update extra data in the environment state."""

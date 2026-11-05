@@ -249,12 +249,15 @@ def configure_tracking(
             **others,
             Agents.AGENT_0: agent.update(
                 obs_spec=[
-                    (
-                        Topics.VISION_FLOW_REFERENCE
-                        if topic == Topics.VISION_FLOW
-                        else topic
-                    )
-                    for topic in agent.obs_spec
+                    {
+                        **entry,
+                        "topic": (
+                            Topics.VISION_FLOW_REFERENCE
+                            if entry["topic"] == Topics.VISION_FLOW
+                            else entry["topic"]
+                        ),
+                    }
+                    for entry in agent.obs_spec
                 ],
                 obs_filters={
                     **agent.obs_filters,

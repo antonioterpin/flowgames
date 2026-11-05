@@ -184,9 +184,12 @@ def test_maybe_add_viewer_leaves_the_module_registries_alone() -> None:
         "optimizes."
     )
     assert obs_spec is not None, "The viewer must get an obs spec."
-    assert (
-        "torque.filtered" in obs_spec
-    ), "The viewer's obs spec must carry the topics its panels stream."
+    assert {
+        "topic": "torque.filtered",
+        "include_age": False,
+    } in obs_spec, (
+        "The viewer's obs spec must carry the topics its panels stream."
+    )
     assert set(launcher_run) - set(
         launcher_before
     ), "The run's registry copy must gain the viewer launcher."
@@ -216,7 +219,7 @@ def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
     """The viewer agent is fully async and rides the given reward key."""
     agents_config = build_agents_config(
         frozenset({"torque.filtered"}),
-        viewer_obs_spec=["torque.filtered"],
+        viewer_obs_spec=[{"topic": "torque.filtered", "include_age": False}],
         viewer_reward_key="viewer__zero_reward",
     )
 
@@ -233,7 +236,7 @@ def test_agents_config_gains_an_async_nonblocking_viewer() -> None:
         viewer.reward_fn == "viewer__zero_reward"
     ), "The viewer must ride the zero-reward key it was registered with."
     assert viewer.obs_spec == [
-        "torque.filtered"
+        {"topic": "torque.filtered", "include_age": False}
     ], "The viewer observes exactly what its panels stream."
 
 
@@ -284,5 +287,7 @@ def test_agents_config_rejects_a_spec_without_a_reward_key() -> None:
     with pytest.raises(ValueError, match="together"):
         build_agents_config(
             frozenset({"torque.filtered"}),
-            viewer_obs_spec=["torque.filtered"],
+            viewer_obs_spec=[
+                {"topic": "torque.filtered", "include_age": False}
+            ],
         )

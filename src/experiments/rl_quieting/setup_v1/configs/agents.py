@@ -15,7 +15,7 @@ from experiments.shared.agents_config import (
     Agents,
     build_single_agent_config,
 )
-from flowgames.agents.types import AgentsConfig
+from flowgames.agents.types import AgentsConfig, ObservationSpec
 
 __all__ = ["Agents", "build_agents_config"]
 
@@ -24,7 +24,7 @@ def build_agents_config(
     *,
     observations: Collection[str],
     reward_fn: str,
-    viewer_obs_spec: list[str] | None = None,
+    viewer_obs_spec: ObservationSpec | None = None,
     viewer_reward_key: str | None = None,
 ) -> AgentsConfig:
     """Build the :class:`AgentsConfig` for the single rl_quieting agent.
