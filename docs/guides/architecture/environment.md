@@ -344,7 +344,21 @@ A missing, stopped, or timed-out agent prevents the remaining steps from running
 Each submission is copied and validated in full before acceptance. Agents
 cannot submit `stop`, `start_episode`, or `stop_episode` commands.
 The environment accepts only `sleep` with a finite, nonnegative `duration`
-and `data_collection` with a topic and callable `fn` for local reset commands.
+and `data_collection` for local reset measurements. A timed collection specifies
+`topic`, `duration` in seconds, and `fn(samples)`, which aggregates copied payloads
+in arrival order into a dictionary of named metrics. The interval starts when
+the callback is registered and ends without waiting for a final message. The
+aggregation receives an empty list if no messages arrive and decides whether
+that is valid. Its metrics are saved in reset state and logged under
+`data_collection`.
+
+`env.collect_data(topic, duration, aggregate)` provides the same collection
+operation directly and returns the aggregation's result. Duration must be
+positive and finite. Shutdown cancels collection and removes its callback.
+
+For condition-based calibration, omit `duration`: `fn(state, message)` runs on
+each message and returns `(updated_state, metrics)`, setting `state.extra.ready`
+when finished. This mode retains the `data_collection_timeout_s` deadline.
 Configure `reset_command_validators={"foil": validate_foil_command}` to check
 component-specific commands. Each callable receives a `FlowGamesCmd` and
 raises `ValueError` for unsupported commands or arguments. Validators run

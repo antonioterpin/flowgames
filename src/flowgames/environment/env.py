@@ -70,6 +70,7 @@ from flowgames.utils import (
     POLLING_TIME_S,
     read_process_memory,
 )
+from flowgames.validation import is_number
 
 _MAX_LOG_VECTOR_SIZE = 64
 
@@ -1241,22 +1242,16 @@ class FlowGamesEnvironment(FlowGamesNode):
     def _execute_data_collection(
         self, cmd: FlowGamesCmd, step_idx: int
     ) -> None:
-        """Execute data collection command during reset.
+        """Collect and log reset measurements from one topic.
 
-        The function collects data by applying a user-provided function to
-        messages
-        on a specified topic. The function receives the environment state and
-        message,
-        modifies the extra dict in the state, and returns a tuple:
-        (updated_state, metric_dict).
-        Data collection continues until the function sets 'ready' in the extra
-        dict.
+        With a duration, fn aggregates the complete batch into named metrics.
+        Without a duration, fn receives (state, message) until it sets ready.
 
         Args:
             cmd: The command to execute. Must contain:
                 - topic: The topic to listen to for data collection.
-                - fn: A callable that takes (env_state, msg) and returns
-                  (updated_state, metric_dict).
+                - duration: Optional collection interval in seconds.
+                - fn: Batch aggregation or stateful readiness callback.
             step_idx: The reset step index (for error messages).
         """
         topic = cmd.data["topic"]
@@ -1268,6 +1263,21 @@ class FlowGamesEnvironment(FlowGamesNode):
             f"Starting data collection on topic '{topic}' at reset step "
             f"{step_idx}."
         )
+        if "duration" in cmd.data:
+            metrics = self.collect_data(
+                topic, cmd.data["duration"], collection_fn
+            )
+            if not isinstance(metrics, dict):
+                raise TypeError(
+                    "Timed data_collection fn must return a dict of metrics"
+                )
+            with self.state_lock:
+                self._raise_if_reset_cancelled()
+                self.state = self.state.update_extra(**metrics)
+            self._complete_data_collection(
+                topic=topic, step_idx=step_idx, started=started, metrics=metrics
+            )
+            return
         if not hasattr(self, "_data_collection_callbacks"):
             self._data_collection_callbacks = {}
         self._data_collection_callbacks[topic] = (
@@ -1295,6 +1305,63 @@ class FlowGamesEnvironment(FlowGamesNode):
             started=started,
             metrics=progress.metrics,
         )
+
+    def collect_data(
+        self,
+        topic: str,
+        duration: float,
+        aggregate: Callable[[list[Any]], Any],
+    ) -> Any:
+        """Collect topic messages for duration seconds and aggregate them once.
+
+        The interval starts at registration and ends without needing another
+        message. The aggregation receives copied payloads in arrival order,
+        including an empty list if none arrive. Shutdown cancels collection.
+        """
+        if not is_number(duration) or duration <= 0:
+            raise ValueError("Collection duration must be positive and finite")
+        if not isinstance(topic, str) or not topic:
+            raise ValueError("Collection topic must be a nonempty string")
+        if not callable(aggregate):
+            raise TypeError("Collection aggregate must be callable")
+        self._raise_if_reset_cancelled()
+        samples: list[Any] = []
+        progress = _DataCollectionProgress()
+
+        def receive(message: Any) -> None:
+            with self.state_lock:
+                if progress.active and time.perf_counter() < deadline:
+                    try:
+                        samples.append(deepcopy(message))
+                    except Exception as error:
+                        progress.error = RuntimeError(
+                            f"Could not collect sample from '{topic}': {error}"
+                        )
+
+        with self.state_lock:
+            if not hasattr(self, "_data_collection_callbacks"):
+                self._data_collection_callbacks = {}
+            if topic in self._data_collection_callbacks:
+                raise RuntimeError(f"Collection already active on '{topic}'")
+            deadline = time.perf_counter() + duration
+            self._data_collection_callbacks[topic] = receive
+        try:
+            while True:
+                self._raise_if_reset_cancelled()
+                if progress.error is not None:
+                    raise progress.error
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+                time.sleep(min(POLLING_TIME_S, remaining))
+        finally:
+            with self.state_lock:
+                progress.active = False
+                self._data_collection_callbacks.pop(topic, None)
+        self._raise_if_reset_cancelled()
+        if progress.error is not None:
+            raise progress.error
+        return aggregate(samples)
 
     def _make_data_collection_callback(
         self,

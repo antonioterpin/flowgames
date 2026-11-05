@@ -37,3 +37,20 @@ def force_statistics(forces: np.ndarray) -> dict[str, float]:
         scores[name] = float(samples.mean()) if len(samples) else np.nan
         scores[spread] = float(samples.std()) if len(samples) else np.nan
     return scores
+
+
+def force_reference_metrics(samples: list) -> dict[str, float]:
+    """Aggregate finite lift/drag pairs into a measured neutral reference."""
+    rows = np.asarray(samples, dtype=float)
+    if not len(rows):
+        raise ValueError("No finite force readings collected for the reference")
+    if rows.ndim != 2 or rows.shape[1] != 2:
+        raise ValueError("Force reference needs lift/drag pairs")
+    statistics = force_statistics(rows)
+    if not statistics["n_readings"]:
+        raise ValueError("No finite force readings collected for the reference")
+    return {
+        f"force_reference_{key}": value
+        for key, value in statistics.items()
+        if key == "n_readings" or key.endswith("_mn")
+    }

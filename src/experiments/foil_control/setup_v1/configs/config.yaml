@@ -33,12 +33,7 @@ reset_settle_s: 60.0
 reset_neutral_s: 0.0
 # Collect the neutral baseline after settling; null disables collection.
 force_reference:
-  window_size: 30
-  stable_after: 3.0
-  # Inclusive lower and upper [lift, drag] bounds, in mN.
-  stability_range:
-    - [-.inf, -.inf]
-    - [.inf, .inf]
+  duration: 3.0
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
