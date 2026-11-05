@@ -60,7 +60,7 @@ params:
   teams.motor.max_actuation_speed: [150.0]
 ```
 
-The solver runs every point, writes a ``trials.jsonl`` into the Hydra
+The solver runs every point, records each trial under `artifacts/` in the Hydra
 output directory, and returns the best scalar objective from the team
 named in ``objective_team``.
 
@@ -130,6 +130,6 @@ trial starts.
   table over the swept parameters, and the failure count (see
   `shared/report.py`).
 - Per-run Hydra directory: `results/experiments/open_loop_optimization_v0/<timestamp>/`
-- Grid log: `trials.jsonl` (one JSON line per trial with params + team scores)
+- Grid log: `artifacts/trial_<step>.json` (one JSON artifact per trial with parameters and team scores)
 - W&B runs: one per subprocess trial, tagged with ``experiment`` and
   ``trial_id``.

@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +29,7 @@ from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.run import (
     build_run,
 )
+from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
@@ -661,10 +663,7 @@ def test_a_beacon_run_records_poses_and_boundary_data(
         "agent.init_size=3",
     )
 
-    records = [
-        json.loads(line)
-        for line in (run_dir / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(run_dir)]
     assert len(records) == 4, f"BEACON measures its 4 poses, got {records}"
     for record in records:
         scores = record["scores"]
@@ -847,10 +846,7 @@ def test_objective_search_runs_through_the_simulated_channel(
         "+simulation.sim_params.cl=0.5",
         "+simulation.sim_params.cd=0.1",
     )
-    records = [
-        json.loads(line)
-        for line in (run_dir / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(run_dir)]
     assert len(records) == 4, "Measure the complete search budget"
     assert (
         records[-1]["extra"]["acquisition_mode"] == "lift_to_drag"

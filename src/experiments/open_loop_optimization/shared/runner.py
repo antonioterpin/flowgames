@@ -110,11 +110,21 @@ def run_solver(
         f"artifacts_dir={artifacts_dir} "
         f"timestamp={run_timestamp}"
     )
-    result: SolverResult = solver.run(evaluator)
-    progress.info(
-        summarize_result(result, solver_name=solver_name, solver_cfg=report_cfg)
+    scope = "flowgames.experiments.open_loop_optimization"
+    handler_name = f"open_loop_optimization:{artifacts_dir.resolve()}"
+    gg.attach(
+        gg.LocalStorageHandler(artifacts_dir, name=handler_name), scopes=[scope]
     )
-    return result.objective_value
+    try:
+        result: SolverResult = solver.run(evaluator)
+        progress.info(
+            summarize_result(
+                result, solver_name=solver_name, solver_cfg=report_cfg
+            )
+        )
+        return result.objective_value
+    finally:
+        gg.detach(handler_name, scope)
 
 
 __all__ = ["run_solver"]

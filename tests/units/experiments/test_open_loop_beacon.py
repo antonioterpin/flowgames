@@ -14,6 +14,7 @@ import json
 import math
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -27,6 +28,7 @@ from scipy.spatial import ConvexHull
 
 from experiments.open_loop_optimization.shared.runner import run_solver
 from experiments.open_loop_optimization.shared.solvers import beacon
+from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconNumerics,
     BeaconSolver,
@@ -37,6 +39,9 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
     _thompson_sample,
     novelty_score,
 )
+
+pytestmark = pytest.mark.usefixtures("trial_storage")
+
 
 _OUTPUTS = ["lift_mn", "drag_mn"]
 _SQUARE_AREA = 8.0
@@ -121,10 +126,7 @@ def test_beacon_runs_through_the_shared_dispatcher(
         artifacts_dir_for=lambda **_: tmp_path,
         make_evaluator=lambda **_: _square,
     )
-    records = [
-        json.loads(s)
-        for s in (tmp_path / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert result is None, "Novelty search has no scalar objective optimum"
     assert (
         len(records) == 5
@@ -318,12 +320,11 @@ def test_the_campaign_stops_when_no_point_is_left(tmp_path: Path) -> None:
     assert len(trials) == 4 * 3, f"The 12 grid points, once each, got {trials}"
 
 
-def test_every_trial_is_written_to_trials_jsonl(tmp_path: Path) -> None:
-    """One {trial_id, params, scores, extra} line per trial, in order."""
+def test_every_trial_is_recorded_as_an_artifact(tmp_path: Path) -> None:
+    """Preserve parameters, scores and diagnostics in evaluation order."""
     result = BeaconSolver(_config(tmp_path, budget=10)).run(_square)
 
-    lines = (tmp_path / "trials.jsonl").read_text().splitlines()
-    records = [json.loads(line) for line in lines]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert [r["trial_id"] for r in records] == [
         f"beacon_{i:04d}" for i in range(10)
     ], f"Trials are numbered in order, got {[r['trial_id'] for r in records]}"
@@ -602,9 +603,9 @@ def test_suggestions_allow_pending_work_and_out_of_order_observations(
     assert (
         solver.suggest(history, [proposal, next_proposal]) is None
     ), "Pending work counts toward budget"
-    assert not (
-        tmp_path / "trials.jsonl"
-    ).exists(), "Suggestion and observation do not write files"
+    assert not read_trials(
+        tmp_path
+    ), "Suggestion and observation do not record trials"
 
 
 def test_numerical_settings_can_be_overridden(tmp_path: Path) -> None:
@@ -705,10 +706,7 @@ def test_search_supports_independent_parameter_and_output_dimensions(
         assert trial.scores == evaluate(
             trial.params
         ), "Preserve measurements and diagnostics"
-    records = [
-        json.loads(line)
-        for line in (tmp_path / "trials.jsonl").read_text().splitlines()
-    ]
+    records = [asdict(trial) for trial in read_trials(tmp_path)]
     assert [r["scores"] for r in records] == [
         t.scores for t in trials
     ], "Persist all measured outputs"

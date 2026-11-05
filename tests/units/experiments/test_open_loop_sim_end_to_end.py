@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.grid import (
     GridSolver,
     GridSolverConfig,
@@ -28,6 +29,9 @@ from flowgames.sim_water_channel.laws import resonant_drag_law
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 from flowgames.torque.sim.sinusoid import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
+
+pytestmark = pytest.mark.usefixtures("trial_storage")
+
 
 _HZ = 30.0
 _WINDOW_S = 2.0
@@ -161,5 +165,5 @@ def test_grid_solver_drives_real_sim_to_resonant_optimum(
         len(result.trials) == 4
     ), f"Every grid point must be recorded, got {len(result.trials)}"
     assert (
-        tmp_path / "trials.jsonl"
-    ).exists(), "The per-trial log must be written next to the results."
+        read_trials(tmp_path) == result.trials
+    ), "Record every completed trial"

@@ -2,7 +2,7 @@
 
 ``run_solver`` used to end with a single ``objective_value=...`` line, so
 reading a sweep's outcome -- who won, at which parameters, how the other
-points scored -- meant opening W&B or ``trials.jsonl``. This module
+points scored -- meant opening W&B or the recorded trial artifacts. This module
 renders that answer on the console: a ranked table of the evaluated
 points over the parameters that actually varied, the winner with its
 parameters, the per-outer-point best responses for the bilevel solvers,
@@ -25,8 +25,7 @@ from experiments.open_loop_optimization.shared.solver_types import (
 __all__ = ["summarize_result"]
 
 # Rows shown in the ranked table; the rest is summarized with a pointer
-# to trials.jsonl so a large sweep cannot flood the terminal while the
-# truncation stays visible.
+# to the trial artifacts so large sweeps fit in the terminal.
 _MAX_ROWS = 12
 
 
@@ -328,7 +327,7 @@ def summarize_result(
     if len(ranked) > max_rows:
         lines.append(
             f"  ... {len(ranked) - max_rows} more (full list:"
-            f" {result.artifacts_dir / 'trials.jsonl'})"
+            f" {result.artifacts_dir / 'artifacts'})"
         )
 
     if is_bilevel:

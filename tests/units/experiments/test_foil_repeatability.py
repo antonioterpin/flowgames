@@ -43,5 +43,5 @@ def test_requires_measured_trials(tmp_path: Path, contents: str | None) -> None:
     """Reject a missing file or a run without a finite force pair."""
     if contents is not None:
         (tmp_path / "trials.jsonl").write_text(contents)
-    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+    with pytest.raises(ValueError, match=r"recorded trials|trials\.jsonl"):
         ldmax_trial(tmp_path)
