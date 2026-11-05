@@ -170,9 +170,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
             action=agent["action"],
         )
     if agent_type == "ldmax_analysis":
-        return _ldmax_analysis_config(
-            agent, output_dir, obs_polling_freq
-        )
+        return _ldmax_analysis_config(agent, output_dir, obs_polling_freq)
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
         "'dreamer', 'beacon', 'static', 'replay' and 'ldmax_analysis'."

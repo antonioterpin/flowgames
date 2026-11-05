@@ -6,7 +6,6 @@ Check joint limits, shared solver settings and target clearance.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 import numpy as np
@@ -55,8 +54,6 @@ def test_the_campaign_searches_the_seven_joints_within_their_range(
     assert (
         config.numerics.pool_bucket == defaults["numerics"]["pool_bucket"]
     ), "Shared numerical settings"
-
-
 
 
 @pytest.mark.parametrize(
