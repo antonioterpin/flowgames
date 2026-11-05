@@ -15,6 +15,10 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.metrics import DRAG_FLOOR_MN
 from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
+from experiments.open_loop_optimization.shared.solvers._io import (
+    read_trials as read_recorded_trials,
+)
+from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
     Objective,
@@ -107,3 +111,23 @@ def lift_to_drag(outcomes: np.ndarray) -> np.ndarray:
 
 
 OBJECTIVES: dict[str, Objective] = {"lift_to_drag": lift_to_drag}
+
+
+def read_trials(run: Path) -> list[Trial]:
+    """A BEACON run's trials, in the order measured.
+
+    Args:
+        run: The run's output folder containing recorded trial artifacts.
+
+    Returns:
+        Its trials.
+
+    Raises:
+        ValueError: If the folder has no recorded trials.
+    """
+    trials = read_recorded_trials(Path(run))
+    if not trials:
+        raise ValueError(
+            f"{run} has no recorded trials: name a BEACON run's output folder."
+        )
+    return trials

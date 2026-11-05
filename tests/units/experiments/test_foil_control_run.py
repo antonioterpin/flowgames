@@ -860,6 +860,107 @@ def test_objective_search_runs_through_the_simulated_channel(
         ).stat().st_size > 0, "Write reports from completed measurements"
 
 
+def test_an_ldmax_analysis_needs_a_warm_start(tmp_path: Path) -> None:
+    """Require a source run for warm-start analysis."""
+    with pytest.raises(ValueError, match="warm_start"):
+        build_run(_composed("agent=ldmax_analysis"), output_dir=str(tmp_path))
+
+
+def test_an_ldmax_analysis_runs_its_episodes_in_this_runs_folder(
+    tmp_path: Path,
+) -> None:
+    """Warm-start episodes hold the previous pose through the reset."""
+    warm = _beacon_folder(tmp_path)
+    second = json.loads((warm / "trials.jsonl").read_text())
+    second["trial_id"] = "beacon_0001"
+    with (warm / "trials.jsonl").open("a") as f:
+        f.write(json.dumps(second) + "\n")
+    out = tmp_path / "2026-10-29_16-00-00"
+
+    run = build_run(
+        _composed("agent=ldmax_analysis", f"agent.warm_start={warm}"),
+        output_dir=str(out),
+    )
+
+    agent = run.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_ldmax_analysis_agent"
+    ), f"agent=ldmax_analysis must run the analysis, got {agent}"
+    config = agent["config"]
+    assert (config["artifacts_dir"], config["warm_start"]) == (
+        str(out),
+        str(warm),
+    ), f"Its files go in the run's folder, from the warm start: {config}"
+    assert (
+        config["beacon"]["budget"] == 100
+    ), "The budget must count new candidates"
+    assert (
+        run.env_config["max_episodes"],
+        run.env_config["max_steps_per_episode"],
+    ) == (100, 1800), f"Unexpected episode settings {run.env_config}"
+    first, candidate, settle = run.env_config["reset_spec"]
+    assert Nodes.FOIL not in dict(
+        first
+    ), "Warm starts must move directly from the previous pose"
+    assert candidate == {
+        "from_agent": Agents.AGENT_0,
+    }, "Reset must run the command steps supplied by the agent"
+    ((_, sleep),) = settle
+    assert sleep.data == {
+        "duration": 60.0
+    }, "Candidate settling must happen before the episode"
+    assert run.training_run_name.startswith(
+        "ldmax_analysis_foil_"
+    ), f"The run is named after its agent, got {run.training_run_name}"
+
+
+@pytest.mark.integration
+def test_warm_start_search_runs_through_the_simulated_channel(
+    tmp_path: Path,
+) -> None:
+    """Measure new candidates with normal episode storage and rewards."""
+    warm = tmp_path / "earlier"
+    warm.mkdir()
+    records = [
+        {
+            "trial_id": f"earlier_{i}",
+            "params": {f"joint_{j}": float(i) for j in range(1, 8)},
+            "scores": {"lift_mn": 10.0 + i, "drag_mn": 2.0},
+            "extra": {},
+        }
+        for i in range(3)
+    ]
+    (warm / "trials.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in records)
+    )
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=ldmax_analysis",
+        f"agent.warm_start={warm}",
+        "agent.budget=2",
+        "agent.candidate_pool_size=100",
+        "agent.gp_n_iter=5",
+        "+simulation.sim_params.aero_model=constant",
+        "+simulation.sim_params.cl=0.5",
+        "+simulation.sim_params.cd=0.1",
+    )
+    trials = [asdict(trial) for trial in read_trials(run_dir)]
+    assert len(trials) == 2, "Measure the new candidate budget"
+    for trial in trials:
+        assert (
+            trial["extra"]["acquisition_mode"] == "lift_to_drag"
+        ), "Select from the fitted model"
+        assert (
+            trial["scores"]["n_readings"] == _SIM_EPISODE_STEPS
+        ), "Include the initial observation and exclude the terminal repeat"
+        assert trial["scores"]["mean_reward"] == pytest.approx(
+            trial["scores"]["lift_to_drag"]
+        ), "Score the same observations as the environment"
+    assert (
+        run_dir / "artifacts" / f"objective_progress_{len(trials)}.json"
+    ).is_file(), "Export completed trials"
+
+
 def test_static_neutral_rest_precedes_agent_reset_steps(tmp_path: Path) -> None:
     """Hold neutral before accepting the static pose for measurement."""
     run = build_run(

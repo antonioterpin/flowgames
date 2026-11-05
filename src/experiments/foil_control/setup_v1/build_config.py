@@ -24,6 +24,7 @@ def build_env_config(
     reset_foil_targets: Sequence[float] | None = None,
     reset_neutral_s: float = 0.0,
     reset_agent: str | None = None,
+    reset_home: bool = True,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -38,6 +39,7 @@ def build_env_config(
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_neutral_s: Rest at neutral before moving to the selected pose.
         reset_agent: Agent supplying command steps at each reset.
+        reset_home: Move joints to neutral before the next episode.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -50,8 +52,10 @@ def build_env_config(
         if not np.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
     pose_stages: list = []
-    if reset_neutral_s and (
-        reset_foil_targets is not None or reset_agent is not None
+    if (
+        reset_home
+        and reset_neutral_s
+        and (reset_foil_targets is not None or reset_agent is not None)
     ):
         pose_stages.append(
             [
@@ -90,6 +94,28 @@ def build_env_config(
                 "Choose a fixed reset pose or an agent-supplied pose"
             )
         pose_stages.append({"from_agent": reset_agent})
+    home = (
+        Nodes.FOIL,
+        FlowGamesCmd(
+            command="set_actuators",
+            data={
+                "actuation_mode": "position",
+                "values": [0.0] * len(FOIL_JOINT_NODES),
+                "wait": True,
+            },
+        ),
+    )
+    flow = (
+        Nodes.PROPELLERS,
+        FlowGamesCmd(
+            command="set_actuators",
+            data={
+                "actuation_mode": "speed",
+                "values": list(propellers.reset_baseline),
+                "wait": False,
+            },
+        ),
+    )
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": {
@@ -98,30 +124,7 @@ def build_env_config(
             Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
         },
         "reset_spec": [
-            [
-                (
-                    Nodes.FOIL,
-                    FlowGamesCmd(
-                        command="set_actuators",
-                        data={
-                            "actuation_mode": "position",
-                            "values": [0.0] * len(FOIL_JOINT_NODES),
-                            "wait": True,
-                        },
-                    ),
-                ),
-                (
-                    Nodes.PROPELLERS,
-                    FlowGamesCmd(
-                        command="set_actuators",
-                        data={
-                            "actuation_mode": "speed",
-                            "values": list(propellers.reset_baseline),
-                            "wait": False,
-                        },
-                    ),
-                ),
-            ],
+            [home, flow] if reset_home else [flow],
             *pose_stages,
             [
                 (

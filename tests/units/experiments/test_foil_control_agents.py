@@ -20,12 +20,13 @@ import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from experiments.foil_control.setup_v1 import metrics
+from experiments.foil_control.setup_v1 import ldmax_analysis, metrics
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
+    build_ldmax_analysis_agent_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
 )
@@ -540,3 +541,152 @@ def test_lift_to_drag_preset_inherits_the_beacon_agent() -> None:
     for key in shared.keys() - {"objective", "budget", "max_episodes"}:
         assert agent[key] == shared[key], f"Inherit shared setting {key}"
     assert agent["max_episodes"] == agent["budget"], "One episode per candidate"
+
+
+def _earlier_search(
+    tmp_path: Path, poses: list[list[float]], lifts: list[float]
+) -> Path:
+    """An earlier L/D search's folder: these poses, drag 10 mN each."""
+    run = tmp_path / "earlier_search"
+    run.mkdir(parents=True)
+    trials = [
+        {
+            "trial_id": f"lift_to_drag_{i:04d}",
+            "params": {f"joint_{j + 1}": a for j, a in enumerate(pose)},
+            "scores": {"lift_mn": lift, "drag_mn": 10.0},
+            "extra": {"acquisition_mode": "init"},
+        }
+        for i, (pose, lift) in enumerate(zip(poses, lifts, strict=True))
+    ]
+    (run / "trials.jsonl").write_text(
+        "".join(json.dumps(t) + "\n" for t in trials)
+    )
+    return run
+
+
+def _ldmax_analysis(warm_start: Path, **overrides: Any) -> dict[str, Any]:
+    """The analysis's config, with test settings unless overridden."""
+    settings: dict[str, Any] = {
+        "warm_start": str(warm_start),
+        "foil_config": load_shared_config(
+            "kstx06plus", overrides={"max_angle_deg": 10.0}
+        ),
+        "obs_polling_freq": 90.0,
+        "artifacts_dir": "run",
+        "beacon": {"budget": 100, "seed": 0},
+    }
+    return build_ldmax_analysis_agent_config(**{**settings, **overrides})
+
+
+def test_the_ldmax_analysis_measures_each_pose_as_an_episode(
+    tmp_path: Path,
+) -> None:
+    """BEACON uses earlier measurements to initialize its model.
+
+    It sees and commands what every agent does. BEACON's own random start
+    is not used with a warm start: 2 keeps its settings valid.
+    """
+    warm = _earlier_search(tmp_path, [[0.0] * 7, _BEST], [10.0, 50.0])
+
+    config = _ldmax_analysis(warm)
+
+    expected = {
+        "forces_topic": Topics.LOADCELL_FORCES,
+        "foil": load_shared_config(
+            "kstx06plus", overrides={"max_angle_deg": 10.0}
+        ),
+        "artifacts_dir": "run",
+        "warm_start": str(warm),
+        "beacon": {"init_size": 2, "budget": 100, "seed": 0},
+    }
+    got = {key: config.get(key) for key in expected}
+    assert got == expected, f"Expected {expected}, got {got}"
+    assert (
+        config["env_wrapper_config"] == _ppo()["env_wrapper_config"]
+    ), "The analysis must see and command exactly what PPO does"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("budget", 1),
+        ("budget", 2.5),
+    ],
+)
+def test_the_analysis_budget_is_checked(
+    tmp_path: Path, field: str, value: float
+) -> None:
+    """The new candidate budget must be a valid whole number."""
+    warm = _earlier_search(tmp_path, [[0.0] * 7, _BEST], [10.0, 50.0])
+    overrides: dict[str, Any] = (
+        {"beacon": {"budget": value, "seed": 0}}
+        if field == "budget"
+        else {field: value}
+    )
+
+    with pytest.raises(ValueError, match=field):
+        _ldmax_analysis(warm, **overrides)
+
+
+def test_a_warm_start_must_be_an_earlier_search_in_this_box(
+    tmp_path: Path,
+) -> None:
+    """Require two measured poses within the configured joint limits."""
+    with pytest.raises(ValueError, match="recorded trials"):
+        _ldmax_analysis(tmp_path)
+
+    one = _earlier_search(
+        tmp_path / "one", [[0.0] * 7, _BEST], [10.0, math.nan]
+    )
+    with pytest.raises(ValueError, match="measured"):
+        _ldmax_analysis(one)
+
+    wide = _earlier_search(
+        tmp_path / "wide", [[0.0] * 7, [7.0] + [0.0] * 6], [10.0, 50.0]
+    )
+    with pytest.raises(ValueError, match="max_angle_deg"):
+        _ldmax_analysis(
+            wide,
+            foil_config=load_shared_config(
+                "kstx06plus", overrides={"max_angle_deg": 5.0}
+            ),
+        )
+
+
+def test_the_ldmax_analysis_launches_through_its_launcher() -> None:
+    """agent0 runs the analysis's agent on the config it is given."""
+    config = {"warm_start": "earlier_search"}
+
+    process = build_process_configs(
+        agent_type="ldmax_analysis",
+        agent_config=config,
+        propellers=_PROPELLERS,
+    )[Agents.AGENT_0]
+
+    assert process == {
+        "type": "agent",
+        "launch_fn_name": "launch_ldmax_analysis_agent",
+        "config": config,
+    }, f"agent0 must launch the analysis on its config, got {process}"
+    assert (
+        launcher_fns["launch_ldmax_analysis_agent"]
+        is ldmax_analysis.launch_ldmax_analysis_agent
+    ), "The analysis's launcher must be registered"
+
+
+def test_the_ldmax_analysis_preset_searches_100_episodes() -> None:
+    """The analysis preset selects the warm-start solver settings.
+
+    The earlier search to start from is named on the command line.
+    """
+    agent = _composed("agent=ldmax_analysis")["agent"]
+
+    expected = {
+        "type": "ldmax_analysis",
+        "warm_start": None,
+        "budget": 100,
+        "seed": 0,
+    }
+    assert {
+        key: agent[key] for key in expected
+    } == expected, f"The preset must be {expected}, got {agent}"
