@@ -63,7 +63,6 @@ EXPERIMENT_NAME: str = "foil_control"
 _LOG_TAG: str = "foil_control"
 
 
-
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
     {"type", "max_episodes", "objective"}
