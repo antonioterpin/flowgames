@@ -383,12 +383,7 @@ measure a selected pose again.
 
 Set `network_camera.mode=image` to save an image at
 `network_camera.capture_at_s` into each episode, or
-`network_camera.mode=video` to save episode clips. The `network_camera` node
-records the experiment through its own camera stream. A PIV camera measures
-flow from paired images and can run as another camera process; enabling
-network recording does not replace it. Foil control uses load-cell forces
-and does not require PIV. Both camera roles use the shared camera launcher
-with independent settings. See the
+`network_camera.mode=video` to save episode clips. See the
 [camera guide](../../guides/launchers/camera.md#network-cameras) for setup,
 output paths and timing limitations.
 
