@@ -24,7 +24,7 @@ from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
 from experiments.foil_control.setup_v1.configs.agents import Agents
-from experiments.foil_control.setup_v1.configs.network import Nodes
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.run import (
     build_run,
