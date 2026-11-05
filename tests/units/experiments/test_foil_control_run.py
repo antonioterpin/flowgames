@@ -367,6 +367,7 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
         "max_overcurrent_trips": foil.max_overcurrent_trips,
         "max_angle_deg": foil.max_angle_deg,
         "wall_limit_mm": foil.wall_limit_mm,
+        "wall_violation": foil.wall_violation,
     }, "Log the resolved actuator settings"
 
 
@@ -1087,3 +1088,36 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
         assert spread == pytest.approx(
             expected
         ), "Each environment receives the filter windows from its own run"
+
+
+@pytest.mark.parametrize("method", ["scale", "project"])
+def test_wall_violation_method_reaches_the_actuator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The experiment preserves the actuator's configured correction method."""
+    local = tmp_path / "local.yaml"
+    local.write_text(f"kstx06plus:\n  wall_violation: {method}\n")
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+
+    run = build_run(_composed("agent=static"), output_dir=str(tmp_path))
+
+    assert (
+        run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
+    ), "The node must receive the selected correction method"
+
+
+@pytest.mark.parametrize("method", ["scale", "project"])
+def test_component_wall_violation_overrides_machine_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Each foil component can select its own correction method."""
+    local = tmp_path / "local.yaml"
+    local.write_text("kstx06plus:\n  wall_violation: scale\n")
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    run = build_run(
+        _composed("agent=static", f"+foil.wall_violation={method}"),
+        output_dir=str(tmp_path),
+    )
+    assert (
+        run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
+    ), "Component setting takes precedence"

@@ -9,6 +9,7 @@ import re
 import struct
 import time
 from collections.abc import Callable, Generator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -36,7 +37,11 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
     arbitration_id,
     parse_arbitration_id,
 )
-from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
+from flowgames.actuation.shared import kstx06plus_wall as wall_module
+from flowgames.actuation.shared.kstx06plus_wall import (
+    project_into_wall,
+    scale_into_wall,
+)
 from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     EXT,
@@ -1622,3 +1627,81 @@ def test_wait_waits_for_the_scaled_pose(
     assert "timed out" not in _warnings(
         spy_logger
     ), "wait=True must return via the reached condition, not the timeout"
+
+
+@pytest.mark.parametrize("nodes", [NODES, tuple(reversed(NODES))])
+def test_projection_uses_joint_limits_and_mounting_signs_in_joint_order(
+    make_actuator: Callable[..., ActuatorKstx06Plus], nodes: tuple[int, ...]
+) -> None:
+    """Wire order must not change the geometric projection or its bounds."""
+    limits = np.array([3.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+    by_node: dict[int, float] = dict(zip(NODES, limits, strict=True))
+    actuator = make_actuator(
+        joint_nodes=nodes,
+        max_angle_deg=tuple(by_node[n] for n in nodes),
+        wall_violation="project",
+        wall_limit_mm=25.0,
+    )
+
+    actuator.apply(dict.fromkeys(nodes, 1.0), wait=True)
+
+    expected = project_into_wall(limits, 25.0, limits)
+    geometric_targets = [
+        actuator._targets[n] * sign for n, sign in zip(NODES, SIGNS)
+    ]
+    np.testing.assert_allclose(geometric_targets, expected)
+    by_node = dict(zip(NODES, expected, strict=True))
+    np.testing.assert_allclose(
+        actuator.get_feedback(), [by_node[n] for n in nodes], atol=0.25
+    )
+
+
+def test_partial_command_projects_the_complete_pose(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+) -> None:
+    """Projection of a partial command can adjust uncommanded joints."""
+    actuator = make_actuator(
+        max_angle_deg=10.0, wall_violation="project", wall_limit_mm=25.0
+    )
+    first = (0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0)
+    actuator.apply(_command(first, 10.0), wait=True)
+
+    actuator.apply({0: 1.0}, wait=True)
+
+    expected = project_into_wall((10.0, *first[1:]), 25.0, np.full(7, 10.0))
+    np.testing.assert_allclose(actuator.get_feedback(), expected, atol=0.25)
+    assert (
+        expected[1] != first[1]
+    ), "The other joints must participate in projection"
+
+
+def test_projection_failure_scales_the_complete_hardware_target(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed solve applies a scaled partial pose and waits for it."""
+    actuator = make_actuator(
+        max_angle_deg=10.0, wall_violation="project", wall_limit_mm=25.0
+    )
+    first = (0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0)
+    actuator.apply(_command(first, 10.0), wait=True)
+    monkeypatch.setattr(
+        wall_module,
+        "minimize",
+        lambda *args, **kwargs: SimpleNamespace(
+            success=False, x=np.zeros(7), message="iteration limit"
+        ),
+    )
+
+    actuator.apply({0: 1.0}, wait=True)
+
+    expected, factor = scale_into_wall((10.0, *first[1:]), 25.0)
+    assert factor < 1.0, "The complete pose must need scaling"
+    geometric_targets = [
+        actuator._targets[n] * sign for n, sign in zip(NODES, SIGNS)
+    ]
+    np.testing.assert_allclose(geometric_targets, expected, atol=1e-6)
+    np.testing.assert_allclose(actuator.get_feedback(), expected, atol=0.25)
+
+    actuator.apply(dict.fromkeys(NODES, 0.0), wait=True)
+    np.testing.assert_allclose(actuator.get_feedback(), np.zeros(7), atol=0.25)

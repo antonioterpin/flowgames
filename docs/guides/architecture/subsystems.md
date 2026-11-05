@@ -89,12 +89,30 @@ the firmware handles recovery; exceeding `max_overcurrent_trips` on any joint
 still latches a fault. Counters stay in the driver, so the feedback shape is
 unchanged. Over-current trips originate in the hardware driver.
 
-When `wall_limit_mm` is configured, both KSTX06plus backends scale target
-poses toward neutral until the final link tip satisfies the lateral limit.
-Every joint angle is multiplied by the same factor. A partial command is
-combined with the existing targets before scaling, so other joints may also
-move. During an episode, `<name>/wall_scale` records the factor, with 1 for
-an unchanged target. Clearance is checked at the target pose.
+When `wall_limit_mm` is configured, both KSTX06plus backends correct target
+poses to satisfy the final link tip's lateral limit. The default
+`wall_violation: scale` multiplies each geometric joint angle by the same
+factor. Set `wall_violation: project` to minimize squared Euclidean distance
+from the requested pose, subject to clearance and per-joint travel limits.
+Both methods leave feasible targets unchanged. `wall_limit_mm: null` disables
+the tip constraint.
+
+Projection starts from a feasible scaled pose and finds a local solution
+with bounded optimization. Failed solves, infeasible results and corrections
+worse than the feasible starting pose fall back to that scaled pose, keeping
+the run active while respecting joint limits and tip clearance. Partial
+commands include existing targets before correction; `wait=True` waits for
+corrected targets.
+These constraints apply to the final link tip at each target pose.
+
+During an episode, projection logs `<name>/wall_correction_deg`; scaling logs
+`<name>/wall_scale`. Select the method for an individual foil component with
+`+foil.wall_violation=project`, or set a machine default in `local.yaml`:
+
+```yaml
+kstx06plus:
+  wall_violation: project
+```
 
 **In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
 

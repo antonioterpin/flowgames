@@ -131,7 +131,7 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             command: Joint key -> normalized angle in [-1, 1]. Keys are
                 positions 0..6 or, when every key is a joint node, nodes;
                 unlisted joints keep their targets unless the complete pose
-                needs scaling to satisfy the tip limit.
+                needs correction to satisfy the tip limit.
             wait: See :meth:`apply`.
 
         Returns:
@@ -156,16 +156,22 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         config = cast(ActuatorConfigKstx06Plus, self.config)
         if config.wall_limit_mm is None:
             return None
-        return SoftWall(config.name, config.wall_limit_mm, self._summary_logger)
+        return SoftWall(
+            config.name,
+            config.wall_limit_mm,
+            self._summary_logger,
+            wall_violation=config.wall_violation,
+            max_angle_deg=self._max_angle_deg,
+        )
 
     def _fit_wall(
         self, wall: SoftWall, targets: dict[int, float]
     ) -> dict[int, float]:
-        """Scales the pose a command makes into the soft wall.
+        """Correct the complete target pose while holding the state lock.
 
         Called while holding ``_state`` so fitting and target updates
         are atomic. Complete the partial command with existing targets
-        before scaling.
+        before correction.
 
         Args:
             wall: The twin's soft wall.
@@ -174,7 +180,7 @@ class ActuatorSimKstx06Plus(ActuatorSim):
 
         Returns:
             Joint position -> target: the command's own when the pose fits,
-            else every joint's, scaled.
+            else every joint's corrected target.
         """
         nodes = self.joint_nodes
         completed = list(self._targets)

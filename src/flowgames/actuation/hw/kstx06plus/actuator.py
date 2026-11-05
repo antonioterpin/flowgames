@@ -719,7 +719,7 @@ class ActuatorKstx06Plus(Actuator):
         Args:
             command: Joint key -> normalized angle in [-1, 1]. Keys are
                 positions 0..n-1 or joint nodes. Unlisted joints keep their
-                targets unless the complete pose needs scaling.
+                targets unless the complete pose needs clearance correction.
             wait: If True, block (bounded by ``wait_timeout_s``) until every
                 updated joint's setpoint has landed on its target and its
                 measured angle is within ``position_tolerance_deg`` of it.
@@ -749,17 +749,23 @@ class ActuatorKstx06Plus(Actuator):
         if self.config.wall_limit_mm is None:
             return None
         return SoftWall(
-            self.config.name, self.config.wall_limit_mm, self._summary_logger
+            self.config.name,
+            self.config.wall_limit_mm,
+            self._summary_logger,
+            wall_violation=self.config.wall_violation,
+            max_angle_deg=[
+                self._max_angle_deg[node] for node in FOIL_JOINT_NODES
+            ],
         )
 
     def _fit_wall(
         self, wall: SoftWall, targets: dict[int, float]
     ) -> dict[int, float]:
-        """Scales the pose a command makes into the soft wall.
+        """Correct the complete target pose while holding the state lock.
 
         Called while holding ``_state`` so fitting and target updates
         are atomic. Complete the partial command with existing targets,
-        then convert wire angles to geometric degrees before scaling.
+        then convert wire angles to geometric degrees before correction.
 
         Args:
             wall: The driver's soft wall.
@@ -767,7 +773,7 @@ class ActuatorKstx06Plus(Actuator):
 
         Returns:
             Node -> wire angle: the command's own targets when the pose
-            fits, else every joint's, scaled.
+            fits, else every joint's corrected target.
         """
         wire = {**self._targets, **targets}
         pose = [wire[node] * self._signs[node] for node in FOIL_JOINT_NODES]

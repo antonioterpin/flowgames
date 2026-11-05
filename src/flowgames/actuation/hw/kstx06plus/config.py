@@ -253,9 +253,11 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             for every joint's first telemetry.
         wall_limit_mm: Maximum lateral displacement of the final link tip
             for a target pose, capped at ``WALL_LIMIT_CEILING_MM``. Targets
-            beyond the limit are scaled uniformly toward neutral. ``None``
+            beyond the limit use the selected correction method. ``None``
             disables this constraint.
             Requires all foil joints so the full pose can be checked.
+        wall_violation: Target correction: uniform ``scale`` or numerical
+            Euclidean ``project`` in geometric joint degrees.
         on_overcurrent: What a joint's over-current trip (``_OC_``) does.
             ``"stop"`` latches a fault and starts shutdown. ``"continue"``
             logs and counts the trip while the firmware handles recovery.
@@ -278,6 +280,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     position_tolerance_deg: float = 0.25
     startup_timeout_s: float = 2.0
     wall_limit_mm: float | None = None
+    wall_violation: str = "scale"
     on_overcurrent: str = "stop"
     max_overcurrent_trips: int = 3
 
@@ -302,6 +305,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, nodes)
+        if self.wall_violation not in ("scale", "project"):
+            raise ValueError("wall_violation must be 'scale' or 'project'.")
         if self.wall_limit_mm is not None:
             _require_positive_finite(self.wall_limit_mm, "wall_limit_mm")
             if self.wall_limit_mm > WALL_LIMIT_CEILING_MM:
