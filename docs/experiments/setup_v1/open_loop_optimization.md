@@ -1,22 +1,47 @@
 # Experiment: open loop optimization (setup v1)
 
-Open-loop sinusoidal control for 1-6 cylinders and 2 propellers on a
-shared MyActuator CAN bus, with a pluggable solver layer for sweeping
-or optimising the sinusoid parameters. Supports single-team baselines,
-adversarial inflow perturbation, and team-vs-team games--all from one
-entry point.
+Open-loop optimization searches the parameters of prescribed controls.
+Each trial runs those controls and measures its outcome; the solver uses
+completed trials to choose the next parameters. The hardware determines
+the controls and measurements, while the task determines the reward or
+objective.
 
-## Hardware setup
+This guide covers cylinder and morphing-foil experiments on the CAN setup.
+For the single-cylinder Maxon/Apisqueen serial setup, see
+[setup v0](../setup_v0/open_loop_optimization.md).
+
+## Choose the hardware and task
+
+| Hardware | Prescribed controls | Tasks and scores | Configuration |
+|---|---|---|---|
+| One MyActuator cylinder with fixed propellers | Cylinder sinusoid | Minimize or maximize drag measured through the torque sensor | `teams=cyl1_solo`, `teams.cyl.reward=drag_reduction` or `drag_increase`, and `solver=...` |
+| Multiple MyActuator cylinders and propellers | Per-motor sinusoids, grouped into teams | Drag minimization, drag maximization, or opposing teams | A multi-team `teams` preset, each team's `reward`, and `solver=...` |
+| KSTX06plus morphing foil with a load cell | Hold a foil shape during each episode | Explore lift and drag, maximize L/D, or maximize L/D fluctuations | `agent=beacon`, `agent.objective`, and the foil reward `mode` |
+
+The cylinder launcher is `experiments.open_loop_optimization.setup_v1.run`.
+It selects the search through `solver` and each team's reward through
+`teams.<name>.reward`. The [cylinder examples](#cylinder-runs) cover a single
+cylinder and several adversarial layouts.
+
+The foil launcher is `experiments.foil_control.setup_v1.run`. Its BEACON
+agent selects the next shape between episodes; `mode` selects the foil's
+reward, and `agent.objective` selects how completed episodes are scored for
+the search. See [the foil examples](#beacon-on-the-morphing-foil).
+The foil's `lift_to_drag` and `lift_to_drag_std` modes apply to its load-cell
+measurements. Cylinder drag tasks use their own torque-based rewards.
+
+## Cylinder hardware
 
 | Component        | Model / Type                     | Qty |
 | ---------------- | -------------------------------- | --- |
-| Cylinders        | MyActuator CAN motors (IDs 1-6)  | 1-6 |
-| Propellers       | MyActuator CAN motors (IDs 19-24)| 1-2 |
+| Cylinders        | MyActuator CAN motors            | 1-6 |
+| Propellers       | MyActuator CAN motors            | 2   |
 | Torque sensor    | Transmetra TD50 + GSV3 amplifier | 1   |
 
-All motors share a single CAN node (channel 0, 1 Mbit/s).
+The selected team preset supplies the motor IDs and geometry. All motors
+share a single CAN node (channel 0, 1 Mbit/s).
 
-## Core concepts
+## Cylinder controls and solvers
 
 ### Teams
 
@@ -69,9 +94,9 @@ duplicate motor IDs across teams, missing sine parameters after
 broadcast / override resolution, and `abs(bias) + abs(amp) > 1.0` on
 any resolved motor.
 
-Ready-made presets live in [`configs/teams/`](https://github.com/antonioterpin/flowgames/tree/main/src/experiments/open_loop_optimization/setup_v1/configs/teams/):
+Available team presets:
 
-- `cyl1_solo.yaml`: one cylinder (id 1) against two fixed propellers.
+- `cyl1_solo.yaml`: one cylinder (id 2) against two fixed propellers.
   Baseline single-agent OLO.
 - `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
   4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
@@ -185,7 +210,7 @@ startup/random-only. Likewise, if an inner threshold is at least the inner
 total, every inner search is startup/random-only. Both cases are valid and
 produce an explicit runtime warning.
 
-## Configuration
+## Cylinder configuration
 
 Hydra composes the trial config from three groups:
 
@@ -208,7 +233,7 @@ strategy:
 ... solver=grid teams=cyl6_vs_prop3
 ```
 
-## Simulation
+## Cylinder simulation
 
 With `FLOWGAMES_SIM=true`, every trial hosts a simulated water channel
 whose torque responds to the commanded cylinder and propeller
@@ -271,9 +296,32 @@ a 0 reference directly, mirroring setup_v0. The law timestamps its
 samples on the same wall clock the environment ticks on, so recovered
 frequencies are the commanded ones with no conversion.
 
-## Modes of operation
+## Cylinder runs
 
 All commands assume `GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock` and run via `uv run`.
+
+### Single-cylinder drag minimization or maximization
+
+Use the same hardware, sinusoidal controls, and solver for either task.
+Select `drag_reduction` to minimize drag magnitude or `drag_increase` to
+maximize it:
+
+```bash
+# Minimize drag
+FLOWGAMES_SIM=true uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl1_solo solver=optuna teams.cyl.reward=drag_reduction
+
+# Maximize drag
+FLOWGAMES_SIM=true uv run python -m \
+    experiments.open_loop_optimization.setup_v1.run \
+    teams=cyl1_solo solver=optuna teams.cyl.reward=drag_increase
+```
+
+Both runs maximize the selected reward (`solver.direction=maximize` in
+the Optuna preset). `solver.objective_team=team_cyl` selects the cylinder
+team's mean reward for each trial; the fixed propellers use `zero_reward`.
+Set `FLOWGAMES_SIM=false` to run the same configuration on hardware.
 
 ### Single-team baseline (dense grid)
 
@@ -378,7 +426,7 @@ real `run()` and is listed in `IMPLEMENTED_SOLVERS`
 registered for Hydra config-group composition without becoming
 dispatchable until its `run()` is done.
 
-## How a trial flows
+## Cylinder trial lifecycle
 
 1. `run.py` composes the Hydra config (`teams` x `solver`), picks a
    solver from `SOLVERS`, builds an `Evaluator` closure.
@@ -404,7 +452,7 @@ dispatchable until its `run()` is done.
    process exits. Pending uploads continue in the background while
    the solver evaluates the next point.
 
-## Logged signals
+## Cylinder recordings
 
 - Console: one `[evaluator] Trial N done: <params> -> <scores>` line
   per finished trial, and an end-of-run summary with the winner, a
@@ -487,11 +535,11 @@ rewards. Boundary trials are under `artifacts/`; `boundary/*` scalar metrics in
 contains one record per evaluated pose, its force statistics and acquisition
 metadata.
 
-### Rewards and search objectives
+### Foil rewards and search objectives
 
-The `mode` setting selects the reward returned by the environment to BEACON,
-learning agents and static agents. Both modes compute lift-to-drag (L/D) from
-the filtered load-cell forces and use the same drag floor:
+In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
+to BEACON, learning agents and static agents. Both foil modes compute
+lift-to-drag (L/D) from the filtered load-cell forces and use the same drag floor:
 
 | Mode | Reward at each observation |
 |---|---|
