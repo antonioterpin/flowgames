@@ -81,11 +81,11 @@ def test_becomes_ready_after_stable_for_stable_after(
     }, f"The reference must be reported once, got {metric}"
     # Internal bookkeeping keys are cleaned up on ready.
     assert (
-        "ref_window" not in state.extra
+        "ref_samples" not in state.extra
     ), f"The sliding window must be dropped once ready, got {state.extra}"
     assert (
-        "ref_running_sum" not in state.extra
-    ), f"The running sum must be dropped once ready, got {state.extra}"
+        "ref_start" not in state.extra
+    ), f"The stability timer must be dropped once ready, got {state.extra}"
 
 
 def test_out_of_range_never_becomes_ready(clock: dict[str, float]) -> None:

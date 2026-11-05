@@ -31,8 +31,14 @@ max_steps_per_episode: 1800
 reset_settle_s: 60.0
 # Optional neutral rest before moving to a fixed or agent-supplied pose.
 reset_neutral_s: 0.0
-# Measure the final part of neutral rest through standard run storage.
-reset_record_s: 30.0
+# Collect the neutral baseline after settling; null disables collection.
+force_reference:
+  window_size: 30
+  stable_after: 3.0
+  # Inclusive lower and upper [lift, drag] bounds, in mN.
+  stability_range:
+    - [-.inf, -.inf]
+    - [.inf, .inf]
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them

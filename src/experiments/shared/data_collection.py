@@ -18,16 +18,16 @@ logger = gg.get_logger(
 )
 
 
-def collect_samples(
+def collect_reference_samples(
     state: FlowGamesEnvironmentState,
     msg: Any,
     *,
     key: str,
     shape: tuple[int, ...],
-    duration_s: float,
+    window_size: int,
+    stable_after: float,
+    stability_range: Any,
     summarize: Callable[[np.ndarray], dict[str, float]],
-    window_size: int | None = None,
-    stable: Callable[[np.ndarray], bool] | None = None,
 ) -> tuple[FlowGamesEnvironmentState, dict[str, float]]:
     """Collect sensor samples and complete an environment reset stage.
 
@@ -36,10 +36,10 @@ def collect_samples(
         msg: Incoming sensor sample.
         key: Prefix for the collection's temporary state.
         shape: Expected sample shape, after flattening.
-        duration_s: Collection duration, or required stable duration.
         summarize: Convert completed samples to metrics.
-        window_size: Retain this many recent samples; None retains all.
-        stable: Optional stability condition applied to a full window.
+        window_size: Number of recent samples in the reference.
+        stable_after: Seconds the full window mean must remain in range.
+        stability_range: Inclusive lower and upper bounds, scalar or per axis.
 
     Returns:
         Updated state and metrics when collection completes.
@@ -49,26 +49,18 @@ def collect_samples(
     samples = list(state.extra.get(samples_key, []))
     sample = np.asarray(msg, dtype=float).reshape(-1)
     valid = sample.shape == shape and bool(np.isfinite(sample).all())
-    if valid:
-        samples.append(sample)
-    if window_size is not None:
-        samples = samples[-window_size:]
+    samples = [*samples, sample.copy()][-window_size:] if valid else []
     rows = np.asarray(samples, dtype=float).reshape(-1, *shape)
     start = state.extra.get(start_key)
-    if stable is None:
-        start = now if start is None else start
-    elif (
-        valid
-        and (window_size is None or len(samples) == window_size)
-        and stable(rows)
-    ):
-        start = now if start is None else start
-    else:
-        start = None
-    if start is not None and now - start >= duration_s:
+    lower, upper = np.asarray(stability_range, dtype=float)
+    in_range = len(samples) == window_size and bool(
+        np.all((lower <= rows.mean(axis=0)) & (rows.mean(axis=0) <= upper))
+    )
+    start = (now if start is None else start) if in_range else None
+    if start is not None and now - start >= stable_after:
         metrics = summarize(rows)
         state = state.remove_extra_keys([samples_key, start_key])
-        return state.update_extra(ready=True), metrics
+        return state.update_extra(ready=True, **metrics), metrics
     return state.update_extra(**{samples_key: samples, start_key: start}), {}
 
 
@@ -96,20 +88,17 @@ def collect_torque_reference(
     Returns:
         Updated state and the completed reference metric.
     """
-    state, metrics = collect_samples(
+    state, metrics = collect_reference_samples(
         state,
         msg,
         key=output_key,
         shape=(1,),
-        duration_s=stable_after,
+        stable_after=stable_after,
         window_size=window_size,
-        stable=lambda samples: bool(
-            stability_range[0] <= samples.mean() <= stability_range[1]
-        ),
+        stability_range=stability_range,
         summarize=lambda samples: {output_key: float(samples.mean())},
     )
     if metrics:
-        state = state.update_extra(**metrics)
         logger.info(
             f"Torque reference ({torque_topic}): {metrics[output_key]:.4f}"
         )
