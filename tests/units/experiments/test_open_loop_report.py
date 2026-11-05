@@ -5,7 +5,7 @@ with its parameters, the ranked table over the parameters that varied,
 the bilevel outer-point structure, and the failure count. These pin the
 selection and orientation logic (objective team, direction), the
 compaction rules (constant parameters dropped, shared prefix stripped,
-row cap with a pointer to ``trials.jsonl``), and the degenerate cases,
+row cap with a pointer to the trial artifacts), and the degenerate cases,
 so the console answer stays trustworthy without opening W&B.
 """
 
@@ -138,7 +138,7 @@ def test_row_cap_points_at_the_full_list() -> None:
         "... 8 more (full list:" in summary
     ), f"Truncation must be stated, not silent: {summary}"
     assert (
-        "trials.jsonl" in summary
+        "artifacts" in summary
     ), f"The truncation note must point at the full list: {summary}"
     assert len(shown) <= 12, f"The table must respect the cap: {summary}"
 

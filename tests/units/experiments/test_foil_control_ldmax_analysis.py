@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import goggles as gg
 import numpy as np
 import pytest
 
@@ -272,9 +273,17 @@ def _launch(
     )
     monkeypatch.setattr(ldmax_analysis, "make_env", lambda *args: env)
     # The fake environment ignores both configs.
-    ldmax_analysis.launch_ldmax_analysis_agent(
-        config, agents_config=cast(Any, None), network_config=cast(Any, None)
-    )
+    scope = "flowgames.experiments.open_loop_optimization"
+    handler = f"test-analysis:{run}"
+    gg.attach(gg.LocalStorageHandler(run, name=handler), scopes=[scope])
+    try:
+        ldmax_analysis.launch_ldmax_analysis_agent(
+            config,
+            agents_config=cast(Any, None),
+            network_config=cast(Any, None),
+        )
+    finally:
+        gg.detach(handler, scope)
     return run
 
 

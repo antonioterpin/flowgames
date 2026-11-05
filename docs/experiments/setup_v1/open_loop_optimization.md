@@ -143,7 +143,7 @@ Registered solvers:
 
 | Solver          | Purpose |
 | --------------- | ------- |
-| `grid`          | Dense Cartesian product over all params. Writes `trials.jsonl`. Good for NE analysis (builds the full payoff matrix). |
+| `grid`          | Dense Cartesian product over all params. Writes `artifacts/trial_<step>.json`. Good for NE analysis (builds the full payoff matrix). |
 | `optuna`        | Single-level Optuna optimisation of the objective team. |
 | `nested_optuna` | Bilevel / Stackelberg: outer Optuna over the adversary, inner Optuna over the defender. |
 | `grid_x_optuna` | Coarse outer grid x inner Optuna per cell. NE-friendly alternative to nested Optuna. |
@@ -415,7 +415,7 @@ dispatchable until its `run()` is done.
 - Per-team reward (per step, per episode, cumulative).
 - Per-trial W&B run, tagged with `solver`, `trial_id`, and the
   team preset name.
-- Grid solver also writes `trials.jsonl` under the Hydra run dir
+- Grid solver also writes `artifacts/trial_<step>.json` under the Hydra run dir
   with `{trial_id, params, scores}` per line for offline NE /
   bimatrix analysis.
 
@@ -482,7 +482,7 @@ Device overrides such as `+foil.wall_limit_mm=<distance>` and
 The run's `obs_polling_freq` sets the observation polling rate.
 
 With `storage.enabled=true`, `log.jsonl` records forces, observations and
-rewards. Boundary and growth tables are under `artifacts/`. `trials.jsonl`
+rewards. Boundary and growth tables are under `artifacts/`. `artifacts/trial_<step>.json`
 contains one record per evaluated pose, its force statistics and acquisition
 metadata.
 
@@ -529,7 +529,7 @@ and clearance constraints.
 
 The objective maps each posterior force sample to lift-to-drag using the reward's
 drag floor. BEACON supplements its candidate pool with neighbors of promising
-measured poses. `trials.jsonl` records each evaluation. The
+measured poses. `artifacts/trial_<step>.json` records each evaluation. The
 `artifacts/objective_progress_*.json` report contains measured forces,
 lift-to-drag, the best measured ratio and the best posterior-mean estimate.
 
@@ -572,7 +572,7 @@ uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
     agent.warm_start=results/experiments/foil_control/<earlier-search>
 ```
 
-The source folder must contain `trials.jsonl` with enough complete force
+The source folder must contain recorded trials with enough complete force
 measurements to fit the model. Source poses must satisfy the resolved
 `foil.max_angle_deg` and `foil.wall_limit_mm` constraints. BEACON excludes
 those poses from new proposals; `agent.budget` counts only new episodes.
@@ -592,7 +592,8 @@ The [analysis preset](../../../src/experiments/foil_control/setup_v1/configs/age
 sets the default budget and inherits the shared
 BEACON settings. Override solver settings with `agent.<setting>=<value>`.
 
-The run exports `trials.jsonl` and `artifacts/objective_progress_*.json`.
+The run records `artifacts/trial_<step>.json` and
+`artifacts/objective_progress_*.json`.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
 

@@ -165,5 +165,5 @@ def test_a_beacon_runs_trials_are_read_back_in_order(tmp_path: Path) -> None:
 
 def test_a_folder_without_trials_is_not_a_start(tmp_path: Path) -> None:
     """Not a BEACON run: there is nothing to start from."""
-    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+    with pytest.raises(ValueError, match="recorded trials"):
         foil_config.read_trials(tmp_path)

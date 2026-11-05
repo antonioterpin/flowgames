@@ -310,3 +310,44 @@ def test_static_requires_a_pose_within_the_configured_clearance() -> None:
     assert config["sine"]["bias"] == pytest.approx(
         np.asarray(past) / 10.0
     ), "A disabled tip limit allows this pose"
+
+
+@pytest.mark.parametrize("static", [False, True])
+def test_shared_sinusoidal_agent_supports_independent_joint_commands(
+    monkeypatch: pytest.MonkeyPatch, static: bool
+) -> None:
+    """Run constant and oscillating vectors through the same controller."""
+    config = build_static_agent_config(
+        pose_deg=[0.0] * 7,
+        obs_polling_freq=90.0,
+        foil_config=load_shared_config("kstx06plus"),
+    )
+    biases = np.linspace(-0.3, 0.3, 7)
+    amplitudes = np.zeros(7) if static else np.linspace(0.0, 0.2, 7)
+    frequencies = np.arange(7, dtype=float) / 2.0
+    config["sine"] = {
+        "amp": amplitudes.tolist(),
+        "bias": biases.tolist(),
+        "freq_hz": frequencies.tolist(),
+    }
+    config["steps_hz"] = 8.0
+    client = FakePortalClient(
+        [_feedback(0.0), *_episode([0.0] * 4)] * 2,
+        exhausted_feedback=_RUN_OVER,
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    launch_oracle_agent(
+        config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
+    )
+    actions = [
+        np.asarray(action["actions"][Topics.FOIL_TARGET_ANGLES])
+        for action in client.actions
+    ]
+    expected = [
+        biases + amplitudes * np.sin(2.0 * np.pi * frequencies * step / 8.0)
+        for step in range(5)
+    ] * 2
+    np.testing.assert_allclose(actions, expected, atol=1e-7)
+    assert (
+        client.closed
+    ), "The shared controller closes after the episode budget"

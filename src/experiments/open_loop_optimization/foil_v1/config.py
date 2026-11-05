@@ -8,7 +8,6 @@ configuration. The experiment environment supplies the measurements.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,6 +15,9 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.metrics import DRAG_FLOOR_MN
 from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
+from experiments.open_loop_optimization.shared.solvers._io import (
+    read_trials as read_recorded_trials,
+)
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
@@ -115,21 +117,17 @@ def read_trials(run: Path) -> list[Trial]:
     """A BEACON run's trials, in the order measured.
 
     Args:
-        run: The run's output folder, holding ``trials.jsonl``.
+        run: The run's output folder containing recorded trial artifacts.
 
     Returns:
         Its trials.
 
     Raises:
-        ValueError: If the folder has no ``trials.jsonl``.
+        ValueError: If the folder has no recorded trials.
     """
-    log = Path(run) / "trials.jsonl"
-    if not log.is_file():
+    trials = read_recorded_trials(Path(run))
+    if not trials:
         raise ValueError(
-            f"{run} has no trials.jsonl: name a BEACON run's output folder."
+            f"{run} has no recorded trials: name a BEACON run's output folder."
         )
-    return [
-        Trial(**json.loads(line))
-        for line in log.read_text().splitlines()
-        if line.strip()
-    ]
+    return trials

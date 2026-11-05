@@ -357,7 +357,7 @@ def build_ldmax_analysis_agent_config(
     """Validate earlier measurements and configure an episode-based search.
 
     Args:
-        warm_start: Folder containing the source trials.jsonl.
+        warm_start: Folder containing the source trial artifacts.
         foil_config: Resolved actuator limits and connection settings.
         obs_polling_freq: Observation polling rate.
         artifacts_dir: Destination for new trials and reports.

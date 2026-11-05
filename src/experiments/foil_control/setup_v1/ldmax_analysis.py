@@ -13,7 +13,7 @@ import signal
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import goggles as gg
 import numpy as np
@@ -33,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers import SOLVERS
 from experiments.open_loop_optimization.shared.solvers.base import (
     Params,
     TeamScores,
+    Trial,
 )
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import tip_within_limit
@@ -40,6 +41,11 @@ from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
+
+if TYPE_CHECKING:
+    from experiments.open_loop_optimization.shared.solvers.beacon import (
+        BeaconSolver,
+    )
 
 logger = gg.get_logger(
     "flowgames.experiments.foil_control.ldmax_analysis",
@@ -174,12 +180,17 @@ def launch_ldmax_analysis_agent(
     settings = foil_config.beacon_config(
         artifacts_dir, foil=foil, **config["beacon"]
     )
-    solver = SOLVERS["beacon"](
-        settings,
-        admissible=partial(tip_within_limit, wall_limit_mm=foil.wall_limit_mm),
-        objective=foil_config.OBJECTIVES[ldmax.OBJECTIVE],
-        objective_name=ldmax.OBJECTIVE,
-        start=foil_config.read_trials(Path(config["warm_start"])),
+    solver = cast(
+        "BeaconSolver",
+        SOLVERS["beacon"](
+            settings,
+            admissible=partial(
+                tip_within_limit, wall_limit_mm=foil.wall_limit_mm
+            ),
+            objective=foil_config.OBJECTIVES[ldmax.OBJECTIVE],
+            objective_name=ldmax.OBJECTIVE,
+            start=foil_config.read_trials(Path(config["warm_start"])),
+        ),
     )
 
     env = make_env(env_wrapper_config, agents_config, network_config)
@@ -194,7 +205,7 @@ def launch_ldmax_analysis_agent(
         try:
             solver.run(evaluator)
         finally:
-            _report_search(artifacts_dir)
+            _report_search(artifacts_dir, solver.trials)
     except (FlowGamesRunDoneError, IncompleteEpisodeError) as error:
         logger.warning(
             f"Analysis interrupted; completed trials are saved. {error}"
@@ -206,13 +217,12 @@ def launch_ldmax_analysis_agent(
             env.close()
 
 
-def _report_search(artifacts_dir: Path) -> None:
+def _report_search(artifacts_dir: Path, trials: Sequence[Trial]) -> None:
     """Write progress from completed trials.
 
     Args:
-        artifacts_dir: The search's folder, holding its ``trials.jsonl``.
+        artifacts_dir: The search's output folder.
+        trials: Completed measurements from this search.
     """
-    if not (artifacts_dir / "trials.jsonl").is_file():
-        return
-    rows = ldmax.log_report(foil_config.read_trials(artifacts_dir))
+    rows = ldmax.log_report(trials)
     logger.info(ldmax.describe(rows, artifacts_dir))

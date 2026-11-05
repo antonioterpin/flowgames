@@ -1,9 +1,8 @@
 """Grid-sweep solver.
 
 Enumerates the full Cartesian product of the per-parameter value lists
-in ``cfg.params`` and calls the evaluator on every point. Writes a JSONL
-log of every trial into ``cfg.artifacts_dir`` so post-hoc NE / bimatrix
-analysis has the full payoff structure available.
+in ``cfg.params`` and evaluates every point. Recorded trials retain the
+full payoff structure for post-hoc NE and bimatrix analysis.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from typing import Any, Literal
 
 from experiments.open_loop_optimization.shared.solvers._io import (
     best_objective,
-    write_trials_jsonl,
+    log_trials,
 )
 from experiments.open_loop_optimization.shared.solvers.base import (
     Evaluator,
@@ -36,7 +35,7 @@ class GridSolverConfig:
             grid should sweep over.
         objective_team: Team whose average score is returned as the
             solver's scalar objective. Other teams are still logged.
-        artifacts_dir: Where to write the JSONL trial log.
+        artifacts_dir: Run directory containing the recorded trials.
         direction: Whether the best objective is the max or the min of
             the per-trial team scores. Matches the other solver configs
             so a reward whose semantics are "minimize" is not silently
@@ -91,10 +90,9 @@ class GridSolver:
             The full set of trials, the best objective value for
             ``cfg.objective_team`` under ``cfg.direction`` (``None`` if no
             trial scored that team), and the artifacts directory holding the
-            JSONL trial log.
+            recorded trials.
         """
         self.cfg.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        log_path: Path = self.cfg.artifacts_dir / "trials.jsonl"
 
         # Sort keys so trial ids map to the same grid point regardless of
         # cfg.params insertion order (Hydra CLI overrides can reorder the
@@ -120,7 +118,7 @@ class GridSolver:
                 )
             )
 
-        write_trials_jsonl(log_path, trials)
+        log_trials(trials)
 
         objective_value: float | None = best_objective(
             trials, self.cfg.objective_team, self.cfg.direction
