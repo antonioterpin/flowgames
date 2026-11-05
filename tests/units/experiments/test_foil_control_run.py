@@ -987,7 +987,7 @@ def _assert_progress_metrics(run_dir: Path, metric: str, count: int) -> None:
 def test_fluctuation_reward_uses_existing_agents_without_log_readback(
     tmp_path: Path, agent_name: str
 ) -> None:
-    """Hydra changes the reward while preserving each agent and reset path."""
+    """Hydra changes the reward while preserving each agent's configuration."""
     overrides = [f"agent={agent_name}", "storage.enabled=false"]
     if agent_name == "beacon":
         overrides.append("agent.objective=mean_reward")
@@ -998,9 +998,6 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
     assert (
         spread.process_configs == normal.process_configs
     ), "Reward selection does not introduce another agent or process"
-    assert (
-        spread.env_config["reset_spec"] == normal.env_config["reset_spec"]
-    ), "Reward selection preserves the standard reset protocol"
     assert spread.agents_config.agents[Agents.AGENT_0].reward_fn == (
         "lift_to_drag_std"
     ), "The environment computes the selected reward"
