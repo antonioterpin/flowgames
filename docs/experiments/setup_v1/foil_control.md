@@ -19,22 +19,24 @@ observation, including the initial observation returned by reset.
 ## BEACON pose search
 
 BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) varies the
-seven joint angles of the KSTX06plus foil to explore achievable lift and
+seven normalized controls of the KSTX06plus foil to explore achievable lift and
 drag. It selects poses by predicted novelty and estimates the boundary
 of the sampled force values. The [solver guide](open_loop_optimization.md#solvers)
 describes candidate selection and the evaluator interface. The boundary
 report requires two-dimensional outcomes; other output dimensions still
 produce trial records, predictions and metrics.
 
-Joint angles follow the actuator's `max_angle_deg` configuration, with
-grid spacing set by `grid_step` in degrees. The shared
+The parameters `action_1` through `action_7` range from -1 to 1, with
+`grid_step` expressed in normalized units. Search, static and replay agents
+send these controls unchanged, including during reset. The receiving actuator
+maps them to angles using its `action_mapping` and `max_angle_deg` settings.
+The shared
 [`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
 sets `wall_limit_mm`, the maximum lateral distance from the final link tip
-to the channel centerline. Both actuator backends scale targets that exceed
-this limit uniformly toward neutral. BEACON filters candidates using the
-same limit to select feasible poses. The static agent
-rejects a pose that would need scaling. During an episode, the actuator logs
-the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
+to the channel centerline. Both actuator backends enforce this limit. Sequential
+mapping constructs feasible targets; independent mapping applies the configured
+`wall_violation` correction when necessary. The whole normalized action box is
+available to the solver. The actuator logs corrections during each episode.
 
 Simulation and hardware use the same entry point:
 
@@ -54,7 +56,7 @@ which both the solver and agent presets compose.
 Override settings with `agent.<name>=<value>`, including
 `agent.candidate_pool_size=<count>` and `agent.numerics.pool_bucket=<count>`.
 Device overrides such as `+foil.wall_limit_mm=<distance>` and
-`+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
+`+load_cell.sampling_hz=<rate>` configure the receiving nodes.
 The run's `obs_polling_freq` sets the observation polling rate.
 
 With `storage.enabled=true`, `log.jsonl` records forces, observations and
@@ -113,8 +115,8 @@ uv run python -m experiments.foil_control.setup_v1.run \
     agent=beacon agent.objective=lift_to_drag
 ```
 
-The solver proposes a pose, the actuator holds it, and the agent scores the
-observations after settling. `FLOWGAMES_SIM=true` selects simulation and
+The solver proposes normalized controls, the actuator holds each pose, and
+the agent scores the observations after settling. `FLOWGAMES_SIM=true` selects simulation and
 `FLOWGAMES_SIM=false` selects hardware. The simulation law is selected in
 `simulation.law`, with parameters under `simulation.sim_params`. NeuralFoil
 requires the `sim-foil` extra and logs its confidence as a diagnostic.
@@ -132,13 +134,13 @@ searches record `scores/mean_reward` progress metrics. Searches with the
 and the best posterior-mean estimate under `objective/*`, with the trial
 number as their step.
 
-Use `agent=static` with `agent.pose_deg=[...]` to hold a selected pose, or the
+Use `agent=static` with `agent.action=[...]` to hold selected controls, or the
 repeatability preset below to measure the best recorded L/D pose again.
 
 ## Repeating the best pose
 
 The repeatability preset selects the measured BEACON trial with the highest
-lift-to-drag ratio and supplies its pose to the replay agent:
+lift-to-drag ratio and supplies its normalized controls to the replay agent:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
@@ -151,6 +153,7 @@ episodes with
 `agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
 configuration supplies joint limits and tip clearance. Propeller speeds
 come from `propellers.prop_speeds_rpm`, as for every other agent.
+Keep the source run's actuator mapping and limits to reproduce its physical pose.
 
 Use `storage.enabled=true` to record the run locally. The run's `log.jsonl`
 contains raw and filtered forces, actions, observations and rewards with
@@ -170,9 +173,10 @@ uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
 ```
 
 The source folder must contain recorded trials with enough complete force
-measurements to fit the model. Source poses must satisfy the resolved
-`foil.max_angle_deg` and `foil.wall_limit_mm` constraints. BEACON excludes
-those poses from new proposals; `agent.budget` counts only new episodes.
+measurements to fit the model. Each trial must contain `action_1` through
+`action_7` in [-1, 1]. Replay and warm starts reject degree-based `joint_*`
+records, even when their values fall inside that range. BEACON excludes
+source controls from new proposals; `agent.budget` counts only new episodes.
 
 Reset moves directly from the previous pose to the next candidate, keeps the
 propellers running and waits `reset_settle_s`. The whole settled episode is
@@ -183,7 +187,8 @@ run when its search finishes.
 Scores include mean lift and drag, their population standard deviations,
 per-step L/D statistics and `mean_reward`. They use the filtered forces
 observed by the environment. Use compatible measurement settings and flow
-conditions for the source trials so their scores remain comparable.
+conditions and the same actuator mapping and limits for the source trials
+so their scores remain comparable.
 
 The [analysis preset](../../../src/experiments/foil_control/setup_v1/configs/agent/ldmax_analysis.yaml)
 sets the default budget and inherits the shared
@@ -228,14 +233,15 @@ choice leaves a feasible completion for the remaining joints, within the
 configured joint limits and final-tip clearance. The default mapping is
 `independent`. Both hardware and simulation use the same mapping.
 
-Search and fixed-pose agents retain physical joint angles in their trial
-records. They encode those angles through the inverse mapping for actions,
-replay events and reset targets. See the [actuator guide](../../guides/launchers/actuator.md)
+All agents retain normalized controls in their trial records, actions,
+replay events and reset targets. Only the receiving actuator maps controls
+to angles. The same input can therefore produce different poses in the two
+modes; measured joint angles remain physical degrees. See the [actuator guide](../../guides/launchers/actuator.md)
 for the mapping's geometric assumptions.
 
 ## Hold a static foil pose
 
-Use `agent=static` to hold the seven angles in `agent.pose_deg` for each
+Use `agent=static` to hold the seven normalized controls in `agent.action` for each
 episode:
 
 ```bash
@@ -246,5 +252,6 @@ FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
 The static preset holds a constant pose after the
 [reset sequence](#reset-and-measurement). The episode summary
 includes the initial reward and every subsequent measurement, excluding the
-repeated terminal reward. Override `agent.pose_deg` to select another pose
+repeated terminal reward. Override `agent.action` with seven values in [-1, 1]
+to select another input
 and `agent.max_episodes` to set the number of episodes.

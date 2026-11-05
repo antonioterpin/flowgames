@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from experiments.foil_control.setup_v1.metrics import lift_to_drag
-from experiments.open_loop_optimization.shared.solvers._io import read_trials
+from experiments.open_loop_optimization.foil_v1.config import read_trials
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 
 
@@ -18,7 +18,7 @@ def ldmax_trial(beacon_run: Path) -> Trial:
         beacon_run: Run folder containing recorded trial artifacts.
 
     Returns:
-        The recorded trial, with physical joint parameters and force scores.
+        The recorded trial, with normalized action parameters and force scores.
 
     Raises:
         ValueError: If the run has no recorded trials or no finite force pair.

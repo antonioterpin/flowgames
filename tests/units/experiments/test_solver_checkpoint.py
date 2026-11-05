@@ -21,12 +21,15 @@ def test_trial_artifacts_preserve_measurements_and_metadata(
     """Record each measurement independently and select its pose for replay."""
     first = Trial(
         "first",
-        {"angle": 1.0},
+        {f"action_{i}": 0.1 for i in range(1, 8)},
         {"lift_mn": 2.0, "drag_mn": 1.0},
         {"status": "complete"},
     )
     second = Trial(
-        "second", {"angle": 2.0}, {"lift_mn": 3.0, "drag_mn": 1.0}, {}
+        "second",
+        {f"action_{i}": 0.2 for i in range(1, 8)},
+        {"lift_mn": 3.0, "drag_mn": 1.0},
+        {},
     )
     log_trials([first])
     previous = (tmp_path / "artifacts/trial_1.json").read_bytes()

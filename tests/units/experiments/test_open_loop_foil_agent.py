@@ -24,8 +24,6 @@ from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
-from experiments.shared.composition import load_shared_config
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 pytestmark = pytest.mark.usefixtures("trial_storage")
@@ -89,7 +87,7 @@ class _FakeEnv:
 
 def _pose(*angles: float) -> dict[str, float]:
     """Build a joint-angle mapping for the pose evaluator."""
-    return {f"joint_{i + 1}": angle for i, angle in enumerate(angles)}
+    return {f"action_{i + 1}": angle for i, angle in enumerate(angles)}
 
 
 def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
@@ -98,7 +96,6 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
         "env_wrapper_config": {"action_descriptions": {_ACTION: {}}},
         "forces_topic": _FORCES,
         "actuator_node": "foil",
-        "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": str(tmp_path),
         "beacon": {
             "budget": 4,
@@ -133,16 +130,15 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
         action_topic=_ACTION,
         actuator_node="foil",
         forces_topic=_FORCES,
-        max_angle_deg=[5.0] * 7,
     )
 
-    scores = evaluate(_pose(5.0, -2.5, 0.0, 1.0, -5.0, 2.0, 0.5))
+    scores = evaluate(_pose(1.0, -0.5, 0.0, 0.2, -1.0, 0.4, 0.1))
 
     expected_action = np.array([1.0, -0.5, 0.0, 0.2, -1.0, 0.4, 0.1])
     assert len(env.actions) == 8, "Settling, measurement and a terminal step"
     assert all(
         np.allclose(a, expected_action) for a in env.actions
-    ), "Every step must hold the pose, each joint as a fraction of 5 deg"
+    ), "Reset and episode steps must send the same normalized controls"
     [[(node, command)]] = env.reset_options[0]["reset_steps"]
     assert node == "foil", "Address the configured actuator"
     assert command.command == "set_actuators", "Move during reset"
@@ -162,43 +158,16 @@ def test_reset_prepares_the_pose_and_scoring_covers_the_episode() -> None:
     ), f"Expected the window's {expected}, got {scores}"
 
 
-def test_pose_actions_use_configured_joint_scales() -> None:
-    """Narrowed actuator limits must not change the requested geometric pose."""
-    env = _FakeEnv(episode_steps=10)
-    evaluator = agent.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        actuator_node="foil",
-        forces_topic=_FORCES,
-        max_angle_deg=[2.0] * 7,
-    )
-    evaluator({f"joint_{i + 1}": 1.0 for i in range(7)})
-    assert np.allclose(
-        env.actions[0], 0.5
-    ), "Normalize by configured angle limits"
-
-
-def test_a_pose_is_sent_as_a_fraction_of_the_runs_joint_range() -> None:
-    """With the joints' range at 10 deg, +10 deg is +1 and 5 deg is 0.5.
-
-    The foil's driver turns an action into ``action * range``, so BEACON
-    must divide by the same range the run gave the joints.
-    """
-    env = _FakeEnv(episode_steps=100)
+@pytest.mark.parametrize("value", [-1.01, 1.01, float("nan")])
+def test_invalid_controls_are_rejected_before_reset(value: float) -> None:
+    """An invalid candidate cannot start device interaction."""
+    env = _FakeEnv(episode_steps=3)
     evaluate = agent.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        actuator_node="foil",
-        forces_topic=_FORCES,
-        max_angle_deg=[10.0] * 7,
+        env, action_topic=_ACTION, actuator_node="foil", forces_topic=_FORCES
     )
-
-    evaluate(_pose(10.0, -5.0, 0.0, 2.5, -10.0, 7.5, 1.0))
-
-    expected_action = np.array([1.0, -0.5, 0.0, 0.25, -1.0, 0.75, 0.1])
-    assert all(
-        np.allclose(a, expected_action) for a in env.actions
-    ), f"Each joint as a fraction of 10 deg, got {env.actions}"
+    with pytest.raises(ValueError, match="seven finite values"):
+        evaluate(_pose(value, 0, 0, 0, 0, 0, 0))
+    assert env.resets == 0, "Validate the candidate before moving the foil"
 
 
 def test_an_episode_without_observations_is_rejected() -> None:
@@ -239,39 +208,29 @@ def test_a_campaign_measures_each_pose_in_its_own_episode(
     assert env.finished, "The agent requests shutdown"
     assert env.resets == len(records), "Exactly one reset per evaluated pose"
     poses = np.array(
-        [[r["params"][f"joint_{i}"] for i in range(1, 8)] for r in records]
+        [[r["params"][f"action_{i}"] for i in range(1, 8)] for r in records]
     )
     assert np.all(
-        np.abs(poses) <= 5.0 + 1e-9
-    ), "Joint angles must stay within actuator limits"
+        np.abs(poses) <= 1.0
+    ), "Controls must stay within the normalized action box"
 
 
-def test_a_campaign_searches_the_runs_joint_range(
+def test_a_campaign_records_the_controls_sent_to_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """At 10 deg, poses fill the wider box and go out as fractions of it."""
+    """Recorded trial parameters replay the same reset and episode actions."""
     env = _FakeEnv(episode_steps=5)
-
-    _launch(
-        monkeypatch,
-        env,
-        _config(
-            tmp_path,
-            foil={**load_shared_config("kstx06plus"), "max_angle_deg": 10.0},
-        ),
-    )
-
-    records = [asdict(trial) for trial in read_trials(tmp_path)]
-    poses = np.array(
-        [[r["params"][f"joint_{i}"] for i in range(1, 8)] for r in records]
-    )
-    assert np.all(np.abs(poses) <= 10.0 + 1e-9), "Every pose stays in the box"
-    assert np.any(np.abs(poses) > 5.0), f"The box is wider than 5 deg: {poses}"
-    for pose in poses:
+    _launch(monkeypatch, env, _config(tmp_path))
+    for trial, options in zip(
+        read_trials(tmp_path), env.reset_options, strict=True
+    ):
+        controls = list(trial.params.values())
+        np.testing.assert_allclose(
+            options["reset_steps"][0][0][1].data["values"], controls, atol=1e-6
+        )
         assert any(
-            np.allclose(action, pose / 10.0, atol=1e-6)
-            for action in env.actions
-        ), f"Pose {pose} must be sent as a fraction of 10 deg: {env.actions}"
+            np.allclose(action, controls, atol=1e-6) for action in env.actions
+        ), "Every recorded action must be measured"
 
 
 def test_a_run_that_ends_early_keeps_what_was_measured(
@@ -370,35 +329,6 @@ def test_reward_objective_models_returned_rewards(
     }, "Model the scalar reward instead of substituting force outputs"
     assert env.finished, "Finish through the existing agent lifecycle"
     assert env.closed, "Close the existing environment connection"
-
-
-def test_pose_evaluator_inverts_sequential_controls() -> None:
-    """Search parameters remain physical angles with conditional controls."""
-    env = _FakeEnv(episode_steps=5)
-    mapper = JointActionMap(
-        [10.0] * 7, action_mapping="sequential", wall_limit_mm=25.0
-    )
-    requested = mapper.decode([0.8, -0.6, 0.4, 0.9, -0.7, 0.3, 0.1])
-    evaluate = agent.pose_evaluator(
-        env,
-        action_topic=_ACTION,
-        actuator_node="foil",
-        forces_topic=_FORCES,
-        max_angle_deg=[10.0] * 7,
-        action_mapping="sequential",
-        wall_limit_mm=25.0,
-    )
-    evaluate(_pose(*requested))
-    assert env.actions, "Send the pose to the environment"
-    np.testing.assert_allclose(
-        mapper.decode(
-            env.reset_options[0]["reset_steps"][0][0][1].data["values"]
-        ),
-        requested,
-        atol=2e-6,
-    )
-    for command in env.actions:
-        np.testing.assert_allclose(mapper.decode(command), requested, atol=2e-6)
 
 
 def test_evaluation_uses_rewards_and_environment_metadata() -> None:

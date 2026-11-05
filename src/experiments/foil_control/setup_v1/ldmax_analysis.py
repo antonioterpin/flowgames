@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import signal
 from collections.abc import Sequence
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,7 +20,6 @@ from tinyros import TinyNetworkConfig
 from experiments.foil_control.setup_v1.metrics import force_statistics
 from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.open_loop_optimization.foil_v1 import ldmax
-from experiments.open_loop_optimization.foil_v1.config import JOINTS
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator as PolicyEpisodeEvaluator,
 )
@@ -34,9 +32,6 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     TeamScores,
     Trial,
 )
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -84,33 +79,22 @@ class EpisodeEvaluator:
         action_topic: str,
         actuator_node: str,
         forces_topic: str,
-        max_angle_deg: Sequence[float],
-        action_mapping: str = "independent",
-        wall_limit_mm: float | None = None,
     ) -> None:
-        """Configure pose normalization and episode measurements.
+        """Configure action forwarding and episode measurements.
 
         Args:
             env: Experiment environment.
             action_topic: Joint command topic.
             actuator_node: Component receiving candidate reset commands.
             forces_topic: Observed lift and drag topic.
-            max_angle_deg: Per-joint actuator scales in degrees.
-            action_mapping: Normalized-control mapping used by the foil node.
-            wall_limit_mm: The same tip clearance used by the foil node.
         """
-        actions = JointActionMap(
-            max_angle_deg,
-            action_mapping=action_mapping,
-            wall_limit_mm=wall_limit_mm,
-        )
         self._forces_topic = forces_topic
 
         def policy(params: Params) -> dict[str, np.ndarray]:
             return {
-                action_topic: actions.encode(
-                    [params[j] for j in JOINTS]
-                ).astype(np.float32)
+                action_topic: foil_config.trial_action(params).astype(
+                    np.float32
+                )
             }
 
         self._episode = PolicyEpisodeEvaluator(
@@ -137,7 +121,7 @@ class EpisodeEvaluator:
         """Return force statistics and mean reward for one pose.
 
         Args:
-            params: Geometric joint angles in degrees.
+            params: Normalized controls, keyed by action channel.
 
         Returns:
             Episode scores, with NaN statistics when no steps were counted.
@@ -148,7 +132,7 @@ class EpisodeEvaluator:
         """Measure all observations, excluding the repeated terminal sample.
 
         Args:
-            params: Geometric joint angles in degrees.
+            params: Normalized controls, keyed by action channel.
 
         Returns:
             Rows of elapsed time, lift and drag, and the corresponding rewards.
@@ -184,17 +168,11 @@ def launch_ldmax_analysis_agent(
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
-    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
-    settings = foil_config.beacon_config(
-        artifacts_dir, foil=foil, **config["beacon"]
-    )
+    settings = foil_config.beacon_config(artifacts_dir, **config["beacon"])
     solver = cast(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
-            admissible=partial(
-                tip_within_limit, wall_limit_mm=foil.wall_limit_mm
-            ),
             objective=foil_config.OBJECTIVES[ldmax.OBJECTIVE],
             objective_name=ldmax.OBJECTIVE,
             start=foil_config.read_trials(Path(config["warm_start"])),
@@ -208,9 +186,6 @@ def launch_ldmax_analysis_agent(
             action_topic=action_topic,
             actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
-            max_angle_deg=cast(tuple[float, ...], foil.max_angle_deg),
-            action_mapping=foil.action_mapping,
-            wall_limit_mm=foil.wall_limit_mm,
         )
         try:
             solver.run(evaluator)

@@ -1,17 +1,15 @@
-"""Foil parameter bounds and outputs for BEACON.
+"""Normalized foil controls and measured force objectives for BEACON.
 
-The search parameters are the seven joint angles, ``joint_1`` to
-``joint_7``, in geometric degrees within the actuator limits. The outputs
-are ``lift_mn`` and ``drag_mn``, or ``mean_reward`` for reward optimization.
-Pose limits come from the shared actuator configuration. The experiment
-environment supplies the measurements.
+Actions range from -1 to 1. The receiving actuator maps them to joint
+angles using its configuration; agents and trial records retain controls.
+Outputs are lift and drag, or mean reward for reward optimization.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 
@@ -25,76 +23,57 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
     Objective,
 )
-from experiments.shared.composition import load_shared_config
-from flowgames.actuation.hw.kstx06plus.config import (
-    FOIL_JOINT_NODES,
-    ActuatorConfigKstx06Plus,
-)
 from flowgames.actuation.shared.kstx06plus import N_JOINTS
 
-JOINTS: tuple[str, ...] = tuple(f"joint_{i + 1}" for i in range(N_JOINTS))
+ACTIONS: tuple[str, ...] = tuple(f"action_{i + 1}" for i in range(N_JOINTS))
 OUTPUTS: tuple[str, str] = ("lift_mn", "drag_mn")
 
 
-def load_foil_config(**overrides: Any) -> ActuatorConfigKstx06Plus:
-    """Load the shared foil actuator configuration with optional overrides.
-
-    Args:
-        **overrides: Actuator settings replacing the shared configuration.
-
-    Returns:
-        Validated actuator configuration for the complete foil.
-    """
-    return ActuatorConfigKstx06Plus.from_config(
-        {**load_shared_config("kstx06plus"), **overrides}
-    )
+def action_array(action: Sequence[float] | np.ndarray) -> np.ndarray:
+    """Validate one finite control in [-1, 1] for each action channel."""
+    values = np.asarray(action, dtype=float)
+    if (
+        values.shape != (len(ACTIONS),)
+        or not np.isfinite(values).all()
+        or np.any(np.abs(values) > 1)
+    ):
+        raise ValueError("action must contain seven finite values in [-1, 1]")
+    return values
 
 
-def joint_box(
-    foil: ActuatorConfigKstx06Plus | None = None,
-) -> dict[str, dict[str, float]]:
-    """Return the configured angle limits for each joint.
-
-    Args:
-        foil: Actuator configuration; load the shared config when omitted.
-
-    Returns:
-        ``{joint: {"low": ..., "high": ...}}``, joint 1 first.
-
-    Raises:
-        ValueError: If the configuration does not list all joints in order.
-    """
-    foil = foil or load_foil_config()
-    if foil.joint_nodes != FOIL_JOINT_NODES:
-        raise ValueError("The foil search requires all joints in joint order.")
-    return {
-        joint: {"low": -limit, "high": limit}
-        for joint, limit in zip(
-            JOINTS, cast(tuple[float, ...], foil.max_angle_deg)
+def trial_action(params: Mapping[str, float]) -> np.ndarray:
+    """Read normalized trial controls, rejecting degree-based joint records."""
+    if set(params) != set(ACTIONS):
+        raise ValueError(
+            "Trials must contain normalized action_1 through action_7; "
+            "degree-based joint parameters cannot be reused as controls"
         )
-    }
+    return action_array([params[name] for name in ACTIONS])
+
+
+def action_box() -> dict[str, dict[str, float]]:
+    """The complete normalized action box, in command order."""
+    return {name: {"low": -1.0, "high": 1.0} for name in ACTIONS}
 
 
 def beacon_config(
     artifacts_dir: Path,
     *,
-    foil: ActuatorConfigKstx06Plus | None = None,
     outputs: Sequence[str] = OUTPUTS,
     **overrides: Any,
 ) -> BeaconSolverConfig:
-    """Configure BEACON to search joint angles for the selected outputs.
+    """Configure BEACON to explore normalized controls and measured outcomes.
 
     Args:
         artifacts_dir: Output directory for the search results.
-        foil: Actuator configuration used for the joint bounds.
         outputs: Names of the measured scores modeled by the solver.
-        **overrides: Overrides for :class:`BeaconSolverConfig` defaults.
+        **overrides: Overrides for the shared solver defaults.
 
     Returns:
         The solver configuration with the requested overrides.
     """
     return SOLVER_CONFIGS["beacon"](
-        params=joint_box(foil),
+        params=action_box(),
         outputs=list(outputs),
         artifacts_dir=artifacts_dir,
         **overrides,
@@ -142,11 +121,13 @@ def read_trials(run: Path) -> list[Trial]:
         Its trials.
 
     Raises:
-        ValueError: If the folder has no recorded trials.
+        ValueError: If no trials exist or their controls are not normalized.
     """
     trials = read_recorded_trials(Path(run))
     if not trials:
         raise ValueError(
             f"{run} has no recorded trials: name a BEACON run's output folder."
         )
+    for trial in trials:
+        trial_action(trial.params)
     return trials

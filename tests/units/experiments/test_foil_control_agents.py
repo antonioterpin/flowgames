@@ -78,7 +78,6 @@ def _beacon(**overrides: Any) -> dict[str, Any]:
     """Build a BEACON agent configuration with test defaults."""
     settings: dict[str, Any] = {
         "obs_polling_freq": 90.0,
-        "foil_config": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
     }
@@ -248,25 +247,11 @@ def test_beacon_uses_the_shared_environment_configuration() -> None:
 
     expected = {
         "forces_topic": Topics.LOADCELL_FORCES,
-        "foil": load_shared_config("kstx06plus"),
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
-
-
-def test_beacon_searches_the_joint_range_it_is_given() -> None:
-    """The run's joint range reaches BEACON, which boxes and scales by it."""
-    assert (
-        _beacon(
-            foil_config={
-                **load_shared_config("kstx06plus"),
-                "max_angle_deg": 10.0,
-            }
-        )["foil"]["max_angle_deg"]
-        == 10.0
-    ), "BEACON must carry the run's joint range"
 
 
 # --------------------------------------------------------------------- #
@@ -556,7 +541,7 @@ def test_the_beacon_preset_uses_shared_solver_settings() -> None:
 # --------------------------------------------------------------------- #
 # The L/D-max repeatability test
 # --------------------------------------------------------------------- #
-_BEST = [1.0, -2.0, 3.0, -4.0, 5.0, -1.5, 0.5]
+_BEST = [0.2, -0.4, 0.6, -0.8, 1.0, -0.3, 0.1]
 
 
 def _beacon_run(tmp_path: Path, best: list[float]) -> Path:
@@ -566,7 +551,7 @@ def _beacon_run(tmp_path: Path, best: list[float]) -> Path:
     trials = [
         {
             "trial_id": f"beacon_000{i}",
-            "params": {f"joint_{j + 1}": a for j, a in enumerate(pose)},
+            "params": {f"action_{j + 1}": a for j, a in enumerate(pose)},
             "scores": {"lift_mn": lift, "drag_mn": 10.0},
         }
         for i, (pose, lift) in enumerate([([0.0] * 7, 10.0), (best, 50.0)])
@@ -583,7 +568,6 @@ def _repeatability(beacon_run: Path, **overrides: Any) -> dict[str, Any]:
         **{
             "beacon_run": str(beacon_run),
             "obs_polling_freq": 90.0,
-            "foil_config": load_shared_config("kstx06plus"),
             **overrides,
         }
     )
@@ -594,14 +578,12 @@ def test_repeatability_configures_the_existing_replay_agent(
 ) -> None:
     """Replay the selected physical pose for every step of an episode."""
     config = _repeatability(_beacon_run(tmp_path, _BEST))
-    assert config["pose_deg"] == _BEST, "Select the trial with the best ratio"
+    assert config["action"] == _BEST, "Select the trial with the best ratio"
     assert config["on_exhausted"] == "hold", "Hold for the entire episode"
     assert config["agent_id"] == Agents.AGENT_0, "Use the experiment's agent"
-    limits = config["max_angle_deg"]
     assert config["events"] == {
-        f"joint_{i + 1}": [(0.0, angle / limits[i])]
-        for i, angle in enumerate(_BEST)
-    }, "Normalize physical angles using the actuator settings"
+        f"action_{i + 1}": [(0.0, angle)] for i, angle in enumerate(_BEST)
+    }, "Replay the selected normalized controls unchanged"
     processes = build_process_configs(
         agent_type="replay",
         agent_config=config,
@@ -620,20 +602,27 @@ def test_repeatability_configures_the_existing_replay_agent(
     ), "Use the shared replay implementation"
 
 
-def test_repeatability_rejects_unreachable_poses(tmp_path: Path) -> None:
-    """Validate selected poses before launching devices."""
-    wide = _beacon_run(tmp_path / "wide", [7.0] + [0.0] * 6)
-    with pytest.raises(ValueError, match="max_angle_deg"):
-        _repeatability(wide)
-    far = _beacon_run(tmp_path / "far", [10.0] * 7)
-    with pytest.raises(ValueError, match="wall_limit_mm"):
-        _repeatability(
-            far,
-            foil_config=load_shared_config(
-                "kstx06plus",
-                overrides={"max_angle_deg": 10.0},
-            ),
-        )
+@pytest.mark.parametrize("value", [1.01, -1.01, math.nan, math.inf])
+def test_repeatability_rejects_invalid_controls(
+    tmp_path: Path, value: float
+) -> None:
+    """Reject invalid controls before launching devices."""
+    run = _beacon_run(tmp_path, [value] + [0.0] * 6)
+    with pytest.raises(ValueError, match="seven finite values"):
+        _repeatability(run)
+
+
+@pytest.mark.parametrize("consumer", ["repeatability", "warm_start"])
+def test_degree_trials_cannot_be_reused_as_normalized_controls(
+    tmp_path: Path, consumer: str
+) -> None:
+    """Even small degree values cannot silently change units during replay."""
+    run = _beacon_run(tmp_path, [0.1] * 7)
+    path = run / "trials.jsonl"
+    path.write_text(path.read_text().replace("action_", "joint_"))
+    consume = _repeatability if consumer == "repeatability" else _ldmax_analysis
+    with pytest.raises(ValueError, match="degree-based joint parameters"):
+        consume(run)
 
 
 def test_lift_to_drag_preset_inherits_the_beacon_agent() -> None:
@@ -655,7 +644,7 @@ def _earlier_search(
     trials = [
         {
             "trial_id": f"lift_to_drag_{i:04d}",
-            "params": {f"joint_{j + 1}": a for j, a in enumerate(pose)},
+            "params": {f"action_{j + 1}": a for j, a in enumerate(pose)},
             "scores": {"lift_mn": lift, "drag_mn": 10.0},
             "extra": {"acquisition_mode": "init"},
         }
@@ -671,9 +660,6 @@ def _ldmax_analysis(warm_start: Path, **overrides: Any) -> dict[str, Any]:
     """The analysis's config, with test settings unless overridden."""
     settings: dict[str, Any] = {
         "warm_start": str(warm_start),
-        "foil_config": load_shared_config(
-            "kstx06plus", overrides={"max_angle_deg": 10.0}
-        ),
         "obs_polling_freq": 90.0,
         "artifacts_dir": "run",
         "beacon": {"budget": 100, "seed": 0},
@@ -695,9 +681,6 @@ def test_the_ldmax_analysis_measures_each_pose_as_an_episode(
 
     expected = {
         "forces_topic": Topics.LOADCELL_FORCES,
-        "foil": load_shared_config(
-            "kstx06plus", overrides={"max_angle_deg": 10.0}
-        ),
         "artifacts_dir": "run",
         "warm_start": str(warm),
         "beacon": {"init_size": 2, "budget": 100, "seed": 0},
@@ -734,26 +717,19 @@ def test_the_analysis_budget_is_checked(
 def test_a_warm_start_must_be_an_earlier_search_in_this_box(
     tmp_path: Path,
 ) -> None:
-    """Require two measured poses within the configured joint limits."""
+    """Require two measured actions within the normalized bounds."""
     with pytest.raises(ValueError, match="recorded trials"):
         _ldmax_analysis(tmp_path)
-
     one = _earlier_search(
         tmp_path / "one", [[0.0] * 7, _BEST], [10.0, math.nan]
     )
     with pytest.raises(ValueError, match="measured"):
         _ldmax_analysis(one)
-
     wide = _earlier_search(
-        tmp_path / "wide", [[0.0] * 7, [7.0] + [0.0] * 6], [10.0, 50.0]
+        tmp_path / "wide", [[0.0] * 7, [1.01] * 7], [10.0, 50.0]
     )
-    with pytest.raises(ValueError, match="max_angle_deg"):
-        _ldmax_analysis(
-            wide,
-            foil_config=load_shared_config(
-                "kstx06plus", overrides={"max_angle_deg": 5.0}
-            ),
-        )
+    with pytest.raises(ValueError, match="seven finite values"):
+        _ldmax_analysis(wide)
 
 
 def test_the_ldmax_analysis_launches_through_its_launcher() -> None:

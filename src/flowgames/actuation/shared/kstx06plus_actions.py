@@ -124,39 +124,3 @@ class JointActionMap:
             heading += angle
             lateral += _LENGTHS_MM[joint] * np.sin(heading)
         return np.rad2deg(angles)
-
-    def encode(
-        self, joint_angles_deg: Sequence[float] | np.ndarray
-    ) -> np.ndarray:
-        """Encode the requested physical pose as normalized controls.
-
-        Reject poses outside the configured joint bounds or tip clearance.
-        The inverse is also used by search, replay and fixed-pose agents.
-        """
-        angles = np.asarray(joint_angles_deg, dtype=float)
-        if (
-            angles.shape != (N_JOINTS,)
-            or not np.all(np.isfinite(angles))
-            or np.any(np.abs(angles) > self.limits + _ANGLE_TOLERANCE)
-        ):
-            raise ValueError("Pose exceeds the configured joint angle limits")
-        if not self.sequential:
-            return np.clip(angles / self.limits, -1, 1)
-        actions = np.empty(N_JOINTS)
-        heading = lateral = 0.0
-        for joint, angle in enumerate(np.deg2rad(angles)):
-            low, high = self._interval(joint, heading, lateral)
-            if (
-                angle < low - _ANGLE_TOLERANCE
-                or angle > high + _ANGLE_TOLERANCE
-            ):
-                raise ValueError("Pose exceeds the configured wall_limit_mm")
-            width = high - low
-            actions[joint] = (
-                0.0
-                if width <= _ANGLE_TOLERANCE
-                else np.clip(2.0 * (angle - low) / width - 1.0, -1, 1)
-            )
-            heading += angle
-            lateral += _LENGTHS_MM[joint] * np.sin(heading)
-        return actions

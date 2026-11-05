@@ -89,10 +89,10 @@ action maps to a target within the joint bounds and the final link tip's
 lateral limit. Whole-surface clearance requires additional geometry.
 The existing wall guard also checks the setpoints sent during motion.
 
-The same mapping runs in simulation and on hardware. Pose-based searches,
-the pose oracle and repeatability runs apply its inverse, so their
-`pose_deg` or joint parameters still denote physical angles. An all-zero
-action keeps the neutral pose. Saved normalized actions depend on the
+The receiving actuator applies the same mapping in simulation and on hardware.
+Search, static and repeatability agents send normalized controls unchanged,
+including reset commands. An all-zero action keeps the neutral pose.
+Saved normalized actions depend on the
 mapping and actuator limits used to record them; use those same settings
 when replaying them.
 

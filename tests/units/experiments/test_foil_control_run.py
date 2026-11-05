@@ -33,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
+from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
@@ -140,7 +141,7 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
     assert (
         agent["launch_fn_name"] == "launch_oracle_agent"
     ), f"agent=static must run the static agent, got {agent}"
-    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    bias = config["agent"]["action"]
     assert agent["config"]["sine"] == {
         "amp": 0.0,
         "bias": bias,
@@ -165,7 +166,7 @@ def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
     run = build_run(config, output_dir=str(tmp_path))
     agent = run.process_configs[Agents.AGENT_0]
     assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
-    bias = [angle / 5.0 for angle in config["agent"]["pose_deg"]]
+    bias = config["agent"]["action"]
     assert agent["config"]["sine"] == {
         "amp": 0.0,
         "bias": bias,
@@ -252,7 +253,6 @@ def test_beacon_uses_resolved_device_rates_and_pose_limits(
     run = build_run(config, output_dir=str(tmp_path))
     agent = run.process_configs[Agents.AGENT_0]["config"]
     foil = run.process_configs[Nodes.FOIL]["config"]
-    assert agent["foil"] == foil, "Node and search must use the same limits"
     assert foil["wall_limit_mm"] == 18, "Clearance override must reach the node"
     assert foil["max_angle_deg"] == 2, "Angle override must reach the node"
     assert (
@@ -309,7 +309,7 @@ def _beacon_folder(tmp_path: Path) -> Path:
     run.mkdir()
     trial = {
         "trial_id": "beacon_0000",
-        "params": {f"joint_{i}": 1.0 for i in range(1, 8)},
+        "params": {f"action_{i}": 1.0 for i in range(1, 8)},
         "scores": {"lift_mn": 30.0, "drag_mn": 10.0},
     }
     (run / "trials.jsonl").write_text(json.dumps(trial) + "\n")
@@ -467,9 +467,6 @@ def test_components_select_channels_over_local_defaults(
     assert (
         motors["motor_ids"] == config["propellers"]["prop_ids"]
     ), "The selected layout must still supply the motor IDs"
-    assert (
-        processes[Agents.AGENT_0]["config"]["foil"]["channel"] == 0
-    ), "BEACON must receive the same foil config as the launcher"
 
     defaults = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
     assert [
@@ -480,10 +477,10 @@ def test_components_select_channels_over_local_defaults(
 
 @pytest.mark.parametrize("agent", ["beacon", "static"])
 @pytest.mark.parametrize("limits", [10.0, [6.0, 7.0, 8.0, 9.0, 10.0, 6.0, 7.0]])
-def test_joint_limits_reach_the_driver_agent_and_run_metadata(
+def test_joint_limits_reach_the_driver_and_run_metadata(
     tmp_path: Path, agent: str, limits: float | list[float]
 ) -> None:
-    """Bounds and action normalization use the same per-joint configuration."""
+    """Changing actuator limits preserves agent controls and records units."""
     config = _composed(f"agent={agent}")
     config["foil"]["max_angle_deg"] = limits
     run = build_run(config, output_dir=str(tmp_path))
@@ -491,14 +488,10 @@ def test_joint_limits_reach_the_driver_agent_and_run_metadata(
     expected = tuple(limits) if isinstance(limits, list) else (limits,) * 7
     assert foil["max_angle_deg"] == limits, "Preserve actuator limits"
     agent_config = run.process_configs[Agents.AGENT_0]["config"]
-    if agent == "beacon":
-        assert (
-            agent_config["foil"] == foil
-        ), "BEACON must use the driver's configuration"
-    else:
+    if agent == "static":
         assert agent_config["sine"]["bias"] == pytest.approx(
-            np.asarray(config["agent"]["pose_deg"]) / expected
-        ), "Normalize each static joint by its configured limit"
+            config["agent"]["action"]
+        ), "Static inputs must be independent of the actuator limits"
     assert (
         run.wandb_extras["foil"]["max_angle_deg"] == expected
     ), "Log the resolved limits"
@@ -660,7 +653,13 @@ def test_the_static_agent_run_reads_the_simulated_lift_to_drag(
     expected = _noisy_mean_lift_to_drag(
         shape_forces(
             config["simulation"]["sim_params"],
-            shape_payload(config["agent"]["pose_deg"]),
+            shape_payload(
+                JointActionMap(
+                    [5.0] * 7, action_mapping=action_mapping, wall_limit_mm=25.0
+                )
+                .decode(config["agent"]["action"])
+                .tolist()
+            ),
         )
     )
     run_dir = _run_in_simulation(
@@ -686,8 +685,10 @@ def test_the_static_agent_run_reads_the_simulated_lift_to_drag(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("action_mapping", ["independent", "sequential"])
 def test_a_beacon_run_records_poses_and_boundary_data(
     tmp_path: Path,
+    action_mapping: str,
 ) -> None:
     """A simulated BEACON run records each pose and writes boundary reports."""
     pytest.importorskip("neuralfoil")
@@ -697,6 +698,7 @@ def test_a_beacon_run_records_poses_and_boundary_data(
         "agent=beacon",
         "agent.budget=4",
         "agent.init_size=3",
+        f"+foil.action_mapping={action_mapping}",
     )
 
     records = [asdict(trial) for trial in read_trials(run_dir)]
@@ -739,7 +741,12 @@ def test_a_beacon_run_records_poses_and_boundary_data(
             assert record["scores"][output] == pytest.approx(
                 sum(readings) / len(readings)
             ), "Trial scores must match the full episode log"
-        for index, angle in enumerate(record["params"].values()):
+        controls = list(record["params"].values())
+        angles = JointActionMap(
+            [5.0] * 7, action_mapping=action_mapping, wall_limit_mm=25.0
+        ).decode(controls)
+        angles, _ = scale_into_wall(angles, 25.0)
+        for index, angle in enumerate(angles):
             readings = [
                 value
                 for event in episode_events
@@ -758,9 +765,14 @@ def test_a_beacon_run_records_poses_and_boundary_data(
         if key.endswith("/wall_scale")
     ]
     assert scales, "The actuator must log scaling factors during episodes"
-    assert all(
-        value == 1.0 for value in scales
-    ), "BEACON proposals must reach the actuator unchanged"
+    if action_mapping == "sequential":
+        assert all(
+            value == 1.0 for value in scales
+        ), "Sequential controls must produce feasible targets"
+    else:
+        assert all(
+            0.0 < value <= 1.0 for value in scales
+        ), "The receiver corrects independent targets when needed"
 
 
 @pytest.mark.integration
@@ -799,7 +811,7 @@ def test_repeatability_records_whole_episodes_with_standard_storage(
 
 
 def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
-    """Replay and reset interpret the pose with the same per-joint limits."""
+    """Replay keeps normalized inputs while the driver receives joint limits."""
     beacon_run = _beacon_folder(tmp_path)
     limits = [2, 3, 4, 5, 6, 7, 8]
     run = build_run(
@@ -811,13 +823,13 @@ def test_repeatability_uses_configured_joint_limits(tmp_path: Path) -> None:
         output_dir=str(tmp_path / "run"),
     )
     agent = run.process_configs[Agents.AGENT_0]["config"]
-    assert list(agent["max_angle_deg"]) == limits, "Use per-joint limits"
-    expected = [
-        angle / limit for angle, limit in zip(agent["pose_deg"], limits)
-    ]
+    assert (
+        run.process_configs[Nodes.FOIL]["config"]["max_angle_deg"] == limits
+    ), "Configure the actuator's per-joint limits"
+    expected = agent["action"]
     assert [
         events[0][1] for events in agent["events"].values()
-    ] == expected, "Convert the recorded physical pose to normalized actions"
+    ] == expected, "Replay the recorded normalized controls unchanged"
     assert (
         run.env_config["reset_spec"][3][0][1].data["values"] == expected
     ), "The reset reaches the same pose"
@@ -969,7 +981,7 @@ def test_warm_start_search_runs_through_the_simulated_channel(
     records = [
         {
             "trial_id": f"earlier_{i}",
-            "params": {f"joint_{j}": float(i) for j in range(1, 8)},
+            "params": {f"action_{j}": float(i) / 10 for j in range(1, 8)},
             "scores": {"lift_mn": 10.0 + i, "drag_mn": 2.0},
             "extra": {},
         }
@@ -1176,24 +1188,20 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
         ), "Each environment receives the filter windows from its own run"
 
 
+@pytest.mark.parametrize("action_mapping", ["independent", "sequential"])
 @pytest.mark.parametrize("agent_type", ["static", "repeatability"])
-def test_fixed_pose_resets_and_replay_invert_sequential_controls(
-    tmp_path: Path, agent_type: str
+def test_static_and_replay_keep_normalized_inputs_in_both_modes(
+    tmp_path: Path, agent_type: str, action_mapping: str
 ) -> None:
     """Reset movement and episode actions reach the same physical pose."""
-    overrides = [f"agent={agent_type}", "+foil.action_mapping=sequential"]
+    overrides = [
+        f"agent={agent_type}",
+        f"+foil.action_mapping={action_mapping}",
+    ]
     if agent_type == "repeatability":
         overrides.append(f"agent.beacon_run={_beacon_folder(tmp_path)}")
     run = build_run(_composed(*overrides), output_dir=str(tmp_path / "run"))
     agent = run.process_configs[Agents.AGENT_0]["config"]
-    foil = ActuatorConfigKstx06Plus.from_config(
-        run.process_configs[Nodes.FOIL]["config"]
-    )
-    mapper = JointActionMap(
-        np.asarray(foil.max_angle_deg),
-        action_mapping="sequential",
-        wall_limit_mm=foil.wall_limit_mm,
-    )
     if agent_type == "static":
         reset_action = agent["reset_options"]["reset_steps"][0][0][1].data[
             "values"
@@ -1202,12 +1210,8 @@ def test_fixed_pose_resets_and_replay_invert_sequential_controls(
     else:
         reset_action = run.env_config["reset_spec"][2][0][1].data["values"]
         episode_action = [events[0][1] for events in agent["events"].values()]
-    np.testing.assert_allclose(
-        mapper.decode(reset_action), agent["pose_deg"], atol=1e-8
-    )
-    np.testing.assert_allclose(
-        mapper.decode(episode_action), agent["pose_deg"], atol=1e-8
-    )
+    np.testing.assert_allclose(reset_action, agent["action"], atol=1e-8)
+    np.testing.assert_allclose(episode_action, agent["action"], atol=1e-8)
 
 
 @pytest.mark.parametrize("method", ["scale", "project"])

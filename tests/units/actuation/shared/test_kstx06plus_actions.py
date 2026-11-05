@@ -35,10 +35,6 @@ def test_every_action_has_a_feasible_target(
         np.abs(link_tip_mm(poses)[:, 1]) <= wall
     ), "Every complete action must satisfy tip clearance"
     np.testing.assert_allclose(mapper.decode(np.zeros(7)), 0, atol=1e-12)
-    for pose in poses:
-        np.testing.assert_allclose(
-            mapper.decode(mapper.encode(pose)), pose, atol=1e-8
-        )
 
 
 def test_later_controls_do_not_change_earlier_joint_choices() -> None:
@@ -58,22 +54,6 @@ def test_later_controls_do_not_change_earlier_joint_choices() -> None:
     assert not np.allclose(
         first / 10.0, first[0] / 10.0
     ), "The controls can choose different fractions of each joint's travel"
-
-
-def test_inverse_mapping_preserves_feasible_physical_poses() -> None:
-    """Search and replay can still request feasible physical poses."""
-    mapper = JointActionMap(
-        [10.0] * 7, action_mapping="sequential", wall_limit_mm=25.0
-    )
-    candidates = np.random.default_rng(23).uniform(-10, 10, (500, 7))
-    valid = candidates[np.abs(link_tip_mm(candidates)[:, 1]) <= 25.0]
-    assert len(valid) > 300, "Exercise varied feasible physical poses"
-    for pose in valid:
-        action = mapper.encode(pose).astype(np.float32)
-        assert np.all(np.abs(action) <= 1), "Encoded actions stay normalized"
-        np.testing.assert_allclose(mapper.decode(action), pose, atol=2e-6)
-    with pytest.raises(ValueError, match="wall_limit_mm"):
-        mapper.encode([10.0] * 7)
 
 
 @pytest.mark.parametrize("wall", [None, True, 0, -1, np.nan, np.inf])
