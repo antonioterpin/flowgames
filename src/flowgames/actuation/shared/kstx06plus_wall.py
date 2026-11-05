@@ -113,11 +113,11 @@ def project_into_wall(
     Returns:
         A new feasible pose, unchanged when the input already satisfies both
         constraints. The accepted correction is no larger than the feasible
-        starting correction, within the optimization tolerance.
+        starting correction, within the optimization tolerance. Failed solves
+        or invalid results fall back to the joint-clipped, scaled start pose.
 
     Raises:
         ValueError: If the input pose, clearance or joint limits are invalid.
-        RuntimeError: If optimization fails or its result fails validation.
     """
     pose = _validated_pose(joint_angles_deg, wall_limit_mm)
     limits = np.asarray(max_angle_deg, dtype=float)
@@ -168,17 +168,14 @@ def project_into_wall(
         or abs(_lateral_tip_mm(fitted)) > wall_limit_mm
         or objective(fitted) > objective(start) + _PROJECTION_TOLERANCE
     ):
-        raise RuntimeError(
-            "Pose projection failed; targets were not changed: "
-            f"{result.message}"
-        )
+        fitted = start
     return fitted
 
 
 class SoftWall:
     """Correct targets and log the applied scale or projection distance.
 
-    Valid poses remain unchanged. Failed projections return no target.
+    Valid poses remain unchanged. Failed projections fall back to scaling.
     """
 
     def __init__(
@@ -224,11 +221,9 @@ class SoftWall:
                 foil's degrees.
 
         Returns:
-            The corrected pose and its radial scale factor. A projection has
-            no scale factor and returns ``None``; unchanged poses return 1.
-
-        Raises:
-            RuntimeError: If projection fails; no replacement pose is returned.
+            The corrected pose and its radial scale factor. Projection mode
+            returns ``None`` for corrections, including scaling fallbacks;
+            unchanged poses return 1.
         """
         if self._wall_violation == "project":
             assert (

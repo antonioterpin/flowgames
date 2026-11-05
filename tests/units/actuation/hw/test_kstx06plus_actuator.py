@@ -1675,14 +1675,16 @@ def test_partial_command_projects_the_complete_pose(
     ), "The other joints must participate in projection"
 
 
-def test_projection_failure_leaves_hardware_targets_unchanged(
+def test_projection_failure_scales_the_complete_hardware_target(
     make_actuator: Callable[..., ActuatorKstx06Plus],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed solve rejects the command before changing any target."""
-    actuator = make_actuator(wall_violation="project", wall_limit_mm=25.0)
-    actuator.apply({0: 0.2})
-    before = dict(actuator._targets)
+    """A failed solve applies a scaled partial pose and waits for it."""
+    actuator = make_actuator(
+        max_angle_deg=10.0, wall_violation="project", wall_limit_mm=25.0
+    )
+    first = (0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0)
+    actuator.apply(_command(first, 10.0), wait=True)
     monkeypatch.setattr(
         wall_module,
         "minimize",
@@ -1691,9 +1693,15 @@ def test_projection_failure_leaves_hardware_targets_unchanged(
         ),
     )
 
-    with pytest.raises(RuntimeError, match="projection failed"):
-        actuator.apply(dict.fromkeys(NODES, 1.0))
+    actuator.apply({0: 1.0}, wait=True)
 
-    assert (
-        actuator._targets == before
-    ), "Failed projection must not update targets"
+    expected, factor = scale_into_wall((10.0, *first[1:]), 25.0)
+    assert factor < 1.0, "The complete pose must need scaling"
+    geometric_targets = [
+        actuator._targets[n] * sign for n, sign in zip(NODES, SIGNS)
+    ]
+    np.testing.assert_allclose(geometric_targets, expected, atol=1e-6)
+    np.testing.assert_allclose(actuator.get_feedback(), expected, atol=0.25)
+
+    actuator.apply(dict.fromkeys(NODES, 0.0), wait=True)
+    np.testing.assert_allclose(actuator.get_feedback(), np.zeros(7), atol=0.25)

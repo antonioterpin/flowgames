@@ -525,29 +525,35 @@ def test_projection_at_default_range_matches_hardware_geometry(
     np.testing.assert_allclose(twin.get_feedback(), expected, atol=1e-9)
 
 
-def test_partial_projection_and_failure_are_atomic_in_simulation(
+@pytest.mark.parametrize("fails", [False, True], ids=["projection", "fallback"])
+def test_partial_projection_and_fallback_in_simulation(
     make_twin: Callable[..., ActuatorSimKstx06Plus],
     monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
 ) -> None:
-    """Complete partial poses and preserve targets when projection fails."""
+    """Complete partial poses, falling back to scaling when projection fails."""
     twin = make_twin(
         max_angle_deg=10.0, wall_violation="project", wall_limit_mm=25.0
     )
     first = np.array([0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0])
     twin.apply(dict(enumerate(first / 10.0)))
+    if fails:
+        monkeypatch.setattr(
+            wall_module,
+            "minimize",
+            lambda *args, **kwargs: SimpleNamespace(
+                success=False, x=np.zeros(7), message="iteration limit"
+            ),
+        )
+        expected, factor = scale_into_wall((10.0, *first[1:]), 25.0)
+        assert factor < 1.0, "The complete pose must need scaling"
+    else:
+        expected = project_into_wall((10.0, *first[1:]), 25.0, np.full(7, 10.0))
+
     twin.apply({0: 1.0}, wait=True)
-    expected = project_into_wall((10.0, *first[1:]), 25.0, np.full(7, 10.0))
-    np.testing.assert_allclose(twin.get_feedback(), expected, atol=1e-9)
-    before = list(twin._targets)
-    monkeypatch.setattr(
-        wall_module,
-        "minimize",
-        lambda *args, **kwargs: SimpleNamespace(
-            success=False, x=np.zeros(7), message="iteration limit"
-        ),
-    )
 
-    with pytest.raises(RuntimeError, match="projection failed"):
-        twin.apply(dict.fromkeys(NODES, 1.0))
+    np.testing.assert_allclose(twin._targets, expected, atol=1e-6)
+    np.testing.assert_allclose(twin.get_feedback(), expected, atol=1e-6)
 
-    assert twin._targets == before, "Failed projection must not update targets"
+    twin.apply(dict.fromkeys(NODES, 0.0), wait=True)
+    np.testing.assert_allclose(twin.get_feedback(), np.zeros(7), atol=1e-9)

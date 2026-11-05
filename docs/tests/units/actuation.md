@@ -74,6 +74,6 @@ backends share. It is pure arithmetic, so no hardware or fake bus is needed.
 
 | File | What it tests |
 |---|---|
-| `shared/test_kstx06plus_projection.py` | Numerical Euclidean projection against an analytic reference, per-joint bounds, shared geometry, correction logging, and rejection of failed or infeasible optimizer results. |
+| `shared/test_kstx06plus_projection.py` | Numerical Euclidean projection against an analytic reference, per-joint bounds, shared geometry, correction logging, and feasible scaling fallback for failed, infeasible, or worse optimizer results. |
 | `shared/test_kstx06plus_wall.py` | Uniform pose scaling within the configured lateral tip limit, unchanged valid poses, mirrored poses, numerical tolerance and input validation. |
 | `shared/test_trajectory.py` | The online trajectory generator, one joint at a time: random target streams never break the velocity or acceleration limit, at several agent rates and tick lengths; the setpoint never leaves the range of the targets it was given; a fixed target is reached exactly, never passed, and held; a target change mid-move keeps velocity continuous and ends exactly on the new target; from rest, a fixed target follows the LSPB triangle or trapezoid; zero, negative or non-finite limits are refused |

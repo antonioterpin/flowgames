@@ -1099,7 +1099,7 @@ def test_wall_violation_method_reaches_the_actuator(
     local.write_text(f"kstx06plus:\n  wall_violation: {method}\n")
     monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
 
-    run = build_run(_composed("agent=oracle"), output_dir=str(tmp_path))
+    run = build_run(_composed("agent=static"), output_dir=str(tmp_path))
 
     assert (
         run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
@@ -1115,7 +1115,7 @@ def test_component_wall_violation_overrides_machine_default(
     local.write_text("kstx06plus:\n  wall_violation: scale\n")
     monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
     run = build_run(
-        _composed("agent=oracle", f"+foil.wall_violation={method}"),
+        _composed("agent=static", f"+foil.wall_violation={method}"),
         output_dir=str(tmp_path),
     )
     assert (

@@ -131,10 +131,10 @@ def test_invalid_joint_limits_are_rejected(limits: list[float]) -> None:
         "worse-distance",
     ],
 )
-def test_failed_or_invalid_optimizer_results_are_rejected(
+def test_failed_or_invalid_optimizer_results_fall_back_to_scaling(
     monkeypatch: pytest.MonkeyPatch, success: bool, result_pose: np.ndarray
 ) -> None:
-    """Do not trust solver success without checking its result independently."""
+    """An unusable solve returns a feasible scaled pose without aborting."""
     monkeypatch.setattr(
         wall,
         "minimize",
@@ -142,17 +142,53 @@ def test_failed_or_invalid_optimizer_results_are_rejected(
             success=success, x=result_pose, message="test optimizer result"
         ),
     )
-    with pytest.raises(RuntimeError, match="Pose projection failed"):
-        wall.project_into_wall(POSE, WALL_MM, LIMITS)
+    requested = POSE.copy()
+    fitted = wall.project_into_wall(requested, WALL_MM, LIMITS)
+    scaled, _ = wall.scale_into_wall(requested, WALL_MM)
+
+    np.testing.assert_allclose(fitted, scaled, atol=1e-6)
+    assert abs(link_tip_mm(fitted)[1]) <= WALL_MM, "Respect tip clearance"
+    assert np.all(np.abs(fitted) <= LIMITS), "Respect each joint limit"
+    np.testing.assert_array_equal(requested, POSE)
 
 
+def test_projection_fallback_clips_joint_limits_before_scaling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback respects unequal joint limits even for out-of-range poses."""
+    monkeypatch.setattr(
+        wall,
+        "minimize",
+        lambda *args, **kwargs: SimpleNamespace(
+            success=False, x=POSE, message="iteration limit"
+        ),
+    )
+    limits = np.array([3.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+    fitted = wall.project_into_wall(POSE, 12.0, limits)
+    scaled, _ = wall.scale_into_wall(np.clip(POSE, -limits, limits), 12.0)
+
+    np.testing.assert_allclose(fitted, scaled, atol=1e-6)
+    assert abs(link_tip_mm(fitted)[1]) <= 12.0, "Respect tip clearance"
+    assert np.all(np.abs(fitted) <= limits), "Respect each joint limit"
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["projection", "fallback"])
 def test_projection_logs_a_correction_distance_without_a_scale_factor(
     monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
 ) -> None:
     """A nonuniform correction must not be reported as radial scaling."""
     log = MagicMock()
     monkeypatch.setattr(wall, "log_value", log)
     monkeypatch.setattr(wall.logging_state, "episode_start_time", 0.0)
+    if fails:
+        monkeypatch.setattr(
+            wall,
+            "minimize",
+            lambda *args, **kwargs: SimpleNamespace(
+                success=False, x=np.zeros(7), message="iteration limit"
+            ),
+        )
     handler = wall.SoftWall(
         "foil",
         WALL_MM,

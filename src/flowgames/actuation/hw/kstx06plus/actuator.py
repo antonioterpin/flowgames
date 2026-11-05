@@ -729,8 +729,7 @@ class ActuatorKstx06Plus(Actuator):
 
         Raises:
             RuntimeError: If a fault was latched; every later call raises
-                too, so the controller ends the run with ``fatal()``. Also
-                raised on projection failure, without changing any target.
+                too, so the controller ends the run with ``fatal()``.
             ValueError: If a key names no joint.
         """
         self._raise_if_faulted()

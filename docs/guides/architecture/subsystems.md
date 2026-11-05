@@ -99,9 +99,10 @@ the tip constraint.
 
 Projection starts from a feasible scaled pose and finds a local solution
 with bounded optimization. Failed solves, infeasible results and corrections
-worse than the feasible starting pose reject the command and preserve the
-existing targets. Partial commands include
-existing targets before correction; `wait=True` waits for corrected targets.
+worse than the feasible starting pose fall back to that scaled pose, keeping
+the run active while respecting joint limits and tip clearance. Partial
+commands include existing targets before correction; `wait=True` waits for
+corrected targets.
 These constraints apply to the final link tip at each target pose.
 
 During an episode, projection logs `<name>/wall_correction_deg`; scaling logs

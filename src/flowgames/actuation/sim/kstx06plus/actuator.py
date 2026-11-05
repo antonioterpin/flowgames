@@ -139,7 +139,6 @@ class ActuatorSimKstx06Plus(ActuatorSim):
 
         Raises:
             ValueError: If a key names no joint; then nothing is changed.
-            RuntimeError: If projection fails; targets remain unchanged.
         """
         targets = self._to_targets(command)
         with self._state:
