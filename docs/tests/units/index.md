@@ -35,7 +35,7 @@ derivable from the module path it exercises -- see
 | [Actuation](actuation.md) | Cross-backend contracts, CAN protocol, device drivers, bus and channel discovery, hardware smoke tests |
 | [Torque Sensor](torque-sensor.md) | Sensor config, publisher and launcher, GSV3 hardware sensor, simulated sensor |
 | [Load Cell](loadcell.md) | Lift/drag load cell config, factory, publisher and launcher, CAN protocol, driver and operator tool |
-| [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver |
+| [Vision](vision.md) | Camera configuration, factory pattern, image publisher, laser-triggered driver, the network camera (one stream connection, episode images and videos) |
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup, trajectory replay |
 | [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake-coupled), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |

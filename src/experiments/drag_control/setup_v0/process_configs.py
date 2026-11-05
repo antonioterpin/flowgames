@@ -23,8 +23,8 @@ from experiments.shared.agent_spec import resolve_agent_launcher
 from experiments.shared.composition import load_shared_config
 from experiments.shared.node_configs import (
     load_filter_bank_config,
-    load_vision_config,
-    resolve_vision_config_demand,
+    load_piv_camera_config,
+    resolve_camera_demand,
 )
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import parse_sine
@@ -89,13 +89,13 @@ def build_process_configs(
         A mapping from node/agent name to its process config dict (type,
         launch function name, and config payload), ready to launch.
     """
-    vision_config = load_vision_config(
+    vision_config = load_piv_camera_config(
         estimator=estimator,
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
         overrides=vision_overrides,
     )
-    vision_config, vision_required = resolve_vision_config_demand(
+    vision_config, vision_required = resolve_camera_demand(
         vision_config, flow_required=Topics.VISION_FLOW in observations
     )
     flow_shape = (

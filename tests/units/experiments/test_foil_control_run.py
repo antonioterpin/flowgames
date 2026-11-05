@@ -31,6 +31,8 @@ from experiments.foil_control.setup_v1.run import (
 )
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
+from experiments.shared.isolated_run import free_ports
+from experiments.shared.node_configs import load_network_camera_config
 from flowgames.actuation.kstx06plus.actions import JointActionMap
 from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.kstx06plus.sim.actuator import shape_payload
@@ -581,6 +583,22 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
             GOGGLES_SOCKET=str(Path(socket_dir) / "goggles.sock"),
             PYTHONUNBUFFERED="1",
         )
+        names = (
+            "ENVIRONMENT",
+            "FOIL",
+            "LOADCELL",
+            "PROPELLERS",
+            "NETWORK_CAMERA",
+            "AGENT_RPC",
+        )
+        env.update(
+            {
+                f"FLOWGAMES_{name}_PORT": str(port)
+                for name, port in zip(
+                    names, free_ports(len(names)), strict=True
+                )
+            }
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -1016,6 +1034,117 @@ def test_warm_start_search_runs_through_the_simulated_channel(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
     _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(trials))
+
+
+def test_a_run_has_no_camera_unless_it_asks(tmp_path: Path) -> None:
+    """Off by default: no camera process, command topic or network node."""
+    run = build_run(_composed("agent=static"), output_dir=str(tmp_path))
+
+    assert Nodes.NETWORK_CAMERA not in run.process_configs, "No camera process"
+    assert (
+        Nodes.NETWORK_CAMERA not in run.env_config["command_topics"]
+    ), "Nothing to command"
+    assert (
+        Nodes.NETWORK_CAMERA not in run.network_config.nodes
+    ), "No camera node"
+
+
+@pytest.mark.parametrize("mode", ["image", "video"])
+def test_network_camera_mode_runs_the_recording_node(
+    tmp_path: Path, mode: str
+) -> None:
+    """network_camera.mode: its node, its commands, its media in the run.
+
+    30 s into each episode by default; a video's clips into the run's
+    videos/network_camera.
+    """
+    out = tmp_path / "2026-10-30_17-00-00"
+
+    run = build_run(
+        _composed("agent=static", f"network_camera.mode={mode}"),
+        output_dir=str(out),
+    )
+
+    network_camera = run.process_configs[Nodes.NETWORK_CAMERA]
+    assert (
+        network_camera["launch_fn_name"] == "launch_camera"
+    ), f"{network_camera}"
+    assert network_camera["config"] == load_network_camera_config(
+        mode=mode,
+        capture_at_s=30.0,
+        video_dir=str(out / "videos" / "network_camera"),
+    ), f"Got {network_camera['config']}"
+    assert (
+        run.env_config["command_topics"].get(Nodes.NETWORK_CAMERA)
+        == Topics.NETWORK_CAMERA_CMD
+    ), "The environment commands the camera"
+    assert (
+        Nodes.NETWORK_CAMERA in run.network_config.nodes
+    ), "The camera is a node"
+
+
+def test_an_unknown_camera_mode_is_refused(tmp_path: Path) -> None:
+    """none, image or video: anything else is named, before a run starts."""
+    with pytest.raises(ValueError, match=r"camera\.mode"):
+        build_run(
+            _composed("agent=static", "network_camera.mode=photo"),
+            output_dir=str(tmp_path),
+        )
+
+
+def test_image_mode_needs_the_runs_storage(tmp_path: Path) -> None:
+    """The images are kept by the run's storage: without it, refused."""
+    with pytest.raises(ValueError, match=r"storage\.enabled"):
+        build_run(
+            _composed(
+                "agent=static",
+                "network_camera.mode=image",
+                "storage.enabled=false",
+            ),
+            output_dir=str(tmp_path),
+        )
+
+
+@pytest.mark.integration
+def test_a_run_with_the_camera_keeps_an_image_of_each_episode(
+    tmp_path: Path,
+) -> None:
+    """Save one network-camera image two seconds into each episode.
+
+    The camera is the network camera model's synthetic stand-in, through
+    the vision node, the run's storage keeping each episode's image.
+    """
+    pytest.importorskip("neuralfoil")
+
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=static",
+        "network_camera.mode=image",
+        "network_camera.capture_at_s=2",
+    )
+
+    images = sorted(
+        p.name for p in (run_dir / "images" / "network_camera").iterdir()
+    )
+    assert images == ["0000.jpg", "0001.jpg"], f"One per episode: {images}"
+
+
+def test_camera_settings_are_overridden_per_component(tmp_path: Path) -> None:
+    """The selected camera and its rate come from the component config."""
+    config = _composed(
+        "network_camera.mode=image",
+        "+network_camera.camera_config.url=srt://camera-b:8500",
+        "+network_camera.camera_config.frame_rate=3",
+    )
+    network_camera = build_run(
+        config, output_dir=str(tmp_path)
+    ).process_configs[Nodes.NETWORK_CAMERA]["config"]
+    assert (
+        network_camera["camera_config"]["url"] == "srt://camera-b:8500"
+    ), "Component URL reaches the device"
+    assert (
+        network_camera["sampling_hz"]["image"] == 3.0
+    ), "Capture scheduling follows the configured frame rate"
 
 
 @pytest.mark.integration

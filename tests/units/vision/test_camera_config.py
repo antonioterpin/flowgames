@@ -18,6 +18,7 @@ import pytest
 import flowgames.vision.camera as camera_module
 from flowgames.vision.camera import (
     CameraConfig,
+    NetworkCameraConfig,
     TriggeredCameraConfig,
     get_camera_config_from_dict,
 )
@@ -64,6 +65,54 @@ def test_dispatch_optolution_yields_triggered_config(
     assert cfg.laser_freq == 2, "Laser frequency was not preserved."
     assert cfg.laser_ener_percent == 75, "Laser energy was not preserved."
     assert cfg.laser_interf == 3, "Laser interface timing was not preserved."
+
+
+def test_dispatch_network_yields_network_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On hardware the network model parses with its stream's settings."""
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
+    cfg = get_camera_config_from_dict(
+        {
+            "camera_model": "network",
+            "url": "srt://10.0.0.2:8500?latency=200000",
+            "timeout_s": 12.0,
+            "skip_s": 2.0,
+            "reconnect_s": 3.0,
+            "image_width": 1280,
+            "image_height": 720,
+        }
+    )
+    assert isinstance(
+        cfg, NetworkCameraConfig
+    ), f"Expected a network camera config, got {type(cfg).__name__}."
+    assert (
+        cfg.url == "srt://10.0.0.2:8500?latency=200000"
+    ), "URL was not preserved."
+    assert cfg.timeout_s == 12.0, "Timeout was not preserved."
+    assert cfg.skip_s == 2.0, "The stale start skipped was not preserved."
+    assert cfg.reconnect_s == 3.0, "The reconnect wait was not preserved."
+    assert cfg.frame_rate == 1, "A network camera decodes a frame a second."
+
+
+def test_dispatch_network_in_simulation_skips_its_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In simulation the network model's fields ride along unvalidated."""
+    monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", False)
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+
+    cfg = get_camera_config_from_dict(
+        {"camera_model": "network", "url": "", "timeout_s": 2.0}
+    )
+
+    assert type(cfg) is CameraConfig, (
+        "simulation must parse the base config, got" f" {type(cfg).__name__}"
+    )
+    assert (
+        not log.warning.called
+    ), "the network model's fields must not warn as unknown keys"
 
 
 def test_unknown_camera_config_key_warns(

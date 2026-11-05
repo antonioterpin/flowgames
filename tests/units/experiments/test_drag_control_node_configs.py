@@ -30,7 +30,7 @@ from experiments.drag_control.setup_v1.process_configs import (
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.node_configs import (
     load_filter_bank_config,
-    load_vision_config,
+    load_piv_camera_config,
 )
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.environment.types import INJECTED_KEYS_KEY
@@ -49,7 +49,7 @@ def _compose(
     Returns:
         The composed vision-node config dict.
     """
-    return load_vision_config(
+    return load_piv_camera_config(
         estimator=estimator,
         image_topic="vision.images",
         flow_topic="vision.flow",
@@ -550,7 +550,7 @@ def _spawned_vision_config(
         The composed config plus the keys the environment injects at
         process spawn (name, command/info topics, run metadata).
     """
-    config = load_vision_config(
+    config = load_piv_camera_config(
         estimator="dis_jax",
         image_topic=network.Topics.VISION_IMAGES,
         flow_topic=network.Topics.VISION_FLOW,

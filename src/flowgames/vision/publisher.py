@@ -37,6 +37,9 @@ VALID_CMDS = [
 class ImagePublisher(ComponentNode):
     """A TinyROS node that publishes images from the camera."""
 
+    # Acquire pairs for flow estimation or single frames for logging.
+    frames_per_grab: int = 2
+
     def __init__(
         self,
         *,
@@ -74,6 +77,7 @@ class ImagePublisher(ComponentNode):
         self.pub_images = pub_images
         self.pub_flow = pub_flow
         self.pub_seeding_density = pub_seeding_density
+        self.frames_per_grab = int(config.get("frames_per_grab", 2))
         # Whether compute_flow serves the sim camera's known flow instead of
         # estimating (set for real in _init_flow_estimator).
         self._ground_truth_flow = False
@@ -92,7 +96,9 @@ class ImagePublisher(ComponentNode):
         self._camera_running = False
         self._camera_worker: threading.Thread | None = None
         self._camera_lock = threading.Lock()
-        self._latest_image_pair: tuple[np.ndarray, np.ndarray] | None = None
+        # The latest grab: an image pair, or one frame (frames_per_grab 1).
+        self._latest_images: tuple[np.ndarray, ...] | None = None
+        self._acquired_at: float | None = None
         # Monotonic counter bumped each time the worker stores a fresh pair, so
         # the publish loop can tell a new frame from a buffered (stale) one.
         self._frame_seq = 0
@@ -198,7 +204,10 @@ class ImagePublisher(ComponentNode):
         self._summary_logger.info("Started camera acquisition worker.")
 
     def _camera_read_loop(self) -> None:
-        """Continuously read images and keep the latest pair in memory."""
+        """Continuously read images and keep the latest grab in memory.
+
+        A grab is an image pair, or one frame when ``frames_per_grab`` is 1.
+        """
         try:
             self.camera.start()
         except Exception as e:
@@ -213,46 +222,56 @@ class ImagePublisher(ComponentNode):
             return
         counter = 0
         last_pair_t = 0.0
+        pairs = self.frames_per_grab == 2
+        grab = "image pair" if pairs else "image"
+        labels = ("image1", "image2") if pairs else ("image",)
         while self._camera_running and not self.stopping:
             counter += 1
             try:
-                t_g1 = time.perf_counter()
-                image1 = self.camera.grab_image()
-                t_g2 = time.perf_counter()
-                image2 = self.camera.grab_image()
-                t_done = time.perf_counter()
-                if last_pair_t > 0.0 and t_done - last_pair_t > 0.15:
-                    self._episodic_logger.warning(
-                        f"camera pair dt {1000 * (t_done - last_pair_t):.0f}ms"
-                        f" (grab1 {1000 * (t_g2 - t_g1):.0f}ms,"
-                        f" grab2 {1000 * (t_done - t_g2):.0f}ms)"
-                    )
-                last_pair_t = t_done
+                timestamps = [time.perf_counter()]
+                captured = []
+                for _ in range(self.frames_per_grab):
+                    captured.append(self.camera.grab_image())
+                    timestamps.append(time.perf_counter())
+                images = tuple(captured)
+                if pairs:
+                    t_g1, t_g2, t_done = timestamps
+                    if last_pair_t > 0.0 and t_done - last_pair_t > 0.15:
+                        self._episodic_logger.warning(
+                            "camera pair dt"
+                            f" {1000 * (t_done - last_pair_t):.0f}ms"
+                            f" (grab1 {1000 * (t_g2 - t_g1):.0f}ms,"
+                            f" grab2 {1000 * (t_done - t_g2):.0f}ms)"
+                        )
+                    last_pair_t = t_done
             except Exception as e:
                 if self._camera_running and not self.stopping:
                     with self._camera_lock:
                         self._last_acquisition_error = str(e)
                     self._episodic_logger.warning(
-                        "Camera worker failed to grab image pair number"
+                        f"Camera worker failed to grab {grab} number"
                         f" {counter}: {e}"
                     )
                 continue
 
-            if image1 is None or image2 is None:
-                missing = (
-                    f"image1 is {'not ' if image1 is not None else ''}None, "
-                    f"image2 is {'not ' if image2 is not None else ''}None"
+            frames = tuple(image for image in images if image is not None)
+            if len(frames) < len(images):
+                missing = ", ".join(
+                    f"{label} is {'not ' if image is not None else ''}None"
+                    for label, image in zip(labels, images, strict=True)
                 )
                 with self._camera_lock:
                     self._last_acquisition_error = missing
                 self._episodic_logger.warning(
-                    f"Camera worker failed to grab image pair number {counter}:"
+                    f"Camera worker failed to grab {grab} number {counter}:"
                     f" {missing}."
                 )
                 continue
 
             with self._camera_lock:
-                self._latest_image_pair = (image1, image2)
+                self._latest_images = frames
+                # A pair is eligible only if its first frame is recent enough.
+                self._acquired_at = timestamps[1]
                 self._frame_seq += 1
                 self._last_acquisition_error = None
 
@@ -543,25 +562,30 @@ class ImagePublisher(ComponentNode):
 
     def get_image_snapshot(
         self,
-    ) -> tuple[int, np.ndarray | None, np.ndarray | None]:
-        """Read a pair and its sequence atomically without copying frames."""
-        with self._camera_lock:
-            if self._latest_image_pair is None:
-                return self._frame_seq, None, None
-            return self._frame_seq, *self._latest_image_pair
+    ) -> tuple[int, tuple[np.ndarray | None, ...], float | None]:
+        """Read frames, sequence, and acquisition time under one lock.
 
-    def get_images(self) -> tuple[np.ndarray | None, np.ndarray | None]:
-        """Get the latest image pair captured by the background camera worker.
-
-        Returns:
-            A tuple of two images (image1, image2). If one of the images could
-            not be grabbed, None is returned in its place.
+        The timestamp uses ``perf_counter`` immediately after the first
+        frame's grab returns. It is None before the first successful grab.
         """
         with self._camera_lock:
-            if self._latest_image_pair is None:
-                return None, None
-            image1, image2 = self._latest_image_pair
-            return image1, image2
+            images = self._latest_images
+            if images is None:
+                images = (None,) * self.frames_per_grab
+            return self._frame_seq, images, self._acquired_at
+
+    def get_images(self) -> tuple[np.ndarray | None, ...]:
+        """Get the latest grab captured by the background camera worker.
+
+        Returns:
+            One image per frame of a grab: (image1, image2) for a pair, or
+            (image,) when ``frames_per_grab`` is 1. Before the first grab,
+            None is returned in each place.
+        """
+        with self._camera_lock:
+            if self._latest_images is None:
+                return (None,) * self.frames_per_grab
+            return self._latest_images
 
     def latest_seq(self) -> int:
         """Sequence number of the latest grabbed pair (bumped per fresh frame).
@@ -940,6 +964,23 @@ class ImagePublisher(ComponentNode):
 
         except Exception as e:
             self._summary_logger.error(f"Failed to stop ImagePublisher: {e}")
+
+    def on_cmd(self, cmd_dict: dict) -> None:
+        """Tell the camera where episodes start and stop, then handle the cmd.
+
+        The camera hears an episode's stop before the node moves on to the
+        next episode's number, and its start once the node has started it,
+        so both carry the episode's own number.
+
+        Args:
+            cmd_dict: The command, as received.
+        """
+        command = FlowGamesCmd.from_dict(cmd_dict).command
+        if command == "stop_episode":
+            self.camera.stop_episode()
+        super().on_cmd(cmd_dict)
+        if command == "start_episode":
+            self.camera.start_episode(self.episode_number)
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle image-publisher specific commands.

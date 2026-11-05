@@ -10,6 +10,7 @@ from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
+from flowgames.vision.camera_launcher import launch_camera
 
 
 def _launch_camera(*args: Any, **kwargs: Any) -> None:
@@ -59,6 +60,7 @@ launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": _launch_beacon_agent,
     "launch_ldmax_analysis_agent": launch_ldmax_analysis_agent,
+    "launch_camera": launch_camera,
     "launch_replay_agent": launch_replay_agent,
     "launch_oracle_agent": launch_oracle_agent,
 }

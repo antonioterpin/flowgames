@@ -24,8 +24,8 @@ from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import MotorLayout
 from experiments.shared.node_configs import (
     load_filter_bank_config,
-    load_vision_config,
-    resolve_vision_config_demand,
+    load_piv_camera_config,
+    resolve_camera_demand,
 )
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import parse_sine
@@ -110,13 +110,13 @@ def build_process_configs(
         Mapping from node name to its process config (motors, vision,
         torque, filter bank, and the selected agent).
     """
-    vision_config = load_vision_config(
+    vision_config = load_piv_camera_config(
         estimator=estimator,
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
         overrides=vision_overrides,
     )
-    vision_config, vision_required = resolve_vision_config_demand(
+    vision_config, vision_required = resolve_camera_demand(
         vision_config, flow_required=Topics.VISION_FLOW in observations
     )
     flow_shape = (

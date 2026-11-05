@@ -13,6 +13,9 @@ from flowgames.utils import EPS
 from flowgames.validation import is_number
 from flowgames.vision.flow_diagnostics import validate_flow_diagnostics
 
+# The file formats full images can be logged in.
+LOG_FULL_FORMATS = ("png", "jpg", "jpeg")
+
 REQUIRED_CONFIG_KEYS: list[str] = [
     "name",
     "command_topic",
@@ -79,11 +82,14 @@ def resolve_stream_controls(
             else None
         ),
     }
+    # One full image an episode (log_full_at_s) also needs the image stream.
+    log_full_at_image = config.get("log_full_at_s", {}).get("image")
     stream_active = {
         "image": (
             publish_enabled["image"]
             or log_enabled["image"]
             or log_full_s["image"] is not None
+            or log_full_at_image is not None
         ),
         "flow": (
             publish_enabled["flow"]
@@ -348,6 +354,8 @@ def _check_scalar_settings(config: dict) -> None:
             "'first_image_pair_timeout_s' must be a positive finite number "
             "of seconds."
         )
+    if not isinstance(config.get("first_image_optional", False), bool):
+        raise ValueError("'first_image_optional' must be a boolean.")
 
     warmup_iters = config.get("warmup_iters", 5)
     if not isinstance(warmup_iters, int) or warmup_iters <= 0:
@@ -438,6 +446,37 @@ def _check_stream_toggles(config: dict) -> None:
             )
     if not isinstance(config.get("log_full_wandb", True), bool):
         raise ValueError("'log_full_wandb' must be a boolean.")
+    _check_log_full_at_s(config.get("log_full_at_s", {}))
+    if config.get("log_full_format", "png") not in LOG_FULL_FORMATS:
+        raise ValueError(
+            f"'log_full_format' must be one of {', '.join(LOG_FULL_FORMATS)},"
+            f" got {config.get('log_full_format')!r}."
+        )
+
+
+def _check_log_full_at_s(log_full_at: object) -> None:
+    """Check the time into each episode its full image is logged at.
+
+    Args:
+        log_full_at: The config's ``log_full_at_s`` table.
+
+    Raises:
+        ValueError: If it is not a dict, names a stream other than
+            ``image``, or holds anything but null or a time of 0 or more.
+    """
+    if not isinstance(log_full_at, dict):
+        raise ValueError("'log_full_at_s' must be a dict when specified.")
+    for key, value in log_full_at.items():
+        if key != "image":
+            raise ValueError(
+                f"Invalid key {key!r} in 'log_full_at_s'. The allowed key is"
+                " 'image'."
+            )
+        if value is not None and (not is_number(value) or value < 0):
+            raise ValueError(
+                f"'log_full_at_s.{key}' must be null or a time of 0 or more"
+                f" (seconds into each episode), got {value!r}."
+            )
 
 
 def _check_stream_topics(
@@ -573,6 +612,46 @@ def _check_sampling_rates(config: dict, stream_active: dict[str, bool]) -> None:
                 f"Stream '{stream}' is active but no rate is provided in"
                 " 'sampling_hz'."
             )
+
+
+def _check_frames_per_grab(
+    config: dict, stream_active: dict[str, bool]
+) -> None:
+    """Check that a grab is a pair, or one frame where pairs are not needed.
+
+    Args:
+        config: User config dict (camera, laser, topics, etc).
+        stream_active: Which streams are active, keyed by stream name.
+
+    Raises:
+        ValueError: If ``frames_per_grab`` is neither 1 nor 2, or is 1 with
+            flow or seeding density active or the image stream published:
+            those work on image pairs.
+    """
+    frames_per_grab = config.get("frames_per_grab", 2)
+    if (
+        not isinstance(frames_per_grab, int)
+        or isinstance(frames_per_grab, bool)
+        or frames_per_grab not in (1, 2)
+    ):
+        raise ValueError(
+            "'frames_per_grab' must be 1 or 2 (one frame or an image pair a "
+            f"grab), got {frames_per_grab!r}."
+        )
+    if frames_per_grab == 2:
+        return
+    for stream in ("flow", "seeding_density"):
+        if stream_active[stream]:
+            raise ValueError(
+                f"'frames_per_grab' is 1, but {stream} streams need image "
+                "pairs."
+            )
+    publish_enabled, _, _, _ = resolve_stream_controls(config)
+    if publish_enabled["image"]:
+        raise ValueError(
+            "'frames_per_grab' is 1, but the image topic carries pairs: log "
+            "the frames ('log', 'log_full_s') instead of publishing them."
+        )
 
 
 def _check_flow_settings(config: dict, stream_active: dict[str, bool]) -> None:
@@ -752,6 +831,7 @@ def input_checks(config: dict, network_config: TinyNetworkConfig) -> None:
     _check_scalar_settings(config)
     _check_stream_toggles(config)
     stream_active = _check_stream_topics(config, pubs)
+    _check_frames_per_grab(config, stream_active)
     _check_sampling_rates(config, stream_active)
     _check_flow_settings(config, stream_active)
     _check_seeding_settings(config, stream_active)

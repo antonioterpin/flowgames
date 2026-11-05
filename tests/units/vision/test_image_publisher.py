@@ -253,7 +253,7 @@ def test_get_images_returns_pair(
 
     # Seed the latest pair directly (the camera worker is not started with
     # autostart=False); this exercises get_images' return contract.
-    pub._latest_image_pair = (
+    pub._latest_images = (
         np.zeros((256, 256), dtype=np.uint8),
         np.zeros((256, 256), dtype=np.uint8),
     )
@@ -564,7 +564,8 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     pub.stopping = False
     pub._camera_running = True
     pub._camera_lock = threading.Lock()
-    pub._latest_image_pair = None
+    pub._latest_images = None
+    pub._acquired_at = None
     pub._frame_seq = 0
     pub._camera_worker_error = None
     pub._last_acquisition_error = None
@@ -611,14 +612,39 @@ def test_camera_read_loop_stores_each_grabbed_pair() -> None:
 
     assert camera.start_calls == 1, "The loop must start acquisition once"
     assert (
-        pub._latest_image_pair is not None
+        pub._latest_images is not None
     ), "A grabbed pair must land in the buffer."
-    stored_first, stored_second = pub._latest_image_pair
+    stored_first, stored_second = pub._latest_images
     np.testing.assert_array_equal(stored_first, first)
     np.testing.assert_array_equal(stored_second, second)
     assert (
         pub._frame_seq == 1
     ), f"A stored pair must bump the sequence, got {pub._frame_seq}"
+
+
+@pytest.mark.parametrize("frames_per_grab", [1, 2])
+def test_snapshot_keeps_the_first_frame_acquisition_time(
+    monkeypatch: pytest.MonkeyPatch, frames_per_grab: int
+) -> None:
+    """Buffering and a later second frame must not advance capture time."""
+    frames: list[object] = [np.full((4, 4), i) for i in range(frames_per_grab)]
+    pub = _read_loop_publisher(_ScriptedCamera(frames))
+    pub.frames_per_grab = frames_per_grab
+    timestamps = iter([129.8, 129.9, 130.1][: frames_per_grab + 1])
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.time.perf_counter", lambda: next(timestamps)
+    )
+
+    pub._camera_read_loop()
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.time.perf_counter", lambda: 131.0
+    )
+    sequence, images, acquired_at = pub.get_image_snapshot()
+
+    assert sequence == 1, "The timestamp must describe the completed grab."
+    assert acquired_at == 129.9, "Capture time belongs to the first frame."
+    for image, frame in zip(images, frames, strict=True):
+        assert image is frame, "The timestamp must travel with its frames."
 
 
 def test_camera_read_loop_keeps_going_after_a_grab_failure() -> None:
@@ -638,7 +664,7 @@ def test_camera_read_loop_keeps_going_after_a_grab_failure() -> None:
 
     assert pub._frame_seq == 1, "Only the successful iteration may count"
     assert (
-        pub._latest_image_pair is not None
+        pub._latest_images is not None
     ), "The retry after a failed grab must still store its pair."
     warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
     assert (
@@ -711,7 +737,7 @@ def test_camera_read_loop_discards_an_incomplete_pair(
 
     pub._camera_read_loop()
 
-    assert pub._latest_image_pair is None, "An incomplete pair must be dropped"
+    assert pub._latest_images is None, "An incomplete pair must be dropped"
     assert pub._frame_seq == 0, (
         "An incomplete pair must be dropped, not published, got"
         f" {pub._frame_seq}"
@@ -738,6 +764,131 @@ def test_camera_read_loop_does_not_start_when_already_stopping() -> None:
         "A worker launched during shutdown must store nothing, got"
         f" {pub._frame_seq}"
     )
+
+
+def test_episode_commands_mark_the_cameras_episodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The camera hears each episode's start, numbered, and its stop.
+
+    The stop reaches it before the node moves on to the next episode's
+    number, so both marks carry the episode they belong to.
+    """
+    marks: list[tuple[str, int]] = []
+    pub = object.__new__(ImagePublisher)
+    pub.info_topic = "system.info"
+    pub.name = "netcam"
+    pub.episode_number = 7
+    pub.publish = MagicMock(return_value=[])  # type: ignore[method-assign]
+    pub.set_loggers = MagicMock()  # type: ignore[method-assign]
+    pub.camera = MagicMock()  # type: ignore[assignment]
+    pub.camera.start_episode.side_effect = lambda n: marks.append(("start", n))
+    pub.camera.stop_episode.side_effect = lambda: marks.append(
+        ("stop", pub.episode_number)
+    )
+    monkeypatch.setattr(
+        "flowgames.component.start_episode_logging", MagicMock()
+    )
+    monkeypatch.setattr("flowgames.component.stop_episode_logging", MagicMock())
+
+    pub.on_cmd(
+        {"command": "start_episode", "data": {"episode_start_time": 1.0}}
+    )
+    pub.on_cmd({"command": "stop_episode"})
+
+    assert marks == [
+        ("start", 7),
+        ("stop", 7),
+    ], f"Episode 7's start and stop, got {marks}"
+    assert pub.episode_number == 8, "Then the node moves on to episode 8"
+
+
+def test_camera_read_loop_grabs_one_frame_at_a_time_when_asked() -> None:
+    """Single-frame acquisition: each grab is one frame, stored alone."""
+    first = np.full((4, 4), 1, dtype=np.uint8)
+    second = np.full((4, 4), 2, dtype=np.uint8)
+    camera = _ScriptedCamera([first, second])
+    pub = _read_loop_publisher(camera)
+    pub.frames_per_grab = 1
+
+    pub._camera_read_loop()
+
+    assert (
+        pub._frame_seq == 2
+    ), f"Each frame is a grab of its own, got {pub._frame_seq}"
+    images = pub.get_images()
+    assert len(images) == 1, f"One frame per grab, got {len(images)}"
+    np.testing.assert_array_equal(images[0], second)
+
+
+@pytest.mark.parametrize(
+    ("frames_per_grab", "warned"),
+    [pytest.param(2, True, id="pair"), pytest.param(1, False, id="single")],
+)
+def test_only_a_slow_pair_is_warned_about(
+    monkeypatch: pytest.MonkeyPatch, frames_per_grab: int, warned: bool
+) -> None:
+    """The pair timing warning is for PIV pairs, not a camera asked slowly."""
+    clock = iter(float(t) for t in range(100))
+    monkeypatch.setattr(
+        "flowgames.vision.publisher.time.perf_counter", lambda: next(clock)
+    )
+    logger = MagicMock()
+    frame = np.zeros((4, 4), dtype=np.uint8)
+    camera = _ScriptedCamera([frame] * (2 * frames_per_grab))
+    pub = _read_loop_publisher(camera)
+    pub.frames_per_grab = frames_per_grab
+    pub._episodic_logger = logger
+
+    pub._camera_read_loop()
+
+    warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
+    assert (
+        "camera pair dt" in warnings
+    ) is warned, (
+        f"Grabs a second apart: warned={warned} expected, got {warnings!r}"
+    )
+
+
+def test_camera_read_loop_drops_a_missing_single_frame() -> None:
+    """A single grab returning nothing is warned about and not stored."""
+    logger = MagicMock()
+    camera = _ScriptedCamera([None])
+    pub = _read_loop_publisher(camera)
+    pub.frames_per_grab = 1
+    pub._episodic_logger = logger
+
+    pub._camera_read_loop()
+
+    assert pub._latest_images is None, "A missing frame must be dropped"
+    assert pub._frame_seq == 0, f"Nothing stored, got {pub._frame_seq}"
+    warnings = " ".join(str(c[0][0]) for c in logger.warning.call_args_list)
+    assert "image is None" in warnings, f"Warned about, got {warnings}"
+
+
+@pytest.mark.parametrize(
+    ("frames_per_grab", "before_first"),
+    [pytest.param(None, (None, None), id="pair"), pytest.param(1, (None,))],
+)
+def test_get_images_has_one_place_per_frame_before_the_first_grab(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    frames_per_grab: int | None,
+    before_first: tuple[None, ...],
+) -> None:
+    """A pair by default, as before; one frame when the config says so."""
+    if frames_per_grab is not None:
+        minimal_config["frames_per_grab"] = frames_per_grab
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+
+    assert (
+        pub.get_images() == before_first
+    ), f"Expected {before_first}, got {pub.get_images()}"
 
 
 class FakeGroundTruthCamera(FakeHwCamera):
@@ -1043,22 +1194,25 @@ def test_flow_average_is_causal_and_resets_each_episode(
     ), "Filtering must be opt-in."
 
 
-def test_atomic_image_snapshot_carries_matching_sequence():
-    """Read sequence and frames under the same camera lock."""
+@pytest.mark.parametrize("frames_per_grab", [1, 2])
+def test_atomic_image_snapshot_carries_matching_sequence(frames_per_grab):
+    """Read sequence and every frame under the same camera lock."""
     pub = object.__new__(ImagePublisher)
     pub._camera_lock = threading.Lock()
     pub._frame_seq = 0
-    pub._latest_image_pair = None
+    pub.frames_per_grab = frames_per_grab
+    pub._latest_images = None
+    pub._acquired_at = None
     assert pub.get_image_snapshot() == (
         0,
-        None,
+        (None,) * frames_per_grab,
         None,
     ), "No frame must produce an empty snapshot."
-    first = np.zeros((3, 4))
-    second = np.ones((3, 4))
-    pub._latest_image_pair = (first, second)
+    frames = tuple(np.full((3, 4), i) for i in range(frames_per_grab))
+    pub._latest_images = frames
     pub._frame_seq = 7
-    seq, a, b = pub.get_image_snapshot()
-    assert seq == 7, "Sequence must describe the returned pair."
-    assert a is first, "Keep the first frame from this pair."
-    assert b is second, "Keep the second frame from this pair."
+    pub._acquired_at = 129.9
+    seq, actual, acquired_at = pub.get_image_snapshot()
+    assert seq == 7, "Sequence must describe the returned grab."
+    assert actual is frames, "Keep the frames from this grab without copying."
+    assert acquired_at == 129.9, "The timestamp must describe the same grab."

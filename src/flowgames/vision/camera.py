@@ -13,11 +13,13 @@ from flowgames.logging import (
 )
 from flowgames.settings import RUN_ON_HARDWARE
 from flowgames.vision.config import CAMERA_MODELS, CameraConfig
+from flowgames.vision.network.config import NetworkCameraConfig
 from flowgames.vision.optolution.config import TriggeredCameraConfig
 
 # Per-model camera config class (defaults to the base CameraConfig).
 _CAMERA_CONFIG_CLASSES: dict[str, type[CameraConfig]] = {
     "optolution": TriggeredCameraConfig,
+    "network": NetworkCameraConfig,
 }
 
 
@@ -65,6 +67,16 @@ class Camera(Component):
 
     def start(self) -> None:
         """Set up before the read loop starts. Default is a no-op."""
+
+    def start_episode(self, episode: int) -> None:
+        """Mark the start of an episode, by its number. Default is a no-op.
+
+        Args:
+            episode: The episode's number.
+        """
+
+    def stop_episode(self) -> None:
+        """Mark the end of the current episode. Default is a no-op."""
 
     @abstractmethod
     def grab_image(self) -> np.ndarray | None:

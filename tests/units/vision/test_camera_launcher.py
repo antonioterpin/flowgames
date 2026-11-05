@@ -194,3 +194,158 @@ def test_full_payload_logging_forwards_the_wandb_choice(
     )
 
     assert forwarded == [wandb] * 2, f"Expected {[wandb] * 2}, got {forwarded}"
+
+
+@pytest.mark.parametrize("format_", ["png", "jpg"])
+def test_full_payload_logging_forwards_the_format(
+    monkeypatch: pytest.MonkeyPatch, format_: str
+) -> None:
+    """The periodic full images go out in the node's image format."""
+    forwarded: list[str] = []
+
+    def _record_log(**kwargs: Any) -> None:
+        forwarded.append(kwargs["format"])
+
+    monkeypatch.setattr(camera_launcher, "log_payload", _record_log)
+    monkeypatch.setattr(camera_launcher.time, "perf_counter", lambda: 1.0)
+
+    camera_launcher._log_full_payloads_if_due(
+        stream="image",
+        payloads=((object(), "netcam/image", "image"),),
+        now=1.0,
+        full_log_periods={"image": 0.1},
+        next_full_log={"image": 0.5},
+        format=format_,
+    )
+
+    assert forwarded == [format_], f"Expected {[format_]}, got {forwarded}"
+
+
+def test_an_episode_image_is_named_by_its_episode() -> None:
+    """Four digits, zero-padded: <name>/0007, a pair's frames suffixed."""
+    frame = np.full((4, 4, 1), 3, np.uint8)
+    pair = np.stack(
+        [np.full((4, 4), 1, np.uint8), np.full((4, 4), 2, np.uint8)], axis=-1
+    )
+
+    single = camera_launcher._episode_image_payloads("netcam", frame, 7)
+    paired = camera_launcher._episode_image_payloads("vision", pair, 12)
+
+    assert [(n, k) for _, n, k in single] == [
+        ("netcam/0007", "image")
+    ], f"One frame, named by its episode, got {single}"
+    assert [n for _, n, _ in paired] == [
+        "vision/0012_image1",
+        "vision/0012_image2",
+    ], f"A pair's frames, named by episode and frame, got {paired}"
+    np.testing.assert_array_equal(single[0][0], frame[..., 0])
+
+
+def _episode_logger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[dict[str, Any]], Any]:
+    """Records the episode images logged; returns them and a logging call.
+
+    The call takes the episode and its elapsed time, with the image's time
+    at 30 s, and logs one frame as camera_launcher would.
+    """
+    logged: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        camera_launcher, "log_payload", lambda **kw: logged.append(kw)
+    )
+    logged_episodes: dict[str, int] = {}
+
+    def log(episode: int, elapsed_s: float | None, **at: Any) -> bool:
+        return camera_launcher._log_episode_payloads_if_due(
+            stream="image",
+            payloads=((object(), f"netcam/{episode:04d}", "image"),),
+            episode=episode,
+            acquired_at=elapsed_s,
+            episode_start_time=0.0,
+            at_s=at.get("at_s", {"image": 30.0}),
+            logged_episodes=logged_episodes,
+            wandb=False,
+            format="jpg",
+        )
+
+    return logged, log
+
+
+def test_the_episode_image_is_logged_once_at_its_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not before log_full_at_s, once after it, again the next episode."""
+    logged, log = _episode_logger(monkeypatch)
+
+    results = [
+        log(0, 10.0),  # too soon
+        log(0, 30.2),  # due
+        log(0, 31.0),  # already logged this episode
+        log(1, 5.0),  # the next episode, too soon
+        log(1, 30.0),  # due again
+    ]
+
+    assert results == [
+        False,
+        True,
+        False,
+        False,
+        True,
+    ], f"Logged at its time, once an episode, got {results}"
+    assert [kw["prefix"] for kw in logged] == [
+        "netcam/0000",
+        "netcam/0001",
+    ], f"One image an episode, got {logged}"
+    first = logged[0]
+    assert (first["with_step"], first["format"], first["wandb"]) == (
+        False,
+        "jpg",
+        False,
+    ), f"No step, the node's format and W&B choice, got {first}"
+
+
+@pytest.mark.parametrize(
+    ("elapsed_s", "at_s"),
+    [
+        pytest.param(None, {"image": 30.0}, id="between-episodes"),
+        pytest.param(45.0, {}, id="no-time-set"),
+        pytest.param(45.0, {"image": None}, id="time-off"),
+    ],
+)
+def test_no_episode_image_without_an_episode_or_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+    elapsed_s: float | None,
+    at_s: dict[str, float | None],
+) -> None:
+    """Nothing is logged between episodes or without a time to log at."""
+    logged, log = _episode_logger(monkeypatch)
+
+    assert log(0, elapsed_s, at_s=at_s) is False, "Nothing due"
+    assert logged == [], f"Nothing logged, got {logged}"
+
+
+def test_a_pair_is_logged_as_image1_and_image2() -> None:
+    """Each frame of a PIV pair is a full image of its own."""
+    pair = np.stack(
+        [np.full((4, 4), 1, np.uint8), np.full((4, 4), 2, np.uint8)], axis=-1
+    )
+
+    payloads = camera_launcher._full_image_payloads("camera", pair)
+
+    assert [(name, kind) for _, name, kind in payloads] == [
+        ("camera/image1", "image"),
+        ("camera/image2", "image"),
+    ], f"A pair's names are unchanged, got {payloads}"
+    np.testing.assert_array_equal(payloads[1][0], pair[..., 1])
+
+
+def test_a_single_frame_is_logged_as_one_image() -> None:
+    """Single-frame acquisition logs its one frame, named image."""
+    frame = np.full((4, 4, 1), 3, np.uint8)
+
+    payloads = camera_launcher._full_image_payloads("camera", frame)
+
+    assert [(name, kind) for _, name, kind in payloads] == [
+        ("camera/image", "image"),
+    ], f"One frame, one image, got {payloads}"
+    np.testing.assert_array_equal(payloads[0][0], frame[..., 0])

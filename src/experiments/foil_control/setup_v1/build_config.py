@@ -44,6 +44,7 @@ def build_env_config(
     reset_foil_targets: Sequence[float] | None = None,
     reset_agent: str | None = None,
     reset_home: bool = True,
+    network_camera: bool = False,
     reference: Mapping[str, Any] | None = None,
     observe_flow: bool = False,
 ) -> dict[str, Any]:
@@ -59,6 +60,7 @@ def build_env_config(
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Send zero joint commands before the next episode.
+        network_camera: Include episode recording in lifecycle commands.
         reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
         observe_flow: Include the vision node in episode lifecycle commands.
@@ -137,14 +139,18 @@ def build_env_config(
         )
         if index == 0 and reset_home and reference_command is not None:
             reset_spec.append([(Nodes.ENV, reference_command)])
+    command_topics = {
+        Nodes.FOIL: Topics.FOIL_CMD,
+        Nodes.LOADCELL: Topics.LOADCELL_CMD,
+        Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
+    }
+    if network_camera:
+        command_topics[Nodes.NETWORK_CAMERA] = Topics.NETWORK_CAMERA_CMD
+    if observe_flow:
+        command_topics[Nodes.VISION] = Topics.VISION_CMD
     return {
         "env_node_name": Nodes.ENV,
-        "command_topics": {
-            Nodes.FOIL: Topics.FOIL_CMD,
-            Nodes.LOADCELL: Topics.LOADCELL_CMD,
-            Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
-            **({Nodes.VISION: Topics.VISION_CMD} if observe_flow else {}),
-        },
+        "command_topics": command_topics,
         "reset_spec": reset_spec,
         "info_topic": Topics.INFO,
         "first_episode_number": 0,

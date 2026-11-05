@@ -14,7 +14,7 @@ from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import MotorLayout
 from experiments.shared.node_configs import (
     load_filter_bank_config,
-    load_vision_config,
+    load_piv_camera_config,
 )
 from experiments.shared.run_storage import storage_vision_overrides
 from experiments.shared.viewer import motor_layout_panels, select_viewer_views
@@ -37,7 +37,7 @@ def build_process_configs(
     Raises:
         ValueError: If evaluation is requested without a trained checkpoint.
     """
-    vision = load_vision_config(
+    vision = load_piv_camera_config(
         estimator=str(config["flow_estimator"]),
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,

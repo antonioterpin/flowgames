@@ -379,6 +379,24 @@ The run retains `artifacts/trial_<step>.json` for replay and warm starts.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
 
+## Episode images and video
+
+Set `network_camera.mode=image` to save an image at
+`network_camera.capture_at_s` into each episode, or
+`network_camera.mode=video` to save episode clips. The `network_camera` node
+records the experiment through its own camera stream. A PIV camera measures
+flow from paired images and can run as another camera process; enabling
+network recording does not replace it. Foil control uses load-cell forces
+and does not require PIV. Both camera roles use the shared camera launcher
+with independent settings. See the
+[camera guide](../../guides/launchers/camera.md#network-cameras) for setup,
+output paths and timing limitations.
+
+The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
+`FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
+`FLOWGAMES_PROPELLERS_PORT` and `FLOWGAMES_NETWORK_CAMERA_PORT`.
+`FLOWGAMES_AGENT_RPC_PORT` configures the agent-environment endpoint.
+
 ## Reference collection
 
 A reference can come from any numeric topic delivered to the environment,

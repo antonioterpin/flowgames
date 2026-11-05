@@ -41,6 +41,13 @@ reference:
   topic: loadcell.forces
   duration: 3.0
 
+# Network camera for episode images or video: none, image or video.
+network_camera:
+  # Override this component's camera settings after shared/local defaults.
+  camera_config: {}
+  mode: none
+  capture_at_s: 30.0
+
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
 # where the load cell reads them. The water speed is the one at 300 RPM,

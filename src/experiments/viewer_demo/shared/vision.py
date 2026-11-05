@@ -21,7 +21,7 @@ IMAGES_TOPIC = "/vision/images"
 FLOW_TOPIC = "/vision/flow"
 
 
-def load_vision_config(
+def load_piv_camera_config(
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The vision-node config, composed and ready for the launcher.

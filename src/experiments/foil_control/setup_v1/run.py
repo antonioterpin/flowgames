@@ -27,6 +27,7 @@ os.environ["WANDB_QUIET"] = "true"
 import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
+from tinyros import TinyNetworkConfig
 
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
@@ -41,8 +42,9 @@ from experiments.foil_control.setup_v1.configs.agents import (
     build_static_agent_config,
 )
 from experiments.foil_control.setup_v1.configs.network import (
-    NETWORK_CONFIG,
+    Nodes,
     Topics,
+    build_network_config,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.observations import (
@@ -57,6 +59,7 @@ from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.node_configs import (
+    load_network_camera_config,
     load_vision_config,
     resolve_vision_config_demand,
 )
@@ -72,6 +75,8 @@ progress = gg.get_logger(__name__, scope="flowgames.experiments")
 EXPERIMENT_NAME: str = "foil_control"
 _LOG_TAG: str = "foil_control"
 
+
+NETWORK_CAMERA_VIDEOS: str = os.path.join("videos", Nodes.NETWORK_CAMERA)
 
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
@@ -95,6 +100,8 @@ class FoilRun:
         wandb_extras: Agent, reward mode and actuator settings for W&B.
         store_locally: Whether the run keeps its log, every event, in its
             output folder's ``log.jsonl``.
+        network_config: The run's network: the devices, and the network
+            camera's node when the run has it.
     """
 
     training_run_name: str
@@ -104,6 +111,7 @@ class FoilRun:
     reward_fns: dict[str, Callable[[FlowGamesEnvironmentState], float]]
     wandb_extras: dict[str, Any]
     store_locally: bool
+    network_config: TinyNetworkConfig
 
 
 def _agent_config(  # noqa: PLR0911 - One return per supported agent.
@@ -309,6 +317,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     reset_settle_s = float(config["reset_settle_s"])
     if agent_type == "ldmax_analysis":
         max_episodes = int(agent["budget"])
+    network_camera = _network_camera_config(
+        config["network_camera"],
+        output_dir,
+        store_locally=bool(config["storage"]["enabled"]),
+    )
     # Configure the propellers that drive the foil's inflow.
     propellers = build_motor_layout(
         prop_ids=[int(i) for i in config["propellers"]["prop_ids"]],
@@ -316,6 +329,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         cylinder_ids=[],
         cylinder_max_rpm=0.0,
     )
+    network = build_network_config(
+        network_camera=network_camera is not None,
+        vision=vision_config is not None,
+    )
+    agents_config = build_agents_config(mode, observations)
     return FoilRun(
         training_run_name=training_run_name,
         process_configs=build_process_configs(
@@ -326,6 +344,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             load_cell_config=load_cell_config,
             propeller_config=propeller_config,
             vision_config=vision_config,
+            network_camera=network_camera,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -334,6 +353,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             reset_settle_s=reset_settle_s,
             reference=config["reference"] if reset_home else None,
             reset_home=reset_home,
+            network_camera=network_camera is not None,
             reset_foil_targets=(
                 agent_config.get("action") if agent_type == "replay" else None
             ),
@@ -346,7 +366,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
             observe_flow=vision_config is not None,
         ),
-        agents_config=build_agents_config(mode, observations),
+        agents_config=agents_config,
         reward_fns=reward_fns,
         wandb_extras={
             "agent": agent_type,
@@ -378,6 +398,44 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             },
         },
         store_locally=bool(config["storage"]["enabled"]),
+        network_config=network,
+    )
+
+
+def _network_camera_config(
+    network_camera: Mapping[str, Any], output_dir: str, *, store_locally: bool
+) -> dict[str, Any] | None:
+    """Configure the optional network camera for episode recording.
+
+    Args:
+        network_camera: The run config's ``network_camera`` section.
+        output_dir: Run directory; clips go under ``videos/network_camera``.
+        store_locally: Enable local media storage.
+
+    Returns:
+        The node's config, or None when ``network_camera.mode`` is ``none``.
+
+    Raises:
+        ValueError: On a mode other than none, image or video, or on image
+            mode without the run's storage.
+    """
+    mode = str(network_camera["mode"])
+    if mode not in ("none", "image", "video"):
+        raise ValueError(
+            f"network_camera.mode must be none, image or video, got {mode!r}."
+        )
+    if mode == "none":
+        return None
+    if mode == "image" and not store_locally:
+        raise ValueError(
+            "network_camera.mode=image requires storage.enabled=true "
+            "to save episode images."
+        )
+    return load_network_camera_config(
+        mode=mode,
+        capture_at_s=float(network_camera["capture_at_s"]),
+        video_dir=os.path.join(output_dir, NETWORK_CAMERA_VIDEOS),
+        camera_config=dict(network_camera.get("camera_config", {})),
     )
 
 
@@ -404,7 +462,7 @@ def main(cfg: DictConfig) -> None:
         run_flowgames_experiment(
             experiment_name=EXPERIMENT_NAME,
             training_run_name=run.training_run_name,
-            network_config=NETWORK_CONFIG,
+            network_config=run.network_config,
             process_configs=run.process_configs,
             env_config=run.env_config,
             launcher_fns=launcher_fns,

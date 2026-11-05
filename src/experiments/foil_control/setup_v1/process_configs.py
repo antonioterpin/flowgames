@@ -55,6 +55,7 @@ def build_process_configs(
     load_cell_config: dict[str, Any] | None = None,
     propeller_config: dict[str, Any] | None = None,
     vision_config: dict[str, Any] | None = None,
+    network_camera: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -63,6 +64,7 @@ def build_process_configs(
         agent_config: The agent's process config.
         propellers: The propellers that drive the flow, as drag_control's
             ``build_motor_layout`` lays them out with no cylinders.
+        network_camera: Optional network recording camera settings.
         foil_config: Resolved foil settings, or the shared config if omitted.
         load_cell_config: Resolved load-cell settings, or the shared config.
         propeller_config: Resolved actuator settings for the propellers,
@@ -83,7 +85,7 @@ def build_process_configs(
             f"Unknown agent_type {agent_type!r}; foil_control builds "
             f"{sorted(_AGENT_LAUNCHERS)}."
         ) from error
-    configs = {
+    processes: dict[str, dict[str, Any]] = {
         Nodes.FOIL: {
             "type": "foil",
             "launch_fn_name": "launch_actuator",
@@ -114,9 +116,15 @@ def build_process_configs(
         },
     }
     if vision_config is not None:
-        configs[Nodes.VISION] = {
+        processes[Nodes.VISION] = {
             "type": "vision",
             "launch_fn_name": "launch_camera",
             "config": vision_config,
         }
-    return configs
+    if network_camera is not None:
+        processes[Nodes.NETWORK_CAMERA] = {
+            "type": "network_camera",
+            "launch_fn_name": "launch_camera",
+            "config": dict(network_camera),
+        }
+    return processes

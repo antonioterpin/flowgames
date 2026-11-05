@@ -114,7 +114,7 @@ def build_process_configs(
         agent_cfg = build_dreamer_config(**kwargs)
 
     # Select vision config based on estimator choice
-    vision_cfg = load_vision_config(estimator=estimator)
+    vision_cfg = load_piv_camera_config(estimator=estimator)
 
     return {
         Nodes.AGENT: {

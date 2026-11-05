@@ -12,6 +12,10 @@ CAMERA_MODELS = {
         "flowgames.vision.optolution.hw.camera",
         "OptolutionCamera",
     ),
+    "network": (
+        "flowgames.vision.network.hw.camera",
+        "NetworkCamera",
+    ),
 }
 
 
