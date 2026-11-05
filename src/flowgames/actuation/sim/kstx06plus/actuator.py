@@ -40,7 +40,7 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_wall import SoftWall
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 
@@ -90,14 +90,13 @@ class ActuatorSimKstx06Plus(ActuatorSim):
         self._motion = [
             trajectory.MotionState(position=0.0, velocity=0.0)
         ] * N_JOINTS
-        # The angles last sent, the generator's kept within the soft wall.
-        self._angles = (0.0,) * N_JOINTS
+        self._guarded_setpoints = (0.0,) * N_JOINTS
         self._stopped = False
 
         # The neutral foil, pushed before the tick starts so that no
         # command can overtake it.
-        self._pushed_angles = (0.0,) * N_JOINTS
-        self._push(self._pushed_angles)
+        self._pushed_setpoints = (0.0,) * N_JOINTS
+        self._push(self._pushed_setpoints)
         self._tick_stop = threading.Event()
         self._tick_thread = threading.Thread(
             target=self._tick_loop,
@@ -277,26 +276,21 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             if self._tick_stop.wait(next_tick - now):
                 return
             with self._state:
-                self._motion = list(
-                    trajectory.step_together(
-                        self._motion,
-                        self._targets,
-                        self._limits,
-                        SETPOINT_PERIOD_S,
-                    )
+                trajectory_states, guarded_setpoints = step_pose(
+                    self._motion,
+                    self._targets,
+                    self._limits,
+                    SETPOINT_PERIOD_S,
+                    wall=self._soft_wall,
                 )
-                angles = tuple(motion.position for motion in self._motion)
-                if self._soft_wall is not None:
-                    guarded, factor = self._soft_wall.guard(angles)
-                    if factor < 1.0:
-                        angles = tuple(float(angle) for angle in guarded)
-                self._angles = angles
+                self._motion = list(trajectory_states)
+                self._guarded_setpoints = guarded_setpoints
                 self._state.notify_all()
-            if angles == self._pushed_angles:
+            if guarded_setpoints == self._pushed_setpoints:
                 continue
             try:
-                self._push(angles)
-                self._pushed_angles = angles
+                self._push(guarded_setpoints)
+                self._pushed_setpoints = guarded_setpoints
                 consecutive_errors = 0
             except Exception as exc:  # the channel went away or failed
                 consecutive_errors += 1
@@ -306,13 +300,13 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                         f"#{consecutive_errors}: {exc}"
                     )
 
-    def _push(self, angles: tuple[float, ...]) -> None:
-        """Pushes the joint angles and the foil's shape to the channel.
+    def _push(self, guarded_setpoints: tuple[float, ...]) -> None:
+        """Pushes the guarded joint setpoints and foil shape to the channel.
 
         Does nothing when no channel is configured.
 
         Args:
-            angles: The joint angles, geometric degrees.
+            guarded_setpoints: The joint setpoints, in geometric degrees.
         """
         if settings.CHANNEL_RPC is None:
             return
@@ -321,16 +315,16 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                 settings.CHANNEL_RPC, name=f"{self.config.name}_channel"
             )
         self._channel_client.set_actuators(
-            {self.config.name: shape_payload(angles)}
+            {self.config.name: shape_payload(guarded_setpoints)}
         )
 
     # ------------------------------------------------------------------ #
     # Feedback, mode, lifecycle
     # ------------------------------------------------------------------ #
     def _get_feedback(self) -> np.ndarray:
-        """Each joint's angle as last sent, in geometric degrees, shape (7,)."""
+        """Latest guarded joint setpoints, in geometric degrees, shape (7,)."""
         with self._state:
-            return np.array(self._angles)
+            return np.array(self._guarded_setpoints)
 
     def set_mode(self, mode: str) -> None:
         """Sets the actuation mode.

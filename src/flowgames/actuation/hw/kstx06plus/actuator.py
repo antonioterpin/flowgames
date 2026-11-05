@@ -60,7 +60,7 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_wall import SoftWall
+from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.can import (
     EXTENDED_ID_FLAG,
     CanBusLock,
@@ -641,58 +641,23 @@ class ActuatorKstx06Plus(Actuator):
                     )
 
     def _next_setpoints(self) -> list[tuple[int, float]]:
-        """Steps the active joints' generators one tick, together.
+        """Advance active joints and return guarded wire setpoints.
 
-        The joints move at one pace (:func:`trajectory.step_together`), so
-        the foil keeps the shapes between its poses. With the soft wall,
-        the pose sent is kept within it: the generators' own states are
-        left as they are. Must be called with ``_state`` held. Waiters are
-        notified, since a generator landing on its target is part of a
-        joint reaching it.
-
-        Returns:
-            (node, wire angle) of each active joint's next setpoint; none
-            before the joints are activated.
+        Called with ``_state`` held. Mounting signs convert wire angles to
+        geometric angles for the shared clearance check.
         """
-        nodes = list(self._targets)
-        motions = trajectory.step_together(
+        nodes = sorted(self._targets)
+        trajectory_states, guarded_setpoints = step_pose(
             [self._motion[node] for node in nodes],
             [self._targets[node] for node in nodes],
             [self._motion_limits[node] for node in nodes],
             SETPOINT_PERIOD_S,
+            wall=self._soft_wall,
+            joint_signs=[self._signs[node] for node in nodes],
         )
-        self._motion.update(zip(nodes, motions))
-        setpoints = {
-            node: motion.position for node, motion in zip(nodes, motions)
-        }
-        if self._soft_wall is not None and setpoints:
-            setpoints = self._guard_wall(self._soft_wall, setpoints)
+        self._motion.update(zip(nodes, trajectory_states, strict=True))
         self._state.notify_all()
-        return list(setpoints.items())
-
-    def _guard_wall(
-        self, wall: SoftWall, setpoints: dict[int, float]
-    ) -> dict[int, float]:
-        """Keeps the pose one tick's setpoints make within the soft wall.
-
-        Args:
-            wall: The driver's soft wall.
-            setpoints: Node -> wire angle, for every joint.
-
-        Returns:
-            Node -> wire angle: the setpoints as they are when the pose
-            fits, else scaled.
-        """
-        pose = [
-            setpoints[node] * self._signs[node] for node in FOIL_JOINT_NODES
-        ]
-        guarded, factor = wall.guard(pose)
-        if factor == 1.0:
-            return setpoints
-        by_node = dict(zip(FOIL_JOINT_NODES, guarded, strict=True))
-        return {
-            node: float(by_node[node]) * self._signs[node] for node in setpoints
-        }
+        return list(zip(nodes, guarded_setpoints, strict=True))
 
     def _write(self, node: int, payload: bytes) -> None:
         """Writes one unpadded command frame to ``node``."""
