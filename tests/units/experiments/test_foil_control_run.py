@@ -1208,7 +1208,7 @@ def test_static_and_replay_keep_normalized_inputs_in_both_modes(
         ]
         episode_action = agent["sine"]["bias"]
     else:
-        reset_action = run.env_config["reset_spec"][2][0][1].data["values"]
+        reset_action = run.env_config["reset_spec"][3][0][1].data["values"]
         episode_action = [events[0][1] for events in agent["events"].values()]
     np.testing.assert_allclose(reset_action, agent["action"], atol=1e-8)
     np.testing.assert_allclose(episode_action, agent["action"], atol=1e-8)
