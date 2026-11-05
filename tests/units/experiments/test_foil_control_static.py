@@ -29,6 +29,7 @@ from experiments.foil_control.setup_v1.process_configs import (
 from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.environment.network import resolve_network_ports
 from flowgames.sim_water_channel.foil_force import shape_forces
 from tests.support.fake_portal import FakePortalClient
 
@@ -114,9 +115,10 @@ def _run_static(
         action=_ACTION if action is None else action,
     )
 
-    launch_oracle_agent(
-        config, build_agents_config("lift_to_drag"), NETWORK_CONFIG
+    network, agents = resolve_network_ports(
+        NETWORK_CONFIG, build_agents_config("lift_to_drag"), env_name=Nodes.ENV
     )
+    launch_oracle_agent(config, agents, network)
     return client
 
 

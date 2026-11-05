@@ -15,6 +15,20 @@ Initialization constructs the environment object and wires together all static c
 
 The environment receives its configuration and dependencies as explicit inputs. Tests can replace those dependencies, and separate environments can use different setups.
 
+Node ports and `AgentsConfig.env_agent_rpc_port` accept `0` for automatic
+local allocation. The environment resolves them together, after adding any
+simulation node and before creating servers or children. Components and
+agents receive the same resolved configuration; the caller's input remains
+unchanged. Positive ports are fixed, and duplicate endpoints on the same
+host are rejected. Remote hosts require fixed ports.
+
+Automatic ports are chosen from sockets that can bind locally and avoid
+all fixed ports in the run. Selection sockets close before the servers
+bind, so an external process can still claim a selected port during startup.
+The resolved endpoints are available on `env.network_config` and
+`env.agents_config` for clients started outside the environment.
+
+
 What happens during initialization (in order):
 
 **Configuration & Validation:**

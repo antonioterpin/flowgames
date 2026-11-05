@@ -546,7 +546,7 @@ class AgentsConfig:
             before any is marked ready. Async-obs agents are never part of it.
             There is no action counterpart to this flag: action sync is set
             per agent (``async_actions``).
-        env_agent_rpc_port: Port for agent-environment communication.
+        env_agent_rpc_port: Agent RPC port; zero selects an available port.
         env_agent_server_name: Server name for agent-environment communication.
         agents: Mapping of agent IDs to their configurations.
     """
@@ -600,7 +600,7 @@ class AgentsConfig:
         cls,
         *,
         obs_barrier: bool,
-        env_agent_rpc_port: int,
+        env_agent_rpc_port: int = 0,
         env_agent_server_name: str,
         game: str | dict[str, str],
         obs_specs: Mapping[str, ObservationSpec],
@@ -619,7 +619,7 @@ class AgentsConfig:
             obs_barrier: Whether the sync-obs agents wait for each other (the
             cross-agent observation barrier). Per-agent obs/action sync is set
             via async_obs_agents / async_action_agents.
-            env_agent_rpc_port: Port for agent-environment communication.
+            env_agent_rpc_port: Agent RPC port; zero selects an available port.
             env_agent_server_name: Server name for agent-environment
             communication.
             game: Path to the reward functions configuration or a dictionary
