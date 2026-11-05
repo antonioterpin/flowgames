@@ -89,6 +89,7 @@ def make_chain(
                 LoadCellConfig.from_config({"name": "load_cell"}),
                 empty_network_config,
                 topic="loadcell.forces",
+                log_forces=False,
             )
         node.name = "load_cell"
         node.publish = MagicMock()  # type: ignore[method-assign]
