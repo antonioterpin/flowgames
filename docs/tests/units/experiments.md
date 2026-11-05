@@ -74,7 +74,6 @@
 | `test_foil_control_ldmax_analysis.py` | Warm starts, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. |
 | `test_foil_control_static.py` | Normalized controls pass unchanged through reset and the shared sinusoidal controller. Checks bounds, full-episode rewards and shutdown. |
 | `test_foil_control_run.py` | Agent selection, device configuration, reset inputs, episode lengths and output paths. Keeps controls unchanged across actuator limits and mapping modes, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover static, BEACON and repeatability runs, including complete episode recordings and local reward logs with W&B disabled. |
-| `test_recordings.py` | Timestamped vector readings from the run log, partial writes, episode completion, and collection timeouts. |
 | `test_foil_repeatability.py` | Measured-trial selection with the reward drag floor, finite force checks and preserved trial metadata. |
 | `test_foil_device_configs.py` | Shared foil and load-cell settings through their runtime parsers: joint addresses and signs, travel and motion limits, load-cell calibration settings, feedback rates, startup tare and force averaging. Rejects unrecognized configuration keys. |
 | `test_wandb_ownership.py` | Neither shared driver (`run_flowgames_experiment`, `run_trial`) attaches a W&B handler of its own: each hands the environment its run identity and extras through `env_config`, so a run has exactly one handler and one W&B run. |
