@@ -631,8 +631,8 @@ def test_the_analysis_budget_is_checked(
 def test_a_warm_start_must_be_an_earlier_search_in_this_box(
     tmp_path: Path,
 ) -> None:
-    """Its trials.jsonl, 2 measured poses at least, each in the run's box."""
-    with pytest.raises(ValueError, match=r"trials\.jsonl"):
+    """Require at least two measured poses within the configured joint limits."""
+    with pytest.raises(ValueError, match="recorded trials"):
         _ldmax_analysis(tmp_path)
 
     one = _earlier_search(

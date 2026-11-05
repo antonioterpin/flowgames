@@ -284,6 +284,7 @@ def _launch(
         )
     finally:
         gg.detach(handler, scope)
+        gg.finish()
     return run
 
 
