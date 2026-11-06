@@ -11,7 +11,7 @@ These three selectors compose independently:
 | Selector | Presets |
 |---|---|
 | `agent` | `beacon`, `replay`, `dreamer` (`dreamer_cpu` for CPU runs) |
-| `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min` |
+| `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project` |
 
 For example, minimize L/D fluctuations with BEACON and projected actions:
@@ -28,7 +28,10 @@ The objective presets make BEACON maximize the mean of the same reward
 Dreamer receives. Replay records that reward while playing its supplied
 actions. `lift_to_drag` maximizes the mean per-observation ratio;
 `lift_max` maximizes lift, `drag_min` minimizes drag, and
-`lift_to_drag_std_min` minimizes rolling L/D standard deviation.
+`lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
+standard deviation of L/D, lift, and drag respectively. The
+`drag_min_lift_1pct` preset minimizes drag with a soft lift constraint around
+an explicit target, configured below.
 
 Both action presets map normalized controls independently to joint angles,
 then correct targets that exceed the configured tip clearance. `scale`
@@ -36,6 +39,32 @@ uniformly scales the target; `project` projects to the feasible region,
 falling back to scaling if the projection fails. They override machine-local
 mapping/correction defaults. Without these selectors, existing agent and
 actuator defaults remain in effect, including BEACON's novelty search.
+
+## Drag minimization with a soft lift constraint
+
+`objective=drag_min_lift_1pct` gives a zero-penalty band within +/- 1% of an
+explicit target lift. For example, a 100 mN target permits 99--101 mN:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=beacon objective=drag_min_lift_1pct action=project \
+  reward.lift_constraint.target_mn=100
+```
+
+The target is required. `reward.lift_constraint.tolerance_pct` changes the
+percentage; the band uses the target's magnitude, so negative targets work
+too (a zero target gives a zero-width band). The reward is
+`-drag - weight * penalty(violation)`, where
+`violation = max(abs(lift - target) - abs(target) * tolerance_pct / 100, 0)`
+in mN. The constraint is soft: lower drag can compensate for lift violations,
+depending on `reward.lift_constraint.weight` (default 1).
+
+Choose `reward.lift_constraint.penalty=linear` for cost equal to the
+violation, or `huber` (default) for quadratic cost near the band and linear
+cost farther away. With `delta = reward.lift_constraint.huber_delta_mn`
+(default 1 mN), Huber cost is `0.5 * violation**2` up to `delta`, and
+`delta * (violation - 0.5 * delta)` above it. Both costs are zero inside the
+band, including its endpoints. The same preset works with Dreamer and replay.
 
 ## Open-loop replay
 
@@ -135,8 +164,11 @@ BEACON to optimize its episode mean:
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std` | The rolling population standard deviation of a moving average of L/D. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |
+| `lift_std_min` | Negative rolling standard deviation of lift in mN. |
+| `drag_std_min` | Negative rolling standard deviation of drag in mN. |
+| `drag_min_lift_constrained` | Negative drag minus the soft lift penalty; selected by `objective=drag_min_lift_1pct`. |
 
-For both standard-deviation modes, `reward.average_readings` sets the moving-average
+For all standard-deviation modes, `reward.average_readings` sets the moving-average
 window and `reward.window_readings` sets the standard-deviation window.
 Both are positive sample counts; their defaults are in the
 [foil configuration](../../../src/experiments/foil_control/setup_v1/configs/config.yaml).

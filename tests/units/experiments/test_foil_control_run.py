@@ -1105,20 +1105,34 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("minimize", [False, True])
-def test_fluctuation_reward_search_runs_in_simulation(
-    tmp_path: Path, minimize: bool
-) -> None:
-    """BEACON scores complete episodes from the environment's std reward."""
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "lift_to_drag_std",
+        "lift_to_drag_std_min",
+        "lift_std_min",
+        "drag_std_min",
+        "drag_min_lift_constrained",
+    ],
+)
+def test_reward_search_runs_in_simulation(tmp_path: Path, mode: str) -> None:
+    """BEACON optimizes the environment's fluctuations or constrained drag."""
     pytest.importorskip("neuralfoil")
+    overrides = {
+        "lift_to_drag_std": [
+            "agent.objective=mean_reward",
+            "mode=lift_to_drag_std",
+        ],
+        "drag_min_lift_constrained": [
+            "objective=drag_min_lift_1pct",
+            "reward.lift_constraint.target_mn=100",
+        ],
+    }.get(mode, [f"objective={mode}"])
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=beacon",
-        *(
-            ["objective=lift_to_drag_std_min", "action=project"]
-            if minimize
-            else ["agent.objective=mean_reward", "mode=lift_to_drag_std"]
-        ),
+        *overrides,
+        "action=project",
         "reward.average_readings=3",
         "reward.window_readings=7",
         "agent.budget=3",
@@ -1139,14 +1153,15 @@ def test_fluctuation_reward_search_runs_in_simulation(
     for episode, record in enumerate(records):
         values = rewards[episode]
         assert len(values) == _SIM_EPISODE_STEPS, "Score the complete episode"
-        assert values[0] == 0.0, "Filter history restarts at each new pose"
+        if mode != "drag_min_lift_constrained":
+            assert values[0] == 0.0, "Filter history restarts at each new pose"
         assert record["scores"]["mean_reward"] == pytest.approx(
             np.mean(values)
         ), "The solver uses the exact rewards delivered by the environment"
-        direction = -1 if minimize else 1
+        direction = 1 if mode == "lift_to_drag_std" else -1
         assert (
             direction * record["scores"]["mean_reward"] > 0
-        ), "Score L/D variation in the selected optimization direction"
+        ), "Score the selected reward in its optimization direction"
     assert (
         records[-1]["extra"]["acquisition_mode"] == "mean_reward"
     ), "Use reward acquisition after the initial two candidates"

@@ -37,6 +37,9 @@ def _config(*overrides: str) -> dict[str, Any]:
         ("lift_max", [10.0, 12.0]),
         ("drag_min", [-0.5, -2.0]),
         ("lift_to_drag_std_min", [0.0, -2.0]),
+        ("lift_std_min", [0.0, -1.0]),
+        ("drag_std_min", [0.0, -0.75]),
+        ("drag_min_lift_1pct", [-0.5, -3.4]),
     ],
 )
 def test_all_presets_deliver_the_selected_reward(
@@ -54,6 +57,11 @@ def test_all_presets_deliver_the_selected_reward(
             f"action={correction}",
             "reward.average_readings=1",
             "reward.window_readings=2",
+            *(
+                ["reward.lift_constraint.target_mn=10"]
+                if objective == "drag_min_lift_1pct"
+                else []
+            ),
         ),
         output_dir=str(tmp_path),
     )
@@ -147,16 +155,21 @@ def test_replay_settles_at_the_first_action_and_plays_the_sequence(
         np.testing.assert_allclose(actions[Topics.FOIL_TARGET_ANGLES], expected)
 
 
-def test_std_minimization_restarts_at_each_episode(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "objective", ["lift_to_drag_std_min", "lift_std_min", "drag_std_min"]
+)
+def test_std_minimization_restarts_at_each_episode(
+    tmp_path: Path, objective: str
+) -> None:
     """Minimizing fluctuations preserves episode-local filter history."""
     run = build_run(
-        _config("objective=lift_to_drag_std_min", "reward.average_readings=1"),
+        _config(f"objective={objective}", "reward.average_readings=1"),
         output_dir=str(tmp_path),
     )
-    reward = run.reward_fns["lift_to_drag_std_min"]
+    reward = run.reward_fns[objective]
     state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
-    for lift in [0.0, 4.0]:
-        state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
+    for forces in ([0.0, 1.0], [4.0, 2.0]):
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
         value = reward(state)
         state = state.update_agent(
             Agents.AGENT_0, observation=dict(state.latest_measurements)
@@ -164,3 +177,94 @@ def test_std_minimization_restarts_at_each_episode(tmp_path: Path) -> None:
     assert value < 0, "Fluctuations must be penalized"
     state = state.update_agent(Agents.AGENT_0, observation={})
     assert reward(state) == 0, "The next episode must start a fresh window"
+
+
+@pytest.mark.parametrize("penalty", ["linear", "huber"])
+@pytest.mark.parametrize("target", [-100.0, 100.0])
+@pytest.mark.parametrize(
+    ("offset", "linear_cost", "huber_cost"),
+    [
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (2.0, 1.0, 0.5),
+        (3.0, 2.0, 2.0),
+        (4.0, 3.0, 4.0),
+    ],
+)
+@pytest.mark.parametrize("side", [-1, 1])
+def test_soft_lift_constraint_penalizes_only_outside_the_target_band(
+    tmp_path: Path,
+    penalty: str,
+    target: float,
+    offset: float,
+    linear_cost: float,
+    huber_cost: float,
+    side: int,
+) -> None:
+    """Both penalties are zero in the 1% band and increase on either side."""
+    run = build_run(
+        _config(
+            "objective=drag_min_lift_1pct",
+            f"reward.lift_constraint.target_mn={target}",
+            f"reward.lift_constraint.penalty={penalty}",
+            "reward.lift_constraint.weight=3",
+            "reward.lift_constraint.huber_delta_mn=2",
+        ),
+        output_dir=str(tmp_path),
+    )
+    state = FlowGamesEnvironmentState(
+        agents={},
+        latest_measurements={
+            Topics.LOADCELL_FORCES: [target + side * offset, 5.0]
+        },
+    )
+    reward = run.reward_fns["drag_min_lift_constrained"]
+    cost = linear_cost if penalty == "linear" else huber_cost
+    assert reward(state) == pytest.approx(
+        -5.0 - 3 * cost
+    ), "Minimize drag plus the weighted distance penalty outside the band"
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("target_mn", "null"),
+        ("target_mn", ".nan"),
+        ("target_mn", "true"),
+        ("tolerance_pct", "-1"),
+        ("weight", "-1"),
+        ("weight", ".inf"),
+        ("huber_delta_mn", "0"),
+        ("penalty", "quadratic"),
+    ],
+)
+def test_invalid_lift_constraint_fails_before_startup(
+    tmp_path: Path, setting: str, value: str
+) -> None:
+    """Require an explicit finite target and valid penalty settings."""
+    overrides = ["objective=drag_min_lift_1pct"]
+    if setting != "target_mn":
+        overrides.append("reward.lift_constraint.target_mn=100")
+    overrides.append(f"reward.lift_constraint.{setting}={value}")
+    with pytest.raises(
+        ValueError, match=rf"reward\.lift_constraint\.{setting}"
+    ):
+        build_run(_config(*overrides), output_dir=str(tmp_path))
+
+
+def test_lift_constraint_band_can_be_overridden(tmp_path: Path) -> None:
+    """Tolerance is a percentage of the explicit target's magnitude."""
+    run = build_run(
+        _config(
+            "objective=drag_min_lift_1pct",
+            "reward.lift_constraint.target_mn=200",
+            "reward.lift_constraint.tolerance_pct=2",
+        ),
+        output_dir=str(tmp_path),
+    )
+    state = FlowGamesEnvironmentState(
+        agents={}, latest_measurements={Topics.LOADCELL_FORCES: [204.0, 5.0]}
+    )
+    assert (
+        run.reward_fns["drag_min_lift_constrained"](state) == -5.0
+    ), "The inclusive 2% band around 200 mN reaches 204 mN"
