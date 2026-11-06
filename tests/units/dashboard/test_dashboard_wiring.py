@@ -297,3 +297,49 @@ def test_disabled_sections_stay_out(sim: None, config: dict[str, Any]) -> None:
     plan = wiring.build_plan(config)
     assert plan.components == [], "nothing enabled, nothing wired"
     assert plan.agents == [], "no actuators, no agents"
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        {},
+        {"rectified_width": 51, "rectified_height": 43},
+    ],
+)
+def test_hardware_camera_uses_returned_image_dimensions(
+    monkeypatch: pytest.MonkeyPatch, dimensions: dict[str, int]
+) -> None:
+    """Keep dashboard publication and default flow on the rectified grid."""
+    camera_config = {
+        "image_width": 80,
+        "image_height": 60,
+        "homography": [[1, 0, 0]],
+        **dimensions,
+    }
+    monkeypatch.setattr(
+        wiring,
+        "load_node_config",
+        lambda path: (
+            {"camera_config": camera_config}
+            if path == "camera.yaml"
+            else {"config": {}}
+        ),
+    )
+    config = wiring._camera_node_config(
+        {
+            "config": "camera.yaml",
+            "flow_estimator": "estimator.yaml",
+            "detect_port": True,
+        },
+        hardware=True,
+        rate_hz=30,
+    )
+    expected = (51, 43) if dimensions.get("rectified_width") else (80, 60)
+    assert (
+        config["image_width"],
+        config["image_height"],
+    ) == expected, "Dashboard images must use the returned frame dimensions."
+    assert (
+        config["flow_width"],
+        config["flow_height"],
+    ) == expected, "The default flow grid must follow the returned image."

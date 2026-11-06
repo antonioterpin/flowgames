@@ -54,15 +54,13 @@ class OptolutionCamera(Camera):
             The homography as an array, or None when none was configured.
 
         Raises:
-            ValueError: If the frame rate, image height, pixel format or
+            ValueError: If the frame rate, pixel format or
                 homography is outside what this camera accepts.
         """
         if config.frame_rate not in self.available_frame_rates:
             raise ValueError(
                 f"Invalid frame rate. Must be in {self.available_frame_rates}"
             )
-        if config.image_height is not None and config.image_height % 4 != 0:
-            raise ValueError("Invalid image height.")
         if (
             not isinstance(config.pixel_format, str)
             or config.pixel_format not in self.pixel_formats_data
@@ -100,24 +98,56 @@ class OptolutionCamera(Camera):
             self.camera.AcquisitionFrameRate.Value = frame_rate
 
     def _configure_geometry(self, config: TriggeredCameraConfig) -> None:
-        """Apply the region of interest, centring it when no offset is given.
-
-        Args:
-            config: The camera configuration carrying the size and offsets.
-        """
-        self.image_width = config.image_width or self.camera.Width.Max
-        self.image_height = config.image_height or self.camera.Height.Max
-        self.camera.Width.SetValue(self.image_width)
-        self.camera.Height.SetValue(self.image_height)
-
-        self.offset_x = config.offset_x or int(
-            (self.camera.Width.Max - self.image_width) / 2
-        )
-        self.offset_y = config.offset_y or int(
-            (self.camera.Height.Max - self.image_height) / 2
-        )
-        self.camera.OffsetX.SetValue(self.offset_x)
-        self.camera.OffsetY.SetValue(self.offset_y)
+        """Apply exact saved geometry; never round a calibrated ROI."""
+        for name in ("CenterX", "CenterY"):
+            try:
+                node = self.camera.GetNodeMap().GetNode(name)
+            except genicam.LogicalErrorException:
+                continue
+            if node is not None and genicam.IsWritable(node):
+                node.SetValue(False)
+        for name in ("OffsetX", "OffsetY"):
+            node = getattr(self.camera, name)
+            node.SetValue(node.Min)
+        self.roi_constraints = {}
+        for name in ("Width", "Height"):
+            node = getattr(self.camera, name)
+            self.roi_constraints[name] = (node.Min, node.Max, node.Inc)
+            node.SetValue(node.Min)
+        for name in ("OffsetX", "OffsetY"):
+            node = getattr(self.camera, name)
+            self.roi_constraints[name] = (node.Min, node.Max, node.Inc)
+        values = {
+            "Width": config.image_width or self.roi_constraints["Width"][1],
+            "Height": config.image_height or self.roi_constraints["Height"][1],
+            "OffsetX": config.offset_x,
+            "OffsetY": config.offset_y,
+        }
+        for name, requested in values.items():
+            value = requested
+            node = getattr(self.camera, name)
+            if value is None:
+                size_name = "Width" if name == "OffsetX" else "Height"
+                center = (
+                    self.roi_constraints[size_name][1] - values[size_name]
+                ) // 2
+                value = node.Min + ((center - node.Min) // node.Inc) * node.Inc
+                values[name] = value
+            if (
+                not node.Min <= value <= node.Max
+                or (value - node.Min) % node.Inc
+            ):
+                raise ValueError(f"Invalid camera ROI {name}: {value}.")
+            node.SetValue(value)
+        for name, value in values.items():
+            if getattr(self.camera, name).Value != value:
+                raise ValueError(f"Camera changed saved ROI {name}.")
+        self.image_width = values["Width"]
+        self.image_height = values["Height"]
+        self.offset_x = values["OffsetX"]
+        self.offset_y = values["OffsetY"]
+        self.rectified_width = config.rectified_width or self.image_width
+        self.rectified_height = config.rectified_height or self.image_height
 
     def __init__(
         self,
@@ -161,7 +191,7 @@ class OptolutionCamera(Camera):
             if homography is None:
                 return img
             return rectify_image(
-                img, homography, (self.image_width, self.image_height)
+                img, homography, (self.rectified_width, self.rectified_height)
             )
 
         self.rectify = _rectify
@@ -226,10 +256,10 @@ class OptolutionCamera(Camera):
         return int(np.floor(1 / frame_rate * 1_000_000 - blind_time))
 
     def _width(self) -> int:
-        return self.image_width
+        return self.rectified_width
 
     def _height(self) -> int:
-        return self.image_height
+        return self.rectified_height
 
     def set_pixel_format(self, pixel_format: str) -> None:
         """Sets the pixel format of the camera.

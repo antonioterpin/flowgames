@@ -16,6 +16,9 @@ camera_config:
   pixel_format: Mono8
   triggered_mode: true
   homography: null
+  # Null keeps the output size equal to the sensor ROI for older calibrations.
+  rectified_width: null
+  rectified_height: null
   # Laser illumination belongs to this triggered camera. The port renumbers
   # across replugs, so detect it at launch rather than trust the fallback.
   detect_laser_port: true

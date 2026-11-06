@@ -85,3 +85,30 @@ def test_grab_disables_the_laser_when_the_loop_raises(
 
     assert grab_camera.started, "the diagnostic must arm the laser first"
     assert grab_camera.closed == 1, "the laser must be disarmed exactly once"
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        {},
+        {"rectified_width": 51, "rectified_height": 43},
+    ],
+)
+def test_publisher_inputs_follow_rectified_dimensions(
+    dimensions: dict[str, int],
+) -> None:
+    """Keep seeding inputs on the returned grid with legacy size fallback."""
+    config = vision._build_publisher_config(
+        {
+            "camera_config": {
+                "image_width": 80,
+                "image_height": 60,
+                **dimensions,
+            }
+        }
+    )
+    expected = (51, 43) if dimensions.get("rectified_width") else (80, 60)
+    assert (
+        config["seeding_input_width"],
+        config["seeding_input_height"],
+    ) == expected, "Seeding inputs must use the returned image dimensions."

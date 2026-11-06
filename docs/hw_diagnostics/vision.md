@@ -107,15 +107,49 @@ uv run --no-sync flowgames-calibrate \
     --store-viz
 ```
 
+To remove more from the edges, set extra margins in pixels:
+
+```bash
+uv run --no-sync flowgames-calibrate --store-viz --crop-x 20 --crop-y 12
+```
+
+`--crop-x` removes 20 pixels from each of the left and right edges;
+`--crop-y` removes 12 from each of the top and bottom edges. Both default to
+zero and round up to multiples of 4 to preserve the existing output-size
+convention. Margins are measured in rectified pixels and preserve the
+rectification scale. Calibration inverse-projects the desired output into
+the sensor, adds a bilinear interpolation margin, and rounds the hardware
+ROI outward to the camera's supported offsets and dimensions. Only pixels
+inside this ROI are transmitted by the camera. Sensor and output dimensions
+can differ, particularly under perspective distortion.
+
+The saved `image_width/height` describe the hardware ROI;
+`rectified_width/height` describe the returned image. Null rectified sizes
+retain the sensor dimensions for older configurations. Explicit zero offsets
+mean the sensor's left/top edge; omitted or null offsets center the ROI.
+Margins that remove the entire output,
+geometry outside the sensor, and unsupported aligned ROIs are rejected before
+saving. At the sensor boundary, interpolation uses the existing border fill;
+cropping cannot recover pixels outside the physical sensor.
+
 - Captures the **full sensor** at a long exposure (calibration config has
   `image_width/height: null`, `frame_rate: 1`) so the whole board is visible.
 - Crops to each tag's **innermost** corner (the inner rectangle bounded by the
   four tags).
-- Writes `offset_x/y`, `image_width/height`, and `homography` to the
-  calibration `vision.yaml`, and saves a 5-panel result to
-  `results/calibration/`. Copy the `homography` (and the crop, if it
-  changed) into your machine's `local.yaml`
-  ([local configuration](local-config.md)).
+Calibration saves the computed geometry to
+`src/flowgames/vision/optolution/calibration/vision.yaml`.
+To apply it, copy `homography`, `offset_x`, `offset_y`,
+`image_width`, `image_height`, `rectified_width`, and
+`rectified_height` into `camera_optolution.camera_config` in your
+runtime configuration (typically `local.yaml`).
+The `rectified_*` fields are optional for older calibrations.
+- Calibration tries up to three frames, requiring all four tags in one
+  frame before saving. Set `--attempts N` to change the limit, or
+  `--attempts 1` for a single capture. Failed attempts leave the saved
+  calibration unchanged.
+- If full-frame detection misses tags, calibration retries square candidates
+  with a virtual white margin. This supports narrow white borders on dark
+  mounts while retaining the original image coordinates.
 - All four tags, with their white borders, must be fully inside the frame, or
   detection fails with "Could not detect exactly 4 AprilTags" (check the
   `results/calibration/error*.png` it saves).

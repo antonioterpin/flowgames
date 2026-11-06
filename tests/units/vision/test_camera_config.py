@@ -139,12 +139,55 @@ def test_dispatch_in_simulation_skips_hardware_only_validation(
         }
     )
 
-    assert type(cfg) is CameraConfig, (
-        "simulation must parse the base config, got" f" {type(cfg).__name__}"
-    )
+    assert (
+        type(cfg) is CameraConfig
+    ), f"simulation must parse the base config, got {type(cfg).__name__}"
     assert cfg.sim_config == {
         "image_shape": [16, 16]
     }, "the simulated backend's own section must be preserved"
     assert (
         not log.warning.called
     ), "hardware-only fields must not warn as unknown keys in simulation"
+
+
+def test_rectified_dimensions_require_a_transform() -> None:
+    """Reject output dimensions when there is no rectification transform."""
+    with pytest.raises(ValueError, match="homography"):
+        CameraConfig(rectified_width=80)
+
+
+def test_calibrated_output_dimensions() -> None:
+    """Keep acquisition and rectified dimensions separate in configuration."""
+    config = get_camera_config_from_dict(
+        {
+            "image_width": 80,
+            "image_height": 60,
+            "rectified_width": 51,
+            "rectified_height": 43,
+            "homography": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        }
+    )
+    assert (config.image_width, config.image_height) == (
+        80,
+        60,
+    ), "Rectification must not replace acquisition dimensions."
+    assert (config.rectified_width, config.rectified_height) == (
+        51,
+        43,
+    ), "Output dimensions must survive configuration parsing."
+
+
+def test_legacy_camera_geometry_defaults() -> None:
+    """Keep legacy output sizing and distinguish centering from zero offsets."""
+    config = get_camera_config_from_dict({})
+    assert (
+        config.rectified_width is config.rectified_height is None
+    ), "Legacy configurations must leave output sizing to the camera."
+    assert (
+        config.offset_x is config.offset_y is None
+    ), "Omitted offsets must request legacy centering."
+    config = get_camera_config_from_dict({"offset_x": 0, "offset_y": 0})
+    assert (config.offset_x, config.offset_y) == (
+        0,
+        0,
+    ), "Explicit zero offsets must retain the sensor origin."

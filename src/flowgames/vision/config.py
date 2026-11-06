@@ -24,8 +24,10 @@ class CameraConfig(gg.PrettyConfig):
     frame_rate: int = 100
     image_width: int | None = 256  # None -> full sensor width
     image_height: int | None = 256  # None -> full sensor height
-    offset_x: int = 0
-    offset_y: int = 0
+    offset_x: int | None = None  # None -> center the sensor ROI
+    offset_y: int | None = None
+    rectified_width: int | None = None
+    rectified_height: int | None = None
     homography: list | np.ndarray | None = None
     pixel_format: str = "Mono8"
     triggered_mode: bool = True
@@ -45,18 +47,29 @@ class CameraConfig(gg.PrettyConfig):
         # None means "use the full sensor" (the hw camera resolves it to the
         # max width/height); calibration relies on this to find the crop.
         if self.image_width is not None and (
-            not is_int(self.image_width)
-            or self.image_width <= 0
-            or self.image_width % 4 != 0
+            not is_int(self.image_width) or self.image_width <= 0
         ):
             raise ValueError("Invalid image width.")
         if self.image_height is not None and (
             not is_int(self.image_height) or self.image_height <= 0
         ):
             raise ValueError("Invalid image height.")
-        if not is_int(self.offset_x) or self.offset_x < 0:
+        for name in ("rectified_width", "rectified_height"):
+            value = getattr(self, name)
+            if value is not None and (not is_int(value) or value <= 0):
+                raise ValueError(f"Invalid {name}.")
+        if self.homography is None and (
+            self.rectified_width is not None
+            or self.rectified_height is not None
+        ):
+            raise ValueError("Rectified dimensions require a homography.")
+        if self.offset_x is not None and (
+            not is_int(self.offset_x) or self.offset_x < 0
+        ):
             raise ValueError("Invalid offset x.")
-        if not is_int(self.offset_y) or self.offset_y < 0:
+        if self.offset_y is not None and (
+            not is_int(self.offset_y) or self.offset_y < 0
+        ):
             raise ValueError("Invalid offset y.")
         if not isinstance(self.pixel_format, str):
             raise ValueError("Invalid pixel format.")
