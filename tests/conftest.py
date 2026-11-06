@@ -26,6 +26,11 @@ os.environ.setdefault(
     "FLOWGAMES_PID_DIR", tempfile.mkdtemp(prefix="flowgames-test-pids-")
 )
 
+from tests.support.worker_env import isolate_worker_environment
+
+# Set worker endpoints before imports can start a logging host.
+isolate_worker_environment(os.environ)
+
 import socket
 import time
 from collections.abc import Callable, Iterable

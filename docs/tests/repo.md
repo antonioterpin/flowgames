@@ -7,6 +7,7 @@ they sit outside [`tests/units/`](units/index.md).
 
 | File | What it tests |
 |---|---|
+| `test_worker_environment.py` | Parallel workers and separate test runs use independent logging sockets and PID registries; serial settings stay intact and long socket overrides still produce bindable paths. |
 | `test_kvaser_installer.py` | Kvaser installer upgrades with isolated system commands: stale module collisions, backup retention, fresh installs and reruns, busy drivers, failed installs, and installed/loaded build verification |
 | `test_docs_extras.py` | Every `--extra <name>` token in the docs names an extra actually declared in `pyproject.toml` (fails here instead of at provisioning time) |
 | `test_docs_test_tree.py` | [`docs/tests/`](index.md) and the test tree still describe each other: every `.py` path the pages name exists, every test file has a row, and every test package `__init__.py` says what its folder covers |
