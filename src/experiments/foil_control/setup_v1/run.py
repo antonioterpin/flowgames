@@ -58,11 +58,8 @@ from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
-from experiments.shared.node_configs import (
-    load_network_recording_config,
-    load_vision_config,
-    resolve_vision_config_demand,
-)
+from experiments.shared.node_configs import load_network_recording_config
+from experiments.shared.observations import observation_vision_config
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
@@ -239,18 +236,13 @@ def _vision_config(
     config: Mapping[str, Any], observations: FoilObservations
 ) -> dict[str, Any] | None:
     """Resolve flow shape even when masking removes the need for a camera."""
-    if "flow" not in observations.names:
-        return None
-    agent = config["agent"]
-    vision = load_vision_config(
-        estimator=str(agent.get("estimator", "dis_jax")),
+    return observation_vision_config(
+        config,
+        names=observations.names,
+        zero=observations.zero,
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
-        overrides=config.get("vision"),
     )
-    if "flow" not in observations.zero:
-        vision, _ = resolve_vision_config_demand(vision, flow_required=True)
-    return vision
 
 
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:

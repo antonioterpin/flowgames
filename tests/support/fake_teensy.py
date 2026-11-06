@@ -261,6 +261,17 @@ class FakeTeensy:
             self._open = False
             self._cond.notify_all()
 
+    def reopen(self) -> None:
+        """Open the port again, as a new driver does after ``close``.
+
+        The Teensy keeps its pose, target and stream state; reply bytes
+        nobody read are gone.
+        """
+        with self._cond:
+            self._out.clear()
+            self._parser = FrameParser()
+            self._open = True
+
     def _check_open(self) -> None:
         if not self._open:
             raise serial.PortNotOpenError()
@@ -570,8 +581,8 @@ def patch_teensy(
     """Point the multielementwing driver's port opening at ``fake``.
 
     The driver opens its data port through ``_open_port``; replacing it
-    hands every new driver this fake as its port. The name the driver
-    asked for is kept in ``fake.port``.
+    hands every new driver this fake as its port, opened again if a driver
+    closed it. The name the driver asked for is kept in ``fake.port``.
 
     Args:
         monkeypatch: The test's monkeypatch fixture.
@@ -583,6 +594,8 @@ def patch_teensy(
 
     def _open(port: str) -> FakeTeensy:
         fake.port = port
+        if not fake.is_open:
+            fake.reopen()
         return fake
 
     monkeypatch.setattr(

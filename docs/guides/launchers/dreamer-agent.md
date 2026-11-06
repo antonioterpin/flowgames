@@ -54,34 +54,7 @@ Every key must exist in the fork's defaults; a typo fails fast.
 
 ### Example configuration
 
-```python
-config = {
-    "env_wrapper_config": {
-        "agent_id": "dreamer_agent",
-        "env_node_name": "flow_env",
-        "obs_polling_freq": 33.33,  # ~30Hz in experiments
-        "action_descriptions": {
-            "motor.action": {
-                "type": "continuous",
-                "size": 1,
-            }
-        },
-        "obs_shapes": {
-            "torque.filtered": (1,),
-            "motor.speed": (1,),
-            "action.previous": (1,),
-        },
-    },
-    "total_timesteps": 100000,
-    "dreamer_configs": ["flowgames", "size25m", "policy_sync_episode"],
-    "dreamer_overrides": {},
-    "logdir": "logs/dreamer_experiments/{timestamp}",
-    # Optional parameters
-    "steps": 100000,       # Limit to 100k steps
-    "save_every": 0,       # Episode-boundary checkpoints only
-    "verbose": 1,
-}
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/dreamer_agent.py) for the current fields and settings.
 
 From a drag_control experiment the same selection is
 `agent.dreamer_configs=[flowgames,size25m,policy_sync_episode]` and

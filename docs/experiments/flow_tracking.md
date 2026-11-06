@@ -1,16 +1,17 @@
 # Pinball spatial flow tracking
 
 `experiments.flow_tracking.run` owns the flow-tracking task, configuration,
-network, reset, and output directory. It uses 30 Hz steps, 60-second episodes
-(1800 steps), Dreamer `size25m` and continuous cylinder actions. The two 16×16 targets are uniform
-leftward flow `(-2,0)` and a stationary top half with the bottom still moving
-`(-2,0)`. Each episode is 30 seconds uniform, then 30 seconds split
-(`flow_tracking.switch_period_s`). Top means native
-camera rows 8–15 after the vertical display flip.
+network, reset, and output directory. Dreamer controls continuous cylinder
+actions to track uniform and split-region flow targets. Set the target sequence,
+bottom-region target, switching interval and episode duration under
+`flow_tracking`. Top and bottom refer to the vertically flipped camera display.
+The [experiment configuration](../../src/experiments/flow_tracking/configs/config.yaml)
+owns the motor layout, targets, observation grid, model selection and budgets.
 
 The learned flow estimator selects between the two DIS tunings in
 `pinball_dis_library.yaml`.
-After reduction to 16×16, each 30 Hz field is averaged with the two before it.
+After reduction to the observation grid, the configured flow filter smooths
+incoming fields.
 Averaging resets each episode and uses only available fields while its window
 fills. Reward is `-mean(||F - target||₂)/2`, using this averaged field in
 source-image pixels per image pair.
@@ -18,18 +19,17 @@ source-image pixels per image pair.
 The vision node publishes the averaged field on `vision.flow_reference` with
 its episode time, in place of the `vision.flow` observation. Dreamer observes:
 
-- `target_flow` and `flow`: 16×16×2 images. Both map
-  `[-flow_scale, flow_scale]` (4 by default) to Dreamer's `[0, 1]` image
+- `target_flow` and `flow`: two-component images on the observation grid. Both map
+  `[-flow_scale, flow_scale]` to Dreamer's `[0, 1]` image
   range, so the convolutional encoder sees them as one 4-channel image.
 - `time`: episode time divided by `episode_seconds`, in `[0, 1]`.
 - `tracking_reward`: the reward of the same field.
-- `motors.speed` of cylinders 3, 4 and 5 only, and the previous action.
+- `motors.speed` of the configured cylinders, and the previous action.
 
-Actions are the standard continuous `[-1, 1]` per cylinder, scaled to
-±150 RPM. Propellers 8 and 20 stay at −200 and +200 RPM. The torque node is not
-launched: resets use the sequence (motors to zero, baseline,
-60-second settle) without the torque-reference collection. The preset trains
-for 20 episodes.
+Actions are continuous `[-1, 1]` per cylinder, scaled by `cylinder_max_rpm`.
+Propellers hold their configured signed speeds. Resets stop the motors,
+restore the baseline and wait `reset_settle_s`. This experiment uses no torque
+node or torque-reference collection.
 
 Supply the matching flow-estimator checkpoint at launch. The preset includes
 the router architecture and DIS library; model weights are supplied separately. Use the
@@ -37,14 +37,14 @@ camera calibration in your machine's `FLOWGAMES_LOCAL_CONFIG` overlay. For a
 configuration-only check, append `--cfg job --resolve`:
 
 ```bash
-FLOWGAMES_SIM=false CUDA_VISIBLE_DEVICES=0,2 \
+FLOWGAMES_SIM=false \
   uv run python -m experiments.flow_tracking.run \
   flow_estimator_checkpoint="$FLOW_ESTIMATOR_CHECKPOINT"
 ```
 
-The preset reserves GPU 1 for flow estimation; Dreamer sees GPUs 0 and 2.
-Native local storage requests every camera pair and flow field (capture
-periods shorter than one frame), plus per-step estimator choices and logits,
+Configure the vision GPU and Dreamer devices for the available hardware.
+Native local storage captures camera pairs and flow fields at the requested
+`storage` intervals, plus per-step estimator choices and logits,
 cylinder commands and motor feedback, the per-half targets, measured flows,
 errors and reward (`vision/reference/*`), and timing metrics. The packed
 observation is 2-D, so the environment logs its statistics. Checkpoints and
@@ -53,11 +53,12 @@ flow and the motors live.
 
 The viewer selects an ordered list of named groups. For example,
 `viewer=true 'viewer_views=[flow,motors]'` shows the flow image and motor
-traces; the default `[flow,tracking,motors]` also shows top/bottom target and
-measured flow plus reward.
+traces; adding `tracking` also shows top/bottom target and measured flow plus
+reward.
 
 For evaluation, add `agent.eval=true
-agent.load_model=<training-run>/logs/ckpt agent.max_episodes=10`.
+agent.load_model=<training-run>/logs/ckpt` and set `agent.max_episodes` for the
+desired evaluation budget.
 The checkpoint must contain a completed Dreamer save. Evaluation flushes its
 logger on exit; finite evaluation termination remains tracked in
 [#327](https://github.com/antonioterpin/flowgames/issues/327).

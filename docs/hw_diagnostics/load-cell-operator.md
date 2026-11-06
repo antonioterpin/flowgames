@@ -12,11 +12,11 @@ uv run python -m flowgames.loadcell.can.hw.cli [--channel N] [--bitrate RATE] [-
 
 Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
 
-| Bus option | Default | Meaning |
-|---|---|---|
-| `--channel N` | `0` | Kvaser channel index |
-| `--bitrate RATE` | `1M` | Bitrate to open the bus at: `125K`, `250K`, `500K` or `1M` |
-| `--node N` | `108` | The load cell's node address; a new, never commissioned node answers at `1` |
+| Bus option | Meaning |
+| --- | --- |
+| `--channel N` | Kvaser channel index |
+| `--bitrate RATE` | Bitrate to open the bus at: `125K`, `250K`, `500K` or `1M` |
+| `--node N` | The load cell's node address; a new, never commissioned node answers at `1` |
 
 | Command | What it does |
 |---|---|
@@ -78,7 +78,7 @@ These are the setup's settings on 2026-10-18. `Proof mass: never calibrated` mea
 Shows the latest lift and drag every second, then each channel's mean, sample standard deviation, minimum and maximum. Readings the node marks stale (NaN) are counted out and reported. It changes nothing.
 
 ```bash
-# 10 seconds (the default)
+# Watch using the configured duration
 uv run python -m flowgames.loadcell.can.hw.cli watch
 
 # 60 seconds, to measure the noise
@@ -210,7 +210,7 @@ uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 10
 
 ## set-node: give the node an address
 
-Saves a new node address. The node reboots at it at once, and the tool checks it answers there. You must type the new address again to confirm; anything else, or Ctrl+C, cancels and sends nothing. Every FlowGames config that names the load cell must then use the new address (the run's default is 108).
+Saves a new node address. The node reboots at it at once, and the tool checks it answers there. You must type the new address again to confirm; anything else, or Ctrl+C, cancels and sends nothing. Every FlowGames config that names the load cell must then use the new address.
 
 ```bash
 # Commission a new load cell: from the factory address 1 to the setup's 108

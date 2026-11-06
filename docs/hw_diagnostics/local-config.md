@@ -127,10 +127,7 @@ The dashboard and diagnostics with `--detect-channel` choose the first
 physical adapter. This does not probe motors. For multiple adapters, pin
 the intended channel and disable automatic channel selection in the caller:
 
-```yaml
-myactuator:
-  channel: 0  # replace with the verified channel index
-```
+See the [configuration source](../../local.yaml.example) for the current fields and settings.
 
 Motor IDs belong to the experiment configs. The CLI `scan` command and
 dashboard startup scan discover responsive IDs using zero-speed commands;
@@ -202,9 +199,12 @@ uv run --no-sync flowgames-calibrate
 ```
 
 It writes `homography` -- and the matching `offset_x`/`offset_y`,
-`image_width`/`image_height` crop -- into
-`src/flowgames/vision/optolution/calibration/vision.yaml`; copy the matrix here, and
-also override the crop keys if yours differs from the committed defaults.
+`image_width`/`image_height` crop and `rectified_width`/`rectified_height`
+output dimensions -- into
+`src/flowgames/vision/optolution/calibration/vision.yaml`; copy these fields
+together into `camera_optolution.camera_config` here. Alternatively, run
+`uv run --no-sync flowgames-calibrate --apply-local` to update that section
+in the existing `local.yaml` (or `FLOWGAMES_LOCAL_CONFIG` override).
 
 ## Layering semantics
 

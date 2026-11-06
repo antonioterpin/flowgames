@@ -33,9 +33,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
 
 Common options, before the command:
 
-- `--channel N`: Kvaser channel index (default: 0).
-- `--bitrate RATE`: the bitrate to open the bus at: 125K, 250K, 500K or 1M (default: 1M).
-- `--node N`: the load cell's node address (default: 108; a new node answers at 1).
+- `--channel N`: Kvaser channel index.
+- `--bitrate RATE`: the bitrate to open the bus at: 125K, 250K, 500K or 1M.
+- `--node N`: the load cell's node address.
 
 Every command ends with exit code 0 on success. A busy bus, a silent node, a refusal or an aborted calibration ends it with one line saying why and exit code 1; a usage mistake exits with 2 before anything is sent.
 
@@ -67,7 +67,7 @@ Raw mode:       off
 Shows the latest lift and drag every second, then each channel's mean, sample standard deviation and range. Readings the node marks stale (NaN) are counted out. Ctrl+C stops it early, with the numbers of what arrived so far. About 98 readings a second arrive rather than 100: the node does not resend a reading lost on a busy bus.
 
 ```bash
-# 10 seconds (the default)
+# Watch using the configured duration
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
     flowgames.loadcell.can.hw.cli watch
 

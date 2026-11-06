@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import goggles as gg
-import numpy as np
 from tinyros import TinyNetworkConfig
 
 from experiments.open_loop_optimization.foil_v1 import config as foil_config
@@ -23,17 +22,17 @@ from experiments.open_loop_optimization.shared.boundary_report import (
 )
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
-    EpisodeSample,
     IncompleteEpisodeError,
+)
+from experiments.open_loop_optimization.shared.pose_evaluator import (
+    force_pose_evaluator,
 )
 from experiments.open_loop_optimization.shared.solvers import SOLVERS
 from experiments.open_loop_optimization.shared.solvers.base import (
-    Params,
-    TeamScores,
     Trial,
 )
+from experiments.shared.force_metrics import DRAG_FLOOR_MN
 from flowgames.agents.types import AgentsConfig
-from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 
@@ -69,43 +68,26 @@ def pose_evaluator(
         An evaluator holding one pose per episode and returning mean forces
         and their standard deviations.
     """
-
-    def policy(params: Params) -> dict[str, Any]:
-        return {
-            action_topic: foil_config.trial_action(params).astype(np.float32)
-        }
-
-    def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
-        forces = np.array(
-            [sample.observation[forces_topic] for sample in samples]
-        )
-        return {
-            "lift_mn": float(forces[:, 0].mean()),
-            "drag_mn": float(forces[:, 1].mean()),
-            "lift_std_mn": float(forces[:, 0].std()),
-            "drag_std_mn": float(forces[:, 1].std()),
-        }
-
-    return EpisodeEvaluator(
+    evaluate = force_pose_evaluator(
         env,
-        policy=policy,
-        summarize=summarize,
-        reset_steps=lambda params: [
-            [
-                (
-                    actuator_node,
-                    FlowGamesCmd(
-                        command="set_actuators",
-                        data={
-                            "actuation_mode": "position",
-                            "values": policy(params)[action_topic],
-                            "wait": True,
-                        },
-                    ),
-                )
-            ]
-        ],
+        action_topic=action_topic,
+        actuator_node=actuator_node,
+        action_from_params=foil_config.trial_action,
+        read_forces=lambda observation: (
+            float(observation[forces_topic][0]),
+            float(observation[forces_topic][1]),
+        ),
+        min_drag=DRAG_FLOOR_MN,
     )
+    summarize = evaluate.summarize
+    assert summarize is not None, "The force evaluator provides statistics"
+    # Preserve the foil trial schema consumed by earlier reports.
+    evaluate.summarize = lambda samples: {
+        key: value
+        for key, value in summarize(samples).items()
+        if key in ("lift_mn", "drag_mn", "lift_std_mn", "drag_std_mn")
+    }
+    return evaluate
 
 
 def launch_beacon_agent(

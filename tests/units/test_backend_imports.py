@@ -107,6 +107,35 @@ sys.meta_path.insert(0, HardwareGuard())
         pytest.param(
             "none",
             """
+            from tempfile import TemporaryDirectory
+            from hydra import compose, initialize_config_module
+            from experiments.multielementwing_control.setup_v1.run import (
+                build_run,
+            )
+
+            with TemporaryDirectory() as output:
+                with initialize_config_module(
+                    config_module="experiments.multielementwing_control.setup_v1.configs",
+                    version_base=None,
+                ):
+                    for agent in (
+                        "replay", "beacon", "dreamer", "dreamer_cpu", "ppo"
+                    ):
+                        cfg = compose(config_name="config", overrides=[
+                            f"agent={agent}", "objective=drag_min_lift_1pct",
+                            "reward.lift_constraint.target_mn=100",
+                            "active_elements=4", "reward.elements=[1,3]",
+                        ])
+                        if agent in ("dreamer", "dreamer_cpu", "ppo"):
+                            cfg.agent.add_observations = ["flow"]
+                        run = build_run(cfg, output)
+                        assert run["wandb_extras"]["reward_elements"] == [1,3]
+            """,
+            id="wing-preset-configuration",
+        ),
+        pytest.param(
+            "none",
+            """
             from flowgames import settings
             from flowgames.actuation import (
                 get_actuator, get_actuator_config_from_dict,

@@ -50,7 +50,7 @@ replugging something, restart the dashboard.
 From the repository root:
 
 ```bash
-./dashboard.sh          # default port 4321
+./dashboard.sh          # port from the launcher settings
 ./dashboard.sh 8000     # custom port
 ```
 
@@ -86,8 +86,8 @@ FLOWGAMES_SIM=true GOGGLES_SOCKET=/run/user/$(id -u)/gg-dash.sock \
   --config tests/hw_diagnostics/configs/dashboard.yaml --port 4321
 ```
 
-Arguments: `--config` (path to the layout YAML), `--host` (default `0.0.0.0`),
-`--port` (default `8000`).
+Arguments: `--config` (path to the layout YAML), `--host`,
+`--port`.
 
 W&B is opt-in (same flag as the viewer demos): set
 `FLOWGAMES_USE_WANDB=true` and the **environment** attaches its W&B
@@ -179,18 +179,7 @@ the YAML `sampling_hz` values apply.
 
 ### `torque`
 
-```yaml
-torque:
-  enabled: true
-  sampling_hz: 30             # hardware and simulation publish rate
-  sensors:                # one card + plot per entry; add as many as you have
-    - name: torque_1
-      config: src/experiments/shared/configs/torque_sensor.yaml
-      serial: "25456341"  # pin by USB serial (stable across replug)
-    - name: torque_2
-      config: src/experiments/shared/configs/torque_sensor.yaml
-      serial: "24364234"
-```
+See the [configuration source](../../tests/hw_diagnostics/configs/dashboard.yaml) for the current fields and settings.
 
 - `sampling_hz` -- the publish rate of each torque node on either backend.
   The sensor itself samples at the node config's `measure_hz` (1000 Hz on
@@ -208,19 +197,7 @@ torque:
 
 A list; each entry is one actuator and its motors.
 
-```yaml
-actuators:
-  - name: myactuator                  # maxon | apisqueen | myactuator
-    enabled: true
-    config: tests/hw_diagnostics/configs/myactuator.yaml
-    detect_channel: true              # CAN channel (myactuator); else
-                                      # detect_port
-    sampling_hz: 30                       # hardware and simulation loop
-    groups:                           # optional id-range sub-sections
-      - {label: "cylinders", motor_label: "cylinder", min: 1, max: 18}
-    motors:
-      - {id: 1, label: "cylinder 1"}  # id is the CAN/EPOS node id
-```
+See the [configuration source](../../tests/hw_diagnostics/configs/dashboard.yaml) for the current fields and settings.
 
 - `detect_channel` / `detect_port` -- auto-resolve the CAN channel (myactuator)
   or serial port (maxon, apisqueen). For maxon the picked tty is only a hint;
@@ -256,26 +233,14 @@ actuators:
   actuator's native units). It bounds both the clamp and the UI scale, e.g.
   `0.25` limits the apisqueen propellers to a quarter throttle. The command is
   normalized by the actuator's own max, not this cap.
-- `feedback` *(optional, default `true`)* -- set `false` for actuators whose
+- `feedback` *(optional)* -- set `false` for actuators whose
   feedback unit differs from their command (the apisqueen ESC reports RPM but
   is commanded a throttle fraction), so the plot shows the command only instead
   of a meaningless overlay.
 
 ### `camera`
 
-```yaml
-camera:
-  enabled: true
-  config: src/experiments/shared/configs/camera_optolution.yaml
-  flow_estimator: tests/hw_diagnostics/configs/flow_estimator.yaml
-  detect_port: true       # laser (hardware only)
-  sampling_hz: 30             # hardware and simulation publish rate
-  sim_config:             # used under FLOWGAMES_SIM=true (CameraSim, no laser)
-    image_shape: [256, 256]
-    seeding_density_range: [0.02, 0.04]
-    diameter_ranges: [[2, 4]]
-    intensity_ranges: [[120, 255]]
-```
+See the [configuration source](../../tests/hw_diagnostics/configs/dashboard.yaml) for the current fields and settings.
 
 - `config` / `flow_estimator` -- the camera and flow-estimator configs (shared
   with the vision diagnostic).

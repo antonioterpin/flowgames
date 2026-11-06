@@ -85,7 +85,7 @@ INFEASIBLE = (Status.INFEASIBLE_TARGET, Status.INFEASIBLE_PATH)
 
 # Sections of configs/multielementwing.yaml that hold the bench scripts'
 # values; every other top-level key is a value of the driver config.
-TEST_SECTIONS = frozenset({"bench", "aoa", "bringup"})
+TEST_SECTIONS = frozenset({"bench", "aoa", "bringup", "bands"})
 
 
 def actuator_values(config: Mapping[str, Any]) -> dict[str, Any]:

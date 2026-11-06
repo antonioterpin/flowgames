@@ -3,8 +3,10 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from experiments.shared import composition
+from experiments.shared.node_configs import load_vision_config
 
 
 def test_component_overrides_follow_shared_and_local_defaults(
@@ -63,3 +65,37 @@ def test_same_device_type_can_use_different_channels(
     assert (
         composition.load_shared_config("myactuator")["channel"] == 4
     ), "An instance without an override must retain the local default"
+
+
+def test_cylinder_camera_replaces_local_rectified_dimensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the recorded camera geometry together over a newer calibration."""
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "camera_optolution:\n  camera_config:\n"
+        "    rectified_width: 512\n    rectified_height: 512\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    preset = yaml.safe_load(
+        (
+            composition.SHARED_CONFIG_DIR / "camera/cylinder_collection.yaml"
+        ).read_text()
+    )
+    config = load_vision_config(
+        estimator="dis_jax",
+        image_topic="images",
+        flow_topic="flow",
+        overrides=preset["vision"],
+    )["camera_config"]
+    assert (config["rectified_width"], config["rectified_height"]) == (
+        976,
+        808,
+    ), "A camera preset must replace unrelated local output dimensions."
+    assert (config["image_width"], config["image_height"]) == (
+        976,
+        808,
+    ), "A camera preset must retain its recorded acquisition dimensions."
+    assert (
+        config["homography"] == preset["vision"]["camera_config"]["homography"]
+    ), "A camera preset must keep its matching homography."

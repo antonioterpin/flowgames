@@ -49,27 +49,11 @@ publishes sensor data at independently configured rates.
 - `state_update_config` (dict[str, Any]): Configuration parameters passed to
   `update_state_fn` (e.g., physics coefficients). A positive finite `update_hz`
   also sets the independent physics frequency.
-- `first_episode_number` (int): Starting episode number for logging (default: 0).
+- `first_episode_number` (int): Starting episode number for logging.
 
 ### Example configuration
 
-```python
-config = {
-    "name": "flowgames.channel",
-    "cmd_topic": "cmd",
-    "info_topic": "system.info",
-    "sensor_publish_hz": {
-        "flow_field": 50.0,
-        "pressure": 50.0,
-    },
-    "first_episode_number": 0,
-    "state_update_config": {
-        "update_hz": 100.0,
-        "param_1": 0.5,
-        "param_2": 1.0,
-    },
-}
-```
+See the [configuration source](../../../src/experiments/shared/sim_channel.py) for the current fields and settings.
 
 ### Example `update_state_fn` Implementation
 
