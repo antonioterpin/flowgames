@@ -137,7 +137,7 @@ The open-loop reset path is largely hardware-only code:
   sweep.
 - The reward is **reference-relative on hardware and absolute in sim**:
   `reference_key=TORQUE_REFERENCE_KEY if RUN_ON_HARDWARE else None`. On
-  hardware every episode reset runs `collect_torque_reference`
+  hardware every episode reset runs `collect_reference`
   (`experiments.shared.data_collection`) and calibrates the torque
   baseline; in sim that stage is skipped because the matched-filter law
   would never settle during a reset.
@@ -376,7 +376,7 @@ sim-sized and the run takes ~1 min).
 **On hardware this is the first exercise of the hardware-only reset.**
 Judge it explicitly, per episode: the motor is zeroed and the propellers
 go to their 0.23 baseline, the 60 s settle elapses,
-`collect_torque_reference` accumulates its 30-sample window and marks
+`collect_reference` accumulates its 30-sample window and marks
 ready within a few seconds of stability, and the collected
 `torque_reference` lands inside `(0.0, 0.095)` and close to the resting
 value recorded in step 1. A reset that never becomes ready is the band
@@ -550,7 +550,7 @@ that are software.
 | Axis | Covered | Still uncovered |
 |---|---|---|
 | Entry points | `viewer_demo` v0/v1, `flowgames.dashboard.app`, `open_loop_optimization` v0/v1 | `replay` (§3.1 of the manual), `drag_control` (its own protocol) |
-| Hardware reset path | 60 s settle, `collect_torque_reference`, both stability bands, reference stability across a sweep (steps 7, 8) | the bands as config keys -- they are constants today (see Known limits) |
+| Hardware reset path | 60 s settle, `collect_reference`, both stability bands, reference stability across a sweep (steps 7, 8) | the bands as config keys -- they are constants today (see Known limits) |
 | Devices | GSV3 torque, Maxon, Apisqueen, MyActuator CAN (N + 2 motors), camera + laser | multi-torque-sensor layouts (§1.1's two-sensor case) |
 | Rates | 100 Hz software stress in sim (steps 2-4, 9); checked-in rates verified per node; hardware ladder to 100 Hz recorded per node (step 5) | a documented per-machine ceiling -- this protocol produces the first one |
 | Solvers | `grid_debug`, `grid`, explicit `solver.params` overrides, `objective_team`, `nested_optuna` (sim) | `optuna`, `grid_x_optuna`; `nested_optuna` on hardware (cost-prohibitive) |

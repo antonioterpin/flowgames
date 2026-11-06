@@ -6,7 +6,8 @@ completed trials to choose the next parameters. The hardware determines
 the controls and measurements, while the task determines the reward or
 objective.
 
-This guide covers cylinder and morphing-foil experiments on the CAN setup.
+This guide introduces cylinder and morphing-foil searches on the CAN setup.
+Foil operating instructions are in the [foil-control guide](foil_control.md).
 For the single-cylinder Maxon/Apisqueen serial setup, see
 [setup v0](../setup_v0/open_loop_optimization.md).
 
@@ -26,7 +27,7 @@ cylinder and several adversarial layouts.
 The foil launcher is `experiments.foil_control.setup_v1.run`. Its BEACON
 agent selects the next shape between episodes; `mode` selects the foil's
 reward, and `agent.objective` selects how completed episodes are scored for
-the search. See [the foil examples](#beacon-on-the-morphing-foil).
+the search. See [foil rewards and search objectives](foil_control.md#foil-rewards-and-search-objectives).
 The foil's `lift_to_drag` and `lift_to_drag_std` modes apply to its load-cell
 measurements. Cylinder drag tasks use their own torque-based rewards.
 
@@ -179,9 +180,6 @@ The `beacon` preset requires parameter bounds (`solver.params`) and the
 score names to explore (`solver.outputs`). Output names must be nonempty
 and distinct. The evaluator controls whether each measurement uses a
 new experiment process or another episode in the running experiment.
-The foil agent keeps the devices running between evaluations, so the load
-cell tares once before the flow starts. See
-[BEACON on the morphing foil](#beacon-on-the-morphing-foil).
 
 For a drag-only search, set `solver.outputs=[drag_mn]` and provide an
 evaluator returning `{"drag_mn": measured_drag}`. Add other measurement
@@ -190,10 +188,26 @@ list; parameter and output dimensions are independent. Every configured
 output must be finite for a trial to enter the model. An incomplete trial
 is still recorded and counts toward the budget.
 
-The foil's boundary report is specific to two-dimensional outcomes. It is
-separate from the solver; searches in other dimensions still produce trial
-records, predictions and metrics. Joint posterior sampling builds
-a covariance matrix over candidates and outputs, so larger output spaces
+The search starts with `init_size` Latin-hypercube points and evaluates up
+to `budget` points in total. Each subsequent iteration:
+
+1. Fits a Gaussian process to the configured outputs.
+2. Samples the joint posterior over admissible, unmeasured candidates
+   from a pool of `candidate_pool_size` random grid points.
+3. Evaluates the point with the largest average distance to its `novelty_k`
+   nearest denoised outcomes, scaled by each output's standard deviation.
+
+`BeaconSolver.suggest(trials, pending)` selects the next candidate.
+`observe(proposal, scores)` returns a
+completed trial. Pending proposals are excluded from later suggestions and
+count toward the budget; model-based selection waits for the initial sample.
+This allows callers to schedule evaluations independently. The standard
+`run(evaluator)` method uses these functions sequentially and logs each result.
+Each evaluator maps proposed parameters to experiment actions and returns
+the configured measurements.
+
+Joint posterior sampling builds a covariance matrix over candidates and
+outputs, so larger output spaces
 may require a smaller `candidate_pool_size` to fit available memory.
 
 All solvers share the same `Evaluator` interface
@@ -469,215 +483,5 @@ dispatchable until its `run()` is done.
 
 ## BEACON on the morphing foil
 
-BEACON (Tang, Chakrabarty & Paulson, *Digital Discovery*, 2026) varies the
-seven joint angles of the KSTX06plus foil to explore achievable lift and
-drag. It selects poses by predicted novelty and estimates the boundary
-of the sampled force values.
-
-The search starts with `init_size` Latin-hypercube poses and evaluates up
-to `budget` poses in total. Each subsequent iteration:
-
-1. Fits a two-output Gaussian process to lift and drag using JAX.
-2. Samples the joint posterior over admissible, unmeasured candidates
-   from a pool of `candidate_pool_size` random grid poses.
-3. Evaluates the pose with the largest average distance to its `novelty_k`
-   nearest denoised outcomes, scaled by each output's standard deviation.
-
-Joint angles follow the actuator's `max_angle_deg` configuration, with
-grid spacing set by `grid_step` in degrees. The shared
-[`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
-sets `wall_limit_mm`, the maximum lateral distance from the final link tip
-to the channel centerline. Both actuator backends scale targets that exceed
-this limit uniformly toward neutral. BEACON filters candidates using the
-same limit to select feasible poses. The static agent
-rejects a pose that would need scaling. During an episode, the actuator logs
-the applied factor as `<name>/wall_scale`. Clearance is checked at each target pose.
-
-Simulation and hardware use the same entry point:
-
-```bash
-# Simulation
-FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
-  experiments.foil_control.setup_v1.run agent=beacon
-
-# Hardware
-FLOWGAMES_SIM=false uv run python -m \
-  experiments.foil_control.setup_v1.run agent=beacon
-```
-
-Each proposed pose runs for one episode. The reset returns the joints to
-neutral, sets the propeller speeds, moves to the candidate, and waits
-`reset_settle_s`. Episode timing and recording start after this sequence.
-`max_steps_per_episode` sets the measurement length. Scores use every episode
-observation, including the initial observation returned by reset.
-
-`BeaconSolver.suggest(trials, pending)` selects the next candidate.
-`observe(proposal, scores)` returns a
-completed trial. Pending proposals are excluded from later suggestions and
-count toward the budget; model-based selection waits for the initial sample.
-This allows callers to schedule evaluations independently. The standard
-`run(evaluator)` method uses these functions sequentially and logs each result.
-The evaluator holds each proposed pose and summarizes every episode
-observation. Other experiments supply their own actions and score reduction.
-
-Search and numerical defaults are defined in the shared
-[`BEACON configuration`](../../../src/experiments/shared/configs/beacon.yaml),
-which both the solver and agent presets compose.
-Override settings with `agent.<name>=<value>`, including
-`agent.candidate_pool_size=<count>` and `agent.numerics.pool_bucket=<count>`.
-Device overrides such as `+foil.wall_limit_mm=<distance>` and
-`+load_cell.sampling_hz=<rate>` are shared by the node and the agent.
-The run's `obs_polling_freq` sets the observation polling rate.
-
-With `storage.enabled=true`, `log.jsonl` records forces, observations and
-rewards. Boundary trials are under `artifacts/`; `boundary/*` scalar metrics in
-`log.jsonl` track area and point counts through the search. `artifacts/trial_<step>.json`
-contains one record per evaluated pose, its force statistics and acquisition
-metadata.
-
-### Foil rewards and search objectives
-
-In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
-to BEACON, learning agents and static agents. Both foil modes compute
-lift-to-drag (L/D) from the filtered load-cell forces and use the same drag floor:
-
-| Mode | Reward at each observation |
-|---|---|
-| `lift_to_drag` | The measured L/D ratio. |
-| `lift_to_drag_std` | The rolling population standard deviation of a moving average of L/D. |
-
-For `lift_to_drag_std`, `reward.average_readings` sets the moving-average
-window and `reward.window_readings` sets the standard-deviation window.
-Both are positive sample counts; their defaults are in the
-[foil configuration](../../../src/experiments/foil_control/setup_v1/configs/config.yaml).
-For example, set `reward.average_readings=3 reward.window_readings=50`.
-Both filters use available samples until full and restart each episode,
-so the first reward is zero. The windows count reward deliveries, and
-their duration depends on the observation rate. Force filtering applies
-before either reward is computed.
-
-For BEACON, `agent.objective` selects what the search optimizes:
-
-| Objective | Search behavior |
-|---|---|
-| `null` (default) | Explore the range of episode-mean lift and drag. |
-| `lift_to_drag` | Model episode-mean lift and drag and maximize their ratio, using the drag floor. The `agent=beacon_ldmax` preset selects this objective. |
-| `mean_reward` | Model and maximize the episode mean of the reward selected by `mode`. Force statistics remain available as trial diagnostics. |
-
-To maximize mean per-observation L/D:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=mean_reward mode=lift_to_drag
-```
-
-To maximize rolling L/D fluctuations:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=mean_reward mode=lift_to_drag_std
-```
-
-To maximize the ratio of episode-mean forces:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=lift_to_drag
-```
-
-The solver proposes a pose, the actuator holds it, and the agent scores the
-observations after settling. `FLOWGAMES_SIM=true` selects simulation and
-`FLOWGAMES_SIM=false` selects hardware. The simulation law is selected in
-`simulation.law`, with parameters under `simulation.sim_params`. NeuralFoil
-requires the `sim-foil` extra and logs its confidence as a diagnostic.
-
-Search settings are under `agent`, including `agent.budget`, `agent.seed`,
-and `agent.local_centres`. Joint bounds and tip clearance come from the
-actuator's `foil` configuration. Append `--cfg job --resolve` to a command
-to inspect its configuration before running.
-
-Both reward modes support `storage.enabled=false`. With storage enabled,
-`log.jsonl` records forces, observations and rewards, and
-`artifacts/trial_<step>.json` retains each completed evaluation. Reward
-searches record `scores/mean_reward` progress metrics. Searches with the
-`lift_to_drag` objective record measured forces, L/D, the best measured ratio
-and the best posterior-mean estimate under `objective/*`, with the trial
-number as their step.
-
-Use `agent=static` with `agent.pose_deg=[...]` to hold a selected pose, or the
-repeatability preset below to measure the best recorded L/D pose again.
-
-### Repeating the best pose
-
-The repeatability preset selects the measured BEACON trial with the highest
-lift-to-drag ratio and supplies its pose to the replay agent:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
-    agent.beacon_run=results/experiments/foil_control/<source-run>
-```
-
-Each reset returns the joints to neutral, waits `reset_neutral_s`, moves to
-the selected pose and waits `reset_settle_s`. The replay agent then holds
-that pose for the whole episode. Set the number and length of episodes with
-`agent.max_episodes` and `max_steps_per_episode`. The resolved actuator
-configuration supplies joint limits and tip clearance. Propeller speeds
-come from `propellers.prop_speeds_rpm`, as for every other agent.
-
-Use `storage.enabled=true` to record the run locally. The run's `log.jsonl`
-contains raw and filtered forces, actions, observations and rewards with
-episode timestamps. The selected trial is included in the run metadata.
-The same records can be sent to the configured remote storage handler and
-downloaded for analysis or replay.
-
-### Episode-based L/D search
-
-Use `agent=ldmax_analysis` to initialize BEACON from earlier trials and
-measure new poses through the same observations and rewards as a learning
-agent:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
-    agent.warm_start=results/experiments/foil_control/<earlier-search>
-```
-
-The source folder must contain recorded trials with enough complete force
-measurements to fit the model. Source poses must satisfy the resolved
-`foil.max_angle_deg` and `foil.wall_limit_mm` constraints. BEACON excludes
-those poses from new proposals; `agent.budget` counts only new episodes.
-
-Reset moves directly from the previous pose to the next candidate, keeps the
-propellers running and waits `reset_settle_s`. The whole settled episode is
-scored, including its initial observation and excluding the repeated terminal
-observation. `max_steps_per_episode` controls its length. The agent ends the
-run when its search finishes.
-
-Scores include mean lift and drag, their population standard deviations,
-per-step L/D statistics and `mean_reward`. They use the filtered forces
-observed by the environment. Use compatible measurement settings and flow
-conditions for the source trials so their scores remain comparable.
-
-The [analysis preset](../../../src/experiments/foil_control/setup_v1/configs/agent/ldmax_analysis.yaml)
-sets the default budget and inherits the shared
-BEACON settings. Override solver settings with `agent.<setting>=<value>`.
-
-The run retains `artifacts/trial_<step>.json` for replay and warm starts.
-Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
-measure a selected pose again.
-
-### Hold a static foil pose
-
-Use `agent=static` to hold the seven angles in `agent.pose_deg` for each
-episode:
-
-```bash
-FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
-  experiments.foil_control.setup_v1.run agent=static
-```
-
-The static preset runs the shared sinusoidal controller with zero amplitude
-and a separate constant bias for each joint. Reset moves the foil to that
-pose and waits `reset_settle_s` before measurement begins. The episode summary
-includes the initial reward and every subsequent measurement, excluding the
-repeated terminal reward. Override `agent.pose_deg` to select another pose
-and `agent.max_episodes` to set the number of episodes.
+See [foil control](foil_control.md) for pose-search commands, device settings,
+reset and reference collection, repeatability runs, and static-pose measurements.

@@ -16,7 +16,7 @@ import goggles as gg
 
 from experiments.drag_control.setup_v0.configs.network import Nodes, Topics
 from experiments.shared.composition import load_shared_config
-from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.data_collection import collect_reference
 from flowgames.actuation.units import overlay_scales
 from flowgames.environment.types import FlowGamesCmd
 
@@ -137,8 +137,8 @@ def build_env_config(
                         data={
                             "topic": Topics.TORQUE_FILTERED,
                             "fn": functools.partial(
-                                collect_torque_reference,
-                                torque_topic=Topics.TORQUE_FILTERED,
+                                collect_reference,
+                                topic=Topics.TORQUE_FILTERED,
                                 output_key=TORQUE_REFERENCE_KEY,
                                 window_size=30,
                                 stable_after=3.0,

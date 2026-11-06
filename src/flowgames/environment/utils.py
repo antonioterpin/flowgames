@@ -18,6 +18,7 @@ from flowgames.environment.types import (
 from flowgames.environment.types import (
     FlowGamesCmd,
 )
+from flowgames.validation import is_number
 
 logger = gg.get_logger(
     "flowgames.environment.env",
@@ -86,7 +87,14 @@ def validate_reset_command(
             raise ValueError(
                 "Sleep duration must be a nonnegative finite number"
             )
-    elif cmd.command != "data_collection":
+    elif cmd.command == "data_collection":
+        if "duration" in cmd.data:
+            duration = cmd.data["duration"]
+            if not is_number(duration) or duration <= 0:
+                raise ValueError(
+                    "data_collection duration must be positive and finite"
+                )
+    else:
         raise ValueError(f"Unknown environment command '{cmd.command}'")
 
 

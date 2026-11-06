@@ -26,3 +26,4 @@ directly in `src/flowgames/`.
   that mirrors a subpackage lives in that subpackage's folder, and
   checks on the repository itself (rather than on a module) live in
   [repository guards](../repo.md).
+| `test_validation.py` | Finite scalar numbers, boolean rejection, invalid containers and large integers. |

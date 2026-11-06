@@ -28,7 +28,7 @@ from experiments.open_loop_optimization.shared.reward_fns import (
 )
 from experiments.shared.agents import launch_sine_agent
 from experiments.shared.composition import load_shared_config
-from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.data_collection import collect_reference
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import (
     SINE_KEYS,
@@ -358,8 +358,8 @@ def build_base_configs(teams: list[TeamSpec]) -> tuple[
                         data={
                             "topic": Topics.TORQUE_FILTERED,
                             "fn": functools.partial(
-                                collect_torque_reference,
-                                torque_topic=Topics.TORQUE_FILTERED,
+                                collect_reference,
+                                topic=Topics.TORQUE_FILTERED,
                                 output_key=TORQUE_REFERENCE_KEY,
                                 window_size=30,
                                 stable_after=3.0,

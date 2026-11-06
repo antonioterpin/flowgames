@@ -47,7 +47,7 @@ from typing import Any
 import goggles as gg
 
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
-from experiments.shared.data_collection import collect_torque_reference
+from experiments.shared.data_collection import collect_reference
 from experiments.shared.motor_layout import MotorLayout
 from experiments.shared.viewer import motor_layout_panels, select_viewer_views
 from flowgames.environment.types import FlowGamesCmd
@@ -156,8 +156,8 @@ def build_env_config(
                         data={
                             "topic": Topics.TORQUE_FILTERED,
                             "fn": functools.partial(
-                                collect_torque_reference,
-                                torque_topic=Topics.TORQUE_FILTERED,
+                                collect_reference,
+                                topic=Topics.TORQUE_FILTERED,
                                 output_key=TORQUE_REFERENCE_KEY,
                                 window_size=30,
                                 stable_after=3.0,

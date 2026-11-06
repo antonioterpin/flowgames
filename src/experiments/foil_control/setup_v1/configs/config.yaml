@@ -27,10 +27,12 @@ storage:
 
 # Episode length in environment steps.
 max_steps_per_episode: 1800
-# Wait after the reset reaches its pose and sets propeller speeds.
+# Wait after every reset pose, including neutral.
 reset_settle_s: 60.0
-# Optional neutral rest before a fixed-pose episode.
-reset_neutral_s: 0.0
+# Collect the neutral baseline after settling; null disables collection.
+reference:
+  topic: loadcell.forces
+  duration: 3.0
 
 # The water channel's foil_force law: it turns the shape the foil node
 # pushes under its name (actuator_key) into lift and drag, and writes them
