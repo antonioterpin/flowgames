@@ -245,11 +245,7 @@ The cache holds one slot per topic until a newer value arrives or an episode bou
 
 The optional `clock` config block makes the environment publish a simulated-time topic through the same `on_topic` path as bus topics:
 
-```yaml
-clock:
-  topic: environment.clock  # must not collide with any bus topic
-  tick_hz: 30.0             # value advances 1 / tick_hz seconds per tick
-```
+See the [configuration source](../../../src/flowgames/environment/types.py) for the current fields and settings.
 
 An agent that lists the clock topic in its `obs_spec` gets a complete (steppable) delivery only when a fresh tick has arrived, so the tick rate bounds its observation-action loop. This is how open-loop agents with no sensor requirements are paced: without the clock they step as fast as the RPC round-trip allows and exhaust `max_steps_per_episode` in seconds (issue #146).
 

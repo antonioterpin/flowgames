@@ -19,6 +19,7 @@ import pytest
 from omegaconf import OmegaConf
 
 from experiments.open_loop_optimization.setup_v1 import base_configs as v1
+from experiments.shared.composition import load_shared_config
 from experiments.shared.sim_channel import (
     maybe_start_channel,
     resolve_sim_params,
@@ -235,9 +236,12 @@ def test_hardware_torque_config_is_the_shared_yaml(
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", True)
     cfg = torque_sensor_config(_SHARED_CFG_DIR)
     assert isinstance(cfg, dict), "the helper must resolve a layered dict"
-    assert cfg["measure_hz"] == 1000, "the device rate must be the shared one"
     assert (
-        cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+        cfg["measure_hz"] == load_shared_config("torque_sensor")["measure_hz"]
+    ), "Preserve the loaded device rate"
+    assert (
+        cfg["filter_configs"]
+        == load_shared_config("torque_sensor")["filter_configs"]
     ), "hardware must keep the shared noise chain's window"
     assert (
         "sim_config" not in cfg or cfg["sim_config"] == {}
@@ -324,7 +328,8 @@ def test_v1_hardware_keeps_the_calibrated_reference(
     torque_cfg = process_configs["torque"]["config"]
     assert isinstance(torque_cfg, dict), "the torque config must be resolved"
     assert (
-        torque_cfg["filter_configs"][1]["parameters"]["window_size"] == 1000
+        torque_cfg["filter_configs"]
+        == load_shared_config("torque_sensor")["filter_configs"]
     ), "Hardware must keep the shared torque noise chain."
     reference = reward_fns["drag_reduction"]("team_cyl").keywords[
         "reference_key"

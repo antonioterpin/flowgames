@@ -49,34 +49,11 @@ default in force.
 
 ### Example: SIM configuration
 
-```python
-config = {
-    "name": "flowgames.torque.torque",
-    "first_episode_number": 0,
-    "sampling_hz": 50.0,
-    "measure_hz": 200.0,
-    "sim_config": {
-        "sin_freq_hz": 0.5,
-        "sin_amplitude": 0.005,
-    },
-    "info_topic": "system.info",
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/torque_sensor.yaml) for the current fields and settings.
 
 ### Example: HW configuration
 
-```python
-config = {
-    "name": "flowgames.torque.torque",
-    "first_episode_number": 0,
-    "port": "/dev/ttyUSB1",
-    "baud_rate": 38400,
-    "timeout": 1.0,
-    "sampling_hz": 100.0,
-    "measure_hz": 1000.0,
-    "info_topic": "system.info",
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/torque_sensor.yaml) for the current fields and settings.
 
 ## Source
 

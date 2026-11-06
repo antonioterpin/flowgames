@@ -24,8 +24,7 @@ A comment must not push its line past the limit that
 continues at the column of the `#` it continues:
 
 ```python
-    "max_actuation_speed": 0.30,            # unnormalized max speed command
-                                            # (default 0.25)
+    "max_actuation_speed": speed_limit,  # maximum actuation speed
 ```
 
 This holds inside markdown code fences too. ruff cannot see there, so

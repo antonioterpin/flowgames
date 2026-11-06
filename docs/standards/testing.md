@@ -27,6 +27,11 @@
   attribute or that a type check fires.
 - Use **multiple small unit tests** rather than one large test.
 - Add **integration tests** when behavior spans multiple components.
+- Define the inputs needed by a behavior test explicitly. Do not snapshot
+  shipped presets or assert their current budgets, rates, motor IDs, model
+  sizes or reward tuning. Changing a valid experiment recipe must not require
+  changing tests. Generic discovery and parser validation are useful; expected
+  outputs should come from the behavior under test, not a duplicate of a preset.
 
 ---
 

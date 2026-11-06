@@ -34,6 +34,8 @@ def test_documented_overrides_compose_without_a_plus_prefix() -> None:
     resolved = _composed(
         "props.trajectory_path=trajectories/props.npz",
         "props.rate_hz=30.0",
+        "props.motor_names=[prop_0,prop_1,prop_2]",
+        "props.motor_ids=[0,1,2]",
         "motor.trajectory_path=trajectories/cyl.npz",
         "motor.rate_hz=30.0",
     )
@@ -47,8 +49,10 @@ def test_documented_overrides_compose_without_a_plus_prefix() -> None:
 
 
 def test_a_null_trajectory_disables_the_group() -> None:
-    """The shipped defaults replay nothing until a path is set."""
-    resolved = _composed()
+    """An explicitly absent trajectory disables playback."""
+    resolved = _composed(
+        "props.trajectory_path=null", "motor.trajectory_path=null"
+    )
 
     assert (
         spec_from_section(resolved["props"], expected_n=3, kind="props") is None
@@ -63,6 +67,8 @@ def test_a_set_trajectory_enables_the_group_with_its_identities() -> None:
     resolved = _composed(
         "props.trajectory_path=trajectories/props.npz",
         "props.rate_hz=30.0",
+        "props.motor_names=[prop_0,prop_1,prop_2]",
+        "props.motor_ids=[0,1,2]",
     )
 
     spec = spec_from_section(resolved["props"], expected_n=3, kind="props")

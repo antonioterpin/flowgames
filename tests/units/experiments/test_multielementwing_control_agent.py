@@ -152,23 +152,11 @@ def test_the_agent_observes_the_observation_and_earns_lift_to_drag() -> None:
     ), "The agent's reward must be in the run's reward registry"
 
 
-def test_hydra_selects_dreamer_with_the_drag_control_settings() -> None:
-    """The shipped agent is Dreamer for 10 episodes with flowgames/size25m."""
-    cfg = _compose(["+agent.dreamer_overrides.jax.platform=cpu"])
-    assert cfg.agent.type == "dreamer", "The default agent is Dreamer"
-    assert cfg.agent.max_episodes == 10, "Ten episodes, as in drag control"
-    assert list(cfg.agent.dreamer_configs) == [
-        "flowgames",
-        "size25m",
-    ], "The Dreamer blocks of drag control"
-    assert (
-        cfg.agent.dreamer_overrides.jax.platform == "cpu"
-    ), "A CPU run is selected from the command line"
-
-
 def test_process_configs_launch_dreamer_with_the_built_config() -> None:
     """The agent process gets the Dreamer launcher and the run's values."""
-    cfg = _compose()
+    cfg = _compose(
+        ["agent=dreamer", "agent.max_episodes=3", "max_steps_per_episode=7"]
+    )
     section = OmegaConf.to_container(cfg.multielementwing, resolve=True)
     assert isinstance(section, dict), "The section must be a mapping"
     configs = build_process_configs(
@@ -197,5 +185,5 @@ def test_process_configs_launch_dreamer_with_the_built_config() -> None:
         agent["launch_fn_name"] == "launch_dreamer_agent"
     ), "The agent process must start Dreamer"
     assert (
-        agent["config"]["total_timesteps"] == 10 * 1800
-    ), "Ten episodes of 1800 steps"
+        agent["config"]["total_timesteps"] == 3 * 7
+    ), "The requested episode count times its horizon"

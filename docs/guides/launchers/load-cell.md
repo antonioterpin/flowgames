@@ -25,14 +25,14 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `first_episode_number` (int): First episode index for the episodic logger.
 
 #### Optional
-- `publish_forces` (bool, default true): One switch for both forces. When true, the node publishes `[lift, drag]` in mN, in that order, as one 2-element array on its data topic. Lift and drag cannot be published separately.
-- `log_forces` (bool, default true): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
-- `tare_at_startup` (bool, default true): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
-- `filter_configs` (list[dict], default none): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
-- `max_hold_s` (float, default 1.0): How long the node may go without a good reading, outside a tare, before the run ends.
-- `channel` (int, default 0), `bitrate` (str, default `"1M"`; one of 125K, 250K, 500K, 1M), `node` (int, default 108): Where the load cell is on the bus.
-- `startup_timeout_s` (2.0), `stale_after_s` (0.1), `reply_timeout_s` (1.0), `tare_settle_s` (2.0): The driver's times, in seconds.
-- `sim_topic` (str, default `"loadcell"`), `sim_rate_hz` (float, default 100), `sim_noise_mn` (two floats, default `[0, 0]`): In simulation only: the channel topic the load cell reads, how often it reads it, and the standard deviation of the noise added to lift and drag, in mN. The setup at rest measured about `[0.7, 1.2]`.
+- `publish_forces` (bool): One switch for both forces. When true, the node publishes `[lift, drag]` in mN, in that order, as one 2-element array on its data topic. Lift and drag cannot be published separately.
+- `log_forces` (bool): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
+- `tare_at_startup` (bool): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
+- `filter_configs` (list[dict]): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
+- `max_hold_s` (float): How long the node may go without a good reading, outside a tare, before the run ends.
+- `channel` (int), `bitrate` (str; one of 125K, 250K, 500K, 1M), `node` (int): Where the load cell is on the bus.
+- `startup_timeout_s`, `stale_after_s`, `reply_timeout_s`, `tare_settle_s`: The driver's times, in seconds.
+- `sim_topic` (str), `sim_rate_hz` (float), `sim_noise_mn` (two floats): In simulation only: the channel topic the load cell reads, how often it reads it, and the standard deviation of the noise added to lift and drag, in mN. The setup at rest measured about `[0.7, 1.2]`.
 
 ```{note}
 Key names must match the fields of `LoadCellConfig` or the launcher-level
@@ -65,19 +65,7 @@ handlers receive these readings alongside filtered forces and timestamps.
 
 ### Example: HW configuration
 
-```python
-config = {
-    "name": "flowgames.load_cell",
-    "first_episode_number": 0,
-    "sampling_hz": 30.0,
-    "node": 108,
-    "tare_at_startup": True,
-    "filter_configs": [
-        {"type": "AverageFilter", "parameters": {"window_size": 3}},
-    ],
-    "info_topic": "system.info",
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/load_cell.yaml) for the current fields and settings.
 
 ## Simulation
 
@@ -89,29 +77,21 @@ The forces come from the channel's `foil_force` law, which turns the shape the s
 uv sync --extra dev --extra sim-foil
 ```
 
-The experiment's config then runs the law in the channel, under the topic the load cell reads:
+Configure the channel law and load cell to use the same force topic:
 
-```yaml
-simulation:
-  law: foil_force
-  sensor_topics: [loadcell]
-  sim_params:
-    actuator_key: foil        # the simulated KSTX06plus's name
-    water_speed_m_s: 0.21312  # required: the setup's speed at 300 RPM
-    update_hz: 100            # the twin and the load cell both run at 100 Hz
-```
+See the [configuration source](../../../src/experiments/foil_control/setup_v1/configs/config.yaml) for the current fields and settings.
 
-| `sim_params` key | Default | Meaning |
-|---|---|---|
-| `actuator_key` | required | The name the simulated KSTX06plus pushes its shape under |
-| `water_speed_m_s` | required | The water speed, in m/s |
-| `aero_model` | `neuralfoil` | `neuralfoil`, or `constant` for fixed coefficients `cl` and `cd` |
-| `lift_sign` | `+1` | `-1` turns lift the other way, if the setup's load cell disagrees |
-| `lift_gain`, `drag_gain` | `1.0` | Scale each force, to match the setup: NeuralFoil is 2D |
-| `n_crit`, `model_size` | `9`, `xxxlarge` | NeuralFoil's settings |
-| `topic` | `loadcell` | The topic the forces go under; the load cell's `sim_topic` |
+| `sim_params` key | Meaning |
+| --- | --- |
+| `actuator_key` | Required: the name the simulated KSTX06plus pushes its shape under |
+| `water_speed_m_s` | Required: the water speed, in m/s |
+| `aero_model` | `neuralfoil`, or `constant` for fixed coefficients `cl` and `cd` |
+| `lift_sign` | `-1` turns lift the other way, if the setup's load cell disagrees |
+| `lift_gain`, `drag_gain` | Scale each force, to match the setup: NeuralFoil is 2D |
+| `n_crit`, `model_size` | NeuralFoil's settings |
+| `topic` | The topic the forces go under; the load cell's `sim_topic` |
 
-With these settings, positive joint angles lift. Before the simulated KSTX06plus first pushes, the law uses the neutral foil, so the load cell's startup never waits on the actuator. NeuralFoil only runs when the shape changes. Its confidence below 0.5 is logged at most once a second, since its answer is doubtful for some poses.
+The force signs and gains determine how joint angles map to measured lift. Before the simulated KSTX06plus first pushes, the law uses the neutral foil, so the load cell's startup never waits on the actuator. NeuralFoil only runs when the shape changes. Its confidence below 0.5 is logged at most once a second, since its answer is doubtful for some poses.
 
 ## Source
 

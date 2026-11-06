@@ -13,17 +13,17 @@ remains controllable and observable.
 | Component | Model / Type | Qty |
 | --- | --- | --- |
 | Multielementwing | Teensy with 12 servos and 8 load cells, over USB | 1 |
-| Airfoils | Mounted on elements 1 and 2 | 2 |
-| Propellers | MyActuator CAN motors (preset `propellers=two`: IDs 8 and 20) | 2 |
+| Airfoils | Mounted on every active element | `active_elements` |
+| Propellers | MyActuator CAN motors from the selected `propellers` preset | From preset |
 
-This is the default with `active_elements: 2`. Elements 3 and 4 carry no
-airfoil; the firmware parks them downstream and reports their coordinates
+Set `active_elements` to match the mounted wings and flashed firmware.
+The firmware parks inactive elements downstream and reports their coordinates
 as 0. No cylinder is mounted.
 
 ## Control
 
 The agent controls the active elements `1..n`, with
-`n = active_elements` (2 by default, 2 to 4 allowed).
+`n = active_elements` (2 to 4 allowed).
 
 - **Agent**: `ppo`, `dreamer`, `dreamer_cpu`, `beacon` or `replay`.
 - **Action**: `3 n` values in `[-1, 1]` for `x1 y1 t1 ... tn`, the
@@ -74,7 +74,7 @@ selected lift sum. The tolerance half-width is
 `weight * penalty(violation)`. Choose `penalty=linear` or `huber`; Huber uses
 `huber_delta_mn`. This is a soft preference, not a feasibility guarantee.
 
-The default `mode=lift_to_drag` matches foil's instantaneous ratio. The
+`mode=lift_to_drag` matches foil's instantaneous ratio. The
 positive fluctuation mode `mode=lift_to_drag_std` also remains available. The
 original rolling ratio of mean forces remains available as
 `mode=lift_to_drag_windowed`, using
@@ -132,12 +132,13 @@ grid shape without starting a camera. BEACON and replay retain the inputs
 needed for measurement and playback and reject policy-ablation options.
 
 For example, minimize drag under a lift target on wings 1 and 3 while the
-policy sees only wing 2's drag, time, pose, previous action and flow:
+policy sees wing 2's drag, episode time, all active poses and previous actions,
+and flow. Set `LIFT_TARGET_MN` to the desired target in mN:
 
 ```bash
 uv run python -m experiments.multielementwing_control.setup_v1.run \
   agent=dreamer_cpu objective=drag_min_lift_1pct active_elements=4 \
-  reward.elements=[1,3] reward.lift_constraint.target_mn=100 \
+  reward.elements=[1,3] reward.lift_constraint.target_mn="$LIFT_TARGET_MN" \
   observations=drag_time_action_feedback_flow agent.observation_elements=[2]
 ```
 
@@ -162,42 +163,13 @@ evaluates it. Dreamer retains its model-size, override and checkpoint options.
    actions. BEACON holds one candidate for the whole episode; replay follows
    its trajectory; PPO and Dreamer learn from the configured reward. Actions and complete observations are paced to at most
    `control_hz`; each complete observation also requires fresh raw feedback.
-   Inference and training can slow the loop, so 1800 steps at 30 Hz take at
-   least 60 seconds and the reward window can span longer than `window_s`.
+   Inference and training can slow the loop. The minimum measurement duration
+   is `max_steps_per_episode / control_hz`; the reward window can span longer
+   than `window_s`.
 
 ## Configuration (Hydra)
 
-```yaml
-# configs/config.yaml
-defaults:
-  - agent: dreamer
-  - propellers: two
-  - _self_
-  - objective: null
-  - observations: null
-
-mode: lift_to_drag
-active_elements: 2          # elements 1..n, = firmware N_ACTIVE_ELEMENTS
-control_hz: 30              # environment, observation and both nodes
-max_steps_per_episode: 1800 # at least 60 s
-reset_settle_s: 60.0
-
-multielementwing:           # over shared/configs/multielementwing.yaml
-  home_pose: [0, 0, 0.3, 0, 0, 0.3, 0, 0, 0, 0, 0, 0]
-  coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
-  tare_on_start: true
-  tare_settle_s: 5.0
-
-reward:
-  elements: null           # all active wings; e.g. [2] or [1,3]
-  average_readings: 5
-  window_readings: 100
-  window_s: 0.5             # legacy lift_to_drag_windowed only
-  min_drag: 1.0              # mN, matching foil
-  lift_sign: 1.0
-  drag_sign: 1.0
-```
+See the [configuration source](../../../src/experiments/multielementwing_control/setup_v1/configs/config.yaml) for the current fields and settings.
 
 `active_elements` must equal `N_ACTIVE_ELEMENTS` of the flashed firmware,
 which parks the other elements and reports their coordinates as 0. The
@@ -213,14 +185,7 @@ coordinate. The home pose must lie inside the bands. `lift_sign` and
 less lift or drag. These signs affect rewards and search statistics; policy
 force inputs retain the calibrated sensor values.
 
-```yaml
-# configs/agent/dreamer.yaml
-type: dreamer
-max_episodes: 10
-load_model: null
-dreamer_configs: [flowgames, size25m]
-dreamer_overrides: {}
-```
+See the [configuration source](../../../src/experiments/multielementwing_control/setup_v1/configs/agent/dreamer.yaml) for the current fields and settings.
 
 The multielementwing node starts from the shared
 `shared/configs/multielementwing.yaml`, which detects the Teensy's data
@@ -244,10 +209,7 @@ and training share the one JAX device:
 ```bash
 FLOWGAMES_SIM=true uv run python -m \
     experiments.multielementwing_control.setup_v1.run \
-    agent=dreamer_cpu agent.max_episodes=2 max_steps_per_episode=100 \
-    reset_settle_s=1 +agent.dreamer_overrides.batch_size=1 \
-    +agent.dreamer_overrides.batch_length=8 \
-    +agent.dreamer_overrides.report_length=8
+    agent=dreamer_cpu
 ```
 
 ## Modes of operation
@@ -278,12 +240,12 @@ uv run python -m experiments.multielementwing_control.setup_v1.run \
 ```bash
 uv run python -m experiments.multielementwing_control.setup_v1.run \
     agent=beacon objective=drag_min_lift_1pct active_elements=4 \
-    'reward.elements=[1,3]' reward.lift_constraint.target_mn=100 \
-    agent.budget=100
+    'reward.elements=[1,3]' reward.lift_constraint.target_mn="$LIFT_TARGET_MN" \
+    agent.budget="$SEARCH_BUDGET"
 ```
 
-This minimizes drag with a soft target of 100 mN combined lift from wings 1
-and 3. Set `agent.objective=null` to explore the selected force outcomes
+Set `LIFT_TARGET_MN` and `SEARCH_BUDGET` for the intended experiment.
+This minimizes drag under the chosen combined-lift target for wings 1 and 3. Set `agent.objective=null` to explore the selected force outcomes
 instead. Each trial records the normalized `x1,y1,t1,...` controls,
 `mean_reward`, selected force means and standard deviations in mN, L/D
 statistics, and the valid force-reading count. The resolved run configuration
@@ -294,19 +256,21 @@ records the selected wing IDs and objective settings.
 ```bash
 uv run python -m experiments.multielementwing_control.setup_v1.run \
     agent=replay objective=lift_max 'reward.elements=[2]' \
-    'agent.action=[0,0,0,0,0,0]'
+    agent.action="$NORMALIZED_POSE"
 
 uv run python -m experiments.multielementwing_control.setup_v1.run \
     agent=replay objective=drag_std_min \
-    agent.trajectory_path=/abs/path/actions.csv agent.rate_hz=30
+    agent.trajectory_path="$TRAJECTORY_PATH" agent.rate_hz="$TRAJECTORY_HZ"
 ```
 
+Set `NORMALIZED_POSE` to a normalized list with three coordinates per active
+wing. Set `TRAJECTORY_PATH` and, for dense files, `TRAJECTORY_HZ` from the recording.
 Dense CSV or NPZ files use the active coordinate names `x1,y1,t1,x2,y2,t2,...`
 and require `agent.rate_hz`. Event CSV uses `t,motor,value`, with `t` in seconds
 and those coordinate names as motor IDs. Every value must be finite and in
 `[-1,1]`. `agent.action` and `agent.trajectory_path` are mutually exclusive;
 with neither, replay holds the configured home pose. Playback restarts each
-episode. `agent.on_exhausted` accepts `hold` (default), `loop` or `stop`.
+episode. `agent.on_exhausted` accepts `hold`, `loop` or `stop`.
 
 ### Resume from a checkpoint
 
@@ -330,10 +294,23 @@ episode) at every episode end.
   metrics (`logs/metrics.jsonl`), and W&B when enabled
 
 The environment allocates component and agent RPC ports together at startup.
-All default to 0 (automatic). `agent_rpc_port: null` uses
+A port value of 0 requests automatic allocation. `agent_rpc_port: null` uses
 `FLOWGAMES_AGENT_RPC_PORT`; set `agent_rpc_port=0` to force automatic selection,
 or `agent_rpc_port=<port>` to select a fixed endpoint. Component overrides use
 `FLOWGAMES_ENVIRONMENT_PORT`, `FLOWGAMES_MOTORS_PORT`,
 `FLOWGAMES_FILTER_BANK_PORT`, and `FLOWGAMES_MULTIELEMENTWING_PORT`.
 `FLOWGAMES_PORT_OFFSET` shifts fixed ports, following the shared network
 configuration. Colliding endpoints are rejected before components launch.
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.multielementwing_control.setup_v1.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

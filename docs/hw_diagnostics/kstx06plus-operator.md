@@ -19,10 +19,10 @@ uv run python -m flowgames.actuation.kstx06plus.hw.cli [--channel N] [--bitrate 
 
 Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
 
-| Bus option | Default | Meaning |
-|---|---|---|
-| `--channel N` | `0` | Kvaser channel index |
-| `--bitrate RATE` | `1M` | Bitrate to open the bus at: `125K`, `250K`, `500K` or `1M` |
+| Bus option | Meaning |
+| --- | --- |
+| `--channel N` | Kvaser channel index |
+| `--bitrate RATE` | Bitrate to open the bus at: `125K`, `250K`, `500K` or `1M` |
 
 | Command | What it does | Moves a joint? |
 |---|---|---|
@@ -81,7 +81,7 @@ What a node sends tells its state: `_AA_ angle` is a calibrated joint; `_TP_ raw
 Shows each joint's latest angle every second, then each one's angle count, mean, sample standard deviation, minimum and maximum: where each joint sits, and its sensor's noise. It sends nothing. Ctrl+C stops it early, with the numbers so far.
 
 ```bash
-# Every joint for 10 seconds (the default)
+# Watch every joint using the configured duration
 uv run python -m flowgames.actuation.kstx06plus.hw.cli watch
 
 # Joints 101 and 103 for 60 seconds, to measure their noise

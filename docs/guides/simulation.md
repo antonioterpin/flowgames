@@ -84,41 +84,7 @@ Instead of writing your own, pick one from `flowgames.sim_water_channel.laws.LAW
 
 Add a `simulation` dict to your environment configuration:
 
-```python
-# config/my_experiment.py
-from simulations import my_water_sim
-
-config = {
-    "env_node_name": "flowgames",
-    "command_topics": {
-        "sim_water_channel": "flowgames.cmd",
-    },
-    "reset_spec": [],
-    "info_topic": "flowgames.info",
-    "first_episode_number": 0,
-    "experiment": "drag_control_sim",
-    "training_run_name": "v1_baseline",
-
-    # ← NEW: Automatic simulation configuration
-    "simulation": {
-        "sim_channel_config": {
-            "name": "sim_water_channel",
-            "cmd_topic": "flowgames.cmd",
-            "info_topic": "flowgames.info",
-            "sensor_publish_hz": {
-                "drag": 100.0,
-            },
-            "state_update_config": {
-                # Independent physics clock; sensor rates only sample state.
-                "update_hz": 100.0,
-                "friction": 0.001,
-                # Add any physics parameters
-            },
-        },
-        "update_state_fn": my_water_sim,  # ← Your physics function
-    },
-}
-```
+See the [configuration source](../../src/experiments/shared/sim_channel.py) for the current fields and settings.
 
 `state_update_config.update_hz` is the simulator's physics frequency. It is
 independent of `sensor_publish_hz`, so adding a slower observation topic does
@@ -133,39 +99,7 @@ burst.
 
 In each component's config, declare how it connects to the water channel:
 
-```python
-"process_configs": {
-    "propellers": {
-        "type": "propulsion",
-        "launch_fn_name": "launch_propulsion",
-        "config": {
-            "name": "propellers",
-            # ← NEW: Declare simulator connections
-            "sim_connections": [
-                {
-                    "name": "propeller_speeds",
-                    "direction": "to_sim",      # Component → simulator
-                    "cb_name": "on_propeller_cmd",
-                },
-            ],
-        },
-    },
-    "sensors": {
-        "type": "sensor_hub",
-        "launch_fn_name": "launch_sensors",
-        "config": {
-            "name": "sensors",
-            "sim_connections": [
-                {
-                    "name": "drag",
-                    "direction": "from_sim",    # Simulator → component
-                    "cb_name": "on_drag_sensor",
-                },
-            ],
-        },
-    },
-}
-```
+See the [configuration source](../../src/experiments/shared/node_configs.py) for the current fields and settings.
 
 **Connection fields:**
 - **`name`**: Topic name (appears as key in `actuators`/`sensors` dicts in your simulation)
@@ -212,12 +146,7 @@ env.close()
 
 **Fix:** Add the function to the `simulation` dict:
 
-```python
-"simulation": {
-    "sim_channel_config": {...},
-    "update_state_fn": my_water_sim,  # ← Add this
-}
-```
+See the [configuration source](../../src/experiments/shared/sim_channel.py) for the current fields and settings.
 
 ### Water channel not receiving actuator commands
 
@@ -225,17 +154,7 @@ env.close()
 
 **Fix:** Check `sim_connections` in the component config:
 
-```python
-"config": {
-    "sim_connections": [
-        {
-            "name": "propeller_speeds",
-            "direction": "to_sim",
-            "cb_name": "on_propeller_cmd",
-        },
-    ],
-}
-```
+See the [configuration source](../../src/experiments/shared/node_configs.py) for the current fields and settings.
 
 The topic name must match what the component publishes.
 

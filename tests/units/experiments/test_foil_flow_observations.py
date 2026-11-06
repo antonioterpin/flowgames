@@ -35,7 +35,25 @@ def _run(*overrides: str) -> FoilRun:
         config_module="experiments.foil_control.setup_v1.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config", overrides=list(overrides))
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "agent=ppo",
+                *(
+                    []
+                    if any(
+                        value in {"agent=beacon", "agent=replay"}
+                        for value in overrides
+                    )
+                    else [
+                        "++agent.add_observations=[]",
+                        "++agent.remove_observations=[]",
+                        "++agent.zero_observations=[]",
+                    ]
+                ),
+                *overrides,
+            ],
+        )
     return build_run(
         cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True)),
         output_dir="out",
@@ -51,7 +69,7 @@ def test_learners_receive_the_configured_flow_grid(
     run = _run(
         f"agent={agent}",
         "agent.add_observations=[flow]",
-        "objective=lift_max",
+        "mode=lift_max",
         f"+vision.flow_height={shape[0]}",
         f"+vision.flow_width={shape[1]}",
         "+vision.publish.flow=false",
@@ -106,7 +124,7 @@ def test_learners_receive_the_configured_flow_grid(
 @pytest.mark.parametrize(
     "agent", ["ppo", "dreamer", "dreamer_cpu", "beacon", "replay"]
 )
-def test_default_runs_keep_the_camera_off(
+def test_sensor_only_runs_keep_the_camera_off(
     agent: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Force-only runs do not even resolve the optional camera configuration."""
@@ -220,12 +238,24 @@ def test_observation_changes_compose_independently(
 )
 @pytest.mark.parametrize("flow", ["absent", "live", "zero"])
 @pytest.mark.parametrize("agent", ["ppo", "dreamer_cpu"])
-def test_paper_observation_presets(profile: str, flow: str, agent: str) -> None:
+def test_reduced_observations_with_optional_flow(
+    profile: str, flow: str, agent: str
+) -> None:
     """The four reduced sets compose with omitted, observed or zeroed flow."""
-    preset = profile + ("_flow" if flow != "absent" else "")
+    added = ["drag"]
+    removed = ["forces"]
+    if "time" in profile:
+        added.append("episode_time")
+    if "action_feedback" in profile:
+        added.append("previous_action")
+    else:
+        removed.append("joint_angles")
+    if flow != "absent":
+        added.append("flow")
     run = _run(
         f"agent={agent}",
-        f"observations={preset}",
+        f"agent.add_observations={added}",
+        f"agent.remove_observations={removed}",
         f"agent.zero_observations={'[flow]' if flow == 'zero' else '[]'}",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
@@ -249,9 +279,7 @@ def test_paper_observation_presets(profile: str, flow: str, agent: str) -> None:
         np.testing.assert_array_equal(
             actual[Topics.VISION_FLOW], np.full((16, 32, 2), flow == "live")
         )
-    assert (
-        set(actual) == expected
-    ), "The preset matches the named reduced observation set"
+    assert set(actual) == expected, "Expose only the explicitly selected inputs"
     np.testing.assert_array_equal(actual["loadcell.drag"], [2.0])
     assert (Nodes.VISION in run.process_configs) == (
         flow == "live"

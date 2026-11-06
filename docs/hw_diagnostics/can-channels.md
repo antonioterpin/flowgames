@@ -54,20 +54,9 @@ identify the matching `local.yaml` sections:
 | Load cell | `load_cell.yaml` | `load_cell` |
 | MyActuator motors | `myactuator.yaml` | `myactuator` |
 
-For example, if all three devices share the adapter currently listed as
-channel 1, the overlay is:
-
-```yaml
-kstx06plus:
-  channel: 1
-load_cell:
-  channel: 1
-myactuator:
-  channel: 1
-```
-
-Replace the example index with the verified channel for each device. Devices
-on the same physical bus must use the same channel and bitrate. Device IDs
+Set `channel` in each matching device section of
+[`local.yaml`](../../local.yaml.example) to the verified adapter index.
+Devices on the same physical bus must use the same channel and bitrate. Device IDs
 and operating speeds remain in the appropriate experiment configuration.
 See [local configuration](local-config.md#layering-semantics) for how overlays
 merge with shared files.
@@ -80,23 +69,10 @@ Experiment component settings are resolved in this order:
 2. The matching device-type section in `local.yaml`.
 3. The experiment's settings for that component instance.
 
-For example, a foil-control run can use one channel for the joints and load
-cell and another for the propellers:
-
-```yaml
-foil:
-  channel: 0
-  detect_channel: false
-load_cell:
-  channel: 0
-propellers:
-  actuator:
-    channel: 1
-    detect_channel: false
-```
-
-These channel indices are examples; use the verified adapter mapping. The
-equivalent command-line overrides are `+foil.channel`, `+load_cell.channel`
+A foil-control run can use one channel for the joints and load cell and
+another for the propellers. Put the verified adapter indices in the experiment
+component sections; `detect_channel=false` keeps an explicitly selected bus.
+The command-line overrides are `+foil.channel`, `+load_cell.channel`
 and `+propellers.actuator.channel`. Disable `detect_channel` for an explicit
 selection if automatic detection was enabled in a lower configuration layer.
 

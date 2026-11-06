@@ -10,8 +10,8 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 # Point the machine-local overlay at a path that never exists, before any
-# module captures it: the suite asserts the committed configs, and a
-# developer machine's local.yaml must not leak into them. Tests of the
+# module captures it: machine settings must not leak into tests of
+# configuration composition or behavior. Tests of the
 # overlay itself point this at their own fixtures.
 os.environ.setdefault("FLOWGAMES_LOCAL_CONFIG", "/nonexistent/local.yaml")
 

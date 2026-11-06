@@ -27,6 +27,7 @@ from experiments.drag_control.setup_v1.configs import network as network_v1
 from experiments.drag_control.setup_v1.process_configs import (
     build_process_configs as build_process_configs_v1,
 )
+from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.node_configs import (
     load_filter_bank_config,
@@ -85,8 +86,8 @@ def test_estimator_names_resolve_to_variant_or_shared_default() -> None:
     ), "The default name must resolve to the shared component default."
 
     star = _compose("dis_jax_star")
-    assert (
-        star["ff_estimator_config"]["config"]["patch_size"] == 11
+    assert star["ff_estimator_config"] == load_shared_config(
+        "flow_estimators/dis_jax_star"
     ), "A variant name must load the drag_control variant file."
 
     consensus = _compose("admm_huber_dis")
@@ -341,11 +342,17 @@ def test_no_vision_omits_lifecycle_command(setup: str) -> None:
 
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
-def test_shipped_vision_section_overrides_the_shared_defaults(
+def test_explicit_vision_section_overrides_shared_settings(
     setup: str,
 ) -> None:
     """The shipped section composes and lands on the node config."""
     overrides = _shipped_vision_section(setup)
+    overrides.update(
+        flow_input_height=256,
+        flow_height=16,
+        flow_width=16,
+        publish={"image": False, "flow": True, "seeding_density": False},
+    )
     config = _compose("dis_jax", overrides=overrides)
 
     assert (
