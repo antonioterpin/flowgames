@@ -39,8 +39,6 @@ storage:
   wandb_payloads: false
 
 vision:
-  flow_input_height: 896
-  flow_input_width: 1028
   flow_height: 16
   flow_width: 16
   gpu: 1

@@ -101,6 +101,30 @@ def plan(config: dict, *, test: bool = False) -> list[dict]:
     return records
 
 
+def validate_image_shape(shape: tuple[int, ...]) -> None:
+    """Require an unresized grayscale crop of at least 768x720 pixels."""
+    if len(shape) != 2 or shape[0] < 720 or shape[1] < 768:
+        raise ValueError(
+            f"Rectified images must be at least 768x720 (width x height); "
+            f"received shape {shape}."
+        )
+
+
+def rectified_shape(camera: dict) -> tuple[int, int]:
+    """Use the calibrated output size, falling back to its sensor ROI."""
+    try:
+        shape = (
+            int(camera.get("rectified_height") or camera["image_height"]),
+            int(camera.get("rectified_width") or camera["image_width"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            "Camera calibration must provide image dimensions."
+        ) from error
+    validate_image_shape(shape)
+    return shape
+
+
 def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
     """Use the deployed router's preprocessing on an already rectified image."""
     import jax.numpy as jnp  # noqa: PLC0415 - initialize only for this operation
@@ -112,6 +136,7 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
         router_config,
     )
 
+    validate_image_shape(image.shape)
     result = jnp.asarray(image, dtype=jnp.float32)[None]
     for transform in build_preprocessing_steps(
         router_config()["config"]["preprocess"]
@@ -319,10 +344,18 @@ def validate_record(
     _validate_camera_timing(config, camera_config)
     frames, blocks = data["frames"], data["block_ids"]
     count = config["frame_count"]
-    if frames.dtype != np.uint8 or frames.shape != (count, 896, 1028):
+    if frames.dtype != np.uint8 or frames.ndim != 3 or len(frames) != count:
         raise ValueError(
             f"Unexpected sensor frames: {frames.shape}, {frames.dtype}"
         )
+    if camera_config is not None:
+        expected = (camera_config["image_height"], camera_config["image_width"])
+        if frames.shape[1:] != expected:
+            raise ValueError("Sensor frames differ from calibrated dimensions.")
+        output_shape = rectified_shape(camera_config)
+    else:
+        output_shape = frames.shape[1:]
+        validate_image_shape(output_shape)
     if blocks.shape != (count,) or not np.all(np.diff(blocks) == 1):
         raise ValueError("Dropped camera blocks or incorrect metadata length.")
     duration = _validate_timestamps(data, config)
@@ -337,7 +370,7 @@ def validate_record(
         if homography is not None:
             window = np.stack(
                 [
-                    cv2.warpPerspective(frame, homography, (1028, 896))
+                    cv2.warpPerspective(frame, homography, output_shape[::-1])
                     for frame in window
                 ]
             )
@@ -374,6 +407,7 @@ def export_record(
     homography = np.asarray(camera_config.get("homography"), dtype=float)
     if homography.shape != (3, 3) or not np.isfinite(homography).all():
         raise ValueError("A finite calibrated homography is required.")
+    output_shape = rectified_shape(camera_config)
     with np.load(archive, allow_pickle=False) as data:
         audit = validate_record(
             data, record, config, homography, camera_config=camera_config
@@ -381,7 +415,7 @@ def export_record(
         folder.mkdir(parents=True)
         metadata = []
         for index, raw in enumerate(data["frames"]):
-            corrected = cv2.warpPerspective(raw, homography, (1028, 896))
+            corrected = cv2.warpPerspective(raw, homography, output_shape[::-1])
             hashes = {}
             for name, image in (("sensor_raw", raw), ("frames", corrected)):
                 path = folder / name / f"frame{index:06d}.png"
@@ -559,26 +593,29 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
         OptolutionCamera,
     )
 
+    motor_values = load_shared_config("myactuator")
+    if motor_values.get("actuation_mode") != "speed":
+        raise ValueError("Collection requires speed actuation mode.")
     camera_values = load_shared_config("camera_optolution")["camera_config"]
-    # Reject incompatible calibration instead of transplanting its homography.
-    for key in ("image_width", "image_height"):
-        if camera_values[key] != config["camera"][key]:
-            raise ValueError(
-                "Local calibration must use the published 1028x896 sensor ROI."
-            )
-    for key in ("rectified_width", "rectified_height"):
-        if camera_values.get(key) not in (None, config["camera"][key]):
-            raise ValueError(
-                "Local rectified geometry differs from the published crop."
-            )
+    geometry = {
+        key: camera_values.get(key)
+        for key in (
+            "image_width",
+            "image_height",
+            "rectified_width",
+            "rectified_height",
+            "homography",
+            "offset_x",
+            "offset_y",
+        )
+    }
     camera_values.update(config["camera"])
+    camera_values.update(geometry)
+    rectified_shape(camera_values)
     homography = np.asarray(camera_values.get("homography"), dtype=float)
     if homography.shape != (3, 3) or not np.isfinite(homography).all():
         raise ValueError("Configure a finite calibrated homography first.")
     records = plan(config, test=test)
-    motor_values = load_shared_config("myactuator")
-    if motor_values.get("actuation_mode") != "speed":
-        raise ValueError("Collection requires speed actuation mode.")
     output.mkdir(parents=True, exist_ok=False)
     write_json(
         output / "collection_plan.json",

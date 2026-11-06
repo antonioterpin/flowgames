@@ -6,6 +6,7 @@ from typing import Any
 
 import goggles as gg
 
+from experiments.flow_tracking.collect import rectified_shape
 from experiments.flow_tracking.configs.network import Nodes, Topics
 from experiments.flow_tracking.task import VIEWER_PANELS
 from experiments.shared.agent_builders import build_dreamer_config
@@ -45,6 +46,9 @@ def build_process_configs(
             **config["vision"],
             **storage_vision_overrides(dict(config["storage"])),
         },
+    )
+    vision["flow_input_height"], vision["flow_input_width"] = rectified_shape(
+        vision["camera_config"]
     )
     motors = load_shared_config("myactuator")
     motors.update(

@@ -14,15 +14,11 @@ settings:
   - {name: A, label: 0, paper_rpm: [150, -150, -150]}
   - {name: B, label: 1, paper_rpm: [0, 150, -150]}
 camera:
-  image_width: 1028
-  image_height: 896
   frame_rate: 60
   pixel_format: Mono8
   triggered_mode: true
   laser_freq: 60
   laser_interf: 2500
-  rectified_width: 1028
-  rectified_height: 896
 # Sensor offsets and homography must come from a verified local calibration.
 
 # Acceptance limits, not paper parameters. All ten archived DIS recordings have

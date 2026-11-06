@@ -19,7 +19,11 @@ from typing import cast
 import numpy as np
 import yaml
 
-from experiments.flow_tracking.collect import FIELDS, write_json
+from experiments.flow_tracking.collect import (
+    FIELDS,
+    validate_image_shape,
+    write_json,
+)
 
 CONFIG = Path(__file__).with_name("configs") / "art.yaml"
 SHARED = Path(__file__).parents[1] / "shared/configs/flow_estimators"
@@ -91,13 +95,11 @@ def verify_library(config: dict | None = None) -> None:
         768,
     ):
         raise ValueError("Published input is an unresized 720x768 crop.")
-    if (
-        int((896 - crop["target_height"]) * crop["fraction_v"]),
-        int((1028 - crop["target_width"]) * crop["fraction_h"]),
-    ) != (156, 255):
-        raise ValueError(
-            "Preprocessing does not use the published crop origin."
-        )
+    if (crop["fraction_v"], crop["fraction_h"]) not in (
+        (0.5, 0.5),
+        (0.8863636363636364, 0.9807692307692307),
+    ):
+        raise ValueError("Unsupported central or legacy paper crop origin.")
 
 
 def audit_manifest(manifest: Path) -> tuple[list[dict], dict]:
@@ -216,8 +218,18 @@ def prepare(
     workers: int = 1,
 ) -> None:
     """Audit inputs, materialize a recipe and invoke FlowGym's label builder."""
+    from PIL import Image  # noqa: PLC0415 - inspect input geometry only
+
     verify_library()
     rows, audit = audit_manifest(manifest)
+    for row in rows:
+        for key in ("frame1", "frame2"):
+            with Image.open(row[key]) as image:
+                validate_image_shape((image.height, image.width))
+                if image.mode != "L":
+                    raise ValueError(
+                        "Dataset expects rectified uint8 grayscale frames."
+                    )
     if not {"train", "val"}.issubset(audit["counts"]) or any(
         0 in audit["counts"][s] for s in ("train", "val")
     ):
@@ -423,7 +435,7 @@ def select_checkpoint(root: Path) -> Path:
     return Path(min(candidates)[2])
 
 
-def evaluate(  # noqa: PLR0915 - one bounded scoring pass
+def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
     manifest: Path,
     checkpoint: Path,
     output: Path,
@@ -495,16 +507,18 @@ def evaluate(  # noqa: PLR0915 - one bounded scoring pass
             images = []
             for key in ("frame1", "frame2"):
                 arrays = [np.asarray(Image.open(row[key])) for row in batch]
-                if any(
-                    a.shape != (896, 1028) or a.dtype != np.uint8
-                    for a in arrays
-                ):
-                    raise ValueError(
-                        "Evaluation expects full-size rectified uint8 frames."
-                    )
-                image = jnp.asarray(np.stack(arrays), dtype=jnp.float32)
-                for transform in transforms:
-                    image = transform(image)
+                processed = []
+                for array in arrays:
+                    validate_image_shape(array.shape)
+                    if array.dtype != np.uint8:
+                        raise ValueError(
+                            "Evaluation expects rectified uint8 frames."
+                        )
+                    image = jnp.asarray(array, dtype=jnp.float32)[None]
+                    for transform in transforms:
+                        image = transform(image)
+                    processed.append(image[0])
+                image = jnp.stack(processed)
                 if len(batch) < batch_size:
                     image = jnp.pad(
                         image, ((0, batch_size - len(batch)), (0, 0), (0, 0))
