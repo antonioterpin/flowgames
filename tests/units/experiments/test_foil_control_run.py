@@ -1120,13 +1120,14 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
         overrides.append("agent.objective=mean_reward")
     normal = build_run(_composed(*overrides), output_dir=str(tmp_path))
     spread = build_run(
-        _composed(*overrides, "mode=lift_to_drag_std"), output_dir=str(tmp_path)
+        _composed(*overrides, "mode=lift_to_drag_std_min"),
+        output_dir=str(tmp_path),
     )
     assert (
         spread.process_configs == normal.process_configs
     ), "Reward selection does not introduce another agent or process"
     assert spread.agents_config.agents[Agents.AGENT_0].reward_fn == (
-        "lift_to_drag_std"
+        "lift_to_drag_std_min"
     ), "The environment computes the selected reward"
     assert not spread.store_locally, "Scoring does not require saved logs"
 
@@ -1135,7 +1136,6 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 @pytest.mark.parametrize(
     "mode",
     [
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -1145,16 +1145,11 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 def test_reward_search_runs_in_simulation(tmp_path: Path, mode: str) -> None:
     """BEACON optimizes the environment's fluctuations or constrained drag."""
     pytest.importorskip("neuralfoil")
-    overrides = {
-        "lift_to_drag_std": [
-            "agent.objective=mean_reward",
-            "mode=lift_to_drag_std",
-        ],
-        "drag_min_lift_constrained": [
-            "objective=drag_min_lift_1pct",
-            "reward.lift_constraint.target_mn=100",
-        ],
-    }.get(mode, [f"objective={mode}"])
+    overrides = (
+        ["objective=drag_min_lift_1pct", "reward.lift_constraint.target_mn=100"]
+        if mode == "drag_min_lift_constrained"
+        else [f"objective={mode}"]
+    )
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=beacon",
@@ -1185,10 +1180,9 @@ def test_reward_search_runs_in_simulation(tmp_path: Path, mode: str) -> None:
         assert record["scores"]["mean_reward"] == pytest.approx(
             np.mean(values)
         ), "The solver uses the exact rewards delivered by the environment"
-        direction = 1 if mode == "lift_to_drag_std" else -1
         assert (
-            direction * record["scores"]["mean_reward"] > 0
-        ), "Score the selected reward in its optimization direction"
+            record["scores"]["mean_reward"] < 0
+        ), "Fluctuations and drag with a soft lift constraint are penalized"
     assert (
         records[-1]["extra"]["acquisition_mode"] == "mean_reward"
     ), "Use reward acquisition after the initial two candidates"
@@ -1239,7 +1233,7 @@ def test_reward_windows_are_validated_before_startup(
     """Invalid Hydra window overrides fail before spawning the environment."""
     with pytest.raises(ValueError, match=rf"reward\.{field}"):
         build_run(
-            _composed("mode=lift_to_drag_std", f"reward.{field}={value}"),
+            _composed("mode=lift_to_drag_std_min", f"reward.{field}={value}"),
             output_dir=str(tmp_path),
         )
 
@@ -1249,7 +1243,7 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
     runs = [
         build_run(
             _composed(
-                "mode=lift_to_drag_std",
+                "mode=lift_to_drag_std_min",
                 f"reward.average_readings={average}",
                 "reward.window_readings=2",
             ),
@@ -1257,7 +1251,7 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
         )
         for average in (1, 2)
     ]
-    for run, expected in zip(runs, (2.0, 1.0), strict=True):
+    for run, expected in zip(runs, (-2.0, -1.0), strict=True):
         state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
         reward = run.reward_fns[
             run.agents_config.agents[Agents.AGENT_0].reward_fn
@@ -1332,3 +1326,12 @@ def test_component_wall_violation_overrides_machine_default(
     assert (
         run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
     ), "Component setting takes precedence"
+
+
+@pytest.mark.parametrize("mode", ["lift_to_drag_std", "lift_to_drag_windowed"])
+def test_removed_reward_modes_fail_before_startup(
+    tmp_path: Path, mode: str
+) -> None:
+    """Reject removed objectives without mapping them to another reward."""
+    with pytest.raises(ValueError, match=f"Unknown foil reward mode {mode!r}"):
+        build_run(_composed(f"mode={mode}"), output_dir=str(tmp_path))

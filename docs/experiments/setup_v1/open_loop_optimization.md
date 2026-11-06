@@ -28,7 +28,7 @@ The foil launcher is `experiments.foil_control.setup_v1.run`. Its BEACON
 agent selects the next shape between episodes; `mode` selects the foil's
 reward, and `agent.objective` selects how completed episodes are scored for
 the search. See [foil rewards and search objectives](foil_control.md#foil-rewards-and-search-objectives).
-The foil's `lift_to_drag` and `lift_to_drag_std` modes apply to its load-cell
+The foil's `lift_to_drag` and `lift_to_drag_std_min` modes apply to its load-cell
 measurements. Cylinder drag tasks use their own torque-based rewards.
 
 ## Cylinder hardware

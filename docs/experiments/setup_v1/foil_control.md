@@ -251,7 +251,6 @@ BEACON to optimize its episode mean:
 | `lift_to_drag` | The measured L/D ratio. |
 | `lift_max` | Measured lift in mN. |
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
-| `lift_to_drag_std` | The rolling population standard deviation of a moving average of L/D. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |
 | `lift_std_min` | Negative rolling standard deviation of lift in mN. |
 | `drag_std_min` | Negative rolling standard deviation of drag in mN. |
@@ -280,13 +279,6 @@ To maximize mean per-observation L/D:
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run \
     agent=beacon agent.objective=mean_reward mode=lift_to_drag
-```
-
-To maximize rolling L/D fluctuations:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon agent.objective=mean_reward mode=lift_to_drag_std
 ```
 
 To maximize the ratio of episode-mean forces:

@@ -143,8 +143,6 @@ def test_the_agent_observes_the_observation_and_earns_lift_to_drag() -> None:
     rewards = build_reward_fns(
         agent_id=Agents.AGENT_0,
         active_elements=2,
-        control_hz=30.0,
-        window_s=0.5,
         min_drag=0.01,
     )
     assert (
