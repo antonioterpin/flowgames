@@ -39,6 +39,8 @@ from flowgames.actuation.actuator import ActuationCommand, Actuator
 from flowgames.usb import UsbSerialPort, group_by_device, list_usb_serial_ports
 
 from ..config import ActuatorConfigMultiElementWing
+from ..coordinates import coords_to_command
+from ..feedback import FEEDBACK_NAMES, FEEDBACK_SIZE
 from ..protocol import (
     N_COORDS,
     N_FORCES,
@@ -64,6 +66,14 @@ from ..protocol import (
     tare,
 )
 
+__all__ = [
+    "FEEDBACK_NAMES",
+    "FEEDBACK_SIZE",
+    "ActuatorMultiElementWing",
+    "aoa_sine_pose",
+    "coords_to_command",
+]
+
 # Port read timeout: the longest the RX thread blocks in one read, and so
 # the shortest time close() waits for it.
 _READ_TIMEOUT_S = 0.005
@@ -85,19 +95,6 @@ _TEENSY_DUAL_SERIAL_PID = 0x048B
 # Linux, "1-1:x.2" on Windows. macOS reports only "1-1".
 _LOCATION_INTERFACE = re.compile(r":[^:.]*\.(\d+)$")
 
-# Layout of the published feedback: one flat array per sample, because the
-# actuator launcher publishes exactly one feedback topic. It holds the
-# applied pose, the forces, four flags and the last status.
-FEEDBACK_NAMES: tuple[str, ...] = (
-    *(f"{axis}{element}" for element in range(1, 5) for axis in "xyt"),
-    *(f"{force}{element}" for element in range(1, 5) for force in "LD"),
-    "target_refused",
-    "moving",
-    "path_blocked",
-    "adc_error",
-    "last_status",
-)
-FEEDBACK_SIZE = len(FEEDBACK_NAMES)
 # Statuses meaning "the firmware refused this target": a warning and a
 # feedback flag, never an exception (the setup keeps its previous target).
 _REFUSED_TARGET = frozenset(
@@ -143,19 +140,13 @@ def _open_port(port: str) -> SerialPort:
     return serial.Serial(port, timeout=_READ_TIMEOUT_S)
 
 
-def coords_to_command(pose: Sequence[float]) -> ActuationCommand:
-    """Turn a pose in firmware coordinates into an actuation command.
-
-    The inverse of the driver's ``(v + 1) / 2``, so a pose can be sent
-    with ``apply``.
+def _settle(seconds: float) -> None:
+    """Wait while the setup comes to rest (tests replace this).
 
     Args:
-        pose: 12 coordinates in [0, 1], ``x1 y1 t1 ... t4``.
-
-    Returns:
-        Coordinate index -> normalized value ``2 c - 1`` in [-1, 1].
+        seconds: How long to wait.
     """
-    return {i: 2.0 * c - 1.0 for i, c in enumerate(pose)}
+    time.sleep(seconds)
 
 
 def aoa_sine_pose(
@@ -226,9 +217,11 @@ class ActuatorMultiElementWing(Actuator):
     def __init__(self, config: ActuatorConfigMultiElementWing) -> None:
         """Connect to the Teensy and start its control tick.
 
-        Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then
-        ``TARE`` if ``config.tare_on_start``. Nothing moves: ``HELLO``
-        resets the firmware's target to the current pose.
+        Sends ``HELLO`` and checks the reply, then ``START_STREAM``, then a
+        blocking ``MOVE_TO`` to ``config.home_pose`` if one is set, then,
+        if ``config.tare_on_start``, a wait of ``config.tare_settle_s`` and
+        ``TARE``. Without a home pose nothing
+        moves: ``HELLO`` resets the firmware's target to the current pose.
 
         Args:
             config: Configuration for the multielementwing.
@@ -236,10 +229,11 @@ class ActuatorMultiElementWing(Actuator):
         Raises:
             ConnectionError: If the firmware speaks another protocol
                 version or reports other coordinate or force counts.
-            TimeoutError: If a reply is lost twice, or ``TARE`` is not
-                answered within ``config.tare_timeout_s``.
-            RuntimeError: If the firmware refuses ``START_STREAM`` or
-                ``TARE``.
+            TimeoutError: If a reply is lost twice, the home ``MOVE_TO`` is
+                not answered within ``config.wait_timeout_s``, or ``TARE``
+                is not answered within ``config.tare_timeout_s``.
+            RuntimeError: If the firmware refuses ``START_STREAM``, the
+                home pose or ``TARE``.
         """
         super().__init__(config)
         self.config: ActuatorConfigMultiElementWing = config
@@ -303,7 +297,7 @@ class ActuatorMultiElementWing(Actuator):
             raise
 
     def _connect(self) -> None:
-        """Run the HELLO / START_STREAM / TARE handshake."""
+        """Run the HELLO / START_STREAM / MOVE_TO home / TARE handshake."""
         cfg = self.config
         reply = self._request(MsgType.HELLO, hello())
         if reply.msg_type != MsgType.HELLO_ACK:
@@ -340,7 +334,30 @@ class ActuatorMultiElementWing(Actuator):
             "START_STREAM",
         )
         self._streaming = True
+        if cfg.home_pose is not None:
+            home = list(cfg.home_pose)
+            self._summary_logger.info(
+                f"Moving the multielementwing home: {home}"
+            )
+            self._require_ok(
+                self._request(
+                    MsgType.MOVE_TO,
+                    move_to(
+                        home, cfg.move_to_step_deg, cfg.move_to_step_delay_ms
+                    ),
+                    timeout_s=cfg.wait_timeout_s,
+                    blocking=True,
+                ),
+                "MOVE_TO home",
+            )
+            self._commanded = home
         if cfg.tare_on_start:
+            if cfg.tare_settle_s > 0:
+                self._summary_logger.info(
+                    f"Waiting {cfg.tare_settle_s} s for the setup to settle "
+                    "before the tare."
+                )
+                _settle(cfg.tare_settle_s)
             self._summary_logger.info(
                 f"Taring the load cells ({cfg.tare_samples} samples); the "
                 "flow must be off."
@@ -606,9 +623,10 @@ class ActuatorMultiElementWing(Actuator):
     ) -> dict:
         """Send a new target: the commanded pose with ``command`` applied.
 
-        Keys are coordinate indices ``0..11`` (``x1 y1 t1 ... t4``); values
-        in [-1, 1] are mapped to ``(v + 1) / 2``. Unnamed coordinates keep
-        their commanded value.
+        Keys are coordinate indices ``0..11`` (``x1 y1 t1 ... t4``); a value
+        ``v`` in [-1, 1] is mapped linearly onto the coordinate's band,
+        ``coord_min + (v + 1) / 2 * (coord_max - coord_min)``. Unnamed
+        coordinates keep their commanded value.
 
         Without ``wait`` the target is sent with ``SET_TARGET`` and the call
         waits for its ACK only; the firmware then moves rate-limited, tick
@@ -646,7 +664,9 @@ class ActuatorMultiElementWing(Actuator):
             self._require_open()
             pose = self._commanded_pose()
             for key, value in command.items():
-                pose[key] = normalized_to_coord(value)
+                low = self.config.coord_min[key]
+                high = self.config.coord_max[key]
+                pose[key] = low + normalized_to_coord(value) * (high - low)
             self._send_target(pose, wait=wait)
         return {}
 
