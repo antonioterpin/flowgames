@@ -617,3 +617,31 @@ def test_previous_sync_dispatch_during_filtering_rechecks_interval(
         (1.0, 10.5),
         (2.0, 10.5),
     ], "Both batches must honor A's actual dispatch interval"
+
+
+def test_empty_observations_count_complete_deliveries_and_reset(
+    monkeypatch,
+) -> None:
+    """Sensor-free policy inputs still have an episode-local delivery count."""
+    env = _environment(monkeypatch, obs_spec=[], reward_spec=["force"])
+    assert not env.get_obs("A")["complete"], "Wait for reward measurements"
+    assert (
+        env.state.agents["A"].n_observations == 0
+    ), "Partial polls are not deliveries"
+    for count in (1, 2):
+        env.state = env.state.update_latest_measure("force", 4.0)
+        env.fsm.on_observation_received("force")
+        feedback = env.get_obs("A")
+        assert feedback[
+            "complete"
+        ], "Deliver rewards without sensor observations"
+        assert (
+            feedback["observation"] == {}
+        ), "Retain the empty policy input set"
+        assert (
+            env.state.agents["A"].n_observations == count
+        ), "Count complete polls independently of actions"
+    env._reset_and_log_agents()
+    assert (
+        env.state.agents["A"].n_observations == 0
+    ), "A new episode restarts delivery history"

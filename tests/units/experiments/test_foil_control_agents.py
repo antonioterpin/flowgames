@@ -813,3 +813,32 @@ def test_the_ldmax_analysis_preset_searches_100_episodes() -> None:
     assert {
         key: agent[key] for key in expected
     } == expected, f"The preset must be {expected}, got {agent}"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("lift_to_drag_std", 2.5),
+        ("lift_to_drag_std_min", -2.5),
+        ("lift_std_min", -5.0),
+        ("drag_std_min", -1.5),
+    ],
+)
+def test_fluctuation_history_survives_sensor_free_policy_inputs(
+    mode: str, expected: float
+) -> None:
+    """Empty inputs do not imply reset after a complete reward delivery."""
+    rewards = build_reward_fns({"average_readings": 1, "window_readings": 2})
+    state = _state(None)
+    actual = []
+    for count, forces in enumerate(([10.0, 1.0], [20.0, 4.0])):
+        state = state.update_agent(Agents.AGENT_0, n_observations=count)
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
+        actual.append(rewards[mode](state))
+    assert actual == pytest.approx(
+        [0.0, expected]
+    ), "Accumulate fluctuations with no policy sensor inputs"
+    state = state.update_agent(Agents.AGENT_0, n_observations=0)
+    assert (
+        rewards[mode](state) == 0.0
+    ), "Reset only at the next episode boundary"
