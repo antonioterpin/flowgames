@@ -5,8 +5,7 @@ and the load cell's lift and drag (2, mN), and commands the 7 joint
 controls, each in [-1, 1], mapped to angles by the receiving actuator.
 The run's ``mode`` selects the reward function.
 
-Each builder below makes ``agent0``'s process config for one agent type,
-and every type sees and commands the same.
+PPO and Dreamer support configurable observation additions and removals.
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
+from experiments.foil_control.setup_v1.observations import FoilObservations
 from experiments.foil_control.setup_v1.repeatability import ldmax_trial
 from experiments.open_loop_optimization.foil_v1.config import (
     ACTIONS,
@@ -44,19 +44,16 @@ ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
 _N_JOINTS: int = len(ACTIONS)
 
-# What the agent sees, in this order: the joint angles, then [lift, drag].
-_OBS_SHAPES: dict[str, tuple[int, ...]] = {
-    Topics.FOIL_JOINT_ANGLES: (_N_JOINTS,),
-    Topics.LOADCELL_FORCES: (2,),
-}
 
-
-def build_agents_config(mode: str) -> AgentsConfig:
+def build_agents_config(
+    mode: str, observations: FoilObservations | None = None
+) -> AgentsConfig:
     """Build the environment's view of the run's one agent.
 
     Args:
         mode: The reward the agent is scored by, a key of the reward
             registry.
+        observations: Optional changes to the default policy inputs.
 
     Returns:
         The :class:`AgentsConfig` for ``agent0``, async on observations
@@ -71,7 +68,8 @@ def build_agents_config(mode: str) -> AgentsConfig:
         game={Agents.AGENT_0: mode},
         obs_specs={
             Agents.AGENT_0: [
-                {"topic": topic, "include_age": False} for topic in _OBS_SHAPES
+                {"topic": topic, "include_age": False}
+                for topic in (observations or FoilObservations()).sources
             ]
         },
         reward_specs={Agents.AGENT_0: [Topics.LOADCELL_FORCES]},
@@ -79,11 +77,14 @@ def build_agents_config(mode: str) -> AgentsConfig:
     )
 
 
-def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
+def _env_wrapper_config(
+    obs_polling_freq: float, observations: FoilObservations | None = None
+) -> dict[str, Any]:
     """The agent's side of the bridge: what it observes and commands.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
+        observations: Optional changes to the default policy inputs.
 
     Returns:
         The env-wrapper config dict nested under ``env_wrapper_config``.
@@ -103,7 +104,12 @@ def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
                 "size": _N_JOINTS,
             }
         },
-        "obs_shapes": dict(_OBS_SHAPES),
+        "obs_shapes": (observations or FoilObservations()).shapes,
+        **(
+            {"observation_transform": observations}
+            if observations is not None
+            else {}
+        ),
     }
 
 
@@ -117,6 +123,7 @@ def build_ppo_agent_config(
     model_save_path: str,
     model_load_path: str | None = None,
     eval_only: bool = False,
+    observations: FoilObservations | None = None,
 ) -> dict[str, Any]:
     """Build the PPO agent config dict for foil_control.
 
@@ -131,12 +138,15 @@ def build_ppo_agent_config(
         model_load_path: Optional saved model to evaluate or resume from.
         eval_only: Run deterministic episodes from ``model_load_path``
             instead of training.
+        observations: Optional changes to the default policy inputs.
 
     Returns:
         The PPO agent config dict consumed by the agent process.
     """
     return {
-        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "env_wrapper_config": _env_wrapper_config(
+            obs_polling_freq, observations
+        ),
         "total_timesteps": max_episodes * max_steps_per_episode,
         "train_epochs_per_episode": train_epochs_per_episode,
         "train_batch_size": train_batch_size,
@@ -156,6 +166,7 @@ def build_dreamer_agent_config(
     dreamer_configs: Sequence[str],
     dreamer_overrides: Mapping[str, Any] | None = None,
     model_load_path: str | None = None,
+    observations: FoilObservations | None = None,
 ) -> dict[str, Any]:
     """Build the Dreamer agent config dict for foil_control.
 
@@ -174,13 +185,16 @@ def build_dreamer_agent_config(
         dreamer_overrides: Dreamer config keys applied after the blocks.
         model_load_path: Optional checkpoint of a previous run to resume
             from.
+        observations: Optional changes to the default policy inputs.
 
     Returns:
         The Dreamer agent config dict consumed by the agent process.
     """
     total_timesteps = max_episodes * max_steps_per_episode
     return {
-        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "env_wrapper_config": _env_wrapper_config(
+            obs_polling_freq, observations
+        ),
         "total_timesteps": total_timesteps,
         "steps": total_timesteps,
         "verbose": 1,

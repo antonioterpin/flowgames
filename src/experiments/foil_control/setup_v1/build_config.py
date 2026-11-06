@@ -45,6 +45,7 @@ def build_env_config(
     reset_agent: str | None = None,
     reset_home: bool = True,
     reference: Mapping[str, Any] | None = None,
+    observe_flow: bool = False,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -60,6 +61,7 @@ def build_env_config(
         reset_home: Send zero joint commands before the next episode.
         reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
+        observe_flow: Include the vision node in episode lifecycle commands.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -141,6 +143,7 @@ def build_env_config(
             Nodes.FOIL: Topics.FOIL_CMD,
             Nodes.LOADCELL: Topics.LOADCELL_CMD,
             Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
+            **({Nodes.VISION: Topics.VISION_CMD} if observe_flow else {}),
         },
         "reset_spec": reset_spec,
         "info_topic": Topics.INFO,

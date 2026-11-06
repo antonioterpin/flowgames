@@ -54,6 +54,7 @@ def build_process_configs(
     foil_config: dict[str, Any] | None = None,
     load_cell_config: dict[str, Any] | None = None,
     propeller_config: dict[str, Any] | None = None,
+    vision_config: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -66,6 +67,7 @@ def build_process_configs(
         load_cell_config: Resolved load-cell settings, or the shared config.
         propeller_config: Resolved actuator settings for the propellers,
             or the shared config if omitted.
+        vision_config: Resolved camera/flow settings; omitted when not observed.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -81,7 +83,7 @@ def build_process_configs(
             f"Unknown agent_type {agent_type!r}; foil_control builds "
             f"{sorted(_AGENT_LAUNCHERS)}."
         ) from error
-    return {
+    configs = {
         Nodes.FOIL: {
             "type": "foil",
             "launch_fn_name": "launch_actuator",
@@ -111,3 +113,10 @@ def build_process_configs(
             "config": agent_config,
         },
     }
+    if vision_config is not None:
+        configs[Nodes.VISION] = {
+            "type": "vision",
+            "launch_fn_name": "launch_camera",
+            "config": vision_config,
+        }
+    return configs

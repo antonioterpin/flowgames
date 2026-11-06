@@ -4,6 +4,7 @@ import functools
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 import numpy as np
@@ -47,6 +48,7 @@ class FlowGamesWrapperBase(ABC):
         action_descriptions: dict[str, dict[str, Any]],
         obs_shapes: dict[str, tuple[int, ...]],
         obs_polling_freq: float,
+        observation_transform: Callable[[dict, int, dict], dict] | None = None,
         action_timeout: float = 5.0,
         obs_timeout: float = 5.0,
         close_timeout: float = 5.0,
@@ -62,6 +64,8 @@ class FlowGamesWrapperBase(ABC):
             obs_shapes: A dictionary mapping observation topics to their
             shapes.
             obs_polling_freq: Frequency (in Hz) to poll for new observations.
+            observation_transform: Optional transform of sensor observations,
+                completed episode steps, and the previous accepted raw action.
             action_timeout: Timeout (in seconds) for sending actions.
             obs_timeout: Timeout (in seconds) for receiving observations.
             close_timeout: Timeout (in seconds) for closing the RPC connection.
@@ -105,6 +109,9 @@ class FlowGamesWrapperBase(ABC):
 
         # Observation shapes
         self._obs_shapes = obs_shapes
+        self._observation_transform = observation_transform
+        self._observation_step = 0
+        self._previous_action: dict[str, Any] = {}
 
         # Timeouts
         self.action_timeout = action_timeout
@@ -242,6 +249,11 @@ class FlowGamesWrapperBase(ABC):
         if new_observation is None:
             raise RuntimeError("Received None observation from environment.")
 
+        if self._observation_transform is not None:
+            new_observation = self._observation_transform(
+                new_observation, self._observation_step, self._previous_action
+            )
+
         # Check observation contains all required topics
         for topic, shape in self._obs_shapes.items():
             if topic not in new_observation:
@@ -352,6 +364,9 @@ class FlowGamesWrapperBase(ABC):
             }.items()
             if value is not None
         }
+        if self._observation_transform is not None:
+            self._observation_step += 1
+            self._previous_action = deepcopy(raw_action)
         new_observation = self._process_observation(env_obs.observation)
         new_reward = env_obs.reward
 
@@ -389,6 +404,9 @@ class FlowGamesWrapperBase(ABC):
         assert (
             env_obs.observation is not None
         ), "Received None observation from environment on reset."
+
+        self._observation_step = 0
+        self._previous_action = {}
 
         self._last_info = {
             key: value

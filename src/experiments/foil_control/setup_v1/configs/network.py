@@ -1,10 +1,11 @@
 """Network configuration for foil_control (setup_v1).
 
-Four nodes: the environment, the KSTX06plus foil's 7 joints, the load
+Core nodes: the environment, the KSTX06plus foil's 7 joints, the load
 cell under it and the propellers that drive the flow. The environment
 sends the foil its joint targets and every device its commands; the foil
 sends back its joint angles, the load cell its lift and drag. The
 propellers publish only their info: no one observes their speeds.
+An optional vision node supplies camera-derived flow observations.
 """
 
 import os
@@ -23,6 +24,7 @@ class Nodes:
     FOIL = "foil"
     LOADCELL = "loadcell"
     PROPELLERS = "propellers"
+    VISION = "vision"
 
 
 class Topics:
@@ -31,6 +33,9 @@ class Topics:
     FOIL_CMD = "foil.command"
     LOADCELL_CMD = "loadcell.command"
     PROPELLERS_CMD = "propellers.command"
+    VISION_CMD = "vision.command"
+    VISION_FLOW = "vision.flow"
+    VISION_IMAGES = "vision.images"
 
     FOIL_TARGET_ANGLES = "foil.target_angles"
 
@@ -58,6 +63,10 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             "port": int(os.getenv("FLOWGAMES_PROPELLERS_PORT", "0")),
             "host": "localhost",
         },
+        Nodes.VISION: {
+            "port": int(os.getenv("FLOWGAMES_VISION_PORT", "0")),
+            "host": "localhost",
+        },
     },
     "connections": {
         Nodes.ENV: {
@@ -69,6 +78,9 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             ],
             Topics.PROPELLERS_CMD: [
                 {"actor": Nodes.PROPELLERS, "cb_name": "on_cmd"},
+            ],
+            Topics.VISION_CMD: [
+                {"actor": Nodes.VISION, "cb_name": "on_cmd"},
             ],
             Topics.FOIL_TARGET_ANGLES: [
                 {"actor": Nodes.FOIL, "cb_name": "on_actuation_command"},
@@ -91,6 +103,17 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             ],
         },
         Nodes.PROPELLERS: {
+            Topics.INFO: [
+                {"actor": Nodes.ENV, "cb_name": "on_info"},
+            ],
+        },
+        Nodes.VISION: {
+            Topics.VISION_FLOW: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_flow"},
+            ],
+            Topics.VISION_IMAGES: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_images"},
+            ],
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},
             ],

@@ -1,0 +1,314 @@
+"""Foil observation ablations leave rewards and actuator commands unchanged."""
+
+from __future__ import annotations
+
+from itertools import combinations
+from typing import Any, cast
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
+
+from experiments.foil_control.setup_v1.configs.agents import Agents
+from experiments.foil_control.setup_v1.configs.network import (
+    NETWORK_CONFIG,
+    Nodes,
+    Topics,
+)
+from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
+from experiments.foil_control.setup_v1.observations import (
+    OBSERVATION_KEYS,
+    FoilObservations,
+    resolve_observations,
+)
+from experiments.foil_control.setup_v1.run import FoilRun, build_run
+from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
+from flowgames.environment.types import INJECTED_KEYS_KEY
+from flowgames.vision.utils import input_checks as vision_input_checks
+
+
+def _run(*overrides: str) -> FoilRun:
+    """Build a foil run from the shipped presets without launching devices."""
+    with initialize_config_module(
+        config_module="experiments.foil_control.setup_v1.configs",
+        version_base=None,
+    ):
+        cfg = compose(config_name="config", overrides=list(overrides))
+    return build_run(
+        cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True)),
+        output_dir="out",
+    )
+
+
+@pytest.mark.parametrize("agent", ["ppo", "dreamer", "dreamer_cpu"])
+@pytest.mark.parametrize("shape", [(64, 64), (16, 24)])
+def test_learners_receive_the_configured_flow_grid(
+    agent: str, shape: tuple[int, int]
+) -> None:
+    """Producer, subscription and wrapper agree; force rewards stay fixed."""
+    run = _run(
+        f"agent={agent}",
+        "agent.add_observations=[flow]",
+        "objective=lift_max",
+        f"+vision.flow_height={shape[0]}",
+        f"+vision.flow_width={shape[1]}",
+        "+vision.publish.flow=false",
+    )
+    agent_config = run.process_configs[Agents.AGENT_0]["config"]
+    shapes = agent_config["env_wrapper_config"]["obs_shapes"]
+    assert shapes == {
+        Topics.FOIL_JOINT_ANGLES: (7,),
+        Topics.LOADCELL_FORCES: (2,),
+        Topics.VISION_FLOW: (*shape, 2),
+    }, "Append the actual published flow shape to the existing observations"
+    assert run.agents_config.agents[Agents.AGENT_0].obs_topics == list(
+        shapes
+    ), "Subscribe to every wrapper input"
+    vision = dict(run.process_configs[Nodes.VISION]["config"])
+    assert vision["publish"][
+        "flow"
+    ], "Observed flow must publish even if a local setting disables it"
+    assert not vision["publish"][
+        "image"
+    ], "Flow observation does not require publishing images"
+    assert (
+        run.env_config["command_topics"][Nodes.VISION] == Topics.VISION_CMD
+    ), "Camera participates in the episode lifecycle"
+    assert (
+        NETWORK_CONFIG.get_subscribers_for_node(Nodes.ENV)[Topics.VISION_FLOW]
+        == "on_vision_flow"
+    ), "Deliver the camera flow to the environment"
+    injected = {
+        "env_node_name": Nodes.ENV,
+        "command_topic": Topics.VISION_CMD,
+        "info_topic": Topics.INFO,
+        "first_episode_number": 0,
+        "run_start_time": 0.0,
+        "name": Nodes.VISION,
+    }
+    vision.update(injected)
+    vision[INJECTED_KEYS_KEY] = sorted(injected)
+    vision_input_checks(vision, NETWORK_CONFIG)
+    state = FlowGamesEnvironmentState(
+        agents={Agents.AGENT_0: AgentState()},
+        latest_measurements={
+            Topics.LOADCELL_FORCES: np.array([10.0, 2.0]),
+            Topics.VISION_FLOW: np.ones((*shape, 2)),
+        },
+    )
+    assert (
+        run.reward_fns["lift_max"](state) == 10.0
+    ), "Flow is an observation, not a replacement reward"
+
+
+@pytest.mark.parametrize(
+    "agent", ["ppo", "dreamer", "dreamer_cpu", "beacon", "replay"]
+)
+def test_default_runs_keep_the_camera_off(
+    agent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Force-only runs do not even resolve the optional camera configuration."""
+    load = Mock(side_effect=AssertionError("Unexpected camera configuration"))
+    monkeypatch.setattr(
+        "experiments.foil_control.setup_v1.run.load_vision_config", load
+    )
+    run = _run(f"agent={agent}")
+    assert Nodes.VISION not in run.process_configs, "No unused camera process"
+    assert (
+        Nodes.VISION not in run.env_config["command_topics"]
+    ), "Do not wait for an absent camera"
+    assert (
+        Topics.VISION_FLOW
+        not in run.agents_config.agents[Agents.AGENT_0].obs_topics
+    ), "Keep the original observation contract"
+
+
+@pytest.mark.parametrize(
+    "selection", ["[typo]", "flow", "[flow,typo]", "[[flow]]"]
+)
+def test_unknown_observations_fail_before_startup(selection: str) -> None:
+    """Reject misspelled topics and a scalar instead of the topic list."""
+    with pytest.raises(ValueError, match=r"agent\.add_observations"):
+        _run(f"agent.add_observations={selection}")
+
+
+def test_estimator_selection_and_invalid_requests() -> None:
+    """Reuse estimator presets and reject unsupported selections early."""
+    run = _run(
+        "agent.add_observations=[flow]", "agent.estimator=admm_huber_dis"
+    )
+    estimator = run.process_configs[Nodes.VISION]["config"][
+        "ff_estimator_config"
+    ]
+    assert (
+        estimator["estimator"] == "consensus"
+    ), "Use the existing estimator presets"
+    with pytest.raises(ValueError, match="Unknown flow estimator"):
+        _run("agent.add_observations=[flow]", "agent.estimator=typo")
+    with pytest.raises(ValueError, match="PPO and Dreamer"):
+        _run("agent=beacon", "+agent.add_observations=[flow]")
+
+
+def test_optional_camera_launcher_delegates_to_the_shared_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The optional process runs the same camera launcher as pinball."""
+    launch = Mock()
+    monkeypatch.setattr("flowgames.vision.launch_camera", launch)
+    launcher_fns["launch_camera"](
+        config={}, agents_config=None, network_config=None
+    )
+    launch.assert_called_once_with(
+        config={}, agents_config=None, network_config=None
+    )
+
+
+_INPUTS = ("joint_angles", "forces", "flow", "episode_time", "previous_action")
+
+
+@pytest.mark.parametrize("agent", ["ppo", "dreamer_cpu"])
+@pytest.mark.parametrize(
+    "selected",
+    [subset for n in range(1, 6) for subset in combinations(_INPUTS, n)],
+)
+def test_observation_changes_compose_independently(
+    agent: str, selected: tuple
+) -> None:
+    """Every nonempty input subset builds with the same force reward source."""
+    add = [name for name in selected if name not in {"joint_angles", "forces"}]
+    remove = [
+        name for name in ("joint_angles", "forces") if name not in selected
+    ]
+    run = _run(
+        f"agent={agent}",
+        f"agent.add_observations=[{','.join(add)}]",
+        f"agent.remove_observations=[{','.join(remove)}]",
+    )
+    wrapper = run.process_configs[Agents.AGENT_0]["config"][
+        "env_wrapper_config"
+    ]
+    expected = {OBSERVATION_KEYS[name] for name in selected}
+    assert (
+        set(wrapper["obs_shapes"]) == expected
+    ), "Only selected inputs reach the policy"
+    config = run.agents_config.agents[Agents.AGENT_0]
+    assert config.reward_spec == [
+        Topics.LOADCELL_FORCES
+    ], "Removing forces must retain reward measurements"
+    assert (Nodes.VISION in run.process_configs) == (
+        "flow" in selected
+    ), "Only live flow needs a camera"
+    sensors = {
+        Topics.FOIL_JOINT_ANGLES: np.arange(7),
+        Topics.LOADCELL_FORCES: np.array([10.0, 2.0]),
+        Topics.VISION_FLOW: np.ones((64, 64, 2)),
+    }
+    actual = wrapper["observation_transform"](sensors, 0, {})
+    assert (
+        set(actual) == expected
+    ), "Unselected sensors must not leak through the transform"
+    assert {key: value.shape for key, value in actual.items()} == wrapper[
+        "obs_shapes"
+    ], "Derived inputs match advertised shapes"
+
+
+@pytest.mark.parametrize(
+    "profile",
+    ["drag", "drag_time", "drag_action_feedback", "drag_time_action_feedback"],
+)
+@pytest.mark.parametrize("flow", ["absent", "live", "zero"])
+@pytest.mark.parametrize("agent", ["ppo", "dreamer_cpu"])
+def test_paper_observation_presets(profile: str, flow: str, agent: str) -> None:
+    """The four reduced sets compose with omitted, observed or zeroed flow."""
+    preset = profile + ("_flow" if flow != "absent" else "")
+    run = _run(
+        f"agent={agent}",
+        f"observations={preset}",
+        f"agent.zero_observations={'[flow]' if flow == 'zero' else '[]'}",
+        "+vision.flow_height=16",
+        "+vision.flow_width=32",
+    )
+    wrapper = run.process_configs[Agents.AGENT_0]["config"][
+        "env_wrapper_config"
+    ]
+    sensors = {
+        Topics.LOADCELL_FORCES: np.array([10.0, 2.0]),
+        Topics.FOIL_JOINT_ANGLES: np.arange(7),
+        Topics.VISION_FLOW: np.ones((16, 32, 2)),
+    }
+    actual = wrapper["observation_transform"](sensors, 0, {})
+    expected = {"loadcell.drag"}
+    if "time" in profile:
+        expected.add("episode.time")
+    if "action_feedback" in profile:
+        expected.update({Topics.FOIL_JOINT_ANGLES, "agent.previous_action"})
+    if flow != "absent":
+        expected.add(Topics.VISION_FLOW)
+        np.testing.assert_array_equal(
+            actual[Topics.VISION_FLOW], np.full((16, 32, 2), flow == "live")
+        )
+    assert (
+        set(actual) == expected
+    ), "The preset matches the named reduced observation set"
+    np.testing.assert_array_equal(actual["loadcell.drag"], [2.0])
+    assert (Nodes.VISION in run.process_configs) == (
+        flow == "live"
+    ), "Masked flow needs no camera"
+    assert (
+        Topics.VISION_FLOW
+        in run.agents_config.agents[Agents.AGENT_0].obs_topics
+    ) == (flow == "live"), "Do not wait for omitted or zeroed flow"
+    assert (Nodes.VISION in run.env_config["command_topics"]) == (
+        flow == "live"
+    ), "Do not reset an absent camera"
+
+
+def test_time_actions_force_components_and_masking() -> None:
+    """Time is normalized; action is the command; masked sensors keep shape."""
+    inputs = FoilObservations(
+        tuple(OBSERVATION_KEYS), frozenset({"joint_angles"}), horizon=4
+    )
+    sensors = {
+        Topics.LOADCELL_FORCES: np.array([10.0, 2.0]),
+        Topics.VISION_FLOW: np.ones((64, 64, 2)),
+    }
+    action = np.full(7, 0.3, dtype=np.float32)
+    result = inputs(sensors, 2, {Topics.FOIL_TARGET_ANGLES: action})
+    np.testing.assert_array_equal(result["episode.time"], [0.5])
+    np.testing.assert_array_equal(result["loadcell.lift"], [10])
+    np.testing.assert_array_equal(result["loadcell.drag"], [2])
+    np.testing.assert_array_equal(result[Topics.FOIL_JOINT_ANGLES], np.zeros(7))
+    action[:] = 0
+    np.testing.assert_allclose(result["agent.previous_action"], 0.3)
+    np.testing.assert_array_equal(inputs(sensors, 8, {})["episode.time"], [1])
+    np.testing.assert_array_equal(
+        inputs(sensors, 0, {})["agent.previous_action"], np.zeros(7)
+    )
+    assert inputs.sources == [
+        Topics.LOADCELL_FORCES,
+        Topics.VISION_FLOW,
+    ], "Deduplicate force slices and omit masked feedback"
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"observations": ["flow"]}, "Use agent.add_observations"),
+        (
+            {"add_observations": ["flow"], "remove_observations": ["flow"]},
+            "add and remove",
+        ),
+        ({"remove_observations": ["joint_angles", "forces"]}, "at least one"),
+        ({"zero_observations": ["flow"]}, "Only selected"),
+        ({"remove_observations": "forces"}, "agent.remove_observations"),
+        ({"zero_observations": ["typo"]}, "agent.zero_observations"),
+    ],
+)
+def test_invalid_observation_modifications(changes: dict, message: str) -> None:
+    """Ambiguous or ineffective requests fail before any devices start."""
+    with pytest.raises(ValueError, match=message):
+        resolve_observations({"type": "ppo", **changes}, 10)
+    with pytest.raises(ValueError, match="must be positive"):
+        resolve_observations({"type": "ppo"}, 0)

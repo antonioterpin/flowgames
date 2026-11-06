@@ -10,7 +10,7 @@ These three selectors compose independently:
 
 | Selector | Presets |
 |---|---|
-| `agent` | `beacon`, `replay`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `agent` | `beacon`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
 | `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
@@ -57,6 +57,77 @@ wall corrections run afterward and may move the final pose outside the local
 cap. There are no shifted wall bounds. Absolute joint travel remains capped
 at +/-10 degrees. Offsets are fixed, not accumulated; a zero command targets
 the offset pose, subject to wall correction. Rewards are unchanged.
+
+## Observation ablations for learning agents
+
+PPO and Dreamer start with `[joint_angles, forces]`. Modify that set with
+`agent.add_observations`, `agent.remove_observations`, and
+`agent.zero_observations`. Zeroing keeps an input's shape while hiding its
+signal. Rewards and action presets are independent of these changes.
+
+| Name | Policy input |
+|---|---|
+| `joint_angles` | Seven measured joint angles in degrees (motor feedback) |
+| `forces` | Lift and drag in mN |
+| `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
+| `flow` | Flow grid with two velocity channels |
+| `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
+| `previous_action` | Seven normalized commands from the previous step, before actuator mapping, offset, clipping or wall correction |
+
+Time and previous action start at zero on each reset. Rejected actions do
+not advance them; terminal feedback repeats the last complete observation.
+Removing or zeroing force inputs does not remove the load cell needed for
+rewards. Zeroed inputs need no sensor subscription; zeroed flow does not
+start a camera.
+
+For example, add flow, time and command history, and remove motor feedback:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=dreamer objective=lift_max action=project \
+  'agent.add_observations=[flow,episode_time,previous_action]' \
+  'agent.remove_observations=[joint_angles]' \
+  agent.estimator=dis_jax +vision.flow_height=32 +vision.flow_width=32
+```
+
+The following `observations=<preset>` choices implement the reduced input
+sets from [Appendix A.8 of the paper](https://arxiv.org/abs/2512.08463).
+Each has a `_flow` variant that adds observed flow:
+
+| Preset | Inputs without flow |
+|---|---|
+| `drag` | Drag |
+| `drag_time` | Drag and episode time |
+| `drag_action_feedback` | Drag, previous action and joint feedback |
+| `drag_time_action_feedback` | Drag, episode time, previous action and joint feedback |
+
+`observations=flow` adds flow to the default joint/force inputs. Presets set
+the same addition/removal lists; CLI overrides replace the corresponding
+list. To keep a flow input present but zero, as in Appendix A.10, add
+`agent.zero_observations=[flow]` to any flow preset. For example, sweep
+all four reduced sets with live and zeroed flow:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run --multirun \
+  agent=dreamer objective=drag_min action=project \
+  observations=drag_flow,drag_time_flow,drag_action_feedback_flow,drag_time_action_feedback_flow \
+  'agent.zero_observations=[],[flow]'
+```
+
+Use the four presets without `_flow` to omit the flow input entirely.
+
+The same options work with `agent=ppo` and `agent=dreamer_cpu`. Estimator
+names use the shared presets, as in fluidic pinball; `vision.*` overrides
+camera and flow settings. Flow shape follows `flow_height` and `flow_width`
+(64x64 by default), including for zeroed flow. PPO flattens the grid with
+other inputs; Dreamer receives the grid. Use 16x16, 32x32 or 64x64 with the
+shipped Dreamer encoder; smaller grids can require a different encoder.
+
+Without flow, the camera stays off. Selected inputs, shapes and zeroed
+inputs are recorded in run metadata. A saved policy must use matching
+observation topics and shapes when resumed or evaluated. In simulation,
+the camera uses its configured synthetic flow; the foil force model does
+not generate wake images.
 
 ## Drag minimization with a soft lift constraint
 

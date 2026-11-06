@@ -1,5 +1,10 @@
 # PPO agent
 type: ppo
+# Changes to the default [joint_angles, forces] observation set.
+add_observations: []
+remove_observations: []
+zero_observations: []
+estimator: dis_jax
 max_episodes: 100
 train_epochs_per_episode: 10
 train_batch_size: 64

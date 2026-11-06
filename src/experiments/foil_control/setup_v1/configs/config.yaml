@@ -6,6 +6,7 @@ defaults:
   - _self_
   - objective: null
   - action: null
+  - observations: null
 
 # Use objective=<name> to select a reward and its BEACON search objective.
 mode: lift_to_drag
@@ -20,6 +21,10 @@ obs_polling_freq: 90.0
 # Optional overrides to the shared device configs, e.g. +foil.wall_limit_mm.
 foil: {}
 load_cell: {}
+# Used when flow is added to the observation set.
+vision:
+  publish:
+    image: false
 # Driver settings for this propeller component, including its CAN channel.
 propellers:
   actuator: {}
