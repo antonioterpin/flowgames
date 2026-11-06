@@ -59,6 +59,54 @@ sys.meta_path.insert(0, HardwareGuard())
         pytest.param(
             "none",
             """
+            from tempfile import TemporaryDirectory
+
+            from hydra import compose, initialize_config_module
+            from omegaconf import OmegaConf
+
+            from experiments.foil_control.setup_v1.configs.network import Nodes
+            from experiments.foil_control.setup_v1.run import build_run
+            from flowgames.actuation.factory import (
+                get_actuator_config_from_dict,
+            )
+
+            with TemporaryDirectory() as output:
+                with initialize_config_module(
+                    config_module="experiments.foil_control.setup_v1.configs",
+                    version_base=None,
+                ):
+                    for agent, objective, correction in (
+                        ("replay", "drag_min", "scale"),
+                        ("beacon", "drag_std_min", "project"),
+                        ("beacon", "drag_min_lift_1pct", "project"),
+                    ):
+                        overrides = [
+                            f"agent={agent}", f"objective={objective}",
+                            f"action={correction}",
+                        ]
+                        if objective == "drag_min_lift_1pct":
+                            overrides.append(
+                                "reward.lift_constraint.target_mn=100"
+                            )
+                        composed = compose(
+                            config_name="config", overrides=overrides
+                        )
+                        run = build_run(
+                            OmegaConf.to_container(composed, resolve=True),
+                            output_dir=output,
+                        )
+                        foil = get_actuator_config_from_dict(
+                            run.process_configs[Nodes.FOIL]["config"]
+                        )
+                        assert foil.wall_violation == correction, (
+                            "Presets must reach the selected device config"
+                        )
+            """,
+            id="foil-preset-configuration",
+        ),
+        pytest.param(
+            "none",
+            """
             from flowgames import settings
             from flowgames.actuation import (
                 get_actuator, get_actuator_config_from_dict,
