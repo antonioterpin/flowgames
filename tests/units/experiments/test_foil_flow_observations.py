@@ -112,7 +112,7 @@ def test_default_runs_keep_the_camera_off(
     """Force-only runs do not even resolve the optional camera configuration."""
     load = Mock(side_effect=AssertionError("Unexpected camera configuration"))
     monkeypatch.setattr(
-        "experiments.foil_control.setup_v1.run.load_vision_config", load
+        "experiments.shared.observations.load_vision_config", load
     )
     run = _run(f"agent={agent}")
     assert Nodes.VISION not in run.process_configs, "No unused camera process"

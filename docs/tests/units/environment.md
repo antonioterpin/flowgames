@@ -3,7 +3,7 @@
 | File / Folder | What it tests |
 |---|---|
 | `test_observation_ages.py` | Per-topic opt-in ages, absent samples, age reset on new samples, and matching timestamps across state snapshots. |
-| `test_agent_pacing.py` | Per-agent observation/action intervals, computation overruns, zero limits, cached complete deliveries and rewards, per-topic ages, timestamp snapshot consistency, config propagation, and interruption by episode transitions/shutdown. |
+| `test_agent_pacing.py` | Complete-delivery counting and resets with sensor-free policy inputs; Per-agent observation/action intervals, computation overruns, zero limits, cached complete deliveries and rewards, per-topic ages, timestamp snapshot consistency, config propagation, and interruption by episode transitions/shutdown. |
 | `test_observation_logging.py` | Large vectors and image observations emit bounded summary metrics, short motor/action vectors preserve per-channel values, reduction budgets hold, and original observations remain unchanged. |
 | `test_state.py` | `FlowGamesEnvironmentState` immutability and structural sharing |
 | `test_state_methods.py` | The same state's mutators and inspectors: `crashed_processes` exit-code mapping, `kill_process` pruning every dict, component-status and per-agent updates, the `extra` helpers, and untracked `add_process(track_status=False)` |

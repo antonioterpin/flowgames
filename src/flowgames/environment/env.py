@@ -2934,6 +2934,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     agent_id,
                     reward=reward,
                     observation=obs,
+                    n_observations=state.agents[agent_id].n_observations + 1,
                     cumulative_reward=state.agents[agent_id].cumulative_reward
                     + reward,
                 )
@@ -3393,6 +3394,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                     action=None,
                     pending_action=None,
                     observation={},
+                    n_observations=0,
                     reward=0.0,
                     n_steps=0,
                     cumulative_reward=0.0,
