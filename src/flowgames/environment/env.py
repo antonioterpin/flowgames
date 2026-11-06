@@ -38,6 +38,7 @@ from flowgames.environment.finite_state_machine import (
     FSMOutcomeType,
     ObsFreshness,
 )
+from flowgames.environment.network import resolve_network_ports
 from flowgames.environment.pacing import IntervalGate
 from flowgames.environment.phase_clock import (
     phase_clock_observation,
@@ -220,6 +221,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             process_configs,
             launcher_fns,
             reward_fns,
+        )
+
+        network_config, agents_config = resolve_network_ports(
+            network_config, agents_config, env_name=config["env_node_name"]
         )
 
         # Initialize instance variables from config
@@ -623,9 +628,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         # Add water channel node to network if not present
         if channel_name not in nodes:
-            port = int(
-                os.getenv(f"FLOWGAMES_{channel_name.upper()}_PORT", "6050")
-            )
+            port = int(os.getenv(f"FLOWGAMES_{channel_name.upper()}_PORT", "0"))
             nodes[channel_name] = TinyNodeDescription(
                 port=port, host="localhost"
             )

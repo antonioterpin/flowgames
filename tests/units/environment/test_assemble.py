@@ -755,3 +755,25 @@ def test_agent_spec_preserves_timing_and_age_configuration() -> None:
         agent.min_action_interval_s == 0.2
     ), "Assembly must retain action pacing"
     assert agent.reuse_observations, "Assembly must retain cached delivery"
+
+
+@pytest.mark.parametrize("offset", [-1000, 1000])
+def test_preflight_uses_shifted_node_and_agent_ports(
+    monkeypatch: pytest.MonkeyPatch, offset: int
+) -> None:
+    """Preflight checks the endpoints the environment will bind."""
+    monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
+    network = build_network([_vision()], _ENV, 5000)
+    agents = build_agents_config([], rpc_port=2422, server_name="test")
+    assert collect_ports(network, agents, {9925: "viewer"}) == {
+        5000 + offset: _ENV,
+        5001 + offset: "vision",
+        2422 + offset: "agent RPC",
+        9925: "viewer",
+    }, "Shift network endpoints; keep the configured viewer port"
+    assert (
+        collect_ports(
+            build_network([], _ENV, 0), agents.update(env_agent_rpc_port=0)
+        )
+        == {}
+    ), "Automatic endpoints have no fixed port to check"

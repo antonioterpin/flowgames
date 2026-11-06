@@ -11,6 +11,7 @@ and every type sees and commands the same.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,7 @@ class Agents:
     AGENT_0 = "agent0"
 
 
-ENV_AGENT_RPC_PORT: int = 2500
+ENV_AGENT_RPC_PORT: int = int(os.getenv("FLOWGAMES_AGENT_RPC_PORT", "0"))
 ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
 _N_JOINTS: int = len(ACTIONS)

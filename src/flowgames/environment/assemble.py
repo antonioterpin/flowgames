@@ -19,6 +19,7 @@ import psutil
 
 from flowgames import pids
 from flowgames.agents.types import AgentConfig, AgentsConfig, ObservationSpec
+from flowgames.environment.network import offset_port
 
 # Shared info/lifecycle topic. The env forces every component onto its own
 # info_topic (see FlowGamesEnvironment._create_process), so this is the single
@@ -57,7 +58,7 @@ class ComponentSpec:
         launch_fn_name: Key into the caller's launcher registry.
         config: Component config dict (the env injects ``name``/``info_topic``/
             ``command_topic``/``first_episode_number``/``run_start_time``).
-        port: TinyROS port for the node.
+        port: TinyROS port; zero selects an available local port.
         data_topics: Topics this node publishes (used for viewer taps).
         action_topic: Agent action topic the env publishes to this node, or
             ``None`` if the node takes no agent action.
@@ -70,7 +71,7 @@ class ComponentSpec:
     type: str
     launch_fn_name: str
     config: dict[str, Any]
-    port: int
+    port: int = 0
     data_topics: dict[str, str] = field(default_factory=dict)
     action_topic: str | None = None
     action_cb: str = "on_actuation_command"
@@ -107,7 +108,7 @@ class AgentSpec:
 def build_network(
     components: list[ComponentSpec],
     env_name: str,
-    env_port: int,
+    env_port: int = 0,
 ) -> dict[str, Any]:
     """Build the raw network dict (nodes + connections) for the env."""
     nodes: dict[str, Any] = {env_name: {"host": "localhost", "port": env_port}}
@@ -174,7 +175,7 @@ def build_env_config(
 def build_agents_config(
     agents: list[AgentSpec],
     *,
-    rpc_port: int,
+    rpc_port: int = 0,
     server_name: str,
 ) -> AgentsConfig:
     """Build the AgentsConfig (unsynchronized zero-reward agents)."""
@@ -225,12 +226,20 @@ def collect_ports(
     agents_config: AgentsConfig,
     extra_ports: dict[int, str] | None = None,
 ) -> dict[int, str]:
-    """Map every port the run will bind to a human label (for diagnostics)."""
+    """Label configured endpoints for preflight, applying the network offset.
+
+    Node and agent ports are unresolved inputs, as passed to the environment.
+    Extra ports are concrete endpoints, such as the viewer HTTP port.
+    """
     ports: dict[int, str] = {
-        int(node["port"]): name
+        offset_port(node["port"], name=name): name
         for name, node in network.get("nodes", {}).items()
+        if node["port"]
     }
-    ports[int(agents_config.env_agent_rpc_port)] = "agent RPC"
+    if agents_config.env_agent_rpc_port:
+        ports[
+            offset_port(agents_config.env_agent_rpc_port, name="agent RPC")
+        ] = "agent RPC"
     for port, label in (extra_ports or {}).items():
         ports[int(port)] = label
     return ports

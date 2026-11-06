@@ -43,19 +43,19 @@ class Topics:
 _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     "nodes": {
         Nodes.ENV: {
-            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", "6000")),
+            "port": int(os.getenv("FLOWGAMES_ENVIRONMENT_PORT", "0")),
             "host": "localhost",
         },
         Nodes.FOIL: {
-            "port": int(os.getenv("FLOWGAMES_FOIL_PORT", "6001")),
+            "port": int(os.getenv("FLOWGAMES_FOIL_PORT", "0")),
             "host": "localhost",
         },
         Nodes.LOADCELL: {
-            "port": int(os.getenv("FLOWGAMES_LOADCELL_PORT", "6002")),
+            "port": int(os.getenv("FLOWGAMES_LOADCELL_PORT", "0")),
             "host": "localhost",
         },
         Nodes.PROPELLERS: {
-            "port": int(os.getenv("FLOWGAMES_PROPELLERS_PORT", "6003")),
+            "port": int(os.getenv("FLOWGAMES_PROPELLERS_PORT", "0")),
             "host": "localhost",
         },
     },
