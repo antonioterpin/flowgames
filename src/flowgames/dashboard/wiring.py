@@ -103,21 +103,14 @@ def load_node_config(path: str) -> gg.PrettyConfig:
 
 def actuator_cls(name: str) -> type:
     """Return the concrete hardware actuator class for a dashboard node name."""
-    # Hardware drivers (canlib, EPOS bindings) load lazily so the dashboard
-    # never imports one for a node that is absent.
-    from flowgames.actuation.apisqueen.hw import (
-        ActuatorApisqueen,
-    )
-    from flowgames.actuation.maxon.hw import ActuatorMaxon
-    from flowgames.actuation.myactuator.hw import (
-        ActuatorMyActuator,
-    )
+    from flowgames.actuation.factory import get_actuator_class
 
-    return {
-        "maxon": ActuatorMaxon,
-        "apisqueen": ActuatorApisqueen,
-        "myactuator": ActuatorMyActuator,
+    model = {
+        "maxon": "Maxon",
+        "apisqueen": "Apisqueen",
+        "myactuator": "MyActuator",
     }[name]
+    return get_actuator_class(model, hardware=True)
 
 
 # ---- detection --------------------------------------------------------------

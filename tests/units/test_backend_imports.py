@@ -81,6 +81,76 @@ sys.meta_path.insert(0, HardwareGuard())
             """,
             id="simulation",
         ),
+        *[
+            pytest.param(
+                "none",
+                f"""
+                from flowgames import settings
+                from flowgames.actuation import (
+                    get_actuator, get_actuator_config_from_dict,
+                )
+
+                settings.CHANNEL_RPC = None
+                config = get_actuator_config_from_dict({config!r})
+                actuator = get_actuator(config)
+                try:
+                    assert actuator.hw is False
+                    actuator.apply({{0: 0.0}})
+                finally:
+                    actuator.stop()
+                """,
+                id=f"simulation-{model}",
+            )
+            for model, config in [
+                ("Apisqueen", {"actuator_model": "Apisqueen"}),
+                (
+                    "KSTX06plus",
+                    {
+                        "actuator_model": "KSTX06plus",
+                        "joint_nodes": [101, 102, 103, 104, 105, 106, 107],
+                        "actuation_mode": "position",
+                    },
+                ),
+                ("Maxon", {"actuator_model": "Maxon"}),
+                ("MultiElementWing", {"actuator_model": "MultiElementWing"}),
+                (
+                    "MyActuator",
+                    {"actuator_model": "MyActuator", "motor_ids": [1]},
+                ),
+            ]
+        ],
+        *[
+            pytest.param(
+                f"flowgames.actuation.{model.lower()}.hw",
+                f"""
+                from flowgames.actuation.factory import get_actuator_class
+
+                cls = get_actuator_class({model!r}, hardware=True)
+                assert cls.hw is True
+                """,
+                id=f"hardware-selection-{model}",
+            )
+            for model in (
+                "Apisqueen",
+                "KSTX06plus",
+                "Maxon",
+                "MultiElementWing",
+                "MyActuator",
+            )
+        ],
+        *[
+            pytest.param(
+                f"flowgames.actuation.{name}.hw",
+                f"""
+                from flowgames.dashboard.wiring import actuator_cls
+
+                cls = actuator_cls({name!r})
+                assert cls.__module__.startswith(allowed_hardware)
+                """,
+                id=f"dashboard-selection-{name}",
+            )
+            for name in ("apisqueen", "maxon", "myactuator")
+        ],
         pytest.param(
             "flowgames.actuation.apisqueen.hw",
             """

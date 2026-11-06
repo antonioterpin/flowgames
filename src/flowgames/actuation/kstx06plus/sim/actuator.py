@@ -42,9 +42,9 @@ from flowgames.actuation.kstx06plus.actions import (
 )
 from flowgames.actuation.kstx06plus.config import (
     FOIL_JOINT_NODES,
+    SETPOINT_PERIOD_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.kstx06plus.hw.actuator import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.wall import SoftWall, step_pose
 from flowgames.sim_water_channel.rpc import ChannelStateClient
 

@@ -74,7 +74,11 @@ from flowgames.can import (
 )
 from flowgames.utils import synchronized
 
-from ..config import FOIL_JOINT_NODES, ActuatorConfigKstx06Plus
+from ..config import (
+    FOIL_JOINT_NODES,
+    SETPOINT_PERIOD_S,
+    ActuatorConfigKstx06Plus,
+)
 from .protocol import (
     ANGLE_TAG,
     BROADCAST_ADDRESS,
@@ -99,10 +103,6 @@ try:
     from canlib import canlib as _canlib_module
 except BaseException:  # pragma: no cover - driver-absent path
     pass
-
-# Period of the setpoint stream: the joints' telemetry tick, so each joint
-# receives one setpoint for each angle it reports.
-SETPOINT_PERIOD_S = 0.01
 
 # Blocking timeout (ms) for each RX-thread ``read`` call. Small so the
 # thread reacts quickly to shutdown without busy-spinning.
