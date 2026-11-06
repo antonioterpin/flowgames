@@ -22,7 +22,7 @@ def get_torque_sensor(config: TorqueSensorConfig) -> TorqueSensor:
         )
 
         return TorqueSensorGSV(config)
-    from flowgames.torque.gsv3.sim.sensor import (  # noqa: PLC0415 - selected backend
+    from flowgames.torque.simulation import (  # noqa: PLC0415 - selected backend
         TorqueSensorSim,
     )
 

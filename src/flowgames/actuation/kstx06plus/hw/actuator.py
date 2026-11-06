@@ -64,6 +64,7 @@ from flowgames.actuation.kstx06plus.actions import (
     JointActionMap,
     offset_target,
 )
+from flowgames.actuation.kstx06plus.timing import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.wall import SoftWall, step_pose
 from flowgames.can import (
     EXTENDED_ID_FLAG,
@@ -74,11 +75,7 @@ from flowgames.can import (
 )
 from flowgames.utils import synchronized
 
-from ..config import (
-    FOIL_JOINT_NODES,
-    SETPOINT_PERIOD_S,
-    ActuatorConfigKstx06Plus,
-)
+from ..config import FOIL_JOINT_NODES, ActuatorConfigKstx06Plus
 from .protocol import (
     ANGLE_TAG,
     BROADCAST_ADDRESS,

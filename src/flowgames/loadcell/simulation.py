@@ -35,9 +35,7 @@ from flowgames.sim_water_channel.rpc import ChannelStateClient
 # Upper bound on joining the read thread when the load cell closes.
 _THREAD_JOIN_TIMEOUT_S = 1.0
 
-logger = gg.get_logger(
-    "flowgames.loadcell.can.sim", scope="flowgames.loadcell.can.sim"
-)
+logger = gg.get_logger("flowgames.loadcell.sim", scope="flowgames.loadcell.sim")
 
 
 class SimLoadCell(LoadCell):

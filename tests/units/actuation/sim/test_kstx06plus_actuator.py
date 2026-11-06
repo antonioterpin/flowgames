@@ -21,12 +21,12 @@ from flowgames.actuation.kstx06plus.config import (
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.kstx06plus.hw.actuator import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.sim.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
 )
 from flowgames.actuation.kstx06plus.sim.foil import foil_shape, link_tip_mm
+from flowgames.actuation.kstx06plus.timing import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.wall import (
     project_into_wall,
     scale_into_wall,

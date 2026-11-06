@@ -17,7 +17,7 @@ from flowgames import settings
 from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateServer
-from flowgames.torque.gsv3.sim.sensor import TorqueSensorSim
+from flowgames.torque.simulation import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 

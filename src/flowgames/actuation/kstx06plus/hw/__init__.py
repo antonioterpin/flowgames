@@ -5,7 +5,8 @@ from ..config import (
     JOINT_ANGLE_LIMIT_DEG,
     ActuatorConfigKstx06Plus,
 )
-from .actuator import SETPOINT_PERIOD_S, ActuatorKstx06Plus
+from ..timing import SETPOINT_PERIOD_S
+from .actuator import ActuatorKstx06Plus
 from .protocol import (
     Kstx06PlusActivateCommand,
     Kstx06PlusAngleTelemetry,

@@ -27,7 +27,6 @@ from flowgames.actuation.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.kstx06plus.hw.actuator import (
-    SETPOINT_PERIOD_S,
     ActuatorKstx06Plus,
 )
 from flowgames.actuation.kstx06plus.hw.protocol import (
@@ -42,6 +41,7 @@ from flowgames.actuation.kstx06plus.hw.protocol import (
     parse_arbitration_id,
 )
 from flowgames.actuation.kstx06plus.kinematics import link_tip_mm
+from flowgames.actuation.kstx06plus.timing import SETPOINT_PERIOD_S
 from flowgames.actuation.kstx06plus.wall import (
     project_into_wall,
     scale_into_wall,

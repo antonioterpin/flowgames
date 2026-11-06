@@ -39,7 +39,7 @@ def get_load_cell(
             tare_settle_s=config.tare_settle_s,
             on_reading=on_reading,
         )
-    from flowgames.loadcell.can.sim.load_cell import (  # noqa: PLC0415 - selected backend
+    from flowgames.loadcell.simulation import (  # noqa: PLC0415 - selected backend
         SimLoadCell,
     )
 

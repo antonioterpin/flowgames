@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 
 from flowgames import settings
-from flowgames.loadcell.can.sim import load_cell as sim_load_cell
-from flowgames.loadcell.can.sim.load_cell import SimLoadCell
+from flowgames.loadcell import simulation as sim_load_cell
 from flowgames.loadcell.load_cell import LoadCellConfig
+from flowgames.loadcell.simulation import SimLoadCell
 from flowgames.sim_water_channel.rpc import (
     ChannelStateClient,
     ChannelStateServer,

@@ -30,9 +30,6 @@ WALL_LIMIT_CEILING_MM = 38.0
 JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(0.6)
 JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(0.8)
 
-# Shared hardware/simulation tick, matching the joints' telemetry period.
-SETPOINT_PERIOD_S = 0.01
-
 # The foil's joints, joint 1 first: joint N is node 100+N.
 FOIL_JOINT_NODES: tuple[int, ...] = (101, 102, 103, 104, 105, 106, 107)
 

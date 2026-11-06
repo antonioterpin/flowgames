@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from flowgames.sim_water_channel.rpc import ChannelStateClient
-from flowgames.torque.gsv3.sim.sensor import TorqueSensorSim
+from flowgames.torque.simulation import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 
