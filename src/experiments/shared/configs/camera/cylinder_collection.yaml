@@ -8,6 +8,8 @@ vision:
   camera_config:
     image_height: 808
     image_width: 976
+    rectified_height: 808
+    rectified_width: 976
     offset_x: 616
     offset_y: 152
     homography:

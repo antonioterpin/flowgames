@@ -197,8 +197,12 @@ def _build_publisher_config(config: dict[str, Any]) -> dict[str, Any]:
     config["seeding_estimator_config"] = default_config_path(
         __file__, "configs", "seeding_estimator.yaml"
     )
-    config["seeding_input_width"] = int(camera_cfg["image_width"])
-    config["seeding_input_height"] = int(camera_cfg["image_height"])
+    config["seeding_input_width"] = int(
+        camera_cfg.get("rectified_width") or camera_cfg["image_width"]
+    )
+    config["seeding_input_height"] = int(
+        camera_cfg.get("rectified_height") or camera_cfg["image_height"]
+    )
     return config
 
 

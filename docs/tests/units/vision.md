@@ -4,7 +4,8 @@ Located under `tests/units/vision/`.
 
 | File | What it tests |
 |---|---|
-| `optolution/test_calibration_cli.py` | Calibration entry point with a fake camera: help avoids device access, captured geometry is saved as reloadable YAML, optional plots are displayed or saved, and a missing target leaves calibration unchanged. |
+| `optolution/test_calibration_cli.py` | Calibration CLI, perspective ROI equivalence, output dimensions, capture retries, and local configuration updates that preserve unrelated settings. |
+| `optolution/test_calibration_detection.py` | Real tag detection on synthetic images: narrow-border recovery retains source coordinates, and incomplete or extra tags are rejected. |
 | `test_camera_base.py` | `CameraConfig` validation and the `get_camera` factory/singleton (sim mode via `CameraSim`). |
 | `test_camera_config.py` | Camera config dispatch: on hardware `get_camera_config_from_dict` picks the model's class (`TriggeredCameraConfig` for the Optolution) and validates its laser fields; in simulation the same dict parses as the base `CameraConfig`, so hardware-only fields are neither validated nor warned about; a typo'd key warns naming the key, declared fields stay silent. |
 | `test_flow_diagnostics.py` | Opt-in support and candidate-warp correlation use the preprocessed image domain and exact flow grid, skip disabled work, publish explicit validity, and validate parameters and network topics before startup. |

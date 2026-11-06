@@ -466,8 +466,8 @@ def _camera_node_config(
         if required:
             raise local_values_error(required)
         image_shape = (
-            int(cam_cfg["image_height"]),
-            int(cam_cfg["image_width"]),
+            int(cam_cfg.get("rectified_height") or cam_cfg["image_height"]),
+            int(cam_cfg.get("rectified_width") or cam_cfg["image_width"]),
         )
     else:
         # Sim: a synthetic PIV camera seeded with a known vortex flow, pair
