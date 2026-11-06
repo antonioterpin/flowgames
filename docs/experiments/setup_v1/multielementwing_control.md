@@ -74,13 +74,11 @@ selected lift sum. The tolerance half-width is
 `weight * penalty(violation)`. Choose `penalty=linear` or `huber`; Huber uses
 `huber_delta_mn`. This is a soft preference, not a feasibility guarantee.
 
-`mode=lift_to_drag` matches foil's instantaneous ratio. The
-positive fluctuation mode `mode=lift_to_drag_std` also remains available. The
-original rolling ratio of mean forces remains available as
-`mode=lift_to_drag_windowed`, using
-`round(reward.window_s * control_hz)` deliveries (at least one). Invalid
-samples consume window slots without contributing forces, so stale readings
-expire; an empty valid window returns zero.
+`mode=lift_to_drag` matches foil's instantaneous ratio of the selected force
+sums. The fluctuation objectives penalize rolling standard deviation after a
+moving average. `reward.average_readings` and `reward.window_readings` count
+reward deliveries; both filters use available samples until full and restart
+each episode.
 
 ## Policy observations
 
@@ -164,8 +162,8 @@ evaluates it. Dreamer retains its model-size, override and checkpoint options.
    its trajectory; PPO and Dreamer learn from the configured reward. Actions and complete observations are paced to at most
    `control_hz`; each complete observation also requires fresh raw feedback.
    Inference and training can slow the loop. The minimum measurement duration
-   is `max_steps_per_episode / control_hz`; the reward window can span longer
-   than `window_s`.
+   is `max_steps_per_episode / control_hz`. Reward-window durations depend on
+   the actual observation rate.
 
 ## Configuration (Hydra)
 

@@ -453,3 +453,12 @@ def test_ppo_trains_with_only_derived_observations(tmp_path: Path) -> None:
         assert (
             tmp_path / name
         ).is_file(), f"Save trained PPO checkpoints:\n{output}"
+
+
+@pytest.mark.parametrize("mode", ["lift_to_drag_std", "lift_to_drag_windowed"])
+def test_removed_reward_modes_fail_before_startup(
+    tmp_path: Path, mode: str
+) -> None:
+    """Reject removed objectives without mapping them to another reward."""
+    with pytest.raises(ValueError, match=f"Unknown wing reward mode {mode!r}"):
+        build_run(_compose([f"mode={mode}"]), str(tmp_path))

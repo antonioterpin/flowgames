@@ -97,7 +97,6 @@ def build_run(cfg: DictConfig, output_dir: str) -> dict[str, Any]:
     reward_fns = build_reward_fns(
         agent_id=Agents.AGENT_0,
         active_elements=active_elements,
-        control_hz=control_hz,
         **reward_config,
     )
     if mode not in reward_fns:

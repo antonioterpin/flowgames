@@ -24,10 +24,9 @@ def _reward_std(
     history_key: str,
     average_readings: int,
     window_readings: int,
-    minimize: bool,
     agent_id: str,
 ) -> float:
-    """Return rolling reward fluctuation after a moving average.
+    """Penalize rolling reward fluctuation after a moving average.
 
     Both windows use available samples until full. Filter history belongs to
     this environment and restarts on the first reward of each episode.
@@ -38,11 +37,10 @@ def _reward_std(
         history_key: Separate filter history for this reward mode.
         average_readings: Reward samples in the preliminary moving average.
         window_readings: Smoothed rewards in the standard-deviation window.
-        minimize: Negate the fluctuation reward to minimize it.
         agent_id: Agent whose completed deliveries mark the episode boundary.
 
     Returns:
-        Signed standard deviation, zero for the first sample.
+        Negative standard deviation, zero for the first sample.
     """
     value = np.asarray(reward_fn(state), dtype=float)
     # Empty policy inputs still count as completed deliveries.
@@ -56,8 +54,7 @@ def _reward_std(
                 StdFilter(window_readings),
             ]
         )
-    spread = float(state.extra[history_key](value))
-    return -spread if minimize else spread
+    return -float(state.extra[history_key](value))
 
 
 def reward_drag_min_lift_constrained(
@@ -163,11 +160,10 @@ def build_force_reward_fns(
         "lift_max": reward_lift_max,
         "drag_min": reward_drag_min,
     }
-    for name, reward_fn, minimize in (
-        ("lift_to_drag_std", reward_lift_to_drag, False),
-        ("lift_to_drag_std_min", reward_lift_to_drag, True),
-        ("lift_std_min", reward_lift_max, True),
-        ("drag_std_min", reward_drag_min, True),
+    for name, reward_fn in (
+        ("lift_to_drag_std_min", reward_lift_to_drag),
+        ("lift_std_min", reward_lift_max),
+        ("drag_std_min", reward_drag_min),
     ):
         rewards[name] = partial(
             _reward_std,
@@ -176,7 +172,6 @@ def build_force_reward_fns(
             agent_id=agent_id,
             average_readings=config["average_readings"],
             window_readings=config["window_readings"],
-            minimize=minimize,
         )
     if "lift_constraint" in config:
         rewards["drag_min_lift_constrained"] = _constrained_drag_reward(

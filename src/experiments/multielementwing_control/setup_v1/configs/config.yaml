@@ -47,8 +47,6 @@ reward:
   elements: null
   average_readings: 5
   window_readings: 100
-  # Sample window for mode=lift_to_drag_windowed.
-  window_s: 0.5
   # Positive drag denominator floor in mN.
   min_drag: 1.0
   # Factors on the measured lift and drag; -1 turns a load cell's sign.

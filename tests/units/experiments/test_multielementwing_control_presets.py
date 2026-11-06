@@ -41,7 +41,6 @@ def _run(tmp_path: Path, *overrides: str) -> dict:
                 "reward.drag_sign=1",
                 "reward.average_readings=1",
                 "reward.window_readings=2",
-                "reward.window_s=1",
                 "control_hz=10",
                 "++reward.lift_constraint.target_mn=10",
                 "++reward.lift_constraint.tolerance_pct=1",
@@ -367,9 +366,7 @@ def test_all_foil_reward_modes_and_constraint_options_are_retained(
         ],
     )
     wing = run["reward_fns"]
-    assert set(wing) == set(foil) | {
-        "lift_to_drag_windowed"
-    }, "Retain every foil mode, including positive L/D fluctuation"
+    assert set(wing) == set(foil), "Foil and wing expose the same objectives"
     foil_state = FlowGamesEnvironmentState(
         agents={Agents.AGENT_0: AgentState()}
     )
@@ -404,11 +401,9 @@ def test_all_foil_reward_modes_and_constraint_options_are_retained(
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("lift_to_drag_std", 2.5),
         ("lift_to_drag_std_min", -2.5),
         ("lift_std_min", -5.0),
         ("drag_std_min", -1.5),
-        ("lift_to_drag_windowed", 6.0),
     ],
 )
 def test_sensor_free_wing_policies_keep_reward_windows(
@@ -433,11 +428,8 @@ def test_sensor_free_wing_policies_keep_reward_windows(
             Topics.FEEDBACK, _sample((2,), lift, drag)
         )
         actual.append(reward(state))
-    first = 10.0 if mode == "lift_to_drag_windowed" else 0.0
     assert actual == pytest.approx(
-        [first, expected]
+        [0.0, expected]
     ), "Reward windows are independent of policy inputs"
     state = state.update_agent(Agents.AGENT_0, n_observations=0)
-    assert reward(state) == (
-        5.0 if mode == "lift_to_drag_windowed" else 0.0
-    ), "A real episode reset clears the window"
+    assert reward(state) == 0.0, "A real episode reset clears the window"

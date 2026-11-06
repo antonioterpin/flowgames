@@ -289,7 +289,6 @@ def test_the_reward_floors_drag_at_1_mn(reward_fns: dict[str, Any]) -> None:
         "lift_to_drag",
         "lift_max",
         "drag_min",
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -307,7 +306,7 @@ def test_the_reward_refuses_a_step_without_finite_forces(
 def _deliver_fluctuation_reward(
     state: FlowGamesEnvironmentState,
     reward_fns: dict[str, Any],
-    mode: str = "lift_to_drag_std",
+    mode: str = "lift_to_drag_std_min",
 ) -> tuple[FlowGamesEnvironmentState, float]:
     """Deliver a reward and retain the observation as the environment does."""
     reward = reward_fns[mode](state)
@@ -323,7 +322,6 @@ def _deliver_fluctuation_reward(
 @pytest.mark.parametrize(
     "mode",
     [
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -338,7 +336,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
     window_readings: int,
     mode: str,
 ) -> None:
-    """Smooth each force or ratio before its signed rolling deviation."""
+    """Smooth each force or ratio before its negative rolling deviation."""
     drag = np.linspace(0.5, 8.0, 112)
     lift = 3 * np.maximum(drag, 1) if constant_ratio else drag**2
     values = {"lift_std_min": lift, "drag_std_min": drag}.get(
@@ -354,8 +352,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
         for i in range(112)
     ]
     expected = [
-        (-1 if mode.endswith("_min") else 1)
-        * np.std(averages[max(0, i + 1 - window_readings) : i + 1])
+        -np.std(averages[max(0, i + 1 - window_readings) : i + 1])
         for i in range(112)
     ]
     state = _state(None)
@@ -368,7 +365,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
 
     assert actual == pytest.approx(
         expected, abs=1e-7
-    ), "Reward is the signed rolling deviation of the selected smoothed values"
+    ), "Penalize the rolling deviation of the selected smoothed values"
 
 
 def test_fluctuation_history_is_local_to_each_environment_and_episode(
@@ -384,7 +381,7 @@ def test_fluctuation_history_is_local_to_each_environment_and_episode(
         left, spread = _deliver_fluctuation_reward(left, reward_fns)
         right, steady = _deliver_fluctuation_reward(right, reward_fns)
         assert steady == 0.0, "A separate steady run stays steady"
-    assert spread > 0, "The varying run accumulates its own samples"
+    assert spread < 0, "The varying run accumulates its own samples"
     for lift in [200.0, -100.0]:
         left = left.update_agent(Agents.AGENT_0, n_steps=0, observation={})
         left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
@@ -403,7 +400,7 @@ def test_fluctuation_history_counts_reward_deliveries(
         state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
         state, spread = _deliver_fluctuation_reward(state, reward_fns)
     assert spread == pytest.approx(
-        np.std([0.0, 2.0, 4.0])
+        -np.std([0.0, 2.0, 4.0])
     ), "Reward history follows observations independently of action counting"
 
 
@@ -680,7 +677,6 @@ def test_the_ldmax_analysis_launches_through_its_launcher() -> None:
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("lift_to_drag_std", 2.5),
         ("lift_to_drag_std_min", -2.5),
         ("lift_std_min", -5.0),
         ("drag_std_min", -1.5),
