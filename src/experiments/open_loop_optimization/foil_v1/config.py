@@ -13,7 +13,6 @@ from typing import Any
 
 import numpy as np
 
-from experiments.foil_control.setup_v1.metrics import DRAG_FLOOR_MN
 from experiments.open_loop_optimization.shared.solvers import SOLVER_CONFIGS
 from experiments.open_loop_optimization.shared.solvers._io import (
     read_trials as read_recorded_trials,
@@ -23,6 +22,7 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
     Objective,
 )
+from experiments.shared.force_metrics import DRAG_FLOOR_MN
 from flowgames.actuation.kstx06plus.kinematics import N_JOINTS
 
 ACTIONS: tuple[str, ...] = tuple(f"action_{i + 1}" for i in range(N_JOINTS))

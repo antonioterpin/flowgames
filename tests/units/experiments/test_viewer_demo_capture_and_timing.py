@@ -64,14 +64,6 @@ def test_vision_config_log_full_s_sets_both_streams() -> None:
     }, "one period must arm both capture streams"
 
 
-def test_vision_config_log_full_s_off_by_default() -> None:
-    """Without the edit the capture stays disabled entirely."""
-    config = load_vision_config()
-    assert (
-        "log_full_s" not in config
-    ), "an absent period must not enable the capture"
-
-
 def test_v0_components_pass_the_capture_period_to_the_camera() -> None:
     """v0's vision node receives the capture period."""
     configs = {

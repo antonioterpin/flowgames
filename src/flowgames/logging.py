@@ -218,6 +218,8 @@ def log_payload(
     logger_type: Literal["summary", "episodic"] = "episodic",
     *,
     wandb: bool = True,
+    format: str = "png",
+    with_step: bool = True,
 ) -> None:
     """Log a full tensor payload as a typed goggles event.
 
@@ -227,14 +229,14 @@ def log_payload(
     attached handlers persist it as data (the local storage writes images as
     image files and fields as raw arrays; W&B shows renderings). Step
     bookkeeping is shared with :func:`log_value`: one step per emission on
-    the component's scope. Episodic names include ``/episode<N>`` because
-    storage builds filenames from the name and step, without the scope.
+    the component's scope. Stepped episodic names include ``/episode<N>``.
+    Storage builds filenames from the name and step, without the scope.
     This keeps earlier payloads when the step counter resets.
 
     Args:
         value: The payload tensor.
         prefix: Base event name (e.g. ``"vision/image1"``). The active
-            episode suffix is added automatically for episodic payloads.
+            episode suffix is added automatically for stepped episodic payloads.
         kind: Which goggles event type to emit.
         logger_type: "summary" or "episodic" to select the logger.
         wandb: Emit on the component's own ``flowgames`` scope, which W&B
@@ -242,13 +244,21 @@ def log_payload(
             under :data:`PAYLOAD_SCOPE` instead (same step sequence), which
             only handlers attached to that tree -- a run's local storage --
             record.
+        format: An image's file format (``"png"``, ``"jpg"``); unused for
+            a vector field.
+        with_step: Give the event the next step. When False it carries no
+            step and takes none from the sequence, so a run's storage names
+            the file by ``prefix`` alone rather than ``<prefix>_<step>``.
+            The caller must include the episode in such names to keep each
+            episode's payloads.
     """
     now = time.perf_counter()
     with logging_state.lock:
         if logger_type == "summary":
             logger = logging_state.summary_logger
             step = logging_state.summary_step
-            logging_state.summary_step += 1
+            if with_step:
+                logging_state.summary_step += 1
             start_time = logging_state.summary_start_time
             assert (
                 start_time is not None
@@ -256,10 +266,12 @@ def log_payload(
         else:
             if not logging_state.episodic_enabled:
                 return
-            prefix = f"{prefix}/episode{logging_state.episode_number}"
+            if with_step:
+                prefix = f"{prefix}/episode{logging_state.episode_number}"
             logger = logging_state.episodic_logger
             step = logging_state.episodic_step
-            logging_state.episodic_step += 1
+            if with_step:
+                logging_state.episodic_step += 1
             start_time = logging_state.episode_start_time
             assert (
                 start_time is not None
@@ -268,13 +280,25 @@ def log_payload(
             return  # No logger set, skip logging
         if not wandb:
             logger = _payload_logger(logger_type)
-        emit = logger.image if kind == "image" else logger.vector_field
-        emit(
-            value,
-            step=step,
-            name=prefix,
-            custom_step={"time": now - start_time},
-        )
+        # goggles' events take a missing step (its storage then names the
+        # file by the event's name alone); its loggers' signatures say int.
+        event_step: Any = step if with_step else None
+        custom_step = {"time": now - start_time}
+        if kind == "image":
+            logger.image(
+                value,
+                step=event_step,
+                name=prefix,
+                format=format,
+                custom_step=custom_step,
+            )
+        else:
+            logger.vector_field(
+                value,
+                step=event_step,
+                name=prefix,
+                custom_step=custom_step,
+            )
 
 
 def _payload_logger(

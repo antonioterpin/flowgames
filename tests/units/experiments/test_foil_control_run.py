@@ -31,6 +31,8 @@ from experiments.foil_control.setup_v1.run import (
 )
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
+from experiments.shared.isolated_run import free_ports
+from experiments.shared.node_configs import load_network_recording_config
 from flowgames.actuation.kstx06plus.actions import JointActionMap
 from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.kstx06plus.sim.actuator import shape_payload
@@ -77,15 +79,17 @@ def _composed(*overrides: str) -> dict[str, Any]:
 # --------------------------------------------------------------------- #
 # build_run
 # --------------------------------------------------------------------- #
-def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
+def test_ppo_run_uses_the_requested_training_budget(tmp_path: Path) -> None:
     """The PPO preset supplies training length and saves in the run folder."""
-    config = _composed()
+    config = _composed(
+        "agent=ppo", "agent.max_episodes=3", "max_steps_per_episode=7"
+    )
     run = build_run(config, output_dir=str(tmp_path))
 
     agent = run.process_configs[Agents.AGENT_0]
     assert (
         agent["launch_fn_name"] == "launch_ppo_agent"
-    ), f"The default agent is PPO, got {agent}"
+    ), f"The selected agent is PPO, got {agent}"
     assert (
         agent["config"]["total_timesteps"]
         == config["agent"]["max_episodes"] * config["max_steps_per_episode"]
@@ -105,27 +109,39 @@ def test_the_default_run_trains_ppo_from_its_preset(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
-def test_the_run_drives_its_propellers_and_settles_60_s(tmp_path: Path) -> None:
-    """The preset's propellers run as a device; each reset waits 60 s."""
-    run = build_run(_composed(), output_dir=str(tmp_path))
+def test_run_drives_selected_propellers_and_waits_for_settling(
+    tmp_path: Path,
+) -> None:
+    """Propeller IDs, signed speeds and settling reach the reset sequence."""
+    run = build_run(
+        _composed(
+            "agent=ppo",
+            "propellers.prop_ids=[6,9]",
+            "propellers.prop_speeds_rpm=[-125,240]",
+            "reset_settle_s=2.5",
+            "reference.topic=loadcell.forces",
+            "reference.duration=1.7",
+        ),
+        output_dir=str(tmp_path),
+    )
 
     propellers = run.process_configs[Nodes.PROPELLERS]["config"]
     assert (propellers["motor_ids"], propellers["max_actuation_speed"]) == (
-        [19, 22],
-        [300.0, 300.0],
-    ), f"The run must drive propellers 19 and 22 at 300 RPM, got {propellers}"
+        [6, 9],
+        [125.0, 240.0],
+    ), "Forward the selected motor IDs and speed magnitudes"
     first, settle, reference = run.env_config["reset_spec"]
     flow = dict(first)[Nodes.PROPELLERS]
     assert flow.data["values"] == [
         -1.0,
         1.0,
-    ], f"19 turns backward and 22 forward, got {flow.data}"
+    ], f"Negative speeds command reverse rotation, got {flow.data}"
     ((_, sleep),) = settle
     assert sleep.data == {
-        "duration": 60.0
-    }, "Wait for the full neutral settling period"
+        "duration": 2.5
+    }, "Wait for the requested neutral settling period"
     assert (
-        reference[0][1].data["duration"] == _composed()["reference"]["duration"]
+        reference[0][1].data["duration"] == 1.7
     ), "Collect a timed reference after settling"
 
 
@@ -133,7 +149,7 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
     tmp_path: Path,
 ) -> None:
     """agent=static: 2 episodes at its pose, summed up next to the run."""
-    config = _composed("agent=static")
+    config = _composed("agent=static", "agent.max_episodes=2")
 
     run = build_run(config, output_dir=str(tmp_path))
 
@@ -162,7 +178,12 @@ def test_the_static_agent_run_sums_up_into_its_output_folder(
 
 def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
     """Reset reaches the same pose the sinusoidal controller will hold."""
-    config = _composed("agent=static", "reset_settle_s=0.2", "reference=null")
+    config = _composed(
+        "agent=static",
+        "agent.max_episodes=2",
+        "reset_settle_s=0.2",
+        "reference=null",
+    )
     run = build_run(config, output_dir=str(tmp_path))
     agent = run.process_configs[Agents.AGENT_0]
     assert agent["launch_fn_name"] == "launch_oracle_agent", "Use sine control"
@@ -404,7 +425,7 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
 
 @pytest.mark.parametrize(
     ("overrides", "stored"),
-    [((), True), (("storage.enabled=false",), False)],
+    [(("storage.enabled=true",), True), (("storage.enabled=false",), False)],
     ids=["shipped", "off"],
 )
 def test_the_run_keeps_its_log_in_its_folder_unless_told_not_to(
@@ -581,6 +602,22 @@ def _run_in_simulation(tmp_path: Path, *overrides: str) -> Path:
             GOGGLES_SOCKET=str(Path(socket_dir) / "goggles.sock"),
             PYTHONUNBUFFERED="1",
         )
+        names = (
+            "ENVIRONMENT",
+            "FOIL",
+            "LOADCELL",
+            "PROPELLERS",
+            "NETWORK_CAMERA",
+            "AGENT_RPC",
+        )
+        env.update(
+            {
+                f"FLOWGAMES_{name}_PORT": str(port)
+                for name, port in zip(
+                    names, free_ports(len(names)), strict=True
+                )
+            }
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -651,7 +688,7 @@ def test_the_static_agent_run_reads_the_simulated_lift_to_drag(
 ) -> None:
     """The settled reward matches the prediction for averaged noisy forces."""
     pytest.importorskip("neuralfoil")
-    config = _composed("agent=static")
+    config = _composed("agent=static", "agent.max_episodes=2")
     expected = _noisy_mean_lift_to_drag(
         shape_forces(
             config["simulation"]["sim_params"],
@@ -937,7 +974,13 @@ def test_an_ldmax_analysis_runs_its_episodes_in_this_runs_folder(
     out = tmp_path / "2026-10-29_16-00-00"
 
     run = build_run(
-        _composed("agent=ldmax_analysis", f"agent.warm_start={warm}"),
+        _composed(
+            "agent=ldmax_analysis",
+            f"agent.warm_start={warm}",
+            "agent.budget=7",
+            "max_steps_per_episode=11",
+            "reset_settle_s=2.5",
+        ),
         output_dir=str(out),
     )
 
@@ -951,12 +994,12 @@ def test_an_ldmax_analysis_runs_its_episodes_in_this_runs_folder(
         str(warm),
     ), f"Its files go in the run's folder, from the warm start: {config}"
     assert (
-        config["beacon"]["budget"] == 100
+        config["beacon"]["budget"] == 7
     ), "The budget must count new candidates"
     assert (
         run.env_config["max_episodes"],
         run.env_config["max_steps_per_episode"],
-    ) == (100, 1800), f"Unexpected episode settings {run.env_config}"
+    ) == (7, 11), f"Unexpected episode settings {run.env_config}"
     first, candidate, settle = run.env_config["reset_spec"]
     assert Nodes.FOIL not in dict(
         first
@@ -966,7 +1009,7 @@ def test_an_ldmax_analysis_runs_its_episodes_in_this_runs_folder(
     }, "Reset must run the command steps supplied by the agent"
     ((_, sleep),) = settle
     assert sleep.data == {
-        "duration": 60.0
+        "duration": 2.5
     }, "Candidate settling must happen before the episode"
     assert run.training_run_name.startswith(
         "ldmax_analysis_foil_"
@@ -1016,6 +1059,127 @@ def test_warm_start_search_runs_through_the_simulated_channel(
             trial["scores"]["lift_to_drag"]
         ), "Score the same observations as the environment"
     _assert_progress_metrics(run_dir, "objective/lift_to_drag", len(trials))
+
+
+def test_a_run_has_no_camera_unless_it_asks(tmp_path: Path) -> None:
+    """Off by default: no camera process, command topic or network node."""
+    run = build_run(_composed("agent=static"), output_dir=str(tmp_path))
+
+    assert Nodes.NETWORK_CAMERA not in run.process_configs, "No camera process"
+    assert (
+        Nodes.NETWORK_CAMERA not in run.env_config["command_topics"]
+    ), "Nothing to command"
+    assert (
+        Nodes.NETWORK_CAMERA not in run.network_config.nodes
+    ), "No camera node"
+
+
+@pytest.mark.parametrize("mode", ["image", "video"])
+def test_network_camera_mode_runs_the_recording_node(
+    tmp_path: Path, mode: str
+) -> None:
+    """network_camera.mode: its node, its commands, its media in the run.
+
+    30 s into each episode by default; a video's clips into the run's
+    videos/network_camera.
+    """
+    out = tmp_path / "2026-10-30_17-00-00"
+
+    run = build_run(
+        _composed("agent=static", f"network_camera.mode={mode}"),
+        output_dir=str(out),
+    )
+
+    network_camera = run.process_configs[Nodes.NETWORK_CAMERA]
+    assert (
+        network_camera["launch_fn_name"] == "launch_recording"
+    ), f"{network_camera}"
+    assert network_camera["config"] == load_network_recording_config(
+        mode=mode,
+        capture_at_s=30.0,
+        video_dir=str(out / "videos" / "network_camera"),
+    ), f"Got {network_camera['config']}"
+    assert (
+        run.env_config["command_topics"].get(Nodes.NETWORK_CAMERA)
+        == Topics.NETWORK_CAMERA_CMD
+    ), "The environment commands the camera"
+    assert (
+        Nodes.NETWORK_CAMERA in run.network_config.nodes
+    ), "The camera is a node"
+
+
+def test_an_unknown_camera_mode_is_refused(tmp_path: Path) -> None:
+    """none, image or video: anything else is named, before a run starts."""
+    with pytest.raises(ValueError, match=r"camera\.mode"):
+        build_run(
+            _composed("agent=static", "network_camera.mode=photo"),
+            output_dir=str(tmp_path),
+        )
+
+
+def test_image_mode_needs_the_runs_storage(tmp_path: Path) -> None:
+    """The images are kept by the run's storage: without it, refused."""
+    with pytest.raises(ValueError, match=r"storage\.enabled"):
+        build_run(
+            _composed(
+                "agent=static",
+                "network_camera.mode=image",
+                "storage.enabled=false",
+            ),
+            output_dir=str(tmp_path),
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("mode", "folder", "extension"),
+    [
+        ("image", "images", "jpg"),
+        ("video", "videos", "mp4"),
+    ],
+)
+def test_a_run_keeps_a_recording_of_each_episode(
+    tmp_path: Path,
+    mode: str,
+    folder: str,
+    extension: str,
+) -> None:
+    """The independent recorder stores an artifact for each foil episode."""
+    pytest.importorskip("neuralfoil")
+
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=static",
+        f"network_camera.mode={mode}",
+        "network_camera.capture_at_s=2",
+    )
+
+    artifacts = sorted((run_dir / folder / "network_camera").iterdir())
+    assert [path.name for path in artifacts] == [
+        f"0000.{extension}",
+        f"0001.{extension}",
+    ], "Save one artifact per episode and clean temporary sources"
+    assert all(
+        path.stat().st_size > 0 for path in artifacts
+    ), "Keep completed artifacts"
+
+
+def test_camera_settings_are_overridden_per_component(tmp_path: Path) -> None:
+    """The selected camera and its rate come from the component config."""
+    config = _composed(
+        "network_camera.mode=image",
+        "+network_camera.camera_config.url=srt://camera-b:8500",
+        "+network_camera.camera_config.frame_rate=3",
+    )
+    network_camera = build_run(
+        config, output_dir=str(tmp_path)
+    ).process_configs[Nodes.NETWORK_CAMERA]["config"]
+    assert (
+        network_camera["camera_config"]["url"] == "srt://camera-b:8500"
+    ), "Component URL reaches the device"
+    assert (
+        network_camera["camera_config"]["frame_rate"] == 3
+    ), "Capture scheduling follows the configured frame rate"
 
 
 @pytest.mark.integration
@@ -1095,13 +1259,14 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
         overrides.append("agent.objective=mean_reward")
     normal = build_run(_composed(*overrides), output_dir=str(tmp_path))
     spread = build_run(
-        _composed(*overrides, "mode=lift_to_drag_std"), output_dir=str(tmp_path)
+        _composed(*overrides, "mode=lift_to_drag_std_min"),
+        output_dir=str(tmp_path),
     )
     assert (
         spread.process_configs == normal.process_configs
     ), "Reward selection does not introduce another agent or process"
     assert spread.agents_config.agents[Agents.AGENT_0].reward_fn == (
-        "lift_to_drag_std"
+        "lift_to_drag_std_min"
     ), "The environment computes the selected reward"
     assert not spread.store_locally, "Scoring does not require saved logs"
 
@@ -1110,7 +1275,6 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 @pytest.mark.parametrize(
     "mode",
     [
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -1120,16 +1284,11 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 def test_reward_search_runs_in_simulation(tmp_path: Path, mode: str) -> None:
     """BEACON optimizes the environment's fluctuations or constrained drag."""
     pytest.importorskip("neuralfoil")
-    overrides = {
-        "lift_to_drag_std": [
-            "agent.objective=mean_reward",
-            "mode=lift_to_drag_std",
-        ],
-        "drag_min_lift_constrained": [
-            "objective=drag_min_lift_1pct",
-            "reward.lift_constraint.target_mn=100",
-        ],
-    }.get(mode, [f"objective={mode}"])
+    overrides = (
+        ["objective=drag_min_lift_1pct", "reward.lift_constraint.target_mn=100"]
+        if mode == "drag_min_lift_constrained"
+        else [f"objective={mode}"]
+    )
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=beacon",
@@ -1160,10 +1319,9 @@ def test_reward_search_runs_in_simulation(tmp_path: Path, mode: str) -> None:
         assert record["scores"]["mean_reward"] == pytest.approx(
             np.mean(values)
         ), "The solver uses the exact rewards delivered by the environment"
-        direction = 1 if mode == "lift_to_drag_std" else -1
         assert (
-            direction * record["scores"]["mean_reward"] > 0
-        ), "Score the selected reward in its optimization direction"
+            record["scores"]["mean_reward"] < 0
+        ), "Fluctuations and drag with a soft lift constraint are penalized"
     assert (
         records[-1]["extra"]["acquisition_mode"] == "mean_reward"
     ), "Use reward acquisition after the initial two candidates"
@@ -1214,7 +1372,7 @@ def test_reward_windows_are_validated_before_startup(
     """Invalid Hydra window overrides fail before spawning the environment."""
     with pytest.raises(ValueError, match=rf"reward\.{field}"):
         build_run(
-            _composed("mode=lift_to_drag_std", f"reward.{field}={value}"),
+            _composed("mode=lift_to_drag_std_min", f"reward.{field}={value}"),
             output_dir=str(tmp_path),
         )
 
@@ -1224,7 +1382,7 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
     runs = [
         build_run(
             _composed(
-                "mode=lift_to_drag_std",
+                "mode=lift_to_drag_std_min",
                 f"reward.average_readings={average}",
                 "reward.window_readings=2",
             ),
@@ -1232,7 +1390,7 @@ def test_runs_keep_their_own_reward_window_settings(tmp_path: Path) -> None:
         )
         for average in (1, 2)
     ]
-    for run, expected in zip(runs, (2.0, 1.0), strict=True):
+    for run, expected in zip(runs, (-2.0, -1.0), strict=True):
         state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
         reward = run.reward_fns[
             run.agents_config.agents[Agents.AGENT_0].reward_fn
@@ -1307,3 +1465,12 @@ def test_component_wall_violation_overrides_machine_default(
     assert (
         run.process_configs[Nodes.FOIL]["config"]["wall_violation"] == method
     ), "Component setting takes precedence"
+
+
+@pytest.mark.parametrize("mode", ["lift_to_drag_std", "lift_to_drag_windowed"])
+def test_removed_reward_modes_fail_before_startup(
+    tmp_path: Path, mode: str
+) -> None:
+    """Reject removed objectives without mapping them to another reward."""
+    with pytest.raises(ValueError, match=f"Unknown foil reward mode {mode!r}"):
+        build_run(_composed(f"mode={mode}"), output_dir=str(tmp_path))

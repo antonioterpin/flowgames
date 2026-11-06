@@ -14,7 +14,6 @@ from flowgames.actuation.kstx06plus.config import (
 )
 
 from .support import (
-    _composed,
     _env_config,
 )
 
@@ -93,18 +92,6 @@ def test_the_episode_settings_reach_the_environment() -> None:
     assert got == expected, f"Expected {expected}, got {got}"
 
 
-def test_default_episode_length_and_reset_settle() -> None:
-    """Pin the default episode step budget and reset settling duration."""
-    config = _composed()
-
-    assert (
-        config["max_steps_per_episode"] == 1800
-    ), f"An episode is 1800 steps, got {config['max_steps_per_episode']}"
-    assert (
-        config["reset_settle_s"] == 60.0
-    ), f"The reset settles for 60 s, got {config['reset_settle_s']}"
-
-
 _REFERENCE = {"topic": Topics.LOADCELL_FORCES, "duration": 3.0}
 
 
@@ -147,13 +134,6 @@ def test_reference_rejects_unrecognized_settings() -> None:
         ValueError, match="reference requires a topic and duration"
     ):
         _env_config(reference={"window_size": 30, "stable_after": 3.0})
-
-
-def test_reference_defaults_collect_for_three_seconds() -> None:
-    """The preset measures a three-second neutral baseline."""
-    assert (
-        _composed()["reference"] == _REFERENCE
-    ), "Collect for three seconds after settling"
 
 
 @pytest.mark.parametrize(

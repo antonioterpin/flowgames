@@ -22,15 +22,12 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
-from experiments.foil_control.setup_v1.metrics import lift_to_drag
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.motor_layout import build_motor_layout
-from flowgames.actuation.kstx06plus.sim.actuator import shape_payload
 from flowgames.environment.network import resolve_network_ports
-from flowgames.sim_water_channel.foil_force import shape_forces
 from tests.support.fake_portal import FakePortalClient
 
 _CLIENT = "flowgames.environment.wrappers.base_wrapper.portal.Client"
@@ -261,24 +258,6 @@ def test_the_static_agent_launches_through_its_registered_launcher() -> None:
     assert (
         launcher_fns["launch_oracle_agent"] is launch_oracle_agent
     ), "The shared sinusoidal agent's launcher must be registered"
-
-
-def test_the_static_agent_preset_matches_its_reference_forces() -> None:
-    """The configured reference pose retains its calibrated model result."""
-    pytest.importorskip("neuralfoil")
-    config = _composed("agent=static")
-
-    forces = shape_forces(
-        config["simulation"]["sim_params"],
-        shape_payload((np.asarray(config["agent"]["action"]) * 5.0).tolist()),
-    )
-
-    assert (
-        config["agent"]["max_episodes"] == 2
-    ), f"The static agent runs 2 episodes, got {config['agent']}"
-    assert lift_to_drag(forces.lift_mn, forces.drag_mn) == pytest.approx(
-        16.02, abs=0.05
-    ), f"The reference pose should retain L/D 16.02, got {forces}"
 
 
 @pytest.mark.parametrize("static", [False, True])

@@ -9,15 +9,14 @@ UI translation tables (native max, caps, topic-to-node badges).
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
-import goggles as gg
 import pytest
 
 from flowgames import settings
 from flowgames.dashboard import wiring
-
-DASHBOARD_YAML = "tests/hw_diagnostics/configs/dashboard.yaml"
 
 
 @pytest.fixture
@@ -26,10 +25,70 @@ def sim(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "RUN_ON_HARDWARE", False)
 
 
-@pytest.fixture
-def config() -> dict[str, Any]:
-    """The committed dashboard config, without any machine-local overlay."""
-    return dict(gg.load_configuration(DASHBOARD_YAML))
+@pytest.fixture(params=[23.0, 41.0])
+def config(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, Any]:
+    """Exercise wiring with test-owned layouts and device settings."""
+    rate = request.param
+    devices = {
+        "torque": {"measure_hz": 500},
+        "myactuator": {
+            "actuator_model": "MyActuator",
+            "max_actuation_speed": 750,
+        },
+        "maxon": {"actuator_model": "Maxon", "max_actuation_speed": 200},
+        "apisqueen": {"actuator_model": "Apisqueen", "n_actuators": 3},
+        "camera": {"camera_config": {}},
+        "estimator": {
+            "config": {
+                "postprocess": [
+                    {
+                        "name": "resize_flow",
+                        "target_height": 12,
+                        "target_width": 20,
+                    }
+                ]
+            }
+        },
+    }
+    for name, device_settings in devices.items():
+        (tmp_path / f"{name}.yaml").write_text(json.dumps(device_settings))
+    return {
+        "pull_hz": 7,
+        "torque": {
+            "enabled": True,
+            "sampling_hz": rate,
+            "sensors": [
+                {"name": f"torque_{i}", "config": str(tmp_path / "torque.yaml")}
+                for i in (1, 2)
+            ],
+        },
+        "actuators": [
+            {
+                "name": name,
+                "enabled": True,
+                "config": str(tmp_path / f"{name}.yaml"),
+                "sampling_hz": rate,
+                "motors": [{"id": i, "label": str(i)} for i in ids],
+                **(
+                    {"max_command": 0.25, "feedback": False}
+                    if name == "apisqueen"
+                    else {}
+                ),
+            }
+            for name, ids in [
+                ("myactuator", [1, 2, 3, 19, 20, 25, 26, 31]),
+                ("maxon", [1]),
+                ("apisqueen", [0, 1, 2]),
+            ]
+        ],
+        "camera": {
+            "enabled": True,
+            "config": str(tmp_path / "camera.yaml"),
+            "flow_estimator": str(tmp_path / "estimator.yaml"),
+            "sampling_hz": rate,
+            "sim_config": {"image_shape": [32, 48]},
+        },
+    }
 
 
 def _component(plan: wiring.DashboardPlan, name: str) -> Any:
@@ -92,9 +151,9 @@ def test_torque_node_config_matches_the_diagnostics_node(
         "reach goggles"
     )
     assert (
-        node.config["sampling_hz"] == 30
-    ), "both backends use the configured 30 Hz"
-    assert node.config["measure_hz"] == 1000, (
+        node.config["sampling_hz"] == config["torque"]["sampling_hz"]
+    ), "Use the explicitly configured publication rate"
+    assert node.config["measure_hz"] == 500, (
         "the sim sensor reads at the device rate from the node config,"
         f" not one derived from the publish rate, got"
         f" {node.config['measure_hz']}"
@@ -113,10 +172,11 @@ def test_actuator_configs_follow_their_addressing_scheme(
     for name in ("myactuator", "maxon", "apisqueen"):
         node = _component(plan, name)
         assert (
-            node.config["sampling_hz"] == 30.0
+            node.config["sampling_hz"] == config["torque"]["sampling_hz"]
         ), f"{name} feedback loop must run at the shared configured rate"
     assert all(
-        agent.config["command_hz"] == 30.0 for agent in plan.agents
+        agent.config["command_hz"] == config["torque"]["sampling_hz"]
+        for agent in plan.agents
     ), "every dashboard command agent must run at the shared configured rate"
 
     myactuator = _component(plan, "myactuator")
@@ -161,12 +221,12 @@ def test_caps_come_from_native_max_and_the_safety_ceiling(
 ) -> None:
     """UI bounds are native units; agent caps are normalized by them."""
     plan = wiring.build_plan(config)
-    # myactuator: 1000 RPM native max, no extra cap -> full range.
+    # myactuator: 750 RPM native max, no extra cap -> full range.
     assert (
-        plan.norm_max["myactuator"][1] == 1000.0
+        plan.norm_max["myactuator"][1] == 750.0
     ), "the native max comes from the node config"
     assert (
-        plan.cap_native["myactuator"][1] == 1000.0
+        plan.cap_native["myactuator"][1] == 750.0
     ), "no max_command leaves the full range"
     # apisqueen: throttle max 1.0 capped at 0.25 by max_command.
     assert (
@@ -190,8 +250,8 @@ def test_camera_node_config_is_the_env_camera_convention(
         camera.launch_fn_name == "launch_camera"
     ), "the camera runs the production launcher"
     assert camera.config["sampling_hz"] == {
-        "image": 30.0,
-        "flow": 30.0,
+        "image": config["camera"]["sampling_hz"],
+        "flow": config["camera"]["sampling_hz"],
     }, "both streams use the configured rate"
     assert (
         camera.config["image_topic"] == "/camera/images"
@@ -199,15 +259,15 @@ def test_camera_node_config_is_the_env_camera_convention(
     assert (
         camera.config["flow_topic"] == "/camera/flow"
     ), "the flow topic follows the camera name"
-    # flow_estimator.yaml resizes flow to 16x16; the node must agree.
+    # The requested estimator grid must reach the node.
     assert (camera.config["flow_height"], camera.config["flow_width"]) == (
-        16,
-        16,
+        12,
+        20,
     ), "the flow grid comes from the estimator config"
     sim_config = camera.config["camera_config"]["sim_config"]
     assert "initial_flow" in sim_config, "the sim camera needs a known flow"
     assert (
-        sim_config["frame_rate"] == 30.0
+        sim_config["frame_rate"] == config["camera"]["sampling_hz"]
     ), "sim image-pair acquisition must run at the shared rate"
     assert (
         camera.config["preallocate"] is False
@@ -244,7 +304,7 @@ def test_observer_spec_covers_every_plotted_topic(
         "/camera/flow",
     }, "every plotted topic must be observable"
     assert plan.pull_hz == pytest.approx(
-        10.0
+        7.0
     ), "the in-process observer pulls at its own configured rate"
 
 

@@ -35,7 +35,25 @@ def _run(*overrides: str) -> FoilRun:
         config_module="experiments.foil_control.setup_v1.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config", overrides=list(overrides))
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "agent=ppo",
+                *(
+                    []
+                    if any(
+                        value in {"agent=beacon", "agent=replay"}
+                        for value in overrides
+                    )
+                    else [
+                        "++agent.add_observations=[]",
+                        "++agent.remove_observations=[]",
+                        "++agent.zero_observations=[]",
+                    ]
+                ),
+                *overrides,
+            ],
+        )
     return build_run(
         cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True)),
         output_dir="out",
@@ -51,7 +69,7 @@ def test_learners_receive_the_configured_flow_grid(
     run = _run(
         f"agent={agent}",
         "agent.add_observations=[flow]",
-        "objective=lift_max",
+        "mode=lift_max",
         f"+vision.flow_height={shape[0]}",
         f"+vision.flow_width={shape[1]}",
         "+vision.publish.flow=false",
@@ -106,13 +124,13 @@ def test_learners_receive_the_configured_flow_grid(
 @pytest.mark.parametrize(
     "agent", ["ppo", "dreamer", "dreamer_cpu", "beacon", "replay"]
 )
-def test_default_runs_keep_the_camera_off(
+def test_sensor_only_runs_keep_the_camera_off(
     agent: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Force-only runs do not even resolve the optional camera configuration."""
     load = Mock(side_effect=AssertionError("Unexpected camera configuration"))
     monkeypatch.setattr(
-        "experiments.foil_control.setup_v1.run.load_vision_config", load
+        "experiments.shared.observations.load_vision_config", load
     )
     run = _run(f"agent={agent}")
     assert Nodes.VISION not in run.process_configs, "No unused camera process"
@@ -220,12 +238,24 @@ def test_observation_changes_compose_independently(
 )
 @pytest.mark.parametrize("flow", ["absent", "live", "zero"])
 @pytest.mark.parametrize("agent", ["ppo", "dreamer_cpu"])
-def test_paper_observation_presets(profile: str, flow: str, agent: str) -> None:
+def test_reduced_observations_with_optional_flow(
+    profile: str, flow: str, agent: str
+) -> None:
     """The four reduced sets compose with omitted, observed or zeroed flow."""
-    preset = profile + ("_flow" if flow != "absent" else "")
+    added = ["drag"]
+    removed = ["forces"]
+    if "time" in profile:
+        added.append("episode_time")
+    if "action_feedback" in profile:
+        added.append("previous_action")
+    else:
+        removed.append("joint_angles")
+    if flow != "absent":
+        added.append("flow")
     run = _run(
         f"agent={agent}",
-        f"observations={preset}",
+        f"agent.add_observations={added}",
+        f"agent.remove_observations={removed}",
         f"agent.zero_observations={'[flow]' if flow == 'zero' else '[]'}",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
@@ -249,9 +279,7 @@ def test_paper_observation_presets(profile: str, flow: str, agent: str) -> None:
         np.testing.assert_array_equal(
             actual[Topics.VISION_FLOW], np.full((16, 32, 2), flow == "live")
         )
-    assert (
-        set(actual) == expected
-    ), "The preset matches the named reduced observation set"
+    assert set(actual) == expected, "Expose only the explicitly selected inputs"
     np.testing.assert_array_equal(actual["loadcell.drag"], [2.0])
     assert (Nodes.VISION in run.process_configs) == (
         flow == "live"
@@ -312,3 +340,55 @@ def test_invalid_observation_modifications(changes: dict, message: str) -> None:
         resolve_observations({"type": "ppo", **changes}, 10)
     with pytest.raises(ValueError, match="must be positive"):
         resolve_observations({"type": "ppo"}, 0)
+
+
+@pytest.mark.parametrize("mode", ["none", "image", "video"])
+@pytest.mark.parametrize("zero_flow", [False, True])
+def test_flow_observations_and_recording_are_independent(
+    mode: str, zero_flow: bool
+) -> None:
+    """Flow masking only removes PIV; recording keeps its own lifecycle."""
+    run = _run(
+        "agent=dreamer",
+        "agent.add_observations=[flow]",
+        f"agent.zero_observations={'[flow]' if zero_flow else '[]'}",
+        f"network_camera.mode={mode}",
+        "+network_camera.camera_config.url=srt://recorder:8500",
+    )
+    for name, enabled, topic, launcher in (
+        (Nodes.VISION, not zero_flow, Topics.VISION_CMD, "launch_camera"),
+        (
+            Nodes.NETWORK_CAMERA,
+            mode != "none",
+            Topics.NETWORK_CAMERA_CMD,
+            "launch_recording",
+        ),
+    ):
+        assert (
+            name in run.process_configs
+        ) == enabled, "Start each requested role independently"
+        assert (
+            name in run.network_config.nodes
+        ) == enabled, "Network nodes follow active roles"
+        assert (
+            name in run.env_config["command_topics"]
+        ) == enabled, "Only active roles receive lifecycle commands"
+        if enabled:
+            assert (
+                run.process_configs[name]["launch_fn_name"] == launcher
+            ), "Keep role-specific launchers"
+            assert (
+                run.env_config["command_topics"][name] == topic
+            ), "Use separate command topics"
+    if mode != "none":
+        recording = run.process_configs[Nodes.NETWORK_CAMERA]["config"]
+        assert (
+            recording["camera_config"]["url"] == "srt://recorder:8500"
+        ), "Keep recording overrides independent"
+        assert (
+            "ff_estimator_config" not in recording
+        ), "The recorder has no flow estimator"
+    if not zero_flow:
+        vision = run.process_configs[Nodes.VISION]["config"]
+        assert vision["publish"]["flow"], "Keep the policy's live flow input"
+        assert "mode" not in vision, "PIV has no episode recording mode"

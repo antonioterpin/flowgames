@@ -1,0 +1,65 @@
+defaults:
+  - agent: dreamer
+  - propellers: two
+  - _self_
+  - objective: null
+  - observations: null
+
+# Elements 1..active_elements are controlled: 3 actions each.
+# Default observations have 5 values each; reward.elements selects reward forces.
+# Must equal the firmware's N_ACTIVE_ELEMENTS (2 to 4), which parks the
+# other elements; a checkpoint only loads with the value it was trained on.
+active_elements: 2
+mode: lift_to_drag
+storage:
+  enabled: true
+
+# Maximum agent action/observation rate and feedback rate of both nodes.
+control_hz: 30
+# Null uses FLOWGAMES_AGENT_RPC_PORT (0 by default); 0 selects a free port.
+agent_rpc_port: null
+# One episode takes at least 60 s at the control rate.
+max_steps_per_episode: 1800
+# Seconds the reset waits for the flow to settle after the propellers
+# reach their speed.
+reset_settle_s: 60.0
+
+# Used only when live flow is observed.
+vision:
+  publish:
+    image: false
+
+# Values over shared/configs/multielementwing.yaml. Coordinates are
+# x1 y1 t1 x2 y2 t2 x3 y3 t3 x4 y4 t4 in [0, 1]; the firmware parks the
+# elements after active_elements and reports their coordinates as 0.
+multielementwing:
+  # Pose of every start and reset; the load cells are tared here.
+  home_pose: [0, 0, 0.3, 0, 0, 0.3, 0, 0, 0, 0, 0, 0]
+  # Band of each coordinate: the agent's -1 and 1 map to its ends.
+  coord_min: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  coord_max: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  tare_on_start: true # once, at the home pose; the flow must be off
+  tare_settle_s: 5.0 # rest at the home pose before the tare
+
+# Force selection and shared objective settings.
+reward:
+  # Physical wing IDs to sum; null means every active wing.
+  elements: null
+  average_readings: 5
+  window_readings: 100
+  # Positive drag denominator floor in mN.
+  min_drag: 1.0
+  # Factors on the measured lift and drag; -1 turns a load cell's sign.
+  lift_sign: 1.0
+  drag_sign: 1.0
+
+hydra:
+  searchpath:
+    - pkg://experiments.shared.configs
+  job:
+    name: multielementwing_control
+  run:
+    dir: results/experiments/${hydra.job.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: results/experiments/${hydra.job.name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}

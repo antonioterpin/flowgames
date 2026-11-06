@@ -343,7 +343,7 @@ the verdict:
   Check, in order: CAN_H/CAN_L
   continuity (and polarity) between the Kvaser and the motor chain, the
   120 Ω termination at **both** bus ends, the common ground, and that every
-  node runs at the same bitrate (default 1M). Kvaser DB9 pinout: pin 7 =
+  node runs at the same bitrate. Kvaser DB9 pinout: pin 7 =
   CAN_H, pin 2 = CAN_L, pin 3 = GND.
 - **"bus is alive … but no MyActuator replied"** (WARNING) -- frames are
   acknowledged, so at least one node acknowledges traffic. That does not
@@ -405,10 +405,8 @@ GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myac
 | --- | --- |
 | `--mode MODE` | `speed` (default), `current`, or `position` |
 | `--motor ID=SPEC` | Repeated motor reference/sinusoid specification |
-| `--seconds N` | Duration, default 10; `0` runs until interrupted |
-| `--rate-hz N` | Positive command cadence, default 30 Hz |
-| `--detect-channel` | Override the configured channel with the first physical adapter |
-| `--config PATH` | Diagnostic base config; machine-local overlay still applies |
+| `--seconds N` | Duration; `0` runs until interrupted |
+| `--rate-hz N` | Positive command cadence; machine-local overlay still applies |
 | `--no-wandb` | Console output only |
 
 ## Low-level CAN CLI
@@ -416,8 +414,8 @@ GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myac
 `uv run --no-sync flowgames-myactuator` and
 `uv run --no-sync python -m flowgames.actuation.myactuator.hw.cli` are
 equivalent entry points. Use `--help` or `<subcommand> --help` to inspect
-arguments without opening a CAN channel. `--channel N` defaults to `0` and
-`--bitrate RATE` defaults to `1M`; both precede the subcommand.
+arguments without opening a CAN channel. `--channel N` and `--bitrate RATE` precede the subcommand; use the verified
+bus settings. Run the command with `--help` to inspect current defaults.
 
 ### Optional provisioning: read one isolated motor's ID
 
@@ -473,21 +471,11 @@ receipt, not a measured stationary shaft; verify physical stopping.
 | `--motor ID=RPM` | Unique motor ID and finite target RPM; repeatable |
 | `--seconds N` | Default 10; `0` sends the startup burst, then stops unless `--no-stop` |
 | `--send-rate-hz N` | Default 20; `0` sends only the startup burst |
-| `--startup-burst N` | Initial command repetitions, default 3 |
-| `--inter-frame-delay-ms N` | Delay between motor writes, default 2 |
+| `--startup-burst N` | Initial command repetitions |
+| `--inter-frame-delay-ms N` | Delay between motor writes |
 | `--monitor` | Log feedback during the command |
-| `--read-timeout-ms N` | Positive read timeout, default 50 |
-| `--stop-ack-timeout N` | Positive acknowledgement budget, default 1 second |
-
-### Stop verified motor IDs
-
-```bash
-uv run --no-sync flowgames-myactuator --channel 0 \
-    stop --motor-id 1 --motor-id 2
-```
-
-Every listed motor gets an attempt even if an earlier write fails. Exit
-`0` requires successful writes and acknowledgements from all listed motors;
+| `--read-timeout-ms N` | Positive read timeout |
+| `--stop-ack-timeout N` | Positive acknowledgement budget;
 otherwise exit `1`. The stop command must use the same channel and IDs as
 the motion command.
 

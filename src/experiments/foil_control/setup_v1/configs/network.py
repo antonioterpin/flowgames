@@ -1,14 +1,7 @@
-"""Network configuration for foil_control (setup_v1).
-
-Core nodes: the environment, the KSTX06plus foil's 7 joints, the load
-cell under it and the propellers that drive the flow. The environment
-sends the foil its joint targets and every device its commands; the foil
-sends back its joint angles, the load cell its lift and drag. The
-propellers publish only their info: no one observes their speeds.
-An optional vision node supplies camera-derived flow observations.
-"""
+"""Node connections for the foil experiment."""
 
 import os
+from copy import deepcopy
 from typing import Any
 
 from dotenv import load_dotenv
@@ -25,6 +18,7 @@ class Nodes:
     LOADCELL = "loadcell"
     PROPELLERS = "propellers"
     VISION = "vision"
+    NETWORK_CAMERA = "network_camera"
 
 
 class Topics:
@@ -36,6 +30,7 @@ class Topics:
     VISION_CMD = "vision.command"
     VISION_FLOW = "vision.flow"
     VISION_IMAGES = "vision.images"
+    NETWORK_CAMERA_CMD = "network_camera.command"
 
     FOIL_TARGET_ANGLES = "foil.target_angles"
 
@@ -59,6 +54,10 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             "port": int(os.getenv("FLOWGAMES_LOADCELL_PORT", "0")),
             "host": "localhost",
         },
+        Nodes.NETWORK_CAMERA: {
+            "port": int(os.getenv("FLOWGAMES_NETWORK_CAMERA_PORT", "0")),
+            "host": "localhost",
+        },
         Nodes.PROPELLERS: {
             "port": int(os.getenv("FLOWGAMES_PROPELLERS_PORT", "0")),
             "host": "localhost",
@@ -69,7 +68,13 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
         },
     },
     "connections": {
+        Nodes.NETWORK_CAMERA: {
+            Topics.INFO: [{"actor": Nodes.ENV, "cb_name": "on_info"}],
+        },
         Nodes.ENV: {
+            Topics.NETWORK_CAMERA_CMD: [
+                {"actor": Nodes.NETWORK_CAMERA, "cb_name": "on_cmd"}
+            ],
             Topics.FOIL_CMD: [
                 {"actor": Nodes.FOIL, "cb_name": "on_cmd"},
             ],
@@ -121,4 +126,36 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
-NETWORK_CONFIG = TinyNetworkConfig.load_from_config(config=_NETWORK_CONFIG)
+
+def build_network_config(
+    *, network_camera: bool = False, vision: bool = False
+) -> TinyNetworkConfig:
+    """Build the foil network with independent vision and recording nodes.
+
+    Args:
+        network_camera: Enable the network recording camera.
+        vision: Enable the PIV camera for flow observations.
+
+    Returns:
+        Connections and configured endpoints for the enabled nodes.
+    """
+    config = deepcopy(_NETWORK_CONFIG)
+    enabled = set(config["nodes"])
+    if not network_camera:
+        enabled.remove(Nodes.NETWORK_CAMERA)
+    if not vision:
+        enabled.remove(Nodes.VISION)
+    config["nodes"] = {n: c for n, c in config["nodes"].items() if n in enabled}
+    config["connections"] = {
+        node: {
+            topic: [s for s in subscribers if s["actor"] in enabled]
+            for topic, subscribers in topics.items()
+            if any(s["actor"] in enabled for s in subscribers)
+        }
+        for node, topics in config["connections"].items()
+        if node in enabled
+    }
+    return TinyNetworkConfig.load_from_config(config=config)
+
+
+NETWORK_CONFIG = build_network_config(vision=True)

@@ -16,6 +16,25 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.utils import validate_reset_command
 
 
+def _reference_command(reference: Mapping[str, Any]) -> FlowGamesCmd:
+    """Validate a topic reference and build its reset collection command."""
+    if set(reference) != {"topic", "duration"}:
+        raise ValueError("reference requires a topic and duration in seconds")
+    topic = reference["topic"]
+    if not isinstance(topic, str) or not topic:
+        raise ValueError("reference.topic must be a nonempty string")
+    command = FlowGamesCmd(
+        command="data_collection",
+        data={
+            "topic": topic,
+            "duration": reference["duration"],
+            "fn": partial(reference_metrics, output_key=f"{topic}_reference"),
+        },
+    )
+    validate_reset_command(command, local=True)
+    return command
+
+
 def _pose_stage(values: list[float]) -> list[tuple[str, FlowGamesCmd]]:
     """Reach a normalized foil pose before continuing the reset."""
     return [
@@ -44,6 +63,7 @@ def build_env_config(
     reset_foil_targets: Sequence[float] | None = None,
     reset_agent: str | None = None,
     reset_home: bool = True,
+    network_camera: bool = False,
     reference: Mapping[str, Any] | None = None,
     observe_flow: bool = False,
 ) -> dict[str, Any]:
@@ -59,6 +79,7 @@ def build_env_config(
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Send zero joint commands before the next episode.
+        network_camera: Include episode recording in lifecycle commands.
         reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
         observe_flow: Include the vision node in episode lifecycle commands.
@@ -81,26 +102,9 @@ def build_env_config(
         pose_stages.append(_pose_stage(targets))
     elif reset_agent is not None:
         pose_stages.append({"from_agent": reset_agent})
-    reference_command = None
-    if reference is not None:
-        if set(reference) != {"topic", "duration"}:
-            raise ValueError(
-                "reference requires a topic and duration in seconds"
-            )
-        topic = reference["topic"]
-        if not isinstance(topic, str) or not topic:
-            raise ValueError("reference.topic must be a nonempty string")
-        reference_command = FlowGamesCmd(
-            command="data_collection",
-            data={
-                "topic": topic,
-                "duration": reference["duration"],
-                "fn": partial(
-                    reference_metrics, output_key=f"{topic}_reference"
-                ),
-            },
-        )
-        validate_reset_command(reference_command, local=True)
+    reference_command = (
+        _reference_command(reference) if reference is not None else None
+    )
     flow = (
         Nodes.PROPELLERS,
         FlowGamesCmd(
@@ -137,14 +141,18 @@ def build_env_config(
         )
         if index == 0 and reset_home and reference_command is not None:
             reset_spec.append([(Nodes.ENV, reference_command)])
+    command_topics = {
+        Nodes.FOIL: Topics.FOIL_CMD,
+        Nodes.LOADCELL: Topics.LOADCELL_CMD,
+        Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
+    }
+    if network_camera:
+        command_topics[Nodes.NETWORK_CAMERA] = Topics.NETWORK_CAMERA_CMD
+    if observe_flow:
+        command_topics[Nodes.VISION] = Topics.VISION_CMD
     return {
         "env_node_name": Nodes.ENV,
-        "command_topics": {
-            Nodes.FOIL: Topics.FOIL_CMD,
-            Nodes.LOADCELL: Topics.LOADCELL_CMD,
-            Nodes.PROPELLERS: Topics.PROPELLERS_CMD,
-            **({Nodes.VISION: Topics.VISION_CMD} if observe_flow else {}),
-        },
+        "command_topics": command_topics,
         "reset_spec": reset_spec,
         "info_topic": Topics.INFO,
         "first_episode_number": 0,

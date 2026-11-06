@@ -50,21 +50,7 @@ forever.
 
 ## Configuration (Hydra)
 
-```yaml
-# configs/config.yaml
-spec:
-  trajectory_path: ???                 # path to .csv or .npz file
-  rate_hz: 30.0                        # float for fixed-rate; null for
-                                       # per-event CSV
-  on_exhausted: stop                   # stop | hold | loop
-  motors:
-    - { id: 19, name: prop_0, max_rpm: 350.0 }
-    - { id: 20, name: prop_1, max_rpm: 350.0 }
-    - { id: 1,  name: cyl_0,  max_rpm: 150.0 }
-
-n_episodes: 1
-max_steps_per_episode: 1800
-```
+See the [configuration source](../../../src/experiments/replay/setup_v1/configs/config.yaml) for the current fields and settings.
 
 - `spec.motors[].name` must match the motor name in the trajectory file.
 - `spec.motors[].id` is the CAN id used on the bus; order matches
@@ -129,3 +115,16 @@ cleanup](../../guides/manual-testing.md#resource-management-and-cleanup).
 - [shared replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/replay/launcher.py)--trajectory formats and temporization
 - [drag control](drag_control.md)--closed-loop sibling experiment
 - [open loop optimization](open_loop_optimization.md)--parameterized open-loop sweeps
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.replay.setup_v1.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

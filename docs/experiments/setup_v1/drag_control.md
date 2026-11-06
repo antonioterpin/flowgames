@@ -24,8 +24,8 @@ All motors communicate over CAN (channel 0, 1 Mbit/s).
 - **Observation**: the motor speeds and previous action, plus the
   optional ones `agent.observations` lists: `torque` (the filtered
   torque, also the reward signal) and `flow` (the flow grid from the
-  camera / flow estimator, which launches the vision node). PPO and SAC
-  default to `[torque, flow]`, Dreamer and the oracle to `[torque]`.
+  camera / flow estimator, which launches the vision node). The selected agent
+  preset supplies the starting observation set.
 - **Action**: per-cylinder normalized command in `[-1, 1]`, scaled by
   `max_actuation_speed` on the actuator.
 - **Reward**: drag-based, sign flipped by `mode`:
@@ -34,23 +34,11 @@ All motors communicate over CAN (channel 0, 1 Mbit/s).
 
 ## Configuration (Hydra)
 
-```yaml
-# configs/config.yaml
-defaults:
-  - agent: ppo
-  - cylinders: one
-  - propellers: two
-  - _self_
-
-mode: drag_reduction  # drag_reduction | drag_increase
-viewer: false         # serve the browser viewer (configs/viewer.yaml)
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/config.yaml) for the current fields and settings.
 
 The viewer builder accepts an ordered `views` list, for example
-`build_viewer_config(layout, views=["flow", "motors"])`; its default is
-`["torque", "motors"]`. Named groups live in `configs/viewer.yaml`, and
-motor panels follow the resolved layout. Flow rendering uses arrow stride 2
-and a symmetric vorticity colour range scaled to each frame.
+`build_viewer_config(layout, views=["flow", "motors"])`. Named groups live
+in `configs/viewer.yaml`, and motor panels follow the resolved layout.
 
 `viewer=true` serves the browser viewer at <http://localhost:9925>
 (static parts in `configs/viewer.yaml`): the torque panel plus one panel
@@ -63,7 +51,7 @@ environment, so it adds no node and no network connection.
 ## Simulation
 
 With `FLOWGAMES_SIM=true` the run hosts a simulated water channel (the
-config's `simulation` section, default law `wake_coupled_drag`): the
+config's `simulation` section): the
 sim actuators push their per-motor commands to it and the sim torque
 sensor pulls the resulting torque, so the reward responds to the agent.
 The `geometry` ids follow the selected cylinders/propellers presets,
@@ -77,62 +65,33 @@ cylinder oscillation at the 3 Hz band edge. Ignored on hardware.
 
 Per-agent overrides live under `configs/agent/`:
 
-```yaml
-# configs/agent/ppo.yaml
-type: ppo
-max_episodes: 60
-observations: [torque, flow]
-estimator: dis_jax
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/ppo.yaml) for the current fields and settings.
 
-```yaml
-# configs/agent/sac.yaml
-type: sac
-max_episodes: 60
-learning_starts: 100
-train_batch_size: 256
-gradient_steps: -1
-buffer_size: 1000000
-observations: [torque, flow]
-estimator: dis_jax
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/sac.yaml) for the current fields and settings.
 
 SAC runs on the same episode-aligned SB3 lifecycle as PPO; `train_freq`
 and the replay buffer follow SB3 semantics, with the updates SB3 would
 interleave with collection run in the reset window instead (see the
 [SAC launcher guide](../../guides/launchers/sac-agent.md)).
 
-```yaml
-# configs/agent/dreamer.yaml
-type: dreamer
-max_episodes: 10
-observations: [torque]
-estimator: dis_jax
-# Dreamer config blocks merged in order: the fork's model sizes / debug
-# and the FlowGames blocks (flowgames, policy_sync_episode).
-dreamer_configs: [flowgames, size25m]
-# Dotted Dreamer config keys applied last.
-dreamer_overrides: {}
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/dreamer.yaml) for the current fields and settings.
 
 Dreamer itself is the `third_party/dreamerv3` submodule (a fork with
 generic real-time adaptations, see its `FORK.md`); the FlowGames-side
 glue and the `flowgames` config block live in
-`shared/agents/dreamer/`. By default the learner's latest parameters
-reach the acting policy after every step. To hold the policy fixed
-for a whole physical episode, or to refresh it every N steps:
+`shared/agents/dreamer/`. Policy synchronization can happen after each step,
+at episode boundaries, or every N steps:
 
 ```bash
 # one policy per episode
-... agent=dreamer agent.dreamer_configs=[flowgames,size25m,policy_sync_episode]
-# every 50 steps
+... agent=dreamer +agent.dreamer_overrides.jax.policy_sync_mode=episode
+# every configured interval of steps
 ... agent=dreamer +agent.dreamer_overrides.jax.policy_sync_mode=steps \
-    +agent.dreamer_overrides.jax.policy_sync_steps=50
+    +agent.dreamer_overrides.jax.policy_sync_steps="$SYNC_STEPS"
 ```
 
 Flow estimator variants live in `shared/configs/flow_estimators/`
-(e.g. `dis_jax_star.yaml`, `admm_huber_dis.yaml`); the default
-`dis_jax` is the shared component file
+(e.g. `dis_jax_star.yaml`, `admm_huber_dis.yaml`); `dis_jax` is the shared component file
 `shared/configs/flow_estimator.yaml`. Estimator files carry only the
 algorithm -- every shape the vision node runs at is a key of the
 config's `vision` section (e.g. `vision.flow_input_height=256`). The
@@ -150,7 +109,7 @@ Outputs:
 
 ## Modes of operation
 
-### PPO, default 1 cylinder + 2 propellers
+### PPO with the selected motor layout
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
@@ -195,7 +154,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
 
 `agent=oracle` drives every commanded cylinder with one fixed command,
 `agent.sine.bias + agent.sine.amp * sin(2 pi agent.sine.freq_hz t)`
-(`|amp| + |bias| <= 1`, `bias` defaults to 0), through the unchanged
+(`|amp| + |bias| <= 1`), through the unchanged
 env, reset, and reward plumbing, and logs each episode's mean per-step
 reward at episode end -- the instrument for calibrating signs and reward
 values before any RL run. `agent.sine.amp=0` holds a constant offset
@@ -253,7 +212,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
   `vision/flow/logit_<member>`)
 - Per-episode reward and score
 
-With `storage.enabled` (the default) the run folder also keeps
+With `storage.enabled=true` the run folder also keeps
 everything locally (`experiments/shared/run_storage.py`):
 
 - `log.jsonl`: every metric above, with its episode, step and time.
@@ -275,3 +234,16 @@ them on the `flowgames_payloads` scope, which only the run folder's
 storage records, while every metric still streams to W&B. Set
 `storage.wandb_payloads=true` to upload them too, or
 `FLOWGAMES_USE_WANDB=false` to keep everything local.
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.drag_control.setup_v1.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

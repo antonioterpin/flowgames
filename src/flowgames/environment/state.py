@@ -44,6 +44,7 @@ class AgentState:
         observation: The latest observation received by the agent.
         reward: The latest reward received by the agent.
         n_steps: Number of times an action has been applied.
+        n_observations: Complete observation deliveries, including empty inputs.
         cumulative_reward: Total reward accumulated in the episode.
         cycle_start_time: Timestamp when the current cycle started.
     """
@@ -57,6 +58,7 @@ class AgentState:
     cycle_start_time: float | None = (
         None  # timestamp of when current cycle started
     )
+    n_observations: int = 0
 
 
 @dataclass

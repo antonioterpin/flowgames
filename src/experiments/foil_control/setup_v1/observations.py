@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Topics
+from experiments.shared.observations import resolve_observation_names
 
 DEFAULT_OBSERVATIONS = ("joint_angles", "forces")
 OBSERVATION_KEYS = {
@@ -92,43 +93,10 @@ def resolve_observations(
     agent: Mapping[str, Any], horizon: int
 ) -> FoilObservations:
     """Apply explicit changes to the default joint-angle and force inputs."""
-    if "observations" in agent:
-        raise ValueError(
-            "Use agent.add_observations and agent.remove_observations "
-            "instead of agent.observations."
-        )
-    changes = []
-    for field in (
-        "add_observations",
-        "remove_observations",
-        "zero_observations",
-    ):
-        values = agent.get(field, [])
-        if not isinstance(values, (list, tuple)) or any(
-            not isinstance(name, str) or name not in OBSERVATION_KEYS
-            for name in values
-        ):
-            raise ValueError(
-                f"agent.{field} must be a list drawn from "
-                f"{list(OBSERVATION_KEYS)}."
-            )
-        changes.append(set(values))
-    add, remove, zero = changes
-    if add & remove:
-        raise ValueError("Cannot add and remove the same observation.")
-    selected = (set(DEFAULT_OBSERVATIONS) | add) - remove
-    if not selected:
-        raise ValueError("Keep at least one observation, such as episode_time.")
-    if not zero <= selected:
-        raise ValueError("Only selected observations can be zeroed.")
-    if (add or remove or zero) and agent["type"] not in {"ppo", "dreamer"}:
-        raise ValueError(
-            "Observation changes are supported by PPO and Dreamer."
-        )
-    if horizon <= 0:
-        raise ValueError("max_steps_per_episode must be positive.")
-    return FoilObservations(
-        tuple(name for name in OBSERVATION_KEYS if name in selected),
-        frozenset(zero),
+    names, zero = resolve_observation_names(
+        agent,
         horizon,
+        available=tuple(OBSERVATION_KEYS),
+        defaults=DEFAULT_OBSERVATIONS,
     )
+    return FoilObservations(names, zero, horizon)

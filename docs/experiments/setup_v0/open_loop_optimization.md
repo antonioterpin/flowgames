@@ -54,11 +54,7 @@ normalised output by ``max_actuation_speed`` (RPM).
 ``configs/solver/grid.yaml`` declares a Cartesian product over dotted-
 path parameters--for example
 
-```yaml
-params:
-  teams.motor.sine.freq_hz: [0.0, 3.0]
-  teams.motor.max_actuation_speed: [150.0]
-```
+See the [configuration source](../../../src/experiments/open_loop_optimization/setup_v0/configs/config.yaml) for the current fields and settings.
 
 The solver runs every point, records each trial under `artifacts/` in the Hydra
 output directory, and returns the best scalar objective from the team
@@ -133,3 +129,16 @@ trial starts.
 - Grid log: `artifacts/trial_<step>.json` (one JSON artifact per trial with parameters and team scores)
 - W&B runs: one per subprocess trial, tagged with ``experiment`` and
   ``trial_id``.
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.open_loop_optimization.setup_v0.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

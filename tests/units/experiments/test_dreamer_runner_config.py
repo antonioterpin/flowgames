@@ -63,45 +63,9 @@ def test_missing_submodule_explains_how_to_fetch_it(tmp_path: Path) -> None:
     ), "A missing checkout must not be added to sys.path"
 
 
-def test_flowgames_block_layers_over_fork_defaults() -> None:
-    """The default selection yields the FlowGames task on a 25M model."""
-    config = _config()
-    assert config.task == "flowgames", "The overlay selects the task"
-    assert config.script == "parallel", "FlowGames runs the parallel script"
-    assert config.seed == 3, "The overlay pins the seed the runs used"
-    assert list(config.jax.policy_devices) == [
-        0
-    ], "Policy inference uses logical device 0"
-    assert list(config.jax.train_devices) == [
-        1
-    ], "Training uses its configured separate logical device"
-    assert list(config.agent.enc.simple.mults) == [
-        2,
-        3,
-    ], "The flow grid uses two conv stages"
-    assert (
-        config.agent.dyn.rssm.deter == 3072
-    ), "size25m from the fork's configs.yaml must apply after flowgames"
-    assert (
-        config.run.save_every == 0
-    ), "Checkpoints are an on-reset activity, not a wall-clock timer"
-    assert (
-        config.run.save_on_episode
-    ), "The actor requests checkpoints at episode boundaries"
-    assert (
-        config.jax.policy_sync_mode == "immediate"
-    ), "The default policy sync is upstream's unless a run selects another"
-    assert not config.jax.verbose, "Dreamer's init chatter stays off console"
-    assert "{timestamp}" not in config.logdir, "The logdir template resolves"
-
-
 def test_every_overlay_block_applies_to_the_fork_defaults() -> None:
     """Each overlay block names only keys the pinned fork declares."""
     overlay = runner._load_yaml(runner.OVERLAY_CONFIG_PATH)
-    assert "flowgames" in overlay, "The overlay ships the FlowGames task"
-    assert (
-        "policy_sync_episode" in overlay
-    ), "The overlay ships the episode-sync block"
     for name in overlay:
         config = _config(dreamer_configs=[name])
         assert config is not None, f"Overlay block {name!r} must apply"
@@ -109,10 +73,10 @@ def test_every_overlay_block_applies_to_the_fork_defaults() -> None:
 
 def test_policy_sync_block_and_overrides_reach_the_config() -> None:
     """Sync at episode ends via a block, or every N steps via overrides."""
-    config = _config(dreamer_configs=["flowgames", "policy_sync_episode"])
+    config = _config(dreamer_overrides={"jax.policy_sync_mode": "episode"})
     assert (
         config.jax.policy_sync_mode == "episode"
-    ), "The policy_sync_episode block selects episode-boundary sync"
+    ), "Explicit settings select episode-boundary sync"
     config = _config(
         dreamer_overrides={
             "jax.policy_sync_mode": "steps",

@@ -80,7 +80,7 @@ Controls motors, propellers, and cylinder drives.
 | `kstx06plus/` | CAN bus (Kvaser `canlib`) | Position | Coupled foil joints with shared geometry and motion limits |
 | `multielementwing/` | Binary serial protocol to a Teensy over USB | Position | The multielementwing setup: 12 servos set the position and angle of four elements, and 8 load cells measure their lift and drag |
 
-The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `multielementwing/hw/actuator.py`:
+The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. The driver maps each command linearly onto the band `[coord_min, coord_max]` of its coordinate, which is the whole range `[0, 1]` unless the config sets a narrower one. With `home_pose` set, the node moves the setup there when it starts. With `tare_on_start` enabled, it then waits `tare_settle_s` before taring the load cells. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `multielementwing/feedback.py`:
 
 | Index | Name | Content |
 |---|---|---|
@@ -124,10 +124,7 @@ During an episode, projection logs `<name>/wall_correction_deg`; scaling logs
 `<name>/wall_scale`. Select the method for an individual foil component with
 `+foil.wall_violation=project`, or set a machine default in `local.yaml`:
 
-```yaml
-kstx06plus:
-  wall_violation: project
-```
+See the [configuration source](../../../src/experiments/shared/configs/kstx06plus.yaml) for the current fields and settings.
 
 From rest, the moving joints advance by the same fraction of their remaining
 travel and reach their targets together. The common rate is limited by each

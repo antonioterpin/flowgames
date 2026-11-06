@@ -21,32 +21,8 @@ All agent-level functions and configurations live in the experiment's `agents.py
 
 Maps agent IDs to reward function identifiers. The reward function name must be available in `reward_fns.py` and registered via `functools.partial` bindings.
 
-### Format
-
-**As a Python dict:**
-```python
-game = {
-    "agent_0": "zero_reward",      # Agent 0 gets zero reward
-    "agent_1": "drag_reduction",   # Agent 1 gets drag minimization
-}
-```
-
-**As YAML:**
-```yaml
-agent_0: zero_reward
-agent_1: drag_reduction
-```
-
-Each agent ID appearing here **must also appear** in `obs_specs`.
-
-### Example from drag_control
-
-```python
-# src/experiments/drag_control/shared/agents.py
-GAME: dict[str, str] = {"agent0": "default"}
-```
-
----
+Each reward identifier must be registered in the experiment's reward functions,
+and each agent must also appear in `obs_specs`. See the [drag-control agent builder](../../../src/experiments/drag_control/shared/agents_config.py).
 
 ## 2. Observation specifications
 
@@ -54,21 +30,7 @@ Maps each agent ID to an ordered list of dictionaries. Each dictionary has
 `topic`, the name published by a node, and `include_age`, a boolean that controls
 whether the observation also contains the sample's age in seconds.
 
-### Format
-
-```python
-obs_specs = {
-    "agent_0": [
-        {"topic": "torque.filtered", "include_age": False},
-        {"topic": "motor.speed", "include_age": False},
-        {"topic": "action.previous", "include_age": False},
-    ],
-    "agent_1": [
-        {"topic": "vision.flow", "include_age": True},
-        {"topic": "torque.filtered", "include_age": False},
-    ],
-}
-```
+See the [configuration source](../../../src/flowgames/agents/types.py) for the current fields and settings.
 
 Pass one agent's list directly as `AgentConfig(obs_spec=...)`, or pass the
 agent-to-list mapping as `AgentsConfig.make(obs_specs=...)`. Both fields in
@@ -99,9 +61,8 @@ so do not subscribe to them in the network config or include them in
 refer only to source topics; elapsed age and per-agent freshness are distinct.
 Observation filters transform source values and leave the ages in seconds.
 
-For Gym/Gymnasium wrappers, explicitly add each enabled age to `obs_shapes`,
-for example `{"vision.flow": (64, 64, 2), "vision.flow_age_s": (),
-"motor.speed": (1,)}`. Scalar shape `()` contributes one number to flattened
+For Gym/Gymnasium wrappers, add each enabled age to `obs_shapes` as a
+scalar alongside the configured shape of its source topic. Scalar shape `()` contributes one number to flattened
 observations. Include every enabled age so the returned dictionary matches
 the advertised observation space.
 
@@ -109,25 +70,7 @@ the advertised observation space.
 
 Set independent per-agent minimum intervals (seconds, finite and non-negative):
 
-```python
-agents = AgentsConfig.make(
-    obs_barrier=False,
-    env_agent_rpc_port=2500,
-    env_agent_server_name="flowgames.agent.server",
-    game={"agent0": "zero_reward"},
-    obs_specs={
-        "agent0": [
-            {"topic": "vision.flow", "include_age": True},
-            {"topic": "motor.speed", "include_age": True},
-        ],
-    },
-    async_obs_agents={"agent0"},
-    async_action_agents={"agent0"},
-    reuse_observations_agents={"agent0"},
-    min_obs_intervals_s={"agent0": 0.02},
-    min_action_intervals_s={"agent0": 0.05},
-)
-```
+See the [configuration source](../../../src/flowgames/agents/types.py) for the current fields and settings.
 
 The same options on `AgentConfig` are `min_obs_interval_s`,
 `min_action_interval_s`, and `reuse_observations`. `AgentConfig.update()` and
@@ -175,29 +118,9 @@ must exceed the configured intervals plus processing/transport time. Wrapper
 polling frequency controls retries for not-ready/partial feedback; it adds no
 sleep after a complete observation.
 
-### Example from drag_control
+### Drag-control implementation
 
-```python
-# src/experiments/shared/agents_config.py
-from flowgames.agents.types import ObservationSpec
-
-
-def build_drag_control_obs_specs(
-    *,
-    topics: Any,
-    observations: Collection[str],
-) -> dict[str, ObservationSpec]:
-    """Build observation dictionaries for the agent.
-
-    ``observations`` holds the optional topics named by
-    ``agent.observations`` (``torque`` -> ``topics.TORQUE_FILTERED``,
-    ``flow`` -> ``topics.VISION_FLOW``).
-    """
-    obs: list[str] = [topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
-    optional = [topics.VISION_FLOW, topics.TORQUE_FILTERED]
-    obs = [t for t in optional if t in observations] + obs
-    return {"agent0": [{"topic": topic, "include_age": False} for topic in obs]}
-```
+See the [configuration source](../../../src/experiments/shared/agents_config.py) for the current fields and settings.
 
 ---
 
@@ -217,46 +140,7 @@ agent_id
 
 Each filter is defined by `type` (the filter class name) and `parameters` (keyword arguments).
 
-### Format
-
-**As a Python dict:**
-```python
-filters_config = {
-    "agent_0": {
-        "observation_filters": {
-            "torque.filtered": [
-                {
-                    "type": "MinMaxFilter",
-                    "parameters": {
-                        "min_val": -1.0,
-                        "max_val": 1.0,
-                    },
-                },
-                {
-                    "type": "ExpAverageFilter",
-                    "parameters": {"alpha": 0.2},
-                },
-            ]
-        },
-        "action_filters": {},
-    }
-}
-```
-
-**As YAML:**
-```yaml
-agent_0:
-  observation_filters:
-    torque.filtered:
-      - type: MinMaxFilter
-        parameters:
-          min_val: -1.0
-          max_val: 1.0
-      - type: ExpAverageFilter
-        parameters:
-          alpha: 0.2
-  action_filters: {}
-```
+See the [configuration source](../../../src/experiments/shared/filters.py) for the current fields and settings.
 
 ### Rules
 
@@ -278,24 +162,7 @@ agent_id
   └── topic_name -> VideoLogSpec
 ```
 
-### Format
-
-**As Python:**
-```python
-from flowgames.agents.types import VideoLogSpec
-
-video_logs = {
-    "agent_0": {
-        "vision.flow": VideoLogSpec(
-            num_frames=100,           # Accumulate 100 frames
-            frame_shape=(64, 64, 3),  # RGB heatmap
-            transform=flow_to_rgb,    # Optional transform function
-            format="gif",             # Output as GIF
-            fps=15,                   # 15 frames per second
-        ),
-    }
-}
-```
+See the [configuration source](../../../src/flowgames/agents/types.py) for the current fields and settings.
 
 ### VideoLogSpec fields
 
@@ -309,86 +176,17 @@ video_logs = {
 
 ---
 
-## Complete example: drag_control
+## Drag-control builder
 
-```python
-# src/experiments/drag_control/shared/agents.py
-from flowgames.agents.types import AgentsConfig
-
-class Agents:
-    AGENT_0 = "agent0"
-
-# Synchronization settings
-ENV_AGENT_RPC_PORT: int = 2500
-ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
-OBS_BARRIER: bool = False  # do the sync-obs agents wait for each other?
-
-# Game (reward functions)
-GAME: dict[str, str] = {Agents.AGENT_0: "default"}
-
-# Video logging (optional)
-VIDEO_LOGS: None = None
-
-def build_drag_control_agents_config(
-    *,
-    topics: Any,
-    observations: Collection[str],
-) -> AgentsConfig:
-    """Build agent configuration for drag_control."""
-    obs_specs = build_drag_control_obs_specs(
-        topics=topics, observations=observations
-    )
-
-    return AgentsConfig.make(
-        obs_barrier=OBS_BARRIER,
-        env_agent_rpc_port=ENV_AGENT_RPC_PORT,
-        env_agent_server_name=ENV_AGENT_SERVER_NAME,
-        game=GAME,
-        obs_specs=obs_specs,
-        filters_config=None,
-        video_logs=VIDEO_LOGS,
-        # async_obs_agents / async_action_agents: per-agent async opt-ins
-    )
-```
+See the [configuration source](../../../src/experiments/drag_control/shared/agents_config.py) for the current fields and settings.
 
 ---
 
 ## Calling `AgentsConfig.make()`
 
-All parameters:
+The API reference defines the accepted fields and their defaults:
 
-```python
-agents_config = AgentsConfig.make(
-    # Synchronization
-    obs_barrier: bool,                     # Do the sync-obs agents wait for
-                                           # each other?
-
-    # RPC communication
-    env_agent_rpc_port: int,               # Port for agent-environment
-                                           # communication
-    env_agent_server_name: str,            # Server name (usually
-                                           # "flowgames.agent.server")
-
-    # Configuration
-    game: str | dict[str, str],            # Path to YAML file or dict mapping
-                                           # agent IDs to reward fns
-    # Agent IDs to lists of topic/include_age dictionaries
-    obs_specs: dict[str, ObservationSpec],
-    reward_specs: dict[str, list[str]] | None = None,  # Per-agent reward topics
-    filters_config: dict | str | None = None,      # Path to YAML file or dict
-                                                   # (optional)
-    # Dict mapping agent IDs to VideoLogSpec mappings (optional)
-    video_logs: dict[str, dict[str, VideoLogSpec]] | None = None,
-    async_obs_agents: set[str] | None = None,        # Agent IDs that take
-                                                     # partial obs (per-agent)
-    async_action_agents: set[str] | None = None,     # Agent IDs whose actions
-                                                     # apply immediately
-                                                     # (per-agent)
-    reuse_observations_agents: set[str] | None = None,
-    min_obs_intervals_s: dict[str, float] | None = None,
-    min_action_intervals_s: dict[str, float] | None = None,
-)
-```
+See the [configuration source](../../../src/flowgames/agents/types.py) for the current fields and settings.
 
 ---
 

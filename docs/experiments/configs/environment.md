@@ -17,72 +17,15 @@ Process configs are built by a `build_process_configs()` function in your experi
 
 For hardware nodes (actuators, sensors), parameters are typically stored in YAML files:
 
-```yaml
-# configs/actuator.yaml
-actuator_model: MyActuator
-actuation_mode: speed
-channel: 0
-bitrate: "1M"
-read_timeout_ms: 10
-max_attempts: 10
-publish_feedback: true
-sampling_hz: 30
-```
+See the [configuration source](../../../src/experiments/shared/configs/myactuator.yaml) for the current fields and settings.
 
-```yaml
-# configs/sensor.yaml
-sensor_type: DistanceSensor
-i2c_address: 0x48
-calibration_file: "data/sensor_calibration.json"
-sampling_hz: 100
-```
+See the [configuration source](../../../src/experiments/shared/configs/torque_sensor.yaml) for the current fields and settings.
 
 ### Building process configs
 
 Create a function that assembles the per-node configurations:
 
-```python
-def build_process_configs(
-    *,
-    max_episodes: int,
-    max_steps_per_episode: int,
-    **kwargs
-) -> dict[str, dict[str, Any]]:
-    """Assemble process configurations for all nodes.
-
-    Args:
-        max_episodes: Number of training episodes
-        max_steps_per_episode: Max steps per episode
-        **kwargs: Additional parameters (agent_type, learning_rate, etc.)
-
-    Returns:
-        Dict mapping node names to their configurations
-    """
-    return {
-        Nodes.ACTUATOR: {
-            "type": "actuator",
-            "launch_fn_name": "launch_actuator",
-            "config": "src/experiments/setup_v0/myexp/configs/actuator.yaml",
-        },
-        Nodes.SENSOR: {
-            "type": "sensor",
-            "launch_fn_name": "launch_sensor",
-            "config": "src/experiments/setup_v0/myexp/configs/sensor.yaml",
-        },
-        Nodes.AGENT: {
-            "type": "agent",
-            "launch_fn_name": "launch_ppo_agent",
-            "config": {
-                # For agents, configs can be dicts
-                "network": "mlp",
-                "learning_rate": 3e-4,
-                "max_episodes": max_episodes,
-                "max_steps_per_episode": max_steps_per_episode,
-                "entropy_coef": 0.01,
-            },
-        },
-    }
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/process_configs.py) for the current fields and settings.
 
 ### Structure of a process config entry
 
@@ -98,58 +41,11 @@ Each node in the returned dict has:
 
 For complex setups, load configs based on experiment parameters:
 
-```python
-def build_process_configs(
-    *,
-    agent_type: str,
-    estimator: str,
-    **kwargs
-) -> dict:
-    """Build configs based on runtime parameters."""
-
-    # Select agent config based on type
-    if agent_type == "ppo":
-        agent_cfg = build_ppo_config(**kwargs)
-    else:
-        agent_cfg = build_dreamer_config(**kwargs)
-
-    # Select vision config based on estimator choice
-    vision_cfg = load_vision_config(estimator=estimator)
-
-    return {
-        Nodes.AGENT: {
-            "type": "agent",
-            "launch_fn_name": f"launch_{agent_type}_agent",
-            "config": agent_cfg,
-        },
-        Nodes.VISION: {
-            "type": "vision",
-            "launch_fn_name": "launch_camera",
-            "config": vision_cfg,
-        },
-        # ... other nodes
-    }
-```
+See the [configuration source](../../../src/experiments/shared/node_configs.py) for the current fields and settings.
 
 ### Example: drag_control (setup_v0)
 
-```python
-# src/experiments/drag_control/setup_v0/process_configs.py
-def build_process_configs(...):
-    return {
-        Nodes.MOTOR: {
-            "type": "cylinder_motor",
-            "launch_fn_name": "launch_actuator",
-            "config": "src/experiments/shared/configs/maxon.yaml",
-        },
-        Nodes.TORQUE: {
-            "type": "torque",
-            "launch_fn_name": "launch_torque_sensor",
-            "config": "src/experiments/shared/configs/torque_sensor.yaml",
-        },
-        # ...
-    }
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v0/process_configs.py) for the current fields and settings.
 
 ### Process config checklist
 
@@ -174,118 +70,20 @@ Environment config is built by `build_env_config()` in your experiment.
 
 ### Structure
 
-```python
-from flowgames.environment.types import FlowGamesCmd
-import functools
-
-def build_env_config(
-    *,
-    training_run_name: str,
-    max_episodes: int,
-    experiment_name: str,
-    **kwargs
-) -> dict[str, Any]:
-    """Build environment configuration for reset and metadata.
-
-    Args:
-        training_run_name: Identifier for this training run
-        max_episodes: Total episodes to run
-        experiment_name: Name of the experiment
-
-    Returns:
-        Dict with env_node_name, command_topics, reset_spec, and metadata
-    """
-    return {
-        # Which node is the environment controller?
-        "env_node_name": Nodes.ENV,
-
-        # Map each node to its command topic
-        "command_topics": {
-            Nodes.ACTUATOR: Topics.ACTUATOR_CMD,
-            Nodes.SENSOR: Topics.SENSOR_CMD,
-        },
-
-        # Reset sequence: phases of commands to execute during reset
-        "reset_spec": [
-            # Phase 1: Set initial actuator states in parallel
-            [
-                (
-                    Nodes.ACTUATOR,
-                    FlowGamesCmd(
-                        command="set_actuators",
-                        data={
-                            "actuation_mode": "speed",
-                            "values": [0.0],
-                            "wait": False,  # Non-blocking
-                        },
-                    ),
-                ),
-                (
-                    Nodes.SENSOR,
-                    FlowGamesCmd(
-                        command="reset",
-                        data={"bias": 0.0},
-                    ),
-                ),
-            ],
-            # Phase 2: Wait for stabilization
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="sleep",
-                        data={"duration": 30.0},  # 30 seconds
-                    ),
-                ),
-            ],
-            # Phase 3: Collect calibration data
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="data_collection",
-                        data={
-                            "topic": Topics.SENSOR_DATA,
-                            "fn": functools.partial(
-                                collect_sensor_reference,
-                                sensor_topic=Topics.SENSOR_DATA,
-                                output_key="sensor_reference",
-                                window_size=100,
-                                stable_after=5.0,
-                            ),
-                        },
-                    ),
-                ),
-            ],
-        ],
-
-        # Metadata
-        "info_topic": Topics.INFO,
-        "first_episode_number": 0,
-        "experiment": experiment_name,
-        "training_run_name": training_run_name,
-        "max_episodes": max_episodes,
-        "max_steps_per_episode": 1000,
-
-        # Finite orchestration budgets (positive, finite seconds)
-        "component_startup_timeout_s": 180.0,
-        "component_ready_timeout_s": 120.0,
-        "data_collection_timeout_s": 120.0,
-        "agent_reset_timeout_s": 120.0,
-    }
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/build_config.py) for the current fields and settings.
 
 ### Lifecycle deadlines
 
-Every readiness barrier has a finite budget. The defaults are intentionally
-generous for hardware, and each can be overridden independently:
+Every readiness barrier has a finite budget. Read current values in the
+[environment constructor](../../../src/flowgames/environment/env.py);
+each can be overridden independently:
 
-| Key | Default | Covers |
-|-----|---------|--------|
-| `component_startup_timeout_s` | 180 s | Initial `ready` report from all tracked component processes |
-| `component_ready_timeout_s` | 120 s | Acknowledgement after reset and episode lifecycle commands |
-| `data_collection_timeout_s` | 120 s | An environment-local reset data-collection step reaching `ready` |
-| `agent_reset_timeout_s` | 120 s | A referenced agent submitting commands at its reset insertion point |
+| Key | Covers |
+| ----- | -------- |
+| `component_startup_timeout_s` | Initial `ready` report from all tracked component processes |
+| `component_ready_timeout_s` | Acknowledgement after reset and episode lifecycle commands |
+| `data_collection_timeout_s` | An environment-local reset data-collection step reaching `ready` |
+| `agent_reset_timeout_s` | A referenced agent submitting commands at its reset insertion point |
 
 Values must be positive finite numbers. On expiry, the environment logs a
 terminal error and timing metric. Component timeouts include the last
@@ -354,69 +152,13 @@ reset_spec: list[list[tuple[str, FlowGamesCmd]]]
 
 Use `functools.partial` to bind parameters at config time:
 
-```python
-from experiments.shared.data_collection import collect_sensor_reference
+See the [configuration source](../../../src/experiments/shared/data_collection.py) for the current fields and settings.
 
-reset_spec = [
-    # ... initial setup phases ...
-    [
-        (
-            Nodes.ENV,
-            FlowGamesCmd(
-                command="data_collection",
-                data={
-                    "topic": Topics.SENSOR_DATA,
-                    "fn": functools.partial(
-                        collect_sensor_reference,
-                        sensor_topic=Topics.SENSOR_DATA,
-                        output_key="sensor_calibration",
-                        window_size=50,
-                        stable_after=3.0,
-                        stability_range=(0.0, 0.1),
-                    ),
-                },
-            ),
-        ),
-    ],
-]
-```
-
-The collected value (`sensor_calibration`) is stored in `state.extra` and available to reward/observation functions.
+The collected value is stored under its configured output key in `state.extra` and available to reward/observation functions.
 
 ### Example: drag_control (setup_v0)
 
-```python
-# src/experiments/drag_control/setup_v0/build_config.py
-def build_env_config(...):
-    return {
-        "command_topics": {
-            Nodes.MOTOR: Topics.MOTOR_CMD,
-            Nodes.PROP: Topics.PROP_CMD,
-        },
-        "reset_spec": [
-            # Stop all actuators
-            [
-                (Nodes.MOTOR, FlowGamesCmd(command="set_actuators", data={...})),
-                (Nodes.PROP, FlowGamesCmd(command="set_actuators", data={...})),
-            ],
-            # Wait for system to stabilize
-            [(Nodes.ENV, FlowGamesCmd(command="sleep", data={"duration": 60}))],
-            # Collect torque baseline
-            [
-                (
-                    Nodes.ENV,
-                    FlowGamesCmd(
-                        command="data_collection",
-                        data={"topic": Topics.TORQUE_FILTERED, "fn": collect_fn, ...}
-                    ),
-                )
-            ],
-        ],
-        # Metadata
-        "max_episodes": 60,
-        "max_steps_per_episode": 1800,
-    }
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v0/build_config.py) for the current fields and settings.
 
 ### Environment config checklist
 

@@ -1,0 +1,12 @@
+# Stream source for independent episode recording.
+camera_config:
+  url: srt://10.5.176.25:8500?latency=200000
+  # Snapshot acquisition rate; encoded video retains its original rate.
+  frame_rate: 1
+  image_width: 1280
+  image_height: 720
+  timeout_s: 10.0
+  skip_s: 1.0
+  reconnect_s: 2.0
+  # Assigned by the run in video mode.
+  video_dir: ""

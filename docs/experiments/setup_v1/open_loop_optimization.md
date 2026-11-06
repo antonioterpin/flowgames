@@ -28,7 +28,7 @@ The foil launcher is `experiments.foil_control.setup_v1.run`. Its BEACON
 agent selects the next shape between episodes; `mode` selects the foil's
 reward, and `agent.objective` selects how completed episodes are scored for
 the search. See [foil rewards and search objectives](foil_control.md#foil-rewards-and-search-objectives).
-The foil's `lift_to_drag` and `lift_to_drag_std` modes apply to its load-cell
+The foil's `lift_to_drag` and `lift_to_drag_std_min` modes apply to its load-cell
 measurements. Cylinder drag tasks use their own torque-based rewards.
 
 ## Cylinder hardware
@@ -69,16 +69,8 @@ Each motor's realized speed is
 speed(t) = (bias + amp * sin(2 * pi * freq_hz * t)) * max_rpm
 ```
 
-Team presets use this schema:
-
-```yaml
-teams:
-  <team_name>:
-    reward: drag_reduction | drag_increase | zero_reward
-    sine: {amp, bias, freq_hz, max_rpm}   # broadcast defaults
-    motors:
-      - {id: <can_id>, amp?, bias?, freq_hz?, max_rpm?}
-```
+See the [team resolver](../../../src/experiments/open_loop_optimization/setup_v1/base_configs.py)
+for the supported schema and the selected team file for its settings.
 
 Use the team-level `sine:` block when every motor in the team should
 run the same policy. Use per-motor overrides when motors need distinct
@@ -95,15 +87,10 @@ duplicate motor IDs across teams, missing sine parameters after
 broadcast / override resolution, and `abs(bias) + abs(amp) > 1.0` on
 any resolved motor.
 
-Available team presets:
-
-- `cyl1_solo.yaml`: one cylinder (id 2) against two fixed propellers.
-  Baseline single-agent OLO.
-- `cyl3_vs_cyl3.yaml`: cylinders 1-3 (`drag_reduction`) vs cylinders
-  4-6 (`drag_increase`), propellers fixed. Intra-cylinder adversarial.
-- `cyl3_vs_prop3.yaml`: cylinders 1-3 vs propellers 19-20 as the
-  adversary.
-- `cyl6_vs_prop3.yaml`: cylinders 1-6 vs propellers 19-20.
+Team recipes cover a solo cylinder, opposing cylinder teams, and cylinders
+against propeller teams. Their motor IDs, grouping, sine parameters and
+geometry live in the [team configuration files](../../../src/experiments/open_loop_optimization/setup_v1/configs/teams/cyl1_solo.yaml).
+Inspect the selected `teams` group with Hydra before running it.
 
 Each preset also declares its `geometry`: the cylinder ids in flow
 order (upstream first) and the propeller ids. The block is common to
@@ -114,10 +101,9 @@ attribute the commanded trajectories.
 
 Every team agent is paced by the environment clock topic
 (`environment.clock`): a team steps once per tick and samples its
-sinusoid at the published simulated time. With the default
-`clock: {tick_hz: 30.0}` and
-`max_steps_per_episode: 1800`, an episode is 1800 ticks at 30 Hz = 60 s,
-and the environment ends it when the tick budget is spent.
+sinusoid at the published simulated time. The nominal episode duration is
+`max_steps_per_episode / clock.tick_hz`. The environment ends it when the
+tick budget is spent.
 
 This applies to optimized and fixed teams alike. A fixed team (constant
 props, `zero_reward`) publishes its constant command at the tick rate
@@ -227,13 +213,7 @@ produce an explicit runtime warning.
 
 Hydra composes the trial config from three groups:
 
-```yaml
-# configs/config.yaml
-defaults:
-  - teams: cyl1_solo     # which team preset
-  - solver: grid         # which solver to dispatch to
-  - _self_
-```
+See the [configuration source](../../../src/experiments/open_loop_optimization/setup_v1/configs/config.yaml) for the current fields and settings.
 
 Override either group at the CLI to change the matchup or the search
 strategy:
@@ -276,8 +256,8 @@ level at which the resonance band is unshifted.
 The law is designed for debugging the solvers, including the adversarial
 ones: it is non-trivial (cylinders couple through the flow) but its
 equilibria are closed-form, so a solver's output can be checked against a
-hand-computed value. With shielding `sigma` (default 0.5), band edges
-`f_low = 1 Hz` / `f_high = 3 Hz`, and speed reference `rpm_ref = 150`:
+hand-computed value from the configured shielding `sigma`, band edges
+`f_low` / `f_high`, speed reference `rpm_ref` and `gain`:
 
 - Every cylinder has a **dominant strategy**: full speed at its team's
   band edge (`f_low` to maximize torque, `f_high` to minimize). Nash and
@@ -285,14 +265,12 @@ hand-computed value. With shielding `sigma` (default 0.5), band edges
 - At the equilibrium the published torque is
   `gain * sum_i s_i * (1 - sigma)^(r_i)`, with `s_i` the cylinder's
   objective sign and `r_i` its rank in the flow order.
-- `teams=cyl1_solo`: the sweep peaks at `(150 RPM, 1 Hz)` with torque
-  `+1` and bottoms at `(150 RPM, 3 Hz)` with `-1`.
 - 1 vs 1 (one cylinder after the other): the upstream cylinder wins by
   exactly `sigma` -- position in the flow matters, and swapping the two
   flips the sign.
 - `teams=cyl3_vs_cyl3` (reducers 1-3 upstream of increasers 4-6): the
   equilibrium torque is `-S3 + (1 - sigma)^3 * S3` with
-  `S3 = 1 + (1-sigma) + (1-sigma)^2`, i.e. `-1.53125` at the defaults.
+  `S3 = 1 + (1-sigma) + (1-sigma)^2`, before applying `gain`.
   A solo team of `n` cylinders reaches `(1 - (1-sigma)^n) / sigma`, so
   numbers show diminishing returns while `sigma` tunes how much position
   beats them.
@@ -352,10 +330,9 @@ grid with a CLI dict literal:
 ... solver.params='{teams.cyl.sine.freq_hz:[0,1,3,5],teams.cyl.sine.max_rpm:[50,100,150]}'
 ```
 
-For a short validation run, [`configs/solver/grid_debug.yaml`](../../../src/experiments/open_loop_optimization/setup_v1/configs/solver/grid_debug.yaml)
-sweeps the same team with 2 trials at full speed, 1 Hz vs 3 Hz. Both are
-points of the dense grid, so a debug run is comparable with the full
-sweep:
+For a short validation run, select the
+[`grid_debug` configuration](../../../src/experiments/open_loop_optimization/setup_v1/configs/solver/grid_debug.yaml).
+Inspect its composed parameter grid to see which points will be measured:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock uv run python -m \
@@ -484,3 +461,16 @@ dispatchable until its `run()` is done.
 
 See [foil control](foil_control.md) for pose-search commands, device settings,
 reset and reference collection, repeatability runs, and static-pose measurements.
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.open_loop_optimization.setup_v1.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

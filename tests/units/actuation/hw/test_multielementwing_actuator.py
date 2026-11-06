@@ -51,6 +51,7 @@ ADC_ERROR = FEEDBACK_NAMES.index("adc_error")
 LAST_STATUS = FEEDBACK_NAMES.index("last_status")
 
 START_POSE = [0.5] * N_COORDS
+HOME_POSE = [0.3 + 0.01 * i for i in range(N_COORDS)]
 
 
 def _wait_until(condition: Callable[[], bool], timeout_s: float = 1.0) -> None:
@@ -267,6 +268,101 @@ def test_tare_that_never_answers_times_out(
     assert not fake.is_open, "A failed construction must close the port"
 
 
+@pytest.mark.parametrize(
+    ("tare_on_start", "expected"),
+    [
+        (False, [MsgType.HELLO, MsgType.START_STREAM, MsgType.MOVE_TO]),
+        (
+            True,
+            [
+                MsgType.HELLO,
+                MsgType.START_STREAM,
+                MsgType.MOVE_TO,
+                MsgType.TARE,
+            ],
+        ),
+    ],
+)
+def test_home_pose_moves_home_before_the_tare(
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+    tare_on_start: bool,
+    expected: list[MsgType],
+) -> None:
+    """With home_pose, construction sends MOVE_TO home, then TARE if set."""
+    actuator = make_actuator(home_pose=HOME_POSE, tare_on_start=tare_on_start)
+    cfg = actuator.config
+    assert (
+        _types(fake) == expected
+    ), "The setup must move home after START_STREAM and be tared there"
+    assert fake.received[2].payload == move_to(
+        HOME_POSE, cfg.move_to_step_deg, cfg.move_to_step_delay_ms
+    ), "MOVE_TO must carry the home pose and the configured step and delay"
+    assert fake.applied == pytest.approx(
+        HOME_POSE
+    ), "The setup must stand at the home pose after construction"
+
+
+def test_settle_time_comes_between_the_home_move_and_the_tare(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """With a tare, the driver waits tare_settle_s after homing, then tares."""
+    waits: list[tuple[float, list[int]]] = []
+    monkeypatch.setattr(
+        actuator_module,
+        "_settle",
+        lambda seconds: waits.append((seconds, _types(fake))),
+    )
+    make_actuator(home_pose=HOME_POSE, tare_on_start=True, tare_settle_s=1.5)
+    assert waits == [
+        (1.5, [MsgType.HELLO, MsgType.START_STREAM, MsgType.MOVE_TO])
+    ], "The setup must settle at home for tare_settle_s before TARE"
+    assert _types(fake)[-1] == MsgType.TARE, "TARE follows the settle time"
+
+
+def test_no_settle_time_without_a_tare(
+    monkeypatch: pytest.MonkeyPatch,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """Without tare_on_start the driver does not wait after homing."""
+    waits: list[float] = []
+    monkeypatch.setattr(actuator_module, "_settle", waits.append)
+    make_actuator(home_pose=HOME_POSE, tare_settle_s=1.5)
+    assert not waits, "The settle time only precedes a tare"
+
+
+def test_commands_after_homing_build_on_the_home_pose(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A partial command after homing keeps the other home coordinates."""
+    actuator = make_actuator(home_pose=HOME_POSE)
+    actuator.apply({0: 0.0})
+    assert _sent_targets(fake) == [
+        set_target([0.5, *HOME_POSE[1:]])
+    ], "The commanded pose after construction must be the home pose"
+
+
+def test_refused_home_pose_fails_construction(
+    monkeypatch: pytest.MonkeyPatch,
+    make_config: Callable[..., ActuatorConfigMultiElementWing],
+) -> None:
+    """A home pose the firmware refuses raises; no TARE, port closed."""
+    fake = patch_teensy(
+        monkeypatch,
+        FakeTeensy(initial_pose=START_POSE, infeasible=lambda _: True),
+    )
+    with pytest.raises(RuntimeError, match="MOVE_TO"):
+        ActuatorMultiElementWing(
+            make_config(home_pose=HOME_POSE, tare_on_start=True)
+        )
+    assert MsgType.TARE not in _types(
+        fake
+    ), "The load cells must not be tared away from the home pose"
+    assert not fake.is_open, "A failed construction must close the port"
+
+
 def test_close_stops_rx_and_closes_port(
     fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
 ) -> None:
@@ -427,6 +523,55 @@ def test_partial_command_keeps_other_coordinates(
         set_target(_with(c2=0.6)),
         set_target(_with(c2=0.6, c5=0.4)),
     ], "Each command changes only its own coordinates"
+
+
+def _band(index: int, low: float, high: float) -> dict[str, list[float]]:
+    """Config overrides with one band set and the whole range elsewhere."""
+    coord_min = [0.0] * N_COORDS
+    coord_max = [1.0] * N_COORDS
+    coord_min[index] = low
+    coord_max[index] = high
+    return {"coord_min": coord_min, "coord_max": coord_max}
+
+
+@pytest.mark.parametrize(
+    ("value", "coord"), [(-1.0, 0.2), (0.0, 0.4), (1.0, 0.6)]
+)
+def test_command_maps_into_the_band(
+    fake: FakeTeensy,
+    make_ready: Callable[..., ActuatorMultiElementWing],
+    value: float,
+    coord: float,
+) -> None:
+    """[-1, 1] maps linearly onto [coord_min, coord_max] of its coordinate."""
+    actuator = make_ready(**_band(2, 0.2, 0.6))
+    actuator.apply({2: value})
+    assert fake.target == pytest.approx(
+        _with(c2=coord)
+    ), "Both ends and the middle of [-1, 1] must land on the band"
+
+
+def test_zero_width_band_holds_the_coordinate(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A band with coord_min == coord_max holds the coordinate there."""
+    actuator = make_ready(**_band(0, 0.3, 0.3))
+    for value in (-1.0, 0.7, 1.0):
+        actuator.apply({0: value})
+        assert fake.target[0] == pytest.approx(
+            0.3
+        ), "Every command must hold a zero-width coordinate at its band"
+
+
+def test_move_to_maps_into_the_band(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """apply(wait=True) maps through the band like SET_TARGET."""
+    actuator = make_ready(**_band(5, 0.1, 0.3))
+    actuator.apply({5: 1.0}, wait=True)
+    assert fake.applied == pytest.approx(
+        _with(c5=0.3)
+    ), "A reset move must stay inside the band"
 
 
 def test_empty_command_sends_nothing(
@@ -791,6 +936,20 @@ def test_coords_to_command_inverts_the_mapping() -> None:
     assert command == {
         i: v for i, v in enumerate([-1.0, -0.5, 0.0, 1.0] * 3)
     }, "Coordinates must map back to [-1, 1], keyed by index"
+
+
+def test_coords_to_command_inverts_the_band(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A pose inside the bands, sent as coords_to_command, is that pose."""
+    bands = _band(2, 0.2, 0.6)
+    bands["coord_min"][0] = bands["coord_max"][0] = 0.5
+    actuator = make_ready(**bands)
+    pose = _with(c2=0.3)
+    actuator.apply(coords_to_command(pose, **bands))
+    assert fake.target == pytest.approx(
+        pose
+    ), "The command must land on the pose, zero-width bands included"
 
 
 def test_check_target_moves_nothing(
@@ -1270,3 +1429,22 @@ def test_detect_port_skips_a_teensy_without_two_ports(
     assert any(
         "Dual Serial" in w for w in _warnings(spy_logger)
     ), "The skipped Teensy must be warned about"
+
+
+@pytest.mark.parametrize(
+    ("pose", "low", "high"),
+    [
+        ([0.5, 0.5], [0.0], [1.0, 1.0]),
+        ([0.5], [0.6], [1.0]),
+        ([0.5], [0.0], [0.4]),
+        ([0.4], [0.5], [0.5]),
+        ([math.nan], [0.0], [1.0]),
+        ([True], [0.0], [1.0]),
+    ],
+)
+def test_coords_to_command_rejects_invalid_pose_or_bands(
+    pose: list[float], low: list[float], high: list[float]
+) -> None:
+    """Malformed inverse mappings must fail before any motion is sent."""
+    with pytest.raises(ValueError, match="pose"):
+        coords_to_command(pose, low, high)

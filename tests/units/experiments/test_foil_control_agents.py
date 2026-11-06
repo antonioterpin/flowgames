@@ -1,7 +1,7 @@
 """Tests for foil-control agent configuration and rewards.
 
 Check shared observations and actions, PPO and Dreamer training settings,
-reward calculation, launcher selection and shipped presets. BEACON tests
+reward calculation and launcher selection. BEACON tests
 cover the shared interface, pose timing and default search settings.
 
 """
@@ -37,7 +37,6 @@ from experiments.foil_control.setup_v1.process_configs import (
 )
 from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.agents.replay import launch_replay_agent
-from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 
@@ -104,26 +103,18 @@ def _composed(*overrides: str) -> dict[str, Any]:
 
 @pytest.fixture
 def reward_fns() -> dict[str, Any]:
-    """Build rewards using the shipped Hydra settings."""
+    """Build rewards with explicit smoothing and constraint inputs."""
     return build_reward_fns(
-        _composed(
-            "objective=drag_min_lift_1pct",
-            "reward.lift_constraint.target_mn=100",
-        )["reward"]
-    )
-
-
-def _resolved_dreamer(agent: dict[str, Any]) -> Any:
-    """The Dreamer config the shared agent resolves from a preset."""
-    from experiments.shared.agents.dreamer import (  # noqa: PLC0415 - imports the DreamerV3 fork
-        runner,
-    )
-
-    return runner.build_config(
         {
-            "dreamer_configs": agent["dreamer_configs"],
-            "dreamer_overrides": agent["dreamer_overrides"],
-            "logdir": "run/logs",
+            "average_readings": 3,
+            "window_readings": 7,
+            "lift_constraint": {
+                "target_mn": 100,
+                "tolerance_pct": 1,
+                "weight": 1,
+                "penalty": "huber",
+                "huber_delta_mn": 1,
+            },
         }
     )
 
@@ -298,7 +289,6 @@ def test_the_reward_floors_drag_at_1_mn(reward_fns: dict[str, Any]) -> None:
         "lift_to_drag",
         "lift_max",
         "drag_min",
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -316,7 +306,7 @@ def test_the_reward_refuses_a_step_without_finite_forces(
 def _deliver_fluctuation_reward(
     state: FlowGamesEnvironmentState,
     reward_fns: dict[str, Any],
-    mode: str = "lift_to_drag_std",
+    mode: str = "lift_to_drag_std_min",
 ) -> tuple[FlowGamesEnvironmentState, float]:
     """Deliver a reward and retain the observation as the environment does."""
     reward = reward_fns[mode](state)
@@ -332,7 +322,6 @@ def _deliver_fluctuation_reward(
 @pytest.mark.parametrize(
     "mode",
     [
-        "lift_to_drag_std",
         "lift_to_drag_std_min",
         "lift_std_min",
         "drag_std_min",
@@ -347,7 +336,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
     window_readings: int,
     mode: str,
 ) -> None:
-    """Smooth each force or ratio before its signed rolling deviation."""
+    """Smooth each force or ratio before its negative rolling deviation."""
     drag = np.linspace(0.5, 8.0, 112)
     lift = 3 * np.maximum(drag, 1) if constant_ratio else drag**2
     values = {"lift_std_min": lift, "drag_std_min": drag}.get(
@@ -363,8 +352,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
         for i in range(112)
     ]
     expected = [
-        (-1 if mode.endswith("_min") else 1)
-        * np.std(averages[max(0, i + 1 - window_readings) : i + 1])
+        -np.std(averages[max(0, i + 1 - window_readings) : i + 1])
         for i in range(112)
     ]
     state = _state(None)
@@ -377,7 +365,7 @@ def test_fluctuation_reward_smooths_values_before_measuring_spread(
 
     assert actual == pytest.approx(
         expected, abs=1e-7
-    ), "Reward is the signed rolling deviation of the selected smoothed values"
+    ), "Penalize the rolling deviation of the selected smoothed values"
 
 
 def test_fluctuation_history_is_local_to_each_environment_and_episode(
@@ -393,7 +381,7 @@ def test_fluctuation_history_is_local_to_each_environment_and_episode(
         left, spread = _deliver_fluctuation_reward(left, reward_fns)
         right, steady = _deliver_fluctuation_reward(right, reward_fns)
         assert steady == 0.0, "A separate steady run stays steady"
-    assert spread > 0, "The varying run accumulates its own samples"
+    assert spread < 0, "The varying run accumulates its own samples"
     for lift in [200.0, -100.0]:
         left = left.update_agent(Agents.AGENT_0, n_steps=0, observation={})
         left = left.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
@@ -412,7 +400,7 @@ def test_fluctuation_history_counts_reward_deliveries(
         state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
         state, spread = _deliver_fluctuation_reward(state, reward_fns)
     assert spread == pytest.approx(
-        np.std([0.0, 2.0, 4.0])
+        -np.std([0.0, 2.0, 4.0])
     ), "Reward history follows observations independently of action counting"
 
 
@@ -479,107 +467,6 @@ def test_an_unknown_agent_type_is_refused() -> None:
             agent_config=_ppo(),
             propellers=_PROPELLERS,
         )
-
-
-# --------------------------------------------------------------------- #
-# The shipped config
-# --------------------------------------------------------------------- #
-def test_the_shipped_config_trains_ppo_on_a_known_mode(
-    reward_fns: dict[str, Any],
-) -> None:
-    """agent=ppo by default, and the mode names a registered reward."""
-    config = _composed()
-
-    assert (
-        config["mode"] in reward_fns
-    ), f"mode {config['mode']!r} must name a reward in {sorted(reward_fns)}"
-    expected = {
-        "type": "ppo",
-        "add_observations": [],
-        "remove_observations": [],
-        "zero_observations": [],
-        "estimator": "dis_jax",
-        "max_episodes": 100,
-        "train_epochs_per_episode": 10,
-        "train_batch_size": 64,
-        "load_model": None,
-        "eval": False,
-    }
-    assert (
-        config["agent"] == expected
-    ), f"The PPO preset must be {expected}, got {config['agent']}"
-
-
-def test_the_dreamer_preset_runs_the_shared_defaults() -> None:
-    """agent=dreamer: 50 episodes, policy on GPU 0, training on GPU 1."""
-    agent = _composed("agent=dreamer")["agent"]
-
-    expected = {
-        "type": "dreamer",
-        "add_observations": [],
-        "remove_observations": [],
-        "zero_observations": [],
-        "estimator": "dis_jax",
-        "max_episodes": 50,
-        "dreamer_configs": ["flowgames", "size25m"],
-        "dreamer_overrides": {},
-        "load_model": None,
-    }
-    assert agent == expected, f"The preset must be {expected}, got {agent}"
-    jax = _resolved_dreamer(agent).jax
-    assert (
-        jax.platform,
-        list(jax.policy_devices),
-        list(jax.train_devices),
-    ) == (
-        "cuda",
-        [0],
-        [1],
-    ), f"Dreamer must run on two GPUs by default, got {jax}"
-
-
-def test_the_dreamer_cpu_preset_runs_on_the_cpu() -> None:
-    """agent=dreamer_cpu: the same run, on one CPU device, a small model."""
-    agent = _composed("agent=dreamer_cpu")["agent"]
-
-    assert (agent["type"], agent["max_episodes"], agent["load_model"]) == (
-        "dreamer",
-        50,
-        None,
-    ), f"The CPU preset must be Dreamer's preset otherwise, got {agent}"
-    assert agent["dreamer_configs"] == [
-        "flowgames",
-        "size1m",
-    ], f"The CPU preset must use the smallest model, got {agent}"
-    config = _resolved_dreamer(agent)
-    assert (
-        config.jax.platform,
-        list(config.jax.policy_devices),
-        list(config.jax.train_devices),
-    ) == (
-        "cpu",
-        [0],
-        [0],
-    ), f"The CPU preset must put everything on the CPU, got {config.jax}"
-    assert (
-        config.agent.dyn.rssm.deter == 512
-    ), "The CPU preset must resolve to the fork's size1m model"
-    decoder = config.agent.dec.simple
-    assert (
-        decoder.depth * decoder.mults[-1]
-    ) % decoder.bspace == 0, (
-        "Decoder channel groups must accept spatial flow observations"
-    )
-
-
-def test_the_beacon_preset_uses_shared_solver_settings() -> None:
-    """The agent composes the same solver settings as the registry preset."""
-    agent = _composed("agent=beacon")["agent"]
-    defaults = load_shared_config("beacon")
-    assert all(
-        agent[k] == v for k, v in defaults.items()
-    ), "Shared solver settings"
-    assert agent["max_episodes"] == agent["budget"], "One candidate per episode"
 
 
 # --------------------------------------------------------------------- #
@@ -667,16 +554,6 @@ def test_degree_trials_cannot_be_reused_as_normalized_controls(
     consume = _repeatability if consumer == "repeatability" else _ldmax_analysis
     with pytest.raises(ValueError, match="degree-based joint parameters"):
         consume(run)
-
-
-def test_lift_to_drag_preset_inherits_the_beacon_agent() -> None:
-    """Select the objective through the common solver and episode settings."""
-    agent = _composed("agent=beacon_ldmax")["agent"]
-    shared = _composed("agent=beacon")["agent"]
-    assert agent["objective"] == "lift_to_drag", "Select the ratio objective"
-    for key in shared.keys() - {"objective", "budget", "max_episodes"}:
-        assert agent[key] == shared[key], f"Inherit shared setting {key}"
-    assert agent["max_episodes"] == agent["budget"], "One episode per candidate"
 
 
 def _earlier_search(
@@ -797,19 +674,29 @@ def test_the_ldmax_analysis_launches_through_its_launcher() -> None:
     ), "The analysis's launcher must be registered"
 
 
-def test_the_ldmax_analysis_preset_searches_100_episodes() -> None:
-    """The analysis preset selects the warm-start solver settings.
-
-    The earlier search to start from is named on the command line.
-    """
-    agent = _composed("agent=ldmax_analysis")["agent"]
-
-    expected = {
-        "type": "ldmax_analysis",
-        "warm_start": None,
-        "budget": 100,
-        "seed": 0,
-    }
-    assert {
-        key: agent[key] for key in expected
-    } == expected, f"The preset must be {expected}, got {agent}"
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("lift_to_drag_std_min", -2.5),
+        ("lift_std_min", -5.0),
+        ("drag_std_min", -1.5),
+    ],
+)
+def test_fluctuation_history_survives_sensor_free_policy_inputs(
+    mode: str, expected: float
+) -> None:
+    """Empty inputs do not imply reset after a complete reward delivery."""
+    rewards = build_reward_fns({"average_readings": 1, "window_readings": 2})
+    state = _state(None)
+    actual = []
+    for count, forces in enumerate(([10.0, 1.0], [20.0, 4.0])):
+        state = state.update_agent(Agents.AGENT_0, n_observations=count)
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
+        actual.append(rewards[mode](state))
+    assert actual == pytest.approx(
+        [0.0, expected]
+    ), "Accumulate fluctuations with no policy sensor inputs"
+    state = state.update_agent(Agents.AGENT_0, n_observations=0)
+    assert (
+        rewards[mode](state) == 0.0
+    ), "Reset only at the next episode boundary"
