@@ -2,23 +2,38 @@ name: Python CI
 
 on:
     workflow_dispatch:
-    # Pull requests only. Every branch push would pay for work in progress;
-    # the merge into main is the moment the answer has to be right.
+        inputs:
+            tier:
+                description: Test tier
+                type: choice
+                options: [full, fast]
+                default: full
     pull_request:
         branches: [main]
+        types: [opened, synchronize, reopened, labeled]
+    push:
+        branches: [main]
+    schedule:
+        - cron: '0 3 * * *'
 
-# A pull request that is pushed to repeatedly only needs its newest run.
-concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+permissions:
+    contents: read
 
 jobs:
     test:
         runs-on: ubuntu-latest
-        # The suite runs in ~20s and the install in ~1min; without a limit
-        # a hang at interpreter exit holds the runner for GitHub's 6-hour
-        # default.
-        timeout-minutes: 5
+        if: github.event.action != 'labeled' || github.event.label.name == 'full-tests'
+        # Unrelated label events skip this job without cancelling its active run.
+        concurrency:
+            group: >-
+                ${{ github.workflow }}-${{ github.event.pull_request.number
+                || format('{0}-{1}', github.event_name, github.ref) }}
+            cancel-in-progress: true
+        timeout-minutes: 20
+        env:
+            JAX_PLATFORMS: cpu
+            OPENBLAS_NUM_THREADS: 1
+            OMP_NUM_THREADS: 1
 
         steps:
             # Full history, so the patch-coverage step can diff against the
@@ -30,40 +45,62 @@ jobs:
                 # The Dreamer tests import the DreamerV3 submodule.
                 submodules: true
 
-            # Step 2: Install uv
             - name: Install uv
               uses: astral-sh/setup-uv@v3
               with:
                 version: "latest"
-                # Preparing the 148-package tree is most of this job's
-                # wall clock; caching it is what keeps the run cheap
-                # enough to afford on every pull request.
                 enable-cache: true
 
-            # Step 3: Set up Python
             - name: Set up Python
               run: uv python install 3.11
 
-            # Step 4: Verify the lockfile matches pyproject.toml.
-            # Cheap (sub-second when fresh) guard so a pyproject-only
-            # dependency bump that leaves uv.lock stale fails fast here.
             - name: Check uv.lock is up to date
               run: uv lock --check
 
-            # Step 5: Install dependencies (+ JAX cpu version)
             # gym/gymnasium are core dependencies, so the dev extra is enough
             # for the wrapper tests that import them at module load.
             - name: Install dependencies
-              run: uv sync --extra dev
+              run: uv sync --frozen --extra dev
 
-            # Step 6: Run tests. -p randomly shuffles the order, so a test
-            # that only passes in collection order fails here with its seed
-            # printed -- see docs/workflows/test-suite-health.md.
+            - name: Identify runner CPU
+              id: cpu
+              run: |
+                model=$(awk -F: '/model name/ {print $2; exit}' /proc/cpuinfo | sha256sum)
+                echo "model=${model:0:12}" >> "$GITHUB_OUTPUT"
+
+            - name: Restore JAX compilation cache
+              uses: actions/cache/restore@v6
+              with:
+                path: ${{ runner.temp }}/jax-cache
+                key: jax-${{ runner.os }}-${{ steps.cpu.outputs.model }}-${{ hashFiles('uv.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+                restore-keys: |
+                  jax-${{ runner.os }}-${{ steps.cpu.outputs.model }}-${{ hashFiles('uv.lock') }}-
+
+            # Keep module fixtures together so expensive setup runs once.
             - name: Run tests with coverage
-              run: uv run pytest -p randomly
+              env:
+                JAX_COMPILATION_CACHE_DIR: ${{ runner.temp }}/jax-cache
+                JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: 0
+                JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: 0
+                FAST_TIER: >-
+                  ${{ (github.event_name == 'pull_request'
+                  && !contains(github.event.pull_request.labels.*.name, 'full-tests'))
+                  || (github.event_name == 'workflow_dispatch' && inputs.tier == 'fast') }}
+              run: |
+                if [ "$FAST_TIER" = true ]; then
+                  uv run pytest -p randomly -n logical --dist loadscope --durations=30 -m "not slow"
+                else
+                  uv run pytest -p randomly -n logical --dist loadscope --durations=30
+                fi
 
-            # Step 7: The same script the pre-push hook runs, so someone who
-            # pushed past the hook gets an identical verdict here.
+            # An LRU size cap serializes workers on cache-eviction locks.
+            - name: Save JAX compilation cache
+              if: always()
+              uses: actions/cache/save@v6
+              with:
+                path: ${{ runner.temp }}/jax-cache
+                key: jax-${{ runner.os }}-${{ steps.cpu.outputs.model }}-${{ hashFiles('uv.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
             - name: Check patch coverage
               run: uv run scripts/check_patch_coverage.py
 

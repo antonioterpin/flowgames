@@ -24,16 +24,43 @@ The commit-stage hooks run locally and again in the code-style CI job,
 which installs pre-commit alone; that is why the scanners under `scripts/`
 use only the standard library.
 
-The last two gates run in both places. Locally they are pre-push hooks
-(`uv run pre-commit run --hook-stage push --all-files`), so the answer
-arrives before the push. In CI they run again on every pull request to
-`main`, since a local hook can be skipped with `--no-verify`. Both
-invocations use the same commands, so their verdicts agree.
+The last two gates run locally as pre-push hooks
+(`uv run pre-commit run --hook-stage pre-push --all-files`) and in CI.
+The local hook runs the full default suite. Pull requests to `main` run the
+fast tier, excluding tests marked `slow`. Adding the `full-tests` label runs
+the full suite on that PR. Pushes to `main` and the nightly 03:00 UTC job also
+run the full suite; manual workflow runs offer a `fast` or `full` choice.
+Existing opt-in gates for hardware, integration, training and soak tests
+still apply. Documentation-only PRs keep running the repository guards.
 
-CI runs them on pull requests rather than on every branch push: a push to a
-work-in-progress branch does not need the answer, and the merge into `main`
-does. The job takes under a minute, most of it preparing the dependency
-tree, which `setup-uv`'s cache keeps warm.
+CI runs one pytest worker per logical CPU and groups tests by module or class
+with `--dist loadscope`, so expensive module fixtures run once. Workers use
+separate logging sockets and process registries. Both tiers retain randomized
+ordering, coverage reports and the same patch-coverage threshold.
+
+### Faster local runs
+
+Choose a worker count that fits the machine's memory:
+
+```bash
+uv run pytest -p randomly -n 4 --dist loadscope --durations=30 -m "not slow"
+```
+
+Omit `-m "not slow"` for the full default suite, or use `-n 0` to reproduce a
+failure serially. The real quieting collection/training pipeline belongs to
+the slow tier; its complete regression cases remain in full runs.
+
+CI persists JAX compilations between runs, keyed by CPU model and `uv.lock`.
+Dependency changes start a new cache. Every compilation is eligible, and
+there is no LRU size cap that would serialize parallel workers on eviction
+locks. To reuse compilations locally, select a cache directory:
+
+```bash
+JAX_COMPILATION_CACHE_DIR=/tmp/flowgames-jax-cache \
+JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0 \
+JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES=0 \
+uv run pytest -n 4 --dist loadscope --durations=30
+```
 
 ### Assert messages
 

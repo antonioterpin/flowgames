@@ -158,6 +158,7 @@ dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
     "pytest-randomly>=4.1.0",
+    "pytest-xdist>=3.8.0",
     "diff-cover>=10.4.1",
     "pre_commit==4.7.0",
     "basedpyright>=1.37.1",
@@ -205,6 +206,7 @@ addopts = [
 ]
 testpaths = ["tests"]
 markers = [
+        "slow: expensive regression tests, excluded from the fast PR tier with -m 'not slow'",
         "integration: end-to-end tests that spawn the simulated environment (slow; opt in with FLOWGAMES_RUN_SIM_INTEGRATION=1 or select with -m integration)",
         "live_hw: tests that command physical devices when hardware is attached (auto-applied by path; opt in with FLOWGAMES_RUN_HW_TESTS=1 or select with -m live_hw)",
         "run_explicitly: long/disruptive tests (e.g. soak); skipped unless selected with -m run_explicitly",
@@ -280,6 +282,8 @@ extend-ignore-names = ["H", "W", "B", "N", "T"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Allow magic values in tests
+# Configure worker endpoints before imports can start logging threads.
+"tests/conftest.py" = ["E402"]
 "examples/*" = ["D"]          # Ignore docstring rules in examples
 # The PPO/SAC/SB3 tests import their optional extras only after the
 # shared dependency guard, so a machine without them skips at collection.

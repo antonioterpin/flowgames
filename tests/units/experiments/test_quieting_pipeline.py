@@ -19,6 +19,8 @@ from experiments.quieting.sensitivity import rescore, run_cases
 from experiments.quieting.storage import read_artifact, read_events
 from experiments.quieting.training import Dataset, read_history, train
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture(scope="module")
 def completed_run(
