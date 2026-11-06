@@ -101,11 +101,12 @@ class FlowTrackingTask:
         )
 
     def target_index(self, elapsed_s: float) -> int:
-        """Alternate between the targets every ``switch_period_s`` seconds."""
+        """Switch targets on schedule, holding the final episode target."""
         if not math.isfinite(elapsed_s) or elapsed_s < 0:
             raise ValueError(
                 "Reference flow requires an active episode timestamp."
             )
+        elapsed_s = min(elapsed_s, math.nextafter(self.episode_seconds, 0.0))
         return int(elapsed_s // self.switch_period_s) % 2
 
     def target_field(self, elapsed_s: float) -> np.ndarray:
