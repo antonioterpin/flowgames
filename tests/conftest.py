@@ -48,7 +48,7 @@ from tests.support.null_logger import NullLogger
 # Test locations that talk to physical devices when hardware is attached.
 # Items under these paths are auto-marked ``live_hw`` during collection.
 _LIVE_HW_PATHS = (
-    "tests/units/torque/hw/",
+    "tests/units/torque/gsv3/hw/",
     "tests/units/actuation/hw/test_myactuator_hardware.py",
 )
 

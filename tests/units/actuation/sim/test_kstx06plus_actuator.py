@@ -14,23 +14,23 @@ import numpy as np
 import pytest
 
 from flowgames import settings
-from flowgames.actuation.hw.kstx06plus.actuator import SETPOINT_PERIOD_S
-from flowgames.actuation.hw.kstx06plus.config import (
+from flowgames.actuation.kstx06plus import wall as wall_module
+from flowgames.actuation.kstx06plus.actions import JointActionMap
+from flowgames.actuation.kstx06plus.config import (
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_VELOCITY_LIMIT_DEG_S,
     ActuatorConfigKstx06Plus,
 )
-from flowgames.actuation.shared import kstx06plus_wall as wall_module
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
-from flowgames.actuation.shared.kstx06plus_wall import (
-    project_into_wall,
-    scale_into_wall,
-)
-from flowgames.actuation.sim.kstx06plus.actuator import (
+from flowgames.actuation.kstx06plus.sim.actuator import (
     ActuatorSimKstx06Plus,
     shape_payload,
 )
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape, link_tip_mm
+from flowgames.actuation.kstx06plus.sim.foil import foil_shape, link_tip_mm
+from flowgames.actuation.kstx06plus.timing import SETPOINT_PERIOD_S
+from flowgames.actuation.kstx06plus.wall import (
+    project_into_wall,
+    scale_into_wall,
+)
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
 NODES = (101, 102, 103, 104, 105, 106, 107)

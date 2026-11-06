@@ -297,7 +297,7 @@ def patch_epos(
     Returns:
         The fake, for the test to assert against.
     """
-    module = "flowgames.actuation.hw.maxon.actuator"
+    module = "flowgames.actuation.maxon.hw.actuator"
     monkeypatch.setattr(
         f"{module}.os.path.exists", lambda path: path == library_path
     )

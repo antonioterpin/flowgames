@@ -178,10 +178,15 @@ def test_reap_kills_a_whole_process_group(tmp_path: Path) -> None:
         proc.wait()
 
 
+@pytest.mark.parametrize("group_alive", [False, True, None])
 def test_track_current_process_registers_and_cleans_on_exit(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, group_alive: bool | None
 ) -> None:
-    """Self-tracking registers now and unregisters via atexit."""
+    """Clean exit removes a record only when no group members remain."""
+    monkeypatch.setattr(pids.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(
+        pids, "_group_alive", lambda pgid, **kwargs: group_alive
+    )
     callbacks: list[tuple] = []
     monkeypatch.setattr(
         pids.atexit,
@@ -198,9 +203,9 @@ def test_track_current_process_registers_and_cleans_on_exit(
     assert callbacks, "tracking must arm an atexit unregister"
     for fn, args in callbacks:
         fn(*args)
-    assert (
-        not pids.load_records()
-    ), "the atexit callback must remove the record on clean exit"
+    assert bool(pids.load_records()) is (
+        group_alive is not False
+    ), "Remove a cleanly exited group; retain surviving or uncertain groups"
 
 
 def test_corrupt_record_is_surfaced_not_fatal(

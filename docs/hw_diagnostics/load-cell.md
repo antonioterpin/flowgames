@@ -2,7 +2,7 @@
 
 Operator tool for the lift/drag load cell under the KSTX06plus foil, a node on the joints' CAN bus (1 Mbit/s). Use it to check the node, read its settings, tare it, watch its readings, run the guided calibration, set the channels' signs, and commission a new node.
 
-It lives in `src/flowgames/loadcell/hw/cli/` and runs as `python -m flowgames.loadcell.hw.cli`.
+Run it as `python -m flowgames.loadcell.can.hw.cli`.
 
 Every command, with complete commands to copy, is in the [load cell operator tool](load-cell-operator.md) reference.
 
@@ -24,7 +24,7 @@ Every command, with complete commands to copy, is in the [load cell operator too
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli <command> [options]
+    flowgames.loadcell.can.hw.cli <command> [options]
 ```
 
 > [!NOTE]
@@ -47,7 +47,7 @@ Prints every saved setting, decoded. A good first command: it shows the node is 
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli params
+    flowgames.loadcell.can.hw.cli params
 ```
 
 ```text
@@ -69,11 +69,11 @@ Shows the latest lift and drag every second, then each channel's mean, sample st
 ```bash
 # 10 seconds (the default)
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli watch
+    flowgames.loadcell.can.hw.cli watch
 
 # 60 seconds, for a noise measurement
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli watch --seconds 60
+    flowgames.loadcell.can.hw.cli watch --seconds 60
 ```
 
 ```text
@@ -91,7 +91,7 @@ Zeroes both channels on their present load and waits for the new zero to settle 
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli tare
+    flowgames.loadcell.can.hw.cli tare
 ```
 
 A `Nack` means a calibration is running on the node, or a cell timed out; the old zero is kept.
@@ -103,11 +103,11 @@ On its own, `signs` shows each channel's sign. With `--lift` and/or `--drag` (`n
 ```bash
 # Show them
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli signs
+    flowgames.loadcell.can.hw.cli signs
 
 # Negate lift, leave drag as it is
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli signs --lift negated
+    flowgames.loadcell.can.hw.cli signs --lift negated
 ```
 
 ### Calibrate
@@ -116,7 +116,7 @@ The guided calibration: with your proof mass in grams (required; there is no def
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli calibrate --proof-mass 112.34
+    flowgames.loadcell.can.hw.cli calibrate --proof-mass 112.34
 ```
 
 Here 112.34 g stands in for your proof mass. A session looks like this:
@@ -150,7 +150,7 @@ A new load cell answers at the factory address 1. `set-node` saves a new address
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli --node 1 set-node 108
+    flowgames.loadcell.can.hw.cli --node 1 set-node 108
 ```
 
 Only one node may answer at an address: commission one new node at a time.
@@ -161,7 +161,7 @@ Only one node may answer at an address: commission one new node at a time.
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m \
-    flowgames.loadcell.hw.cli set-bitrate 500K
+    flowgames.loadcell.can.hw.cli set-bitrate 500K
 ```
 
 ## A first test session on the setup
@@ -204,4 +204,4 @@ A calibration is still running on the node (it locks out every other command), o
 
 ## Source
 
-[`src/flowgames/loadcell/hw/cli/`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/loadcell/hw/cli/)
+[`src/flowgames/loadcell/can/hw/cli/`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/loadcell/can/hw/cli/)

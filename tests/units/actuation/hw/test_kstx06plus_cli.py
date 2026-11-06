@@ -13,10 +13,10 @@ from collections.abc import Callable, Iterator, Sequence
 
 import pytest
 
-from flowgames.actuation.hw.kstx06plus.cli import cli as cli_module
-from flowgames.actuation.hw.kstx06plus.cli import commands, motion
-from flowgames.actuation.hw.kstx06plus.cli.bus import HeardFrame, JointBus
-from flowgames.actuation.hw.kstx06plus.protocol import (
+from flowgames.actuation.kstx06plus.hw.cli import cli as cli_module
+from flowgames.actuation.kstx06plus.hw.cli import commands, motion
+from flowgames.actuation.kstx06plus.hw.cli.bus import HeardFrame, JointBus
+from flowgames.actuation.kstx06plus.hw.protocol import (
     Kstx06PlusDiagnosticCommand,
     Kstx06PlusReply,
     MessageType,
@@ -27,8 +27,8 @@ from flowgames.can import CanBusLock
 from tests.support.fake_canlib import EXT, FakeCanlib, FakeFrame, patch_canlib
 from tests.support.fake_kstx06plus import DUMP_VALUES, FakeKstx06PlusBus
 
-_BUS = "flowgames.actuation.hw.kstx06plus.cli.bus"
-_DRIVER = "flowgames.actuation.hw.kstx06plus.actuator"
+_BUS = "flowgames.actuation.kstx06plus.hw.cli.bus"
+_DRIVER = "flowgames.actuation.kstx06plus.hw.actuator"
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
 
@@ -121,7 +121,7 @@ def firmware(
 
 
 def _run(argv: list[str], console: ScriptedConsole | None = None) -> int:
-    """Run the tool as ``python -m flowgames.actuation.hw.kstx06plus.cli``."""
+    """Run the tool as ``python -m flowgames.actuation.kstx06plus.hw.cli``."""
     return cli_module.main(argv, console=console or ScriptedConsole())
 
 
@@ -200,7 +200,7 @@ def test_the_tool_runs_as_a_module(
 
     with pytest.raises(SystemExit) as stopped:
         runpy.run_module(
-            "flowgames.actuation.hw.kstx06plus.cli", run_name="__main__"
+            "flowgames.actuation.kstx06plus.hw.cli", run_name="__main__"
         )
 
     assert stopped.value.code == 0, "--help exits 0"

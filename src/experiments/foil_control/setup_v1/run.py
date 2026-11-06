@@ -53,7 +53,7 @@ from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.utils import main_process_timestamp

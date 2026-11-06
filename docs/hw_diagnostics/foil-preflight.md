@@ -3,7 +3,7 @@
 Use this procedure before running `experiments.foil_control.setup_v1.run`
 on hardware. Device and search defaults are defined in
 `src/experiments/shared/configs/kstx06plus.yaml`,
-`src/flowgames/actuation/hw/kstx06plus/config.py`, and the foil experiment's
+`src/flowgames/actuation/kstx06plus/config.py`, and the foil experiment's
 `configs/agent/beacon.yaml` preset.
 Use the intended run's joint limits, flow settings and measurement durations
 throughout these checks.
@@ -34,9 +34,9 @@ Operator tools take `--channel` explicitly. Run one tool at a time on each bus.
 Listen for the configured joints, then inspect their firmware settings:
 
 ```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" scan
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" params
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" watch
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$FOIL_CHANNEL" scan
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$FOIL_CHANNEL" params
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$FOIL_CHANNEL" watch
 ```
 
 `scan` and `watch` only listen. **`params` brakes each joint before reading it.**
@@ -49,7 +49,7 @@ Run the self-test at a small angle, then at the intended operating range in
 both directions. Set `TEST_ANGLE_DEG` for each check:
 
 ```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$FOIL_CHANNEL" test --angle "$TEST_ANGLE_DEG" --both-directions
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$FOIL_CHANNEL" test --angle "$TEST_ANGLE_DEG" --both-directions
 ```
 
 The test activates the joints. Check its settling results and confirm that
@@ -63,16 +63,16 @@ With the propellers stopped, wait for the water to settle. Read the load
 cell's settings and watch its readings:
 
 ```bash
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" params
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" params
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" watch
 ```
 
 Check the parameter dump, signs, calibration mass, sampling rate and noise
 against the setup's calibration record. Tare and verify the zero:
 
 ```bash
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" tare
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$FOIL_CHANNEL" watch
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" tare
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$FOIL_CHANNEL" watch
 ```
 
 Apply a known mass to each measurement axis in turn. Check the sign, force

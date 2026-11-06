@@ -73,7 +73,7 @@ def test_repository_routes_runtime_diagnostics_to_loggers(
             [2],
         ),
         (
-            "src/flowgames/loadcell/hw/cli/commands.py",
+            "src/flowgames/loadcell/can/hw/cli/commands.py",
             "class Terminal:\n    def say(self):\n        print('result')",
             [],
         ),

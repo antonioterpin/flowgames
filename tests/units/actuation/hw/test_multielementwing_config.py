@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from flowgames.actuation.hw.multielementwing.config import (
+from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
 )
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     MAX_PERIOD_US,
     MAX_STEP_DEG,
     MAX_TARE_SAMPLES,

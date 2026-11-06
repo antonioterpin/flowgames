@@ -31,10 +31,10 @@ from experiments.foil_control.setup_v1.run import (
 )
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
-from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
-from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
+from flowgames.actuation.kstx06plus.actions import JointActionMap
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.kstx06plus.sim.actuator import shape_payload
+from flowgames.actuation.kstx06plus.wall import scale_into_wall
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
 

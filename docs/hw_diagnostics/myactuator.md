@@ -259,7 +259,7 @@ for upgrades so existing module files are backed up and verified.
 ## Troubleshooting (Linux)
 
 The driver and the dashboard log these failures with the fix attached (an
-ERROR from the `flowgames.actuation.hw.myactuator` logger); this section is
+ERROR from the `flowgames.actuation.myactuator.hw` logger); this section is
 the long-form version.
 
 ### Adapter present but canlib sees 0 channels
@@ -414,7 +414,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-myactuator.sock uv run --no-sync flowgames-myac
 ## Low-level CAN CLI
 
 `uv run --no-sync flowgames-myactuator` and
-`uv run --no-sync python -m flowgames.actuation.hw.myactuator.cli` are
+`uv run --no-sync python -m flowgames.actuation.myactuator.hw.cli` are
 equivalent entry points. Use `--help` or `<subcommand> --help` to inspect
 arguments without opening a CAN channel. `--channel N` defaults to `0` and
 `--bitrate RATE` defaults to `1M`; both precede the subcommand.

@@ -1,7 +1,7 @@
 r"""Bench bring-up of the multielementwing serial protocol.
 
 Talks to the setup's Teensy over its data port (the second USB CDC port) with
-the raw protocol from ``flowgames.actuation.hw.multielementwing.protocol``
+the raw protocol from ``flowgames.actuation.multielementwing.protocol``
 and checks HELLO_ACK, the telemetry stream, one infeasible and one feasible
 SET_TARGET, and a TARE. Each check prints PASS, FAIL or SKIP with what it
 measured.
@@ -41,7 +41,7 @@ import goggles as gg
 import serial
 import serial.tools.list_ports
 
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     N_COORDS,
     Ack,
     Flag,

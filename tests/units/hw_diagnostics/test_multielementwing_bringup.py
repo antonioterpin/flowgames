@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import serial
 
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     DETAIL_NONE,
     Ack,
     Flag,

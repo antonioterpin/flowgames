@@ -19,9 +19,9 @@ import pytest
 import serial
 
 from flowgames.actuation import actuator as actuator_module
-from flowgames.actuation.hw.maxon import actuator as maxon_module
-from flowgames.actuation.hw.maxon.actuator import ActuatorMaxon
-from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.maxon.hw import actuator as maxon_module
+from flowgames.actuation.maxon.hw.actuator import ActuatorMaxon
 
 
 def _actuator(mode: str = "speed") -> Any:

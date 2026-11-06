@@ -18,9 +18,9 @@ import pytest
 
 from flowgames import settings
 from flowgames.actuation.actuator import ActuatorConfig
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.sim.ideal import ActuatorSim
-from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
+from flowgames.actuation.ideal import ActuatorSim
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.sim import ActuatorSimMyActuator
 from flowgames.sim_water_channel.rpc import ChannelStateServer
 
 

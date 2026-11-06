@@ -10,7 +10,7 @@ import random
 
 import pytest
 
-from flowgames.actuation.shared.trajectory import (
+from flowgames.actuation.trajectory import (
     MotionLimits,
     MotionState,
     step,

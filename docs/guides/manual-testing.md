@@ -437,7 +437,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
     --stop --detect-port
 
 # d. Calibrate the crop + homography (print the board first):
-# src/flowgames/vision/hw/calibration/apriltags/AprilTag_13mm.pdf
+# src/flowgames/vision/optolution/calibration/apriltags/AprilTag_13mm.pdf
 uv run --no-sync flowgames-calibrate \
     --store-viz
 ```

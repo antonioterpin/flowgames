@@ -8,8 +8,11 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from flowgames.actuation.actuator import get_actuator_config_from_dict
 from flowgames.actuation.controller import ActuationController
+from flowgames.actuation.factory import (
+    get_actuator_class,
+    get_actuator_config_from_dict,
+)
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
@@ -76,30 +79,12 @@ def _resolve_actuator_port(config: dict[str, Any]) -> None:
     if not (RUN_ON_HARDWARE and (wants_port or wants_channel)):
         return
 
-    # hardware-only device drivers (serial/CAN); not importable in sim
-    from flowgames.actuation.hw import (  # noqa: PLC0415
-        ActuatorApisqueen,
-        ActuatorKstx06Plus,
-        ActuatorMaxon,
-        ActuatorMultiElementWing,
-        ActuatorMyActuator,
-    )
-
-    classes = {
-        "Apisqueen": ActuatorApisqueen,
-        "KSTX06plus": ActuatorKstx06Plus,
-        "Maxon": ActuatorMaxon,
-        "MultiElementWing": ActuatorMultiElementWing,
-        "MyActuator": ActuatorMyActuator,
-    }
     actuator_model = config.get("actuator_model")
     if not isinstance(actuator_model, str):
         raise ValueError(
             "actuator_model must be a string when detection is enabled."
         )
-    cls = classes.get(actuator_model)
-    if cls is None:
-        return
+    cls = get_actuator_class(actuator_model, hardware=True)
     device = f"{actuator_model} controller"
     if wants_port:
         config["port"] = pick_detected_device(cls.detect_port(), device=device)

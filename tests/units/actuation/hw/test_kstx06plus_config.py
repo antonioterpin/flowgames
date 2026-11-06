@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from flowgames.actuation.hw.kstx06plus.config import (
+from flowgames.actuation.kstx06plus.config import (
     FOIL_JOINT_NODES,
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_ANGLE_DEFAULT_DEG,

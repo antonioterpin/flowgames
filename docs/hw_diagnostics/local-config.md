@@ -203,7 +203,7 @@ uv run --no-sync flowgames-calibrate
 
 It writes `homography` -- and the matching `offset_x`/`offset_y`,
 `image_width`/`image_height` crop -- into
-`src/flowgames/vision/hw/calibration/vision.yaml`; copy the matrix here, and
+`src/flowgames/vision/optolution/calibration/vision.yaml`; copy the matrix here, and
 also override the crop keys if yours differs from the committed defaults.
 
 ## Layering semantics

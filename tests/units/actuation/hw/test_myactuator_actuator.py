@@ -14,8 +14,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.hw.myactuator.protocol import (
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.hw.protocol import (
     CANID_CONFIG_ARB_ID,
     MyActuatorCurrentCommand,
     MyActuatorSetIdCommand,
@@ -454,7 +454,7 @@ def test_context_manager_closes(
     make_actuator_config: Callable[..., ActuatorConfigMyActuator],
 ) -> None:
     """The actuator is usable as a context manager."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     with ActuatorMyActuator(make_actuator_config(motor_ids=(1,))) as act:
         assert (
@@ -873,7 +873,7 @@ def test_init_without_canlib_raises_import_error(
     a machine without it; the failure has to surface here rather than as
     an AttributeError on the first write.
     """
-    from flowgames.actuation.hw.myactuator import actuator as actuator_module
+    from flowgames.actuation.myactuator.hw import actuator as actuator_module
 
     monkeypatch.setattr(actuator_module, "_canlib_module", None)
 
@@ -884,7 +884,7 @@ def test_init_without_canlib_raises_import_error(
 def test_init_rejects_an_unknown_mode(patched_canlib: FakeCanlib) -> None:
     """The driver also rejects unknown modes in a generic config."""
     from flowgames.actuation.actuator import ActuatorConfig
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     config = ActuatorConfig(
         name="myactuator",
@@ -906,7 +906,7 @@ def test_failed_initialization_closes_channel(
     failure,
 ) -> None:
     """Partially opened hardware handles must not leak on setup errors."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     def fail(*args):
         raise RuntimeError("initialization failed")

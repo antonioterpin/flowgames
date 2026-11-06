@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from flowgames.actuation.shared import kstx06plus_wall as wall
-from flowgames.actuation.shared.kstx06plus import link_tip_mm
+from flowgames.actuation.kstx06plus import wall
+from flowgames.actuation.kstx06plus.kinematics import link_tip_mm
 
 POSE = np.array([9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0])
 LIMITS = np.full(7, 10.0)

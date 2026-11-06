@@ -11,7 +11,7 @@ from enum import Enum
 
 import pytest
 
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     DETAIL_NONE,
     MAX_PAYLOAD,
     MAX_PERIOD_US,

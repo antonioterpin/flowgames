@@ -5,8 +5,8 @@ from collections.abc import Callable, Iterable
 
 import pytest
 
-from flowgames.actuation.hw.kstx06plus.cli.bus import JointBus
-from flowgames.actuation.hw.kstx06plus.protocol import (
+from flowgames.actuation.kstx06plus.hw.cli.bus import JointBus
+from flowgames.actuation.kstx06plus.hw.protocol import (
     PARAMETER_KEYS,
     Kstx06PlusDiagnosticCommand,
     Kstx06PlusReply,
@@ -24,7 +24,7 @@ from tests.support.fake_canlib import (
 )
 from tests.support.fake_kstx06plus import BROADCAST_NODE, FakeKstx06PlusBus
 
-_BUS = "flowgames.actuation.hw.kstx06plus.cli.bus"
+_BUS = "flowgames.actuation.kstx06plus.hw.cli.bus"
 
 NODES = (101, 102, 103, 104, 105, 106, 107)
 

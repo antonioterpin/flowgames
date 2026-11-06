@@ -15,7 +15,7 @@ from tinyros import TinyNetworkConfig
 from flowgames.component import Component
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.torque.publisher import TorquePublisher
-from flowgames.torque.sim.sinusoid import TorqueSensorSim
+from flowgames.torque.simulation import TorqueSensorSim
 from flowgames.torque.torque_sensor import TorqueSensorConfig
 
 

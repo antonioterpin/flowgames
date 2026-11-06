@@ -30,7 +30,7 @@ import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from flowgames.actuation.hw.kstx06plus.protocol import (
+from flowgames.actuation.kstx06plus.hw.protocol import (
     ANGLE_TAG,
     ASSEMBLY_TAG,
     SET_ANGLE_TAG,

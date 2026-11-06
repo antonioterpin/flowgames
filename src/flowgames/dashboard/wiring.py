@@ -103,19 +103,14 @@ def load_node_config(path: str) -> gg.PrettyConfig:
 
 def actuator_cls(name: str) -> type:
     """Return the concrete hardware actuator class for a dashboard node name."""
-    # Hardware drivers (canlib, EPOS bindings) load lazily so the dashboard
-    # never imports one for a node that is absent.
-    from flowgames.actuation.hw import (
-        ActuatorApisqueen,
-        ActuatorMaxon,
-        ActuatorMyActuator,
-    )
+    from flowgames.actuation.factory import get_actuator_class
 
-    return {
-        "maxon": ActuatorMaxon,
-        "apisqueen": ActuatorApisqueen,
-        "myactuator": ActuatorMyActuator,
+    model = {
+        "maxon": "Maxon",
+        "apisqueen": "Apisqueen",
+        "myactuator": "MyActuator",
     }[name]
+    return get_actuator_class(model, hardware=True)
 
 
 # ---- detection --------------------------------------------------------------
@@ -252,7 +247,7 @@ def _resolve_torque_ports(config: dict[str, Any]) -> None:
     config's fallback ``port``. A sensor that resolves to nothing gets a
     ``detect_note`` and is left out of the env.
     """
-    from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+    from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
     from tests.hw_diagnostics._harness import (
         local_values_error,
     )

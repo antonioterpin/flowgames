@@ -11,7 +11,7 @@ import numpy as np
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.data_collection import reference_metrics
 from experiments.shared.motor_layout import MotorLayout
-from flowgames.actuation.hw.kstx06plus.config import FOIL_JOINT_NODES
+from flowgames.actuation.kstx06plus.config import FOIL_JOINT_NODES
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.utils import validate_reset_command
 
