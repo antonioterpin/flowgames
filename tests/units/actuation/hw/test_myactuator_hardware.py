@@ -11,13 +11,13 @@ from typing import Any
 import numpy as np
 import pytest
 
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 
 @pytest.fixture(scope="session")
 def myactuator_hw() -> Generator[Any, Any, Any]:
     """Provide a live ActuatorMyActuator, skipping if no motor replies."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     ports = ActuatorMyActuator.detect_channel()
     if not ports:

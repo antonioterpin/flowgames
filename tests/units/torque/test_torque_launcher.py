@@ -307,7 +307,7 @@ def test_launch_torque_sensor_first_measurement_timeout(
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
-@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port")
+@patch("flowgames.torque.gsv3.hw.TorqueSensorGSV.detect_port")
 def test_resolve_torque_port_noop_without_detect_flag(
     mock_detect: MagicMock,
 ) -> None:
@@ -321,7 +321,7 @@ def test_resolve_torque_port_noop_without_detect_flag(
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", False)
-@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port")
+@patch("flowgames.torque.gsv3.hw.TorqueSensorGSV.detect_port")
 def test_resolve_torque_port_sim_pops_flag_without_detecting(
     mock_detect: MagicMock,
 ) -> None:
@@ -339,7 +339,7 @@ def test_resolve_torque_port_sim_pops_flag_without_detecting(
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
 @patch(
-    "flowgames.torque.hw.TorqueSensorGSV.detect_port",
+    "flowgames.torque.gsv3.hw.TorqueSensorGSV.detect_port",
     return_value=["/dev/ttyUSB3", "/dev/ttyUSB5"],
 )
 def test_resolve_torque_port_detects_on_hardware(
@@ -358,7 +358,7 @@ def test_resolve_torque_port_detects_on_hardware(
 
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
-@patch("flowgames.torque.hw.TorqueSensorGSV.detect_port", return_value=[])
+@patch("flowgames.torque.gsv3.hw.TorqueSensorGSV.detect_port", return_value=[])
 def test_resolve_torque_port_raises_when_nothing_detected(
     mock_detect: MagicMock,
 ) -> None:
@@ -371,7 +371,7 @@ def test_resolve_torque_port_raises_when_nothing_detected(
 
 @patch("flowgames.torque.torque_sensor_launcher.RUN_ON_HARDWARE", True)
 @patch(
-    "flowgames.torque.hw.TorqueSensorGSV.detect_port",
+    "flowgames.torque.gsv3.hw.TorqueSensorGSV.detect_port",
     return_value=["/dev/ttyUSB3"],
 )
 @patch("flowgames.torque.torque_sensor_launcher.TorquePublisher")

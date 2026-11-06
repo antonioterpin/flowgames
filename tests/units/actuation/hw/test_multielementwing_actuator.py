@@ -17,19 +17,19 @@ import numpy as np
 import pytest
 import serial
 
-from flowgames.actuation.hw.multielementwing import actuator as actuator_module
-from flowgames.actuation.hw.multielementwing import config as config_module
-from flowgames.actuation.hw.multielementwing.actuator import (
+from flowgames.actuation.multielementwing import config as config_module
+from flowgames.actuation.multielementwing.config import (
+    ActuatorConfigMultiElementWing,
+)
+from flowgames.actuation.multielementwing.hw import actuator as actuator_module
+from flowgames.actuation.multielementwing.hw.actuator import (
     FEEDBACK_NAMES,
     FEEDBACK_SIZE,
     ActuatorMultiElementWing,
     aoa_sine_pose,
     coords_to_command,
 )
-from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultiElementWing,
-)
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     N_COORDS,
     PROTOCOL_VERSION,
     MsgType,

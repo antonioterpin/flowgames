@@ -16,8 +16,8 @@ from experiments.open_loop_optimization.foil_v1 import (
     config as foil_config,
 )
 from experiments.shared.composition import load_shared_config
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
-from flowgames.actuation.sim.kstx06plus.foil import link_tip_mm
+from flowgames.actuation.kstx06plus.kinematics import tip_within_limit
+from flowgames.actuation.kstx06plus.sim.foil import link_tip_mm
 
 
 def test_search_parameters_have_explicit_normalized_units(

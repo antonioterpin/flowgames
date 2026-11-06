@@ -23,8 +23,8 @@ from experiments.drag_control.shared.agents_config import (
 )
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
 from flowgames.actuation.controller import ActuationController
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
-from flowgames.actuation.sim.myactuator import ActuatorSimMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.sim import ActuatorSimMyActuator
 
 # One cylinder + three propellers: the canonical setup_v1 layout, with
 # CAN ids following the dashboard convention (cylinders 1-18, propellers

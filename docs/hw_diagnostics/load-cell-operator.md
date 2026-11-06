@@ -7,7 +7,7 @@ Use the tool only when no FlowGames run is going: it takes the bus for itself, s
 ## The command line
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli [--channel N] [--bitrate RATE] [--node N] COMMAND [COMMAND OPTIONS]
+uv run python -m flowgames.loadcell.can.hw.cli [--channel N] [--bitrate RATE] [--node N] COMMAND [COMMAND OPTIONS]
 ```
 
 Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
@@ -31,8 +31,8 @@ Run it from the repository's root. The bus options come **before** the command; 
 Help for the tool, and for each command:
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli --help
-uv run python -m flowgames.loadcell.hw.cli calibrate --help
+uv run python -m flowgames.loadcell.can.hw.cli --help
+uv run python -m flowgames.loadcell.can.hw.cli calibrate --help
 ```
 
 **Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a silent node, a refusal, a cancelled or aborted command); `2` a mistake on the command line, found before anything is sent. Ctrl+C ends any command with one line, `Interrupted.`, and releases the bus; during a calibration it abandons the sequence, and during `watch` it gives the numbers so far.
@@ -40,7 +40,7 @@ uv run python -m flowgames.loadcell.hw.cli calibrate --help
 **Several tools at once:** if another FlowGames tool that logs runs at the same time, put `GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock` in front of the command, to keep their logs apart:
 
 ```bash
-GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m flowgames.loadcell.hw.cli params
+GOGGLES_SOCKET=/run/user/$UID/gg-9682.sock uv run python -m flowgames.loadcell.can.hw.cli params
 ```
 
 ## params: read the settings
@@ -49,16 +49,16 @@ Prints every setting the node has saved. It changes nothing, so it is the safe f
 
 ```bash
 # The setup's load cell: node 108 on channel 0 at 1 Mbit/s
-uv run python -m flowgames.loadcell.hw.cli params
+uv run python -m flowgames.loadcell.can.hw.cli params
 
 # The same, every bus option written out
-uv run python -m flowgames.loadcell.hw.cli --channel 0 --bitrate 1M --node 108 params
+uv run python -m flowgames.loadcell.can.hw.cli --channel 0 --bitrate 1M --node 108 params
 
 # A new node, still at the factory address
-uv run python -m flowgames.loadcell.hw.cli --node 1 params
+uv run python -m flowgames.loadcell.can.hw.cli --node 1 params
 
 # A load cell on the second Kvaser channel
-uv run python -m flowgames.loadcell.hw.cli --channel 1 params
+uv run python -m flowgames.loadcell.can.hw.cli --channel 1 params
 ```
 
 ```text
@@ -79,13 +79,13 @@ Shows the latest lift and drag every second, then each channel's mean, sample st
 
 ```bash
 # 10 seconds (the default)
-uv run python -m flowgames.loadcell.hw.cli watch
+uv run python -m flowgames.loadcell.can.hw.cli watch
 
 # 60 seconds, to measure the noise
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 60
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 60
 
 # 2 seconds, a quick look
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 2
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 2
 ```
 
 ```text
@@ -105,7 +105,7 @@ This is the setup at rest, just after a tare. A force reads in mN: a mass of m g
 Zeroes both channels on the load they carry now, then waits about 2 s for the new zero to settle. **The flow must be off and settled** (60 s after the thrusters stop), or the zero takes in the flow's own drag. The zero lives in the node's memory only until it reboots, and the node tares itself at every boot.
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli tare
+uv run python -m flowgames.loadcell.can.hw.cli tare
 ```
 
 ```text
@@ -115,8 +115,8 @@ Tared: load cell node 108 answered Ack, and the new zero has settled.
 To check it, watch for a few seconds: both means should sit near 0 mN.
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli tare
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 5
+uv run python -m flowgames.loadcell.can.hw.cli tare
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 5
 ```
 
 ## signs: show or set the signs
@@ -125,19 +125,19 @@ Each channel is reported as measured (`normal`) or with its sign flipped (`negat
 
 ```bash
 # Show the signs; nothing is changed
-uv run python -m flowgames.loadcell.hw.cli signs
+uv run python -m flowgames.loadcell.can.hw.cli signs
 
 # Negate lift only
-uv run python -m flowgames.loadcell.hw.cli signs --lift negated
+uv run python -m flowgames.loadcell.can.hw.cli signs --lift negated
 
 # Negate drag only
-uv run python -m flowgames.loadcell.hw.cli signs --drag negated
+uv run python -m flowgames.loadcell.can.hw.cli signs --drag negated
 
 # Set both at once
-uv run python -m flowgames.loadcell.hw.cli signs --lift negated --drag normal
+uv run python -m flowgames.loadcell.can.hw.cli signs --lift negated --drag normal
 
 # Back to the signs as measured
-uv run python -m flowgames.loadcell.hw.cli signs --lift normal --drag normal
+uv run python -m flowgames.loadcell.can.hw.cli signs --lift normal --drag normal
 ```
 
 ```text
@@ -148,7 +148,7 @@ Signs now: lift negated, drag normal
 To find the right signs, hang a known mass so that it pulls in the lift direction and watch: lift must read positive. Then the same for drag.
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 5
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 5
 ```
 
 ## calibrate: the guided calibration
@@ -156,7 +156,7 @@ uv run python -m flowgames.loadcell.hw.cli watch --seconds 5
 Calibrates both channels, and the cross-talk between them, with a proof mass. `--proof-mass` is required, in grams, at least 0.1 g, and has no default: give the mass you will actually hang. **The flow must be off and settled**, and nothing else may touch the foil.
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli calibrate --proof-mass 112.34
+uv run python -m flowgames.loadcell.can.hw.cli calibrate --proof-mass 112.34
 ```
 
 Here 112.34 g stands in for your proof mass. The tool then takes you through ten stages:
@@ -204,8 +204,8 @@ At each prompt:
 The node gives up on an unanswered prompt by itself after 300 s. If the calibration fails, the tool prints the node's reason; *"Interaction matrix is singular"* usually means the mass did not actually hang on the pulley, or a cell is not wired. After a calibration, check the signs and the readings with a known mass:
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli params
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 10
+uv run python -m flowgames.loadcell.can.hw.cli params
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 10
 ```
 
 ## set-node: give the node an address
@@ -214,13 +214,13 @@ Saves a new node address. The node reboots at it at once, and the tool checks it
 
 ```bash
 # Commission a new load cell: from the factory address 1 to the setup's 108
-uv run python -m flowgames.loadcell.hw.cli --node 1 set-node 108
+uv run python -m flowgames.loadcell.can.hw.cli --node 1 set-node 108
 
 # Move the setup's load cell from 108 to 109
-uv run python -m flowgames.loadcell.hw.cli set-node 109
+uv run python -m flowgames.loadcell.can.hw.cli set-node 109
 
 # Then talk to it at its new address
-uv run python -m flowgames.loadcell.hw.cli --node 109 params
+uv run python -m flowgames.loadcell.can.hw.cli --node 109 params
 ```
 
 ```text
@@ -237,19 +237,19 @@ Addresses run from 0 to 254 (255 is the broadcast address). Only one node may an
 
 ```bash
 # Move the load cell to 500 kbit/s
-uv run python -m flowgames.loadcell.hw.cli set-bitrate 500K
+uv run python -m flowgames.loadcell.can.hw.cli set-bitrate 500K
 
 # Talk to it at its new bitrate
-uv run python -m flowgames.loadcell.hw.cli --bitrate 500K params
+uv run python -m flowgames.loadcell.can.hw.cli --bitrate 500K params
 
 # Bring it back to 1 Mbit/s
-uv run python -m flowgames.loadcell.hw.cli --bitrate 500K set-bitrate 1M
+uv run python -m flowgames.loadcell.can.hw.cli --bitrate 500K set-bitrate 1M
 ```
 
 ```text
 Every node on a CAN bus must use the same bitrate, and the joints run at 1M. Load cell node 108 will save 500K and reboot onto it; from then on it is heard only at --bitrate 500K.
 Type 500K to confirm, anything else to cancel: 500K
-Load cell node 108 saved 500K and is rebooting onto it. To reach it again: python -m flowgames.loadcell.hw.cli --bitrate 500K --node 108 params
+Load cell node 108 saved 500K and is rebooting onto it. To reach it again: python -m flowgames.loadcell.can.hw.cli --bitrate 500K --node 108 params
 ```
 
 ## Recipes
@@ -259,12 +259,12 @@ Load cell node 108 saved 500K and is rebooting onto it. To reach it again: pytho
 With only the new load cell and the joints on the bus, and no run:
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli --node 1 params
-uv run python -m flowgames.loadcell.hw.cli --node 1 set-node 108
-uv run python -m flowgames.loadcell.hw.cli params
-uv run python -m flowgames.loadcell.hw.cli calibrate --proof-mass 112.34
-uv run python -m flowgames.loadcell.hw.cli signs
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 10
+uv run python -m flowgames.loadcell.can.hw.cli --node 1 params
+uv run python -m flowgames.loadcell.can.hw.cli --node 1 set-node 108
+uv run python -m flowgames.loadcell.can.hw.cli params
+uv run python -m flowgames.loadcell.can.hw.cli calibrate --proof-mass 112.34
+uv run python -m flowgames.loadcell.can.hw.cli signs
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 10
 ```
 
 Then fix the signs with `signs --lift ... --drag ...` if a known mass reads negative.
@@ -274,9 +274,9 @@ Then fix the signs with `signs --lift ... --drag ...` if a known mass reads nega
 With the flow off and settled:
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli params
-uv run python -m flowgames.loadcell.hw.cli tare
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 60
+uv run python -m flowgames.loadcell.can.hw.cli params
+uv run python -m flowgames.loadcell.can.hw.cli tare
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 60
 ```
 
 Close the tool before starting the run: a run refuses to start while it is open.
@@ -285,10 +285,10 @@ Close the tool before starting the run: a run refuses to start while it is open.
 
 ```bash
 # The flow off and settled
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 60
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 60
 
 # The flow on
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 60
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 60
 ```
 
 Compare each channel's std between the two, to choose a run's averaging window.
@@ -296,8 +296,8 @@ Compare each channel's std between the two, to choose a run's averaging window.
 ### After a mechanical change to the load cell
 
 ```bash
-uv run python -m flowgames.loadcell.hw.cli calibrate --proof-mass 112.34
-uv run python -m flowgames.loadcell.hw.cli watch --seconds 10
+uv run python -m flowgames.loadcell.can.hw.cli calibrate --proof-mass 112.34
+uv run python -m flowgames.loadcell.can.hw.cli watch --seconds 10
 ```
 
 Check the signs with a known mass, as in [signs](#signs-show-or-set-the-signs).

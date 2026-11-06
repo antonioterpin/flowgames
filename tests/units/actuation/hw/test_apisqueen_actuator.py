@@ -20,9 +20,9 @@ import pytest
 import serial
 
 from flowgames.actuation import actuator as actuator_module
-from flowgames.actuation.hw.apisqueen import actuator as apisqueen_module
-from flowgames.actuation.hw.apisqueen.actuator import ActuatorApisqueen
-from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
+from flowgames.actuation.apisqueen.config import ActuatorConfigApisqueen
+from flowgames.actuation.apisqueen.hw import actuator as apisqueen_module
+from flowgames.actuation.apisqueen.hw.actuator import ActuatorApisqueen
 
 
 def _actuator(n_actuators: int = 2) -> Any:

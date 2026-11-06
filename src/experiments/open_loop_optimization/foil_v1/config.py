@@ -23,7 +23,7 @@ from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolverConfig,
     Objective,
 )
-from flowgames.actuation.shared.kstx06plus import N_JOINTS
+from flowgames.actuation.kstx06plus.kinematics import N_JOINTS
 
 ACTIONS: tuple[str, ...] = tuple(f"action_{i + 1}" for i in range(N_JOINTS))
 OUTPUTS: tuple[str, str] = ("lift_mn", "drag_mn")

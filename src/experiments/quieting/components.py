@@ -18,7 +18,7 @@ from flowgames.sim_water_channel.channel import ChannelConfig
 from flowgames.sim_water_channel.publisher import ChannelPublisher
 from flowgames.sim_water_channel.quieting import TAU, quieting_law
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim.synthpix import CameraSim
+from flowgames.vision.synthetic import CameraSim
 
 ACTION = "quieting.force"
 SCENE = "quieting.scene"

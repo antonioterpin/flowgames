@@ -34,7 +34,7 @@ listing and follow the [MyActuator driver checks](myactuator.md#troubleshooting-
 Set `CAN_CHANNEL` to the index being checked. The joints' scan only listens:
 
 ```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$CAN_CHANNEL" scan
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$CAN_CHANNEL" scan
 ```
 
 Compare the reported joint and load-cell addresses with their configuration.
@@ -116,8 +116,8 @@ they share the `myactuator` defaults in `local.yaml`.
 For operator tools, put `--channel` before the subcommand:
 
 ```bash
-uv run --no-sync python -m flowgames.actuation.hw.kstx06plus.cli --channel "$CAN_CHANNEL" watch
-uv run --no-sync python -m flowgames.loadcell.hw.cli --channel "$CAN_CHANNEL" params
+uv run --no-sync python -m flowgames.actuation.kstx06plus.hw.cli --channel "$CAN_CHANNEL" watch
+uv run --no-sync python -m flowgames.loadcell.can.hw.cli --channel "$CAN_CHANNEL" params
 ```
 
 At startup, each device logs its selected channel. Compare those lines with

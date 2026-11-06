@@ -8,13 +8,13 @@ out-of-range value itself rather than leaving it to fail on the bench.
 
 import pytest
 
-from flowgames.actuation.hw.apisqueen.config import ActuatorConfigApisqueen
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.hw.maxon.config import ActuatorConfigMaxon
-from flowgames.actuation.hw.multielementwing.config import (
+from flowgames.actuation.apisqueen.config import ActuatorConfigApisqueen
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
+from flowgames.actuation.maxon.config import ActuatorConfigMaxon
+from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
 )
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 
 def _kwargs(model: str) -> dict:

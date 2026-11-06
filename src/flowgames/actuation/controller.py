@@ -6,11 +6,9 @@ import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from flowgames.actuation.actuator import (
-    ActuationCommand,
-    ActuatorConfig,
-    get_actuator,
-)
+from flowgames.actuation.actuator import ActuationCommand
+from flowgames.actuation.config import ActuatorConfig
+from flowgames.actuation.factory import get_actuator
 from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
 from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd

@@ -9,8 +9,8 @@ import struct
 
 import pytest
 
-from flowgames.actuation.hw.kstx06plus import protocol
-from flowgames.actuation.hw.kstx06plus.protocol import (
+from flowgames.actuation.kstx06plus.hw import protocol
+from flowgames.actuation.kstx06plus.hw.protocol import (
     PARAMETER_KEYS,
     Kstx06PlusActivateCommand,
     Kstx06PlusAngleTelemetry,

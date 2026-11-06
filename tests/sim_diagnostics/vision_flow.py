@@ -52,7 +52,7 @@ from flowgames.viewer.transforms import (
     visualize_flow,
 )
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim.synthpix import CameraSim
+from flowgames.vision.synthetic import CameraSim
 from tests.hw_diagnostics._harness import save_gray
 from tests.support.flow_estimator import (
     build_flow_estimator,

@@ -41,15 +41,15 @@ from typing import Any
 import goggles as gg
 import serial
 
-from flowgames.actuation.hw.multielementwing.actuator import (
+from flowgames.actuation.multielementwing.config import (
+    ActuatorConfigMultiElementWing,
+)
+from flowgames.actuation.multielementwing.hw.actuator import (
     ActuatorMultiElementWing,
     aoa_sine_pose,
     coords_to_command,
 )
-from flowgames.actuation.hw.multielementwing.config import (
-    ActuatorConfigMultiElementWing,
-)
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     N_COORDS,
     Flag,
     Status,

@@ -34,7 +34,7 @@ uv run --no-sync flowgames-torque --help
 | `flowgames-maxon-benchmark` | Drive the Maxon motor and measure timing. |
 | `flowgames-apisqueen` | Drive the selected propellers with a sinusoidal or constant command. |
 | `flowgames-vision` | Capture images, estimate flow, or stop the laser. |
-| `flowgames-calibrate` | Capture the calibration target and rewrite `src/flowgames/vision/hw/calibration/vision.yaml`; requires the `dev` extra. |
+| `flowgames-calibrate` | Capture the calibration target and rewrite `src/flowgames/vision/optolution/calibration/vision.yaml`; requires the `dev` extra. |
 | `flowgames-dashboard` | Start the web dashboard and its enabled hardware nodes. |
 | `flowgames-pids` | List tracked processes or stop them with an explicit cleanup subcommand. |
 

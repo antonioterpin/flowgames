@@ -40,7 +40,7 @@ from dataclasses import dataclass
 import pytest
 import serial
 
-from flowgames.actuation.hw.multielementwing.protocol import (
+from flowgames.actuation.multielementwing.protocol import (
     DETAIL_NONE,
     MAX_PERIOD_US,
     MAX_STEP_DEG,
@@ -586,6 +586,6 @@ def patch_teensy(
         return fake
 
     monkeypatch.setattr(
-        "flowgames.actuation.hw.multielementwing.actuator._open_port", _open
+        "flowgames.actuation.multielementwing.hw.actuator._open_port", _open
     )
     return fake

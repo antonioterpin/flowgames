@@ -15,7 +15,7 @@ import goggles as gg
 import numpy as np
 
 from flowgames.actuation import get_actuator, get_actuator_config_from_dict
-from flowgames.actuation.hw import ActuatorMyActuator
+from flowgames.actuation.myactuator.hw import ActuatorMyActuator
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
 from tests.hw_diagnostics._harness import (

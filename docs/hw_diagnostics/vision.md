@@ -97,9 +97,9 @@ bandwidth, loop rate) rather than ignore it.
 
 ## Calibration
 
-`flowgames.vision.hw.calibration.calibration` finds the crop and rectifying
+`flowgames.vision.optolution.calibration.calibration` finds the crop and rectifying
 homography from a printed AprilTag board -- one tag per corner, family
-`tag36h11` (print `src/flowgames/vision/hw/calibration/apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
+`tag36h11` (print `src/flowgames/vision/optolution/calibration/apriltags/AprilTag_13mm.pdf`). It uses `pupil-apriltags`
 (prebuilt wheels).
 
 ```bash

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.actuation.kstx06plus.sim.foil import foil_shape
 from flowgames.sim_water_channel import foil_force
 from flowgames.sim_water_channel.foil_force import foil_force_law, shape_forces
 

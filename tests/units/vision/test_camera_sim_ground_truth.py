@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim.synthpix import CameraSim, _make_initial_flow
+from flowgames.vision.synthetic import CameraSim, _make_initial_flow
 
 
 def _sim_camera(sim_config: dict) -> CameraSim:

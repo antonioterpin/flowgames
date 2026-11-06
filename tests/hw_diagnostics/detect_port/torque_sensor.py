@@ -17,7 +17,7 @@ from pathlib import Path
 import goggles as gg
 
 from flowgames.logging import attach_console
-from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
 from tests.hw_diagnostics.detect_port.utils import (
     detect_first_port,
     patch_config_port,

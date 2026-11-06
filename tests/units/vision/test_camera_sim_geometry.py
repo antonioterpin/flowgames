@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from flowgames.vision.camera import CameraConfig
-from flowgames.vision.sim.synthpix import CameraSim
+from flowgames.vision.synthetic import CameraSim
 
 _SHAPE = 64
 

@@ -21,7 +21,7 @@ def test_detect_channel_excludes_virtual_channels(
     patched_canlib: FakeCanlib,
 ) -> None:
     """Virtual channels cannot reach motors and must never be selected."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     # Channel 0 virtual, channel 1 physical -> physical must come first. The
     # virtual marker lives in channel_cap; channel_flags is 0 on a closed
@@ -49,7 +49,7 @@ def test_diagnose_reports_socketcan_conflict(
     tmp_path: Any, patched_canlib: FakeCanlib
 ) -> None:
     """The in-kernel driver claiming the adapter names the fix script."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, "kvaser_usb")
@@ -69,7 +69,7 @@ def test_diagnose_reports_unbound_adapter(
     tmp_path: Any, patched_canlib: FakeCanlib
 ) -> None:
     """An adapter with no driver bound points at linuxcan + the script."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, None)
@@ -87,7 +87,7 @@ def test_diagnose_linuxcan_bound_reports_version_skew(
     tmp_path: Any, patched_canlib: FakeCanlib
 ) -> None:
     """Bound to mhydra yet zero channels -> canlib/linuxcan skew message."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     msg = ActuatorMyActuator.diagnose_missing_channels(
         _fake_sysfs(tmp_path, "mhydra")
@@ -107,7 +107,7 @@ def test_diagnose_none_without_kvaser_hardware(
     tmp_path: Any, patched_canlib: FakeCanlib
 ) -> None:
     """No Kvaser on USB: zero channels is the truth, nothing to explain."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     root = tmp_path / "usb"
     root.mkdir()
@@ -120,7 +120,7 @@ def test_diagnose_reports_missing_canlib(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     """A missing canlib package is its own actionable message."""
-    import flowgames.actuation.hw.myactuator.actuator as m
+    import flowgames.actuation.myactuator.hw.actuator as m
 
     monkeypatch.setattr(m, "_canlib_module", None)
     msg = m.ActuatorMyActuator.diagnose_missing_channels(str(tmp_path))
@@ -137,7 +137,7 @@ def test_detect_channel_no_physical_channels_logs_diagnosis_once(
     channel_caps: list[int],
 ) -> None:
     """Virtual channels must not hide an absent physical driver."""
-    import flowgames.actuation.hw.myactuator.actuator as m
+    import flowgames.actuation.myactuator.hw.actuator as m
 
     backend = FakeCanlib(FakeChannel(), n_channels=len(channel_caps))
     backend.channel_caps = channel_caps
@@ -172,7 +172,7 @@ def test_physical_channel_open_failure_does_not_imply_driver_conflict(
     metadata_error: bool,
 ) -> None:
     """Busy channels or unavailable metadata must not invent a USB fault."""
-    import flowgames.actuation.hw.myactuator.actuator as m
+    import flowgames.actuation.myactuator.hw.actuator as m
 
     patched_canlib.channel_caps = [VIRTUAL_CAP, 0]
     if metadata_error:
@@ -204,7 +204,7 @@ def test_scan_virtual_channel_reports_problem_without_opening(
     spy_logger: MagicMock,
 ) -> None:
     """A virtual scan should explain the problem before touching the bus."""
-    import flowgames.actuation.hw.myactuator.actuator as m
+    import flowgames.actuation.myactuator.hw.actuator as m
 
     patched_canlib.channel_caps = [VIRTUAL_CAP, VIRTUAL_CAP]
     monkeypatch.setattr(m, "_no_channel_diagnosis_logged", threading.Event())

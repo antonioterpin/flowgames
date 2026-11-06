@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from flowgames.torque.hw.gsv3 import TorqueSensorGSV
+from flowgames.torque.gsv3.hw.sensor import TorqueSensorGSV
 from flowgames.usb import UsbSerialPort
 from tests.hw_diagnostics.detect_port import gsv_amplifiers
 
@@ -38,7 +38,7 @@ def test_list_amplifiers_resolves_one_data_port_per_device(
         return [_port("25456341", "/dev/ttyUSB1")]
 
     monkeypatch.setattr(
-        "flowgames.torque.hw.gsv3.find_devices", fake_find_devices
+        "flowgames.torque.gsv3.hw.sensor.find_devices", fake_find_devices
     )
     amplifiers = TorqueSensorGSV.list_amplifiers()
 

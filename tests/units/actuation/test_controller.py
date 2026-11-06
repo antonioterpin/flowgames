@@ -18,7 +18,7 @@ from tinyros import TinyNetworkConfig
 import flowgames.logging as fg_logging
 from flowgames.actuation.actuator import ActuatorConfig
 from flowgames.actuation.controller import VALID_CMDS, ActuationController
-from flowgames.actuation.sim.ideal import ActuatorSim
+from flowgames.actuation.ideal import ActuatorSim
 from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import start_episode_logging

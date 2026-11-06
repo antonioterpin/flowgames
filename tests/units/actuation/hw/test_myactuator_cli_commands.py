@@ -16,10 +16,10 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from flowgames.actuation.hw.myactuator.cli import bus as bus_module
-from flowgames.actuation.hw.myactuator.cli import cli as cli_module
-from flowgames.actuation.hw.myactuator.cli import commands
-from flowgames.actuation.hw.myactuator.protocol import (
+from flowgames.actuation.myactuator.hw.cli import bus as bus_module
+from flowgames.actuation.myactuator.hw.cli import cli as cli_module
+from flowgames.actuation.myactuator.hw.cli import commands
+from flowgames.actuation.myactuator.hw.protocol import (
     MyActuatorSpeedCommand,
     MyActuatorStopCommand,
     rx_id,
@@ -757,7 +757,7 @@ def test_invalid_speed_request_never_opens_bus(monkeypatch, overrides) -> None:
 def test_parser_and_help_work_without_native_driver(monkeypatch) -> None:
     """Getting help or parsing a bitrate needs no Kvaser installation."""
     from flowgames import can
-    from flowgames.actuation.hw.myactuator.cli.cli import build_parser
+    from flowgames.actuation.myactuator.hw.cli.cli import build_parser
 
     monkeypatch.setattr(can, "_canlib", None)
     parser = build_parser()
@@ -851,7 +851,7 @@ def test_cli_sigterm_unwinds_motion_before_exiting(monkeypatch) -> None:
     import signal
     import sys
 
-    from flowgames.actuation.hw.myactuator.cli import cli
+    from flowgames.actuation.myactuator.hw.cli import cli
 
     context = _BusContext()
     handlers = {}

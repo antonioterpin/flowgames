@@ -1,6 +1,6 @@
 # KSTX06plus joints operator tool
 
-The operator tool for the seven KSTX06plus joints of the hydrofoil (CAN nodes 101 to 107, on the bus with the load cell, node 108). Use it at the setup to see what is on the bus, read each joint's settings, watch the joints' angles, move a joint, run the joints' self-test, brake every joint after a crash, and commission a new joint. It lives in `src/flowgames/actuation/hw/kstx06plus/cli/` and runs as `python -m flowgames.actuation.hw.kstx06plus.cli`.
+The operator tool for the seven KSTX06plus joints of the hydrofoil (CAN nodes 101 to 107, on the bus with the load cell, node 108). Use it at the setup to see what is on the bus, read each joint's settings, watch the joints' angles, move a joint, run the joints' self-test, brake every joint after a crash, and commission a new joint. It lives in `src/flowgames/actuation/kstx06plus/hw/cli/` and runs as `python -m flowgames.actuation.kstx06plus.hw.cli`.
 
 Only `move`, `neutral` and `test` activate joints. They use the same driver as experiments, including its motion limits. The tool permits travel up to `JOINT_ANGLE_LIMIT_DEG` in the actuator config; an experiment uses its configured `max_angle_deg`, which may be smaller. Run `move --help` or `test --help` for the accepted range and defaults.
 
@@ -14,7 +14,7 @@ Only `move`, `neutral` and `test` activate joints. They use the same driver as e
 ## The command line
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli [--channel N] [--bitrate RATE] COMMAND [COMMAND OPTIONS]
+uv run python -m flowgames.actuation.kstx06plus.hw.cli [--channel N] [--bitrate RATE] COMMAND [COMMAND OPTIONS]
 ```
 
 Run it from the repository's root. The bus options come **before** the command; the command's own options come after it.
@@ -39,8 +39,8 @@ Run it from the repository's root. The bus options come **before** the command; 
 `--node` may be repeated to pick several joints; without it, a command acts on all seven, 101 to 107. Help for the tool, and for each command:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli --help
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --help
+uv run python -m flowgames.actuation.kstx06plus.hw.cli --help
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --help
 ```
 
 **Exit codes:** `0` done; `1` not done, with one line saying why (a busy bus, a joint missing, silent or refusing, a joint that did not settle, a cancelled command); `2` a mistake on the command line, found before the bus is opened. Ctrl+C ends any command with one line and releases the bus; a command that moves joints first returns every joint to 0° and brakes it (a second Ctrl+C brakes them at once), and `watch` gives the numbers so far.
@@ -57,10 +57,10 @@ Listens for a second and lists every node heard: what it sends, how often, and i
 
 ```bash
 # One second (the default)
-uv run python -m flowgames.actuation.hw.kstx06plus.cli scan
+uv run python -m flowgames.actuation.kstx06plus.hw.cli scan
 
 # Five seconds, for steadier rates
-uv run python -m flowgames.actuation.hw.kstx06plus.cli scan --seconds 5
+uv run python -m flowgames.actuation.kstx06plus.hw.cli scan --seconds 5
 ```
 
 ```text
@@ -82,10 +82,10 @@ Shows each joint's latest angle every second, then each one's angle count, mean,
 
 ```bash
 # Every joint for 10 seconds (the default)
-uv run python -m flowgames.actuation.hw.kstx06plus.cli watch
+uv run python -m flowgames.actuation.kstx06plus.hw.cli watch
 
 # Joints 101 and 103 for 60 seconds, to measure their noise
-uv run python -m flowgames.actuation.hw.kstx06plus.cli watch --seconds 60 --node 101 --node 103
+uv run python -m flowgames.actuation.kstx06plus.hw.cli watch --seconds 60 --node 101 --node 103
 ```
 
 ```text
@@ -104,13 +104,13 @@ Reads each joint's settings and prints them decoded, with their units. The joint
 
 ```bash
 # Every joint
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params
 
 # Joint 103 only
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params --node 103
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params --node 103
 
 # A new joint, still at the factory address
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params --node 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params --node 1
 ```
 
 ```text
@@ -135,10 +135,10 @@ Sends `_DIAG_` to each joint: its motor braked, its setpoints ignored. **This is
 
 ```bash
 # Every joint
-uv run python -m flowgames.actuation.hw.kstx06plus.cli release
+uv run python -m flowgames.actuation.kstx06plus.hw.cli release
 
 # Joint 104 only
-uv run python -m flowgames.actuation.hw.kstx06plus.cli release --node 104
+uv run python -m flowgames.actuation.kstx06plus.hw.cli release --node 104
 ```
 
 ```text
@@ -156,16 +156,16 @@ Activates every joint at its measured angle, then moves the selected joint while
 
 ```bash
 # Joint 103 to +2.5 deg
-uv run python -m flowgames.actuation.hw.kstx06plus.cli move --node 103 --angle 2.5
+uv run python -m flowgames.actuation.kstx06plus.hw.cli move --node 103 --angle 2.5
 
 # A small first move
-uv run python -m flowgames.actuation.hw.kstx06plus.cli move --node 103 --angle 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli move --node 103 --angle 1
 
 # Leave it braked at -2.5 deg instead of returning it
-uv run python -m flowgames.actuation.hw.kstx06plus.cli move --node 103 --angle -2.5 --stay
+uv run python -m flowgames.actuation.kstx06plus.hw.cli move --node 103 --angle -2.5 --stay
 
 # A looser check: within 0.5 deg, 10 s to get there
-uv run python -m flowgames.actuation.hw.kstx06plus.cli move --node 103 --angle 2.5 --tolerance 0.5 --timeout 10
+uv run python -m flowgames.actuation.kstx06plus.hw.cli move --node 103 --angle 2.5 --tolerance 0.5 --timeout 10
 ```
 
 ```text
@@ -187,7 +187,7 @@ Activating a joint can make it twitch for up to 10 ms toward its previous setpoi
 Activates every joint, returns each to 0°, says where each ended up, then brakes them all: what a run does when it stops. A joint that did not get within 0.2° of 0° is named, and `neutral` exits 1.
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli neutral
+uv run python -m flowgames.actuation.kstx06plus.hw.cli neutral
 ```
 
 ```text
@@ -205,16 +205,16 @@ Tests each joint at the requested angle and back at neutral while the other join
 
 ```bash
 # Test every joint at the default angle and back
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test
 
 # A gentle first run, +1 deg
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --angle 1
 
 # Test both directions
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --both-directions
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --both-directions
 
 # Joints 103 and 105 only
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --node 103 --node 105
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --node 103 --node 105
 ```
 
 ```text
@@ -237,10 +237,10 @@ Saves a new node address on one joint, which then reboots at it. A new joint ans
 
 ```bash
 # Commission a new joint as joint 4
-uv run python -m flowgames.actuation.hw.kstx06plus.cli set-node --node 1 104
+uv run python -m flowgames.actuation.kstx06plus.hw.cli set-node --node 1 104
 
 # Then talk to it at its new address
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params --node 104
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params --node 104
 ```
 
 ```text
@@ -257,13 +257,13 @@ Addresses run from 0 to 254 (255 is the broadcast address, which every joint obe
 
 ```bash
 # Joint 103 to 500 kbit/s
-uv run python -m flowgames.actuation.hw.kstx06plus.cli set-bitrate --node 103 500K
+uv run python -m flowgames.actuation.kstx06plus.hw.cli set-bitrate --node 103 500K
 
 # Talk to it at its new bitrate
-uv run python -m flowgames.actuation.hw.kstx06plus.cli --bitrate 500K params --node 103
+uv run python -m flowgames.actuation.kstx06plus.hw.cli --bitrate 500K params --node 103
 
 # Bring it back to 1 Mbit/s
-uv run python -m flowgames.actuation.hw.kstx06plus.cli --bitrate 500K set-bitrate --node 103 1M
+uv run python -m flowgames.actuation.kstx06plus.hw.cli --bitrate 500K set-bitrate --node 103 1M
 ```
 
 ```text
@@ -280,18 +280,18 @@ Joint 103 is no longer heard at 1M. Reach it with --bitrate 500K.
 With the joints and the load cell powered, no run, and no other CAN tool on the bus:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli scan
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params
-uv run python -m flowgames.actuation.hw.kstx06plus.cli watch --seconds 10
+uv run python -m flowgames.actuation.kstx06plus.hw.cli scan
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params
+uv run python -m flowgames.actuation.kstx06plus.hw.cli watch --seconds 10
 ```
 
 Every joint should be heard sending `_AA_` angles at about 100 Hz, and sit still within a few hundredths of a degree. Then, with the foil free to move and hands clear, a small move, a return, and the self-test, gentle first:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli move --node 103 --angle 1
-uv run python -m flowgames.actuation.hw.kstx06plus.cli neutral
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle 1
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test
+uv run python -m flowgames.actuation.kstx06plus.hw.cli move --node 103 --angle 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli neutral
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --angle 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test
 ```
 
 ### Before increasing the operating range
@@ -299,7 +299,7 @@ uv run python -m flowgames.actuation.hw.kstx06plus.cli test
 Test at a small angle first, then at the intended `foil.max_angle_deg` in both directions. Set `TEST_ANGLE_DEG` to the angle being checked:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --angle "$TEST_ANGLE_DEG" --both-directions
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --angle "$TEST_ANGLE_DEG" --both-directions
 ```
 
 Each joint's firmware travel limit (`params`) must be at least as wide as the run's range, or the firmware clamps its setpoints there.
@@ -309,7 +309,7 @@ Each joint's firmware travel limit (`params`) must be at least as wide as the ru
 A program that crashed may have left joints active, holding their last setpoint:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli release
+uv run python -m flowgames.actuation.kstx06plus.hw.cli release
 ```
 
 If the tool is refused because *"A FlowGames run is using CAN channel 0"* although no run is going, another FlowGames process still has the channel open: a crashed process frees it, so look for one that is still alive.
@@ -319,10 +319,10 @@ If the tool is refused because *"A FlowGames run is using CAN channel 0"* althou
 With only the new joint on the bus besides the commissioned ones:
 
 ```bash
-uv run python -m flowgames.actuation.hw.kstx06plus.cli scan
-uv run python -m flowgames.actuation.hw.kstx06plus.cli params --node 1
-uv run python -m flowgames.actuation.hw.kstx06plus.cli set-node --node 1 104
-uv run python -m flowgames.actuation.hw.kstx06plus.cli test --node 104 --angle 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli scan
+uv run python -m flowgames.actuation.kstx06plus.hw.cli params --node 1
+uv run python -m flowgames.actuation.kstx06plus.hw.cli set-node --node 1 104
+uv run python -m flowgames.actuation.kstx06plus.hw.cli test --node 104 --angle 1
 ```
 
 `scan` shows the new joint at 1; if it sends `_TP_` rather than `_AA_`, it has no calibration yet.
@@ -347,4 +347,4 @@ The tool never runs the joints' motor test (`_MT_`): it is too aggressive for th
 
 ## Source
 
-[`src/flowgames/actuation/hw/kstx06plus/cli/`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/actuation/hw/kstx06plus/cli/)
+[`src/flowgames/actuation/kstx06plus/hw/cli/`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/actuation/kstx06plus/hw/cli/)

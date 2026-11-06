@@ -10,19 +10,33 @@ This guide covers all the hardware components, utility nodes, and simulation sub
 
 ## 🎯 The pattern (hardware components)
 
-Hardware components follow this standard structure:
+Device integrations live within a component family. Shared interfaces and
+runtime wiring stay at the family root; the device's hardware and simulation
+backends share its configuration and mechanics:
 
 ```text
-<subsystem>/
-  <abstract>.py        # Abstract base class + config + factory
-                       # (get_<subsystem>)
-  publisher.py         # or controller.py--ComponentNode wrapping the driver
-  <launcher>.py        # Process launcher function
-  hw/
-    <model>/           # One directory per hardware models
-  sim/
-    <sim_impl>.py      # Simulation counterparts
+<family>/
+  <interface>.py      # Common component contract
+  config.py           # Family settings, when shared across integrations
+  factory.py          # Backend selection (cameras use camera.py)
+  publisher.py        # Or controller.py: node wrapping the component
+  <launcher>.py       # Process launcher
+  <integration>/
+    config.py         # Device or assembly settings
+    timing.py         # Example: shared backend-independent device behavior
+    hw/
+      <driver>.py
+      cli/            # Device operator tools, when present
+    sim/
+      <simulator>.py  # Only when behavior depends on this device
 ```
+
+Reusable simulation implementations live at family scope: `actuation/ideal.py`,
+`vision/synthetic.py`, `torque/simulation.py` and `loadcell/simulation.py`.
+An integration can represent a device (`gsv3`), an assembly
+(`multielementwing`) or the existing CAN load-cell implementation (`loadcell/can`).
+See [component modules](../../standards/code-organization.md#component-modules)
+for ownership and import boundaries.
 
 **Key ideas**:
 
@@ -56,16 +70,17 @@ Controls motors, propellers, and cylinder drives.
 | `stop()` | Safe shutdown and cleanup |
 | `set_mode(mode)` | Switch between `"speed"`, `"current"`, `"position"` |
 
-**Hardware drivers** (`hw/`):
+**Actuator models** (drivers in `<model>/hw/`, simulation in `<model>/sim/`):
 
 | Driver | Protocol | Modes | Use case |
 |---|---|---|---|
 | `apisqueen/` | JSON over UART | Speed | Brushless ESC-controlled propellers (free-stream flow) |
 | `maxon/` | EPOS2 | Speed, position, current | Precision servo motors for cylinder angular position |
 | `myactuator/` | CAN bus (Kvaser `canlib`) | Speed, current, position | CAN-bus actuators for cylinder control |
+| `kstx06plus/` | CAN bus (Kvaser `canlib`) | Position | Coupled foil joints with shared geometry and motion limits |
 | `multielementwing/` | Binary serial protocol to a Teensy over USB | Position | The multielementwing setup: 12 servos set the position and angle of four elements, and 8 load cells measure their lift and drag |
 
-The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `hw/multielementwing/actuator.py`:
+The multielementwing is one actuator for the whole setup. A command holds the 12 coordinates `x1 y1 t1` ... `x4 y4 t4` (indices 0-11, each in `[-1, 1]`): the position `x`, `y` and the angle `t` of elements 1 to 4. Each feedback sample is one array of 25 values with the applied pose and the load cells together, in the order of `FEEDBACK_NAMES` in `multielementwing/hw/actuator.py`:
 
 | Index | Name | Content |
 |---|---|---|
@@ -79,7 +94,7 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 
 `src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
 
-The KSTX06plus foil (`hw/kstx06plus/`) reports one geometric angle per joint,
+The KSTX06plus foil reports one geometric angle per joint,
 with NaN for stale telemetry. Its actuator configuration owns joint limits,
 target-pose clearance and the over-current policy.
 
@@ -120,11 +135,16 @@ joint's velocity, acceleration and braking distance. Both backends use the
 same trajectory update and scale each streamed pose to keep the final link
 tip within the wall limit, including after a target changes during motion.
 
-**In simulation**: Each actuator model has its own simulation counterpart (e.g., `sim/apisqueen.py`, `sim/maxon.py`) that is automatically selected based on the config. This allows model-specific physics behavior. In simulation the multielementwing is the generic `ActuatorSim` (`sim/ideal.py`), whose feedback echoes the 12 commanded values; that is enough to check the wiring.
+Each actuator integration uses the same configuration on hardware and in
+simulation. `models.py` registers the hardware and optional device-specific
+simulator; `factory.py` selects the backend. The multielementwing uses the
+shared ideal simulator to echo commanded values for wiring checks.
 
-The KSTX06plus's counterpart, `sim/kstx06plus/`, is a twin of the hydrofoil's joints: it moves them through the same online trajectory generator as the hardware, and pushes the foil's shape at those angles (chord, span and profile, from `foil.py`) to the simulated water channel. It shares the hardware's config, which gives each joint its mounting sign and refuses any other, since a wrong sign would not show in the feedback, on the twin or on the real foil.
-
-**Shared code** (`shared/`): code a driver and its simulated twin both use. `shared/trajectory.py` is the online trajectory generator: each tick it moves a setpoint toward its latest target within velocity and acceleration limits. The KSTX06plus driver and its twin move the foil's joints together (`step_together`): with a common rate constrained by every joint's velocity and acceleration limits. From rest, joints advance by the same fraction of their travel and reach their targets together.
+The simulated KSTX06plus sends the foil's chord, span and profile at each
+updated pose to the water channel. Both backends use the same joint limits,
+pose constraints, trajectory update and `timing.py` setpoint period. The
+configuration also validates mounting signs so commanded and measured angles use the same
+geometric convention.
 
 ---
 
@@ -136,15 +156,15 @@ Captures images and publishes camera frames, seeding density, and flow-field est
 
 **Configuration**: `CameraConfig` (model, buffer size, frame rate, resolution, ROI, homography matrix, pixel format, trigger mode, sim config path).
 
-**Hardware drivers** (`hw/`):
+**Acquisition models**:
 
 | Driver | Description |
 |---|---|
-| `optolution.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
-| `laser.py` | serial (USB) laser sheet control (on/off, safety interlock) |
-| `calibration/` | AprilTag-based calibration (via the `pupil_apriltags` library): captures calibration images, computes camera intrinsics and a top-down homography |
+| `optolution/hw/camera.py` | GenICam/PyPylon industrial GigE camera (primary PIV camera) |
+| `optolution/hw/laser.py` | serial (USB) laser sheet control (on/off, safety interlock) |
+| `optolution/calibration/` | AprilTag-based calibration (via the `pupil_apriltags` library): captures calibration images, computes camera intrinsics and a top-down homography |
 
-**Simulation** (`sim/synthpix.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
+**Simulation** (`synthetic.py`): generates synthetic particle-image velocimetry (PIV) frames for a given flow field using the [`synthpix`](https://github.com/antonioterpin/synthpix) library.
 
 **Flow field & seeding estimation**: Vision also handles seeding density estimation and flow-field estimation pipelines, including GPU selection and memory allocation for optimal inference performance.
 
@@ -156,9 +176,12 @@ Reads and publishes torque/drag measurements from the cylinders.
 
 **Interface** (`torque_sensor.py`): `read_measurement()` → float, `set_zero()` (tare), `set_datarate(hz)`, `stop()`.
 
-**Hardware** (`hw/gsv3.py`): GSV-3 strain-gauge amplifier over RS-232 at 38400 baud, continuous streaming mode.
+**Hardware** (`gsv3/hw/sensor.py`): GSV-3 strain-gauge amplifier over RS-232 at 38400 baud, continuous streaming mode.
 
-**In simulation** (`sim/sinusoid.py`): Configurable sinusoidal signals for testing.
+**In simulation** (`torque/simulation.py`): Reads torque from the simulated
+water channel or generates a configurable sinusoid around injected torque.
+This measurement backend is shared at the family root; it does not emulate
+the GSV-3 serial protocol.
 
 ---
 
@@ -172,13 +195,13 @@ Reads lift and drag, in mN at 100 Hz, from the load cell under the KSTX06plus fo
 
 **Launcher** (`load_cell_launcher.py`): `launch_load_cell` runs the node for a whole run, publishing and logging `[lift, drag]` every `1/sampling_hz` after a startup tare; every failure, from a busy bus to a node gone silent, ends in `fatal` with its reason. See the [load cell launcher guide](../launchers/load-cell.md).
 
-**Hardware** (`loadcell/hw/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
+**Hardware** (`loadcell/can/protocol.py`): the CAN byte layout for telemetry and for the commands FlowGames sends: tare, the guided calibration with a proof mass, the sign flips, the parameter dump, the node address and the bitrate. The amplifier's settings and raw mode are left to the firmware's own tools.
 
-**Driver** (`loadcell/hw/can_load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
+**Driver** (`loadcell/can/hw/load_cell.py`): `CanLoadCell` keeps the latest `[lift, drag]` from a read thread and tares on request, returning once the new zero has settled; readings are NaN when stale and around a tare. Like every CAN driver it holds the run lock on its channel (`flowgames.can.CanBusLock`), and a command to node 108 that it did not send stops the run. Built with the operator lock instead, it also serves the operator tool: any command and its `_OK_`/`_E1_`/`_E2_`, the calibration's `_CAL_` pushes, and the parameter dump.
 
-**In simulation** (`loadcell/sim/sim_load_cell.py`): `SimLoadCell` reads the simulated water channel's `loadcell` topic at 100 Hz and hands each `[lift, drag]`, plus optional noise, to the node; a tare does nothing. The channel's `foil_force` law turns the simulated KSTX06plus's shape into those forces with NeuralFoil, the optional `sim-foil` extra.
+**In simulation** (`loadcell/simulation.py`): `SimLoadCell` reads the simulated water channel's `loadcell` topic at 100 Hz and hands each `[lift, drag]`, plus optional noise, to the node; a tare does nothing. The channel's `foil_force` law turns the simulated KSTX06plus's shape into those forces with NeuralFoil, the optional `sim-foil` extra.
 
-**Operator tool** (`loadcell/hw/cli/`): `python -m flowgames.loadcell.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
+**Operator tool** (`loadcell/can/hw/cli/`): `python -m flowgames.loadcell.can.hw.cli <command>` for the jobs that need a person at the setup, never during a run (it takes the operator lock): `tare`, `signs`, `params`, `watch` (live readings, then each channel's mean and spread, for the setup checks), `calibrate --proof-mass <grams>`, the guided calibration, prompting at each step in the node's operator texts, and `set-node` and `set-bitrate` to commission a node, each confirmed by typing the value again.
 
 ---
 
@@ -226,12 +249,19 @@ For setup, configuration examples, connection fields, launch instructions, and t
 
 Follow this checklist:
 
-1. Create `src/flowgames/<subsystem>/hw/<model>/`
-2. Add `config.py` (frozen dataclass extending base config)
-3. Add the driver module (implement the abstract interface)
-4. Add `__init__.py` (export class + config)
-5. Register in the `*_MODELS` dict in the subsystem's abstract module
-6. Add diagnostic scripts under `tests/hw_diagnostics/<model>/`
-7. Add unit tests under `tests/units/hw/`
-
-The factory function (`get_actuator`, `get_camera`, etc.) picks up the new model automatically via the registry.
+1. Create `src/flowgames/<family>/<integration>/` using the established device
+   or assembly name.
+2. Add `config.py` with a frozen dataclass, extending the family's base config
+   where one exists. Export configuration from the integration's `__init__.py`
+   without importing the driver.
+3. Put the driver in a named module under `hw/`. Reuse a family simulator when
+   it models the required behavior; otherwise add a named module under `sim/`.
+   Keep mechanics and timing used by both backends at the integration root.
+4. Wire backend selection into the family. Actuators register in
+   `actuation/models.py`; cameras register their driver in `vision/config.py`
+   and their configuration class in `vision/camera.py`. Torque and load-cell
+   factories currently select one hardware integration directly.
+5. Add diagnostic scripts under `tests/hw_diagnostics/` and unit tests for
+   the integration, configuration, backend selection and shared behavior.
+6. Verify configuration and simulation in a fresh process with hardware
+   imports blocked; hardware selection must load only the selected driver.

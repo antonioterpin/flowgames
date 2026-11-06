@@ -6,6 +6,8 @@ directly in `src/flowgames/`.
 
 | File | What it tests |
 |---|---|
+| `test_validation.py` | Finite scalar numbers, boolean rejection, invalid containers and large integers. |
+| `test_backend_imports.py` | Fresh-process checks that configuration, foil preset composition and every actuator simulator avoid hardware backends; sensor factories construct generic simulators without drivers; actuator factories, discovery and dashboard selection load only the selected device driver. |
 | `test_diagnostics_cli.py` | Registered checkout shortcuts: argument forwarding, exit-code propagation, import-path cleanup, and installation guidance when checkout files are missing |
 | `test_filters.py` | FlowGames' own filters (`flowgames.filters`): `StdFilter`, the population standard deviation of the last `window_size` samples (over those seen until the window fills), 0 for a steady signal, exact for a small spread on a large value, element by element, chained after an `AverageFilter` through goggles' `create_concat_filter`, reset by `reset()`, a window that is not a positive count refused, named by its window. |
 | `test_rates.py` | `flowgames.rates`: `status_hz_for` capping a fast command loop's lifecycle poll, `pull_hz_for` clearing the topic rate so the freshness protocol cannot cap the measured rate, and that a torque node's `measure_hz` is the device's own configured rate, untouched by a publish-rate override |
@@ -26,4 +28,3 @@ directly in `src/flowgames/`.
   that mirrors a subpackage lives in that subpackage's folder, and
   checks on the repository itself (rather than on a module) live in
   [repository guards](../repo.md).
-| `test_validation.py` | Finite scalar numbers, boolean rejection, invalid containers and large integers. |

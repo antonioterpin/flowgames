@@ -24,7 +24,7 @@ from pathlib import Path
 import goggles as gg
 
 from flowgames.logging import attach_console
-from flowgames.vision.hw.laser import Laser
+from flowgames.vision.optolution.hw.laser import Laser
 from tests.hw_diagnostics.detect_port.utils import (
     detect_first_port,
     patch_config_port,

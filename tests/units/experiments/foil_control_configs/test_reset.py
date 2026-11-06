@@ -9,7 +9,7 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.shared.data_collection import reference_metrics
-from flowgames.actuation.hw.kstx06plus.config import (
+from flowgames.actuation.kstx06plus.config import (
     FOIL_JOINT_NODES,
 )
 

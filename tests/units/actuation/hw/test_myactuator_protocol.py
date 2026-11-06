@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from flowgames.actuation.hw.myactuator.protocol import (
+from flowgames.actuation.myactuator.hw.protocol import (
     MyActuatorCurrentCommand,
     MyActuatorFeedback,
     MyActuatorPositionCommand,

@@ -3,7 +3,7 @@
 import pytest
 
 from flowgames.actuation.actuator import ActuationMode
-from flowgames.actuation.hw.myactuator.config import ActuatorConfigMyActuator
+from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 from flowgames.can import CanBitrate
 
 

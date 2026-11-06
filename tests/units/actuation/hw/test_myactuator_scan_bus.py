@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from flowgames.actuation.hw.myactuator.protocol import rx_id
+from flowgames.actuation.myactuator.hw.protocol import rx_id
 from flowgames.can import CanBusBusyError, CanBusLock
 from tests.support.fake_canlib import (
     ERROR_FRAME,
@@ -58,7 +58,7 @@ class FakeScanChannel(FakeChannel):
 
 
 def _scan(channel: FakeChannel, monkeypatch: pytest.MonkeyPatch, **kw: Any):
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     patch_canlib(monkeypatch, FakeCanlib(channel))
     kw.setdefault("inter_frame_delay_s", 0.0)
@@ -220,7 +220,7 @@ def test_scan_bus_returns_empty_when_channel_open_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A channel that cannot be opened returns empty rather than raising."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     fake = patch_canlib(
         monkeypatch, FakeCanlib(FakeScanChannel(present_ids={5}))
@@ -415,7 +415,7 @@ def test_scan_bus_releases_its_lock_when_the_channel_will_not_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A channel that cannot be opened leaves no lock behind."""
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     fake = patch_canlib(
         monkeypatch, FakeCanlib(FakeScanChannel(present_ids={5}))
@@ -450,7 +450,7 @@ def test_invalid_scan_never_opens_channel(monkeypatch, overrides) -> None:
     """Invalid discovery requests must fail before sending any CAN frames."""
     from unittest.mock import MagicMock
 
-    from flowgames.actuation.hw.myactuator.actuator import ActuatorMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
 
     open_channel = MagicMock()
     monkeypatch.setattr(ActuatorMyActuator, "_open_scan_channel", open_channel)
