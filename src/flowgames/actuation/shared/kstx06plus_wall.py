@@ -17,6 +17,7 @@ from scipy.optimize import minimize
 from flowgames.actuation.shared import trajectory
 from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
 from flowgames.logging import log_value, logging_state
+from flowgames.validation import is_number
 
 # The scale factor is found to within this, always on the wall's inside.
 WALL_SCALE_TOLERANCE = 1e-6
@@ -45,12 +46,7 @@ def _validated_pose(
             f"Expected {N_JOINTS} finite joint angles "
             f"in degrees, got {joint_angles_deg!r}."
         )
-    if (
-        isinstance(wall_limit_mm, bool)
-        or not isinstance(wall_limit_mm, (int, float))
-        or not np.isfinite(wall_limit_mm)
-        or wall_limit_mm <= 0
-    ):
+    if not is_number(wall_limit_mm) or wall_limit_mm <= 0:
         raise ValueError(
             "wall_limit_mm must be a positive finite length, got "
             f"{wall_limit_mm!r}."

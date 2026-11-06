@@ -17,12 +17,13 @@ makes a sim run comparable to a hardware run sample for sample.
 
 from __future__ import annotations
 
-import math
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from flowgames.validation import is_number
 
 # Upper bound on the idle wait between checks while the clock is not
 # ticking (episode transition, tick budget exhausted). Bounds the delay
@@ -52,12 +53,7 @@ class ClockConfig:
         """Validate field types and ranges."""
         if not isinstance(self.topic, str) or not self.topic:
             raise ValueError("clock 'topic' must be a non-empty string")
-        if (
-            isinstance(self.tick_hz, bool)
-            or not isinstance(self.tick_hz, (int, float))
-            or not math.isfinite(self.tick_hz)
-            or self.tick_hz <= 0.0
-        ):
+        if not is_number(self.tick_hz) or self.tick_hz <= 0.0:
             raise ValueError(
                 "clock 'tick_hz' must be a positive finite number, "
                 f"got {self.tick_hz!r}"

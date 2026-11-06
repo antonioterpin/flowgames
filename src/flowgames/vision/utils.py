@@ -1,6 +1,5 @@
 """Utility functions for the vision module."""
 
-import math
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -11,6 +10,7 @@ from tinyros import TinyNetworkConfig
 
 from flowgames.logging import log_value
 from flowgames.utils import EPS
+from flowgames.validation import is_number
 from flowgames.vision.flow_diagnostics import validate_flow_diagnostics
 
 REQUIRED_CONFIG_KEYS: list[str] = [
@@ -341,9 +341,7 @@ def _check_scalar_settings(config: dict) -> None:
 
     first_image_pair_timeout_s = config.get("first_image_pair_timeout_s", 60.0)
     if (
-        isinstance(first_image_pair_timeout_s, bool)
-        or not isinstance(first_image_pair_timeout_s, (int, float))
-        or not math.isfinite(float(first_image_pair_timeout_s))
+        not is_number(first_image_pair_timeout_s)
         or float(first_image_pair_timeout_s) <= 0.0
     ):
         raise ValueError(

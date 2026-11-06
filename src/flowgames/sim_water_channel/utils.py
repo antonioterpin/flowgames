@@ -1,11 +1,11 @@
 """Utils for the sim water channel."""
 
-import math
 from typing import Any
 
 from tinyros import TinyNetworkConfig
 
 from flowgames.sim_water_channel.channel import UpdateStateFn
+from flowgames.validation import is_number
 
 REQUIRED_CONFIG_KEYS: dict[str, type | tuple[type, ...]] = {
     "name": str,
@@ -154,22 +154,14 @@ def _check_field_values(
             raise ValueError(
                 "sensor_publish_hz keys must be non-empty strings (topics)."
             )
-        if (
-            isinstance(hz, bool)
-            or not isinstance(hz, (int, float))
-            or not math.isfinite(float(hz))
-            or float(hz) <= 0
-        ):
+        if not is_number(hz) or float(hz) <= 0:
             raise ValueError(
                 f"sensor_publish_hz['{topic}'] must be a positive finite "
                 "number (Hz)."
             )
     update_hz = state_update_config.get("update_hz")
     if update_hz is not None and (
-        isinstance(update_hz, bool)
-        or not isinstance(update_hz, (int, float))
-        or not math.isfinite(float(update_hz))
-        or float(update_hz) <= 0
+        not is_number(update_hz) or float(update_hz) <= 0
     ):
         raise ValueError(
             "state_update_config['update_hz'] must be a positive finite "

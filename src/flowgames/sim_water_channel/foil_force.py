@@ -47,6 +47,7 @@ import goggles as gg
 import numpy as np
 
 from flowgames.actuation.sim.kstx06plus.foil import foil_shape
+from flowgames.validation import is_number
 
 TOPIC = "loadcell"
 WATER_DENSITY_KG_M3 = 998.2
@@ -161,12 +162,7 @@ def _positive(sim_params: dict[str, Any], name: str, default: float) -> float:
         ValueError: If it is not.
     """
     value = sim_params.get(name, default)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
-    ):
+    if not is_number(value) or value <= 0:
         raise ValueError(f"{name} must be a positive number, got {value!r}.")
     return float(value)
 
