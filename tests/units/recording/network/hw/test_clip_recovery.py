@@ -1,5 +1,6 @@
 """Failed exports retain source footage and never publish partial clips."""
 
+import json
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -26,7 +27,16 @@ def test_export_cleanup_preserves_recoverable_footage(
 
     def run_tool(command, **kwargs):
         if command[0] == "ffprobe":
-            return Mock(returncode=0, stdout="100.0", stderr="")
+            return Mock(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "format": {"start_time": "100.0"},
+                        "packets": [{"pts_time": "101.0"}],
+                    }
+                ),
+                stderr="",
+            )
         output = Path(command[-1])
         assert output != clip, "Write exports to a temporary path"
         assert not clip.exists(), "Publish only completed clips"

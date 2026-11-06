@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import select
 import shutil
@@ -436,6 +437,7 @@ class NetworkRecorder:
         Timestamps use the wall clock. Stream-copy seeking follows keyframes,
         so boundaries are approximate; missing or buffered data can shorten a
         clip. A span beginning before the recording starts is clipped to it.
+        At least one video packet must overlap the requested span.
 
         Args:
             recording: The stream's recording.
@@ -452,10 +454,14 @@ class NetworkRecorder:
                 self.ffprobe,
                 "-v",
                 "error",
+                "-select_streams",
+                "v:0",
+                "-read_intervals",
+                f"{start:.6f}%{end:.6f}",
                 "-show_entries",
-                "format=start_time",
+                "format=start_time:packet=pts_time,duration_time",
                 "-of",
-                "csv=p=0",
+                "json",
                 str(recording),
             ],
             capture_output=True,
@@ -468,13 +474,30 @@ class NetworkRecorder:
                 _last_line(probe.stderr) or f"no start time in {recording}"
             )
         try:
-            began = float(probe.stdout.strip())
+            metadata = json.loads(probe.stdout)
+            began = float(metadata.get("format", {}).get("start_time", "nan"))
         except ValueError as error:
             raise RuntimeError(f"no valid start time in {recording}") from error
         if not np.isfinite(began):
             raise RuntimeError(f"no valid start time in {recording}")
         if end <= began:
             raise RuntimeError(f"{recording} began after the episode ended")
+        # Seeking can return an earlier keyframe even beyond the source's end.
+        # Inspect packets: live Matroska files have no reliable duration yet.
+        for packet in metadata.get("packets", []):
+            try:
+                timestamp = float(packet["pts_time"])
+                duration = float(packet.get("duration_time", 0))
+            except (KeyError, ValueError):
+                continue
+            if not np.isfinite(timestamp) or not np.isfinite(duration):
+                continue
+            if timestamp < end and (
+                timestamp >= start or timestamp + duration > start
+            ):
+                break
+        else:
+            raise RuntimeError(f"{recording} does not overlap the episode")
         temporary = clip.with_suffix(".partial.mp4")
         try:
             cut = subprocess.run(
@@ -488,6 +511,8 @@ class NetworkRecorder:
                     f"{max(0.0, start - began):.3f}",
                     "-i",
                     str(recording),
+                    "-map",
+                    "0:v:0",
                     "-t",
                     f"{end - max(start, began):.3f}",
                     "-c",

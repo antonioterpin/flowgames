@@ -61,8 +61,10 @@ longer than the stream's keyframe interval. `reconnect_s` delays reconnects.
 `clip_timeout_s` bounds each FFmpeg or FFprobe invocation.
 
 Shutdown finishes pending clips. Successful exports appear at the final MP4
-path only after extraction completes. Failed exports remove incomplete MP4
-files and retain `recording_*.mkv` sources in the video directory for recovery.
+path only after extraction completes. Video packet timestamps must overlap
+the episode; an export containing only older footage is treated as a failure.
+Failed exports remove incomplete MP4 files and retain `recording_*.mkv`
+sources in the video directory for recovery.
 
 ## Simulation
 
