@@ -22,6 +22,7 @@ class Nodes:
     MULTIELEMENTWING = "multielementwing"
     MOTORS = "motors"
     FILTER = "filter_bank"
+    VISION = "vision"
 
 
 class Topics:
@@ -30,6 +31,9 @@ class Topics:
     MULTIELEMENTWING_CMD = "multielementwing.command"
     MOTORS_CMD = "motors.command"
     FILTER_CMD = "filter_bank.command"
+    VISION_CMD = "vision.command"
+    VISION_FLOW = "vision.flow"
+    VISION_IMAGES = "vision.images"
 
     ACTION = "multielementwing.commanded_pose"
 
@@ -48,6 +52,10 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
         },
         Nodes.MOTORS: {
             "port": int(os.getenv("FLOWGAMES_MOTORS_PORT", "0")),
+            "host": "localhost",
+        },
+        Nodes.VISION: {
+            "port": int(os.getenv("FLOWGAMES_VISION_PORT", "0")),
             "host": "localhost",
         },
         Nodes.FILTER: {
@@ -70,6 +78,9 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             Topics.FILTER_CMD: [
                 {"actor": Nodes.FILTER, "cb_name": "on_cmd"},
             ],
+            Topics.VISION_CMD: [
+                {"actor": Nodes.VISION, "cb_name": "on_cmd"},
+            ],
             Topics.ACTION: [
                 {
                     "actor": Nodes.MULTIELEMENTWING,
@@ -89,6 +100,17 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
         Nodes.MOTORS: {
             Topics.MOTOR_SPEED: [
                 {"actor": Nodes.ENV, "cb_name": "on_motor_speed"},
+            ],
+            Topics.INFO: [
+                {"actor": Nodes.ENV, "cb_name": "on_info"},
+            ],
+        },
+        Nodes.VISION: {
+            Topics.VISION_FLOW: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_flow"},
+            ],
+            Topics.VISION_IMAGES: [
+                {"actor": Nodes.ENV, "cb_name": "on_vision_images"},
             ],
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},

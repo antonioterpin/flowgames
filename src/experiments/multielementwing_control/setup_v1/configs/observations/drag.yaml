@@ -1,0 +1,4 @@
+# @package _global_
+agent:
+  add_observations: [drag]
+  remove_observations: [pose, forces]

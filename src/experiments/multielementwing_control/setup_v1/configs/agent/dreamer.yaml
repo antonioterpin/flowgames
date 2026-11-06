@@ -1,0 +1,22 @@
+# Dreamer agent
+type: dreamer
+# Changes to the default [pose, forces] observation set.
+add_observations: []
+remove_observations: []
+zero_observations: []
+estimator: dis_jax
+# Physical wings observed independently of reward.elements; null selects all.
+observation_elements: null
+# False keeps separate force channels; true sums selected lift and drag.
+sum_observed_forces: false
+max_episodes: 10
+# Optional checkpoint of a previous run to resume from (absolute path).
+load_model: null
+# Dreamer config blocks merged in order: model sizes come from the fork's
+# ``dreamerv3/configs.yaml`` (third_party/dreamerv3), ``flowgames`` from
+# ``shared/agents/dreamer/dreamer.yaml``.
+dreamer_configs: [flowgames, size25m]
+# Dotted Dreamer config keys applied last, e.g. from the CLI for a run on
+# one CPU: ``+agent.dreamer_overrides.jax.platform=cpu`` and
+# ``"+agent.dreamer_overrides.jax.train_devices=[0]"``.
+dreamer_overrides: {}
