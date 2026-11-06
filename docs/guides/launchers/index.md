@@ -21,6 +21,7 @@ actuator
 camera
 filter-bank
 load-cell
+recording
 torque-sensor
 water-channel
 ```

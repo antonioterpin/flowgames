@@ -17,6 +17,7 @@ from experiments.foil_control.setup_v1.process_configs import (
 )
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.node_configs import load_network_recording_config
 from flowgames.loadcell.load_cell import LoadCellConfig
 from flowgames.loadcell.load_cell_launcher import (
     parse_load_cell_config,
@@ -79,3 +80,13 @@ def _processes() -> dict[str, dict[str, Any]]:
 def _load_cell() -> LoadCellConfig:
     """The load cell's config, as its process parses it."""
     return parse_load_cell_config(_processes()[Nodes.LOADCELL]["config"])
+
+
+_VIDEOS = "run/videos/network_camera"
+
+
+def _netcam(mode: str) -> dict[str, Any]:
+    """Build camera settings for the process configuration checks."""
+    return load_network_recording_config(
+        mode=mode, capture_at_s=30.0, video_dir=_VIDEOS
+    )

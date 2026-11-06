@@ -371,6 +371,20 @@ The run retains `artifacts/trial_<step>.json` for replay and warm starts.
 Raw forces, observations and rewards are recorded in `log.jsonl`. Use `agent=repeatability` to
 measure a selected pose again.
 
+## Episode images and video
+
+Set `network_camera.mode=image` to save an image at
+`network_camera.capture_at_s` into each episode, or
+`network_camera.mode=video` to save episode clips. See the
+[recording guide](../../guides/launchers/recording.md) for setup,
+output paths and timing limitations.
+
+The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
+`FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
+`FLOWGAMES_PROPELLERS_PORT`, `FLOWGAMES_VISION_PORT` and
+`FLOWGAMES_NETWORK_CAMERA_PORT`.
+`FLOWGAMES_AGENT_RPC_PORT` configures the agent-environment endpoint.
+
 ## Reference collection
 
 A reference can come from any numeric topic delivered to the environment,

@@ -271,6 +271,70 @@ def test_log_payload_episodic_image_event() -> None:
     mock_episodic.dictionary.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [pytest.param(None, "png", id="default"), pytest.param("jpg", "jpg")],
+)
+def test_log_payload_forwards_the_image_format(
+    given: str | None, sent: str
+) -> None:
+    """An image goes out in the format asked for, PNG unless told."""
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
+    frame = np.zeros((2, 2), dtype=np.uint8)
+
+    if given is None:
+        flowgames_logging.log_payload(frame, "netcam/image", "image")
+    else:
+        flowgames_logging.log_payload(
+            frame, "netcam/image", "image", format=given
+        )
+
+    format_ = mock_episodic.image.call_args.kwargs["format"]
+    assert format_ == sent, f"Expected {sent}, got {format_}"
+
+
+@pytest.mark.parametrize("logger_type", ["episodic", "summary"])
+def test_log_payload_without_a_step_is_named_by_its_prefix_alone(
+    logger_type: str,
+) -> None:
+    """No step: a run's storage names the file exactly the prefix.
+
+    A stepped payload's file is ``<prefix>_<step>``; one image an episode
+    is named by its episode instead, so it carries no step, and the
+    step sequence of the scope's other events is untouched.
+    """
+    mock_summary, mock_episodic = MagicMock(), MagicMock()
+    flowgames_logging.set_loggers(mock_summary, mock_episodic)
+    flowgames_logging.logging_state.episode_start_time = 0.0
+    flowgames_logging.logging_state.summary_start_time = 0.0
+    flowgames_logging.logging_state.episodic_enabled = True
+
+    flowgames_logging.log_payload(
+        np.zeros((2, 2), dtype=np.uint8),
+        "netcam/0007",
+        "image",
+        logger_type,  # type: ignore[arg-type]
+        with_step=False,
+    )
+    flowgames_logging.log_value(
+        0.5, "netcam/metric", logger_type  # type: ignore[arg-type]
+    )
+
+    own = mock_summary if logger_type == "summary" else mock_episodic
+    assert (
+        own.image.call_args.kwargs["name"] == "netcam/0007"
+    ), "An explicit episode filename must remain unchanged"
+    image_step = own.image.call_args.kwargs["step"]
+    metric_step = own.dictionary.call_args.kwargs["step"]
+    assert image_step is None, f"No step on the image, got {image_step}"
+    assert (
+        metric_step == 0
+    ), f"The step sequence is untouched, got {metric_step}"
+
+
 def test_log_payload_vector_field_dispatch() -> None:
     """A flow payload goes out as a vector-field event."""
     mock_summary, mock_episodic = MagicMock(), MagicMock()

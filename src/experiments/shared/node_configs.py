@@ -140,7 +140,7 @@ def resolve_vision_config_demand(
     # Importing a flowgames.vision submodule executes flowgames.vision's
     # launcher-exporting package initializer. Keep that heavyweight import
     # out of experiment config module initialization.
-    from flowgames.vision.utils import (  # noqa: PLC0415
+    from flowgames.vision.utils import (  # noqa: PLC0415 - load recording validation only for this component
         resolve_stream_controls,
     )
 
@@ -151,3 +151,32 @@ def resolve_vision_config_demand(
         resolved["publish"] = publish
     _, _, _, active = resolve_stream_controls(resolved)
     return resolved, any(active.values())
+
+
+def load_network_recording_config(
+    *,
+    mode: str,
+    capture_at_s: float,
+    video_dir: str,
+    camera_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compose independent episode recording from shared stream settings."""
+    from flowgames.recording.config import (  # noqa: PLC0415 - keep recording optional
+        RecordingConfig,
+    )
+    from flowgames.recording.network.config import (  # noqa: PLC0415 - keep recording optional
+        NetworkRecordingConfig,
+    )
+
+    source = load_shared_config(
+        "camera_network", overrides={"camera_config": camera_config or {}}
+    )["camera_config"]
+    source["video_dir"] = video_dir if mode == "video" else ""
+    NetworkRecordingConfig.from_config(source)
+    config = {
+        "mode": mode,
+        "capture_at_s": capture_at_s,
+        "camera_config": source,
+    }
+    RecordingConfig.from_config(config)
+    return config
